@@ -158,6 +158,8 @@ name = "quiet"
 text = "Quiet"                # 1 to 24 characters
 command = "status"            # optional
 
+[[skill]]                     # skills/review/SKILL.md, for new Claude sessions (at most 16; see Skills)
+name = "review"
 [[gate]]                      # a check before an action; see "Checks" below
 name = "starts"
 on = "session.start.before"
@@ -174,6 +176,7 @@ on_error = "allow"
 | `[[gate]]` | **`name`**, **`on`**, **`command`**, `title`, `on_error`, `network`, `read` | `on_error` defaults to `refuse`. |
 | `[[keybinding]]` | **`command`**, **`key`** | `command` names one of its commands. |
 | `[[status]]` | **`name`**, **`text`**, `command` | `command` names one of its commands. |
+| `[[skill]]` | **`name`** | Names `skills/<name>/SKILL.md`, for new Claude sessions; at most 16. See Skills. |
 
 Panels, commands and checks are its parts: at most 32 together, each name unique among them, a-z, 0-9, `-` and `_`
 with no `__`, and the id and a part's name together up to 54 characters. Every part is checked by the rules of a
@@ -291,6 +294,31 @@ anything: allow, refuse and replacement text are its only outputs. With no plugi
 `plugin check` runs a check on a made-up input: a start by an `agent` of kind `claude` in `/tmp/sample-project`, or
 a message from an `agent` to `sample` saying `A sample message.`, and prints whether it allowed or refused it.
 
+## Skills (`[[skill]]`)
+
+A skill is instructions for new Claude sessions: `[[skill]] name = "review"` names `skills/review/SKILL.md` in the
+plugin's folder. Once the plugin is approved and on, each new Claude session starts with it. Nunchiro copies only
+the SKILL.md files, from the approved copy, into its own data folder and passes that folder to Claude; nothing else
+in the plugin's folder (scripts, `hooks/`, `.mcp.json`, `bin/`, its own `plugin.json`) reaches Claude, and nothing is
+written under `~/.claude`.
+
+```markdown
+---
+name: review
+description: Review a change before it is pushed.
+---
+
+Read the diff and list what is missing.
+```
+
+A plugin skill is text only. Its frontmatter has `name` (the folder's name) and `description` and nothing else:
+keys such as `hooks` or `allowed-tools` would run commands, so a SKILL.md with one cannot be approved. Nor can one
+with a `` !`command` `` line, which Claude runs when the skill loads, or with hidden characters. The approval sheet
+lists each skill ("skill review instructs Claude sessions"), and a plugin with a skill asks again after any change to
+its files. Turned off, removed or blocked, the next session starts without it; a session that already loaded it
+keeps it until it ends. A locked Home seat and Codex sessions get no plugin skills.
+
+
 ## Test it: `plugin check`
 
 `nunchiro plugin check <id>` works before and without an approval, and inside an agent session too: it touches only
@@ -369,6 +397,9 @@ The window and scripts use the same request, `{"op": "plugin", "action": {"do": 
 
 ## Limits and what a plugin never does
 
+- MCP servers in a plugin (today they are extension folders, `nunchiro extensions`). A plugin never ships raw
+  agent hooks.
+- Plugins from outside the catalogue by a git URL and commit; submissions to the catalogue.
 - Parts: 32 panels, commands and checks; 16 shortcuts; 2 status items; `plugin.toml` up to 64 KB.
 - Each run: 5 seconds, 1 MiB of output, 64 MiB of cache; all the checks of one action, 10 seconds.
 - A plugin never answers a permission prompt, approves itself, sends a message by itself (a draft waits for you),

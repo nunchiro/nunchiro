@@ -72,7 +72,6 @@ export const GROUPS: Record<string, string[]> = {
     "plugin {}: {}", "missing plugin.toml", "plugin.toml is not UTF-8", "plugin.toml is too large", "plugin.toml id \"{}\" is not its folder's name \"{}\"", "plugin.toml needs a {}", "plugin.toml text has a hidden, control or bidi character", "a plugin has at most {} panels and commands", "two panels or commands are named \"{}\"", "setting key \"{}\" is invalid or repeated", "choice setting {} needs choices", "setting {} default: {}", // plugins.rs, approval/mod.rs: a plugin folder Settings > Plugins lists with its fault
     "a plugin has at most {} shortcuts and {} status items", "shortcut {}: no command \"{}\"", "shortcut \"{}\" is invalid or repeated: use modifiers with Meta among them, then one key, as Meta+Shift+KeyH", "status item \"{}\" is invalid or repeated", "status item {}: its text is 1 to 24 plain characters", "status item {}: no command \"{}\"", // plugins.rs: a plugin's [[keybinding]] and [[status]]
     "a link or a file is in the way at plugins/{}: move it away first", // plugins_online.rs: Browse plugins > Install
-    "{}: program \"{}\" is a bare name; write its full path, as /bin/sh or /opt/homebrew/bin/{} (the sandbox's {} may be a stub that fails)", // plugins.rs: a plugin part whose program is a bare name
   ],
   'err.h.limit': [
     'this command is too large to ask the user about', // acp/client.rs: an ACP agent's terminal command too large for the ask card

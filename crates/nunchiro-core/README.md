@@ -958,7 +958,9 @@ because runs spawn and register under the same lock. The next open (`sweep`) reo
 record `$NUNCHIRO_HOME/.sandbox-runs/<pgid>` holding its leader's start time, outside the writable cache. When the
 core opens after a crash, `sandbox::sweep` kills a recorded group only if its leader still has that start time. It
 then removes the `.runs` entries in widget, source and plugin part caches without following symlinks. The first open
-with no `$NUNCHIRO_HOME/cache/.moved` also removes the old in-folder caches (each subject's top-level `cache/`) once. A group whose leader had
+with no `$NUNCHIRO_HOME/cache/.moved` also removes the old in-folder caches (each subject's top-level `cache/` folder
+or link; a file of that name stays) and marks it done only when all are gone. Each open removes a cache whose subject
+folder is gone. A group whose leader had
 already exited when the core died is not found. A short-lived output
 burst over the cap is an error, never silently truncated successful JSON. Reviewed in V1B-21 (ticket 21 comments);
 this is not protection against arbitrary unconfined processes of the same user.

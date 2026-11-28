@@ -434,19 +434,41 @@ fn move_old_caches(home: &Path, root: &Path) {
     if moved.symlink_metadata().is_ok() || root.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
         return;
     }
+    let mut all = true;
     for kind in ["widgets", "sources", "plugins"] {
         for folder in dirs(&home.join(kind)) {
             let old = folder.join(CACHES);
-            // remove_dir_all removes a symlink itself, never its target.
-            let _ = fs::remove_dir_all(&old).or_else(|_| fs::remove_file(&old));
+            // Only a folder or a link was a cache (a link goes alone, never its target); a file named `cache` was
+            // approved content and stays.
+            let gone = match old.symlink_metadata() {
+                Ok(m) if m.file_type().is_symlink() => fs::remove_file(&old),
+                Ok(m) if m.is_dir() => fs::remove_dir_all(&old),
+                _ => continue,
+            };
+            all &= gone.is_ok();
         }
     }
+    // Marked done only when every old cache is gone, so a failure is tried again at the next open.
     let made = fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(root);
-    if made.is_ok() {
+    if all && made.is_ok() {
         let _ = fs::write(moved, b"");
+    }
+}
+/// A cache whose subject folder is gone is removed (an id used again starts empty); a link is never followed.
+fn drop_orphan_caches(home: &Path, root: &Path) {
+    if !real(root) {
+        return;
+    }
+    for kind in ["widgets", "sources", "plugins"] {
+        for cache in dirs(&root.join(kind)) {
+            let name = cache.file_name().unwrap_or_default();
+            if home.join(kind).join(name).symlink_metadata().is_err() {
+                let _ = fs::remove_dir_all(&cache);
+            }
+        }
     }
 }
 /// At core open: kill each run group a dead core at `home` recorded whose leader is still the same process (start
@@ -479,6 +501,7 @@ pub fn sweep(home: &Path) {
     }
     let root = home.join(CACHES);
     move_old_caches(home, &root);
+    drop_orphan_caches(home, &root);
     // `cache/widgets/<name>`, `cache/sources/<name>` and a plugin part's `cache/plugins/<id>/<part>`.
     let caches = ["widgets", "sources"]
         .into_iter()

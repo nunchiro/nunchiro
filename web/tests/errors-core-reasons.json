@@ -572,5 +572,6 @@
  "only a GitHub trigger watches a repository": "guard: a request-shape check of Add trigger; the window's form sends a repository and an event exactly for a GitHub trigger and a label only for a labeled one",
  "only a labeled trigger has a label": "guard: a request-shape check of Add trigger; the window's form sends a repository and an event exactly for a GitHub trigger and a label only for a labeled one",
  "{}: expected true or false": "guard: the Settings save check of home.connectors_off; the Assistants page saves it only as true or false",
- "the lead was not told: {}": "internal: a step of the core's auto-advance thread (advance.rs), written to the core log and the room's note; no window request runs it"
+ "the lead was not told: {}": "internal: a step of the core's auto-advance thread (advance.rs), written to the core log and the room's note; no window request runs it",
+ "program \"{}\" is a bare name; write its full path, as /bin/sh or /opt/homebrew/bin/{} (the sandbox's {} may be a stub that fails)": "cli: a `nunchiro plugin check` result line for one part; no window request runs a plugin check"
 }

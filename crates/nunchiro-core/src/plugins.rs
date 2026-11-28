@@ -451,16 +451,6 @@ pub(crate) fn part_manifest(p: &Plugin, part: &str) -> Result<approval::Manifest
             p.id
         ));
     }
-    if let Some(program) = t
-        .get("command")
-        .and_then(|c| c.get(0))
-        .and_then(|c| c.as_str())
-        .filter(|c| !c.contains('/'))
-    {
-        return Err(format!(
-            "{part}: program {program:?} is a bare name; write its full path, as /bin/sh or /opt/homebrew/bin/{program} (the sandbox's {program} may be a stub that fails)"
-        ));
-    }
     let text = toml::to_string(&t).map_err(|e| e.to_string())?;
     approval::parse_manifest(&text)
         .map_err(|e| format!("{part}: {}", e.replace("widget folder", "plugin folder")))
@@ -1219,6 +1209,13 @@ pub fn trial(home: &Path, id: &str) -> Result<(Plugin, Vec<Tried>), String> {
                 .any(|f| f.path() == proof.manifest().entry)
                 .then(|| format!("web page {}", proof.manifest().entry))
                 .ok_or_else(|| format!("entry {} is missing", proof.manifest().entry)),
+            // No boundary (PATH is searched either way), but the sandbox's python3 is a stub that fails there.
+            Ok(proof) if script && proof.argv().first().is_some_and(|a| !a.contains('/')) => {
+                Err(format!(
+                    "program {:?} is a bare name; write its full path, as /bin/sh or /opt/homebrew/bin/{0} (the sandbox's {0} may be a stub that fails)",
+                    proof.argv()[0]
+                ))
+            }
             Ok(_) if !enabled => {
                 Ok("checked, not run: script widgets are off (Settings > Layout)".into())
             }

@@ -85,6 +85,10 @@ A part runs with its working folder set to a copy of the approved files. `$NUNCH
 may write only its cache, reach only the `network` hosts, and read only the project, its cache, system tools and
 `read`. A run stops after 5 seconds.
 
+A command's program is a full path (`/bin/sh`, `/opt/homebrew/bin/python3`): a bare name is refused, because the
+sandbox's `PATH` may hold a stub that fails there. The folder's top-level `cache/` is where Nunchiro keeps each
+part's cache, outside the approval, so a plugin never ships files there and no command or page names it.
+
 ## Approval and the switch
 
 A plugin is one approval, for what it can reach: every part, and each host, folder, message box and action a part

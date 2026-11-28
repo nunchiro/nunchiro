@@ -451,9 +451,44 @@ pub(crate) fn part_manifest(p: &Plugin, part: &str) -> Result<approval::Manifest
             p.id
         ));
     }
+    let words = t
+        .get("command")
+        .and_then(|c| c.as_array())
+        .into_iter()
+        .flatten();
+    let mut words = words
+        .filter_map(|w| w.as_str())
+        .chain(t.get("entry").and_then(|e| e.as_str()));
+    if let Some(w) = words.find(|w| names_cache(w)) {
+        return Err(format!(
+            "{part}: {w:?} names the plugin's cache/ folder, which approval does not cover; keep scripts and pages outside cache/"
+        ));
+    }
+    if let Some(program) = t
+        .get("command")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.as_str())
+        .filter(|c| !c.contains('/'))
+    {
+        return Err(format!(
+            "{part}: program {program:?} is a bare name; write its full path, as /bin/sh or /opt/homebrew/bin/{program} (the sandbox's {program} may be a stub that fails)"
+        ));
+    }
     let text = toml::to_string(&t).map_err(|e| e.to_string())?;
     approval::parse_manifest(&text)
         .map_err(|e| format!("{part}: {}", e.replace("widget folder", "plugin folder")))
+}
+
+/// A path into the folder's top-level `cache/` anywhere in a word: alone, after a separator (`--file=cache/x`) or
+/// glued to a short option (`-Icache/x`), with any `./` before it.
+fn names_cache(word: &str) -> bool {
+    word.split(approval::separator).any(|w| {
+        [Some(w), w.strip_prefix('-').and_then(|g| g.get(1..))]
+            .into_iter()
+            .flatten()
+            .map(|w| w.trim_start_matches(['.', '/']))
+            .any(|w| w == "cache" || w.starts_with("cache/"))
+    })
 }
 
 /// One part as the permission sheet lists it: what it is and exactly what it runs.
@@ -1673,7 +1708,7 @@ pub fn scaffold(home: &Path, id: &str, with: &[&str]) -> Result<PathBuf, String>
         toml.push_str("\n[[setting]]\nkey = \"greeting\"\nlabel = \"Greeting\"\ntype = \"text\"\ndefault = \"Hello\"\n");
     }
     if has("panel") {
-        toml.push_str("\n[[panel]]\nname = \"main\"\ntitle = \"Projects and agents\"\nkind = \"script\"\ncommand = [\"/bin/sh\", \"panel.sh\"]\ninterval_secs = 60\n");
+        toml.push_str("\n[[panel]]\nname = \"main\"\ntitle = \"Project files\"\nkind = \"script\"\ncommand = [\"/bin/sh\", \"panel.sh\"]\ninterval_secs = 60\n");
         files.push(("panel.sh", PANEL_SH, 0o700));
     }
     if has("command") {
@@ -1697,7 +1732,7 @@ pub fn scaffold(home: &Path, id: &str, with: &[&str]) -> Result<PathBuf, String>
     }
     Ok(folder)
 }
-const PANEL_SH: &str = "#!/bin/sh\n# A panel: runs in a sandbox once the plugin is approved and on. $NUNCHIRO_CONTEXT is a JSON file with\n# projects, sessions and this plugin's settings; $NUNCHIRO_PROJECT_DIR is the project, if any.\n# Print text, or JSON (an array of objects shows as a table).\ncd \"$NUNCHIRO_PROJECT_DIR\" 2>/dev/null || { echo \"no project\"; exit 0; }\n/bin/ls -1 | /usr/bin/head -20\n";
+const PANEL_SH: &str = "#!/bin/sh\n# A panel: runs in a sandbox once the plugin is approved and on. $NUNCHIRO_CONTEXT is a JSON file with\n# projects, sessions and this plugin's settings; $NUNCHIRO_PROJECT_DIR is the project, if any.\n# Print text, or JSON (an array of objects shows as a table).\n[ -n \"$NUNCHIRO_PROJECT_DIR\" ] && cd \"$NUNCHIRO_PROJECT_DIR\" 2>/dev/null || { echo \"no project\"; exit 0; }\n/bin/ls -1 | /usr/bin/head -20\n";
 const GATE_SH: &str = "#!/bin/sh\n# A check: runs before a new session starts. $NUNCHIRO_CONTEXT has event, asker (owner, agent, schedule, token),\n# start (kind, project, worktree, label) and settings. Print {\"allow\": true}, or {\"allow\": false, \"reason\": \"one line\"}.\nprintf '{\"allow\": true}\\n'\n";
 const COMMAND_SH: &str = "#!/bin/sh\n# A command: a row in the command palette; what it prints shows as a note (show = \"note\").\ngreeting=$(/usr/bin/sed -n 's/.*\"greeting\":\"\\([^\"]*\\)\".*/\\1/p' \"$NUNCHIRO_CONTEXT\")\necho \"${greeting:-Hello} from a plugin command.\"\n";
 

@@ -113,7 +113,8 @@ impl Entry {
             && self
                 .files
                 .iter()
-                .all(|f| safe_path(&f.path) && hex(&f.sha256, 64))
+                // cache/ is outside the approval hash (the parts' caches): nothing is shipped there.
+                .all(|f| safe_path(&f.path) && hex(&f.sha256, 64) && !f.path.starts_with("cache/"))
             && self
                 .files
                 .iter()

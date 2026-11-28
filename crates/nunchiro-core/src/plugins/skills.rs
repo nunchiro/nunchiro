@@ -204,3 +204,43 @@ pub(crate) fn test_plugin(home: &Path, md: &str, approve: bool) -> PathBuf {
     }
     dir
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A link planted where a start builds its copy is never followed: nothing is written through it, and the copy
+    /// Claude gets is a real folder.
+    #[test]
+    fn a_link_at_the_build_name_is_not_followed() {
+        let h = std::env::temp_dir().join(format!("ns-skl-tmp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&h);
+        fs::create_dir_all(&h).unwrap();
+        let h = h.canonicalize().unwrap();
+        test_plugin(
+            &h,
+            "---\nname: review\ndescription: x\n---\nRead the diff.\n",
+            true,
+        );
+        let elsewhere = h.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::create_dir_all(h.join(OWN)).unwrap();
+        let temp = h.join(OWN).join(format!(
+            ".sk-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::os::unix::fs::symlink(&elsewhere, &temp).unwrap();
+        let flags = claude_skill_flags(&h);
+        assert_eq!(flags.len(), 2);
+        let root = PathBuf::from(&flags[1]);
+        assert!(root.symlink_metadata().unwrap().is_dir());
+        assert!(root.join("skills/review/SKILL.md").is_file());
+        assert_eq!(
+            fs::read_dir(&elsewhere).unwrap().count(),
+            0,
+            "nothing written through the link"
+        );
+        fs::remove_dir_all(&h).unwrap();
+    }
+}

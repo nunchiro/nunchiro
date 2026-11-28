@@ -42,6 +42,8 @@ mod handoff;
 mod home;
 mod launch;
 mod machines;
+mod memory;
+use send::retire_send;
 mod model_mode;
 mod observe;
 mod outbox;
@@ -1210,6 +1212,7 @@ impl Sessions {
                 "a schedule is proposed from a lead's session; the user adds and changes one in the Schedules widget"
                     .into(),
             ),
+            Request::BotMemory { .. } => Err(memory::OWNER.into()),
             // An offer is a bot's ask for the owner's card; the owner needs none.
             Request::BotOffer { .. } => {
                 Err("a bot is offered from a bot's session; the user makes one in the Bots view".into())
@@ -1318,6 +1321,7 @@ impl Sessions {
                     )?);
                 }
                 self.outbox_sent(&id, &event, &payload);
+                self.note_outside(&id, &event, &payload)?;
                 // Ticket 571: unread room messages reach a long Claude turn as one context line; a subagent's tool
                 // call (non-empty `agent_id`) neither gets it nor uses up the batch.
                 match (event == "PostToolUse" && payload["agent_id"].as_str().is_none_or(str::is_empty))
@@ -1782,8 +1786,6 @@ impl Sessions {
 /// v1a-68 r3 (needs 2, 78): the closed shells whose view the core holds, at most `REPLAY_BYTES` each (16 MiB).
 const CLOSED_VIEWS: usize = 16;
 use crate::agent_permission::{ALLOW_SKIP, START_IN_SKIP};
-use deliver::retire_send;
-
 #[cfg(test)]
 mod tests; // 2026-11-20: moved out for the 1 MiB publish scan
 

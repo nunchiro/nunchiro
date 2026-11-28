@@ -1,7 +1,7 @@
 // The Assistant's folder grant: a folder the owner named shows as one quiet line under the composer, and its Remove sends
 // `folder_remove` for exactly that folder. The core's grant rules are tested in crates/nunchiro-core/tests/folders.rs; here
 // the snapshot is patched with a folder (the window socket proxied, as attention-patch.ts does) and the request watched.
-import { expect, openChat, test } from './fixtures/chat/harness';
+import { append, chat, expect, openChat, rec, test } from './fixtures/chat/harness';
 
 const FOLDER = '/Users/someone/Documents/Orders';
 
@@ -91,4 +91,26 @@ test('folder_offer_typed_words: Enter offers a box of typed keys only, before th
   await box.pressSequentially('and /Users/someone/Documents/Orders');
   await box.press('Enter');
   await expect.poll(() => w.ops('folder_offer').length).toBe(2);
+});
+
+test('folder_offer_recall: a prompt brought back with a real Up key offers no folder', async ({ page, chatCore }) => {
+  const a = chatCore.chat('a', true, false, 'p');
+  append(a.file, rec.user('look in /Users/someone/Documents/Orders'), rec.assistant('Done reading'));
+  const w = record(page);
+  await openChat(page, a.id);
+  await expect(chat(page, a.id).getByText('Done reading')).toBeVisible();
+  const box = page.locator('#composer');
+  chatCore.hook(a.id, 'UserPromptSubmit');
+  chatCore.hook(a.id, 'Stop'); // the transcript's turn is over: Enter sends at once
+  await box.click();
+  // Typed keys first (the box is clean), then taken out again: empty and clean.
+  await box.pressSequentially('/Users/x');
+  for (let n = 0; n < 8; n++) await box.press('Backspace');
+  await expect(box).toHaveValue('');
+  // Up in the empty box brings the earlier prompt back (Nunchiro writes it); Enter sends it with no offer.
+  await box.press('ArrowUp');
+  await expect(box).toHaveValue('look in /Users/someone/Documents/Orders');
+  await box.press('Enter');
+  await expect.poll(() => w.ops('send_text').length).toBe(1);
+  expect(w.ops('folder_offer')).toHaveLength(0);
 });

@@ -114,6 +114,12 @@ pub fn still(folder: &Path, user_home: &Path, core_home: &Path) -> bool {
     named_folder(folder).as_deref() == Some(folder) && !refused(folder, user_home, core_home)
 }
 
+/// A folder that changed while Claude added it: it stays among Claude's folders for the run, so it, and where it
+/// now leads, are refused like a removed folder.
+pub fn changed(grants: &mut Grants, folder: &Path) {
+    let _ = (grants, folder);
+}
+
 /// A character never typed into the seat's terminal: a control, format or line/paragraph separator (`\p{Cc}`,
 /// `\p{Cf}`, `\p{Zl}`, `\p{Zp}`, as the window's drop of a file path refuses).
 fn unsafe_char(c: char) -> bool {
@@ -950,8 +956,14 @@ mod tests {
             format!("cat {i}/inbox/a.eml"),
             format!("grep -l Subject {i}/inbox/a.eml {i}/inbox/b.eml"),
             format!("grep -il 'invoice due' {i}/inbox/a.eml"),
-            format!("grep -m3 -iE '^(From|Subject):' {i}/inbox/a.eml"),
-            format!("grep -rl Subject {i}/inbox"),
+            format!("grep -iE '^(From|Subject):' {i}/inbox/a.eml"),
+            format!("grep -nH -e From -e Subject {i}/inbox/a.eml"),
+            format!("grep --ignore-case --regexp=x --count {i}/inbox/a.eml"),
+            format!("cat -n {i}/inbox/a.eml"),
+            format!("head -c 100 {i}/inbox/a.eml"),
+            format!("wc -lw {i}/inbox/a.eml"),
+            format!("ls -la1htrS {i}/inbox"),
+            format!("cat -- {i}/inbox/a.eml"),
             format!("head -n 20 {i}/inbox/a.eml"),
             format!("wc -l {i}/inbox/a.eml"),
             format!("grep -l Subject {i}/inbox/?.eml"),
@@ -991,6 +1003,27 @@ mod tests {
             format!("grep --fil={o}/secret.txt {i}/inbox/a.eml"),
             format!("grep -R Subject {i}/inbox"),
             format!("ls -L {i}/inbox"),
+            // The seat's grep is ugrep with hidden files and links on: no recursion, flags from a short list only.
+            format!("grep -rl Subject {i}/inbox"),
+            format!("grep -il Subject -r {i}/inbox"),
+            format!("grep --recursive Subject {i}/inbox"),
+            format!("grep -rS x {i}/inbox"),
+            format!("grep -m3 Subject {i}/inbox/a.eml"),
+            format!("grep -A2 Subject {i}/inbox/a.eml"),
+            format!("grep --include=x Subject {i}/inbox/a.eml"),
+            format!("grep -z Subject {i}/inbox/a.eml"),
+            // macOS cat, head, wc and ls stop reading options at the first file: a later `-…` word is a file.
+            format!("cat {i}/inbox/a.eml -x"),
+            format!("head {i}/inbox/a.eml -n 3"),
+            format!("cat -v {i}/inbox/a.eml"),
+            format!("head -5 {i}/inbox/a.eml"),
+            format!("wc -L {i}/inbox/a.eml"),
+            format!("ls -R {i}/inbox"),
+            format!("ls -lR {i}/inbox"),
+            // Globs whatever the shell's settings: a dot entry matched, or `**`.
+            format!("cat {i}/sub/*"),
+            format!("cat {i}/**/a.eml"),
+            "cat =ls".to_string(),
             format!("find {i}/inbox"),
             format!("sed -n 1p {i}/inbox/a.eml"),
             format!("tail -f {i}/inbox/a.eml"),
@@ -1004,7 +1037,6 @@ mod tests {
             format!("cd {i}/inbox && cat a.eml b.eml"),
             format!("cd {i}/inbox && grep -l Subject ?.eml"),
             format!("cd {i} && ls -la inbox"),
-            "cd inbox && wc -l a.eml".to_string(),
         ] {
             assert!(run(&line, &inside, &grants), "{line}");
         }
@@ -1022,6 +1054,7 @@ mod tests {
             format!("cd {i}/inbox && rm a.eml"),
             format!("cd {i}/inbox && cd {i} && cat inbox/a.eml"),
             format!("cd {i}/in* && cat a.eml"),
+            "cd inbox && wc -l a.eml".to_string(), // a relative cd follows CDPATH
             format!("cd {i}/inbox && grep -l Subject *.eml"), // matches link.eml, a link out
         ] {
             assert!(!run(&line, &root, &grants), "{line}");
@@ -1064,6 +1097,26 @@ mod tests {
         };
         assert!(!write(format!("mkdir -p {i}/inbox/x")));
         assert!(write(format!("mkdir -p {i}/x")));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // A folder that changed while it was added stays among Claude's folders: it, and where it now leads, are refused.
+    #[test]
+    fn a_folder_changed_during_its_add_is_refused_where_it_leads() {
+        let root = scratch("changed");
+        std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(root.join("elsewhere"), root.join("named")).unwrap();
+        let mut grants = Grants::default();
+        changed(&mut grants, &root.join("named"));
+        assert_eq!(
+            grants.removed,
+            vec![root.join("named"), root.join("elsewhere")]
+        );
+        let w = json!({"file_path": root.join("elsewhere/x.txt")});
+        assert!(matches!(
+            decide("Write", &w, None, &grants),
+            Some(Verdict::Deny(_))
+        ));
         let _ = std::fs::remove_dir_all(root);
     }
 

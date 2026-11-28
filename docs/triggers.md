@@ -26,10 +26,12 @@ Only the owner adds, pauses (`trigger pause`, `trigger resume`) and removes trig
 them with their last fire. `triggers.json` is written by the core alone, each entry under the same key as the
 schedules, so an entry another program wrote or changed is refused.
 
-- `--on github --repo owner/name --event checks_failed|changes_requested|labeled [--issue-label <label>]`: read from
+- `--on github --repo owner/name --event checks_failed|changes_requested|labeled|mentioned [--issue-label <label>]`: read from
   GitHub with your own `gh` every 2 minutes (settings.json `triggers_poll_secs` moves it) while the trigger is on. It
   fires once for each open pull request whose checks failed or whose review asked for changes (once per head commit),
-  or each open issue or pull request with the label. What is there when the core first reads it is the starting point
+  or each open issue or pull request with the label, or each open issue or pull request that mentions you
+  (`mentioned`, read with `gh search issues --mentions @me`). Anyone can mention you on a public repository, so a
+  mention trigger always asks first: `--auto` is refused. What is there when the core first reads it is the starting point
   and fires nothing; a core restart starts from what is there again. `gh` keeps the login; Nunchiro reads no token.
   Pull request events watch your own pull requests (`--author @me`). `--any-author` (in the window, Anyone's) watches
   everyone's: on a public repository a stranger's pull request could then start a run, and with `--auto` a run
@@ -96,6 +98,5 @@ or a field: it is only text after your task.
 
 ## Not yet
 
-- A GitHub mention event.
 - Agents proposing a trigger.
 - The address reads at most 8 requests at once, each within 10 seconds; a connection past 8 is closed unanswered.

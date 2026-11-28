@@ -627,7 +627,9 @@ impl Team {
                 let rules = crate::ledger::rule_sentences(&ledger.place(p), p);
                 // The turn budget is enforced by the turnover (team/turnover.rs), so its sentence comes from there.
                 match turnover::budget_line(ledger.coordinator_turn_budget(p)) {
-                    Some(line) => format!("{rules} {line}"),
+                    // Said once while the rule sentences still carry it too.
+                    Some(line) if !rules.contains(&line) => format!("{rules} {line}"),
+                    Some(_) => rules,
                     None => rules,
                 }
             }

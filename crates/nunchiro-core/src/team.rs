@@ -838,6 +838,7 @@ fn brief_end(task: Option<&str>, first: Option<&First>, soul: &Path) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn brief_text(
     t: &Teammate,
     memory: &Path,

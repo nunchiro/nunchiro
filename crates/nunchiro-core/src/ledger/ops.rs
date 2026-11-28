@@ -521,10 +521,7 @@ pub(crate) fn serve(
             if let Some(lead) = lead {
                 let name = place.file_name().unwrap_or_default().to_string_lossy();
                 let body = if op == "coordinator" {
-                    format!(
-                        "The user made this session the coordinator of {name}. {} Run `nunchiro task list` first.",
-                        rule_sentences(&now_is, place)
-                    )
+                    coordinator_line(&name, &now_is, place, ledger.coordinator_turn_budget(place))
                 } else {
                     format!(
                         "The user changed a rule here. {}",
@@ -1115,6 +1112,23 @@ pub(super) fn under(file: &str, paths: &[String]) -> bool {
                 .strip_prefix(p)
                 .is_some_and(|rest| rest.starts_with('/'))
     })
+}
+
+/// The room line a session gets when the user names it the coordinator: its place, the rules, its turn budget (none:
+/// no sentence) and where to start.
+pub(crate) fn coordinator_line(
+    name: &str,
+    p: &Place,
+    project: &Path,
+    budget: Option<u32>,
+) -> String {
+    let budget = budget
+        .map(|b| format!(" Your turn budget is {b} turns; then a fresh session takes over with a checked handoff."))
+        .unwrap_or_default();
+    format!(
+        "The user made this session the coordinator of {name}. {}{budget} Run `nunchiro task list` first.",
+        rule_sentences(p, project)
+    )
 }
 
 /// The one refusal of every rule a session asks to change: the invariant.

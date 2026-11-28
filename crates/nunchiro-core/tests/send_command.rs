@@ -224,16 +224,6 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
             })
             .unwrap_or_default()
     };
-    let screen = || match call(
-        &home,
-        Request::Read {
-            id: seat.id.clone(),
-            after: 0,
-        },
-    ) {
-        Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
-        _ => String::new(),
-    };
     // The seat's real lock hook, as Claude runs it for a Bash call.
     let hook = |mode: &str, command: &str| {
         let mut cmd = std::process::Command::new(home::cli::path());
@@ -300,8 +290,15 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
     );
     assert!(yes["Err"].is_null(), "{yes}");
     wait_long("the yes was not approved", || cards().is_empty());
+    let told = format!("Run exactly this command once: {line}");
     wait("the seat was not told to run it", || {
-        screen().contains(&format!("Run exactly this command once: {line}"))
+        rows(&home).iter().any(|r| {
+            r.id == seat.id
+                && r.send_log
+                    .iter()
+                    .chain(&r.send_queue)
+                    .any(|s| s.content.contains(&told))
+        })
     });
     // A changed draft is not what the user saw: refused, and a new card shows it.
     let before = fs::read(&draft).unwrap();

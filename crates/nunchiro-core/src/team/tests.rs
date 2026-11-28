@@ -2108,10 +2108,19 @@ fn a_resume_in_another_mode_gets_the_current_send_rule() {
     let id = all.iter().find(|t| t.name == "Chief").unwrap().id.clone();
     team.briefed(&id, Mode::Ask);
     assert_eq!(team.resume_note(&id, Mode::Ask), None);
-    let line = team.resume_note(&id, Mode::FullShell).expect("a send-rule line");
-    assert!(line.contains("ask the user with your question tool and wait for their yes before you run it"), "{line}");
+    let line = team
+        .resume_note(&id, Mode::FullShell)
+        .expect("a send-rule line");
+    assert!(
+        line.contains(
+            "ask the user with your question tool and wait for their yes before you run it"
+        ),
+        "{line}"
+    );
     assert_eq!(team.resume_note(&id, Mode::FullShell), None, "said once");
-    let back = team.resume_note(&id, Mode::Ask).expect("back to the card rule");
+    let back = team
+        .resume_note(&id, Mode::Ask)
+        .expect("back to the card rule");
     assert!(back.contains("Never ask in chat before sending."), "{back}");
     // Not the Home lead: its brief has no send rule, so a resume sends none.
     let inbox = team.save(None, mate("Inbox", None)).unwrap();

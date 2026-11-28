@@ -566,6 +566,45 @@ impl Team {
         Ok((mate, project))
     }
 
+    /// The Home seat mode `id` was last briefed (or told the send rule) under, kept in the team folder.
+    pub(crate) fn briefed(&self, id: &str, mode: crate::home_lock::Mode) {
+        let file = self.dir.join("briefed-modes.json");
+        let mut all: std::collections::BTreeMap<String, String> = fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        all.insert(id.to_string(), crate::home_lock::name(mode).to_string());
+        if let Err(e) = serde_json::to_vec(&all)
+            .map_err(|e| e.to_string())
+            .and_then(|b| crate::store::atomic_write(&file, &b))
+        {
+            eprintln!("team: the briefed mode was not kept: {e}");
+        }
+    }
+    /// On a resume: a resumed conversation keeps the brief it read, so when the Home seat mode changed since then, the
+    /// current mode's send rule as one line (and that mode kept). Only the Home lead's Claude brief has the rule.
+    pub(crate) fn resume_note(&self, id: &str, mode: crate::home_lock::Mode) -> Option<String> {
+        let mate = self.list().ok()?.into_iter().find(|t| t.id == id)?;
+        if !(mate.lead && mate.project.is_none() && mate.kind == AgentKind::Claude) {
+            return None;
+        }
+        let file = self.dir.join("briefed-modes.json");
+        let last = fs::read(&file)
+            .ok()
+            .and_then(|b| {
+                serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&b).ok()
+            })
+            .and_then(|all| all.get(id).cloned());
+        if last.as_deref() == Some(crate::home_lock::name(mode)) {
+            return None;
+        }
+        self.briefed(id, mode);
+        Some(format!(
+            "The Home seat mode is now {}. The send rule for it: {}",
+            crate::home_lock::name(mode),
+            send_rule(mode == crate::home_lock::Mode::FullShell)
+        ))
+    }
     /// Where the teammate works, and its first prompt: the job, the memory as it is now and who else is in the room.
     /// `task` (ticket 981, a schedule): the brief ends with the task instead of "say you are ready".
     pub fn brief(
@@ -838,6 +877,16 @@ fn brief_end(task: Option<&str>, first: Option<&First>, soul: &Path) -> String {
     }
 }
 
+/// The Home lead's send rule for its mode: with a card for every send, the card is the user's yes; in Full access, shell
+/// included no card can show, so the chat ask stays before a send command.
+fn send_rule(shell_unasked: bool) -> &'static str {
+    if shell_unasked {
+        "In your current mode shell commands run without a card, so before a send command ask the user with your question tool and wait for their yes before you run it."
+    } else {
+        "Never ask in chat before sending. The Outbox card is the user's approval step. When the user wants something sent, including 'only with my approval', call the send tool as soon as the draft is ready, and the card asks them. Any send command, including one the user names, asks the user on a card before it runs, so call it when the draft is ready; never ask in chat first."
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn brief_text(
     t: &Teammate,
@@ -876,11 +925,7 @@ fn brief_text(
         };
         // The Outbox card is the user's yes; in "Full access, shell included" a shell command runs with no card, so a
         // send command keeps the chat ask there.
-        let send = if shell_unasked {
-            "In your current mode shell commands run without a card, so before a send command ask the user with your question tool and wait for their yes before you run it."
-        } else {
-            "Never ask in chat before sending. The Outbox card is the user's approval step. When the user wants something sent, including 'only with my approval', call the send tool as soon as the draft is ready, and the card asks them. Any send command, including one the user names, asks the user on a card before it runs, so call it when the draft is ready; never ask in chat first."
-        };
+        let send = send_rule(shell_unasked);
         // Ticket 1002 lane 4: the chief of staff's mail and calendar duties, for a Claude Home lead only (the seat
         // lock that backs them is Claude-only in v1).
         let tools = crate::folder_grant::tool_rules();
@@ -1390,8 +1435,17 @@ pub(crate) fn open_seat(
     }
     // As the window's start-then-prompt: the core holds the text until the agent takes input. A resumed seat was
     // briefed in its conversation already: it gets the task alone, as an open seat does.
+    // A resumed conversation keeps its old brief: a changed Home seat mode's send rule goes in first, as one line.
+    if start.resume.is_some()
+        && let Some(line) = team.resume_note(&mate.id, mode)
+    {
+        sessions.prompt_as_user(&session.id, line)?;
+    }
     match (&start.resume, task) {
-        (None, _) => sessions.prompt_as_user(&session.id, prompt)?,
+        (None, _) => {
+            team.briefed(&mate.id, mode);
+            sessions.prompt_as_user(&session.id, prompt)?
+        }
         (Some(_), Some(task)) => sessions.prompt_as_user(&session.id, task_note(task))?,
         (Some(_), None) => {}
     }

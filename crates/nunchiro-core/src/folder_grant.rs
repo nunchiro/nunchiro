@@ -99,7 +99,10 @@ pub fn to_create(text: &str, user_home: &Path, core_home: &Path, held: &[PathBuf
             .components()
             .take_while(|c| !c.as_os_str().to_string_lossy().contains(['<', '>']))
             .collect();
-        if std::fs::symlink_metadata(&cut).is_ok() || cut.to_string_lossy().chars().any(unsafe_char)
+        // A `-` name would be asked for when made anyway (`dashed`): no grant for it.
+        if std::fs::symlink_metadata(&cut).is_ok()
+            || dashed(&cut)
+            || cut.to_string_lossy().chars().any(unsafe_char)
         {
             continue;
         }
@@ -540,9 +543,6 @@ fn grep_args<'a>(args: &'a [(String, bool)], paths: &mut Vec<&'a (String, bool)>
                 // -m only stops early: a count.
                 Some(("max-count", n)) => {
                     n.parse::<u64>().ok()?;
-                }
-                None if long == "max-count" => {
-                    it.next()?.0.parse::<u64>().ok()?;
                 }
                 None if long == "regexp" => {
                     if it.next()?.1 {

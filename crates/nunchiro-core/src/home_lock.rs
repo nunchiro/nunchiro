@@ -431,6 +431,36 @@ pub fn spend(sock: &Path, token: &str, tool: &str, input: &Value) -> Result<Stri
     }
 }
 
+/// Asks the core over `sock` to stage `args` as an Outbox card for `tool` (`Request::OutboxStage`, as `nunchiro outbox
+/// stage` does): the card's words as `Reply::Text`, else an error. The hook stages a send command's card itself.
+pub fn stage(sock: &Path, token: &str, tool: &str, args: &Value) -> Result<String, String> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let mut stream = std::os::unix::net::UnixStream::connect(sock).map_err(|e| e.to_string())?;
+    let wait = Some(std::time::Duration::from_secs(5));
+    stream.set_read_timeout(wait).map_err(|e| e.to_string())?;
+    stream.set_write_timeout(wait).map_err(|e| e.to_string())?;
+    let envelope = crate::api::Envelope {
+        token: token.into(),
+        request: crate::api::Request::OutboxStage {
+            tool: tool.into(),
+            args: args.clone(),
+            source: Some("the chief's send command".into()),
+        },
+    };
+    let mut bytes = serde_json::to_vec(&envelope).map_err(|e| e.to_string())?;
+    bytes.push(b'\n');
+    stream.write_all(&bytes).map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(stream.take(65536))
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    match serde_json::from_str::<crate::api::Response>(&line).map_err(|e| e.to_string())? {
+        Ok(crate::api::Reply::Text { text }) => Ok(text),
+        Ok(_) => Err("unexpected core reply".into()),
+        Err(e) => Err(e),
+    }
+}
+
 /// The hook's stdout for a decision (none for `Mode`).
 pub fn hook_output(decision: &str, reason: &str) -> Value {
     serde_json::json!({"hookSpecificOutput": {

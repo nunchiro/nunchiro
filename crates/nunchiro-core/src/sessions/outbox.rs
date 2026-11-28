@@ -283,7 +283,7 @@ impl Sessions {
             eprintln!("outbox: approved cards not moved: {e}");
             vec![]
         }) {
-            let (Some(shown), Some(queue::OwnerAsk::Outward { tool, .. })) =
+            let (Some(shown), Some(queue::OwnerAsk::Outward { tool, args, .. })) =
                 (shown_of(&item), &item.owner)
             else {
                 continue;
@@ -300,10 +300,17 @@ impl Sessions {
                 live && self.seat_of(&lead.id).as_deref() == Some(item.session_id.as_str())
             });
             // Round 4 S-r4a: straight into that run (never `open_seat`, which could open a new seat if it ended).
+            // A send command's card: the seat runs that exact command again, and its hook spends the card.
+            let how = match args["command"].as_str().filter(|_| tool == "Bash") {
+                Some(command) => format!("Run exactly this command once: {command}"),
+                None => format!(
+                    "Send it now: call {tool} once, with exactly the arguments you staged for this card"
+                ),
+            };
             let woken = lead.is_some()
                 && self
                     .prompt_as_user(&item.session_id, format!(
-                        "The user approved Outbox card {}: {what}. Send it now: call {tool} once, with exactly the arguments you staged for this card. It is allowed once, within 10 minutes; any other call is refused."
+                        "The user approved Outbox card {}: {what}. {how}. It is allowed once, within 10 minutes; any other call is refused."
                         , item.id
                     ))
                     .is_ok();

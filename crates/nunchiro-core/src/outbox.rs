@@ -104,6 +104,9 @@ fn addresses(key: &str, v: &Value) -> Result<Vec<String>, String> {
 /// card shows (an allow list: anything else is refused, so no recipient or content can ride in unseen); each value is
 /// well formed. Returns what the card shows.
 pub fn check(tool: &str, args: &Value) -> Result<Shown, String> {
+    if tool == "Bash" {
+        return command(args);
+    }
     // The full name with its server (`mcp__<server>__<tool>`): the hash and the hook's gate are about that exact tool.
     let server = tool
         .strip_prefix("mcp__")
@@ -208,6 +211,52 @@ pub fn check(tool: &str, args: &Value) -> Result<Shown, String> {
     if shown.recipients().count() > RECIPIENTS_MAX {
         return Err(format!(
             "an Outbox card reaches at most {RECIPIENTS_MAX} recipients"
+        ));
+    }
+    Ok(shown)
+}
+
+/// A send command's card (`send_command::call`): the command, its files' hashes and the draft it sends, shown as a mail.
+fn command(args: &Value) -> Result<Shown, String> {
+    let map = args
+        .as_object()
+        .ok_or("the arguments must be one JSON object")?;
+    const KEYS: [&str; 6] = ["command", "files", "to", "cc", "subject", "body"];
+    if let Some(key) = map.keys().find(|k| !KEYS.contains(&k.as_str())) {
+        return Err(format!("`{key}` is not shown on a send command's card"));
+    }
+    let get = |key: &str| {
+        map.get(key)
+            .ok_or_else(|| format!("a send command's card needs `{key}`"))
+    };
+    one_line("command", get("command")?, 2000)?;
+    for (path, sha) in get("files")?
+        .as_object()
+        .ok_or("`files` must be an object")?
+    {
+        one_line("files", &Value::String(path.clone()), 1000)?;
+        one_line("files", sha, 64)?;
+    }
+    let shown = Shown {
+        kind: "mail",
+        op: "send_command".into(),
+        to: addresses("to", get("to")?)?,
+        cc: map
+            .get("cc")
+            .map(|v| addresses("cc", v))
+            .transpose()?
+            .unwrap_or_default(),
+        subject: one_line("subject", get("subject")?, SUBJECT_MAX)?,
+        body: map
+            .get("body")
+            .map(|v| body_text("body", v))
+            .transpose()?
+            .unwrap_or_default(),
+        ..Shown::default()
+    };
+    if shown.to.is_empty() || shown.recipients().count() > RECIPIENTS_MAX {
+        return Err(format!(
+            "a send command's card reaches 1 to {RECIPIENTS_MAX} recipients"
         ));
     }
     Ok(shown)

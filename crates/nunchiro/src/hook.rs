@@ -136,7 +136,7 @@ fn exchange(
 const PAYLOAD_MAX: u64 = 16 << 20;
 pub fn home_lock(home: &Path, args: &[String]) -> ! {
     use nunchiro_core::home_lock::{
-        Decision, NO_CARD, NO_MCP_FLAG, decide_locked, hook_output, named, spend,
+        Decision, Mode, NO_CARD, NO_MCP_FLAG, decide_locked, hook_output, named, spend, stage,
     };
     let mode = match args {
         [flag, mode, ..] if flag == "--mode" => named(mode),
@@ -175,6 +175,43 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
         };
         println!("{out}");
         std::process::exit(0);
+    }
+    // A send command the owner named (or set in Settings) runs only through its Outbox card: its exact call, spent once
+    // after the user's yes; until then the hook stages the card and refuses the run. Full access, shell included runs
+    // every shell command unasked, so the hook stays out there (that mode's page says the card is not enforced).
+    let command = input.get("command").and_then(serde_json::Value::as_str);
+    if let Some(command) = command.filter(|_| tool == "Bash" && mode != Mode::FullShell) {
+        use nunchiro_core::send_command;
+        let commands: Vec<std::path::PathBuf> = grants
+            .commands
+            .iter()
+            .cloned()
+            .chain(send_command::configured(home))
+            .collect();
+        if send_command::is_send(command, &commands) {
+            let sock = home.join("core.sock");
+            let token = env::var("NUNCHIRO_TOKEN").unwrap_or_default();
+            let out = match send_command::call(command) {
+                Err(e) => hook_output("ask", &format!("Home seat: {e}")),
+                Ok(call) => match spend(&sock, &token, &tool, &call) {
+                    Ok(_card) => hook_output(
+                        "allow",
+                        "Home seat: the owner said yes to this exact send on its Outbox card",
+                    ),
+                    Err(_) => match stage(&sock, &token, &tool, &call) {
+                        Ok(card) => hook_output(
+                            "deny",
+                            &format!(
+                                "Home seat: {card} now asks the user on an Outbox card. Do not ask in chat; when they say yes you will be told to run this exact command again."
+                            ),
+                        ),
+                        Err(e) => hook_output("deny", &format!("Home seat: {e}")),
+                    },
+                },
+            };
+            println!("{out}");
+            std::process::exit(0);
+        }
     }
     let out = match decide_locked(&tool, &input, mode, home, no_mcp) {
         Decision::Mode => None,

@@ -2088,3 +2088,35 @@ fn openers_hold_a_new_seat_by_who_opens_it() {
     assert_eq!(who(Opener::Fresh(None)), None);
     assert_eq!(who(Opener::Undo("old", "seat")), None);
 }
+
+/// A resumed conversation keeps the brief it read: when the Home seat mode changed since that brief, the current mode's
+/// send rule goes in as one line before the user's next prompt; the same mode again sends nothing.
+#[test]
+fn a_resume_in_another_mode_gets_the_current_send_rule() {
+    use crate::home_lock::Mode;
+    let home = home();
+    let team = Team::open(&home);
+    let all = team
+        .save(
+            None,
+            Teammate {
+                lead: true,
+                ..mate("Chief", None)
+            },
+        )
+        .unwrap();
+    let id = all.iter().find(|t| t.name == "Chief").unwrap().id.clone();
+    team.briefed(&id, Mode::Ask);
+    assert_eq!(team.resume_note(&id, Mode::Ask), None);
+    let line = team.resume_note(&id, Mode::FullShell).expect("a send-rule line");
+    assert!(line.contains("ask the user with your question tool and wait for their yes before you run it"), "{line}");
+    assert_eq!(team.resume_note(&id, Mode::FullShell), None, "said once");
+    let back = team.resume_note(&id, Mode::Ask).expect("back to the card rule");
+    assert!(back.contains("Never ask in chat before sending."), "{back}");
+    // Not the Home lead: its brief has no send rule, so a resume sends none.
+    let inbox = team.save(None, mate("Inbox", None)).unwrap();
+    let inbox = inbox.iter().find(|t| t.name == "Inbox").unwrap().id.clone();
+    team.briefed(&inbox, Mode::Ask);
+    assert_eq!(team.resume_note(&inbox, Mode::FullShell), None);
+    fs::remove_dir_all(home).unwrap();
+}

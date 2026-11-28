@@ -159,7 +159,11 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
         fs::create_dir_all(work.join(d)).unwrap();
     }
     let send = work.join("bin/send-mail");
-    fs::write(&send, "#!/bin/sh\ncat \"$@\" > \"$(dirname \"$0\")/../sent/$$.eml\"\n").unwrap();
+    fs::write(
+        &send,
+        "#!/bin/sh\ncat \"$@\" > \"$(dirname \"$0\")/../sent/$$.eml\"\n",
+    )
+    .unwrap();
     fs::set_permissions(&send, fs::Permissions::from_mode(0o755)).unwrap();
     let draft = work.join("drafts/reply.eml");
     fs::write(
@@ -202,7 +206,10 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
     wait("the seat did not open", || {
         rows(&home).iter().any(|s| s.label == "Chief")
     });
-    let seat = rows(&home).into_iter().find(|r| r.label == "Chief").unwrap();
+    let seat = rows(&home)
+        .into_iter()
+        .find(|r| r.label == "Chief")
+        .unwrap();
     let token = token_of(&home, &seat.id);
     let owner = fs::read_to_string(home.join("core.token")).unwrap();
     let owner = owner.trim().to_string();
@@ -275,9 +282,14 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
     let a = &card["owner"]["args"];
     assert_eq!(card["owner"]["tool"], "Bash", "{card}");
     assert_eq!(a["command"], line.as_str(), "{card}");
-    assert_eq!(a["to"], json!(["Jordan Lee <jordan@partner.example.com>"]), "{card}");
+    assert_eq!(a["to"], json!(["jordan@partner.example.com"]), "{card}");
     assert_eq!(a["subject"], "Re: Can we find an hour next week?", "{card}");
-    assert!(a["body"].as_str().is_some_and(|b| b.contains("Tuesday 8 Dec")), "{card}");
+    assert!(
+        a["body"]
+            .as_str()
+            .is_some_and(|b| b.contains("Tuesday 8 Dec")),
+        "{card}"
+    );
     // The same run asked again is the same card.
     assert_eq!(hook("ask", &line), "deny");
     assert_eq!(cards().len(), 1);
@@ -293,7 +305,11 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
     });
     // A changed draft is not what the user saw: refused, and a new card shows it.
     let before = fs::read(&draft).unwrap();
-    fs::write(&draft, "To: someone@else.example.com\nSubject: Other\n\nOther text\n").unwrap();
+    fs::write(
+        &draft,
+        "To: someone@else.example.com\nSubject: Other\n\nOther text\n",
+    )
+    .unwrap();
     assert_eq!(hook("ask", &line), "deny");
     fs::write(&draft, &before).unwrap();
     // Exactly that command on exactly that draft runs once; a replay is refused.

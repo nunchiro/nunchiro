@@ -28,19 +28,23 @@ const LOG_KEEP: usize = 64 * 1024;
 
 /// Where a judge may write besides its worktree: the temp folders (`$TMPDIR` too) and `/dev`.
 const WRITABLE: [&str; 4] = ["/tmp", "/private/tmp", "/private/var/folders", "/dev"];
-/// And the common build caches, under the user's home.
-const CACHES: [&str; 8] = [
-    ".cargo",
-    ".rustup",
+/// And the build caches' data folders, under the user's home: never a tool's binaries, its env or config files, nor a
+/// toolchain (those run later, outside the sandbox).
+const CACHES: [&str; 7] = [
+    ".cargo/registry",
+    ".cargo/git",
+    ".gradle/caches",
+    ".m2/repository",
     ".npm",
-    "Library/pnpm",
-    ".cache",
+    "Library/pnpm/store",
     "Library/Caches",
-    ".gradle",
-    ".m2",
 ];
+/// Files no judge reads, wherever they are: every Nunchiro home's owner token (any copy of a home included).
+const SECRET_NAMES: [&str; 1] = ["core.token"];
 /// What it may never read or write, under the user's home (as seats are denied), besides the core's home.
-const SECRETS: [&str; 12] = [
+const SECRETS: [&str; 14] = [
+    ".cargo/credentials.toml",
+    ".cargo/credentials",
     ".claude",
     ".codex",
     ".ssh",
@@ -232,6 +236,12 @@ fn profile(home: &Path, user: &Path, tree: &Path) -> Result<String, String> {
     let mut writable: Vec<PathBuf> = WRITABLE.iter().map(PathBuf::from).collect();
     writable.extend(std::env::var_os("TMPDIR").map(|t| canon(Path::new(&t))));
     writable.extend(CACHES.iter().map(|c| canon(user).join(c)));
+    // Cargo's target folder when the environment names one, unless it sits in a dot folder of the home (a tool's own).
+    writable.extend(
+        std::env::var_os("CARGO_TARGET_DIR")
+            .map(|t| canon(Path::new(&t)))
+            .filter(|t| !in_dot_folder(t, user)),
+    );
     writable.push(tree.clone());
     let allow = writable
         .iter()
@@ -247,7 +257,25 @@ fn profile(home: &Path, user: &Path, tree: &Path) -> Result<String, String> {
             quoted(&tree)?
         ));
     }
+    for name in SECRET_NAMES {
+        s.push_str(&format!(
+            "(deny file-read* file-write* (regex #\"/{}$\"))\n",
+            name.replace('.', "\\.")
+        ));
+    }
     Ok(s)
+}
+
+/// Whether `path` is inside a dot folder of the user's home (`~/.cargo`, `~/.config`, ...) or is the home itself.
+fn in_dot_folder(path: &Path, user: &Path) -> bool {
+    let user = canon(user);
+    match path.strip_prefix(&user) {
+        Ok(rest) => rest
+            .components()
+            .next()
+            .is_none_or(|c| c.as_os_str().to_string_lossy().starts_with('.')),
+        Err(_) => false,
+    }
 }
 
 /// The processes of a run: its session, its group, and the children of any process already seen (one that called
@@ -273,7 +301,16 @@ fn record(root: i32) {
             let Ok((ppid, sid, group, id)) = crate::peer::facts(pid) else {
                 continue;
             };
-            if pid == root || sid == root || group == root || ppid == root || seen.contains(&ppid) {
+            // A process seen leads its own session or group after `setsid`: what it starts there is the run's too, also
+            // once its parent is gone.
+            if pid == root
+                || sid == root
+                || group == root
+                || ppid == root
+                || seen.contains(&ppid)
+                || seen.contains(&sid)
+                || seen.contains(&group)
+            {
                 found.insert(pid, id);
             }
         }
@@ -302,7 +339,9 @@ fn kill_all(root: i32) {
     }
     for (pid, id) in seen {
         if crate::peer::facts(pid).is_ok_and(|(_, _, _, now)| now == id) {
+            // Its group too: a `setsid` child leads one, and what it started stays in it.
             unsafe {
+                libc::killpg(pid, libc::SIGKILL);
                 libc::kill(pid, libc::SIGKILL);
             }
         }
@@ -498,7 +537,7 @@ mod tests {
                 &crate::store::new_id().unwrap()[..8]
             ));
         fs::create_dir_all(dir.join("Library/LaunchAgents")).unwrap();
-        fs::create_dir_all(dir.join(".cargo")).unwrap();
+        fs::create_dir_all(dir.join(".cargo/registry")).unwrap();
         fs::canonicalize(dir).unwrap()
     }
 
@@ -621,13 +660,19 @@ mod tests {
             &crate::store::new_id().unwrap()[..8]
         ));
         let ok = format!(
-            "touch inside && rm inside && touch '{}' && touch '{}/.cargo/built'",
+            "touch inside && rm inside && touch '{}' && touch '{}/.cargo/registry/built'",
             tmp.display(),
             user.display()
         );
         run_as(&ok, &trees, &home, &user, limit, &log).unwrap();
-        assert!(tmp.exists() && user.join(".cargo/built").exists());
-        for target in [".zshenv", "Library/LaunchAgents/x.plist"] {
+        assert!(tmp.exists() && user.join(".cargo/registry/built").exists());
+        // A login file, a launch agent, and the tool files that run later (cargo's env and config, a cargo binary).
+        for target in [
+            ".zshenv",
+            "Library/LaunchAgents/x.plist",
+            ".cargo/env",
+            ".cargo/config.toml",
+        ] {
             let e = run_as(
                 &format!("echo bad > '{}'", user.join(target).display()),
                 &trees,
@@ -693,6 +738,74 @@ mod tests {
             "the setsid child {pid} survived"
         );
         let _ = fs::remove_file(pidfile);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A `setsid` child's own child, left behind when that child exits (its parent is then launchd), is still the run's:
+    /// it is killed when the run ends.
+    #[test]
+    fn a_setsid_childs_child_does_not_outlive_the_run() {
+        let (root, home, trees) = scene("grandchild");
+        let log = home.join("judge/t1.log");
+        let pidfile = std::env::temp_dir().join(format!(
+            "judge-gpid-{}",
+            &crate::store::new_id().unwrap()[..8]
+        ));
+        let script = format!(
+            "python3 -c 'import os,time\nos.setsid()\nif os.fork() == 0:\n    open(\"{}\",\"w\").write(str(os.getpid()))\n    time.sleep(60)\ntime.sleep(0.5)' & sleep 1.5",
+            pidfile.display()
+        );
+        run(&script, &trees, &home, Duration::from_secs(20), &log).unwrap();
+        let pid: i32 = fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(3);
+        // SAFETY: signal 0 only asks whether the process exists.
+        while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_ne!(
+            unsafe { libc::kill(pid, 0) },
+            0,
+            "the setsid child's child {pid} survived"
+        );
+        let _ = fs::remove_file(pidfile);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// No judge reads a Nunchiro owner token, wherever it lies (another home, a copy of one).
+    #[test]
+    fn no_core_token_is_read_anywhere() {
+        let (root, home, trees) = scene("anytoken");
+        let other = std::env::temp_dir().join(format!(
+            "judge-rc-{}",
+            &crate::store::new_id().unwrap()[..8]
+        ));
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("core.token"), "rc-secret").unwrap();
+        fs::write(other.join("plain.txt"), "fine").unwrap();
+        let log = home.join("judge/t1.log");
+        run(
+            &format!("cat '{}/plain.txt'", other.display()),
+            &trees,
+            &home,
+            Duration::from_secs(20),
+            &log,
+        )
+        .unwrap();
+        let e = run(
+            &format!("cat '{}/core.token'", other.display()),
+            &trees,
+            &home,
+            Duration::from_secs(20),
+            &log,
+        )
+        .unwrap_err();
+        assert!(e.contains("failed"), "{e}");
+        assert!(!fs::read_to_string(&log).unwrap().contains("rc-secret"));
+        let _ = fs::remove_dir_all(other);
         let _ = fs::remove_dir_all(root);
     }
 

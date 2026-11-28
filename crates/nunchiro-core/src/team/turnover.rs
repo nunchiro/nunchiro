@@ -78,8 +78,8 @@ pub enum How {
     Anyway,
     /// A failed start's "Retry": the note is checked again and the fresh session started again; nothing is asked.
     Retry,
-    /// "Keep this session" (a failed start) and "Keep" (a session past its budget when named): its budget is raised
-    /// once by the place's setting, and the card goes.
+    /// "Keep this session" (a failed start) and "Keep" (a session past its budget when named): its limit becomes its
+    /// turns now plus one budget of the place's setting, and the card goes.
     Keep,
 }
 
@@ -506,8 +506,10 @@ fn turn_over(
         ) {
             return Err("there is no turnover card to answer".into());
         }
+        // Its limit becomes its turns now plus one budget, however far past it is.
         with(home, |d| {
-            *d.kept.entry(old.id.clone()).or_default() += u64::from(budget.unwrap_or(0))
+            let kept = d.kept.entry(old.id.clone()).or_default();
+            *kept = (*kept + u64::from(budget.unwrap_or(0))).max(turn);
         });
         show(home, &old.id, None);
         return Ok(None);
@@ -590,10 +592,31 @@ fn turn_over(
     }
     // The start's own checks (a plugin's, the memory hold), as the user's Start runs them; a hold is waited out.
     let start = fresh_start(lock()?, &old);
-    let held = unheld(registry, home, &key, &old.id, turn, asked, || {
+    let start_failed = |reason: String| {
+        show(
+            home,
+            &old.id,
+            Some(Turnover::StartFailed {
+                turn,
+                asked,
+                at: crate::queue::now_ms(),
+                reason,
+                anyway,
+            }),
+        );
+    };
+    let held = match unheld(registry, home, &key, &old.id, turn, asked, || {
         crate::plugins::check_start(home, crate::plugins::Asker::Owner, &start)?;
         crate::pressure::check_start(&start, crate::pressure::Who::Window, false, "window start")
-    })?;
+    }) {
+        Ok(held) => held,
+        // A check that refuses the start (a plugin's) is a failed start: its card, nothing asked again.
+        Err(e) if still(&*lock()?) => {
+            start_failed(e);
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
     // A hold took time: the tasks may have changed, so the note is checked again.
     if held {
         checked = check(&note, asked, &open_tasks()?);
@@ -626,17 +649,7 @@ fn turn_over(
         Ok(opened) => opened,
         // No fresh session: the old one keeps coordinating, and nothing is asked again until the user picks.
         Err(e) if still(&*lock()?) => {
-            show(
-                home,
-                &old.id,
-                Some(Turnover::StartFailed {
-                    turn,
-                    asked,
-                    at: crate::queue::now_ms(),
-                    reason: e,
-                    anyway,
-                }),
-            );
+            start_failed(e);
             return Ok(None);
         }
         Err(e) => return Err(e),

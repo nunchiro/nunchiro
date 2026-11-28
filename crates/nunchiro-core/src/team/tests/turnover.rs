@@ -835,3 +835,147 @@ fn held_start_child() {
     });
     cleanup(reg, home, proj);
 }
+
+/// An approved, switched-on plugin whose check refuses every new session (`session.start.before`, refuse on error).
+fn refusing_gate(home: &Path) {
+    let dir = home.join("plugins/gatekeep");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("plugin.toml"),
+        "id = \"gatekeep\"\nname = \"Gatekeep\"\nversion = \"1.0.0\"\nabout = \"Refuses new sessions.\"\n\n[[gate]]\nname = \"start\"\non = \"session.start.before\"\ncommand = [\"/bin/sh\", \"gate.sh\"]\non_error = \"refuse\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("gate.sh"),
+        "printf '{\"allow\": false, \"reason\": \"no new sessions today\"}\\n'\n",
+    )
+    .unwrap();
+    let view = crate::approval::status(home, "plugin:gatekeep").unwrap();
+    crate::approval::grant(
+        home,
+        "plugin:gatekeep",
+        crate::approval::Level::Read,
+        &view.hash,
+    )
+    .unwrap();
+    fs::write(home.join("plugins.json"), "{\"on\":[\"gatekeep\"]}").unwrap();
+    let settings = home.join("settings.json");
+    let mut v: serde_json::Value = fs::read(&settings)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    v["script_widgets"] = true.into();
+    fs::write(&settings, v.to_string()).unwrap();
+}
+
+/// A plugin's check that refuses the fresh start is a failed start like any other: one ask, then the card with the
+/// plugin's reason, and the old session keeps coordinating; the loop asks nothing again.
+#[test]
+fn a_refusing_start_check_shows_the_failed_start_card_after_one_ask() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (lead, log) = fake_lead(&home, &proj, ", \"held\"");
+    let open = task(&home, &proj, &lead, "the 100 ms check");
+    let reg = std::sync::Arc::new(std::sync::Mutex::new(Sessions::open(&home).unwrap()));
+    let asks = || {
+        fs::read_to_string(&log)
+            .unwrap_or_default()
+            .matches("turn budget as coordinator")
+            .count()
+    };
+    let pass = || {
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        turnover::watch(&reg);
+    };
+    ticking(&reg, || {
+        let old = plain_coordinator(&reg, &home, &proj);
+        crate::ledger::Ledger::open(&home)
+            .set_rule(&proj, |p| {
+                p.turn_budget = 2;
+                Ok(())
+            })
+            .unwrap();
+        pass(); // seen below its budget
+        refusing_gate(&home);
+        reg.lock()
+            .unwrap()
+            .prompt_as_user(&old, "say:more".into())
+            .unwrap();
+        until("the turn ended", || {
+            let s = reg.lock().unwrap();
+            s.queue.attention(&old).completion_seq == 2 && s.seat_idle(&old)
+        });
+        pass();
+        until("asked for its note", || asks() == 1);
+        let file = proj.join(turnover::NOTE);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, format!("{}\n", open.id)).unwrap();
+        fs::write(log.with_extension("log.go"), "").unwrap();
+        until("the start failed", || {
+            matches!(
+                turnover::shown(&home, &old),
+                Some(Turnover::StartFailed { .. })
+            )
+        });
+        let Some(Turnover::StartFailed { reason, .. }) = turnover::shown(&home, &old) else {
+            unreachable!()
+        };
+        assert!(reason.contains("Gatekeep"), "the plugin's reason: {reason}");
+        for _ in 0..3 {
+            pass();
+        }
+        assert_eq!(asks(), 1, "asked once");
+        assert!(matches!(
+            turnover::shown(&home, &old),
+            Some(Turnover::StartFailed { .. })
+        ));
+        assert_eq!(
+            crate::ledger::Ledger::open(&home).coordinator(&proj),
+            Some(old.clone())
+        );
+    });
+    let reg = std::sync::Arc::try_unwrap(reg).ok().unwrap();
+    cleanup(reg, home, proj);
+}
+
+/// Keep on a session far past its budget raises its limit to its turns plus one budget: one press clears it.
+#[test]
+fn one_keep_clears_a_session_far_past_its_budget() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (_lead, _log) = fake_lead(&home, &proj, "");
+    let reg = std::sync::Arc::new(std::sync::Mutex::new(Sessions::open(&home).unwrap()));
+    let pass = || {
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        turnover::watch(&reg);
+    };
+    ticking(&reg, || {
+        let old = plain_coordinator(&reg, &home, &proj);
+        for n in 2..=5 {
+            reg.lock()
+                .unwrap()
+                .prompt_as_user(&old, format!("say:turn {n}"))
+                .unwrap();
+            until("the turn ended", || {
+                let s = reg.lock().unwrap();
+                s.queue.attention(&old).completion_seq == n && s.seat_idle(&old)
+            });
+        }
+        crate::ledger::Ledger::open(&home)
+            .set_rule(&proj, |p| {
+                p.turn_budget = 2;
+                Ok(())
+            })
+            .unwrap();
+        pass();
+        assert_eq!(
+            turnover::shown(&home, &old),
+            Some(Turnover::Past { turn: 5, budget: 2 })
+        );
+        turnover::window(&reg, &old, How::Keep).unwrap();
+        pass();
+        assert_eq!(turnover::shown(&home, &old), None, "one Keep is enough");
+    });
+    let reg = std::sync::Arc::try_unwrap(reg).ok().unwrap();
+    cleanup(reg, home, proj);
+}

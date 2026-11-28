@@ -17813,7 +17813,7 @@
       "type": "object"
     }
   },
-  "$id": "https://raw.githubusercontent.com/develku/nunchiro/main/docs/api/nunchiro-api.schema.json",
+  "$id": "https://raw.githubusercontent.com/nunchiro/nunchiro/main/docs/api/nunchiro-api.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "anyOf": [
     {

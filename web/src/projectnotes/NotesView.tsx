@@ -2,7 +2,7 @@
 // project's .nunchiro/notes/ files; Open folder shows them in Finder.
 import type { T } from '../i18n';
 import { basename } from '../tree';
-import { NOTES_DIR, useNotesNow } from './projectNotes';
+import { NOTES_DIR, useNotesNow, type LineState } from './projectNotes';
 import './projectNotes.css';
 
 /** "2026-11-29" as the mockup's "11-29"; a time stays as it is. */
@@ -14,6 +14,9 @@ function when(at: string) {
   const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   return date === iso && time ? time : short(date);
 }
+
+/** A line's source as the record has it; a line the record does not hold never shows a source of its own. */
+const lineSource = (t: T, state: LineState, source: string) => (state === 'file' ? t('pnotes.fileEdit') : state === 'changed' ? t('pnotes.changed') : source);
 
 export const DocIcon = ({ size = 16 }: { size?: number }) => (
   <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
@@ -61,7 +64,9 @@ export function NotesView({ t, project }: { t: T; project: string }) {
                 <div className="nv-row" key={i}>
                   <span className="d">{short(d.date)}</span>
                   <span className="tx">{d.text}</span>
-                  <span className="s">{d.source}</span>
+                  <span className="s" data-line={d.state}>
+                    {lineSource(t, d.state, d.source)}
+                  </span>
                 </div>
               ))}
             </section>
@@ -90,7 +95,9 @@ export function NotesView({ t, project }: { t: T; project: string }) {
               <div className="nv-row" key={i}>
                 <span className="d">{when(p.at)}</span>
                 <span className="tx">{p.text}</span>
-                <span className="s">{p.who}</span>
+                <span className="s" data-line={p.state}>
+                  {lineSource(t, p.state, p.who)}
+                </span>
               </div>
             ))}
           </section>

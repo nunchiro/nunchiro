@@ -435,6 +435,7 @@ impl Sessions {
                                 &place,
                                 &format!("{question} {picked}"),
                                 "your card",
+                                None,
                             )?;
                         }
                         format!(

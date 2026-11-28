@@ -2562,11 +2562,16 @@
       "type": "object"
     },
     "Decision": {
+      "description": "Where a line of a file stands against the core's record: `core` (its own, unchanged), `changed` (a core line\nwhose words were changed in the file) or `file` (written in the file, not through Nunchiro).",
       "properties": {
         "date": {
           "type": "string"
         },
         "source": {
+          "description": "The record's source; empty for a `changed` or `file` line.",
+          "type": "string"
+        },
+        "state": {
           "type": "string"
         },
         "text": {
@@ -2576,7 +2581,8 @@
       "required": [
         "date",
         "text",
-        "source"
+        "source",
+        "state"
       ],
       "type": "object"
     },
@@ -6798,17 +6804,23 @@
         "at": {
           "type": "string"
         },
+        "state": {
+          "description": "As `Decision::state`.",
+          "type": "string"
+        },
         "text": {
           "type": "string"
         },
         "who": {
+          "description": "The record's writer; empty for a `changed` or `file` line.",
           "type": "string"
         }
       },
       "required": [
         "at",
         "text",
-        "who"
+        "who",
+        "state"
       ],
       "type": "object"
     },
@@ -7194,6 +7206,13 @@
               },
               "type": "array"
             },
+            "off": {
+              "description": "The asked places whose notes the user undid (the place menu offers Turn on).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "type": {
               "const": "project_notes",
               "type": "string"
@@ -7201,7 +7220,8 @@
           },
           "required": [
             "type",
-            "notes"
+            "notes",
+            "off"
           ],
           "type": "object"
         },

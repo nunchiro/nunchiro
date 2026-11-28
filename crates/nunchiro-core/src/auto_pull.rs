@@ -48,12 +48,17 @@ pub(crate) fn origin_default(project: &Path) -> Result<String, String> {
 }
 
 /// Whether `git status --porcelain` output shows a change, the place's own rules file (`.nunchiro/playbook.toml`,
-/// which Settings writes) aside.
+/// which Settings writes) and its project notes (the three files `project_notes` writes) aside.
 fn dirty(status: &str) -> bool {
-    status.lines().any(|l| {
-        l.get(3..)
-            .is_some_and(|path| path != ".nunchiro/playbook.toml")
-    })
+    const CORE_FILES: [&str; 4] = [
+        ".nunchiro/playbook.toml",
+        ".nunchiro/notes/decisions.md",
+        ".nunchiro/notes/roadmap.md",
+        ".nunchiro/notes/progress.md",
+    ];
+    status
+        .lines()
+        .any(|l| l.get(3..).is_some_and(|path| !CORE_FILES.contains(&path)))
 }
 
 /// Fast-forwards `project` when it qualifies. An Err (no origin, offline, a diverged branch) changes nothing; `pass` logs it.
@@ -127,6 +132,15 @@ mod tests {
             "?? .nunchiro/playbook.toml\n?? .nunchiro/other.toml\n"
         ));
         assert!(super::dirty(" M src/main.rs\n"));
+    }
+    /// The project notes the core writes (project_notes.rs) leave it clean too, exactly those three files.
+    #[test]
+    fn the_project_notes_leave_a_checkout_clean() {
+        assert!(!super::dirty(
+            "?? .nunchiro/notes/decisions.md\n?? .nunchiro/notes/roadmap.md\n M .nunchiro/notes/progress.md\n"
+        ));
+        assert!(super::dirty("?? .nunchiro/notes/other.md\n"));
+        assert!(super::dirty("?? .nunchiro/notes/decisions.md.bak\n"));
     }
 
     use super::*;

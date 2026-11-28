@@ -959,6 +959,7 @@ pub(crate) fn serve(
                         &view.task.place,
                         &format!("Judge passed · {}", view.task.title),
                         "core",
+                        false,
                     );
                     if revision_of(&view.task).as_deref() != Some(revision.as_str()) {
                         return Err(format!(

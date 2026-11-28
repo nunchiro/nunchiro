@@ -37,6 +37,8 @@ pub enum Reply {
     /// Project notes (project_notes.rs): the notes of the asked projects that have them.
     ProjectNotes {
         notes: Vec<crate::project_notes::View>,
+        /// The asked places whose notes the user undid (the place menu offers Turn on).
+        off: Vec<std::path::PathBuf>,
     },
     // v1a-06
     MachineDetails {

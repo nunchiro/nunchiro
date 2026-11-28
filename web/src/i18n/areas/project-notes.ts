@@ -29,6 +29,13 @@ declare module '../index' {
     'pnotes.err.link': true;
     'pnotes.err.notDesigning': true;
     'pnotes.err.changed': true;
+    'pnotes.err.unreadable': true;
+    'pnotes.err.tooBig': true;
+    'pnotes.err.written': true;
+    'pnotes.err.record': true;
+    'pnotes.fileEdit': true;
+    'pnotes.changed': true;
+    'pnotes.turnOn': true;
   }
 }
 
@@ -44,7 +51,7 @@ export const en = {
   'pnotes.roadmapEmpty': "No milestones yet.",
   'pnotes.notStarted': "not started",
   'pnotes.progress': "Progress log",
-  'pnotes.progressNote': "one line per turn and handover",
+  'pnotes.progressNote': "one line per handover and judge pass",
   'pnotes.progressEmpty': "Nothing logged yet.",
   'pnotes.row': "Project notes",
   'pnotes.updated': "updated {time}",
@@ -59,4 +66,11 @@ export const en = {
   'pnotes.err.link': "The project's .nunchiro/notes folder or one of its files is a link, so Nunchiro left it alone.",
   'pnotes.err.notDesigning': "This project is not designing first any more.",
   'pnotes.err.changed': "{file} changed since Nunchiro wrote it, so the project notes were kept. Delete .nunchiro/notes by hand if you want them gone.",
+  'pnotes.err.unreadable': "Nunchiro cannot read {file}, so it left the project notes alone.",
+  'pnotes.err.tooBig': "{file} is too large for Nunchiro to add to, so it left it alone.",
+  'pnotes.err.written': "The project notes were written to since they started, so Undo no longer deletes them. Delete .nunchiro/notes by hand if you want them gone.",
+  'pnotes.err.record': "Nunchiro cannot read its own record of the project notes, so it changed nothing.",
+  'pnotes.fileEdit': "edited in the file",
+  'pnotes.changed': "changed in the file",
+  'pnotes.turnOn': "Project notes are off for this place \u00b7 Turn on",
 };

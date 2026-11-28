@@ -40,7 +40,7 @@ import { askNew, quickStartNoted } from '../NewSession';
 import { isRoomTab, roomOfTab } from '../room/room';
 import { closeTeamTab } from '../lead/team';
 import { closeSchedTab, NEW_SCHEDULE, openSchedules, SCHED_TAB } from '../schedule/schedules';
-import { closeNotes, NOTES_TAB } from '../projectnotes/projectNotes';
+import { closeNotes, notesCommands, NOTES_TAB } from '../projectnotes/projectNotes';
 import { closeHistTab, HIST_TAB, openHistory } from '../history/history';
 import { BROWSER_TAB, closeBrowserTab as closeCentreBrowser, openBrowserTab } from '../pane/browser/view/centreTab'; // ticket 997 L1
 import { agentOff } from '../settings/agents/newDefaults';
@@ -419,6 +419,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     // A row menu offers "Hand to a bot…" only once there is a bot: with none, the tree's menus are as they were.
     ...worktreeCommands(wt, current, projectList[0]?.project ?? null, t).map((c) => (c.id === 'worktree.hand' && !team.teammates.length ? { ...c, menu: false } : c)), // V2-8a; rc2b-fb: with the window's language
     ...leaderCommands(pt, current, team, t), // ticket 990: Add a leader to this project…
+    ...notesCommands(pt.menuProject ?? current?.project, t, (text) => setPaneNote(text)), // project notes: Turn on
     ...coordinatorCommands(core, team, sessions, current, t, (text) => setPaneNote(text)), // lead structure F1: Coordinate from this session
     // Ticket 473: translated; Palette's rank reads `name`, not the title's shape.
     ...ordered.map((s) => ({ id: `session.open.${s.id}`, title: t('palette.goTo', { name: sessionName(s), project: base(s.project) }) + tell(s), name: sessionName(s), state: paletteState(s), branch: wt.list.find((l) => l.path === s.cwd)?.branch || undefined, run: () => open(s.id) })),

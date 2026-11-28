@@ -1,5 +1,5 @@
 // Window shell (spec Window (v1a), R8 final): left icon bar | left sidebar | centre | right icon bar.
-import { setOwnerItems } from './projectnotes/projectNotes';
+import { setOwnerItems, useNotesOff } from './projectnotes/projectNotes';
 import { lineError, OwnWords, rawError, type Note } from './errors';
 import { PermissionSheet } from './approval/PermissionSheet';
 import { usePluginCommands, withPluginKeys } from './plugins/commands';
@@ -540,10 +540,11 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   // Ticket 570 and 377 (F4): while the modifiers of a jump key are held for 200 ms, the tabs and tree rows show ⌘1-9 and the project rows ⌃1-9 (the real bindings).
   useHeldKeys(bindings);
   const registryVersion = useRegistry(); // ticket 170: a page registered later adds its palette entries
+  const notesOff = useNotesOff(); // the place menu's Turn on follows the places whose notes are off
   const commands: Command[] = useMemo(
     () => buildCommands({ ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs: pj.visible, selectProject, selected: pj.selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, resume, bars, paneSession, paneState, foldKey, toggleBoard, setSearchFocus, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage,  splitRef, setSettingsFocus, pt, wt, projectList, team, notify }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ordered, board, ownerList, tabs, pj.visible, pj.selected, projectPaths, canReopen, active, open, onAction, editing, layout, finish, runOp, store, current /* v1b-03 */, bars /* v1a-48 */, fold.folded.join('\n') /* v1a-60 */, diff, pt.tree, pt.menuProject, pt.edit, pt.setAsk, pt.setPicking, wt.list, wt.selected, sideChats, t, registryVersion /* ticket 170 */, overlay /* v25f */, team /* ticket 990 */],
+    [notesOff, ordered, board, ownerList, tabs, pj.visible, pj.selected, projectPaths, canReopen, active, open, onAction, editing, layout, finish, runOp, store, current /* v1b-03 */, bars /* v1a-48 */, fold.folded.join('\n') /* v1a-60 */, diff, pt.tree, pt.menuProject, pt.edit, pt.setAsk, pt.setPicking, wt.list, wt.selected, sideChats, t, registryVersion /* ticket 170 */, overlay /* v25f */, team /* ticket 990 */],
   );
   const plugins = usePluginCommands({ core, t, open: palette, current, composer, note: setPaneNote });
   const pluginCommands = plugins.commands;

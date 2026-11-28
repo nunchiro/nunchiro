@@ -487,7 +487,26 @@ impl Sessions {
         meta.draft_home = self.drafts_home.get(&meta.id).cloned(); // home.rs
         meta.take_back = live && self.taken_back_row(&meta.id).is_some(); // home.rs
         meta.turnover = crate::team::turnover::shown(&self.home, &meta.id);
-        meta.design_first = live && crate::project_notes::design_shown(&self.home, &meta.id);
+        // Design first is the place's: its current coordinator shows the line.
+        let place = self.session_place(&meta.id).ok();
+        meta.design_first = live
+            && place.as_ref().is_some_and(|p| {
+                crate::project_notes::designing(&self.home, p)
+                    && self
+                        .coordinator_key(p)
+                        .and_then(|k| self.seat_of(&k))
+                        .as_deref()
+                        == Some(meta.id.as_str())
+            });
+        // The start line's Undo is offered only until the next write to the notes.
+        if let Some(crate::team::turnover::Turnover::TookOver { notes_started, .. }) =
+            &mut meta.turnover
+            && *notes_started
+        {
+            *notes_started = place
+                .as_ref()
+                .is_some_and(|p| crate::project_notes::undo_open(&self.home, p));
+        }
         // Type in terminal: the agent's box is on a current screen and nothing asks.
         meta.at_box = live
             && !blocked

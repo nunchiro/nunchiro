@@ -265,13 +265,11 @@ pub enum Op {
     NotesRead {
         projects: Vec<PathBuf>,
     },
-    /// Project notes: `what` is `undo` (the start line's Undo) or, from the coordinator session that heard it, `approve` (the
-    /// direction) or `just-do-it` (design first off).
+    /// Project notes: `what` is `undo` (the start line's Undo), `on` (the place menu's Turn on), `approve` (the
+    /// direction) or `just-do-it` (design first off), for the place.
     Notes {
         what: String,
         project: PathBuf,
-        #[serde(default)]
-        session: Option<String>,
     },
     /// Ticket 992 rule 6: the user picked a level on a seat's row. The running seat does not change; the level is
     /// kept for the teammate's next task (`None` takes the pick back). The window then offers the lesson as a note
@@ -645,7 +643,7 @@ impl Team {
                     None => rules,
                 };
                 // The project notes' paths (never their content), once the place has them.
-                match crate::project_notes::paths_line(p) {
+                match crate::project_notes::paths_line(home, p, false) {
                     Some(notes) => format!("{rules} {notes}"),
                     None => rules,
                 }
@@ -1975,17 +1973,25 @@ pub fn window(
             fresh_lead(registry, &id, how, HANDOVER_WAIT).map(Opened::reply)
         }
         Op::TeamTurnover { session, how } => turnover::window(registry, &session, how),
-        Op::NotesRead { projects } => Ok(Reply::ProjectNotes {
-            notes: projects
+        Op::NotesRead { projects } => {
+            let places: Vec<PathBuf> = projects
                 .iter()
-                .filter_map(|p| crate::project_notes::view(&fs::canonicalize(p).ok()?))
-                .collect(),
-        }),
-        Op::Notes {
-            what,
-            project,
-            session,
-        } => crate::project_notes::window(registry, home, &what, &project, session.as_deref()),
+                .filter_map(|p| fs::canonicalize(p).ok())
+                .collect();
+            Ok(Reply::ProjectNotes {
+                notes: places
+                    .iter()
+                    .filter_map(|p| crate::project_notes::view(home, p))
+                    .collect(),
+                off: places
+                    .into_iter()
+                    .filter(|p| crate::project_notes::is_off(home, p))
+                    .collect(),
+            })
+        }
+        Op::Notes { what, project } => {
+            crate::project_notes::window(registry, home, &what, &project)
+        }
         Op::TeamBrief { id } => {
             team.brief(&id, None)
                 .map(|(teammate, project, prompt)| Reply::TeamBrief {

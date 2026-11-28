@@ -945,10 +945,10 @@ pub(crate) fn pass(
                 }
                 Err(e) => {
                     // A memory hold has its own once-per-task line (`pressure::check_once`).
-                    if !e
-                        .strip_prefix("skipped: ")
-                        .is_some_and(crate::pressure::is_held)
-                    {
+                    // So does design first: it holds until the user approves.
+                    if !e.strip_prefix("skipped: ").is_some_and(|e| {
+                        crate::pressure::is_held(e) || e == crate::project_notes::DESIGN_HOLD
+                    }) {
                         eprintln!("auto-advance: task {}: {e}", task.id);
                     }
                     if !e.starts_with("skipped") {
@@ -1286,7 +1286,16 @@ pub(crate) fn in_core(
                     id: lead.into(),
                     project: sessions.session_of(lead)?.project,
                 };
-                let launch = sessions.launch_as(Some(&caller), session, false)?;
+                // Design first holds the start as "skipped": no try is used, and a pass after the approval starts it.
+                let launch = sessions
+                    .launch_as(Some(&caller), session, false)
+                    .map_err(|e| {
+                        if e == crate::project_notes::DESIGN_HOLD {
+                            format!("skipped: {e}")
+                        } else {
+                            e
+                        }
+                    })?;
                 (caller, launch.with_folder(folder))
             };
             let mut launch = launch.prepare()?;

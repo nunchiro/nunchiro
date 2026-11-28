@@ -535,6 +535,27 @@ impl Sessions {
         self.revision.load(std::sync::atomic::Ordering::SeqCst) + self.queue.revision()
     }
     pub fn handle(&mut self, request: Request) -> Response {
+        // Project notes (project_notes.rs): the user's composer send and Ctrl+Enter are heard (a decision's source, "design
+        // it with me first"), once accepted. An agent's send never reaches here (`handle_agent` answers it).
+        let said = match &request {
+            Request::SendText {
+                id,
+                text,
+                composer: true,
+                ..
+            }
+            | Request::SteerNow { id, text, .. } => Some((id.clone(), text.clone())),
+            _ => None,
+        };
+        let reply = self.handle_request(request);
+        if reply.is_ok()
+            && let Some((id, text)) = said
+        {
+            crate::project_notes::heard(self, &id, &text);
+        }
+        reply
+    }
+    fn handle_request(&mut self, request: Request) -> Response {
         // Any request may change what the snapshot reads without a save (an Outbox yes, a draft brought home, a
         // setting); only the reads a window repeats while idle are left out.
         if !matches!(
@@ -857,9 +878,6 @@ impl Sessions {
                 }
                 if composer {
                     self.composer_live(&id)?;
-                    // Project notes: the user's own words to a session (a decision's source), and "design it with me
-                    // first" to a coordinator (project_notes.rs).
-                    crate::project_notes::heard(self, &id, &text);
                     // Look 11-17 v5 item 1 (rule b): typed into a start question, the text's Enter answers it ("No,
                     // exit" ends Claude). Held as the first prompt is held, and delivered once the input box is back.
                     // Look 1117 v13 N13-S2-3: so is a send while any request waits, seen or not: held, never typed.

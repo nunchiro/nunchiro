@@ -1,13 +1,18 @@
 //! Project notes: three plain Markdown files in the project (`.nunchiro/notes/`), so the user can read, edit and commit
 //! them. Decisions (date, the decision, where it came from), Roadmap (milestones and their judge status) and Progress
-//! (one line per handover and judge pass). The core creates them on signals only (the first handover of a place), never
-//! for small work, and says so with one Undo line. Writers: the core appends progress; a decision comes only from the
-//! user's own words or the user's card (the core records the source, an agent never names it); an agent's roadmap goes
-//! to the user on a card. "Design it with me first" (fixed phrases, no model) holds every seat start of the place until
-//! the user approves a direction or says "just do it".
+//! (one line per handover and judge pass). The truth is the core's own record in its home (`project-notes/`, one
+//! append-only file per place): every line the core writes, with its source and the user's quoted words. The files are
+//! an export; a line in them the record does not hold shows as edited in the file, never as the user's. The core
+//! creates them on signals only (the first handover of a place, or "design it with me first"), never for small work,
+//! and says so with one Undo line. Writers: the core appends progress; a decision comes only from the user's own words
+//! or the user's card (the core records the source, an agent never names it); an agent's roadmap goes to the user on a
+//! card. "Design it with me first" (fixed phrases, no model) holds every seat start of the place until the user
+//! approves a direction or says "just do it".
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -17,15 +22,20 @@ pub const DECISIONS: &str = "decisions.md";
 pub const ROADMAP: &str = "roadmap.md";
 pub const PROGRESS: &str = "progress.md";
 const FILES: [&str; 3] = [DECISIONS, ROADMAP, PROGRESS];
-/// The core's own state, in its home: what it last wrote in each place's notes (so Undo deletes only its own text)
-/// and the places in design-first mode.
+/// The core's own state, in its home: the places in design-first mode, and those whose notes the user turned off.
 const STATE: &str = "project-notes.json";
+/// The record of each place's notes, in the core's home: one JSON line per line the core wrote.
+const RECORD: &str = "project-notes";
 /// The longest decision, roadmap or progress line, in characters.
 const LINE_MAX: usize = 300;
+/// The largest notes file the core reads or adds to; a larger one is left alone.
+const FILE_MAX: u64 = 256 * 1024;
 /// The longest roadmap an agent proposes.
 const ROADMAP_MAX: usize = 4000;
 /// A design question's options, at most.
 const OPTIONS_MAX: usize = 4;
+/// A quote shorter than the user's whole message has at least this many whole words.
+const QUOTE_WORDS: usize = 6;
 
 /// The refusal of a seat start while a place designs first.
 pub const DESIGN_HOLD: &str = "design first: the user has not approved a direction for this project yet, so no session starts; ask your questions one at a time (`nunchiro task design-ask`), then wait for the user's approval";
@@ -40,12 +50,12 @@ pub fn exists(place: &Path) -> bool {
 
 #[derive(Default, Serialize, Deserialize)]
 struct State {
-    /// By place, by file: the sha256 of the bytes the core last wrote.
+    /// The places designing first (by place, so a turnover, close or rename of the coordinator keeps it).
     #[serde(default)]
-    written: BTreeMap<PathBuf, BTreeMap<String, String>>,
-    /// By place: the session that heard "design it with me first".
+    design: BTreeSet<PathBuf>,
+    /// The places whose notes the user undid: no handover starts them again until the user turns them on.
     #[serde(default)]
-    design: BTreeMap<PathBuf, String>,
+    off: BTreeSet<PathBuf>,
 }
 /// Each core home's state, read from its file once; the core is its only writer.
 static CACHE: Mutex<BTreeMap<PathBuf, State>> = Mutex::new(BTreeMap::new());
@@ -86,6 +96,82 @@ fn sha(bytes: &[u8]) -> String {
         .collect()
 }
 
+// ---- the record ----------------------------------------------------------------------------------------------------
+
+/// One line (or whole file) the core wrote to a place's notes. A row with an empty `file` is an Undo: the rows before
+/// it are of notes that are gone.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Row {
+    #[serde(default)]
+    file: String,
+    #[serde(default)]
+    at: u64,
+    /// The decision or progress words; "started <date> <why>" for a start; the milestones for a roadmap.
+    #[serde(default)]
+    text: String,
+    /// Who it came from ("you, in <session>", "your card", "you", "coordinator", "core").
+    #[serde(default)]
+    source: String,
+    /// The user's words a decision quotes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quote: Option<String>,
+    /// Exactly what was written: one line without its line break, or the whole file (`whole`).
+    #[serde(default)]
+    line: String,
+    /// sha256 of `line`.
+    #[serde(default)]
+    hash: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    whole: bool,
+    /// The user's own content (a decision, a roadmap the user said yes to): Undo never deletes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    user: bool,
+    /// Written by the start that the Undo line offers to take back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    opening: bool,
+}
+fn record_path(home: &Path, place: &Path) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    home.join(RECORD).join(format!(
+        "{}.jsonl",
+        &sha(place.as_os_str().as_bytes())[..32]
+    ))
+}
+/// The rows of the place's current notes (after its last Undo). No record yet is no rows.
+fn record(home: &Path, place: &Path) -> Result<Vec<Row>, String> {
+    let path = record_path(home, place);
+    let bytes = match crate::store::read_regular(&path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(format!("the project notes' record cannot be read: {e}")),
+    };
+    let rows: Vec<Row> = String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    let from = rows
+        .iter()
+        .rposition(|r| r.file.is_empty())
+        .map_or(0, |i| i + 1);
+    Ok(rows[from..].to_vec())
+}
+fn keep(home: &Path, place: &Path, mut row: Row) -> Result<(), String> {
+    row.at = crate::queue::now_ms();
+    row.hash = sha(row.line.as_bytes());
+    let path = record_path(home, place);
+    let dir = path.parent().unwrap_or(home);
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut json = serde_json::to_string(&row).map_err(|e| e.to_string())?;
+    json.push('\n');
+    fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)
+        .and_then(|mut f| f.write_all(json.as_bytes()))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Local date and time of `ms`: ("2026-11-29", "05:58").
 fn stamp(ms: u64) -> (String, String) {
     let t = (ms / 1000) as libc::time_t;
@@ -102,7 +188,7 @@ fn stamp(ms: u64) -> (String, String) {
         format!("{:02}:{:02}", tm.tm_hour, tm.tm_min),
     )
 }
-/// One line of text: no line breaks or control characters, no " · " of its own beyond what the caller puts, capped.
+/// One line of text: no line breaks or control characters, capped.
 fn line(text: &str) -> String {
     let flat: String = text
         .chars()
@@ -125,79 +211,157 @@ fn file(place: &Path, name: &str) -> Result<PathBuf, String> {
     }
     Ok(d.join(name))
 }
+/// A notes file's bytes; `Ok(None)` when it is not there. A file that cannot be read, or is over the limit, is an error.
+fn read_file(place: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+    let path = file(place, name)?;
+    let f = match crate::store::open_regular(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(format!(
+                "{DIR}/{name} cannot be read ({e}), so Nunchiro left it alone"
+            ));
+        }
+    };
+    crate::store::read_capped(f, FILE_MAX)
+        .map(Some)
+        .map_err(|_| {
+            format!(
+                "{DIR}/{name} is over {} KiB, so Nunchiro left it alone and added nothing",
+                FILE_MAX / 1024
+            )
+        })
+}
+/// A file's text for the view: what cannot be read shows as empty (nothing is written from it).
 fn read(place: &Path, name: &str) -> String {
-    file(place, name)
+    read_file(place, name)
         .ok()
-        .and_then(|p| crate::store::read_regular(&p).ok())
+        .flatten()
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default()
 }
-/// Writes `text` as the whole file and records it as the core's own.
-fn write(home: &Path, place: &Path, name: &str, text: &str) -> Result<(), String> {
+/// Writes a whole file the core makes (the start, a roadmap the user said yes to), and records it.
+fn write_whole(home: &Path, place: &Path, name: &str, row: Row) -> Result<(), String> {
     let path = file(place, name)?;
     fs::create_dir_all(dir(place)).map_err(|e| format!("{}: {e}", dir(place).display()))?;
-    crate::store::atomic_write(&path, text.as_bytes())?;
-    state(home, |s| {
-        s.written
-            .entry(place.to_path_buf())
-            .or_default()
-            .insert(name.to_string(), sha(text.as_bytes()));
-    });
-    Ok(())
+    crate::store::atomic_write(&path, row.line.as_bytes())?;
+    keep(
+        home,
+        place,
+        Row {
+            file: name.into(),
+            whole: true,
+            ..row
+        },
+    )
 }
-fn append(home: &Path, place: &Path, name: &str, row: &str) -> Result<(), String> {
-    let mut text = read(place, name);
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
+/// Adds one line at the end of a file (O_APPEND: the rest of the file is never written), and records it. A file that
+/// cannot be read or is over the limit gets nothing.
+fn append(home: &Path, place: &Path, name: &str, row: Row) -> Result<(), String> {
+    let path = file(place, name)?;
+    let now = read_file(place, name)?;
+    let mut bytes = String::new();
+    if now
+        .as_ref()
+        .is_some_and(|b| !b.is_empty() && !b.ends_with(b"\n"))
+    {
+        bytes.push('\n');
     }
-    text.push_str(row);
-    text.push('\n');
-    write(home, place, name, &text)
+    bytes.push_str(&row.line);
+    bytes.push('\n');
+    fs::OpenOptions::new()
+        .append(true)
+        .create(now.is_none())
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
+        .and_then(|mut f| f.write_all(bytes.as_bytes()))
+        .map_err(|e| format!("{DIR}/{name}: {e}"))?;
+    keep(
+        home,
+        place,
+        Row {
+            file: name.into(),
+            ..row
+        },
+    )
 }
 
+/// Whether a start would make the notes of `place` now: none yet, and the user did not undo them.
+pub(crate) fn will_start(home: &Path, place: &Path) -> bool {
+    !FILES.iter().any(|f| dir(place).join(f).exists()) && !peek(home, |s| s.off.contains(place))
+}
 /// Starts the notes of `place` when it has none (`why`: "at the first handover"). `Ok(true)`: made now.
 pub(crate) fn start(home: &Path, place: &Path, why: &str) -> Result<bool, String> {
-    if FILES.iter().any(|f| dir(place).join(f).exists()) {
+    if !will_start(home, place) {
         return Ok(false);
     }
     let (date, _) = stamp(crate::queue::now_ms());
-    write(
-        home,
-        place,
-        DECISIONS,
-        "# Decisions\n\nWritten when you decide: the date, the decision, and where you decided it.\n\n",
-    )?;
-    write(
-        home,
-        place,
-        ROADMAP,
-        "# Roadmap\n\nMilestones and their judge, one a line: `1. Title · status`.\n\n",
-    )?;
-    write(
-        home,
-        place,
-        PROGRESS,
-        &format!(
-            "<!-- started {date} {why} -->\n# Progress log\n\nOne line per handover and judge pass.\n\n"
+    let started = format!("started {date} {why}");
+    for (name, text) in [
+        (
+            DECISIONS,
+            "# Decisions\n\nWritten when you decide: the date, the decision, and where you decided it.\n\n".to_string(),
         ),
-    )?;
+        (
+            ROADMAP,
+            "# Roadmap\n\nMilestones and their judge, one a line: `1. Title · status`.\n\n".to_string(),
+        ),
+        (
+            PROGRESS,
+            format!("<!-- {started} -->\n# Progress log\n\nOne line per handover and judge pass.\n\n"),
+        ),
+    ] {
+        write_whole(
+            home,
+            place,
+            name,
+            Row {
+                text: started.clone(),
+                line: text,
+                opening: true,
+                ..Row::default()
+            },
+        )?;
+    }
     crate::events::tasks(place);
     Ok(true)
 }
 
-/// The Undo of `start`: the three files go, when they hold only what the core wrote. Edited ones stay.
+/// Whether the start's Undo is still offered: nothing was written to the notes since the start (and its own line).
+pub(crate) fn undo_open(home: &Path, place: &Path) -> bool {
+    record(home, place).is_ok_and(|rows| !rows.is_empty() && rows.iter().all(|r| r.opening))
+}
+/// The Undo of `start`: the three files go while each still equals exactly what the core wrote (its record's hashes),
+/// and the place's notes stay off until the user turns them on. Anything else keeps them.
 pub(crate) fn undo(home: &Path, place: &Path) -> Result<(), String> {
-    let mine = peek(home, |s| s.written.get(place).cloned().unwrap_or_default());
+    let rows = record(home, place)?;
+    if !undo_open(home, place) {
+        return Err(format!(
+            "the project notes were written to since they started, so Undo no longer deletes them; delete {DIR} by hand"
+        ));
+    }
     for name in FILES {
-        let now = file(place, name)
-            .ok()
-            .and_then(|p| crate::store::read_regular(&p).ok());
-        if let Some(bytes) = now
-            && mine.get(name) != Some(&sha(&bytes))
-        {
-            return Err(format!(
-                "{name} changed since Nunchiro wrote it, so the project notes were kept; delete {DIR} by hand"
-            ));
+        let mut want = String::new();
+        for r in rows.iter().filter(|r| r.file == name) {
+            if sha(r.line.as_bytes()) != r.hash {
+                return Err(
+                    "the project notes' record does not match itself, so the notes were kept"
+                        .into(),
+                );
+            }
+            if r.whole {
+                want = r.line.clone();
+            } else {
+                want = format!("{want}{}\n", r.line);
+            }
+        }
+        match read_file(place, name)? {
+            Some(bytes) if bytes != want.as_bytes() => {
+                return Err(format!(
+                    "{name} changed since Nunchiro wrote it, so the project notes were kept; delete {DIR} by hand"
+                ));
+            }
+            _ => {}
         }
     }
     for name in FILES {
@@ -207,33 +371,58 @@ pub(crate) fn undo(home: &Path, place: &Path) -> Result<(), String> {
     }
     let _ = fs::remove_dir(dir(place));
     let _ = fs::remove_dir(place.join(".nunchiro"));
-    state(home, |s| s.written.remove(place));
+    keep(home, place, Row::default())?;
+    state(home, |s| s.off.insert(place.to_path_buf()));
     crate::events::tasks(place);
     Ok(())
 }
+/// The place's menu's "Turn on": the notes start again now.
+pub(crate) fn turn_on(home: &Path, place: &Path) -> Result<(), String> {
+    state(home, |s| s.off.remove(place));
+    start(home, place, "when you turned them on").map(|_| ())
+}
+/// Whether the user turned the notes of `place` off (its Undo).
+pub(crate) fn is_off(home: &Path, place: &Path) -> bool {
+    peek(home, |s| s.off.contains(place))
+}
 
-/// A progress line (`who`: "coordinator", "core"), when the place has notes.
-pub(crate) fn progress(home: &Path, place: &Path, text: &str, who: &str) {
+/// A progress line (`who`: "coordinator", "core"), when the place has notes. `opening`: the handover that started them.
+pub(crate) fn progress(home: &Path, place: &Path, text: &str, who: &str, opening: bool) {
     if !exists(place) {
         return;
     }
     let (date, time) = stamp(crate::queue::now_ms());
-    let row = format!("- {date} {time} · {} · {}", line(text), line(who));
-    if let Err(e) = append(home, place, PROGRESS, &row) {
+    let (text, who) = (line(text), line(who));
+    let row = Row {
+        line: format!("- {date} {time} · {text} · {who}"),
+        text,
+        source: who,
+        opening,
+        ..Row::default()
+    };
+    if let Err(e) = append(home, place, PROGRESS, row) {
         eprintln!("project notes: progress not written: {e}");
     }
     crate::events::tasks(place);
 }
-/// The handovers the progress log counts so far.
-pub(crate) fn handovers(place: &Path) -> usize {
-    read(place, PROGRESS)
-        .lines()
-        .filter(|l| l.contains(" · Handover "))
+/// The handovers the record counts so far.
+pub(crate) fn handovers(home: &Path, place: &Path) -> usize {
+    record(home, place)
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.file == PROGRESS && r.text.starts_with("Handover "))
         .count()
 }
 
-/// A decision with the source the core worked out ("you, in <session>" or "your card"), when the place has notes.
-pub(crate) fn decide(home: &Path, place: &Path, text: &str, source: &str) -> Result<(), String> {
+/// A decision with the source the core worked out ("you, in <session>", "your card" or "you"), when the place has
+/// notes. `quote`: the user's own words it rests on, written into the line.
+pub(crate) fn decide(
+    home: &Path,
+    place: &Path,
+    text: &str,
+    source: &str,
+    quote: Option<&str>,
+) -> Result<(), String> {
     let text = line(text);
     if text.is_empty() {
         return Err("a decision needs its words".into());
@@ -244,11 +433,24 @@ pub(crate) fn decide(home: &Path, place: &Path, text: &str, source: &str) -> Res
         ));
     }
     let (date, _) = stamp(crate::queue::now_ms());
+    let source = line(source);
+    let quote = quote.map(line);
+    let shown = match &quote {
+        Some(q) => format!("{source}: \u{201c}{q}\u{201d}"),
+        None => source.clone(),
+    };
     append(
         home,
         place,
         DECISIONS,
-        &format!("- {date} · {text} · {}", line(source)),
+        Row {
+            line: format!("- {date} · {text} · {shown}"),
+            text,
+            source,
+            quote,
+            user: true,
+            ..Row::default()
+        },
     )?;
     crate::events::tasks(place);
     Ok(())
@@ -257,14 +459,20 @@ pub(crate) fn decide(home: &Path, place: &Path, text: &str, source: &str) -> Res
 /// The user's yes on a roadmap card: the roadmap's milestones, one `N. Title · status` a line.
 pub(crate) fn set_roadmap(home: &Path, place: &Path, text: &str) -> Result<(), String> {
     let rows: Vec<String> = text.lines().map(line).filter(|l| !l.is_empty()).collect();
-    write(
+    write_whole(
         home,
         place,
         ROADMAP,
-        &format!(
-            "# Roadmap\n\nMilestones and their judge, one a line: `1. Title · status`.\n\n{}\n",
-            rows.join("\n")
-        ),
+        Row {
+            line: format!(
+                "# Roadmap\n\nMilestones and their judge, one a line: `1. Title · status`.\n\n{}\n",
+                rows.join("\n")
+            ),
+            text: rows.join("\n"),
+            source: "your card".into(),
+            user: true,
+            ..Row::default()
+        },
     )?;
     crate::events::tasks(place);
     Ok(())
@@ -284,12 +492,16 @@ pub struct View {
     /// Newest first.
     pub progress: Vec<Progress>,
 }
+/// Where a line of a file stands against the core's record: `core` (its own, unchanged), `changed` (a core line
+/// whose words were changed in the file) or `file` (written in the file, not through Nunchiro).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Decision {
     pub date: String,
     pub text: String,
+    /// The record's source; empty for a `changed` or `file` line.
     pub source: String,
+    pub state: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -305,14 +517,73 @@ pub struct Milestone {
 pub struct Progress {
     pub at: String,
     pub text: String,
+    /// The record's writer; empty for a `changed` or `file` line.
     pub who: String,
+    /// As `Decision::state`.
+    pub state: String,
+}
+
+/// The `- ` lines of a file, each with its record row and state (`core`, `changed`, `file`). A line equal to a row
+/// (by hash) is the core's; the lines left over are paired in order with the rows left over as `changed`.
+/// shortcut: pairing by order can name the wrong row when lines were both edited and moved; good enough to keep the
+/// user's source off every line the record does not hold.
+fn lines_of<'a>(text: &str, rows: &'a [Row]) -> Vec<(Vec<String>, Option<&'a Row>, &'static str)> {
+    let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("- ")).collect();
+    let mut used = vec![false; rows.len()];
+    let mut hit: Vec<Option<usize>> = lines
+        .iter()
+        .map(|l| {
+            let h = sha(l.as_bytes());
+            let i = (0..rows.len()).find(|&i| !used[i] && rows[i].hash == h)?;
+            used[i] = true;
+            Some(i)
+        })
+        .collect();
+    let mut left = (0..rows.len()).filter(|&i| !used[i]);
+    let mut changed = vec![false; lines.len()];
+    for (n, h) in hit.iter_mut().enumerate() {
+        if h.is_none()
+            && let Some(i) = left.next()
+        {
+            changed[n] = true;
+            *h = Some(i);
+        }
+    }
+    lines
+        .iter()
+        .zip(hit)
+        .zip(changed)
+        .map(|((l, h), changed)| {
+            let parts: Vec<String> = l[2..].split(" · ").map(str::to_string).collect();
+            match h {
+                Some(i) if !changed => (parts, Some(&rows[i]), "core"),
+                _ if changed => (parts, None, "changed"),
+                _ => (parts, None, "file"),
+            }
+        })
+        .collect()
+}
+/// A file line's words: between its date and its last part (the source it names, which only the record gives).
+fn words_of(parts: &[String]) -> String {
+    match parts.len() {
+        0 | 1 => String::new(),
+        2 => parts[1].clone(),
+        n => parts[1..n - 1].join(" · "),
+    }
 }
 
 /// The notes of `place` as the window shows them; `None` without notes.
-pub fn view(place: &Path) -> Option<View> {
+pub fn view(home: &Path, place: &Path) -> Option<View> {
     if !exists(place) {
         return None;
     }
+    let rows = record(home, place).unwrap_or_default();
+    let of = |name: &str| -> Vec<Row> {
+        rows.iter()
+            .filter(|r| r.file == name && !r.whole)
+            .cloned()
+            .collect()
+    };
     let updated = FILES
         .iter()
         .filter_map(|f| fs::metadata(dir(place).join(f)).ok()?.modified().ok())
@@ -320,37 +591,26 @@ pub fn view(place: &Path) -> Option<View> {
         .map(|d| d.as_millis() as u64)
         .max()
         .unwrap_or(0);
-    let progress_text = read(place, PROGRESS);
-    let started = progress_text
-        .lines()
-        .find_map(|l| {
-            l.strip_prefix("<!-- ")?
-                .strip_suffix(" -->")
-                .map(str::to_string)
-        })
+    let started = rows
+        .iter()
+        .find(|r| r.whole && r.opening)
+        .map(|r| r.text.clone())
         .unwrap_or_default();
-    fn item(l: &str) -> Option<Vec<&str>> {
-        l.strip_prefix("- ").map(|r| r.split(" · ").collect())
-    }
-    let decisions = read(place, DECISIONS)
-        .lines()
-        .filter_map(item)
-        .filter(|p| p.len() >= 2)
-        .map(|p| Decision {
-            date: p[0].to_string(),
-            text: p[1..p.len().max(2) - usize::from(p.len() > 2)].join(" · "),
-            source: if p.len() > 2 {
-                p[p.len() - 1].to_string()
-            } else {
-                String::new()
-            },
+    let decided = of(DECISIONS);
+    let decisions = lines_of(&read(place, DECISIONS), &decided)
+        .into_iter()
+        .map(|(parts, row, state)| Decision {
+            date: parts[0].clone(),
+            text: row.map_or_else(|| words_of(&parts), |r| r.text.clone()),
+            source: row.map(|r| r.source.clone()).unwrap_or_default(),
+            state: state.into(),
         })
         .collect();
     let roadmap = read(place, ROADMAP)
         .lines()
         .filter_map(|l| {
             let (n, rest) = l.split_once(". ")?;
-            n.chars().all(|c| c.is_ascii_digit()).then_some(())?;
+            (!n.is_empty() && n.chars().all(|c| c.is_ascii_digit())).then_some(())?;
             let (title, status) = rest.split_once(" · ").unwrap_or((rest, ""));
             let low = status.to_lowercase();
             let state = if low.starts_with("judge passed") || low == "done" {
@@ -368,18 +628,14 @@ pub fn view(place: &Path) -> Option<View> {
             })
         })
         .collect();
-    let mut progress: Vec<Progress> = progress_text
-        .lines()
-        .filter_map(item)
-        .filter(|p| p.len() >= 2)
-        .map(|p| Progress {
-            at: p[0].to_string(),
-            text: p[1..p.len().max(2) - usize::from(p.len() > 2)].join(" · "),
-            who: if p.len() > 2 {
-                p[p.len() - 1].to_string()
-            } else {
-                String::new()
-            },
+    let logged = of(PROGRESS);
+    let mut progress: Vec<Progress> = lines_of(&read(place, PROGRESS), &logged)
+        .into_iter()
+        .map(|(parts, row, state)| Progress {
+            at: parts[0].clone(),
+            text: row.map_or_else(|| words_of(&parts), |r| r.text.clone()),
+            who: row.map(|r| r.source.clone()).unwrap_or_default(),
+            state: state.into(),
         })
         .collect();
     progress.reverse();
@@ -393,89 +649,205 @@ pub fn view(place: &Path) -> Option<View> {
     })
 }
 
-/// The paths a coordinator reads, for its brief and its handoff (never the content).
-pub(crate) fn paths_line(place: &Path) -> Option<String> {
-    exists(place).then(|| {
-        format!(
-            "Project notes: {DIR}/{DECISIONS} (the user's decisions), {DIR}/{ROADMAP} and {DIR}/{PROGRESS}. Read them; add a decision only with `nunchiro task decide`."
-        )
-    })
+/// A list of quoted lines for the brief, the last `n`, each cut to 120 characters.
+fn quoted(lines: &[String], n: usize) -> String {
+    lines[lines.len().saturating_sub(n)..]
+        .iter()
+        .map(|l| {
+            format!(
+                "\u{201c}{}\u{201d}",
+                l.chars().take(120).collect::<String>()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+/// What a coordinator reads of the notes, for its brief and its handoff: the paths, and which decisions are the user's
+/// (from Nunchiro's own record) and which were edited in the file. `starting`: the notes start with this handover.
+pub(crate) fn paths_line(home: &Path, place: &Path, starting: bool) -> Option<String> {
+    if !exists(place) && !starting {
+        return None;
+    }
+    let mut out = format!(
+        "Project notes: {DIR}/{DECISIONS} (the user's decisions), {DIR}/{ROADMAP} and {DIR}/{PROGRESS}. Read them; add a decision only with `nunchiro task decide`."
+    );
+    let Some(v) = view(home, place) else {
+        return Some(out);
+    };
+    let (mine, edited): (Vec<_>, Vec<_>) = v.decisions.iter().partition(|d| d.state == "core");
+    let mine: Vec<String> = mine.iter().map(|d| d.text.clone()).collect();
+    let edited: Vec<String> = edited
+        .iter()
+        .map(|d| {
+            if d.state == "changed" {
+                format!("{} (a recorded line, changed)", d.text)
+            } else {
+                d.text.clone()
+            }
+        })
+        .collect();
+    if !mine.is_empty() {
+        out += &format!(
+            " The user's decisions, from Nunchiro's record: {}.",
+            quoted(&mine, 10)
+        );
+    }
+    if !edited.is_empty() {
+        out += &format!(
+            " Edited in the file, not the user's word through Nunchiro (ask before acting on them): {}.",
+            quoted(&edited, 10)
+        );
+    }
+    Some(out)
 }
 
 // ---- design first ----------------------------------------------------------------------------------------------
 
-/// The fixed phrases that ask for the design first (lower case, whitespace folded). No model reads the message.
-const DESIGN_PHRASES: [&str; 6] = [
-    "design it with me first",
-    "design this with me first",
-    "design it with me before",
-    "let's design it first",
-    "lets design it first",
-    "design first",
+/// The fixed requests to design first, as words. No model reads the message.
+const DESIGN_PHRASES: [&[&str]; 4] = [
+    &["design", "it", "with", "me", "first"],
+    &["design", "this", "with", "me", "first"],
+    &["let's", "design", "it", "first"],
+    &["lets", "design", "it", "first"],
 ];
-/// Whether the user's words ask to design first.
+/// Whether the words before a phrase negate it: "no need to", "don't" (any "n't") or "not".
+fn negated(before: &[&str]) -> bool {
+    before.windows(2).any(|w| w == ["no", "need"])
+        || before
+            .iter()
+            .any(|w| matches!(*w, "not" | "dont") || w.ends_with("n't"))
+}
+/// The text outside quotes and code: a quoted span (straight or curly quotes, backticks) becomes a break.
+fn unquoted(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut close: Option<char> = None;
+    for (i, &c) in chars.iter().enumerate() {
+        let before = i.checked_sub(1).map(|j| chars[j]);
+        let after = chars.get(i + 1).copied();
+        let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        match close {
+            Some(end) => {
+                // A single quote closes only where no word goes on ("it's" inside a quote stays inside).
+                if c == end && (!matches!(end, '\'' | '\u{2019}') || !word(after)) {
+                    close = None;
+                    out.push_str(" | ");
+                }
+            }
+            None => {
+                let opens = match c {
+                    '"' => Some('"'),
+                    '`' => Some('`'),
+                    '\u{201c}' => Some('\u{201d}'),
+                    // A single quote opens only at a word's start ("let's" is a word, not a quote).
+                    '\'' if !word(before) && word(after) => Some('\''),
+                    '\u{2018}' if !word(before) => Some('\u{2019}'),
+                    _ => None,
+                };
+                match opens {
+                    Some(end) => {
+                        close = Some(end);
+                        out.push_str(" | ");
+                    }
+                    None => out.push(c),
+                }
+            }
+        }
+    }
+    out
+}
+/// Whether the user's words ask to design first: one of the fixed phrases as whole words, outside quotes and code,
+/// and not negated within the 4 words before it.
 pub fn asks_design(text: &str) -> bool {
-    let low = text
-        .to_lowercase()
-        .replace(['’', '\''], "'")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    DESIGN_PHRASES.iter().any(|p| low.contains(p))
+    let low = unquoted(&text.replace('\u{2019}', "'")).to_lowercase();
+    let words: Vec<String> = low
+        .split(|c: char| c.is_whitespace() || c == '|')
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+                .to_string()
+        })
+        .filter(|w| !w.is_empty())
+        .collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    DESIGN_PHRASES.iter().any(|p| {
+        (0..words.len().saturating_sub(p.len() - 1))
+            .any(|i| words[i..i + p.len()] == **p && !negated(&words[i.saturating_sub(4)..i]))
+    })
 }
-/// The session that asked to design first in `place`, while it holds.
-pub(crate) fn design_of(home: &Path, place: &Path) -> Option<String> {
-    peek(home, |s| s.design.get(place).cloned())
+/// Whether `place` designs first.
+pub(crate) fn designing(home: &Path, place: &Path) -> bool {
+    peek(home, |s| s.design.contains(place))
 }
-/// Whether session `id` shows the design-first line.
-pub(crate) fn design_shown(home: &Path, id: &str) -> bool {
-    peek(home, |s| s.design.values().any(|v| v == id))
-}
-pub(crate) fn set_design(home: &Path, place: &Path, session: Option<&str>) {
-    state(home, |s| match session {
-        Some(id) => s.design.insert(place.to_path_buf(), id.to_string()),
-        None => s.design.remove(place),
+pub(crate) fn set_design(home: &Path, place: &Path, on: bool) {
+    state(home, |s| {
+        if on {
+            s.design.insert(place.to_path_buf())
+        } else {
+            s.design.remove(place)
+        }
     });
     crate::events::tasks(place);
 }
-/// A seat start in `project` while its place designs first is refused (the user's own starts are not seats).
-pub(crate) fn hold_start(home: &Path, project: &Path) -> Result<(), String> {
-    let place = fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
-    match design_of(home, &place) {
-        Some(_) => Err(DESIGN_HOLD.into()),
-        None => Ok(()),
+/// A seat start while the caller's own place, or the project it names, designs first is refused (the user's own
+/// starts are not seats).
+pub(crate) fn hold_start(home: &Path, places: &[PathBuf]) -> Result<(), String> {
+    if places.iter().any(|p| {
+        designing(
+            home,
+            &fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()),
+        )
+    }) {
+        return Err(DESIGN_HOLD.into());
     }
+    Ok(())
 }
 
 /// What the user typed in the window's composer, by session, newest last (in memory only): a decision's source.
 static HEARD: Mutex<BTreeMap<String, std::collections::VecDeque<String>>> =
     Mutex::new(BTreeMap::new());
 const HEARD_KEPT: usize = 50;
-/// Whether the user typed `quote` (whole, case and spacing aside) to session `id` in the window.
+/// The longest message kept, in characters.
+const HEARD_MAX: usize = 8000;
+fn words(s: &str) -> Vec<String> {
+    s.split_whitespace().map(str::to_lowercase).collect()
+}
+/// Whether `quote` is a whole message the user typed to session `id` in the window, or a run of at least 6 whole words
+/// of one (whitespace and case aside).
 pub(crate) fn user_said(id: &str, quote: &str) -> bool {
-    let quote = line(quote).to_lowercase();
+    let q = words(quote);
+    if q.is_empty() {
+        return false;
+    }
     HEARD
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(id)
-        .is_some_and(|said| said.iter().any(|s| s.contains(&quote)))
+        .is_some_and(|said| {
+            said.iter().any(|m| {
+                let m = words(m);
+                m == q || (q.len() >= QUOTE_WORDS && m.windows(q.len()).any(|w| w == q))
+            })
+        })
 }
 
-/// The user's message to a session from the window's composer: kept as the user's words, and a coordinator told
-/// "design it with me first" turns its place's design-first mode on.
+/// The user's message to a session from the window's composer (a `send_text` with `composer`, or Ctrl+Enter's
+/// `steer_now`), once the core accepted it: kept as the user's words, and a coordinator told "design it with me
+/// first" turns its place's design-first mode on and starts its notes. Nothing else is heard: not an agent's send, a
+/// room line, or the core's own prompts.
 pub(crate) fn heard(sessions: &crate::sessions::Sessions, id: &str, text: &str) {
+    let text = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
     if text.trim().is_empty() {
         return;
     }
     {
         let mut all = HEARD.lock().unwrap_or_else(|e| e.into_inner());
         let said = all.entry(id.to_string()).or_default();
-        said.push_back(line(text).to_lowercase());
+        said.push_back(text.chars().take(HEARD_MAX).collect());
         while said.len() > HEARD_KEPT {
             said.pop_front();
         }
     }
-    if !asks_design(text) {
+    if !asks_design(&text) {
         return;
     }
     let Ok(place) = sessions.session_place(id) else {
@@ -487,17 +859,22 @@ pub(crate) fn heard(sessions: &crate::sessions::Sessions, id: &str, text: &str) 
         .as_deref()
         == Some(id);
     if coordinates {
-        set_design(sessions.home(), &place, Some(id));
+        set_design(sessions.home(), &place, true);
+        // Asking to design first is a signal of its own: the notes start, so the answers have somewhere to go.
+        if let Err(e) = start(sessions.home(), &place, "when you asked to design first") {
+            eprintln!("project notes not started: {e}");
+        }
     }
 }
 
 // ---- the operations ----------------------------------------------------------------------------------------------
 
 /// `nunchiro task decide|roadmap|design-ask|direction|just-do-it` and the window's notes ops.
-/// `decide "<decision>" --who "<the user's words>"`: the coordinator records a decision; the words must be in a
-/// message the user sent to it, and the source is the core's ("you, in <its name>"). `roadmap "<lines>"`: a card for
-/// the user. `design-ask "<question>" --accept "<option>"...`: one question on a card at a time. `direction` and
-/// `just-do-it`: the user's alone, they end design-first mode.
+/// `decide "<decision>" --who "<the user's words>"`: the coordinator records a decision; the words must be a whole
+/// message the user sent to it, or at least 6 whole words of one, and the source is the core's ("you, in <its
+/// name>"), with the words quoted. `roadmap "<lines>"`: a card for the user. `design-ask "<question>" --accept
+/// "<option>"...`: one question on a card at a time. `direction` and `just-do-it`: the user's alone, they end
+/// design-first mode.
 pub(crate) fn op(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
@@ -532,12 +909,12 @@ pub(crate) fn op(
         "decide" => {
             // The user's own shell: the user is the source.
             let Some(_) = &who.session else {
-                decide(home, &place, text, "you")?;
+                decide(home, &place, text, "you", None)?;
                 return done("decision recorded".into());
             };
             let session = coordinator()?;
             let quote = line(quote.unwrap_or_default());
-            if quote.chars().count() < 3 {
+            if quote.is_empty() {
                 return Err(
                     "a decision cites the user's words with --who \"<the user's words, exactly>\""
                         .into(),
@@ -545,9 +922,17 @@ pub(crate) fn op(
             }
             let label = lock()?.session_of(&session)?.label;
             if !user_said(&session, &quote) {
-                return Err("those words are not in a message the user sent you; a decision needs the user's own words (or the user's card)".into());
+                return Err(format!(
+                    "those words are not a message the user sent you, or {QUOTE_WORDS} or more whole words of one; a decision needs the user's own words (or the user's card)"
+                ));
             }
-            decide(home, &place, text, &format!("you, in {label}"))?;
+            decide(
+                home,
+                &place,
+                text,
+                &format!("you, in {label}"),
+                Some(&quote),
+            )?;
             done("decision recorded".into())
         }
         "roadmap" => {
@@ -573,7 +958,7 @@ pub(crate) fn op(
         }
         "design-ask" => {
             let session = coordinator()?;
-            if design_of(home, &place).is_none() {
+            if !designing(home, &place) {
                 return Err("the user did not ask to design first; act on the work".into());
             }
             let question = line(text);
@@ -617,19 +1002,19 @@ pub(crate) fn op(
 }
 
 /// The user approves the direction (a decision is written) or says "just do it": seats may start again, and the
-/// coordinator hears it.
+/// place's coordinator hears it.
 pub(crate) fn end_design(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
     place: &Path,
     approved: bool,
 ) -> Result<(), String> {
-    let Some(session) = design_of(home, place) else {
+    if !designing(home, place) {
         return Err("this project is not designing first".into());
-    };
-    set_design(home, place, None);
+    }
+    set_design(home, place, false);
     if approved && exists(place) {
-        decide(home, place, "Direction approved", "you")?;
+        decide(home, place, "Direction approved", "you", None)?;
     }
     let mut sessions = registry
         .lock()
@@ -639,28 +1024,30 @@ pub(crate) fn end_design(
     } else {
         "The user said just do it: design first is off, act on the work."
     };
-    if let Err(e) = sessions.prompt_as_user(&session, body.into()) {
+    let seat = sessions
+        .coordinator_key(place)
+        .and_then(|k| sessions.seat_of(&k));
+    if let Some(seat) = seat
+        && let Err(e) = sessions.prompt_as_user(&seat, body.into())
+    {
         eprintln!("design first: the coordinator was not told: {e}");
     }
     Ok(())
 }
 
-/// The window's notes requests (team frame `notes_*`).
+/// The window's notes requests (team frame `notes`): `undo` (the start line's), `on` (the place menu's Turn on),
+/// `approve` and `just-do-it` (design first's line, from the place).
 pub(crate) fn window(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
     op: &str,
     project: &Path,
-    session: Option<&str>,
 ) -> Result<crate::api::Reply, String> {
     let place = fs::canonicalize(project).map_err(|e| format!("{}: {e}", project.display()))?;
     match op {
         "undo" => undo(home, &place).map(|_| crate::api::Reply::Ack),
+        "on" => turn_on(home, &place).map(|_| crate::api::Reply::Ack),
         "approve" | "just-do-it" => {
-            // Only from the session that heard it, so a stale window cannot end another place's mode.
-            if session.is_some() && design_of(home, &place).as_deref() != session {
-                return Err("this session is not designing first".into());
-            }
             end_design(registry, home, &place, op == "approve").map(|_| crate::api::Reply::Ack)
         }
         _ => Err("not a notes request".into()),

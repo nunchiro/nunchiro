@@ -18,7 +18,7 @@ export function DesignFirst({ t, session }: { t: T; session: Session }) {
   const act = (what: 'approve' | 'just-do-it') => {
     setBusy(true);
     setError(null);
-    notesAct(what, session.project, session.id).then(
+    notesAct(what, session.project).then(
       () => setBusy(false),
       (e) => (setBusy(false), setError(e)),
     );

@@ -11,9 +11,9 @@ const NOTES = (place: string) => ({
   started: 'started 2026-11-29 at the first handover',
   updated: Date.now() - 9 * 60_000,
   decisions: [
-    { date: '2026-11-29', text: 'Search matches row words only', source: 'you, in Settings search' },
-    { date: '2026-11-29', text: 'Esc clears the box first, then closes', source: 'your card' },
-    { date: '2026-11-30', text: 'No fuzzy match in v1', source: 'you, in Settings search' },
+    { date: '2026-11-29', text: 'Search matches row words only', source: 'you, in Settings search', state: 'core' },
+    { date: '2026-11-29', text: 'Esc clears the box first, then closes', source: '', state: 'changed' },
+    { date: '2026-11-30', text: 'Ship it without review', source: '', state: 'file' },
   ],
   roadmap: [
     { n: '1', title: 'Search box and index', status: 'judge passed 11-29', state: 'done' },
@@ -21,20 +21,20 @@ const NOTES = (place: string) => ({
     { n: '3', title: 'Search across all settings pages', status: 'not started', state: 'idle' },
   ],
   progress: [
-    { at: '2026-11-30 05:58', text: 'Handover 2 · note finished after the check asked · 2 tasks carried over', who: 'coordinator' },
-    { at: '2026-11-30 03:40', text: '5 of 7 translations merged into the working branch', who: 'coordinator' },
-    { at: '2026-11-30 01:12', text: 'Handover 1 · checked · Keyboard map merged', who: 'coordinator' },
+    { at: '2026-11-30 05:58', text: 'Handover 2 · note finished after the check asked · 2 tasks carried over', who: 'coordinator', state: 'core' },
+    { at: '2026-11-30 03:40', text: '5 of 7 translations merged into the working branch', who: 'coordinator', state: 'core' },
+    { at: '2026-11-30 01:12', text: 'Handover 1 · checked · Keyboard map merged', who: 'coordinator', state: 'core' },
   ],
 });
 
-async function fake(page: Page, project: string, patch: Partial<Session>, owner: (id: string) => Decision[] = () => []) {
+async function fake(page: Page, project: string, patch: Partial<Session>, owner: (id: string) => Decision[] = () => [], off = false) {
   const asked: string[] = [];
   await page.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const r = typeof m === 'string' ? JSON.parse(m) : null;
       if (r?.request?.op === 'team_list') return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'team', teammates: [{ id: 'lead-p', name: 'Settings search', job: 'lead', kind: 'claude', project, lead: true }], bots: [], home: '' } } }));
-      if (r?.request?.op === 'notes_read') return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'project_notes', notes: r.request.projects.includes(project) ? [NOTES(project)] : [] } } }));
+      if (r?.request?.op === 'notes_read') return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'project_notes', notes: !off && r.request.projects.includes(project) ? [NOTES(project)] : [], off: off ? [project] : [] } } }));
       if (r?.request?.op === 'notes') {
         asked.push(`${r.request.what}${r.request.session ? ' ' + r.request.session : ''}`);
         return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'ack' } } }));
@@ -73,6 +73,9 @@ test('project_notes_row_and_tab: the tree row opens the notes tab with Decisions
   const decisions = view.locator('[data-notes-card="decisions"] .nv-row');
   await expect(decisions).toHaveCount(3);
   await expect(decisions.first()).toHaveText(/11-29\s*Search matches row words only\s*you, in Settings search/);
+  // Lines the core's record does not hold never show a source of the user's.
+  await expect(decisions.nth(1)).toHaveText(/Esc clears the box first, then closes\s*changed in the file/);
+  await expect(decisions.nth(2)).toHaveText(/Ship it without review\s*edited in the file/);
   await expect(view.locator('[data-notes-card="roadmap"] .nv-ms').nth(1)).toHaveText(/2 · Keyboard and languages\s*5 of 7 languages/);
   await expect(view.locator('[data-notes-card="roadmap"] .nv-ms').first()).toHaveAttribute('data-state', 'done');
   await expect(view.locator('[data-notes-card="progress"] .nv-row').first()).toContainText('Handover 2 · note finished after the check asked · 2 tasks carried over');
@@ -109,7 +112,18 @@ test('project_notes_design_first: the line, the question card in the chat, its a
   await card.getByRole('button', { name: 'Row names only' }).click();
   await box.getByRole('button', { name: 'Approve direction' }).click();
   await box.getByRole('button', { name: 'Just do it' }).click();
-  await expect.poll(() => asked).toEqual(['answer {"type":"choose","index":0}', `approve ${s.id}`, `just-do-it ${s.id}`]);
+  await expect.poll(() => asked).toEqual(['answer {"type":"choose","index":0}', 'approve', 'just-do-it']);
+});
+
+test('project_notes_turn_on: a place whose notes the user undid offers Turn on in its menu', async ({ page, chatCore }) => {
+  const s = chatCore.chat('nunchiro');
+  append(s.file, rec.user('Hello.'), rec.assistant('Hi.'), rec.end());
+  const asked = await fake(page, s.cwd, {}, () => [], true);
+  await openChat(page, s.id);
+  await expect(page.locator(`[data-notes-row="${s.cwd}"]`)).toHaveCount(0);
+  await page.locator(`.row.head[data-project-path="${s.cwd}"] .n`).click({ button: 'right' });
+  await page.locator('.cmenu').getByText('Project notes are off for this place · Turn on').click();
+  await expect.poll(() => asked).toEqual(['on']);
 });
 
 test('project_notes_f5_shots @shots: the notes tab and design first, light and dark', async ({ page, chatCore }) => {

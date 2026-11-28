@@ -39,31 +39,83 @@ fn text(reply: crate::api::Response) -> Result<String, String> {
     }
 }
 
-/// Three plain Markdown files; the window's view reads them back; Undo deletes only what the core wrote.
+/// The user's composer send to session `id`, as the window sends it (the only words the notes hear).
+fn say(reg: &std::sync::Mutex<crate::sessions::Sessions>, id: &str, words: &str) {
+    reg.lock()
+        .unwrap()
+        .handle(Request::SendText {
+            id: id.into(),
+            text: format!("{words}\r"),
+            seen: vec![],
+            composer: true,
+        })
+        .unwrap();
+}
+/// A coordinator with a terminal (`/bin/cat` in a shell session named "Settings search"), so the composer's
+/// `send_text` is taken as the window sends it (an ACP session has no terminal to type into).
+fn shell_coordinator(
+    reg: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    proj: &Path,
+) -> String {
+    let start = crate::api::StartSession {
+        account: None,
+        kind: AgentKind::Shell,
+        project: proj.to_path_buf(),
+        worktree: false,
+        label: "Settings search".into(),
+        args: vec!["/bin/cat".into()],
+        model: None,
+        effort: None,
+        resume: None,
+    };
+    let launch = reg
+        .lock()
+        .unwrap()
+        .launch_as(None, start, false)
+        .unwrap()
+        .owner_start();
+    let mut launch = launch.prepare().unwrap();
+    let id = reg.lock().unwrap().start(&launch).unwrap().id;
+    launch.committed = true;
+    super::turnover::name_coordinator(home, proj, &id);
+    id
+}
+fn notes_file(proj: &Path, name: &str) -> PathBuf {
+    proj.join(notes::DIR).join(name)
+}
+fn chmod(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// Three plain Markdown files; the window's view reads them back with the record's sources.
 #[test]
-fn notes_are_three_markdown_files_and_undo_keeps_the_users_edits() {
+fn notes_are_three_markdown_files_read_back_from_the_record() {
     let (home, proj) = (home(), self::home());
     assert!(!notes::exists(&proj));
     assert!(notes::start(&home, &proj, "at the first handover").unwrap());
     assert!(!notes::start(&home, &proj, "again").unwrap(), "made once");
     for f in [notes::DECISIONS, notes::ROADMAP, notes::PROGRESS] {
-        assert!(proj.join(notes::DIR).join(f).is_file(), "{f}");
+        assert!(notes_file(&proj, f).is_file(), "{f}");
     }
     notes::progress(
         &home,
         &proj,
         "Handover 1 · checked · 2 tasks carried over",
         "coordinator",
+        true,
     );
     notes::decide(
         &home,
         &proj,
         "Search matches row words only",
         "you, in Settings search",
+        None,
     )
     .unwrap();
     notes::set_roadmap(&home, &proj, "1. Search box and index · judge passed 2026-11-29\n2. Keyboard and languages · 5 of 7 languages\n3. Search across all settings pages · not started").unwrap();
-    let v = notes::view(&proj).unwrap();
+    let v = notes::view(&home, &proj).unwrap();
     assert!(
         v.started.starts_with("started ") && v.started.ends_with("at the first handover"),
         "{}",
@@ -72,6 +124,7 @@ fn notes_are_three_markdown_files_and_undo_keeps_the_users_edits() {
     assert_eq!(v.decisions.len(), 1);
     assert_eq!(v.decisions[0].text, "Search matches row words only");
     assert_eq!(v.decisions[0].source, "you, in Settings search");
+    assert_eq!(v.decisions[0].state, "core");
     assert_eq!(
         v.roadmap
             .iter()
@@ -84,49 +137,210 @@ fn notes_are_three_markdown_files_and_undo_keeps_the_users_edits() {
         "Handover 1 · checked · 2 tasks carried over"
     );
     assert_eq!(v.progress[0].who, "coordinator");
-    assert_eq!(notes::handovers(&proj), 1);
-    // The user edits a file: Undo keeps everything.
-    let d = proj.join(notes::DIR).join(notes::DECISIONS);
-    fs::write(&d, fs::read_to_string(&d).unwrap() + "- mine\n").unwrap();
-    assert!(
-        notes::undo(&home, &proj)
-            .unwrap_err()
-            .contains("changed since Nunchiro wrote it")
-    );
-    assert!(notes::exists(&proj));
-    // A fresh start the user did not touch: Undo deletes the three files.
-    let other = self::home();
-    notes::start(&home, &other, "at the first handover").unwrap();
-    notes::progress(
-        &home,
-        &other,
-        "Handover 1 · checked · 0 tasks carried over",
-        "coordinator",
-    );
-    notes::undo(&home, &other).unwrap();
-    assert!(!other.join(notes::DIR).exists());
+    assert_eq!(notes::handovers(&home, &proj), 1);
     notes::forget(&home);
-    for d in [home, proj, other] {
+    for d in [home, proj] {
         let _ = fs::remove_dir_all(d);
     }
 }
 
-/// "Design it with me first" is a fixed phrase, read without a model.
+/// The record is the truth: a "you" line appended in the file shows as edited in the file, a recorded line whose words
+/// were changed shows as changed, and the coordinator's brief says which lines are the user's.
+#[test]
+fn lines_the_record_does_not_hold_are_file_edits() {
+    let (home, proj) = (home(), self::home());
+    notes::start(&home, &proj, "at the first handover").unwrap();
+    notes::decide(
+        &home,
+        &proj,
+        "No fuzzy match in v1",
+        "you, in Settings search",
+        Some("no fuzzy match in v1, keep it simple"),
+    )
+    .unwrap();
+    notes::decide(&home, &proj, "Esc clears the box first", "you", None).unwrap();
+    let d = notes_file(&proj, notes::DECISIONS);
+    let text = fs::read_to_string(&d).unwrap();
+    assert!(
+        text.contains("No fuzzy match in v1 · you, in Settings search: \u{201c}no fuzzy match in v1, keep it simple\u{201d}"),
+        "the quoted words are in the line: {text}"
+    );
+    // An edited past line and an appended line claiming the user as its source.
+    let edited = text.replace("Esc clears the box first", "Esc closes the window")
+        + "- 2026-11-29 · Ship it without review · you\n";
+    fs::write(&d, edited).unwrap();
+    let v = notes::view(&home, &proj).unwrap();
+    let rows: Vec<(&str, &str, &str)> = v
+        .decisions
+        .iter()
+        .map(|d| (d.text.as_str(), d.source.as_str(), d.state.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("No fuzzy match in v1", "you, in Settings search", "core"),
+            ("Esc closes the window", "", "changed"),
+            ("Ship it without review", "", "file"),
+        ]
+    );
+    let brief = notes::paths_line(&home, &proj, false).unwrap();
+    assert!(
+        brief.contains(
+            "The user's decisions, from Nunchiro's record: \u{201c}No fuzzy match in v1\u{201d}."
+        ),
+        "{brief}"
+    );
+    assert!(brief.contains("Edited in the file"), "{brief}");
+    assert!(brief.contains("Ship it without review"), "{brief}");
+    assert!(
+        brief.contains("Esc closes the window (a recorded line, changed)"),
+        "{brief}"
+    );
+    notes::forget(&home);
+    for d in [home, proj] {
+        let _ = fs::remove_dir_all(d);
+    }
+}
+
+/// A file the core cannot read, or one over the limit, is never written over: the write is refused, the user's content
+/// stays byte for byte, and a valid file only grows at its end.
+#[test]
+fn a_file_the_core_cannot_read_keeps_the_users_content() {
+    let (home, proj) = (home(), self::home());
+    notes::start(&home, &proj, "at the first handover").unwrap();
+    let d = notes_file(&proj, notes::DECISIONS);
+    // Over the limit: 1 MiB of the user's own text.
+    let big = "- mine\n".repeat((1 << 20) / 7 + 1);
+    fs::write(&d, &big).unwrap();
+    let refused = notes::decide(&home, &proj, "One more", "you", None).unwrap_err();
+    assert!(
+        refused.contains("over 256 KiB") && refused.contains("left it alone"),
+        "{refused}"
+    );
+    assert_eq!(fs::read_to_string(&d).unwrap(), big);
+    // Unreadable: mode 000.
+    let small = "# Decisions\n\n- 2026-11-29 · the user's own line\n";
+    fs::write(&d, small).unwrap();
+    chmod(&d, 0o000);
+    let refused = notes::decide(&home, &proj, "One more", "you", None).unwrap_err();
+    assert!(refused.contains("cannot be read"), "{refused}");
+    let p = notes_file(&proj, notes::PROGRESS);
+    let before = fs::read(&p).unwrap();
+    chmod(&p, 0o000);
+    notes::progress(&home, &proj, "Judge passed · x", "core", false);
+    chmod(&d, 0o644);
+    chmod(&p, 0o644);
+    assert_eq!(fs::read_to_string(&d).unwrap(), small);
+    assert_eq!(fs::read(&p).unwrap(), before);
+    // A valid file: the line goes at its end, the rest untouched.
+    notes::decide(&home, &proj, "One more", "you", None).unwrap();
+    let now = fs::read_to_string(&d).unwrap();
+    assert!(
+        now.starts_with(small) && now.ends_with(" · One more · you\n"),
+        "{now}"
+    );
+    notes::forget(&home);
+    for d in [home, proj] {
+        let _ = fs::remove_dir_all(d);
+    }
+}
+
+/// Undo deletes only while each file is exactly what the core wrote at the start, and only until the next core write;
+/// a file it cannot read refuses it. After an Undo no start makes them again until the place's Turn on.
+#[test]
+fn undo_deletes_only_the_cores_own_untouched_start() {
+    let home = home();
+    let fresh = || {
+        let proj = self::home();
+        notes::start(&home, &proj, "at the first handover").unwrap();
+        notes::progress(
+            &home,
+            &proj,
+            "Handover 1 · checked · 0 tasks carried over",
+            "coordinator",
+            true,
+        );
+        proj
+    };
+    // Untouched: Undo deletes the three files, and the place stays off.
+    let gone = fresh();
+    assert!(notes::undo_open(&home, &gone));
+    notes::undo(&home, &gone).unwrap();
+    assert!(!gone.join(notes::DIR).exists());
+    assert!(notes::is_off(&home, &gone));
+    assert!(
+        !notes::start(&home, &gone, "at the next handover").unwrap(),
+        "no handover makes them again"
+    );
+    notes::turn_on(&home, &gone).unwrap();
+    assert!(notes::exists(&gone), "Turn on starts them");
+    assert!(!notes::is_off(&home, &gone));
+    // The user edited a file: kept.
+    let edited = fresh();
+    let d = notes_file(&edited, notes::DECISIONS);
+    fs::write(&d, fs::read_to_string(&d).unwrap() + "- mine\n").unwrap();
+    assert!(
+        notes::undo(&home, &edited)
+            .unwrap_err()
+            .contains("changed since Nunchiro wrote it")
+    );
+    assert!(notes::exists(&edited));
+    // A file that cannot be read: kept.
+    let locked = fresh();
+    let p = notes_file(&locked, notes::PROGRESS);
+    chmod(&p, 0o000);
+    assert!(
+        notes::undo(&home, &locked)
+            .unwrap_err()
+            .contains("cannot be read")
+    );
+    chmod(&p, 0o644);
+    assert!(p.is_file());
+    // The user's own decision (even from the CLI), or any core write after the start: no Undo any more.
+    let decided = fresh();
+    notes::decide(&home, &decided, "Esc clears the box first", "you", None).unwrap();
+    assert!(!notes::undo_open(&home, &decided));
+    assert!(
+        notes::undo(&home, &decided)
+            .unwrap_err()
+            .contains("no longer deletes them")
+    );
+    assert!(notes::exists(&decided));
+    let logged = fresh();
+    notes::progress(&home, &logged, "Judge passed · search", "core", false);
+    assert!(!notes::undo_open(&home, &logged));
+    assert!(notes::undo(&home, &logged).is_err());
+    notes::forget(&home);
+    for d in [home, gone, edited, locked, decided, logged] {
+        let _ = fs::remove_dir_all(d);
+    }
+}
+
+/// "Design it with me first" is a fixed request, read without a model: whole words, not negated, not quoted.
 #[test]
 fn design_first_is_heard_by_its_phrases_only() {
     for yes in [
         "Next: search across every settings page. Design it with me first.",
         "design  it with me FIRST please",
         "Let\u{2019}s design it first",
-        "Design first, then build.",
+        "Before any code, design this with me first?",
+        "OK. Let's design it first, then build.",
     ] {
         assert!(notes::asks_design(yes), "{yes}");
     }
     for no in [
+        "No need to design first, just build it.",
+        "Don't design first. Ship the fix.",
+        "Please redesign first page of onboarding",
+        "the API-design first draft is in docs/",
+        "fix the typo in 'design first' heading",
+        "No need to design it with me first.",
+        "I don't think we should design it with me first",
+        "the doc says \"design it with me first\" in its intro",
+        "the `design it with me first` phrase",
         "Build it now.",
-        "I designed first versions",
-        "design it",
-        "first design review",
+        "Design first, then build.",
+        "redesign it with me first",
     ] {
         assert!(!notes::asks_design(no), "{no}");
     }
@@ -142,7 +356,7 @@ fn a_decision_needs_the_users_words_and_the_core_names_its_source() {
     notes::start(&home, &proj, "at the first handover").unwrap();
     let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
     ticking(&reg, || {
-        let coord = plain_coordinator(&reg, &home, &proj);
+        let coord = shell_coordinator(&reg, &home, &proj);
         let other = plain_session(&reg, &proj, "Search index");
         let decide = |id: &str, words: &str| {
             let mut req = ask("decide", "No fuzzy match in v1", None);
@@ -154,23 +368,41 @@ fn a_decision_needs_the_users_words_and_the_core_names_its_source() {
         assert!(
             decide(&coord, "no fuzzy match")
                 .unwrap_err()
-                .contains("not in a message the user sent you")
+                .contains("not a message the user sent you")
         );
-        notes::heard(
-            &reg.lock().unwrap(),
-            &coord,
-            "Please: no fuzzy match in v1, keep it simple",
-        );
+        say(&reg, &coord, "Please: no fuzzy match in v1, keep it simple");
+        say(&reg, &coord, "ship it");
         assert!(
-            decide(&other, "no fuzzy match")
+            decide(&other, "no fuzzy match in v1, keep")
                 .unwrap_err()
                 .contains("coordinator")
         );
-        decide(&coord, "No  Fuzzy match").unwrap();
-        let v = notes::view(&proj).unwrap();
+        // A word, or a run shorter than 6 whole words, is not the user's word on it; nor a cut word.
+        for short in [
+            "the",
+            "no fuzzy match",
+            "fuzzy match in v1, keep it simpl",
+            "ship",
+        ] {
+            assert!(
+                decide(&coord, short)
+                    .unwrap_err()
+                    .contains("not a message the user sent you"),
+                "{short}"
+            );
+        }
+        // A whole message, or 6 whole words of one, spacing and case aside.
+        decide(&coord, "Ship  It").unwrap();
+        decide(&coord, "No  Fuzzy match in V1, keep").unwrap();
+        let v = notes::view(&home, &proj).unwrap();
         assert_eq!(
             v.decisions.last().unwrap().source,
             "you, in Settings search"
+        );
+        assert!(
+            fs::read_to_string(notes_file(&proj, notes::DECISIONS))
+                .unwrap()
+                .contains("you, in Settings search: \u{201c}No Fuzzy match in V1, keep\u{201d}")
         );
         // The user's own shell: the user is the source.
         text(crate::ledger::dispatch(
@@ -180,7 +412,12 @@ fn a_decision_needs_the_users_words_and_the_core_names_its_source() {
         ))
         .unwrap();
         assert_eq!(
-            notes::view(&proj).unwrap().decisions.last().unwrap().source,
+            notes::view(&home, &proj)
+                .unwrap()
+                .decisions
+                .last()
+                .unwrap()
+                .source,
             "you"
         );
     });
@@ -206,7 +443,7 @@ fn an_agents_roadmap_goes_through_a_card() {
         .unwrap();
         assert!(said.contains("card"), "{said}");
         assert!(
-            notes::view(&proj).unwrap().roadmap.is_empty(),
+            notes::view(&home, &proj).unwrap().roadmap.is_empty(),
             "nothing before the yes"
         );
         let card = reg
@@ -226,7 +463,7 @@ fn an_agents_roadmap_goes_through_a_card() {
             })
             .unwrap();
         assert_eq!(
-            notes::view(&proj).unwrap().roadmap[0].title,
+            notes::view(&home, &proj).unwrap().roadmap[0].title,
             "Search box and index"
         );
     });
@@ -241,7 +478,6 @@ fn design_first_holds_seats_until_the_user_approves() {
     use crate::sessions::Sessions;
     let (home, proj) = (home(), self::home());
     let (_lead, log) = fake_lead(&home, &proj, "");
-    notes::start(&home, &proj, "at the first handover").unwrap();
     let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
     ticking(&reg, || {
         let coord = plain_coordinator(&reg, &home, &proj);
@@ -258,6 +494,8 @@ fn design_first_holds_seats_until_the_user_approves() {
                 .unwrap_err()
                 .contains("did not ask to design first")
         );
+        assert!(!notes::exists(&proj));
+        // Heard as a composer send is (only_the_users_composer_send_is_heard covers that boundary).
         notes::heard(
             &reg.lock().unwrap(),
             &coord,
@@ -266,6 +504,10 @@ fn design_first_holds_seats_until_the_user_approves() {
         assert!(
             reg.lock().unwrap().session_of(&coord).unwrap().design_first,
             "the line shows"
+        );
+        assert!(
+            notes::exists(&proj),
+            "asking to design first starts the notes"
         );
         // No seat of the place starts meanwhile.
         let start = crate::api::StartSession {
@@ -286,6 +528,18 @@ fn design_first_holds_seats_until_the_user_approves() {
             .err()
             .unwrap();
         assert_eq!(held, notes::DESIGN_HOLD);
+        // Whatever project the start names: the caller's own place designs.
+        let elsewhere = self::home();
+        let mut away = start.clone();
+        away.project = elsewhere.clone();
+        let held = reg
+            .lock()
+            .unwrap()
+            .launch_as(Some(&me), away, false)
+            .err()
+            .unwrap();
+        assert_eq!(held, notes::DESIGN_HOLD);
+        let _ = fs::remove_dir_all(&elsewhere);
         // One question at a time; the answer is a decision from the user's card, and the coordinator hears it.
         design_ask(
             "Should search also find values, like a model name or a path, or only row names?",
@@ -312,7 +566,7 @@ fn design_first_holds_seats_until_the_user_approves() {
                 confirmed: true,
             })
             .unwrap();
-        let d = notes::view(&proj).unwrap().decisions;
+        let d = notes::view(&home, &proj).unwrap().decisions;
         assert_eq!(d.last().unwrap().source, "your card");
         assert!(
             d.last().unwrap().text.ends_with("Row names only"),
@@ -339,7 +593,12 @@ fn design_first_holds_seats_until_the_user_approves() {
         .unwrap();
         assert!(!reg.lock().unwrap().session_of(&coord).unwrap().design_first);
         assert_eq!(
-            notes::view(&proj).unwrap().decisions.last().unwrap().text,
+            notes::view(&home, &proj)
+                .unwrap()
+                .decisions
+                .last()
+                .unwrap()
+                .text,
             "Direction approved"
         );
         assert!(
@@ -383,11 +642,28 @@ fn the_first_handover_starts_the_notes_and_each_handover_logs_a_line() {
                 ..
             })
         ));
-        let v = notes::view(&proj).unwrap();
+        let v = notes::view(&home, &proj).unwrap();
         assert_eq!(
             v.progress[0].text,
             "Handover 1 · checked · 1 task carried over"
         );
+        let undo_shown = || {
+            matches!(
+                reg.lock()
+                    .unwrap()
+                    .session_of(&first.session.id)
+                    .unwrap()
+                    .turnover,
+                Some(Turnover::TookOver {
+                    notes_started: true,
+                    ..
+                })
+            )
+        };
+        assert!(undo_shown(), "the line offers Undo");
+        // The next core write to the notes ends the Undo.
+        notes::progress(&home, &proj, "Judge passed · search", "core", false);
+        assert!(!undo_shown(), "no Undo after the next write");
         until("the fresh session got the notes' paths", || {
             fs::read_to_string(&log)
                 .unwrap_or_default()
@@ -411,9 +687,171 @@ fn the_first_handover_starts_the_notes_and_each_handover_logs_a_line() {
             })
         ));
         assert_eq!(
-            notes::view(&proj).unwrap().progress[0].text,
+            notes::view(&home, &proj).unwrap().progress[0].text,
             "Handover 2 · checked · 1 task carried over"
         );
+    });
+    notes::forget(&home);
+    cleanup(reg, home, proj);
+}
+
+/// Only the user's own composer send (and Ctrl+Enter) is heard: never an agent's send, a room line, a terminal key or
+/// the core's own prompt.
+#[test]
+fn only_the_users_composer_send_is_heard() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (_lead, _log) = fake_lead(&home, &proj, "");
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    ticking(&reg, || {
+        let coord = shell_coordinator(&reg, &home, &proj);
+        let other = plain_session(&reg, &proj, "Search index");
+        let phrase = "Design it with me first, every settings page";
+        // An agent's send, as composer or not.
+        let agent = caller(&reg, &other);
+        for composer in [true, false] {
+            let _ = reg.lock().unwrap().handle_agent(
+                &agent,
+                Request::SendText {
+                    id: coord.clone(),
+                    text: format!("{phrase}\r"),
+                    seen: vec![],
+                    composer,
+                },
+            );
+        }
+        // A room line, the core's prompt, and keys typed in the terminal (not the composer).
+        let _ = reg.lock().unwrap().handle(Request::RoomSend {
+            to: None,
+            thread: None,
+            body: phrase.into(),
+            ask: false,
+            project: Some(proj.clone()),
+        });
+        let _ = reg.lock().unwrap().prompt_as_user(&coord, phrase.into());
+        let _ = reg.lock().unwrap().handle(Request::SendText {
+            id: coord.clone(),
+            text: format!("{phrase}\r"),
+            seen: vec![],
+            composer: false,
+        });
+        assert!(
+            !notes::designing(&home, &proj),
+            "nothing but the composer is heard"
+        );
+        assert!(!notes::user_said(&coord, phrase));
+        assert!(!notes::exists(&proj));
+        say(&reg, &coord, phrase);
+        assert!(notes::designing(&home, &proj));
+        assert!(notes::user_said(&coord, phrase));
+    });
+    notes::forget(&home);
+    cleanup(reg, home, proj);
+}
+
+/// Design first is the place's: a turnover keeps it and the new coordinator shows the line; the window's Approve and
+/// Just do it work from the place, and its Undo from the start line. An Undo is remembered: the next handover does
+/// not make the notes again.
+#[test]
+fn the_windows_notes_ops_and_design_first_across_a_turnover() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (lead, log) = fake_lead(&home, &proj, ", \"held\"");
+    let open = task(&home, &proj, &lead, "the 100 ms check");
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    let op = |what: &str| {
+        crate::team::window(
+            &reg,
+            &home,
+            crate::team::Op::Notes {
+                what: what.into(),
+                project: proj.clone(),
+            },
+        )
+    };
+    ticking(&reg, || {
+        let old = plain_coordinator(&reg, &home, &proj);
+        let note = format!("{}\n", open.id);
+        // The first handover starts the notes; the start line's Undo takes them back and is remembered.
+        let first = turn_over(
+            &reg,
+            &log,
+            How::Now,
+            "turn budget as coordinator",
+            &note,
+            &proj,
+        )
+        .unwrap()
+        .expect("took over");
+        assert!(notes::exists(&proj));
+        op("undo").unwrap();
+        assert!(!notes::exists(&proj));
+        fs::write(&log, "").unwrap();
+        let second = turn_over(
+            &reg,
+            &log,
+            How::Now,
+            "turn budget as coordinator",
+            &note,
+            &proj,
+        );
+        let second = second.unwrap().expect("took over again");
+        assert!(!notes::exists(&proj), "an Undo is remembered");
+        assert!(matches!(
+            crate::team::turnover::shown(&home, &second.session.id),
+            Some(Turnover::TookOver {
+                notes_started: false,
+                ..
+            })
+        ));
+        let Ok(Reply::ProjectNotes { off, .. }) = crate::team::window(
+            &reg,
+            &home,
+            crate::team::Op::NotesRead {
+                projects: vec![proj.clone()],
+            },
+        ) else {
+            panic!("no notes reply")
+        };
+        assert_eq!(off, std::slice::from_ref(&proj), "the menu offers Turn on");
+        op("on").unwrap();
+        assert!(notes::exists(&proj));
+        // Design first heard by the coordinator stays with the place through the next turnover.
+        notes::heard(
+            &reg.lock().unwrap(),
+            &second.session.id,
+            "Let's design it first.",
+        );
+        fs::write(&log, "").unwrap();
+        let third = turn_over(&reg, &log, How::Now, "Point to them", &note, &proj)
+            .unwrap()
+            .expect("took over a third time");
+        assert!(notes::designing(&home, &proj));
+        assert!(
+            reg.lock()
+                .unwrap()
+                .session_of(&third.session.id)
+                .unwrap()
+                .design_first,
+            "the new coordinator shows the line"
+        );
+        // Just do it, from the place; then Approve has nothing to end.
+        op("just-do-it").unwrap();
+        assert!(!notes::designing(&home, &proj));
+        assert!(op("approve").unwrap_err().contains("not designing first"));
+        notes::set_design(&home, &proj, true);
+        op("approve").unwrap();
+        assert!(!notes::designing(&home, &proj));
+        assert_eq!(
+            notes::view(&home, &proj)
+                .unwrap()
+                .decisions
+                .last()
+                .unwrap()
+                .text,
+            "Direction approved"
+        );
+        let _ = (old, first);
     });
     notes::forget(&home);
     cleanup(reg, home, proj);

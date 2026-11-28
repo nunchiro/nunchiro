@@ -869,6 +869,7 @@ raises no card while the project's checkout is on a named branch that is not the
 `master`): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
 refused; the coordinator hears the change in its room.
 
+### `nunchiro task main-ask on|off | coordinator <session id>|""`
 ### The place's rules (Settings > Team > How this place works)
 `nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
 a session asking any of them is refused. Settings writes them to `.nunchiro/playbook.toml` in the project; an edit made
@@ -893,8 +894,9 @@ file back).
 - `review-paths "<path>"` (one per line, inside the project; none by default): `task ask-merge` refuses work that
   touches one until a Reviewer passed those files, whatever the way of working.
 - `small-fixes on|off` (on).
-- `unattended card|act` (card) and `turn-budget 100|150|300|none` (150) are stored now and used from the next update
-  (the goal run and the coordinator turnover).
+- `unattended card|act` (card) is stored now and used from the next update (the goal run).
+- `turn-budget 100|150|300|none` (150): the coordinator's turns before a fresh session takes over with a checked
+  handoff (none: no turnover).
 - `.nunchiro/playbook.toml` is the only file of the project a clean check (the automatic pull) leaves aside.
 
 ### `nunchiro task cap 2|4|6|8`
@@ -908,6 +910,25 @@ for a free seat" in the Team view) and starts when a seat closes. The lead's own
 user gets a "Change live seats" card in Decisions, and only their yes sets the cap, as `task cap` does. A new ask
 replaces the place's card not yet answered; an ask for the cap the place already has is refused. A lead's own
 `task cap` stays refused. The answer arrives as a room message.
+
+### `nunchiro task decide "<the decision>" --who "<the user's words>"`
+The coordinator adds one line to the project notes' decisions (`.nunchiro/notes/decisions.md`). `--who` quotes the
+user's own words, as the user typed them to this session in the window; the core refuses a decision it cannot find
+them for, and writes the source itself ("you, in <session>"). The user's own shell writes "you". The notes start at a
+place's first handover; before that there is nowhere to write.
+
+### `nunchiro task roadmap "1. <milestone> · <status>"`
+The coordinator proposes the roadmap, one `N. Title · status` a line. It goes to the user on a card in Decisions;
+Write it puts it in `.nunchiro/notes/roadmap.md`. The user's own shell writes it at once.
+
+### `nunchiro task design-ask "<one question>" --accept "<option>"...`
+While the user designs first ("Design it with me first" to the coordinator), no session of the place starts. The
+coordinator asks one question at a time, with one to four options, on a card in its chat. The answer goes to the
+decisions ("your card") and back to the coordinator; Tell me more goes to the coordinator only.
+
+### `nunchiro task direction | just-do-it --project DIR`
+The user's alone: approve the direction (a decision is written) or drop design first. Sessions of the place may start
+again, and the coordinator hears it. The window's design-first line has the same two buttons.
 
 ### `nunchiro note list`
 The notes this session reads: about the user, its role's, and its project's (the owner's shell: every note). Notes

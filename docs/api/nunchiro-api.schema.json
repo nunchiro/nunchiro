@@ -2561,6 +2561,25 @@
       ],
       "type": "object"
     },
+    "Decision": {
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "text",
+        "source"
+      ],
+      "type": "object"
+    },
     "Detail": {
       "properties": {
         "active_days": {
@@ -5069,6 +5088,30 @@
       ],
       "type": "object"
     },
+    "Milestone": {
+      "properties": {
+        "n": {
+          "type": "string"
+        },
+        "state": {
+          "description": "`done` (its judge passed), `run` (under way) or `idle` (not started).",
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "n",
+        "title",
+        "status",
+        "state"
+      ],
+      "type": "object"
+    },
     "Mode": {
       "oneOf": [
         {
@@ -5967,6 +6010,55 @@
           "type": "object"
         },
         {
+          "description": "The coordinator proposes the place's roadmap (project_notes.rs): `text`, one `N. Title · status` a line. The yes\nwrites `.nunchiro/notes/roadmap.md`; a no leaves it as it is.",
+          "properties": {
+            "place": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "roadmap",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "place",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Design first (project_notes.rs): the coordinator's one question at a time. The answer (an option, by index) goes\nto the project's decisions with \"your card\" as its source and to the coordinator; \"Tell me more\" (a deny with\nwords) goes to the coordinator only.",
+          "properties": {
+            "options": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "place": {
+              "type": "string"
+            },
+            "question": {
+              "type": "string"
+            },
+            "type": {
+              "const": "design",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "place",
+            "question",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A bot (`from`) offers a new bot for work it saw come back (`why`). Nothing is made before the yes, which makes\nthe bot in the offering bot's `place` (`team::Team::make`).",
           "properties": {
             "from": {
@@ -6701,6 +6793,25 @@
       ],
       "type": "object"
     },
+    "Progress": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "who": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "text",
+        "who"
+      ],
+      "type": "object"
+    },
     "Provider": {
       "properties": {
         "account": {
@@ -7071,6 +7182,26 @@
           },
           "required": [
             "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Project notes (project_notes.rs): the notes of the asked projects that have them.",
+          "properties": {
+            "notes": {
+              "items": {
+                "$ref": "#/$defs/View"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "project_notes",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "notes"
           ],
           "type": "object"
         },
@@ -17435,6 +17566,52 @@
           "type": "object"
         }
       ]
+    },
+    "View": {
+      "description": "What the window shows of a place's notes.",
+      "properties": {
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "type": "array"
+        },
+        "place": {
+          "type": "string"
+        },
+        "progress": {
+          "description": "Newest first.",
+          "items": {
+            "$ref": "#/$defs/Progress"
+          },
+          "type": "array"
+        },
+        "roadmap": {
+          "items": {
+            "$ref": "#/$defs/Milestone"
+          },
+          "type": "array"
+        },
+        "started": {
+          "description": "\"started 2026-11-29 at the first handover\".",
+          "type": "string"
+        },
+        "updated": {
+          "description": "When a file last changed (ms).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "place",
+        "started",
+        "updated",
+        "decisions",
+        "roadmap",
+        "progress"
+      ],
+      "type": "object"
     },
     "WebPage": {
       "properties": {

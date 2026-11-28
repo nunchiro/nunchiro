@@ -1,4 +1,5 @@
 // Window shell (spec Window (v1a), R8 final): left icon bar | left sidebar | centre | right icon bar.
+import { setOwnerItems } from './projectnotes/projectNotes';
 import { lineError, OwnWords, rawError, type Note } from './errors';
 import { PermissionSheet } from './approval/PermissionSheet';
 import { usePluginCommands, withPluginKeys } from './plugins/commands';
@@ -170,6 +171,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const snapped = useRef(false); // a snapshot has arrived on the current connection
   const [boardList, setBoardList] = useState<BoardDecision[]>([]); // v1b-18
   const [ownerList, setOwnerList] = useState<Decision[]>([]); // v1a-23
+  useEffect(() => setOwnerItems(ownerList), [ownerList]); // project notes: design first's card in the coordinator's chat
   const [connected, setConnected] = useState(false);
   // v25-shell-chrome (ticket 282 item 1): the window opens as it was left (tabs, the focused tab, the sessions it has shown).
   const restored = useRef(loadWindow());

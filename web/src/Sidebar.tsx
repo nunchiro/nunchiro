@@ -24,6 +24,9 @@ import { Icon } from './icons/Icon';
 import { useHeadHold } from './tree/headHold'; // TREEHEAD-FREEZE
 import { foldOf, navKey as keyKind, navMove, ROW, rove, treeRows } from './tree/keynav'; // V2.5-61
 import { agentState, noCheckout, shownStatus, status, withResumed, type Decision, type Session, type TreeState } from './types';
+import { openNotes, useProjectNotes } from './projectnotes/projectNotes'; // lead structure F5
+import { DocIcon } from './projectnotes/NotesView';
+import { shortAge } from './stateDot';
 import type { CoreClient } from './api';
 import { askAddProject, askNew } from './NewSession'; // v1a-59
 import { useFeatureSetting } from './settings/useFeatureSetting';
@@ -413,6 +416,8 @@ export function Tree(p: Props) {
   const [auto, setAuto] = useState<{ project?: string; group?: string }>({});
   const target = useRef<{ id: string; how: 'open' | 'focus'; tone?: Tone; at: number } | null>(null);
   const liveSessions = live.flatMap((m) => m.groups.flatMap((g) => [...g.main, ...g.worktrees.flatMap((w) => w.sessions)]));
+  // Project notes (mockup F5): a row under the project once its notes exist.
+  const notesByProject = useProjectNotes(live.flatMap((m) => m.groups.map((g) => g.project)));
   const go = (s: Session, how: 'open' | 'focus', tone?: Tone) => {
     const g = live.flatMap((m) => m.groups).find((x) => [...x.main, ...x.worktrees.flatMap((w) => w.sessions)].some((y) => y.id === s.id));
     if (!g) return;
@@ -767,6 +772,15 @@ export function Tree(p: Props) {
                     <>
                       {/* V2-CF4: the main folder has no worktree row of its own: its sessions' children sit here. */}
                       {kidsUnder(mainQuiet)}
+                      {notesByProject[g.project] && (
+                        <button type="button" className="row wt2 idle notes-row" data-notes-row={g.project} onClick={() => openNotes(g.project)}>
+                          <span className="nicon" aria-hidden>
+                            <DocIcon size={12} />
+                          </span>
+                          <span className="n">{t('pnotes.row')}</span>
+                          <span className="tm">{t('pnotes.updated', { time: shortAge(Date.now() - notesByProject[g.project].updated) })}</span>
+                        </button>
+                      )}
                       {/* Ticket 1022 (owner, mockup 5; lead first, owner 11-17): the lead's row, then main-folder rows (a
                           just-finished one last among them), then worktree rows, then the clean-up fold; each part in urgency order. */}
                       {shownWt.filter((r) => !atHead(r) && leads(r) === 0).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions), linesOf(r.w), false, undefined, badge(r)))}

@@ -225,6 +225,10 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   // team/turnover.rs: the coordinator's old session ended while its handoff ran, or it has none to hand over.
   [/^(?<name>.+)'s session ended before (?:its note was checked|the fresh one started)$/, 'turnover.err.ended'],
   [/^(?<name>.+) has no open session$/, 'turnover.err.noSession'],
+  // project_notes.rs: the start line's Undo on files the user edited, or a link; design first ended from elsewhere.
+  [/^(?<file>.+) changed since Nunchiro wrote it, so the project notes were kept/, 'pnotes.err.changed'],
+  [/ is a link; project notes are written only to real files$/, 'pnotes.err.link'],
+  [/^this (?:project|session) is not designing first$/, 'pnotes.err.notDesigning'],
   [/^[\s\S]+; the handover stopped$/, 'turnover.err.stopped'],
   [/^the fresh session did not start(?:: [\s\S]+)?$/, 'turnover.err.notStarted'],
   // Round 4, team.rs UNDO_STALE and undo_kept: an Undo that was refused or could not start changed and deleted nothing.

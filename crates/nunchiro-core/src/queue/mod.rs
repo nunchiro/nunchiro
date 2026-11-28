@@ -255,6 +255,12 @@ pub enum OwnerAsk {
         #[serde(default)]
         hash: String,
         changes: String,
+        /// Every change, full values (`changes` is the card's bounded line of them).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        full: Vec<String>,
+        /// `changes` hides or cuts some of `full`: the window offers Apply only after "Review all changes".
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cut: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unreadable: bool,
     },

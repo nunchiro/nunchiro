@@ -177,7 +177,8 @@ pub(crate) fn hash(text: &str) -> String {
 const CHANGES_SHOWN: usize = 6;
 const CHANGE_MAX: usize = 120;
 /// The card's line: each rule the file changes, as `name: was → now`.
-pub(crate) fn changes(current: &Place, next: &Place) -> String {
+/// Every rule the file changes, full values: what "Review all changes" shows, and what a yes applies.
+pub(crate) fn change_list(current: &Place, next: &Place) -> Vec<String> {
     let was = toml::Table::try_from(rules_of(current)).unwrap_or_default();
     let now = toml::Table::try_from(rules_of(next)).unwrap_or_default();
     let mut out: Vec<String> = now
@@ -191,7 +192,15 @@ pub(crate) fn changes(current: &Place, next: &Place) -> String {
     if current.judge.is_some() && next.judge.is_none() {
         out.push("judge: the project's test command".into());
     }
-    bounded(out)
+    out
+}
+
+/// The card's bounded line of `change_list`, and whether it hides or cuts anything (then the card offers no Apply:
+/// only "Review all changes" does).
+pub(crate) fn changes(current: &Place, next: &Place) -> (String, bool) {
+    let all = change_list(current, next);
+    let cut = all.len() > CHANGES_SHOWN || all.iter().any(|c| c.chars().count() > CHANGE_MAX);
+    (bounded(all), cut)
 }
 
 /// A list of changes, or of reasons, as one bounded line.
@@ -266,7 +275,29 @@ mod tests {
         std::fs::write(path(&p), &text).unwrap();
         let next = edited(&p, &rules).unwrap().next.unwrap();
         assert!(!next.ask_main && rules.ask_main);
-        assert_eq!(changes(&rules, &next), "into_main_ask: true → false");
+        assert_eq!(
+            changes(&rules, &next),
+            ("into_main_ask: true → false".to_string(), false)
+        );
+        // A long value, or more than six changes: the card's line is cut, and says so.
+        let long = Place {
+            judge: Some(format!("{} || true", "x".repeat(240))),
+            ..rules.clone()
+        };
+        assert!(changes(&rules, &long).1);
+        assert!(change_list(&rules, &long)[0].contains("|| true"));
+        let many = Place {
+            ask_main: false,
+            ask_merge: true,
+            small_fixes: false,
+            auto: false,
+            cap: 8,
+            seats: "edits".into(),
+            way: "strict".into(),
+            ..rules.clone()
+        };
+        assert_eq!(change_list(&rules, &many).len(), 7);
+        assert!(changes(&rules, &many).1);
         assert_eq!(approved(&rules, &text).unwrap(), next);
         // A value Settings would refuse is refused here too; a field no rule has makes the file unreadable.
         std::fs::write(path(&p), "live_seats = 99\n").unwrap();

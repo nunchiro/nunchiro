@@ -53,7 +53,7 @@ impl Sessions {
             return;
         }
         if let Some(to) = self.coordinator_key(&place)
-            && let Err(e) = ledger.rekey(&place, Some(id), &to)
+            && let Err(e) = ledger.rekey(&place, &to)
         {
             eprintln!(
                 "open tasks of {} not given to its lead: {e}",
@@ -638,9 +638,22 @@ impl Sessions {
             }
             return Ok(());
         };
-        let (changes, unreadable) = match &edit.next {
-            Ok(next) => (crate::playbook::changes(&current, next), false),
-            Err(e) => (crate::playbook::bounded(vec![e.clone()]), true),
+        let (changes, full, cut, unreadable) = match &edit.next {
+            Ok(next) => {
+                let (line, cut) = crate::playbook::changes(&current, next);
+                (
+                    line,
+                    crate::playbook::change_list(&current, next),
+                    cut,
+                    false,
+                )
+            }
+            Err(e) => (
+                crate::playbook::bounded(vec![e.clone()]),
+                vec![e.clone()],
+                false,
+                true,
+            ),
         };
         // Addressed to the user, not a session: it needs no live seat.
         self.queue.ask_owner(
@@ -651,6 +664,8 @@ impl Sessions {
                 hash: edit.hash,
                 unreadable,
                 changes,
+                full,
+                cut,
             },
         )?;
         Ok(())

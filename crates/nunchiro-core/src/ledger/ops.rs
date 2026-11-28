@@ -870,18 +870,17 @@ pub(crate) fn serve(
             }
             // The user's two merge rules: "Task work: ask me" for the coordinator's working branch, "Into main: ask
             // me" for the default branch. With no card the review above still had to pass.
+            // The review passed above, whatever the way: so every required review path is reviewed too.
             let rules = ledger.place(&view.task.place);
-            let route = merge_route(
-                &rules,
-                checkout_branch(&view.task.place),
-                has_remote(&view.task.place),
-            );
-            if let Some(line) = route.line(
-                &view.task.id,
-                &view.task.title,
-                &revision,
-                judge_of(&rules, &view.task.place).as_deref(),
-            ) {
+            let branch = checkout_branch(&view.task.place);
+            let into_main = branch.as_ref().is_some_and(|(_, main)| *main);
+            let route = merge_route(&rules, branch, has_remote(&view.task.place));
+            if let Some(line) = route.line(&view.task.id, &view.task.title, &revision) {
+                // Into main with no card: the core runs the user's judge on the reviewed files first.
+                if into_main && let Some(judge) = judge_of(&rules, &view.task.place) {
+                    let log = home.join("judge").join(format!("{}.log", view.task.id));
+                    run_judge(&judge, &view.task.worktrees, JUDGE_LIMIT, &log)?;
+                }
                 ledger.merge_ok(&view.task.id, &revision, now)?;
                 crate::events::tasks(&view.task.place);
                 return Ok(crate::api::Reply::Text { text: line });
@@ -965,6 +964,8 @@ pub(super) fn working_branch(project: &Path) -> Option<String> {
 }
 
 /// Whether the project has a remote: then its default branch changes only through a pull request.
+// shortcut: any remote counts as "main changes only through pull requests"; read the host's branch rules (gh) to tell
+// a direct-push repository apart when one asks for it.
 pub(super) fn has_remote(project: &Path) -> bool {
     crate::process::git_read(project, &["remote"], std::time::Duration::from_secs(10))
         .is_ok_and(|o| !o.trim_ascii().is_empty())
@@ -995,32 +996,78 @@ pub(super) fn merge_route(p: &Place, branch: Option<(String, bool)>, remote: boo
 
 impl Route {
     /// What the coordinator is told when no card is needed; `None` for the card.
-    pub(super) fn line(
-        &self,
-        task: &str,
-        title: &str,
-        revision: &str,
-        judge: Option<&str>,
-    ) -> Option<String> {
-        let judge = judge
-            .map(|j| {
-                format!(" Run the judge `{j}` on that commit first and merge only if it passes.")
-            })
-            .unwrap_or_default();
+    pub(super) fn line(&self, task: &str, title: &str, revision: &str) -> Option<String> {
         Some(match self {
             Route::Card => return None,
             Route::Merge(branch) => format!(
                 "No card needed: the user's rules here let reviewed task work merge into {branch}. Merge task {task} \
                  ({title}) now into {branch}, exactly the reviewed commit (`git merge {revision}`), with the message \
-                 \"Merge task {task}: {title}\".{judge}"
+                 \"Merge task {task}: {title}\"."
             ),
             Route::PullRequest(branch) => format!(
                 "No card needed: the user's rules here let reviewed work go into {branch}, through a pull request. Open a \
                  pull request of exactly the reviewed commit {revision} into {branch}, titled \"{title}\", and merge it \
-                 only once its required checks are green.{judge} Never push to {branch} directly."
+                 only once its required checks are green. Never push to {branch} directly."
             ),
         })
     }
+}
+
+/// How long the judge may run before a merge into main with no card.
+pub(crate) const JUDGE_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// The user's judge, run by the core in each of the task's worktrees (the reviewed files) before a merge into main with
+/// no card. A non-zero exit, a run that does not finish within `limit` or one that cannot start refuses the merge. The
+/// output of every run is kept in `log` (one file per task, the latest run).
+pub(crate) fn run_judge(
+    judge: &str,
+    trees: &[PathBuf],
+    limit: std::time::Duration,
+    log: &Path,
+) -> Result<(), String> {
+    let mut kept = Vec::new();
+    let mut outcome = Ok(());
+    for tree in trees {
+        let mut c = crate::process::command("/bin/sh");
+        c.arg("-c").arg(judge).current_dir(tree);
+        kept.extend_from_slice(format!("$ {judge}   (in {})\n", tree.display()).as_bytes());
+        match crate::process::output(c, limit) {
+            Ok(out) => {
+                kept.extend_from_slice(&out.stdout);
+                kept.extend_from_slice(&out.stderr);
+                if !out.status.success() {
+                    let code = out
+                        .status
+                        .code()
+                        .map_or("a signal".into(), |c| c.to_string());
+                    outcome = Err(format!(
+                        "the judge `{judge}` failed (exit {code}) in {}: nothing was merged; its output is in {}",
+                        tree.display(),
+                        log.display()
+                    ));
+                }
+            }
+            Err(e) => {
+                kept.extend_from_slice(format!("({e})\n").as_bytes());
+                outcome = Err(format!(
+                    "the judge `{judge}` did not finish in {}s in {} ({e}): nothing was merged; its output is in {}",
+                    limit.as_secs(),
+                    tree.display(),
+                    log.display()
+                ));
+            }
+        }
+        if outcome.is_err() {
+            break;
+        }
+    }
+    if let Some(dir) = log.parent()
+        && let Err(e) =
+            crate::store::private_dir(dir).and_then(|_| crate::store::atomic_write(log, &kept))
+    {
+        eprintln!("judge output not kept in {}: {e}", log.display());
+    }
+    outcome
 }
 
 /// The one refusal of every rule a session asks to change: the invariant.

@@ -902,22 +902,64 @@ fn task_work_merges_by_the_users_two_merge_rules() {
     git(&["checkout", "-q", "main"]);
     assert_eq!(ops::checkout_branch(&repo), main());
     let line = Route::Merge("lead-work".into())
-        .line("t1", "tax", "0123456789abcdef", Some("cargo test"))
+        .line("t1", "tax", "0123456789abcdef")
         .unwrap();
     assert!(
         line.contains("git merge 0123456789abcdef")
             && line.contains("lead-work")
-            && line.contains("Merge task t1: tax")
-            && line.contains("`cargo test`"),
+            && line.contains("Merge task t1: tax"),
         "{line}"
     );
     let line = Route::PullRequest("main".into())
-        .line("t1", "tax", "0123456789abcdef", None)
+        .line("t1", "tax", "0123456789abcdef")
         .unwrap();
     assert!(
         line.contains("pull request") && line.contains("Never push to main directly"),
         "{line}"
     );
-    assert_eq!(Route::Card.line("t1", "tax", "0123", None), None);
+    assert_eq!(Route::Card.line("t1", "tax", "0123"), None);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// Into main with no card, the core runs the user's judge in the task's trees: a pass lets the merge go, a non-zero exit
+/// or a run past its limit refuses it, and the output is kept either way. A place whose judge is none runs nothing.
+#[test]
+fn the_judge_gates_a_merge_into_main() {
+    let home = home("judge");
+    let tree = home.join("tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    std::fs::write(tree.join("marker"), "here").unwrap();
+    let log = home.join("judge/t1.log");
+    let limit = std::time::Duration::from_secs(5);
+    let trees = std::slice::from_ref(&tree);
+    // Pass: run in the tree, output kept.
+    ops::run_judge("cat marker && echo judged", trees, limit, &log).unwrap();
+    let kept = std::fs::read_to_string(&log).unwrap();
+    assert!(kept.contains("here") && kept.contains("judged"), "{kept}");
+    // Fail: refused with the exit code; the output is kept for the log.
+    let e = ops::run_judge("echo broken >&2; exit 3", trees, limit, &log).unwrap_err();
+    assert!(
+        e.contains("failed (exit 3)") && e.contains("nothing was merged"),
+        "{e}"
+    );
+    assert!(std::fs::read_to_string(&log).unwrap().contains("broken"));
+    // Timeout: refused, and the run is stopped at its limit.
+    let at = std::time::Instant::now();
+    let e = ops::run_judge("sleep 30", trees, std::time::Duration::from_secs(1), &log).unwrap_err();
+    assert!(e.contains("did not finish in 1s"), "{e}");
+    assert!(at.elapsed() < std::time::Duration::from_secs(10));
+    // None: no judge to run (the merge op skips the gate).
+    let none = Place {
+        judge: Some(String::new()),
+        ..Place::default()
+    };
+    assert_eq!(ops::judge_of(&none, &tree), None);
+    // The default judge is the project's own test command; a plain folder has none.
+    assert_eq!(ops::judge_of(&Place::default(), &tree), None);
+    std::fs::write(tree.join("Cargo.toml"), "").unwrap();
+    assert_eq!(
+        ops::judge_of(&Place::default(), &tree).as_deref(),
+        Some("cargo test")
+    );
     let _ = std::fs::remove_dir_all(home);
 }

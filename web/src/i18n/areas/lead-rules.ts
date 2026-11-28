@@ -30,6 +30,8 @@ declare module '../index' {
     'lead.rules.alwaysOff': true;
     'lead.rules.outbox': true;
     'lead.rules.openFile': true;
+    'lead.rules.custom': true;
+    'lead.coord.from': true;
     'lead.coord.cmd': true;
     'lead.coord.note': true;
     'lead.coord.moves': true;
@@ -82,6 +84,8 @@ export const en = {
   'lead.rules.alwaysOff': 'Cannot be turned off',
   'lead.rules.outbox': 'Mail, posts and payments always wait on an Outbox card (Settings > Assistants).',
   'lead.rules.openFile': 'Open as file',
+  'lead.rules.custom': 'Custom…',
+  'lead.coord.from': 'Coordinate from a session',
   'lead.coord.cmd': 'Coordinate from this session',
   'lead.coord.note': "It plans, starts sessions, staffs tasks and merges for {project}, under this project's rules.",
   'lead.coord.moves': '{name} stops coordinating. Its tasks stay.',

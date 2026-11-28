@@ -863,12 +863,28 @@ account. An unknown label is refused with the list. A lead is refused and asks t
 its room. With it set, a session of that place may start sessions on that account as on its own.
 
 ### `nunchiro task merge-ask on|off`
-`nunchiro task merge-ask on|off --project DIR` (off by default) is the owner's choice of a merge card before task work
-merges into the lead's working branch. Off, `nunchiro task ask-merge <id>` on approved, committed work raises no card
-while the project's checkout is on a named branch that is not the default one (origin's, `main` or `master`): it tells
-the lead to merge exactly the reviewed commit there. On the default branch or a detached HEAD the card always asks. On
-(Settings > Team, "Ask me before merging task work"), every merge takes the card. A lead is refused; the lead hears
-the change in its room.
+`nunchiro task merge-ask on|off --project DIR` (off by default) is the owner's "Task work: ask me": a merge card before
+task work merges into the coordinator's working branch. Off, `nunchiro task ask-merge <id>` on approved, committed work
+raises no card while the project's checkout is on a named branch that is not the default one (origin's, `main` or
+`master`): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
+refused; the coordinator hears the change in its room.
+
+### The place's rules (Settings > Team > How this place works)
+`nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
+a session asking any of them is refused. Settings writes them to `.nunchiro/playbook.toml` in the project; an edit made
+to that file outside Settings changes nothing until the owner says Apply on its Decisions card (Keep my rules writes the
+file back).
+- `main-ask on|off` (on): "Into main: ask me". On, every merge into the default branch takes the owner's card. Off, the
+  review must still have passed and the core runs the judge on the reviewed files first (a failing or timed-out judge
+  refuses the merge; the output is kept in the core's `judge/<task>.log`). Then a repository with any remote goes into
+  the default branch through a pull request and its green checks, never a direct push; one with no remote merges
+  locally. Any remote counts as "changes only through pull requests": the core does not read the host's branch rules.
+- `coordinator <session id>` or `""`: the session that coordinates the place (`""`: none; the place's lead bot then
+  coordinates, as it did before the setting).
+- `judge "<command>"`, `""` (none) or `default` (the project's test command: `cargo test`, and `pnpm test` or `npm test`
+  for a package.json with a test script).
+- `review-paths "<path>"` (one per line, inside the project; none by default): a Reviewer must pass changes there.
+- `unattended card|act` (card), `small-fixes on|off` (on), `turn-budget 100|150|300|none` (150).
 
 ### `nunchiro task cap 2|4|6|8`
 `nunchiro task cap 2|4|6|8 --project DIR` (ticket 1081 part B, 4 by default) is the owner's choice of how many live seats

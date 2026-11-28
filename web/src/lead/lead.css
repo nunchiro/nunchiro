@@ -1557,3 +1557,9 @@ button.lead-go {
 .place-sec .place-paths code {
   font-family: var(--font-mono);
 }
+
+.place-judge-in {
+  width: 260px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}

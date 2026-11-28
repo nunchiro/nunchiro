@@ -32,6 +32,10 @@ const subs = new Set<() => void>();
 const setMoved = (m: Moved) => ((moved = m), subs.forEach((f) => f()));
 export const useMoved = () => useSyncExternalStore((f) => (subs.add(f), () => subs.delete(f)), () => moved);
 
+/** A running agent session in its project's main folder that does not coordinate yet. */
+export const mayCoordinate = (team: Team, sessions: Session[], s: Session | null): s is Session =>
+  !!s && !s.machine && !s.side_chat && s.kind !== 'shell' && s.cwd === s.project && agentState(s) === 'running' && s.project !== team.home && !coordinates(team, sessions, s);
+
 /** Makes `s` its project's coordinator, with the Undo that puts the earlier one back (none: the lead bot again). */
 export async function coordinate(core: CoreClient, team: Team, s: Session, t: T, say: (text: string) => void) {
   const project = s.project;
@@ -57,7 +61,7 @@ export async function coordinate(core: CoreClient, team: Team, s: Session, t: T,
 /** "Coordinate from this session" and "Give it a bot…" for the palette, the tree row menu and the header's ⋯ menu. */
 export function coordinatorCommands(core: CoreClient, team: Team, sessions: Session[], current: Session | null, t: T, say: (text: string) => void): Command[] {
   const of = (id?: string) => (id ? (sessions.find((s) => s.id === id) ?? null) : current);
-  const able = (s: Session | null) => !!s && !s.machine && !s.side_chat && s.kind !== 'shell' && s.cwd === s.project && agentState(s) === 'running' && s.project !== team.home && !coordinates(team, sessions, s);
+  const able = (s: Session | null) => mayCoordinate(team, sessions, s);
   const note = (s: Session | null) => {
     if (!s) return undefined;
     if (coordinates(team, sessions, s)) return t('lead.coord.already', { project: basename(s.project) });

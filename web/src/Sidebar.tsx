@@ -39,7 +39,7 @@ const IDLE_MS = 5000;
 const overlay = (n: EventTarget | null) => n instanceof Element && !!n.closest('.cmenu, .palette');
 
 import { leadOf, leadSeatMate, useTeam } from './lead/lead'; // ticket 990
-import { coordinates } from './lead/coordinator'; // lead structure F1
+import { coordinate, coordinates, mayCoordinate } from './lead/coordinator'; // lead structure F1
 import { focusTeam, useTeamAt } from './lead/team'; // ticket 1067
 import { useAcpNames } from './lead/level';
 import { askLeader } from './lead/LeaderDialog';
@@ -797,9 +797,19 @@ export function Tree(p: Props) {
                         onCleanUp={p.onCleanUp ? () => p.onCleanUp!(g.project) : p.wt ? () => p.wt!.setAsk({ kind: 'tidy', project: g.project }) : undefined}
                       />
                       {/* Owner 11-17: with two or more agents at work and no leader, one quiet line says a leader can run them; closed once, it never shows again. */}
-                      {!leadOff && g.project !== team.home && !leadOf(team, g.project) && all.filter((s) => s.kind !== 'shell' && !s.machine && agentState(s) === 'running').length >= 2 && (
+                      {/* Lead structure F1: a place with a coordinator (a session the user named, or a lead bot) needs no nudge; with
+                          none, it offers either way to get one. */}
+                      {!leadOff && g.project !== team.home && !leadOf(team, g.project) && !team.coordinators?.[g.project] && all.filter((s) => s.kind !== 'shell' && !s.machine && agentState(s) === 'running').length >= 2 && (
                         <div className="lead-suggest" data-lead-suggest data-hint-quiet>
                           <span>{t('lead.suggest', { n: all.filter((s) => s.kind !== 'shell' && agentState(s) === 'running').length })}</span>
+                          {p.core && (() => {
+                            const pick = mayCoordinate(team, p.sessions, all.find((s) => s.id === p.current) ?? null) ? all.find((s) => s.id === p.current)! : all.find((s) => mayCoordinate(team, p.sessions, s));
+                            return pick && (
+                              <button className="btn" data-coordinate-from={pick.id} title={sessionName(pick)} onClick={() => (p.onOpen(pick.id), void coordinate(p.core as CoreClient, team, pick, t, () => {}))}>
+                                {t('lead.coord.from')}
+                              </button>
+                            );
+                          })()}
                           <button className="btn" onClick={() => askLeader(g.project)}>
                             {t('lead.suggestAdd')}
                           </button>

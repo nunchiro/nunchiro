@@ -60,6 +60,22 @@ test('coordinate_from_this_session: the ⋯ menu moves the role at once, says wh
   await expect(app.getByRole('menu').locator('[data-command="session.coordinate"]')).toBeVisible();
 });
 
+test('coordinator_nudge_and_time: with no coordinator the tree offers one; with one the nudge goes and the row keeps its time whole', async ({ app, core }) => {
+  const { project, a } = await scene(app, core);
+  await openSession(app, a.id);
+  const nudge = app.locator('[data-lead-suggest]');
+  await expect(nudge.getByRole('button')).toHaveText(['Coordinate from a session', 'Add a leader', '']);
+  await nudge.getByRole('button', { name: 'Coordinate from a session' }).click();
+  await expect.poll(() => place(core, project).coordinator).toBe(a.id);
+  await expect(nudge).toHaveCount(0);
+  // A narrow tree: the flagged row's time stays whole; its name gives way.
+  await app.locator('.tree').evaluate((el) => ((el as HTMLElement).style.width = '190px'));
+  const row = app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"]`);
+  await expect(row.locator('.coord-flag')).toBeVisible();
+  const tm = row.locator('.tm').first();
+  expect(await tm.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+});
+
 test('rules_switchboard: Settings > Team > How this place works has the four groups, the new rules and the Always-on box', async ({ app, core }) => {
   const { project, a } = await scene(app, core);
   await openSession(app, a.id);
@@ -77,9 +93,16 @@ test('rules_switchboard: Settings > Team > How this place works has the four gro
   await main.click();
   await expect.poll(() => place(core, project).ask_main).toBe(false);
   const judge = sec.getByRole('combobox', { name: 'Judge' });
-  await expect(judge.locator('option')).toHaveText(['pnpm test && cargo test', 'None']);
+  await expect(judge.locator('option')).toHaveText(['pnpm test && cargo test', 'None', 'Custom…']);
   await judge.selectOption('none');
   await expect.poll(() => place(core, project).judge).toBe('');
+  // Custom…: the user types a command; it is stored as the judge and listed.
+  await judge.selectOption('type');
+  const field = sec.getByRole('textbox', { name: 'Judge' });
+  await field.fill('make check');
+  await field.press('Enter');
+  await expect.poll(() => place(core, project).judge).toBe('make check');
+  await expect(sec.getByRole('combobox', { name: 'Judge' }).locator('option')).toHaveText(['pnpm test && cargo test', 'None', 'make check', 'Custom…']);
   await sec.getByRole('button', { name: 'Add path' }).click();
   await sec.getByRole('textbox', { name: 'Path inside the project' }).fill('crates/core/src/ledger');
   await sec.getByRole('textbox', { name: 'Path inside the project' }).press('Enter');

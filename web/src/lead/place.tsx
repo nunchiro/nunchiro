@@ -58,6 +58,7 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
   const shown = projects.includes(project) ? project : (projects[0] ?? '');
   const { place } = useTasks(core, shown || null, true, sessions);
   const [err, setErr] = useState<false | 'account' | 'other'>(false); // the row whose change failed
+  const [typing, setTyping] = useState(false); // Judge's Custom…: a one-line field in place of the list
   // Ticket 1120: the registered accounts' labels (never the "Your own" rows); with none, the row is not drawn.
   const [labels, setLabels] = useState<string[]>([]);
   useEffect(() => {
@@ -115,11 +116,16 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         desc={t('lead.rules.judgeNote')}
         reset={reset(t('lead.rules.judge'), judge !== 'default', 'judge', 'default')}
         control={
-          <Select value={judge} label={t('lead.rules.judge')} disabled={!place} onChange={(v) => set('judge', v === 'none' ? '' : 'default')}>
-            <option value="default">{place?.judge_found ?? t('lead.rules.none')}</option>
-            {place?.judge_found && <option value="none">{t('lead.rules.none')}</option>}
-            {judge === 'custom' && <option value="custom">{place?.judge}</option>}
-          </Select>
+          typing ? (
+            <JudgeField t={t} start={place?.judge || place?.judge_found || ''} done={(text) => (setTyping(false), text !== null && set('judge', text.trim() ? text.trim() : ''))} />
+          ) : (
+            <Select value={judge} label={t('lead.rules.judge')} disabled={!place} onChange={(v) => (v === 'type' ? setTyping(true) : set('judge', v === 'none' ? '' : 'default'))}>
+              <option value="default">{place?.judge_found ?? t('lead.rules.none')}</option>
+              {place?.judge_found && <option value="none">{t('lead.rules.none')}</option>}
+              {judge === 'custom' && <option value="custom">{place?.judge}</option>}
+              <option value="type">{t('lead.rules.custom')}</option>
+            </Select>
+          )
         }
       />
       <Row
@@ -235,5 +241,23 @@ function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabl
         </button>
       )}
     </div>
+  );
+}
+
+/** Judge's Custom…: one command line (Enter keeps it, Esc leaves it as it was). The core stores it as the user's judge;
+ *  an agent can never set it. Empty is none. */
+function JudgeField({ t, start, done }: { t: T; start: string; done: (text: string | null) => void }) {
+  const [text, setText] = useState(start);
+  return (
+    <input
+      autoFocus
+      className="place-judge-in"
+      aria-label={t('lead.rules.judge')}
+      maxLength={300}
+      value={text}
+      onChange={(e) => setText(e.target.value.replace(/\n/g, ' '))}
+      onBlur={() => done(text)}
+      onKeyDown={(e) => (e.key === 'Enter' ? done(text) : e.key === 'Escape' && (e.stopPropagation(), done(null)))}
+    />
   );
 }

@@ -242,3 +242,148 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
     core.stop();
     let _ = fs::remove_dir_all(&home);
 }
+
+fn git(dir: &Path, args: &[&str]) {
+    assert!(
+        home::git_env::scrubbed("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=F", "-c", "user.email=f@example.invalid"])
+            .args(args)
+            .status()
+            .unwrap()
+            .success(),
+        "{args:?}"
+    );
+}
+
+/// "Into main: ask me" off: the review still has to pass, whatever the way (here Build only, with a required review
+/// path the task touches), and the core runs the judge on the reviewed files before the no-card merge: a failing judge
+/// refuses it, a passing one lets it go.
+#[test]
+fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
+    let home = home::short("coord-judge");
+    fs::create_dir_all(home.join("bin")).unwrap();
+    let claude = home.join("bin/claude");
+    fs::write(
+        &claude,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+    )
+    .unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    let proj = home.join("proj");
+    fs::create_dir_all(proj.join("src")).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+    git(&proj, &["init", "-q", "-b", "main"]);
+    fs::write(proj.join("src/tax.py"), "x = 1\n").unwrap();
+    git(&proj, &["add", "."]);
+    git(&proj, &["commit", "-q", "-m", "first"]);
+    let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
+    let config = home.join("claude-home").to_string_lossy().into_owned();
+    let mut core = home::spawn_serve(
+        &home,
+        &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
+    );
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let owner = owner.trim();
+    let start = |token: &str, project: &Path, label: &str| {
+        let started = raw(
+            &home,
+            token,
+            json!({"op":"start","session":{"account":null,"kind":"claude","project":project,"worktree":false,"label":label,"args":[],"model":null,"effort":null,"resume":null}}),
+        );
+        let id = started["Ok"]["session"]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{started}"))
+            .to_string();
+        let mut token = String::new();
+        wait("no token printed", || {
+            output(&home, &id)
+                .split("TOKEN=")
+                .nth(1)
+                .and_then(|t| t.split('.').next())
+                .filter(|t| !t.is_empty())
+                .map(|t| token = t.to_string())
+                .is_some()
+        });
+        (id, token)
+    };
+    let task = |token: &str, mut ask: Value| {
+        ask["op"] = json!("task");
+        raw(&home, token, ask)
+    };
+    let user = |operation: &str, text: &str| {
+        let r = task(
+            owner,
+            json!({"operation":operation,"project":proj,"text":text}),
+        );
+        assert!(r["Ok"].is_object(), "{operation} {text}: {r}");
+    };
+    let (coord, coord_token) = start(owner, &proj, "Coordinator");
+    user("coordinator", &coord);
+    user("way", "solo");
+    user("review-paths", "src");
+    user("main-ask", "off");
+    user("judge", "test -f src/tax.py && exit 4");
+    // The coordinator's task and worktree; the work touches the required path and is committed.
+    assert!(task(&coord_token, json!({"operation":"new","text":"tax"}))["Ok"].is_object());
+    let created = raw(
+        &home,
+        &coord_token,
+        json!({"op":"worktree","operation":"create","project":proj,"path":null,"branch":"lane-tax","base":"HEAD","label":""}),
+    );
+    let wt = created["Ok"]["worktrees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{created}"))
+        .iter()
+        .find(|w| w["branch"] == "lane-tax")
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let attached = task(
+        &coord_token,
+        json!({"operation":"attach","id":"t1","path":wt}),
+    );
+    assert!(attached["Ok"].is_object(), "{attached}");
+    let wt = Path::new(&wt);
+    fs::write(wt.join("src/tax.py"), "x = 2\n").unwrap();
+    git(wt, &["commit", "-q", "-am", "tax"]);
+    // No review: refused, though the way is Build only and main asks for no card.
+    let merge = || task(&coord_token, json!({"operation":"merge","id":"t1"}));
+    let no = merge();
+    assert!(
+        no["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("not approved")),
+        "{no}"
+    );
+    // A reviewer seat passes it.
+    let (_, review_token) = start(&coord_token, wt, "review-tax");
+    let pass = task(
+        &review_token,
+        json!({"operation":"pass","id":"t1","text":"fine"}),
+    );
+    assert!(pass["Ok"].is_object(), "{pass}");
+    // The judge fails in the reviewed tree: refused, its output kept; nothing recorded as merged.
+    let no = merge();
+    assert!(
+        no["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("the judge") && e.contains("failed (exit 4)")),
+        "{no}"
+    );
+    assert!(home.join("judge/t1.log").exists());
+    // The user's judge passes: the no-card line, into main locally (no remote here).
+    user("judge", "test -f src/tax.py");
+    let yes = merge();
+    assert!(
+        yes["Ok"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("No card needed") && t.contains("into main")),
+        "{yes}"
+    );
+    raw(&home, owner, json!({"op":"close","id":coord}));
+    core.stop();
+    let _ = fs::remove_dir_all(&home);
+}

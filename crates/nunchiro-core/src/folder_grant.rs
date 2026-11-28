@@ -117,7 +117,13 @@ pub fn still(folder: &Path, user_home: &Path, core_home: &Path) -> bool {
 /// A folder that changed while Claude added it: it stays among Claude's folders for the run, so it, and where it
 /// now leads, are refused like a removed folder.
 pub fn changed(grants: &mut Grants, folder: &Path) {
-    let _ = (grants, folder);
+    let real = std::fs::canonicalize(folder).ok();
+    for p in std::iter::once(folder.to_path_buf()).chain(real) {
+        if !grants.removed.contains(&p) {
+            grants.removed.push(p);
+        }
+    }
+    grants.granted.retain(|g| !grants.removed.contains(g));
 }
 
 /// A character never typed into the seat's terminal: a control, format or line/paragraph separator (`\p{Cc}`,
@@ -367,8 +373,10 @@ fn readable(path: &Path, grants: &Grants) -> bool {
 }
 
 /// One plain `ls`, `cat`, `grep`, `head` or `wc` whose every path (a relative one, or none, from `cwd`) is `readable`.
-/// A glob only in the last name, matched here against that folder's entries, each of which must be readable. grep may
-/// not read patterns from a file, follow links when recursive, or take `-d`/`-D`; ls may not follow links.
+/// Flags come from a short list per program (the seat's `grep` is Claude's own ugrep, with hidden files and links on:
+/// no recursion). macOS `cat`, `head`, `wc` and `ls` stop reading flags at the first file, so a later `-…` word asks.
+/// A glob only in the last name, never `**`, matched here against that folder's entries (dot ones too, whatever the
+/// shell's settings), each of which must be readable.
 fn read_line(command: &str, cwd: Option<&Path>, grants: &Grants) -> bool {
     let Some(words) = words(command) else {
         return false;
@@ -376,76 +384,18 @@ fn read_line(command: &str, cwd: Option<&Path>, grants: &Grants) -> bool {
     let Some(((program, _), args)) = words.split_first() else {
         return false;
     };
-    if !READERS.contains(&program.as_str()) {
+    // zsh reads a leading `=` as a command's path.
+    if !READERS.contains(&program.as_str()) || args.iter().any(|(w, _)| w.starts_with('=')) {
         return false;
     }
-    // grep's first plain word is its pattern unless one comes with -e or --regexp (anywhere: GNU grep reorders).
-    let given = args.iter().any(|(w, _)| {
-        w.starts_with("--reg") || w.starts_with('-') && !w.starts_with("--") && w.contains('e')
-    });
-    let (mut paths, mut pattern, mut ended, mut args) =
-        (vec![], program != "grep" || given, false, args.iter());
-    while let Some(arg) = args.next() {
-        let w = arg.0.as_str();
-        if !ended && w == "--" {
-            ended = true;
-        } else if !ended && w.len() > 1 && w.starts_with('-') && !arg.1 {
-            if let Some(long) = w.strip_prefix("--") {
-                let (name, inline) = long
-                    .split_once('=')
-                    .map_or((long, false), |(n, _)| (n, true));
-                let valued = [
-                    "regexp",
-                    "max-count",
-                    "context",
-                    "after-context",
-                    "before-context",
-                    "lines",
-                    "bytes",
-                ];
-                if [
-                    "file",
-                    "exclude-from",
-                    "files0-from",
-                    "dereference-recursive",
-                    "dereference",
-                    "directories",
-                    "devices",
-                ]
-                .iter()
-                .any(|f| f.starts_with(name))
-                // getopt takes any unique start of a long name
-                {
-                    return false;
-                }
-                pattern |= name == "regexp";
-                if valued.contains(&name) && !inline && args.next().is_none() {
-                    return false;
-                }
-                continue;
-            }
-            let flags = &w[1..];
-            let value_next = match program.as_str() {
-                "grep" if flags.contains(['f', 'R', 'd', 'D']) => return false,
-                "grep" => {
-                    flags.find(['e', 'm', 'A', 'B', 'C']).map(|at| {
-                        pattern |= flags.as_bytes()[at] == b'e';
-                        at + 1 == flags.len()
-                    }) == Some(true)
-                }
-                "ls" if flags.contains('L') => return false,
-                "head" => flags == "n" || flags == "c",
-                _ => false,
-            };
-            if value_next && args.next().is_none() {
-                return false;
-            }
-        } else if !pattern {
-            pattern = true;
-        } else {
-            paths.push(arg);
-        }
-    }
+    let mut paths: Vec<&(String, bool)> = vec![];
+    let Some(()) = (if program == "grep" {
+        grep_args(args, &mut paths)
+    } else {
+        reader_args(program, args, &mut paths)
+    }) else {
+        return false;
+    };
     let place = |p: &str| match Path::new(p) {
         p if p.is_absolute() => Some(p.to_path_buf()),
         p => cwd.filter(|c| readable(c, grants)).map(|c| c.join(p)),
@@ -460,7 +410,7 @@ fn read_line(command: &str, cwd: Option<&Path>, grants: &Grants) -> bool {
         let (dir, name) = w.rsplit_once('/').map_or((".", w.as_str()), |(d, n)| {
             (if d.is_empty() { "/" } else { d }, n)
         });
-        if dir.contains(['*', '?']) || name.starts_with('.') || w.contains("..") {
+        if dir.contains(['*', '?']) || name.contains("**") || w.contains("..") {
             return false;
         }
         let Some(dir) = place(dir).filter(|d| readable(d, grants)) else {
@@ -470,12 +420,118 @@ fn read_line(command: &str, cwd: Option<&Path>, grants: &Grants) -> bool {
         std::fs::read_dir(&dir).is_ok_and(|entries| {
             entries.flatten().all(|e| {
                 let n: Vec<char> = e.file_name().to_string_lossy().chars().collect();
-                n.first() == Some(&'.')
-                    || !wild(&pattern, &n)
-                    || readable(&dir.join(e.file_name()), grants)
+                // A dot entry the pattern could match (a shell with dot globbing on) asks.
+                !wild(&pattern, &n)
+                    || n.first() != Some(&'.') && readable(&dir.join(e.file_name()), grants)
             })
         })
     })
+}
+
+/// grep's words: flags only from the owner's list (no recursion, no file of patterns, no context), patterns with
+/// `-e`/`--regexp` or as the first plain word, and every other word a path.
+fn grep_args<'a>(args: &'a [(String, bool)], paths: &mut Vec<&'a (String, bool)>) -> Option<()> {
+    const SHORT: &str = "inlLcwxvFEhHoqs";
+    const LONG: [&str; 14] = [
+        "ignore-case",
+        "line-number",
+        "files-with-matches",
+        "files-without-match",
+        "count",
+        "word-regexp",
+        "line-regexp",
+        "invert-match",
+        "fixed-strings",
+        "extended-regexp",
+        "no-filename",
+        "with-filename",
+        "only-matching",
+        "quiet",
+    ];
+    let mut given = false;
+    let mut free: Vec<&(String, bool)> = vec![];
+    let (mut ended, mut it) = (false, args.iter());
+    while let Some(arg) = it.next() {
+        let w = arg.0.as_str();
+        if ended || arg.1 || !w.starts_with('-') || w == "-" {
+            free.push(arg);
+        } else if w == "--" {
+            ended = true;
+        } else if let Some(long) = w.strip_prefix("--") {
+            match long.split_once('=') {
+                Some(("regexp", _)) => given = true,
+                None if long == "regexp" => {
+                    it.next()?;
+                    given = true;
+                }
+                None if LONG.contains(&long) || long == "no-messages" => {}
+                _ => return None,
+            }
+        } else {
+            let flags = &w[1..];
+            match flags.find('e') {
+                Some(at) => {
+                    if !flags[..at].chars().all(|c| SHORT.contains(c)) {
+                        return None;
+                    }
+                    if at + 1 == flags.len() {
+                        it.next()?;
+                    }
+                    given = true;
+                }
+                None if flags.chars().all(|c| SHORT.contains(c)) => {}
+                None => return None,
+            }
+        }
+    }
+    let skip = usize::from(!given);
+    if free.len() < skip {
+        return None;
+    }
+    paths.extend(free.into_iter().skip(skip));
+    Some(())
+}
+
+/// cat, head, wc and ls: flags first and from each program's list; after the first file (or `--`) every word is a
+/// file, and one starting with `-` asks (it would be a file named so).
+fn reader_args<'a>(
+    program: &str,
+    args: &'a [(String, bool)],
+    paths: &mut Vec<&'a (String, bool)>,
+) -> Option<()> {
+    let flags_ok = |f: &str| match program {
+        "cat" => f == "n",
+        "wc" => f.chars().all(|c| "lwcm".contains(c)),
+        "ls" => f.chars().all(|c| "la1htrS".contains(c)),
+        _ => false,
+    };
+    let (mut files, mut it) = (false, args.iter());
+    while let Some(arg) = it.next() {
+        let w = arg.0.as_str();
+        if files {
+            if w.starts_with('-') {
+                return None;
+            }
+            paths.push(arg);
+        } else if w == "--" {
+            files = true;
+        } else if arg.1 || !w.starts_with('-') || w == "-" {
+            files = true;
+            paths.push(arg);
+        } else if program == "head" {
+            match w {
+                "-n" | "-c" => {
+                    it.next()?.0.parse::<u64>().ok()?;
+                }
+                _ if (w.starts_with("-n") || w.starts_with("-c"))
+                    && w[2..].parse::<u64>().is_ok() => {}
+                _ => return None,
+            }
+        } else if !flags_ok(&w[1..]) || w.len() < 2 {
+            return None;
+        }
+    }
+    Some(())
 }
 
 /// `cd <dir> && <line>` with one plain word for `<dir>` (no `-`, `~`, variable or glob), a folder that is `readable`
@@ -489,10 +545,11 @@ fn into<'a>(command: &'a str, cwd: Option<&Path>, grants: &Grants) -> Option<(Pa
     if dir.is_empty() || dir == "-" {
         return None;
     }
-    let dir = match Path::new(dir) {
-        d if d.is_absolute() => d.to_path_buf(),
-        d => cwd.filter(|c| readable(c, grants))?.join(d),
-    };
+    // Full paths only: a relative `cd` follows CDPATH, wherever that leads.
+    let dir = Path::new(dir)
+        .is_absolute()
+        .then(|| Path::new(dir).to_path_buf())?;
+    let _ = cwd;
     (readable(&dir, grants) && dir.is_dir())
         .then(|| std::fs::canonicalize(&dir).ok().map(|d| (d, line)))?
 }

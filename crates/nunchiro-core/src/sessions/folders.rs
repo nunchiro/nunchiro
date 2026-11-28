@@ -201,6 +201,10 @@ impl Sessions {
                     "session {id}: {} changed while it was added",
                     folder.display()
                 );
+                // Claude has it now: it, and where it leads, are refused for the run.
+                let mut grants = folder_grant::load(&home, id);
+                folder_grant::changed(&mut grants, &folder);
+                folder_grant::save(&home, id, &grants)?;
             }
             Some((folder, true)) => {
                 let entry = self.entry(id)?;

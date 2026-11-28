@@ -16,7 +16,8 @@ if (typeof document !== 'undefined') {
       const was = seen.get(el) ?? { last: '', clean: true };
       // An empty box holds nothing from anywhere: it starts clean.
       const start = el.value === '' ? { last: '', clean: true } : was;
-      seen.set(el, { last: start.last, clean: start.clean && start.last === el.value && TYPED.test((e as InputEvent).inputType) });
+      const typed = e.isTrusted && TYPED.test((e as InputEvent).inputType);
+      seen.set(el, { last: start.last, clean: start.clean && start.last === el.value && typed });
     },
     true,
   );
@@ -25,7 +26,9 @@ if (typeof document !== 'undefined') {
     (e) => {
       const el = box(e.target);
       const now = el && seen.get(el);
-      if (el && now) seen.set(el, { last: el.value, clean: now.clean });
+      // Nunchiro's own writes (a recall, a menu pick, a stash, a drop) send a plain or untrusted `input`.
+      const keys = e.isTrusted && e instanceof InputEvent;
+      if (el && now) seen.set(el, { last: el.value, clean: now.clean && keys });
     },
     true,
   );

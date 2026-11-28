@@ -735,8 +735,8 @@ impl Memory {
                 }
             }
         };
-        // The search index, the copies and topic files first, the index last: a rerun after a crash still finds the line.
-        crate::chat::recall::forget(self.root.parent().unwrap_or(&self.root), &text)?;
+        // The copies and topic files first, the index last: a rerun after a crash still finds the line. The search index
+        // of past conversations is the caller's, off the registry's lock (`chat::recall::forget`).
         for file in files.iter().rev() {
             let body = Self::read_text(file);
             let kept: Vec<&str> = body

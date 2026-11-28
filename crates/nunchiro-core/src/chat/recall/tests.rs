@@ -43,7 +43,7 @@ fn index_masks_secrets_and_finds_newest_first() {
                 "2026-11-12T14:05:00Z",
             )),
     );
-    refresh(&home, &[a], 7).unwrap();
+    refresh(&home, &[a], generation(&home), 7).unwrap();
     let stored = fs::read_to_string(home.join(DIR).join("s1.jsonl")).unwrap();
     assert!(!stored.contains("sk-proj-abcdefghijklmnop1234"), "{stored}");
     let (hits, total) = find(&home, "acme").unwrap();
@@ -67,11 +67,11 @@ fn index_masks_secrets_and_finds_newest_first() {
 fn refresh_reads_only_what_changed() {
     let home = home();
     let a = source(&home, "s1", &user("first words", "2026-11-01T00:00:00Z"));
-    refresh(&home, std::slice::from_ref(&a), 1).unwrap();
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 1).unwrap();
     // A transcript that did not change is not read again: the index file is left as it is.
     let file = home.join(DIR).join("s1.jsonl");
     fs::write(&file, "").unwrap();
-    refresh(&home, std::slice::from_ref(&a), 2).unwrap();
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 2).unwrap();
     assert_eq!(find(&home, "first").unwrap().1, 0);
     let rebuilt = serde_json::to_string(&Line {
         at: "2026-11-01T00:00:00Z".into(),
@@ -85,13 +85,13 @@ fn refresh_reads_only_what_changed() {
         &a,
         &(user("second words", "2026-11-02T00:00:00Z") + "{\"type\":\"us"),
     );
-    refresh(&home, std::slice::from_ref(&a), 3).unwrap();
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 3).unwrap();
     assert_eq!(find(&home, "words").unwrap().1, 2);
     append(&a, "er\"}\n");
-    refresh(&home, std::slice::from_ref(&a), 4).unwrap();
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 4).unwrap();
     assert_eq!(find(&home, "words").unwrap().1, 2, "no line twice");
     // A conversation no longer listed leaves the index.
-    refresh(&home, &[], 5).unwrap();
+    refresh(&home, &[], generation(&home), 5).unwrap();
     assert!(!file.exists());
     assert_eq!(status(&home, true).conversations, 0);
 }
@@ -105,8 +105,15 @@ fn forget_removes_lines_and_keeps_them_out() {
         &(user("Dana prefers short mails", "2026-11-01T00:00:00Z")
             + &user("other words", "2026-11-01T00:01:00Z")),
     );
-    refresh(&home, std::slice::from_ref(&a), 1).unwrap();
-    forget(&home, "dana PREFERS short mails").unwrap();
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 1).unwrap();
+    forget(
+        &home,
+        std::slice::from_ref(&a),
+        true,
+        generation(&home),
+        "dana PREFERS short mails",
+    )
+    .unwrap();
     assert_eq!(find(&home, "dana").unwrap().1, 0);
     assert_eq!(find(&home, "other").unwrap().1, 1);
     // A transcript read again from the start (it shrank) keeps the forgotten line out.
@@ -115,9 +122,9 @@ fn forget_removes_lines_and_keeps_them_out() {
         user("Dana prefers short mails", "2026-11-01T00:00:00Z"),
     )
     .unwrap();
-    refresh(&home, std::slice::from_ref(&a), 2).unwrap();
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 2).unwrap();
     assert_eq!(find(&home, "dana").unwrap().1, 0);
-    let all = fs::read_to_string(home.join(DIR).join(FORGOTTEN)).unwrap();
+    let all = fs::read_to_string(forgotten_file(&home)).unwrap();
     assert!(!all.to_lowercase().contains("dana"), "only hashes are kept");
 }
 
@@ -125,9 +132,165 @@ fn forget_removes_lines_and_keeps_them_out() {
 fn clear_deletes_the_index() {
     let home = home();
     let a = source(&home, "s1", &user("words", "2026-11-01T00:00:00Z"));
-    refresh(&home, &[a], 1).unwrap();
+    refresh(&home, &[a], generation(&home), 1).unwrap();
     clear(&home).unwrap();
     assert!(!home.join(DIR).exists());
     assert_eq!(status(&home, false), Status::default());
     clear(&home).unwrap();
+}
+
+#[test]
+fn forget_catches_up_first_and_matches_any_line_that_holds_the_text() {
+    let home = home();
+    let a = source(&home, "s1", &user("first words", "2026-11-01T00:00:00Z"));
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 1).unwrap();
+    // The bot saved the line a moment ago: its conversation's tail is not indexed yet.
+    append(
+        &a,
+        &(assistant(
+            "Kept: Dana prefers short mails. Anything else?",
+            "2026-11-01T00:01:00Z",
+        ) + &user("DANA PREFERS SHORT MAILS, yes", "2026-11-01T00:02:00Z")),
+    );
+    forget(
+        &home,
+        std::slice::from_ref(&a),
+        true,
+        generation(&home),
+        "Dana prefers short mails",
+    )
+    .unwrap();
+    assert_eq!(find(&home, "dana").unwrap().1, 0);
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 2).unwrap();
+    assert_eq!(
+        find(&home, "dana").unwrap().1,
+        0,
+        "the tail stays out after the next refresh"
+    );
+    assert_eq!(find(&home, "first").unwrap().1, 1);
+}
+
+#[test]
+fn forgotten_lines_stay_out_after_off_and_on_and_a_forget_while_off_still_counts() {
+    let home = home();
+    let a = source(
+        &home,
+        "s1",
+        &(user("Dana prefers short mails", "2026-11-01T00:00:00Z")
+            + &user("Lunch is at noon", "2026-11-01T00:01:00Z")
+            + &user("other words", "2026-11-01T00:02:00Z")),
+    );
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 1).unwrap();
+    forget(
+        &home,
+        std::slice::from_ref(&a),
+        true,
+        generation(&home),
+        "dana prefers",
+    )
+    .unwrap();
+    // Off deletes the index, not what was forgotten.
+    clear(&home).unwrap();
+    // A forget while off reads the transcripts themselves.
+    forget(
+        &home,
+        std::slice::from_ref(&a),
+        false,
+        generation(&home),
+        "lunch is at noon",
+    )
+    .unwrap();
+    assert!(
+        !home.join(DIR).exists(),
+        "a forget while off makes no index"
+    );
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 2).unwrap();
+    assert_eq!(find(&home, "dana").unwrap().1, 0);
+    assert_eq!(find(&home, "lunch").unwrap().1, 0);
+    assert_eq!(find(&home, "other").unwrap().1, 1);
+}
+
+#[test]
+fn a_refresh_that_started_before_off_writes_nothing() {
+    let home = home();
+    let a = source(&home, "s1", &user("words", "2026-11-01T00:00:00Z"));
+    let before = generation(&home);
+    clear(&home).unwrap();
+    assert!(refresh(&home, std::slice::from_ref(&a), before, 1).is_err());
+    assert!(!home.join(DIR).exists(), "the folder is not made again");
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 2).unwrap();
+    assert_eq!(find(&home, "words").unwrap().1, 1);
+}
+
+#[test]
+fn a_moved_or_rewritten_transcript_is_read_from_the_start() {
+    let home = home();
+    let mut a = source(&home, "s1", &user("old words", "2026-11-01T00:00:00Z"));
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 1).unwrap();
+    // Rewritten in place, same length, a later time: read again, not taken as unchanged.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(&a.path, user("new words", "2026-11-01T00:00:00Z")).unwrap();
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 2).unwrap();
+    assert_eq!(find(&home, "old").unwrap().1, 0);
+    assert_eq!(find(&home, "new").unwrap().1, 1);
+    // Another file (a longer one) under the same session: read from its start, not the old offset.
+    let other = home.join("moved.jsonl");
+    fs::write(
+        &other,
+        user("moved conversation starts here", "2026-11-02T00:00:00Z")
+            + &user("and goes on", "2026-11-02T00:01:00Z"),
+    )
+    .unwrap();
+    a.path = other;
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 3).unwrap();
+    assert_eq!(find(&home, "moved conversation").unwrap().1, 1);
+    assert_eq!(find(&home, "new words").unwrap().1, 0);
+}
+
+#[test]
+fn private_keys_and_more_key_shapes_never_reach_the_index() {
+    let home = home();
+    let pem = "Here it is:\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU\nQyNTUxOQAAACDsecretbody\n-----END OPENSSH PRIVATE KEY-----\nthat's all";
+    let rsa =
+        "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEAsecretrsa\n-----END RSA PRIVATE KEY-----";
+    let cut = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANcutoff";
+    // Built at run time: a literal live-looking key in the source trips the host's secret scanning.
+    let (sk, rk) = (
+        format!("sk_{}_51Habcdefghijklmnopqrstuv", "live"),
+        format!("rk_{}_51Habcdefghijklmnopqrstuv", "live"),
+    );
+    let a = source(
+        &home,
+        "s1",
+        &(user(pem, "2026-11-01T00:00:00Z")
+            + &user(rsa, "2026-11-01T00:00:01Z")
+            + &user(cut, "2026-11-01T00:00:02Z")
+            + &user(&format!("stripe {sk} and {rk}"), "2026-11-01T00:00:03Z")
+            + &user(
+                "google AIzaSyA1234567890abcdefghijklmnopqrstu",
+                "2026-11-01T00:00:04Z",
+            )
+            + &user(
+                "export GITHUB_TOKEN=\n  plainsecretvalue123 done",
+                "2026-11-01T00:00:05Z",
+            )),
+    );
+    refresh(&home, &[a], generation(&home), 1).unwrap();
+    let stored = fs::read_to_string(home.join(DIR).join("s1.jsonl")).unwrap();
+    for secret in [
+        "b3BlbnNzaC1rZXktdjEAAAAABG5vbmU",
+        "secretbody",
+        "secretrsa",
+        "MIIEvQIBADANcutoff",
+        sk.as_str(),
+        rk.as_str(),
+        "AIzaSyA1234567890abcdefghijklmnopqrstu",
+        "plainsecretvalue123",
+    ] {
+        assert!(!stored.contains(secret), "{secret}: {stored}");
+    }
+    assert!(
+        stored.contains("that's all") && stored.contains("done"),
+        "{stored}"
+    );
 }

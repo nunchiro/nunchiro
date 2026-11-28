@@ -43,6 +43,15 @@ impl Sessions {
         }
     }
 
+    /// `memory_op` for `chat::recall::serve`, which answers a forget off the lock.
+    pub(crate) fn memory_request(
+        &mut self,
+        caller: &crate::grants::Caller,
+        request: &Request,
+    ) -> Response {
+        self.memory_op(caller, request)
+    }
+
     pub(super) fn memory_op(
         &mut self,
         caller: &crate::grants::Caller,
@@ -70,7 +79,7 @@ impl Sessions {
             "forget" if self.read_outside(&caller.id).is_some() => {
                 return Err(FORGET_MARKED.into());
             }
-            "forget" => format!("Forgotten everywhere: {}", memory.forget(text)?),
+            "forget" => format!("{}{}", crate::chat::recall::FORGOTTEN, memory.forget(text)?),
             "add" => {
                 let from = self.read_outside(&caller.id).unwrap_or(if *from_user {
                     Source::You

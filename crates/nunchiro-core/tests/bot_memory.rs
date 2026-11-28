@@ -65,6 +65,29 @@ fn token_of(home: &Path, id: &str) -> String {
     });
     token
 }
+/// The seat's transcript holding `lines`, told to the core as Claude's SessionStart hook tells it.
+fn transcript(home: &Path, s: &Session, lines: &[Value]) {
+    let encoded: String = s
+        .cwd
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let dir = home.join("claude-home/projects").join(encoded);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{}.jsonl", s.agent_session_id.as_ref().unwrap()));
+    let body: String = lines.iter().map(|l| l.to_string() + "\n").collect();
+    fs::write(&path, body).unwrap();
+    call(
+        home,
+        Request::Hook {
+            id: s.id.clone(),
+            event: "SessionStart".into(),
+            payload: json!({"session_id":s.agent_session_id,"transcript_path":path}),
+        },
+    )
+    .unwrap();
+}
 /// `nunchiro memory ...` as the seat runs it: its token in the environment.
 fn cli(home: &Path, token: Option<&str>, args: &[&str]) -> (bool, String) {
     let mut cmd = Command::new(home::cli::path());
@@ -189,15 +212,51 @@ fn a_seat_writes_its_memory_and_outside_content_makes_a_proposal() {
         "{said}"
     );
 
-    // An unmarked seat forgets a line everywhere.
+    // An unmarked seat forgets a line everywhere, the search index of past conversations included: the conversation
+    // that just said it is indexed first, and the line stays out after search is turned off and on.
     let (ok, said) = cli(&home, Some(&token), &["add", "Lunch is at noon."]);
     assert!(ok, "{said}");
+    transcript(
+        &home,
+        &seat,
+        &[json!({"type":"user","timestamp":"2026-11-27T12:00:00Z",
+            "message":{"role":"user","content":"Remember: lunch is at noon. Weekly review is on Friday."}})],
+    );
     let (ok, said) = cli(&home, Some(&token), &["forget", "lunch"]);
     assert!(ok && said.contains("Forgotten"), "{said}");
     assert!(
         !fs::read_to_string(memory.index())
             .unwrap()
             .contains("Lunch")
+    );
+    let found = |words: &str| {
+        let (ok, said) = cli(&home, Some(&token), &["search", words, "--json"]);
+        assert!(ok, "{said}");
+        serde_json::from_str::<Value>(said.trim()).unwrap()["total"].clone()
+    };
+    assert_eq!(found("lunch"), 0);
+    for search in [false, true] {
+        let features = [(
+            "team.memory".to_string(),
+            json!({"keep_days": 30, "search": search}),
+        )];
+        match call(
+            &home,
+            Request::QuitSettings {
+                patch: LifetimePatch {
+                    features: Some(features.into()),
+                    ..Default::default()
+                },
+            },
+        ) {
+            Ok(Reply::QuitSettings { .. }) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        found("lunch"),
+        0,
+        "off and on brings no forgotten line back"
     );
 
     // The user's own shell (no seat) and the owner's socket are no bot.

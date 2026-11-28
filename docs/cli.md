@@ -801,11 +801,19 @@ proposal stays a proposal. `--json` prints `{"type":"memory_hits","hits":[{"sess
 "total"}`; the chat shows that reply as a hit card.
 
 It is on unless the Bots view's Memory group turns "Search past conversations" off (`team.memory.search`); off deletes
-the folder and refuses a search. A memory line's `forget` also deletes every index line that holds it and keeps those
-lines out when their transcript is read again (only their hashes are kept). A Claude seat's settings deny reads and edits
-of the folder, so the search, which passes the mark on, is the way in. Known limit: the agents' own transcripts (for
-example under `~/.claude` and `~/.codex`) stay theirs; Nunchiro never changes or deletes them, so a forgotten line can
-still be in those files.
+the folder (also at core start, when it is off) and refuses a search. A memory line's `forget`, from the seat or the
+Memory tab, also deletes every index line that holds its text (any case), after the index is brought up to date (the
+conversation that just said it), and keeps those lines out when their transcript is read again: only their hashes are
+kept, in `$NUNCHIRO_HOME/memory-state/search-forgotten.json`, which turning search off does not delete. While search is
+off, a forget reads the listed transcripts for those lines instead. The forgotten text itself is not kept, so a later
+conversation line that repeats it is a new line and is indexed again: forget it again to remove it. The index part runs
+after the registry's lock is dropped. A Claude seat's settings deny reads and edits of the folder, so the search, which
+passes the mark on, is the way in.
+
+Known limits: the agents' own transcripts (for example under `~/.claude` and `~/.codex`) stay theirs; Nunchiro never
+changes or deletes them, so a forgotten line can still be in those files. The deny rules stop a Claude seat's file
+tools, not its shell: a seat in full mode can `cat` the index through Bash. Codex and ACP seats get no deny rules, as
+with their own raw transcripts.
 
 ### `nunchiro task loops [--json]`
 Ticket 1003: open loops, the user's promises and what the user waits for. The core keeps them as rows in

@@ -47,7 +47,8 @@ export type OwnerAsk =
   | { type: 'session_close'; from?: string; target: string; label: string; place: string; why: string } // ticket 1113
   | { type: 'cap'; place: string; was: number; cap: number; why: string } // ticket 1099 panel 4
   // Lead structure stage 1: the place's playbook.toml changed outside Settings; the old rules hold until the yes.
-  | { type: 'playbook'; place: string; text: string; changes: string; unreadable?: boolean }
+  // `full`: every change, full values; `cut`: `changes` hides or cuts some, so Apply waits for Review all changes.
+  | { type: 'playbook'; place: string; text: string; hash?: string; changes: string; full?: string[]; cut?: boolean; unreadable?: boolean }
   // Ticket 1004: the core's own card for a stalled task (two check-ins of its seats with nothing moved, or the same
   // error three times). `seat` is the name of the seat that checked in last (`session_id` its session); deny dismisses.
   | { type: 'stall'; task: string; title: string; place: string; seat: string; error?: string }

@@ -75,7 +75,7 @@ fn reply_wait(request: &Request) -> Duration {
         Request::Start { .. } | Request::TeamOpen { .. } | Request::SwitchModel { .. } => {
             START_REPLY_WAIT
         }
-        // A merge into main with no card waits for the user's judge (`ledger::JUDGE_LIMIT`).
+        // A merge into main with no card, and a goal run's end, wait for the user's judge (`judge::LIMIT`).
         Request::Task { operation, .. } if operation == "merge" || operation == "goal-done" => {
             crate::judge::LIMIT + Duration::from_secs(150)
         }
@@ -1886,15 +1886,15 @@ fn inside_token(
         .map_err(|_| "session registry unavailable")?
         .live_leaders()
         .map_err(refused)?;
-    let mut pairs: Vec<(u32, u32)> = leaders.iter().map(|(l, (h, _))| (*l, *h)).collect();
-    // A judge run (judge.rs) is a child of this core leading its own group: nothing inside it is the owner.
-    let judges = crate::judge::running();
-    pairs.extend(judges.iter().map(|j| (*j, std::process::id())));
+    // A judge run (judge.rs) is never the owner: not the run, nor anything in its session or group, nor any process
+    // it started that the core saw (one that left with `setsid` included), nor anything below those.
+    let marks = crate::judge::marks();
+    if !marks.is_empty() && crate::peer::marked(peer, &marks).unwrap_or(true) {
+        return Err(refused("a call from inside a judge run".into()));
+    }
+    let pairs: Vec<(u32, u32)> = leaders.iter().map(|(l, (h, _))| (*l, *h)).collect();
     match crate::peer::containing(peer, &pairs) {
         Ok(None) => Ok(None),
-        Ok(Some(leader)) if judges.contains(&leader) => {
-            Err(refused("a call from inside a judge run".into()))
-        }
         Ok(Some(leader)) => leaders
             .get(&leader)
             .and_then(|(_, token)| token.clone())

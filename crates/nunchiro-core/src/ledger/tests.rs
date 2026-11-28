@@ -953,3 +953,16 @@ fn a_required_review_path_matches_its_files() {
     let slash = vec!["src/".to_string()];
     assert!(ops::under("src/a.rs", &slash));
 }
+
+/// The "you are the coordinator" line carries the turn budget when there is one, and no budget sentence for none.
+#[test]
+fn the_coordinator_line_says_its_turn_budget() {
+    let p = Place::default();
+    let with = ops::coordinator_line("nunchiro", &p, Path::new("/p"), Some(150));
+    assert!(
+        with.contains("Your turn budget is 150 turns") && with.contains("coordinator of nunchiro"),
+        "{with}"
+    );
+    let none = ops::coordinator_line("nunchiro", &p, Path::new("/p"), None);
+    assert!(!none.contains("turn budget"), "{none}");
+}

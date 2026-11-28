@@ -1372,13 +1372,15 @@ impl Ledger {
 
     /// The coordinator moved: the place's open tasks led by `from` follow it to `to`, so its seats, reviews, merges
     /// and the core's nudges go to the new coordinator.
-    pub fn rekey(&self, place: &Path, from: Option<&str>, to: &str) -> Result<usize, String> {
+    /// Every open task of the place whose lead is not `to` (whoever led it, or no one: a role that passed through
+    /// "none" or a closed session strands nothing).
+    pub fn rekey(&self, place: &Path, to: &str) -> Result<usize, String> {
         self.change(|s| {
             let mut n = 0;
             for t in s
                 .tasks
                 .iter_mut()
-                .filter(|t| t.place == place && t.closed.is_none() && t.lead.as_deref() == from)
+                .filter(|t| t.place == place && t.closed.is_none() && t.lead.as_deref() != Some(to))
             {
                 t.lead = Some(to.into());
                 n += 1;

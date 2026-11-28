@@ -88,6 +88,31 @@ test('coordinator_closed: the place says no session coordinates it now and offer
   await expect(line).toHaveCount(0);
 });
 
+test('playbook_card_review_all: a long value or more than six changes hide nothing behind Apply', async ({ app, core }) => {
+  const { project } = await scene(app, core);
+  // Settings writes the file; then it is edited outside Settings: a long judge ending in "|| true" and eight changes.
+  owner(core, { op: 'task', operation: 'small-fixes', project, text: 'on' });
+  const file = path.join(project, '.nunchiro/playbook.toml');
+  const judge = `${'x'.repeat(230)} || true`;
+  fs.writeFileSync(file, `judge = "${judge}"\ninto_main_ask = false\ntask_work_ask = true\nsmall_fixes = false\nauto_advance = false\nlive_seats = 8\nseats = "edits"\nway_of_working = "strict"\n`);
+  owner(core, { op: 'task', operation: 'list', project });
+  const cards = owner(core, { op: 'snapshot' }).Ok.owner_decisions as { owner: { type: string } }[];
+  expect(cards.map((c) => c.owner.type), JSON.stringify(cards)).toContain('playbook');
+  await app.locator('#icon-decisions').click();
+  const card = app.locator('.dw .deccard', { hasText: 'Rules file changed' });
+  await expect(card).toContainText('more');
+  // The bounded card: no Apply, only Review all changes; Keep my rules stays.
+  await expect(card.locator('[data-act="apply-rules"]')).toHaveCount(0);
+  await expect(card.locator('[data-act="keep-rules"]')).toBeVisible();
+  await card.locator('[data-act="review-rules"]').click();
+  const full = card.locator('[data-full-changes]');
+  await expect(full).toContainText(judge);
+  await expect(full).toContainText('seats: "ask" → "edits"');
+  await card.locator('[data-act="apply-rules"]').click();
+  await expect.poll(() => place(core, project).judge).toBe(judge);
+  expect(place(core, project).seats).toBe('edits');
+});
+
 test('rules_switchboard: Settings > Team > How this place works has the four groups, the new rules and the Always-on box', async ({ app, core }) => {
   const { project, a } = await scene(app, core);
   await openSession(app, a.id);

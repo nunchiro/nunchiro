@@ -34,6 +34,7 @@ declare module '../index' {
     'lead.coord.from': true;
     'lead.coord.gone': true;
     'lead.rules.cardChanged': true;
+    'lead.rules.cardReview': true;
     'lead.coord.fromAny': true;
     'lead.coord.cmd': true;
     'lead.coord.note': true;
@@ -90,6 +91,7 @@ export const en = {
   'lead.rules.custom': 'Custom…',
   'lead.coord.from': 'Coordinate from a session',
   'lead.coord.gone': 'No session coordinates {project} now.',
+  'lead.rules.cardReview': 'Review all changes',
   'lead.rules.cardChanged': 'The rules file changed after this card was shown. A new card shows it now.',
   'lead.coord.fromAny': 'Coordinate from…',
   'lead.coord.cmd': 'Coordinate from this session',

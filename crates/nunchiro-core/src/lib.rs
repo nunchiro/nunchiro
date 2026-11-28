@@ -50,9 +50,9 @@ pub mod queue;
 pub mod record; // counts of delivered and resent prompts and of core restarts
 pub mod room; // ticket 571
 pub mod server;
-pub(crate) mod stop;
 mod sessions;
 pub mod start_secrets; // ticket 457
+pub(crate) mod stop;
 mod store;
 /// The sessions.json versions this core writes (`nunchiro diagnose` reads the same ones).
 pub use store::{TOKEN_VERSION as STORE_TOKEN_VERSION, VERSION as STORE_VERSION};

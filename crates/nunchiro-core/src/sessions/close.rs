@@ -1,6 +1,30 @@
 //! Ending sessions: close's checks, leave, stop, and dropping old Closed rows and their files.
 use super::*;
 impl Sessions {
+    /// V2-6d: puts the pending row back as it was; refused once its window has passed.
+    pub(super) fn close_undo(&mut self, id: &str, now: u64) -> Response {
+        self.finish_close(now);
+        // A conversation resumed meanwhile owns the id now: bringing this row back would give two rows one id.
+        if let Some(closing) = self.closing.as_ref().filter(|c| c.entry.meta.id == id)
+            && let Some(conversation) = closing.entry.meta.agent_session_id.as_ref()
+            && self
+                .entries
+                .values()
+                .any(|e| e.meta.agent_session_id.as_ref() == Some(conversation))
+        {
+            return Err("this session was resumed meanwhile; it can no longer be undone".into());
+        }
+        let Some(closing) = self.closing.take_if(|c| c.entry.meta.id == id) else {
+            return Err("this close can no longer be undone".into());
+        };
+        self.entries.insert(id.to_string(), closing.entry);
+        if let Err(e) = self.save() {
+            let entry = self.entries.remove(id).unwrap();
+            self.closing = Some(Closing { entry, ..closing });
+            return Err(e);
+        }
+        Ok(Reply::Ack)
+    }
     /// Ticket 1113: a current local lead reaches only its own place, including Home. Nothing a lead
     /// says about a target counts as no-work evidence; only this registry's untouched startup state does.
     pub(super) fn tidy_session(

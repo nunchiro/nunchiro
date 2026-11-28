@@ -1204,7 +1204,7 @@ See [api.md](api.md) for the socket, the callers and an example client.
 ## Plugins
 
 A plugin is one folder, `$NUNCHIRO_HOME/plugins/<id>/`, that adds panels, commands and settings; see
-[plugins.md](plugins.md). It is off and not approved after it is made or copied in, and runs nothing until both
+[plugins.md](plugins.md), the guide to writing one. It is off and not approved after it is made or copied in, and runs nothing until both
 change. `new` and `check` touch only the folder, so they work inside an agent session; the others are the owner's.
 
 ### `nunchiro plugin new <id> [--with panel,command,setting,gate]`
@@ -1248,10 +1248,10 @@ all match (an older version moves to `plugins/.removed/`). It is off and not app
 A trigger starts an agent run when something outside calls it; see [triggers.md](triggers.md). Only the owner adds,
 pauses and removes one; the owner or a token of the `trigger` scope fires one.
 
-### `nunchiro trigger add <name> --on cli|webhook|github --kind claude|codex --project <dir> --task <text> [--repo <owner/name> --event checks_failed|changes_requested|labeled] [--issue-label <l>] [--any-author] [--label <name>] [--model <m>] [--effort <e>] [--auto]`
+### `nunchiro trigger add <name> --on cli|webhook|github --kind claude|codex --project <dir> --task <text> [--repo <owner/name> --event checks_failed|changes_requested|labeled|mentioned] [--issue-label <l>] [--any-author] [--label <name>] [--model <m>] [--effort <e>] [--auto]`
 Owner only. Adds a trigger that starts this run. `--on webhook` reads the shared secret from stdin (one line, at
 least 16 characters). `--on github` reads `--repo` with your `gh` for `--event` (`labeled` takes `--issue-label`); pull request events
-watch your own pull requests unless `--any-author`.
+watch your own pull requests unless `--any-author`. A `mentioned` trigger always asks first.
 Without `--auto` a fire leaves a card in Decisions and starts on Start.
 
 ### `nunchiro trigger list [--json]`

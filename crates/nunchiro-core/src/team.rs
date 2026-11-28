@@ -1789,6 +1789,7 @@ pub fn window(
             home: team.home(),
             made,
             coordinators: crate::ledger::Ledger::open(home).coordinator_map(),
+            gone: crate::ledger::Ledger::open(home).coordinators_gone(),
         })
     };
     let listed = |teammates: Vec<Teammate>| listed_with(teammates, None);

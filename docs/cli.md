@@ -875,16 +875,22 @@ a session asking any of them is refused. Settings writes them to `.nunchiro/play
 to that file outside Settings changes nothing until the owner says Apply on its Decisions card (Keep my rules writes the
 file back).
 - `main-ask on|off` (on): "Into main: ask me". On, every merge into the default branch takes the owner's card. Off, the
-  review must still have passed and the core runs the judge on the reviewed files first (a failing or timed-out judge
-  refuses the merge; the output is kept in the core's `judge/<task>.log`). Then a repository with any remote goes into
+  review must still have passed and the core runs the judge first, on a clean checkout of each reviewed commit, in a
+  sandbox that cannot read the core's home or the credential stores, and never with the owner's authority (a call from
+  inside a judge run is refused). A failing or timed-out judge, or files that changed while it ran, refuse the merge;
+  the last 64 KB of its output is kept in the core's `judge/<task>.log`. Then a repository with any remote goes into
   the default branch through a pull request and its green checks, never a direct push; one with no remote merges
   locally. Any remote counts as "changes only through pull requests": the core does not read the host's branch rules.
 - `coordinator <session id>` or `""`: the session that coordinates the place (`""`: none; the place's lead bot then
   coordinates, as it did before the setting).
 - `judge "<command>"`, `""` (none) or `default` (the project's test command: `cargo test`, and `pnpm test` or `npm test`
   for a package.json with a test script).
-- `review-paths "<path>"` (one per line, inside the project; none by default): a Reviewer must pass changes there.
-- `unattended card|act` (card), `small-fixes on|off` (on), `turn-budget 100|150|300|none` (150).
+- `review-paths "<path>"` (one per line, inside the project; none by default): `task ask-merge` refuses work that
+  touches one until a Reviewer passed those files, whatever the way of working.
+- `small-fixes on|off` (on).
+- `unattended card|act` (card) and `turn-budget 100|150|300|none` (150) are stored now and used from the next update
+  (the goal run and the coordinator turnover).
+- `.nunchiro/playbook.toml` is the only file of the project a clean check (the automatic pull) leaves aside.
 
 ### `nunchiro task cap 2|4|6|8`
 `nunchiro task cap 2|4|6|8 --project DIR` (ticket 1081 part B, 4 by default) is the owner's choice of how many live seats

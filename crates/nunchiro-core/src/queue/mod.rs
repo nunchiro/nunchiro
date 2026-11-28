@@ -251,6 +251,9 @@ pub enum OwnerAsk {
     Playbook {
         place: PathBuf,
         text: String,
+        /// `playbook::hash` of `text`: the yes applies these bytes only while the file still holds them.
+        #[serde(default)]
+        hash: String,
         changes: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unreadable: bool,

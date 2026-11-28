@@ -953,7 +953,7 @@ pub(crate) fn spawn(
             let mut next = Instant::now() + EVERY;
             while !stopping.load(Ordering::SeqCst) {
                 // Asleep until the next look or the core's stop, which wakes it at once.
-                crate::server::wait_stop(&stopping, next.saturating_duration_since(Instant::now()));
+                crate::stop::wait_stop(&stopping, next.saturating_duration_since(Instant::now()));
                 if stopping.load(Ordering::SeqCst) || Instant::now() < next {
                     continue;
                 }
@@ -1659,7 +1659,7 @@ mod tests {
         ));
         let stopping = Arc::new(AtomicBool::new(false));
         let task = spawn(home.clone(), registry, stopping.clone()).unwrap();
-        crate::server::stop(&stopping);
+        crate::stop::stop(&stopping);
         let until = Instant::now() + Duration::from_secs(2);
         while !task.is_finished() {
             assert!(Instant::now() < until, "the task did not end");

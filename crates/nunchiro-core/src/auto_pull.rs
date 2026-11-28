@@ -89,7 +89,7 @@ pub(crate) fn spawn(
             let mut next = Instant::now() + EVERY;
             while !stopping.load(Ordering::SeqCst) {
                 // Asleep until the next pass or the core's stop, which wakes it at once.
-                crate::server::wait_stop(&stopping, next.saturating_duration_since(Instant::now()));
+                crate::stop::wait_stop(&stopping, next.saturating_duration_since(Instant::now()));
                 if stopping.load(Ordering::SeqCst) || Instant::now() < next {
                     continue;
                 }

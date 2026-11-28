@@ -201,7 +201,7 @@ fn permissions(folder: &Path) -> Value {
     .iter()
     .map(|p| format!("Edit(/{f}/{p})"))
     // Every Claude seat is also denied the files only the core writes: the bots' memory (`<home>/artifacts/<id>`), each
-    // rule beside its any-case twin.
+    // rule beside its any-case twin, and the plugin skills copy.
     .chain(
         [
             "[tT][eE][aA][mM]/*/[mM][eE][mM][oO][rR][yY].[mM][dD]",
@@ -212,6 +212,9 @@ fn permissions(folder: &Path) -> Value {
             "team/USER.md",
             "[mM][eE][mM][oO][rR][yY]-[sS][tT][aA][tT][eE]/**",
             "memory-state/**",
+            // The plugin skills copy the core builds for new sessions.
+            "[pP][lL][uU][gG][iI][nN]-[sS][kK][iI][lL][lL][sS]/**",
+            "plugin-skills/**",
         ]
         .iter()
         .map(|p| {

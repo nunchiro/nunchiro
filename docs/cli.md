@@ -933,7 +933,9 @@ judge's tree) leaves aside.
   card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
 - `turn-budget 100|150|300|none` (150) is stored now and used from the next update (the coordinator turnover).
 
-### Goal runs
+### `nunchiro task direction "<goal>"`
+### `nunchiro task direction-start <id>`
+### `nunchiro task goal-done`
 `nunchiro task direction "<goal>" [--accept "<what done means>"]... [--due HH:MM]` (the coordinator) drafts a goal run's
 direction. While it waits for the owner's Start, and once its stop time came, no seat starts for the run (`task staff`,
 `task assign`, a teammate's open and the core's own Reviewers alike). Only the owner starts it, from the card (with its

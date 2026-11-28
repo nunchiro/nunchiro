@@ -218,6 +218,11 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
         "nothing is kept or closed before their yes",
         // A folder the user names: one simple command with full paths runs without asking.
         "use one simple command with full paths (no loops, pipes or chains)",
+        // The card is the user's yes: a reply the user wants sent goes to its card as soon as the draft is ready, with no
+        // second ask in chat; a reply the user only wants drafted stops at the draft.
+        "make the send call as soon as the draft is ready and let its card ask",
+        "do not also ask in chat",
+        "When the user asked only for a draft, stop at the draft.",
     ] {
         assert!(boss.contains(part), "{part} missing in:\n{boss}");
     }

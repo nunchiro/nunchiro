@@ -420,6 +420,8 @@ export class CoreClient {
   /** V2-8c: the window's own client (set by App.tsx), for views it does not pass one to: the PR chip. */
   static main: CoreClient | null = null;
   private ws: WebSocket | null = null;
+  /** The link `preconnect` opened before the first render, with what it got until `connect` takes it over. */
+  private early: { ws: WebSocket; open: boolean; held: MessageEvent[] } | null = null;
   private next = 1;
   private pending = new Map<number, Pending>();
   /** F22: requests made before the first connection opens (a view restored by a reload mounts before App connects) wait for it. */
@@ -480,12 +482,30 @@ export class CoreClient {
 
   constructor(private boot: Boot) {}
 
-  connect() {
-    this.closing = false;
+  private socket() {
     this.boot = window.__NUNCHIRO__ ?? this.boot; // F24: a replaced core has a new port and token; the shell hands them over
     const host = this.boot.browser ? location.host : `127.0.0.1:${this.boot.port}`;
     const ws = new WebSocket(`ws://${host}/ws`, ['nunchiro.v1', `nunchiro.token.${this.boot.token}`]);
     ws.binaryType = 'arraybuffer';
+    return ws;
+  }
+
+  /** Opens the link while the window draws for the first time, so the core's first snapshot is on its way in parallel;
+   *  `connect` takes it over and handles what it got meanwhile, in order. A link that closed meanwhile is dropped. */
+  preconnect() {
+    if (this.ws || this.early) return;
+    const early = { ws: this.socket(), open: false, held: [] as MessageEvent[] };
+    early.ws.onopen = () => void (early.open = true);
+    early.ws.onmessage = (ev) => void early.held.push(ev);
+    early.ws.onclose = () => void (this.early === early && (this.early = null));
+    this.early = early;
+  }
+
+  connect() {
+    this.closing = false;
+    const early = this.early;
+    this.early = null;
+    const ws = early?.ws ?? this.socket();
     ws.onopen = () => {
       this.everOpen = true;
       this.opened++; // 392
@@ -533,6 +553,8 @@ export class CoreClient {
       }
     };
     this.ws = ws;
+    if (early?.open) ws.onopen(new Event('open'));
+    for (const ev of early?.held ?? []) ws.onmessage(ev);
   }
 
   close() {
@@ -541,6 +563,8 @@ export class CoreClient {
     this.closing = true;
     for (const w of this.waiting.splice(0)) w.fail();
     ws?.close();
+    this.early?.ws.close(); // opened by preconnect, never taken over
+    this.early = null;
   }
 
   private binary(b: Uint8Array) {

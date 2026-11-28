@@ -94,7 +94,10 @@ pub fn lines(v: &View, whole: bool) -> String {
         out += &format!("  lesson proposed by {}: {}\n", l.name, l.text);
     }
     if v.state == "merge" {
-        out += "  the user said yes to merging these files\n";
+        out += match t.merge.as_ref().and_then(|m| m.into.as_deref()) {
+            Some(_) => "  merged without a card under your rules (judge passed)\n",
+            None => "  the user said yes to merging these files\n",
+        };
     }
     if whole && let Some(o) = &t.ordered {
         out += &format!("  order set by {}\n", o.by);

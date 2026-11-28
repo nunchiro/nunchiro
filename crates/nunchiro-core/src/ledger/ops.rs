@@ -503,7 +503,6 @@ pub(crate) fn serve(
             } else {
                 None
             };
-            let before = lock()?.coordinator_key(place);
             let now_is = ledger.set_rule(place, |p| {
                 if op == "coordinator" {
                     p.coordinator_gone = None;
@@ -512,12 +511,12 @@ pub(crate) fn serve(
             })?;
             crate::events::tasks(place);
             let lead = lock()?.coordinator_key(place);
-            // The open tasks follow the role (and follow it back on Undo).
+            // Naming a coordinator gives it every open task of the place, however the role got here (a move, an
+            // Undo, a pass through none, a closed session).
             if op == "coordinator"
                 && let Some(to) = lead.as_deref()
-                && before.as_deref() != Some(to)
             {
-                ledger.rekey(place, before.as_deref(), to)?;
+                ledger.rekey(place, to)?;
             }
             if let Some(lead) = lead {
                 let name = place.file_name().unwrap_or_default().to_string_lossy();

@@ -585,15 +585,15 @@
  "seats is ask or edits": "internal: a bad playbook.toml value is said on its Decisions card (playbook.rs `edited`), never as a refusal of a window request",
  "live_seats is 2, 4, 6 or 8": "internal: a bad playbook.toml value is said on its Decisions card (playbook.rs `edited`), never as a refusal of a window request",
  "a playbook card takes allow_once or deny": "guard: the playbook card's buttons send only allow_once or deny (lead/CapCard.tsx), so it does not trip",
- "the judge's log: {}": "internal: the judge's own run (judge.rs), reached only through a coordinator's `nunchiro task ask-merge`; no window request runs it",
  "a path the sandbox cannot name": "internal: the judge's own run (judge.rs), reached only through a coordinator's `nunchiro task ask-merge`; no window request runs it",
  "a path the sandbox cannot name: {}": "internal: the judge's own run (judge.rs), reached only through a coordinator's `nunchiro task ask-merge`; no window request runs it",
  "the judge `{}` did not start: {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
- "the judge `{}` failed (exit {}): nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
  "the judge `{}` did not finish in {}s: nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
  "task {} touches {}, under a required review path: a Reviewer must pass these files first, whatever the way": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
  "task {}'s files changed while the judge ran: nothing was merged; have them reviewed again": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
  "a call from inside a judge run": "internal: the server's owner check, written to the core log; the caller gets the general owner refusal",
  "{} is not exactly the reviewed commit {} with no uncommitted change: the judge did not run and nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
- "{} changed while the judge ran (its commit or its files): nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge"
+ "{} changed while the judge ran (its commit or its files): nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
+ "the judge `{}` failed (exit {}){}: nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
+ "the judge does not run in {}: it holds {}, which a judge may never reach; nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge"
 }

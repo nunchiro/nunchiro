@@ -2,44 +2,83 @@
 //! The judge's command comes from the user, but the code it runs is the project's, which agents write. So it never acts
 //! with the owner's authority:
 //! - it runs in the task's own worktree (its dependencies and build caches are there), which must be exactly the reviewed
-//!   commit with no uncommitted change before the run and after it;
-//! - under a sandbox that denies reading the core's home (its owner token among them) and the credential stores seats
-//!   are denied, with no `NUNCHIRO_*` variable in its environment;
-//! - and, as a second guard, its process group is listed while it runs (`running`), so the server refuses an owner call
-//!   from any process that descends from it (`server::inside_token`).
+//!   commit with no uncommitted change before the run and after it, and which must not hold the core's home or a
+//!   credential store;
+//! - under a sandbox that writes only in that worktree, the temp folders and the common build caches (`WRITABLE`,
+//!   `CACHES`), and reads neither the core's home (its owner token) nor the credential stores (`SECRETS`), with no
+//!   `NUNCHIRO_*` variable in its environment;
+//! - in a session of its own: every process the core sees in it, or started from it (one that left with `setsid`
+//!   included), is marked while it runs (`marks`), so the server refuses an owner call from any of them or below them
+//!   (`server::inside_token`), and every one of them is killed when the run ends.
 //!
-//! Its output (stdout and stderr) goes to a log in the core's home; the last `LOG_KEEP` bytes are kept.
+//! Its output comes to the core through pipes; the core keeps the last `LOG_KEEP` bytes (counting what it dropped) and
+//! writes the log itself, in its home, which the judge cannot reach.
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
-    io::{Read, Seek, SeekFrom},
+    io::Read,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
 /// How long the judge may run before a merge into main with no card.
 pub(crate) const LIMIT: Duration = Duration::from_secs(600);
-const LOG_KEEP: u64 = 64 * 1024;
+const LOG_KEEP: usize = 64 * 1024;
 
-static RUNNING: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+/// Where a judge may write besides its worktree: the temp folders (`$TMPDIR` too) and `/dev`.
+const WRITABLE: [&str; 4] = ["/tmp", "/private/tmp", "/private/var/folders", "/dev"];
+/// And the common build caches, under the user's home.
+const CACHES: [&str; 8] = [
+    ".cargo",
+    ".rustup",
+    ".npm",
+    "Library/pnpm",
+    ".cache",
+    "Library/Caches",
+    ".gradle",
+    ".m2",
+];
+/// What it may never read or write, under the user's home (as seats are denied), besides the core's home.
+const SECRETS: [&str; 12] = [
+    ".claude",
+    ".codex",
+    ".ssh",
+    ".nunchiro",
+    ".aws",
+    ".gnupg",
+    ".config/gh",
+    ".docker",
+    ".kube",
+    ".netrc",
+    ".git-credentials",
+    "Library/Keychains",
+];
 
-/// The process groups of the judge runs under way (each is a child of the core and leads its own group).
-pub(crate) fn running() -> Vec<u32> {
+/// Each run's session leader, with every process the core saw in it (pid and unique id).
+static RUNNING: Mutex<BTreeMap<i32, BTreeMap<i32, u64>>> = Mutex::new(BTreeMap::new());
+
+/// The pids an owner call is refused from (with their sessions, groups and everything below them): each run's leader
+/// and the processes seen in it.
+pub(crate) fn marks() -> BTreeSet<i32> {
     RUNNING
         .lock()
-        .map(|r| r.iter().copied().collect())
+        .map(|r| {
+            r.iter()
+                .flat_map(|(root, seen)| std::iter::once(*root).chain(seen.keys().copied()))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
-/// Lists (or unlists) a process group as a judge run, for the server's guard test.
+/// Lists (or unlists) a process as a judge run, for the server's guard test.
 #[cfg(test)]
 pub(crate) fn hold(pid: u32, on: bool) {
     let mut r = RUNNING.lock().unwrap();
     if on {
-        r.insert(pid);
+        r.insert(pid as i32, BTreeMap::new());
     } else {
-        r.remove(&pid);
+        r.remove(&(pid as i32));
     }
 }
 
@@ -59,12 +98,28 @@ pub(crate) fn run(
     limit: Duration,
     log: &Path,
 ) -> Result<(), String> {
-    if let Some(dir) = log.parent() {
-        crate::store::private_dir(dir)?;
-    }
-    let mut out = fs::File::create(log).map_err(|e| format!("the judge's log: {e}"))?;
+    let user = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    run_as(judge, trees, home, &user, limit, log)
+}
+
+/// `run`, with the user's home named (a test names a folder of its own).
+fn run_as(
+    judge: &str,
+    trees: &[Tree],
+    home: &Path,
+    user: &Path,
+    limit: Duration,
+    log: &Path,
+) -> Result<(), String> {
+    let ring = Arc::new(Mutex::new(Ring::default()));
     let mut outcome = Ok(());
     for tree in trees {
+        if let Err(e) = holds_no_secret(&tree.repo, home, user) {
+            outcome = Err(e);
+            break;
+        }
         if !at(tree) {
             outcome = Err(format!(
                 "{} is not exactly the reviewed commit {} with no uncommitted change: the judge did not run and nothing was merged",
@@ -73,7 +128,7 @@ pub(crate) fn run(
             ));
             break;
         }
-        outcome = one(judge, &tree.repo, home, limit, &mut out, log);
+        outcome = one(judge, &tree.repo, home, user, limit, &ring, log);
         if outcome.is_ok() && !at(tree) {
             outcome = Err(format!(
                 "{} changed while the judge ran (its commit or its files): nothing was merged",
@@ -84,9 +139,41 @@ pub(crate) fn run(
             break;
         }
     }
-    drop(out);
-    keep_tail(log);
+    // The core writes the log: the judge only ever had its pipes.
+    let kept = ring.lock().map(|r| r.text()).unwrap_or_default();
+    let written = log
+        .parent()
+        .map_or(Ok(()), crate::store::private_dir)
+        .and_then(|_| crate::store::atomic_write(log, &kept));
+    if let Err(e) = written {
+        eprintln!("judge output not kept in {}: {e}", log.display());
+    }
     outcome
+}
+
+/// The last `LOG_KEEP` bytes of a run's output, and how many came before them.
+#[derive(Default)]
+struct Ring {
+    kept: VecDeque<u8>,
+    dropped: u64,
+}
+impl Ring {
+    fn push(&mut self, bytes: &[u8]) {
+        self.kept.extend(bytes);
+        let over = self.kept.len().saturating_sub(LOG_KEEP);
+        if over > 0 {
+            self.kept.drain(..over);
+            self.dropped += over as u64;
+        }
+    }
+    fn text(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        if self.dropped > 0 {
+            out.extend_from_slice(format!("({} earlier bytes dropped)\n", self.dropped).as_bytes());
+        }
+        out.extend(self.kept.iter());
+        out
+    }
 }
 
 /// Whether the tree's HEAD is its reviewed commit and `git status --porcelain` is empty.
@@ -100,6 +187,36 @@ fn at(tree: &Tree) -> bool {
         && read(&["status", "--porcelain"]).is_some_and(|s| s.is_empty())
 }
 
+fn canon(p: &Path) -> PathBuf {
+    fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// The folders the judge may never read or write: the core's home and the credential stores.
+fn secrets(home: &Path, user: &Path) -> Vec<PathBuf> {
+    SECRETS
+        .iter()
+        .map(|d| canon(user).join(d))
+        .chain(std::iter::once(canon(home)))
+        .collect()
+}
+
+/// A tree that holds the core's home or a credential store (a project at the home folder) is never judged: the
+/// sandbox lets the judge reach all of its tree.
+fn holds_no_secret(tree: &Path, home: &Path, user: &Path) -> Result<(), String> {
+    let tree = canon(tree);
+    match secrets(home, user)
+        .into_iter()
+        .find(|s| s.starts_with(&tree))
+    {
+        Some(s) => Err(format!(
+            "the judge does not run in {}: it holds {}, which a judge may never reach; nothing was merged",
+            tree.display(),
+            s.display()
+        )),
+        None => Ok(()),
+    }
+}
+
 fn quoted(p: &Path) -> Result<String, String> {
     let s = p.to_str().ok_or("a path the sandbox cannot name")?;
     if s.contains(['"', '\\']) {
@@ -108,54 +225,120 @@ fn quoted(p: &Path) -> Result<String, String> {
     Ok(format!("\"{s}\""))
 }
 
-/// The judge's sandbox: everything a test run needs, but no read or write of the core's home or the credential stores
-/// a seat is denied (`sandbox::profile`'s list), whatever the checkout is under.
-fn profile(home: &Path, tree: &Path) -> Result<String, String> {
-    let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let mut s = String::from("(version 1)\n(allow default)\n");
-    let user = std::env::var_os("HOME").map(PathBuf::from);
-    let mut denied: Vec<PathBuf> = [
-        ".claude",
-        ".codex",
-        ".ssh",
-        ".nunchiro",
-        ".aws",
-        ".gnupg",
-        ".config/gh",
-        ".docker",
-        ".kube",
-        ".netrc",
-        ".git-credentials",
-        "Library/Keychains",
-    ]
-    .iter()
-    .filter_map(|d| user.as_ref().map(|u| u.join(d)))
-    .collect();
-    denied.push(canon(home));
-    for dir in denied {
+/// The judge's sandbox: writes only where `WRITABLE`, `CACHES` and its tree say; never a read or write of the secrets.
+fn profile(home: &Path, user: &Path, tree: &Path) -> Result<String, String> {
+    let tree = canon(tree);
+    let mut writable: Vec<PathBuf> = WRITABLE.iter().map(PathBuf::from).collect();
+    writable.extend(std::env::var_os("TMPDIR").map(|t| canon(Path::new(&t))));
+    writable.extend(CACHES.iter().map(|c| canon(user).join(c)));
+    writable.push(tree.clone());
+    let allow = writable
+        .iter()
+        .map(|w| quoted(w).map(|q| format!("(subpath {q})")))
+        .collect::<Result<Vec<_>, _>>()?
+        .join(" ");
+    let mut s =
+        format!("(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* {allow})\n");
+    for dir in secrets(home, user) {
         s.push_str(&format!(
             "(deny file-read* file-write* (require-all (subpath {}) (require-not (subpath {}))))\n",
             quoted(&dir)?,
-            quoted(&canon(tree))?
+            quoted(&tree)?
         ));
     }
     Ok(s)
+}
+
+/// The processes of a run: its session, its group, and the children of any process already seen (one that called
+/// `setsid` among them), found by walking the process table until it holds no new one.
+fn record(root: i32) {
+    let Ok(pids) = crate::peer::all_pids() else {
+        return;
+    };
+    for _ in 0..4 {
+        let seen: BTreeSet<i32> = RUNNING
+            .lock()
+            .map(|r| {
+                r.get(&root)
+                    .map(|m| m.keys().copied().collect())
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        let mut found = BTreeMap::new();
+        for &pid in &pids {
+            if pid <= 1 || seen.contains(&pid) {
+                continue;
+            }
+            let Ok((ppid, sid, group, id)) = crate::peer::facts(pid) else {
+                continue;
+            };
+            if pid == root || sid == root || group == root || ppid == root || seen.contains(&ppid) {
+                found.insert(pid, id);
+            }
+        }
+        if found.is_empty() {
+            break;
+        }
+        if let Ok(mut r) = RUNNING.lock()
+            && let Some(m) = r.get_mut(&root)
+        {
+            m.extend(found);
+        }
+    }
+}
+
+/// Kills every process of the run the core saw, as long as each pid is still that process.
+fn kill_all(root: i32) {
+    record(root);
+    let seen = RUNNING
+        .lock()
+        .ok()
+        .and_then(|r| r.get(&root).cloned())
+        .unwrap_or_default();
+    // SAFETY: plain signals to the run's own group and to processes whose identity was just checked.
+    unsafe {
+        libc::killpg(root, libc::SIGKILL);
+    }
+    for (pid, id) in seen {
+        if crate::peer::facts(pid).is_ok_and(|(_, _, _, now)| now == id) {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+/// The first path in the output that the sandbox refused, so the refusal says what the judge was not let write.
+fn denied(output: &str) -> Option<String> {
+    // "sh: /path: Operation not permitted": the path is the part just before the reason.
+    output.lines().find_map(|l| {
+        let before = &l[..l.find("Operation not permitted")?];
+        let path = before
+            .trim_end()
+            .trim_end_matches(':')
+            .rsplit(": ")
+            .next()?
+            .trim();
+        path.starts_with('/').then(|| path.to_string())
+    })
 }
 
 fn one(
     judge: &str,
     tree: &Path,
     home: &Path,
+    user: &Path,
     limit: Duration,
-    out: &mut fs::File,
+    ring: &Arc<Mutex<Ring>>,
     log: &Path,
 ) -> Result<(), String> {
-    use std::io::Write;
     use std::os::unix::process::CommandExt;
-    let _ = writeln!(out, "$ {judge}   (in {})", tree.display());
+    if let Ok(mut r) = ring.lock() {
+        r.push(format!("$ {judge}   (in {})\n", tree.display()).as_bytes());
+    }
     let mut c = crate::process::command("/usr/bin/sandbox-exec");
     c.arg("-p")
-        .arg(profile(home, tree)?)
+        .arg(profile(home, user, tree)?)
         .arg("/bin/sh")
         .arg("-c")
         .arg(judge);
@@ -164,68 +347,106 @@ fn one(
             c.env_remove(name);
         }
     }
-    let err = out.try_clone().map_err(|e| e.to_string())?;
     c.current_dir(tree)
         .stdin(std::process::Stdio::null())
-        .stdout(out.try_clone().map_err(|e| e.to_string())?)
-        .stderr(err)
-        .process_group(0);
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    // SAFETY: `setsid` only, between fork and exec: the run leads a session (and a group) of its own.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
     let mut child = c
         .spawn()
         .map_err(|e| format!("the judge `{judge}` did not start: {e}"))?;
-    let pid = child.id();
+    let root = child.id() as i32;
     if let Ok(mut r) = RUNNING.lock() {
-        r.insert(pid);
+        r.insert(root, BTreeMap::new());
+    }
+    // Two readers keep the end of the output in memory; nothing reaches the disk while the run lasts.
+    let (done_tx, done_rx) = mpsc::channel();
+    let pipes: Vec<Box<dyn Read + Send>> = vec![
+        Box::new(child.stdout.take().expect("piped")),
+        Box::new(child.stderr.take().expect("piped")),
+    ];
+    for mut pipe in pipes {
+        let (ring, done) = (ring.clone(), done_tx.clone());
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 64 * 1024];
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                if let Ok(mut r) = ring.lock() {
+                    r.push(&buf[..n]);
+                }
+            }
+            let _ = done.send(());
+        });
     }
     let deadline = Instant::now() + limit;
+    let mut next_look = Instant::now();
     let status = loop {
+        if Instant::now() >= next_look {
+            record(root);
+            next_look = Instant::now() + Duration::from_millis(100);
+        }
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
             Ok(None) if Instant::now() >= deadline => break Err(()),
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(_) => break Err(()),
         }
     };
-    // The whole group goes, whatever it left running, before the pid is forgotten.
-    unsafe {
-        libc::killpg(pid as i32, libc::SIGKILL);
-    }
+    kill_all(root);
     if status.is_err() {
         let _ = child.wait();
     }
-    if let Ok(mut r) = RUNNING.lock() {
-        r.remove(&pid);
+    // A process that kept a pipe open is dead by now; a reader still waiting after that is left behind.
+    for _ in 0..2 {
+        let _ = done_rx.recv_timeout(Duration::from_secs(3));
     }
+    if let Ok(mut r) = RUNNING.lock() {
+        r.remove(&root);
+    }
+    let said = || {
+        let text = ring
+            .lock()
+            .map(|r| String::from_utf8_lossy(&r.text()).into_owned())
+            .unwrap_or_default();
+        match denied(&text) {
+            Some(path) => {
+                let line = format!(
+                    "(the sandbox denied writing {path}: a judge writes only in its worktree, the temp folders and the build caches)\n"
+                );
+                if let Ok(mut r) = ring.lock() {
+                    r.push(line.as_bytes());
+                }
+                format!("; the sandbox denied writing {path}")
+            }
+            None => String::new(),
+        }
+    };
     match status {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => Err(format!(
-            "the judge `{judge}` failed (exit {}): nothing was merged; its output is in {}",
+            "the judge `{judge}` failed (exit {}){}: nothing was merged; its output is in {}",
             s.code().map_or("a signal".into(), |c| c.to_string()),
+            said(),
             log.display()
         )),
         Err(()) => {
-            let _ = writeln!(out, "(stopped after {}s)", limit.as_secs());
+            if let Ok(mut r) = ring.lock() {
+                r.push(format!("(stopped after {}s)\n", limit.as_secs()).as_bytes());
+            }
             Err(format!(
                 "the judge `{judge}` did not finish in {}s: nothing was merged; its output is in {}",
                 limit.as_secs(),
                 log.display()
             ))
         }
-    }
-}
-
-/// The log keeps its last `LOG_KEEP` bytes: the end of a run says why it failed.
-fn keep_tail(log: &Path) {
-    let Ok(mut f) = fs::File::open(log) else {
-        return;
-    };
-    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-    if len <= LOG_KEEP {
-        return;
-    }
-    let mut tail = Vec::new();
-    if f.seek(SeekFrom::Start(len - LOG_KEEP)).is_ok() && f.read_to_end(&mut tail).is_ok() {
-        let _ = crate::store::atomic_write(log, &tail);
     }
 }
 
@@ -267,8 +488,21 @@ mod tests {
         (root, home.clone(), vec![Tree { repo, commit }])
     }
 
+    /// A stand-in for the user's home folder, outside every folder a judge may write (the temp folders are writable).
+    fn user_home() -> PathBuf {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.scratch")
+            .join(format!(
+                "judge-home-{}",
+                &crate::store::new_id().unwrap()[..8]
+            ));
+        fs::create_dir_all(dir.join("Library/LaunchAgents")).unwrap();
+        fs::create_dir_all(dir.join(".cargo")).unwrap();
+        fs::canonicalize(dir).unwrap()
+    }
+
     #[test]
-    fn the_judge_passes_fails_and_times_out_on_a_clean_checkout() {
+    fn the_judge_passes_fails_and_times_out() {
         let (root, home, trees) = scene("runs");
         let log = home.join("judge/t1.log");
         let limit = Duration::from_secs(20);
@@ -291,7 +525,6 @@ mod tests {
         let e = run("sleep 30", &trees, &home, Duration::from_secs(1), &log).unwrap_err();
         assert!(e.contains("did not finish in 1s"), "{e}");
         assert!(at.elapsed() < Duration::from_secs(15));
-        assert!(running().is_empty());
         let _ = fs::remove_dir_all(root);
     }
 
@@ -344,9 +577,9 @@ mod tests {
     }
 
     /// The judge never has the owner's means: the core's home (its owner token) cannot be read, and no NUNCHIRO_*
-    /// variable reaches it. Only the log's last 64 KB is kept.
+    /// variable reaches it.
     #[test]
-    fn the_judge_cannot_read_the_owner_token_and_keeps_the_end_of_its_output() {
+    fn the_judge_cannot_read_the_owner_token() {
         let (root, home, trees) = scene("owner");
         let log = home.join("judge/t1.log");
         let limit = Duration::from_secs(20);
@@ -371,13 +604,113 @@ mod tests {
             &log,
         )
         .unwrap();
-        run("i=0; while [ $i -lt 3000 ]; do echo line-$i-..............................; i=$((i+1)); done", &trees, &home, limit, &log).unwrap();
-        let kept = fs::read_to_string(&log).unwrap();
-        assert!(
-            kept.len() as u64 <= LOG_KEEP && kept.contains("line-2999"),
-            "{}",
-            kept.len()
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Writes go only to the worktree, the temp folders and the build caches. A login file or a launch agent of the
+    /// user is denied, and the refusal names the path.
+    #[test]
+    fn the_judge_writes_only_where_it_may() {
+        let (root, home, trees) = scene("writes");
+        let user = user_home();
+        let log = home.join("judge/t1.log");
+        let limit = Duration::from_secs(20);
+        let tmp = std::env::temp_dir().join(format!(
+            "judge-ok-{}",
+            &crate::store::new_id().unwrap()[..8]
+        ));
+        let ok = format!(
+            "touch inside && rm inside && touch '{}' && touch '{}/.cargo/built'",
+            tmp.display(),
+            user.display()
         );
+        run_as(&ok, &trees, &home, &user, limit, &log).unwrap();
+        assert!(tmp.exists() && user.join(".cargo/built").exists());
+        for target in [".zshenv", "Library/LaunchAgents/x.plist"] {
+            let e = run_as(
+                &format!("echo bad > '{}'", user.join(target).display()),
+                &trees,
+                &home,
+                &user,
+                limit,
+                &log,
+            )
+            .unwrap_err();
+            assert!(
+                e.contains(&format!(
+                    "the sandbox denied writing {}",
+                    user.join(target).display()
+                )),
+                "{e}"
+            );
+            assert!(!user.join(target).exists());
+            assert!(
+                fs::read_to_string(&log)
+                    .unwrap()
+                    .contains("the sandbox denied writing")
+            );
+        }
+        // A tree that holds a credential store (a project at the home folder) is never judged.
+        let at_home = vec![Tree {
+            repo: user.clone(),
+            commit: "0".into(),
+        }];
+        let e = run_as("true", &at_home, &home, &user, limit, &log).unwrap_err();
+        assert!(e.contains("which a judge may never reach"), "{e}");
+        let _ = fs::remove_file(tmp);
+        let _ = fs::remove_dir_all(user);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A process that left the run's session with `setsid` is still the run's: it is killed when the run ends.
+    #[test]
+    fn a_setsid_child_does_not_outlive_the_run() {
+        let (root, home, trees) = scene("setsid");
+        let log = home.join("judge/t1.log");
+        let pidfile = std::env::temp_dir().join(format!(
+            "judge-pid-{}",
+            &crate::store::new_id().unwrap()[..8]
+        ));
+        let script = format!(
+            "python3 -c 'import os,time; os.setsid(); open(\"{}\",\"w\").write(str(os.getpid())); time.sleep(60)' & sleep 1",
+            pidfile.display()
+        );
+        run(&script, &trees, &home, Duration::from_secs(20), &log).unwrap();
+        let pid: i32 = fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(3);
+        // SAFETY: signal 0 only asks whether the process exists.
+        while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_ne!(
+            unsafe { libc::kill(pid, 0) },
+            0,
+            "the setsid child {pid} survived"
+        );
+        let _ = fs::remove_file(pidfile);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// The core keeps only the end of the output, while it runs too: 200 MB never makes a big log.
+    #[test]
+    fn a_flood_of_output_keeps_only_its_end() {
+        let (root, home, trees) = scene("flood");
+        let log = home.join("judge/t1.log");
+        run(
+            "head -c 200000000 /dev/zero | tr '\\0' a; echo; echo the-end",
+            &trees,
+            &home,
+            Duration::from_secs(120),
+            &log,
+        )
+        .unwrap();
+        let kept = fs::read_to_string(&log).unwrap();
+        assert!(kept.len() <= LOG_KEEP + 200, "{}", kept.len());
+        assert!(kept.contains("earlier bytes dropped") && kept.contains("the-end"));
         let _ = fs::remove_dir_all(root);
     }
 }

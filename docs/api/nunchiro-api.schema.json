@@ -5928,6 +5928,17 @@
             "changes": {
               "type": "string"
             },
+            "cut": {
+              "description": "`changes` hides or cuts some of `full`: the window offers Apply only after \"Review all changes\".",
+              "type": "boolean"
+            },
+            "full": {
+              "description": "Every change, full values (`changes` is the card's bounded line of them).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "hash": {
               "default": "",
               "description": "`playbook::hash` of `text`: the yes applies these bytes only while the file still holds them.",

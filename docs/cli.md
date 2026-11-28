@@ -876,10 +876,13 @@ to that file outside Settings changes nothing until the owner says Apply on its 
 file back).
 - `main-ask on|off` (on): "Into main: ask me". On, every merge into the default branch takes the owner's card. Off, the
   review must still have passed and the core runs the judge first, in each of the task's worktrees (with their installed
-  dependencies), which must be exactly the reviewed commit with no uncommitted change before and after the run, in a
-  sandbox that cannot read the core's home or the credential stores, and never with the owner's authority (a call from
-  inside a judge run is refused). A failing or timed-out judge, or files that changed while it ran, refuse the merge;
-  the last 64 KB of its output is kept in the core's `judge/<task>.log`. Then a repository with any remote goes into
+  dependencies), which must be exactly the reviewed commit with no uncommitted change before and after the run, and
+  which must not hold the core's home or a credential store. Its sandbox writes only in that worktree, the temp folders
+  and the common build caches (`~/.cargo`, `~/.rustup`, `~/.npm`, `~/Library/pnpm`, `~/.cache`, `~/Library/Caches`,
+  `~/.gradle`, `~/.m2`) and reads neither the core's home nor the credential stores; a denied write is named in the
+  refusal. It runs in a session of its own, never with the owner's authority (a call from it, or from any process it
+  started, is refused), and every process it started is killed when it ends. A failing or timed-out judge, or files
+  that changed while it ran, refuse the merge; the core keeps the last 64 KB of its output in its `judge/<task>.log`. Then a repository with any remote goes into
   the default branch through a pull request and its green checks, never a direct push; one with no remote merges
   locally. Any remote counts as "changes only through pull requests": the core does not read the host's branch rules.
 - `coordinator <session id>` or `""`: the session that coordinates the place (`""`: none; the place's lead bot then

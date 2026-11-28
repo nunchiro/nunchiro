@@ -298,6 +298,15 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
     let words = card[0]["text"].as_str().unwrap();
     assert!(words.len() < 4096 && words.contains("more"), "{words}");
     assert_eq!(card[0]["session_id"], "user");
+    // The line hides some changes: the card says so, and carries every change in full for "Review all changes".
+    assert_eq!(card[0]["owner"]["cut"], json!(true), "{card:?}");
+    let full = card[0]["owner"]["full"].as_array().unwrap();
+    assert!(full.len() >= 7, "{full:?}");
+    assert!(
+        full.iter()
+            .any(|c| c.as_str().unwrap().contains(&paths[19])),
+        "{full:?}"
+    );
     raw(
         &home,
         owner,
@@ -571,7 +580,8 @@ fn the_open_tasks_follow_the_coordinator_and_a_closed_one_steps_down() {
     let wt = Path::new(&wt);
     fs::write(wt.join("a.txt"), "2\n").unwrap();
     git(wt, &["commit", "-q", "-am", "tax"]);
-    // The role moves to beta; t1 follows it.
+    // The role passes through none (an Undo), then the user names beta: t1 follows it all the same.
+    assert!(user("coordinator", "")["Ok"].is_object());
     assert!(user("coordinator", &beta)["Ok"].is_object());
     let listed = task(owner, json!({"operation":"list","project":proj}));
     assert_eq!(listed["Ok"]["tasks"][0]["lead"], json!(beta), "{listed}");
@@ -607,8 +617,10 @@ fn the_open_tasks_follow_the_coordinator_and_a_closed_one_steps_down() {
         Some("Beta"),
         "{gone:?}"
     );
-    // Naming one again clears it.
+    // Naming one again clears it, and t1 (beta's, which closed with no lead bot to take it) goes to alpha.
     assert!(user("coordinator", &alpha)["Ok"]["place"]["coordinator_gone"].is_null());
+    let listed = task(owner, json!({"operation":"list","project":proj}));
+    assert_eq!(listed["Ok"]["tasks"][0]["lead"], json!(alpha), "{listed}");
     raw(&home, owner, json!({"op":"close","id":alpha}));
     core.stop();
     let _ = fs::remove_dir_all(&home);

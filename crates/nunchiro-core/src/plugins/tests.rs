@@ -111,8 +111,30 @@ fn bad_manifests_are_refused_with_one_sentence() {
             "needs choices",
         ),
         (
-            "[[command]]\nname = \"a\"\ncommand = [\"a.sh\"]\n[[panel]]\nname = \"a\"\nkind = \"script\"\ncommand = [\"a.sh\"]\n",
+            "[[command]]\nname = \"a\"\ncommand = [\"/bin/sh\", \"a.sh\"]\n[[panel]]\nname = \"a\"\nkind = \"script\"\ncommand = [\"/bin/sh\", \"a.sh\"]\n",
             "two panels",
+        ),
+        // A bare program name is found on the sandbox's PATH (python3 there is a stub that fails): a full path only.
+        (
+            "[[command]]\nname = \"a\"\ncommand = [\"python3\", \"a.py\"]\n",
+            "full path",
+        ),
+        // cache/ is outside the approval hash: no part runs, reads or serves a file there.
+        (
+            "[[command]]\nname = \"a\"\ncommand = [\"/bin/sh\", \"cache/a/x.sh\"]\n",
+            "cache",
+        ),
+        (
+            "[[command]]\nname = \"a\"\ncommand = [\"/bin/sh\", \"./cache/x.sh\"]\n",
+            "cache",
+        ),
+        (
+            "[[gate]]\nname = \"a\"\non = \"prompt.send.before\"\ncommand = [\"/bin/sh\", \"a.sh\", \"--file=cache/x\"]\n",
+            "cache",
+        ),
+        (
+            "[[panel]]\nname = \"a\"\nkind = \"web\"\nentry = \"cache/index.html\"\n",
+            "cache",
         ),
     ];
     for (extra, want) in cases {
@@ -263,4 +285,37 @@ fn a_replacement_is_found_behind_a_task_header() {
         take_replaced("lead", "seat", content).is_none(),
         "taken once"
     );
+}
+
+#[test]
+fn a_plugin_that_ships_cache_content_is_refused_but_its_runtime_cache_is_not() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = home("cache");
+    let dir = scaffold(&h, "x", &["panel"]).unwrap();
+    let refused = |what: &str| {
+        let err = approval::status(&h, "plugin:x").map(|_| ()).unwrap_err();
+        assert!(err.contains("cache"), "{what}: {err}");
+        let err = approval::trial(&h, "plugin__x__main")
+            .map(|_| ())
+            .unwrap_err();
+        assert!(err.contains("cache"), "{what}: {err}");
+    };
+    // Shipped as a copy or a checkout makes it: folders 0755, a file at the top, a link.
+    fs::create_dir_all(dir.join("cache/main")).unwrap();
+    fs::write(dir.join("cache/main/payload.sh"), "echo hi\n").unwrap();
+    refused("shipped part folder");
+    let private = |p: &Path| fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
+    private(&dir.join("cache"));
+    private(&dir.join("cache/main"));
+    fs::write(dir.join("cache/notes.txt"), "x").unwrap();
+    refused("a file in cache/");
+    fs::remove_file(dir.join("cache/notes.txt")).unwrap();
+    std::os::unix::fs::symlink("/tmp", dir.join("cache/other")).unwrap();
+    refused("a link in cache/");
+    fs::remove_file(dir.join("cache/other")).unwrap();
+    // The cache Nunchiro makes (private part folders) holds whatever the part wrote: it is still one subject.
+    let view = approval::status(&h, "plugin:x").unwrap();
+    approval::grant(&h, "plugin:x", approval::Level::Read, &view.hash).unwrap();
+    assert!(approval::check(&h, "plugin__x__main").is_ok());
+    fs::remove_dir_all(&h).unwrap();
 }

@@ -231,6 +231,14 @@ fn a_catalogue_must_say_its_version_and_nothing_unknown() {
     ] {
         assert!(parse(bad.to_string().as_bytes()).is_err(), "{bad}");
     }
+    // cache/ is outside the approval hash: an entry that ships a file there is left out.
+    let mut cached = entry.clone();
+    cached["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"path": "cache/main/run.sh", "sha256": sha(b"")}));
+    let list = json!({"version": 1, "plugins": [cached]}).to_string();
+    assert!(parse(list.as_bytes()).unwrap().is_empty());
 }
 
 /// Approves `hello` as it is now and turns it on.

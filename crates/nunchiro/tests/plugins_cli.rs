@@ -71,7 +71,10 @@ fn a_new_plugin_passes_its_check() {
     );
     let out = ok(&home, &["plugin", "check", "quiet"]);
     assert!(
-        out.contains("ok\tmain") && out.contains("ok\thello\tHello from a plugin command."),
+        // Outside a project the starter panel says so (an empty project folder is not the current one).
+        out.starts_with("quiet 0.1.0 (1 panel, 1 command, 1 setting, 0 checks)")
+            && out.contains("ok\tmain\tno project")
+            && out.contains("ok\thello\tHello from a plugin command."),
         "{out}"
     );
     // A part that fails makes the check fail.

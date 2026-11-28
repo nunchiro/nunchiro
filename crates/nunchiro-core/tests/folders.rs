@@ -403,11 +403,18 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
         &home,
         offer(&format!("put each mail in {r}/sorted/<label>/ please")),
     );
-    assert_eq!(sorted["Ok"]["folders"], json!([run.join("sorted")]), "{sorted}");
+    assert_eq!(
+        sorted["Ok"]["folders"],
+        json!([run.join("sorted")]),
+        "{sorted}"
+    );
     assert_eq!(row().folders, vec![run.join("inbox"), run.join("sorted")]);
     for (line, want) in [
         (format!("mkdir -p {r}/sorted/Billing"), "allow"),
-        (format!("mv -n {r}/inbox/a.eml {r}/sorted/Billing/"), "allow"),
+        (
+            format!("mv -n {r}/inbox/a.eml {r}/sorted/Billing/"),
+            "allow",
+        ),
         (format!("mkdir -p {r}/unsorted"), "ask"),
     ] {
         assert_eq!(hook("Bash", json!({"command": line})), want, "{line}");

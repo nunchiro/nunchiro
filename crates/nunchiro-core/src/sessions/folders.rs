@@ -84,6 +84,22 @@ impl Sessions {
                 eprintln!("session {id}: folder access: {e}");
             }
         }
+        // A named path still to be made is the run's at once: no `/add-dir` (Claude cannot add what is not there); the
+        // seat's shell makes it and the hook lets that, and moves into it, run unasked.
+        let held: Vec<PathBuf> = had.iter().chain(&named).cloned().collect();
+        let made: Vec<PathBuf> =
+            folder_grant::to_create(text, &self.settings.user_home, &self.home, &held)
+                .into_iter()
+                .filter(|f| !had.contains(f))
+                .collect();
+        if !made.is_empty() {
+            if let Ok(entry) = self.entry(id) {
+                entry.meta.folders.extend(made.iter().cloned());
+            }
+            if let Err(e) = self.save_folders(id).and_then(|()| self.save()) {
+                eprintln!("session {id}: folder access: {e}");
+            }
+        }
         let at = Instant::now();
         let g = self.folder_grants.entry(id.to_string()).or_default();
         let mut coming = back.clone();
@@ -94,6 +110,7 @@ impl Sessions {
             g.offer(folder.clone(), at);
             coming.push(folder);
         }
+        coming.extend(made);
         coming
     }
     /// A folder is on its way in: the seat takes no other input until it is added or given up.

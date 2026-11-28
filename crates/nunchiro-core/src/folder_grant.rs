@@ -47,8 +47,22 @@ pub(crate) fn save(home: &Path, session: &str, grants: &Grants) -> Result<(), St
 /// the folder itself when it is one, or the folder of a file it names; canonical, unless `refused`. A path that does not
 /// exist (a placeholder, or one cut at a space) gives none, never its parent.
 pub fn named(text: &str, user_home: &Path, core_home: &Path) -> Vec<PathBuf> {
-    let mut fenced = false;
     let mut out: Vec<PathBuf> = vec![];
+    for path in typed_paths(text, user_home) {
+        if let Some(folder) = named_folder(&path)
+            && !refused(&folder, user_home, core_home)
+            && !out.contains(&folder)
+        {
+            out.push(folder);
+        }
+    }
+    out
+}
+
+/// The paths the owner typed in `text` (`~/` expanded), outside `>` quote lines and ``` blocks.
+fn typed_paths(text: &str, user_home: &Path) -> Vec<PathBuf> {
+    let mut fenced = false;
+    let mut out = vec![];
     for line in text.lines() {
         let trimmed = line.trim_start();
         if trimmed.starts_with("```") {
@@ -58,17 +72,46 @@ pub fn named(text: &str, user_home: &Path, core_home: &Path) -> Vec<PathBuf> {
         if fenced || trimmed.starts_with('>') {
             continue;
         }
-        for word in paths(line) {
-            let path = match word.strip_prefix("~/") {
-                Some(rest) => user_home.join(rest),
-                None => PathBuf::from(&word),
-            };
-            if let Some(folder) = named_folder(&path)
-                && !refused(&folder, user_home, core_home)
-                && !out.contains(&folder)
-            {
-                out.push(folder);
-            }
+        out.extend(
+            paths(line)
+                .into_iter()
+                .map(|word| match word.strip_prefix("~/") {
+                    Some(rest) => user_home.join(rest),
+                    None => PathBuf::from(&word),
+                }),
+        );
+    }
+    out
+}
+
+/// The named paths that do not exist yet, granted "to be created": a path cut at its first placeholder word (`<label>`)
+/// whose nearest existing folder is the task folder, the one that holds a folder in `held` (named in the message or
+/// already the run's). Exactly that path, canonical through its existing part, never its parent; none already inside a
+/// held folder (it is granted there), and none where `refused` says no for it or for the folder it would be made in.
+pub fn to_create(text: &str, user_home: &Path, core_home: &Path, held: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = vec![];
+    for typed in typed_paths(text, user_home) {
+        let cut: PathBuf = typed
+            .components()
+            .take_while(|c| !c.as_os_str().to_string_lossy().contains(['<', '>']))
+            .collect();
+        if std::fs::symlink_metadata(&cut).is_ok() || cut.to_string_lossy().chars().any(unsafe_char)
+        {
+            continue;
+        }
+        let Some(path) = landing(&cut) else {
+            continue;
+        };
+        let Some(at) = path.ancestors().find(|a| a.is_dir()) else {
+            continue;
+        };
+        if held.iter().any(|g| g.parent() == Some(at))
+            && !held.iter().any(|g| path.starts_with(g))
+            && !refused(at, user_home, core_home)
+            && !refused(&path, user_home, core_home)
+            && !out.contains(&path)
+        {
+            out.push(path);
         }
     }
     out
@@ -1180,7 +1223,10 @@ mod tests {
         );
         let held = named(&text, &home, &core);
         assert_eq!(held, vec![run.join("inbox")]);
-        assert_eq!(to_create(&text, &home, &core, &held), vec![run.join("labels")]);
+        assert_eq!(
+            to_create(&text, &home, &core, &held),
+            vec![run.join("labels")]
+        );
         // Nothing when no named or held folder sits beside it, when it is already inside a held folder, when it exists,
         // or when its nearest existing folder may never be granted (the home).
         assert!(to_create(&format!("make {r}/labels"), &home, &core, &[]).is_empty());
@@ -1201,8 +1247,12 @@ mod tests {
                 Some(Verdict::Allow(_))
             )
         };
-        assert!(allowed(format!("mkdir -p {r}/labels/Billing {r}/labels/Meetings")));
-        assert!(allowed(format!("mv -n {r}/inbox/a.eml {r}/labels/Billing/")));
+        assert!(allowed(format!(
+            "mkdir -p {r}/labels/Billing {r}/labels/Meetings"
+        )));
+        assert!(allowed(format!(
+            "mv -n {r}/inbox/a.eml {r}/labels/Billing/"
+        )));
         assert!(!allowed(format!("mkdir -p {r}/other")));
         assert!(!allowed(format!("mkdir -p {r}/labelsx")));
         assert!(!allowed(format!("mv -n {r}/inbox/a.eml {r}/")));

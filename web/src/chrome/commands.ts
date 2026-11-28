@@ -21,6 +21,7 @@ import { sessionName } from '../Sidebar';
 import { listedName } from '../tree';
 import { projectCommands } from '../tree/commands';
 import { leaderCommands } from '../lead/LeaderDialog'; // ticket 990
+import { coordinatorCommands } from '../lead/coordinator'; // lead structure F1
 import { leadOf, type Team } from '../lead/lead';
 import { useWorktrees, worktreeCommands } from '../tree/worktrees';
 import { cycleView } from '../chat/view';
@@ -417,6 +418,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     // A row menu offers "Hand to a bot…" only once there is a bot: with none, the tree's menus are as they were.
     ...worktreeCommands(wt, current, projectList[0]?.project ?? null, t).map((c) => (c.id === 'worktree.hand' && !team.teammates.length ? { ...c, menu: false } : c)), // V2-8a; rc2b-fb: with the window's language
     ...leaderCommands(pt, current, team, t), // ticket 990: Add a leader to this project…
+    ...coordinatorCommands(core, team, sessions, current, t, (text) => setPaneNote(text)), // lead structure F1: Coordinate from this session
     // Ticket 473: translated; Palette's rank reads `name`, not the title's shape.
     ...ordered.map((s) => ({ id: `session.open.${s.id}`, title: t('palette.goTo', { name: sessionName(s), project: base(s.project) }) + tell(s), name: sessionName(s), state: paletteState(s), branch: wt.list.find((l) => l.path === s.cwd)?.branch || undefined, run: () => open(s.id) })),
     // Ticket 1063: a project's finished work leaves in one go. Ended sessions close (each with its Undo; a failed one keeps its

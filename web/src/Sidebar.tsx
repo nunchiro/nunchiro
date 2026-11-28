@@ -39,6 +39,7 @@ const IDLE_MS = 5000;
 const overlay = (n: EventTarget | null) => n instanceof Element && !!n.closest('.cmenu, .palette');
 
 import { leadOf, leadSeatMate, useTeam } from './lead/lead'; // ticket 990
+import { coordinates } from './lead/coordinator'; // lead structure F1
 import { focusTeam, useTeamAt } from './lead/team'; // ticket 1067
 import { useAcpNames } from './lead/level';
 import { askLeader } from './lead/LeaderDialog';
@@ -468,7 +469,7 @@ export function Tree(p: Props) {
     const selected = sessions.some((s) => s.id === p.current) || (!sessions.length && !!l && wt?.selected === l.path); // a row with a session shows the active session, not a focus selection
     const count = asks(lines[0]?.items ?? []).length; // N12-S2-4: a background note is no ask to count
     const pr = facts?.get(w.path)?.pr?.number;
-    const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} tag={tag} t={t} />;
+    const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} tag={tag} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
     const openIt = () => (sid ? p.onOpen(sid) : l && !l.missing && void wt?.open(l.path));
     // V2-CF4: the count rides on the row's right end. The row is a button, so the count is its sibling in the wrap.
     const kidsOn = kidsCount(sessions, w.name, true);

@@ -97,6 +97,7 @@ pub mod extensions;
 pub mod ledger; // ticket 990 slice g: the job ledger
 pub mod libs;
 pub mod notes; // ticket 990 slice h: accepted notes
+mod playbook; // the user's rules as a file in the project; an agent's edit waits for the user
 pub mod roles; // ticket 990 slice i: the user's roles
 // v2-5a
 pub mod firstrun;

@@ -186,7 +186,7 @@ export function ContextMenu({ commands, bindings, activate, say }: { commands: C
         const why = whyOf(c, m); // its tooltip and accessible description; the item is drawn as mockup 05 draws it
         return (
           <Fragment key={c.id}>
-            {SEPARATE_BEFORE.has(c.id) && (m.surface === 'worktree' || c.id === 'path.copy' || c.id === 'project.remove' || (m.surface === 'files' && c.id === 'files.show')) && i > 0 && <div className="msep" role="separator" />}
+            {SEPARATE_BEFORE.has(c.id) && (m.surface === 'worktree' || m.surface === 'head' || c.id === 'path.copy' || c.id === 'project.remove' || (m.surface === 'files' && c.id === 'files.show')) && i > 0 && <div className="msep" role="separator" />}
           <div
             id={`cm-${c.id}`}
             role="menuitem"
@@ -200,6 +200,7 @@ export function ContextMenu({ commands, bindings, activate, say }: { commands: C
           >
             <span className="mt">{c.title}</span>
             {b ? <KeyChip binding={b} bindings={bindings} /> : m.surface === 'worktree' && HINT[c.id] && <span className="kbd">{HINT[c.id]}</span>}
+            {c.noteFor?.({ session: m.session, arg: argOf(c.id, m) }) && <span className="mnote">{c.noteFor({ session: m.session, arg: argOf(c.id, m) })}</span>}
           </div>
           </Fragment>
         );

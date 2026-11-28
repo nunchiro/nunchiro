@@ -408,10 +408,55 @@ pub struct Place {
     /// Absent: the lead's own account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
-    /// The user's "Ask me before merging task work" (`task merge-ask on|off`). Off (the default): a lead merges reviewed
-    /// task work into its working branch with no merge card (`ops::working_branch`); the default branch always asks.
+    /// The user's "Task work: ask me" (`task merge-ask on|off`). Off (the default): the coordinator merges reviewed
+    /// task work into its working branch with no merge card (`ops::merge_route`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ask_merge: bool,
+    /// The user's "Into main: ask me" (`task main-ask on|off`), on by default: every merge into the default branch
+    /// waits for the user's card. Off: it merges after the review passes, through a pull request where the repository
+    /// has a remote, never by a direct push (`ops::merge_route`).
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub ask_main: bool,
+    /// The session that coordinates this place (`task coordinator <session>`), the user's choice alone. Absent: the
+    /// place's lead bot, when it has one, coordinates (places from before the setting read so).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator: Option<String>,
+    /// The judge: the command a goal run must pass. Absent: the project's test command (`judge_default`); empty: none.
+    /// Agents cannot change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge: Option<String>,
+    /// Paths (prefixes, relative to the project) where a Reviewer must pass every change, whatever the way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_paths: Vec<String>,
+    /// Before an unattended run: `card` (the coordinator shows a direction card first, the default) or `act` (act,
+    /// then report). Stored here; the goal run reads it.
+    #[serde(default = "card", skip_serializing_if = "is_card")]
+    pub unattended: String,
+    /// The coordinator makes small fixes itself, on its own branch (on by default).
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub small_fixes: bool,
+    /// Coordinator turns before a fresh session takes over with a checked handoff, one of `TURN_BUDGETS`; 0 is none.
+    /// Read through `Ledger::coordinator_turn_budget`.
+    #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
+    pub turn_budget: u32,
+    /// The project's own test command (`judge_default`), for Settings' Judge row. Reply only: never stored or read.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub judge_found: Option<String>,
+}
+/// The choices of `Place.turn_budget` (0: no budget), and its default.
+pub const TURN_BUDGETS: [u32; 4] = [100, 150, 300, 0];
+const TURN_BUDGET: u32 = 150;
+fn budget_default() -> u32 {
+    TURN_BUDGET
+}
+fn is_budget_default(b: &u32) -> bool {
+    *b == TURN_BUDGET
+}
+fn card() -> String {
+    "card".into()
+}
+fn is_card(u: &String) -> bool {
+    u == "card"
 }
 /// The choices of `Place.cap`, and its default.
 pub const CAPS: [u32; 4] = [2, 4, 6, 8];
@@ -437,6 +482,14 @@ impl Default for Place {
             cap: CAP,
             account: None,
             ask_merge: false,
+            ask_main: true,
+            coordinator: None,
+            judge: None,
+            review_paths: vec![],
+            unattended: card(),
+            small_fixes: true,
+            turn_budget: TURN_BUDGET,
+            judge_found: None,
         }
     }
 }
@@ -686,6 +739,58 @@ impl Ledger {
             p.ask_merge = on;
             Ok((p.clone(), true))
         })
+    }
+
+    /// One of the user's rules for a place (the switchboard in Settings > Team > How this place works), checked by
+    /// `rule` before it is stored. Only the user's requests reach here (`ops`), never an agent's.
+    pub fn set_rule(
+        &self,
+        place: &Path,
+        rule: impl FnOnce(&mut Place) -> Result<(), String>,
+    ) -> Result<Place, String> {
+        self.change(|s| {
+            let mut p = s.places.get(place).cloned().unwrap_or_default();
+            rule(&mut p)?;
+            s.places.insert(place.to_path_buf(), p.clone());
+            Ok((p, true))
+        })
+    }
+
+    /// The session that coordinates `place`, when the user named one.
+    pub fn coordinator(&self, place: &Path) -> Option<String> {
+        self.place(place).coordinator
+    }
+
+    /// The place `session` coordinates, when the user named it the coordinator of one.
+    pub fn coordinated_by(&self, session: &str) -> Option<PathBuf> {
+        let stored = self.read().ok()?;
+        stored
+            .places
+            .into_iter()
+            .find(|(_, p)| p.coordinator.as_deref() == Some(session))
+            .map(|(place, _)| place)
+    }
+
+    /// Every session the user made a coordinator.
+    pub fn coordinators(&self) -> Vec<String> {
+        self.coordinator_map().into_values().collect()
+    }
+    /// Each place's coordinator session, where the user named one.
+    pub fn coordinator_map(&self) -> std::collections::BTreeMap<PathBuf, String> {
+        self.read()
+            .map(|s| {
+                s.places
+                    .into_iter()
+                    .filter_map(|(k, p)| Some((k, p.coordinator?)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The coordinator's turn budget for `place`: the turns after which a fresh session takes over with a checked
+    /// handoff. `None`: the user set no budget. Default 150.
+    pub fn coordinator_turn_budget(&self, place: &Path) -> Option<u32> {
+        Some(self.place(place).turn_budget).filter(|b| *b > 0)
     }
 
     /// Ticket 1120: the account the seats of a place start on; `None` is the lead's own. The caller checks the label.

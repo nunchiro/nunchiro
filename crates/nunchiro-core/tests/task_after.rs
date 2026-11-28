@@ -212,7 +212,7 @@ fn a_task_waits_for_others_and_a_wrong_order_is_refused() {
     assert!(
         no["Err"]
             .as_str()
-            .is_some_and(|e| e.contains("only the lead of a place or the user")),
+            .is_some_and(|e| e.contains("only the coordinator of a place or the user")),
         "{no}"
     );
     let no = raw(

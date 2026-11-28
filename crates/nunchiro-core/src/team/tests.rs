@@ -245,8 +245,30 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
     }
 
     let (_, _, main) = team.brief(&id("Main"), None).unwrap();
+    // A project lead's brief carries the user's rules, not a method.
+    for gone in [
+        "Do not edit files in the main checkout",
+        "one worktree per part",
+    ] {
+        assert!(!main.contains(gone), "{gone} in:\n{main}");
+    }
+    for part in [
+        "run `nunchiro task list` first",
+        "Small fixes: you may make them yourself on your own branch.",
+        "Merging into main asks the user",
+        "Only the user changes these rules",
+    ] {
+        assert!(main.contains(part), "{part} missing in:\n{main}");
+    }
+    // A rule the user changes is the brief's next sentence.
+    crate::ledger::Ledger::open(&home)
+        .set_rule(&project, |p| {
+            crate::ledger::rule(p, "small-fixes", "off", None)
+        })
+        .unwrap();
+    let (_, _, main) = team.brief(&id("Main"), None).unwrap();
     assert!(
-        main.contains("Do not edit files in the main checkout yourself"),
+        main.contains("Small fixes go to a task like any other work."),
         "{main}"
     );
     assert!(main.contains("No standing teammate yet"), "{main}");

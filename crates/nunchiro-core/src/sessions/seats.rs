@@ -62,6 +62,27 @@ impl Sessions {
         }
         crate::events::tasks(&place);
     }
+    /// A row in session `id`'s chat, written by the core (`api::CoreRow`): never in the agent's transcript, never sent to
+    /// it. The newest `CORE_ROWS_MAX` are kept.
+    pub(crate) fn core_row(
+        &mut self,
+        id: &str,
+        kind: &str,
+        place: Option<&Path>,
+    ) -> Result<(), String> {
+        let row = crate::api::CoreRow {
+            id: store::new_id()?,
+            at: queue::now_ms(),
+            kind: kind.into(),
+            place: place.map(Path::to_path_buf),
+        };
+        let rows = &mut self.entry(id)?.meta.core_rows;
+        rows.push(row);
+        let over = rows.len().saturating_sub(crate::api::CORE_ROWS_MAX);
+        rows.drain(..over);
+        self.changed();
+        self.save()
+    }
     /// The project a session works in, as the ledger keys a place.
     pub(crate) fn session_place(&self, id: &str) -> Result<PathBuf, String> {
         let project = &self.entries.get(id).ok_or("unknown session")?.meta.project;

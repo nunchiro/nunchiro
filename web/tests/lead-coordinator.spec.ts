@@ -113,6 +113,39 @@ test('playbook_card_review_all: a long value or more than six changes hide nothi
   expect(place(core, project).seats).toBe('edits');
 });
 
+test('core_row_inline: the switch is a row in the chat where it happened, never moved by later messages or a reload', async ({ app, core }) => {
+  const project = repo(core, 'nunchiro');
+  const a = core.agent(project, 'Settings search', 'never');
+  core.said(a); // a transcript: "hello", "Hi."
+  core.hook(a.id, 'UserPromptSubmit');
+  await openWindow(app, {}, core);
+  await app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"]`).click();
+  const list = app.locator('.clist');
+  await expect(list.locator('.crow', { hasText: 'Hi.' })).toHaveCount(1);
+  owner(core, { op: 'task', operation: 'coordinator', project, text: a.id });
+  const row = list.locator('.crow', { has: app.locator('[data-core-row="coordinated"]') });
+  await expect(row).toContainText('This session now coordinates nunchiro.');
+  const index = async (l: ReturnType<typeof list.locator>) => Number(await l.getAttribute('data-index'));
+  const order = async () => {
+    const his = list.locator('.crow', { hasText: 'Hi.' });
+    return { core: await index(row), first: await index(his.first()), last: await index(his.last()), n: await his.count() };
+  };
+  expect((await order()).core).toBeGreaterThan((await order()).first);
+  // Later messages come after it; a reload keeps it where it was.
+  core.said(a);
+  await expect(list.locator('.crow', { hasText: 'Hi.' })).toHaveCount(2);
+  let o = await order();
+  expect(o.first < o.core && o.core < o.last, JSON.stringify(o)).toBe(true);
+  await app.reload();
+  await openWindow(app, {}, core);
+  await app.locator('.tab', { hasText: 'Settings search' }).first().click();
+  await expect(list.locator('.crow', { hasText: 'Hi.' })).toHaveCount(2);
+  o = await order();
+  expect(o.first < o.core && o.core < o.last, JSON.stringify(o)).toBe(true);
+  // The agent never got it: the row is the core's, not a message.
+  expect(core.read(a.id)).not.toContain('now coordinates');
+});
+
 test('rules_switchboard: Settings > Team > How this place works has the four groups, the new rules and the Always-on box', async ({ app, core }) => {
   const { project, a } = await scene(app, core);
   await openSession(app, a.id);

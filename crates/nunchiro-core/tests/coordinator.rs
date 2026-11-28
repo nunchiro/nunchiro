@@ -115,6 +115,20 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
     // The user's click: alpha coordinates and decides; beta still does not.
     let set = user("coordinator", &alpha);
     assert_eq!(set["Ok"]["place"]["coordinator"], json!(alpha), "{set}");
+    // The switch is a core row in alpha's chat, at that moment; beta's chat has none.
+    let rows_of = |id: &str| {
+        raw(&home, owner, json!({"op":"snapshot"}))["Ok"]["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == id)
+            .map(|s| s["core_rows"].clone())
+            .unwrap_or_default()
+    };
+    let rows = rows_of(&alpha);
+    assert_eq!(rows[0]["kind"], "coordinated", "{rows}");
+    assert_eq!(rows[0]["place"], json!(proj));
+    assert!(rows_of(&beta).as_array().is_none_or(|r| r.is_empty()));
     let made = task(&alpha_token, json!({"operation":"new","text":"search box"}));
     assert!(made["Ok"]["tasks"][0]["id"].is_string(), "{made}");
     assert!(task(&beta_token, json!({"operation":"new","text":"x"}))["Err"].is_string());

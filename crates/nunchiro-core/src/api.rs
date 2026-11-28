@@ -159,11 +159,31 @@ pub struct DraftHome {
     pub at: u64,
 }
 
+/// A row the core writes into a session's chat (not into the agent's transcript, and never sent to the agent): the
+/// window draws it between the transcript's rows at the moment it happened. `kind` says which (`coordinated`: the user
+/// made this session its project's coordinator; later stages add the goal run's Direction card and the coordinator
+/// turnover). Kept with the session, the newest `CORE_ROWS_MAX`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct CoreRow {
+    pub id: String,
+    pub at: u64,
+    pub kind: String,
+    /// The project it is about, when it is about one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<PathBuf>,
+}
+/// The core rows a session keeps; the oldest goes first.
+pub const CORE_ROWS_MAX: usize = 30;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Session {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub side_chat: bool,
+    /// The rows the core wrote into this session's chat (`CoreRow`), oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub core_rows: Vec<CoreRow>,
     /// Ticket 1121: queued rows the core will not paste again (their Enter dropped past the re-paste bound, or no clean
     /// box read for CLEAN_WAIT); the composer says so. Snapshot only: never saved, never read from a store.
     #[serde(default, skip_serializing_if = "Vec::is_empty", skip_deserializing)]

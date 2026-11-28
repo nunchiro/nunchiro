@@ -1,6 +1,7 @@
 // One component per chat row kind (R8-final frame 1). Transcript text is untrusted agent output: Markdown renders
 // with raw HTML escaped, links leave only through the window's external-link path, and no image URL is loaded
 // (V2-10a: a local image is read through the core's confined `file_read` by Thumbnail, never by the webview).
+import { CoreRowView } from '../lead/coordinator';
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'; // v1b-12: useLayoutEffect, useRef, useState, MouseEvent
 import Markdown, { type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -864,5 +865,7 @@ function RowBody({ row, session, control = false }: { row: Row; session: string;
       return <Changes row={row} />;
     case 'turnfiles': // ticket 222
       return <TurnFiles files={row.files} />;
+    case 'core':
+      return <CoreRowView row={row.core} last={row.last} />;
   }
 }

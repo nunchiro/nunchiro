@@ -518,6 +518,16 @@ pub(crate) fn serve(
             {
                 ledger.rekey(place, to)?;
             }
+            // The switch is a row in the named session's chat, at the moment it happened (the window draws the quiet
+            // line and the bot offer from it).
+            if op == "coordinator"
+                && let Some(named) = now_is.coordinator.as_deref()
+            {
+                let row = lock()?.core_row(named, "coordinated", Some(place));
+                if let Err(e) = row {
+                    eprintln!("coordinator row not written: {e}");
+                }
+            }
             if let Some(lead) = lead {
                 let name = place.file_name().unwrap_or_default().to_string_lossy();
                 let body = if op == "coordinator" {

@@ -61,7 +61,7 @@ import { YOU_SPACE } from '../pane/browser/view/spaces';
 import { Icon as WidgetIcon } from '../layout/icons';
 import { teamWaiting } from '../tree/decisions';
 import { LevelChip } from '../lead/level'; // ticket 992
-import { coordinates, CoordinatorBadge, CoordinatorLine } from '../lead/coordinator'; // lead structure F1
+import { coordinates, CoordinatorBadge } from '../lead/coordinator'; // lead structure F1
 import { kindOf } from '../layout/model';
 import { useScrollKeep } from './scrollKeep';
 import { useSplitGlue } from '../split/useSplitGlue';
@@ -684,7 +684,6 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
       {/* V2-5b: its own row above the pane, so it covers nothing */}
       <ProblemCard t={t} core={core} session={current ?? null} connected={connected} onReplaced={(old, next) => (setTabs((t) => t.map((x) => (x === old ? next.id : x)).filter((x, i, a) => a.indexOf(x) === i)), setActive((a) => (a === old ? next.id : a)))} onOpen={(s) => open(s.id)} />
       <LimitBand t={t} core={core} session={current ?? null} />
-      {current && <CoordinatorLine t={t} session={current} team={team} />}
       <SplitHost
         t={t}
         session={current}

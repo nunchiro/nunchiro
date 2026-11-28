@@ -1,5 +1,6 @@
 // Chat rows from chat events (view logic; ticket 02 emits tool events ungrouped). Pure, so it is rebuilt from
 // the loaded events on every page and a row's key (its first event's cursor) stays stable across live pushes.
+import type { CoreRow } from '../types';
 import { basename as base } from '../tree';
 import type { T } from '../i18n';
 import type { ChatEvent, Data } from './feed';
@@ -33,6 +34,7 @@ export type Row =
   | { kind: 'interrupted'; key: number }
   | { kind: 'shell'; key: number; command: string; output?: string } // ticket 1087
   | { kind: 'turnfiles'; key: number; files: string[] } // ticket 222: a finished turn's written files (core turn_files.rs)
+  | { kind: 'core'; key: number; core: CoreRow; last: boolean } // a row the core wrote (types.ts CoreRow); `last`: its kind's newest
   | { kind: 'artifact'; key: number; data: Of<'artifact'>; older?: true } // v1b-06; ticket 1057: an earlier card of a file written again
   // CHROME: the Normal and Thinking views fold a turn's tool calls into `summary` and its finished edits into `changes`.
   | { kind: 'summary'; key: number; rows: Row[]; parts: SummaryPart[]; tests: string | null; seconds: number | null }
@@ -499,4 +501,37 @@ export function viewRows(rows: Row[], view: View, asking = 0, working = false): 
     i = j;
   }
   return out;
+}
+
+/** Where each core row sits: after the transcript row that was last when the window first saw it (kept per row id, so a
+ *  reload or an older page puts it back in place). A row first seen with no chat loaded goes after the newest row. */
+const ANCHORS = 'nunchiro.coreRowAnchors';
+const anchors: Map<string, number> = (() => {
+  try {
+    return new Map(JSON.parse(localStorage.getItem(ANCHORS) ?? '[]') as [string, number][]);
+  } catch {
+    return new Map();
+  }
+})();
+export function anchorOf(id: string, newest: number): number {
+  let at = anchors.get(id);
+  if (at === undefined) {
+    at = newest;
+    anchors.set(id, at);
+    try {
+      localStorage.setItem(ANCHORS, JSON.stringify([...anchors].slice(-500)));
+    } catch {
+      // memory only
+    }
+  }
+  return at;
+}
+
+/** The transcript's rows with the core's rows placed in among them by their anchors (`anchorOf`), in time order. */
+export function withCoreRows(rows: Row[], core: CoreRow[] | undefined, loaded: boolean): Row[] {
+  if (!core?.length || !loaded) return rows;
+  const newest = rows.length ? rows[rows.length - 1].key : 0;
+  const lastOf = new Map(core.map((c) => [c.kind, c.id]));
+  const extra: Row[] = core.map((c, i) => ({ kind: 'core', key: anchorOf(c.id, newest) + 0.25 + i / 1000, core: c, last: lastOf.get(c.kind) === c.id }));
+  return [...rows, ...extra].sort((a, b) => a.key - b.key);
 }

@@ -2,17 +2,19 @@
 // coordinator per project, the user's choice alone (ledger.rs `Place.coordinator`; the core refuses it from an agent).
 // The click moves the role at once, with the one pending Undo (10 s, Cmd+Z); the menu says ahead of time which session
 // stops coordinating. A place with no session named is coordinated by its lead bot, as before the setting.
-import { useSyncExternalStore } from 'react';
+import { useContext, useState, useSyncExternalStore } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import type { Command } from '../keys';
 import { StrokeIcon } from '../settings/shell/NavIcon';
 import { sessionName } from '../sessionNames';
 import { basename } from '../tree';
-import { agentState, type Session } from '../types';
+import { agentState, type CoreRow, type Session } from '../types';
+import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
+import { Pending } from '../chat/pending';
 import { push as pushUndo, run as runUndo, useUndo, type Entry } from '../undo/store';
 import { askLeader } from './LeaderDialog';
-import { leadOf, refreshTeam, seatOf, type Team } from './lead';
+import { leadOf, refreshTeam, seatOf, useTeamNow, type Team } from './lead';
 import { openPlace } from './place';
 import { setPlace } from './tasks';
 
@@ -102,36 +104,64 @@ export function CoordinatorBadge({ t }: { t: T }) {
   );
 }
 
-/** After the click, in that session's chat: the quiet line (Open rules, Undo) and the optional bot offer (mockup F1). */
-export function CoordinatorLine({ t, session, team }: { t: T; session: Session; team: Team }) {
+// "Not now" on a bot offer, per core row (this window's storage; memory only when it is blocked).
+const OFFERS_OFF = 'nunchiro.coordOfferOff';
+const offersOff = new Set<string>(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem(OFFERS_OFF) ?? '[]') as string[];
+    } catch {
+      return [];
+    }
+  })(),
+);
+
+/** A core row in a chat (chat/Rows.tsx, types.ts `CoreRow`). `coordinated`: the quiet line where the session became its
+ *  project's coordinator (mockup F1), with Undo while the switch's Undo is pending (the newest such row only), and the
+ *  optional bot offer while the project has no lead bot. */
+export function CoreRowView({ row, last }: { row: CoreRow; last: boolean }) {
+  const t = useHtmlLangT();
+  const team = useTeamNow();
+  const session = useContext(Pending).session;
   const m = useMoved();
   const pending = useUndo().entry;
-  if (!m || m.session !== session.id) return null;
-  const offer = !leadOf(team, m.project);
+  const [offer, setOffer] = useState(() => !offersOff.has(row.id));
+  if (row.kind !== 'coordinated' || !row.place) return null;
+  const place = row.place;
+  const undo = last && !!pending && m?.session === session?.id && pending === m?.entry;
+  const notNow = () => {
+    offersOff.add(row.id);
+    try {
+      localStorage.setItem(OFFERS_OFF, JSON.stringify([...offersOff].slice(-500)));
+    } catch {
+      // memory only
+    }
+    setOffer(false);
+  };
   return (
-    <div className="coord-after">
+    <div className="coord-after" data-core-row={row.kind}>
       <p className="coord-line" role="status">
         <StrokeIcon name="flag" size={12} />
-        <span>{t('lead.coord.done', { project: basename(m.project) })}</span>
-        <button type="button" className="linkish" onClick={() => openPlace(m.project)}>
+        <span>{t('lead.coord.done', { project: basename(place) })}</span>
+        <button type="button" className="linkish" onClick={() => openPlace(place)}>
           {t('lead.coord.openRules')}
         </button>
-        {pending && pending === m?.entry && (
+        {undo && (
           <button type="button" className="linkish" onClick={() => void runUndo()}>
             {t('mw.undo')}
           </button>
         )}
       </p>
-      {offer && (
+      {last && offer && !leadOf(team, place) && (
         <div className="coord-offer">
           <StrokeIcon name="agent" size={16} />
           <p>
             <b>{t('lead.coord.offer')}</b> {t('lead.coord.offerNote')}
           </p>
-          <button type="button" className="btn" onClick={() => askLeader(m.project)}>
+          <button type="button" className="btn" onClick={() => askLeader(place)}>
             {t('lead.coord.bot')}
           </button>
-          <button type="button" className="btn q" onClick={() => setMoved(null)}>
+          <button type="button" className="btn q" onClick={notNow}>
             {t('lead.coord.notNow')}
           </button>
         </div>

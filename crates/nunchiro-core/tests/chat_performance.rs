@@ -48,6 +48,7 @@ fn chat_release_100mb_poll_and_memory_budget() {
     drop(f);
     let session = Session {
         side_chat: false,
+        core_rows: Vec::new(),
         stopped_sends: Vec::new(),
         send_waits: Default::default(),
         side_parent: None,

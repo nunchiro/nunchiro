@@ -187,6 +187,8 @@ export interface Session {
   parent?: string;
   /** Ticket 990: the teammate (Settings > Team) whose seat this session is; absent for any other session. */
   teammate?: string;
+  /** The rows the core wrote into this chat (crates/nunchiro-core api.rs `CoreRow`), oldest first: never the agent's. */
+  core_rows?: CoreRow[];
   /** Look 1117 v10 N10-S2-3: the ids of the runs a resumed run continues (their rows are gone; the room still names them). */
   resumed_from?: string[];
   /** Ticket 992: the level the seat was started at; absent on a seat with a custom model and on any other session. */
@@ -331,3 +333,6 @@ export type TreeEdit =
   | { op: 'project_name'; project: string; name: string }
   | { op: 'fold'; key: string; folded: boolean }
   | { op: 'fold_set'; folded: string[] };
+
+/** A row the core wrote into a session's chat; the chat draws it between the transcript's rows where it happened. */
+export type CoreRow = { id: string; at: number; kind: 'coordinated' | string; place?: string };

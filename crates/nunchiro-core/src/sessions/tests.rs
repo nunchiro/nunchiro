@@ -12194,3 +12194,26 @@ fn the_users_coordinator_decides_and_an_old_lead_still_does() {
     assert!(!decides(&core, &coordinator));
     end_family(core, launches);
 }
+
+/// Core rows are the session's own (not the transcript's): kept in order, the newest `CORE_ROWS_MAX`, and in the
+/// snapshot the window draws from.
+#[test]
+fn core_rows_are_bounded_and_in_the_snapshot() {
+    let (mut core, launches, [coordinator, other, _, _]) = family("core-rows");
+    let place = fs::canonicalize(&core.home).unwrap();
+    for _ in 0..crate::api::CORE_ROWS_MAX + 5 {
+        core.core_row(&coordinator.id, "coordinated", Some(&place))
+            .unwrap();
+    }
+    let rows = &core.entries[&coordinator.id].meta.core_rows;
+    assert_eq!(rows.len(), crate::api::CORE_ROWS_MAX);
+    assert!(rows.windows(2).all(|w| w[0].at <= w[1].at));
+    assert_eq!(rows[0].place.as_deref(), Some(place.as_path()));
+    let snap = core.snapshot_session(&core.entries[&coordinator.id].meta.clone());
+    assert_eq!(snap.core_rows.len(), crate::api::CORE_ROWS_MAX);
+    assert!(
+        core.entries[&other.id].meta.core_rows.is_empty(),
+        "only the named session's chat"
+    );
+    end_family(core, launches);
+}

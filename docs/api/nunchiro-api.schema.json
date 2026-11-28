@@ -2535,6 +2535,35 @@
       ],
       "type": "object"
     },
+    "CoreRow": {
+      "description": "A row the core writes into a session's chat (not into the agent's transcript, and never sent to the agent): the\nwindow draws it between the transcript's rows at the moment it happened. `kind` says which (`coordinated`: the user\nmade this session its project's coordinator; later stages add the goal run's Direction card and the coordinator\nturnover). Kept with the session, the newest `CORE_ROWS_MAX`.",
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "place": {
+          "description": "The project it is about, when it is about one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "kind"
+      ],
+      "type": "object"
+    },
     "Counts": {
       "description": "The counts a brief and the digest give; no agent writes one.",
       "properties": {
@@ -15477,6 +15506,13 @@
             "string",
             "null"
           ]
+        },
+        "core_rows": {
+          "description": "The rows the core wrote into this session's chat (`CoreRow`), oldest first.",
+          "items": {
+            "$ref": "#/$defs/CoreRow"
+          },
+          "type": "array"
         },
         "cwd": {
           "type": "string"

@@ -208,6 +208,7 @@ impl Sessions {
         self.queue.register(&id, start.kind, queue::now_ms())?;
         let meta = Session {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
+            core_rows: Vec::new(),
             stopped_sends: Vec::new(),
             send_waits: Default::default(),
             side_parent: side_parent(start),
@@ -385,6 +386,7 @@ impl Sessions {
         crate::logs::register(&token, "session"); // v2-13a
         let meta = Session {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
+            core_rows: Vec::new(),
             stopped_sends: Vec::new(),
             send_waits: Default::default(),
             side_parent: side_parent(start),

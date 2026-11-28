@@ -15,7 +15,7 @@ import { agentState, status as stateOf, type Session } from '../types';
 export const hasTranscript = (s: Session | null | undefined): boolean => !!s && s.kind !== 'shell' && !s.machine;
 const isLive = (s: Session | null | undefined): s is Session => !!s && hasTranscript(s) && agentState(s) === 'running'; // ticket 286: read-only once the agent ends
 import { chatFeed, type ChatEvent, type ChatFeed, type Page, type PageKind } from './feed';
-import { buildRows, mergeEvents, viewRows } from './model';
+import { buildRows, mergeEvents, viewRows, withCoreRows } from './model';
 import { cycleView, useView, VIEW_LABEL } from './view'; // CHROME
 import { PlanStrip } from './PlanStrip'; // needs 168
 import { matches, Pending } from './pending'; // v1b-12; ticket 212
@@ -161,8 +161,10 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
   // N27: the user's own Stop before any output: Claude writes no record, so the message it stopped reads as interrupted.
   const stop = stoppedAt(session.id);
   const tail = shownRows[shownRows.length - 1];
-  const rows = stop !== undefined && (tail?.kind === 'user' || tail?.kind === 'wakes') && tail.key <= stop && !session.attention.working ? [...shownRows, { kind: 'interrupted' as const, key: tail.key + 0.5 }] : shownRows;
-  const stopped = rows !== shownRows && tail?.kind === 'user' ? tail : null;
+  const plainRows = stop !== undefined && (tail?.kind === 'user' || tail?.kind === 'wakes') && tail.key <= stop && !session.attention.working ? [...shownRows, { kind: 'interrupted' as const, key: tail.key + 0.5 }] : shownRows;
+  // The core's own rows (a coordinator switch, a goal run's card), in among the transcript's where they happened.
+  const rows = useMemo(() => withCoreRows(plainRows, session.core_rows, state.generation !== null), [plainRows, session.core_rows, state.generation]);
+  const stopped = plainRows !== shownRows && tail?.kind === 'user' ? tail : null;
   useEffect(() => {
     const text = stopped && claimReturn(session.id, stopped.key) ? recallable(stopped.text) : '';
     if (text) window.dispatchEvent(new CustomEvent(STOP_RETURN_EVENT, { detail: { id: session.id, text } }));

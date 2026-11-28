@@ -6,6 +6,7 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
         let root = PathBuf::from(root);
         let s = Session {
             side_chat: false,
+            core_rows: Vec::new(),
             stopped_sends: Vec::new(),
             send_waits: Default::default(),
             side_parent: None,

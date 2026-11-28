@@ -1,7 +1,8 @@
 //! The triggers' webhook address (docs/triggers.md): `POST http://127.0.0.1:<port>/hooks/<name>`, bound to loopback
 //! only and open only while a webhook trigger is on (the listener is checked every second and dropped when none is).
 //! A request is taken only with the trigger's secret: GitHub's `X-Hub-Signature-256` (HMAC-SHA256 of the raw body),
-//! Slack's `X-Slack-Signature` (of `v0:<timestamp>:<body>`, within `SLACK_WINDOW_SECS`) or `X-Nunchiro-Secret`. A
+//! Slack's `X-Slack-Signature` (of `v0:<timestamp>:<body>`, within `SLACK_WINDOW_SECS`), Linear's `Linear-Signature`
+//! (of the body, whose `webhookTimestamp` is within `LINEAR_WINDOW_MS`) or `X-Nunchiro-Secret`. A
 //! signed Slack URL check (`"type": "url_verification"`) is answered 200 with its challenge and starts nothing. Answers: 202 and no body; 401 for a wrong or missing secret (one log line); 404 for no such
 //! trigger; 405 for anything but POST; 413 past `BODY_MAX`. A service on the internet reaches it only through the
 //! user's own tunnel; Nunchiro runs no server elsewhere.
@@ -23,6 +24,8 @@ const LIVE_MAX: usize = 8;
 const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
 /// Slack's replay window: a request whose signed timestamp is further from now is refused (docs.slack.dev).
 const SLACK_WINDOW_SECS: u64 = 300;
+/// Linear's replay window: a body whose `webhookTimestamp` (unix ms) is further from now is refused (Linear's docs).
+const LINEAR_WINDOW_MS: u64 = 60_000;
 static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn port(home: &Path) -> u16 {
@@ -174,10 +177,12 @@ fn serve(stream: TcpStream, registry: &Mutex<Sessions>, stopping: &AtomicBool, h
     }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+        .unwrap_or_default();
     let slack = header("x-slack-signature").is_some();
     let ok = if slack {
-        slack_signed(&secret, &body, &header, now)
+        slack_signed(&secret, &body, &header, now.as_secs())
+    } else if let Some(sig) = header("linear-signature") {
+        linear_signed(&secret, &body, Some(sig), now.as_millis() as u64)
     } else {
         signed(
             &secret,
@@ -257,6 +262,23 @@ fn slack_signed(
         .map(|b| format!("{b:02x}"))
         .collect();
     super::same(&sig, &format!("v0={mac}"))
+}
+
+/// Linear's signature: the hex HMAC-SHA256 of the raw body, and the body's own `webhookTimestamp` (unix ms, covered
+/// by the signature) within `LINEAR_WINDOW_MS` of `now_ms`, so a captured request cannot be sent again later.
+fn linear_signed(secret: &str, body: &[u8], sig: Option<String>, now_ms: u64) -> bool {
+    let Some(sig) = sig else { return false };
+    let mac: String = super::hmac(secret.as_bytes(), body)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if !super::same(&sig.to_ascii_lowercase(), &mac) {
+        return false;
+    }
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v["webhookTimestamp"].as_u64())
+        .is_some_and(|at| now_ms.abs_diff(at) <= LINEAR_WINDOW_MS)
 }
 
 #[cfg(test)]

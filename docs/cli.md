@@ -794,8 +794,8 @@ changes keep the version before them as a saved copy, kept 30 days, which Undo p
 1 to 256 bytes), newest first, at most 20, with how many matched. Any agent session may ask, and the user's own shell;
 a token is refused. Before each search the core brings its index up to date: the user's and the agents' words of every
 Claude Code, Codex and ACP conversation the registry lists, secrets masked as the log redaction masks them, one file per
-conversation in `$NUNCHIRO_HOME/memory-search/`. A transcript is read from where the last refresh stopped (its size and
-time say whether it changed); a conversation the registry no longer lists leaves the index. A hit from a conversation
+conversation in `$NUNCHIRO_HOME/memory-search/`. A transcript is read from where the last refresh stopped (its path, file,
+size, time and first bytes say whether it only grew; any other change reads it again from the start); a conversation the registry no longer lists leaves the index. A hit from a conversation
 that read outside content (or that the core cannot see, as above) marks the asking session as reading it would, so a
 proposal stays a proposal. `--json` prints `{"type":"memory_hits","hits":[{"session","label","kind","at","role","text"}],
 "total"}`; the chat shows that reply as a hit card.
@@ -807,7 +807,8 @@ conversation that just said it), and keeps those lines out when their transcript
 kept, in `$NUNCHIRO_HOME/memory-state/search-forgotten.json`, which turning search off does not delete. While search is
 off, a forget reads the listed transcripts for those lines instead. The forgotten text itself is not kept, so a later
 conversation line that repeats it is a new line and is indexed again: forget it again to remove it. The index part runs
-after the registry's lock is dropped. A Claude seat's settings deny reads and edits of the folder, so the search, which
+after the registry's lock is dropped and before the memory line is deleted, with the hashes saved before any index
+line goes: a forget that fails there deletes nothing from memory, and the same forget runs again. A Claude seat's settings deny reads and edits of the folder, so the search, which
 passes the mark on, is the way in.
 
 Known limits: the agents' own transcripts (for example under `~/.claude` and `~/.codex`) stay theirs; Nunchiro never

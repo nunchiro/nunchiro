@@ -32,6 +32,8 @@ const TURNED_OFF: &str = "search past conversations was turned off";
 /// `transcript::read_batch` reads 1 MiB from a line's start: a longer line is no chat event.
 const LINE_MAX: usize = 1024 * 1024;
 const HITS_MAX: usize = 20;
+/// How much of a transcript's start `Entry::head` covers.
+const HEAD: u64 = 4096;
 
 /// One refresh at a time; `FILES` is held per conversation written and by `forget`, so a forget never waits a whole
 /// first build.
@@ -59,6 +61,10 @@ struct Entry {
     path: PathBuf,
     #[serde(default)]
     inode: u64,
+    /// The hash of the file's first bytes read (at most `HEAD`): a file rewritten in place, even a longer one, is read
+    /// again. An entry from before has none and is read again once.
+    #[serde(default)]
+    head: String,
     read: u64,
     mtime_ms: u64,
     kind: AgentKind,
@@ -160,23 +166,22 @@ pub(crate) fn serve(
         return Err("not a memory request".into());
     };
     if operation == "forget" {
-        // The memory files under the lock, as before; the index after it is dropped (a whole index scan).
+        // The line resolved under the lock; the index (a whole scan) after it is dropped, then the memory files: a
+        // failure on the way leaves the line, and the same forget runs again.
         if owner {
             return sessions.handle(request.clone());
         }
         let caller = sessions.agent_caller(token)?;
         sessions.check_agent(&caller, request)?;
-        let reply = sessions.memory_request(&caller, request)?;
+        let (memory, line) = sessions.memory_to_forget(&caller, request)?;
         let plan = Plan::of(&mut sessions, home)?;
         drop(sessions);
-        if let crate::api::Reply::Text { text } = &reply
-            && let Some(line) = text.strip_prefix(FORGOTTEN)
-        {
-            plan.forget(home, line).map_err(|e| {
-                format!("forgotten from memory, but not yet from the search index ({e}): forget it again")
-            })?;
-        }
-        return Ok(reply);
+        plan.forget(home, &line)
+            .map_err(|e| format!("not forgotten: the search index of past conversations failed ({e}); forget it again"))?;
+        let text = memory.forget(&line)?;
+        return Ok(crate::api::Reply::Text {
+            text: format!("{FORGOTTEN}{text}"),
+        });
     }
     let reader = match owner {
         true => None,
@@ -255,6 +260,17 @@ fn lines_of(path: &Path) -> Vec<Line> {
 fn hash(line: &Line) -> String {
     store::token_sha256(&line.text)
 }
+/// The hash of the file's first `n` bytes, at most `HEAD`.
+fn head_of(path: &Path, n: u64) -> String {
+    use std::io::Read;
+    let mut bytes = vec![];
+    let _ = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .and_then(|f| f.take(n.min(HEAD)).read_to_end(&mut bytes));
+    store::token_sha256(&String::from_utf8_lossy(&bytes))
+}
 
 /// Search is on unless the Bots view's Memory group turned it off (`team.memory.search`).
 pub fn on(settings: Option<&crate::team::MemorySettings>) -> bool {
@@ -318,7 +334,8 @@ pub fn refresh(
         let same = manifest
             .sessions
             .get(&source.id)
-            .filter(|e| e.path == source.path && e.inode == meta.ino());
+            .filter(|e| e.path == source.path && e.inode == meta.ino())
+            .filter(|e| e.head == head_of(&source.path, e.read));
         if same.is_some_and(|e| e.mtime_ms == mtime_ms && e.read == meta.len()) {
             continue;
         }
@@ -348,6 +365,7 @@ pub fn refresh(
             Entry {
                 path: source.path.clone(),
                 inode: meta.ino(),
+                head: head_of(&source.path, from + read),
                 read: from + read,
                 mtime_ms,
                 kind: source.kind,
@@ -459,9 +477,10 @@ fn forgotten_file(home: &Path) -> PathBuf {
 }
 
 /// A forgotten memory line leaves the index too: every line that holds its text (any case) goes and stays out when its
-/// transcript is read again; only the lines' hashes are kept. While on, the index is brought up to date first (the
-/// conversation that just said it); while off, the listed transcripts themselves are read. A later line that repeats
-/// the text is a new line: it is indexed again, and forgetting again removes it.
+/// transcript is read again; only the lines' hashes are kept, saved before any line is pruned, so a forget that fails
+/// part way runs again. While on, the index is brought up to date first (the conversation that just said it); while off,
+/// or turned off meanwhile, the listed transcripts themselves are read. A later line that repeats the text is a new
+/// line: it is indexed again, and forgetting again removes it.
 pub fn forget(
     home: &Path,
     sources: &[Source],
@@ -473,7 +492,12 @@ pub fn forget(
     if needle.is_empty() {
         return Ok(());
     }
-    let indexed = on && refresh(home, sources, generation, crate::queue::now_ms()).is_ok();
+    if on {
+        match refresh(home, sources, generation, crate::queue::now_ms()) {
+            Err(e) if e != TURNED_OFF => return Err(e),
+            _ => {}
+        }
+    }
     let holds = |l: &Line| l.text.to_lowercase().contains(&needle);
     // A cheap look first: a file whose bytes never hold the words is not parsed (JSON escapes only `"`, `\` and
     // control characters, which the longest plain run leaves out).
@@ -484,9 +508,11 @@ pub fn forget(
             .contains(std::str::from_utf8(&raw).unwrap_or_default())
     };
     let _files = FILES.lock().map_err(|_| "memory search unavailable")?;
+    let indexed = on && generation == self::generation(home);
     let mut forgotten: BTreeSet<String> = read_json(&forgotten_file(home));
     let before = forgotten.len();
     let mut manifest: Manifest = read_json(&dir(home).join(MANIFEST));
+    let mut pruned = vec![];
     if indexed {
         for (id, entry) in manifest.sessions.iter_mut() {
             let path = file_of(home, id);
@@ -504,9 +530,9 @@ pub fn forget(
                 .filter_map(|l| serde_json::to_string(l).ok())
                 .map(|l| l + "\n")
                 .collect();
-            store::atomic_write(&path, body.as_bytes())?;
             entry.lines = kept.len();
             entry.bytes = body.len() as u64;
+            pruned.push((path, body));
         }
     } else {
         for source in sources {
@@ -518,10 +544,14 @@ pub fn forget(
     if forgotten.len() == before {
         return Ok(());
     }
+    // The hashes first: a crash or a failed write below leaves lines a rerun finds and prunes.
     store::private_dir(&home.join("memory-state"))?;
     let f = serde_json::to_vec(&forgotten).map_err(|e| e.to_string())?;
     store::atomic_write(&forgotten_file(home), &f)?;
-    if indexed && generation == self::generation(home) {
+    for (path, body) in &pruned {
+        store::atomic_write(path, body.as_bytes())?;
+    }
+    if indexed {
         let bytes = serde_json::to_vec(&manifest).map_err(|e| e.to_string())?;
         store::atomic_write(&dir(home).join(MANIFEST), &bytes)?;
     }

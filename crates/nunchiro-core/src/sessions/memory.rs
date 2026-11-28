@@ -6,6 +6,7 @@ use crate::team::{Added, Source};
 /// The owner's socket asks: memory is a bot seat's verb; the user changes it on the bot's Memory tab.
 /// A marked seat's forget.
 pub(super) const FORGET_MARKED: &str = "this conversation read outside content, so it cannot forget a memory line: ask the user to remove it on the Memory tab";
+const NOT_A_BOT: &str = "memory belongs to a bot: only a bot's seat reads or writes it";
 pub(super) const OWNER: &str =
     "memory is written from a bot's session; the user changes it on the bot's Memory tab";
 
@@ -43,13 +44,24 @@ impl Sessions {
         }
     }
 
-    /// `memory_op` for `chat::recall::serve`, which answers a forget off the lock.
-    pub(crate) fn memory_request(
-        &mut self,
+    /// A seat's forget for `chat::recall::serve`: the bot's memory and the one line the words name, not deleted yet.
+    /// The search index goes first, off the registry's lock, and the line after it, so a forget that fails part way
+    /// runs again.
+    pub(crate) fn memory_to_forget(
+        &self,
         caller: &crate::grants::Caller,
         request: &Request,
-    ) -> Response {
-        self.memory_op(caller, request)
+    ) -> Result<(crate::team::Memory, String), String> {
+        let Request::BotMemory { text, .. } = request else {
+            return Err("not a memory request".into());
+        };
+        let bot = self.bot_of(&caller.id).ok_or(NOT_A_BOT)?;
+        if self.read_outside(&caller.id).is_some() {
+            return Err(FORGET_MARKED.into());
+        }
+        let memory = crate::team::Team::open(&self.home).bot_memory(&bot)?;
+        let line = memory.resolve(text)?;
+        Ok((memory, line))
     }
 
     pub(super) fn memory_op(
@@ -67,9 +79,7 @@ impl Sessions {
         else {
             return Err("not a memory request".into());
         };
-        let bot = self
-            .bot_of(&caller.id)
-            .ok_or("memory belongs to a bot: only a bot's seat reads or writes it")?;
+        let bot = self.bot_of(&caller.id).ok_or(NOT_A_BOT)?;
         let team = crate::team::Team::open(&self.home);
         let memory = team.bot_memory(&bot)?;
         let now = queue::now_ms();

@@ -677,8 +677,10 @@ fn value_span(text: &[u8], mut j: usize, header: bool) -> Option<(usize, usize)>
     j = skip(j + 1, false);
     // `KEY=` at a line's end: its value is the next line's first word.
     if !header {
+        // A shell's `\` line continuation too.
         let eol = match &text[j.min(text.len())..] {
-            [b'\r', b'\n', ..] => 2,
+            [b'\r', b'\n', ..] | [b'\\', b'\n', ..] => 2,
+            [b'\\', b'\r', b'\n', ..] => 3,
             [b'\n', ..] => 1,
             _ => 0,
         };
@@ -752,15 +754,17 @@ fn escape_len(text: &[u8]) -> usize {
         None => 1,
     }
 }
-/// Each PEM or OpenSSH private key block, `-----BEGIN … PRIVATE KEY-----` to its END line (or the text's end when it is
-/// cut off), as one marker.
+/// Each PEM, OpenSSH or PGP private key block, `-----BEGIN … PRIVATE KEY…-----` to its END line (or the text's end
+/// when it is cut off), as one marker; a block cut off at its start (an END line with no BEGIN) from its first
+/// unbroken line.
 pub(crate) fn private_keys(text: &str) -> String {
     const BEGIN: &str = "-----BEGIN ";
+    let text = &headless_key(text);
     let mut out = String::new();
-    let mut rest = text;
+    let mut rest = text.as_str();
     while let Some(at) = rest.find(BEGIN) {
         let head_end = rest[at..].find('\n').map_or(rest.len(), |n| at + n);
-        if !rest[at..head_end].contains("PRIVATE KEY-----") {
+        if !rest[at..head_end].contains("PRIVATE KEY") {
             out.push_str(&rest[..head_end]);
             rest = &rest[head_end..];
             continue;
@@ -780,6 +784,30 @@ pub(crate) fn private_keys(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+/// The first private key END line with no BEGIN before it: from the unbroken lines above it (no space in them) to its
+/// end, one marker.
+fn headless_key(text: &str) -> String {
+    let Some(end) = text.find("-----END ") else {
+        return text.into();
+    };
+    let line_end = text[end..].find('\n').map_or(text.len(), |n| end + n);
+    if text[..end].contains("-----BEGIN ") || !text[end..line_end].contains("PRIVATE KEY") {
+        return text.into();
+    }
+    let mut start = end;
+    for line in text[..end].split_inclusive('\n').rev() {
+        let body = line.trim_end_matches(['\n', '\r']);
+        if body.is_empty() || body.contains(char::is_whitespace) {
+            break;
+        }
+        start -= line.len();
+    }
+    format!(
+        "{}[redacted:private-key]{}",
+        &text[..start],
+        &text[line_end..]
+    )
 }
 fn shape(word: &[u8]) -> Option<&'static str> {
     let tail =
@@ -858,6 +886,10 @@ mod tests {
             "GITHUB_TOKEN=\n  [redacted:secret] done"
         );
         assert_eq!(r("password=\r\nhunter2"), "password=\r\n[redacted:secret]");
+        assert_eq!(
+            r("export GITHUB_TOKEN=\\\n  hunter2value done"),
+            "export GITHUB_TOKEN=\\\n  [redacted:secret] done"
+        );
     }
 
     #[test]

@@ -702,7 +702,8 @@ pub(crate) fn mask_secrets(text: &str) -> (String, usize) {
                 return format!("{MARK}secret]{rest}");
             }
             match body.split_once('=') {
-                Some((name, "")) if crate::start_secrets::is_secret(name) => {
+                // `KEY=` or `KEY=\` (a shell's line continuation): the value is the next word.
+                Some((name, "" | "\\")) if crate::start_secrets::is_secret(name) => {
                     next_is_value = true;
                     word.to_string()
                 }
@@ -1859,20 +1860,22 @@ pub fn window(
                 sessions.feature(memory::MEMORY_KEY).unwrap_or_default();
             let plan = crate::chat::recall::Plan::of(&mut sessions, home)?;
             drop(sessions);
-            let forgetting = match &change {
-                Some(memory::Change::Forget { text }) => Some(text.clone()),
-                _ => None,
-            };
             team.list()?
                 .iter()
                 .find(|t| t.id == id)
                 .ok_or_else(|| format!("no bot {id}"))?;
-            let view = team
-                .bot_memory(&id)?
-                .view(&team.soul(&id), change, &settings)?;
-            if let Some(text) = forgetting {
-                plan.forget(home, &text)?;
-            }
+            let memory = team.bot_memory(&id)?;
+            // A forget: the line the text names, out of the search index first (the line, never the request's words),
+            // then out of memory; a failure on the way leaves the line for a rerun.
+            let change = match change {
+                Some(memory::Change::Forget { text }) => {
+                    let line = memory.resolve(&text)?;
+                    plan.forget(home, &line)?;
+                    Some(memory::Change::Forget { text: line })
+                }
+                other => other,
+            };
+            let view = memory.view(&team.soul(&id), change, &settings)?;
             Ok(Reply::BotMemory { id, view })
         }
         Op::MemorySearch {} => {

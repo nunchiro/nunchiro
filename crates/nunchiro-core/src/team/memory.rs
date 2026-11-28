@@ -693,11 +693,23 @@ impl Memory {
     /// there, and the waiting proposals. `words`: the line's text, or words only one line holds. A forget a crash cut
     /// short finds what is left and finishes.
     pub fn forget(&self, words: &str) -> Result<String, String> {
+        let _one = write_lock()?;
+        let (text, files) = self.resolve_locked(words)?;
+        self.delete_line(&text, &files)
+    }
+
+    /// The one line `words` names (`forget`), without deleting it: the search index of past conversations is pruned
+    /// with it first, so a forget that fails there leaves the line for a rerun.
+    pub fn resolve(&self, words: &str) -> Result<String, String> {
+        let _one = write_lock()?;
+        self.resolve_locked(words).map(|(text, _)| text)
+    }
+
+    fn resolve_locked(&self, words: &str) -> Result<(String, Vec<PathBuf>), String> {
         let words = words.trim();
         if words.is_empty() {
             return Err("say which line: its text, or words only that line holds".into());
         }
-        let _one = write_lock()?;
         self.migrate()?;
         let files = self.kept_in();
         let mut all: BTreeSet<String> = files
@@ -735,8 +747,13 @@ impl Memory {
                 }
             }
         };
-        // The copies and topic files first, the index last: a rerun after a crash still finds the line. The search index
-        // of past conversations is the caller's, off the registry's lock (`chat::recall::forget`).
+        Ok((text, files))
+    }
+
+    /// Deletes the resolved line. The copies and topic files first, the index last: a rerun after a crash still finds
+    /// the line. The search index of past conversations is the caller's, before this (`chat::recall::forget`).
+    fn delete_line(&self, text: &str, files: &[PathBuf]) -> Result<String, String> {
+        let text = text.to_string();
         for file in files.iter().rev() {
             let body = Self::read_text(file);
             let kept: Vec<&str> = body

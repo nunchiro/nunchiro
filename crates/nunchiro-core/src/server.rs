@@ -75,6 +75,10 @@ fn reply_wait(request: &Request) -> Duration {
         Request::Start { .. } | Request::TeamOpen { .. } | Request::SwitchModel { .. } => {
             START_REPLY_WAIT
         }
+        // A merge into main with no card waits for the user's judge (`ledger::JUDGE_LIMIT`).
+        Request::Task { operation, .. } if operation == "merge" => {
+            crate::ledger::JUDGE_LIMIT + Duration::from_secs(30)
+        }
         _ => REPLY_WAIT,
     }
 }

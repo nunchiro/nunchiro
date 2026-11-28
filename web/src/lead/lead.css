@@ -1413,3 +1413,153 @@ button.lead-go {
 .fresh-toast .dim {
   color: var(--muted);
 }
+
+/* Lead structure F1 (mockup docs/design/lead-structure-m1): the coordinator's header badge, its tree row flag, the quiet
+   line after the click and the optional bot offer. Quiet fills only: a role is no state colour. */
+.coord-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: 1px var(--sp-6);
+  border-radius: var(--r-4);
+  background: var(--tint-1);
+  color: var(--text);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+.coord-flag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 0 var(--sp-4);
+  color: var(--muted);
+}
+.coord-after {
+  display: grid;
+  gap: var(--sp-8);
+  max-width: 1100px;
+  margin: var(--sp-6) auto;
+  padding: 0 var(--sp-20);
+}
+.coord-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-6);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.coord-line::before,
+.coord-line::after {
+  content: '';
+  flex: 1 1 40px;
+  height: 1px;
+  background: var(--tint-2);
+}
+.linkish {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.coord-offer {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  padding: 10px var(--sp-16);
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.coord-offer p {
+  flex: 1;
+  margin: 0;
+}
+.coord-offer b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Lead structure F2: the switchboard's groups, the Always-on box, the review paths and Open as file. */
+.place-grp {
+  padding: var(--sp-12) var(--sp-16) var(--sp-4);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.place-always {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: var(--sp-12) var(--sp-16) 0;
+  padding: 10px var(--sp-12);
+  border: 1px solid var(--tint-2);
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+  font-size: var(--fs-13);
+}
+.place-always > span:first-of-type {
+  flex: 1;
+}
+.place-always-off {
+  color: var(--muted);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.place-paths {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-6);
+}
+.place-path {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: 1px var(--sp-4) 1px var(--sp-6);
+  border-radius: var(--r-4);
+  background: var(--tint-1);
+}
+.place-path button {
+  display: inline-flex;
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.place-path-in {
+  width: 180px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+.place-sec .sr-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-12);
+}
+.place-file {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+.place-sec select[aria-label='Judge'],
+.place-sec .place-paths code {
+  font-family: var(--font-mono);
+}
+
+.place-judge-in {
+  width: 260px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}

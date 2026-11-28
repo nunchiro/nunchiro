@@ -1,0 +1,109 @@
+// Lead structure stage 1 (mockup docs/design/lead-structure-m1 F1, F2): any session can coordinate its project, and the
+// user's rules switchboard in Settings > Team > How this place works. English only until the translation pass.
+declare module '../index' {
+  interface AreaKeys {
+    'lead.rules.merging': true;
+    'lead.rules.checks': true;
+    'lead.rules.running': true;
+    'lead.rules.budget': true;
+    'lead.rules.main': true;
+    'lead.rules.mainNote': true;
+    'lead.rules.judge': true;
+    'lead.rules.judgeNote': true;
+    'lead.rules.none': true;
+    'lead.rules.paths': true;
+    'lead.rules.pathsNote': true;
+    'lead.rules.pathAdd': true;
+    'lead.rules.pathField': true;
+    'lead.rules.pathRemove': true;
+    'lead.rules.unattended': true;
+    'lead.rules.card': true;
+    'lead.rules.act': true;
+    'lead.rules.cardNote': true;
+    'lead.rules.actNote': true;
+    'lead.rules.small': true;
+    'lead.rules.smallNote': true;
+    'lead.rules.turns': true;
+    'lead.rules.turnsNote': true;
+    'lead.rules.always': true;
+    'lead.rules.alwaysText': true;
+    'lead.rules.alwaysOff': true;
+    'lead.rules.outbox': true;
+    'lead.rules.openFile': true;
+    'lead.rules.custom': true;
+    'lead.coord.from': true;
+    'lead.coord.cmd': true;
+    'lead.coord.note': true;
+    'lead.coord.moves': true;
+    'lead.coord.already': true;
+    'lead.coord.badge': true;
+    'lead.coord.done': true;
+    'lead.coord.openRules': true;
+    'lead.coord.undo': true;
+    'lead.coord.failed': true;
+    'lead.coord.bot': true;
+    'lead.coord.botNote': true;
+    'lead.coord.offer': true;
+    'lead.coord.offerNote': true;
+    'lead.coord.notNow': true;
+    'lead.coord.menu': true;
+    'lead.rules.cardTitle': true;
+    'lead.rules.cardLine': true;
+    'lead.rules.cardUnreadable': true;
+    'lead.rules.cardApply': true;
+    'lead.rules.cardKeep': true;
+  }
+}
+
+export const en = {
+  'lead.rules.merging': 'Merging',
+  'lead.rules.checks': 'Checks',
+  'lead.rules.running': 'Running',
+  'lead.rules.budget': 'Budget',
+  'lead.rules.main': 'Into main: ask me',
+  'lead.rules.mainNote': 'Every merge into main waits for your card. Off: merges after the judge and required reviews pass.',
+  'lead.rules.judge': 'Judge',
+  'lead.rules.judgeNote': 'A goal run is done only when this passes. Agents cannot change it.',
+  'lead.rules.none': 'None',
+  'lead.rules.paths': 'Required review paths',
+  'lead.rules.pathsNote': 'A Reviewer must pass changes here, whatever the way.',
+  'lead.rules.pathAdd': 'Add path',
+  'lead.rules.pathField': 'Path inside the project',
+  'lead.rules.pathRemove': 'Remove {path}',
+  'lead.rules.unattended': 'Before an unattended run',
+  'lead.rules.card': 'Direction card',
+  'lead.rules.act': 'Act, then report',
+  'lead.rules.cardNote': 'The coordinator shows goal, done, judge and budget first.',
+  'lead.rules.actNote': 'The coordinator starts at once and reports what it did.',
+  'lead.rules.small': 'Small fixes',
+  'lead.rules.smallNote': 'The coordinator makes small fixes itself, on its own branch.',
+  'lead.rules.turns': 'Coordinator turn budget',
+  'lead.rules.turnsNote': 'Then a fresh session takes over with a checked handoff.',
+  'lead.rules.always': 'Always on.',
+  'lead.rules.alwaysText': 'An agent cannot change these rules, its permissions or the judge, and cannot approve for you.',
+  'lead.rules.alwaysOff': 'Cannot be turned off',
+  'lead.rules.outbox': 'Mail, posts and payments always wait on an Outbox card (Settings > Assistants).',
+  'lead.rules.openFile': 'Open as file',
+  'lead.rules.custom': 'Custom…',
+  'lead.coord.from': 'Coordinate from a session',
+  'lead.coord.cmd': 'Coordinate from this session',
+  'lead.coord.note': "It plans, starts sessions, staffs tasks and merges for {project}, under this project's rules.",
+  'lead.coord.moves': '{name} stops coordinating. Its tasks stay.',
+  'lead.coord.already': 'This session coordinates {project}.',
+  'lead.coord.badge': 'Coordinator',
+  'lead.coord.done': 'This session now coordinates {project}. Rules: How this place works.',
+  'lead.coord.openRules': 'Open rules',
+  'lead.coord.undo': '{name} coordinates {project}',
+  'lead.coord.failed': 'The coordinator did not change. Try again.',
+  'lead.coord.bot': 'Give it a bot…',
+  'lead.coord.botNote': 'Optional: a face, a name and memory that carry over to new conversations.',
+  'lead.coord.offer': 'Give it a bot?',
+  'lead.coord.offerNote': 'A face, a name and memory that carry over when this coordinator hands over.',
+  'lead.coord.notNow': 'Not now',
+  'lead.coord.menu': 'Session actions',
+  'lead.rules.cardTitle': 'Rules file changed',
+  'lead.rules.cardLine': 'playbook.toml was edited outside Settings. Until you apply it, the old rules hold.',
+  'lead.rules.cardUnreadable': 'playbook.toml was edited outside Settings and does not read as rules. The old rules hold.',
+  'lead.rules.cardApply': 'Apply',
+  'lead.rules.cardKeep': 'Keep my rules',
+};

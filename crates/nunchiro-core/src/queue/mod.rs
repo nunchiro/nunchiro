@@ -245,6 +245,16 @@ pub enum OwnerAsk {
         cap: u32,
         why: String,
     },
+    /// The place's playbook.toml changed outside Settings (`playbook::edited`). The old rules hold until the yes, which
+    /// sets the rules of `text` (the file as the card read it). `changes` says what it changes, or why it does not
+    /// read; a no writes the file back from the rules in force.
+    Playbook {
+        place: PathBuf,
+        text: String,
+        changes: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unreadable: bool,
+    },
     /// A bot (`from`) offers a new bot for work it saw come back (`why`). Nothing is made before the yes, which makes
     /// the bot in the offering bot's `place` (`team::Team::make`).
     Bot {
@@ -2255,6 +2265,10 @@ impl Queue {
             ) => teammate == m && file == f,
             // Ticket 1099: one card per place; a newer ask replaces the one not yet answered.
             (Some(OwnerAsk::Cap { place, .. }), OwnerAsk::Cap { place: p, .. }) => place == p,
+            // One playbook card per place: a newer edit replaces the one not yet answered.
+            (Some(OwnerAsk::Playbook { place, .. }), OwnerAsk::Playbook { place: p, .. }) => {
+                place == p
+            }
             // One card per offered name and place; a reworded offer replaces it.
             (
                 Some(OwnerAsk::Bot { name, place, .. }),
@@ -2393,6 +2407,23 @@ impl Queue {
                 from,
                 ..
             } => format!("{from} offers a new bot, {name} ({job}): {why}"),
+            OwnerAsk::Playbook {
+                place,
+                changes,
+                unreadable,
+                ..
+            } => {
+                let name = place.file_name().unwrap_or_default().to_string_lossy();
+                if *unreadable {
+                    format!(
+                        "{name}'s playbook.toml was changed outside Settings and does not read ({changes}); the old rules hold. Write it back from your rules?"
+                    )
+                } else {
+                    format!(
+                        "{name}'s playbook.toml was changed outside Settings: {changes}. Apply? Until you say yes the old rules hold."
+                    )
+                }
+            }
             OwnerAsk::Tidy { name, file, .. } => format!(
                 "{name}'s {file} is over the 6 KB its brief quotes, so the rest does not reach {name}: let {name} tidy it?"
             ),

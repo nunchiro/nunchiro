@@ -522,6 +522,9 @@ pub enum Reply {
         /// The id of the bot this request made (`bot_new`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<String>,
+        /// Each place's coordinator session, where the user named one (`Place.coordinator`).
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        coordinators: std::collections::BTreeMap<PathBuf, String>,
     },
     /// Ticket 1168: a bot's SOUL file as it is now. `first`: its first chat, while that lasts.
     BotSoul {

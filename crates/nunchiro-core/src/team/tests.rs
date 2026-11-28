@@ -233,6 +233,13 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
         .unwrap();
     assert!(boss.contains(card) && !boss.contains(chat), "{boss}");
     assert!(shell.contains(chat) && !shell.contains(card), "{shell}");
+    // A send command asks on a card in every mode but Full access, shell included: the brief says so there only.
+    let named = "Any send command, including one the user names, asks the user on a card before it runs, so call it when the draft is ready; never ask in chat first.";
+    use crate::home_lock::Mode;
+    for mode in [Mode::Ask, Mode::AcceptEdits, Mode::Full, Mode::FullShell] {
+        let (_, _, b, _) = team.brief_seat(&id("Boss"), None, mode).unwrap();
+        assert_eq!(b.contains(named), mode != Mode::FullShell, "{mode:?}: {b}");
+    }
     for b in [&boss, &shell] {
         assert!(
             !b.to_lowercase()

@@ -1063,3 +1063,48 @@ fn a_webhook_takes_slacks_signature_within_five_minutes_and_answers_its_url_chec
     let first = wait_started(&c, 1).remove(0);
     assert!(first.contains("app_mention"), "{first}");
 }
+
+#[test]
+fn a_webhook_takes_linears_signature_within_a_minute() {
+    let c = core("tgl");
+    // The trigger's secret is the Linear webhook's signing secret.
+    let secret = "lin_wh_fixture_secret_0001";
+    add(&c, "linear", "webhook", true, secret);
+    let until = Instant::now() + Duration::from_secs(5);
+    while TcpStream::connect(("127.0.0.1", c.port)).is_err() {
+        assert!(Instant::now() < until, "the webhook port never opened");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let body = |at: u64| {
+        format!(
+            r#"{{"action":"create","type":"Issue","data":{{"title":"Fix the build"}},"webhookTimestamp":{at}}}"#
+        )
+    };
+    let sig = |b: &str| {
+        nunchiro_sig(secret, b.as_bytes())
+            .trim_start_matches("sha256=")
+            .to_string()
+    };
+    let send =
+        |b: &str, sig: &str| post(c.port, "linear", &[("Linear-Signature", sig)], b.as_bytes());
+    // Ten minutes old, or signed with another secret: refused, nothing starts.
+    let old = body(now - 600_000);
+    assert!(send(&old, &sig(&old)).contains("401"));
+    let fresh = body(now);
+    assert!(
+        send(
+            &fresh,
+            &nunchiro_sig("another-secret-of-length", fresh.as_bytes())[7..]
+        )
+        .contains("401")
+    );
+    assert!(started(&c).is_empty());
+    // Signed and fresh: taken, and the run starts with it as data.
+    assert!(send(&fresh, &sig(&fresh)).contains("202"));
+    let first = wait_started(&c, 1).remove(0);
+    assert!(first.contains("Fix the build"), "{first}");
+}

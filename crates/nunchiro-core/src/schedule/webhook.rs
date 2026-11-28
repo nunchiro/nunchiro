@@ -314,4 +314,35 @@ mod tests {
         assert!(!slack_signed(secret, body, &headers(sig, "soon"), ts));
         assert!(!slack_signed(secret, body, &|_: &str| None, ts));
     }
+
+    /// Linear's signature (linear.app/developers/webhooks): the hex HMAC-SHA256 of the raw body in `Linear-Signature`,
+    /// and the body's `webhookTimestamp` (unix ms) within a minute of now. The fixture was signed with openssl.
+    #[test]
+    fn a_linear_signature_is_checked_with_the_bodys_timestamp() {
+        let secret = "lin_wh_fixture_secret_0001";
+        let body = br#"{"action":"create","type":"Issue","data":{"title":"Fix the build"},"webhookTimestamp":1764300000000}"#;
+        let sig = "a098a1a8fbb45a8b2163a8e6dd7d68f3f1dc8ab005221b723dd26c43200b62d6";
+        let at = 1_764_300_000_000;
+        assert!(linear_signed(secret, body, Some(sig.into()), at));
+        assert!(linear_signed(secret, body, Some(sig.into()), at + 60_000));
+        assert!(linear_signed(secret, body, Some(sig.into()), at - 60_000));
+        // More than a minute off: a replay.
+        assert!(!linear_signed(secret, body, Some(sig.into()), at + 60_001));
+        // Another body, another secret, a wrong or missing signature, a body with no timestamp.
+        assert!(!linear_signed(secret, b"{}", Some(sig.into()), at));
+        assert!(!linear_signed(
+            "another-secret-of-length",
+            body,
+            Some(sig.into()),
+            at
+        ));
+        assert!(!linear_signed(secret, body, Some("00".into()), at));
+        assert!(!linear_signed(secret, body, None, at));
+        let untimed = br#"{"action":"create"}"#;
+        let mac: String = crate::schedule::hmac(secret.as_bytes(), untimed)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert!(!linear_signed(secret, untimed, Some(mac), at));
+    }
 }

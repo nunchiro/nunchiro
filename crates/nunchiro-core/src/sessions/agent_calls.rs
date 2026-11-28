@@ -301,6 +301,7 @@ impl Sessions {
             "schedule_propose",
             "schedule_change",
             "bot_offer",
+            "bot_memory",
             "room_send",
             "room_reply",
             "room_check",
@@ -725,6 +726,7 @@ impl Sessions {
         self.refresh()?;
         self.observe()?;
         self.check_agent(caller, &request)?;
+        self.pass_outside(&caller.id, &request);
         match &request {
             Request::AgentSend { id, text } | Request::SendText { id, text, .. } => {
                 return self.send(&caller.id, id, text.clone(), vec![], false);
@@ -797,6 +799,7 @@ impl Sessions {
             }
             Request::BotOffer { name, job, why } => return self.bot_offer(caller, name, job, why),
             Request::TriggerPropose { .. } => return self.trigger_propose(caller, &request),
+            Request::BotMemory { .. } => return self.memory_op(caller, &request),
             Request::OutboxStage { .. } => return self.outbox_stage(caller, &request), // ticket 1002
             Request::OutboxSpend { tool, args_hash } => {
                 return self.outbox_spend(caller, tool, args_hash);

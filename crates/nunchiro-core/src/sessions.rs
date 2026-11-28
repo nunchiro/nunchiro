@@ -857,6 +857,9 @@ impl Sessions {
                 }
                 if composer {
                     self.composer_live(&id)?;
+                    // Project notes: the user's own words to a session (a decision's source), and "design it with me
+                    // first" to a coordinator (project_notes.rs).
+                    crate::project_notes::heard(self, &id, &text);
                     // Look 11-17 v5 item 1 (rule b): typed into a start question, the text's Enter answers it ("No,
                     // exit" ends Claude). Held as the first prompt is held, and delivered once the input box is back.
                     // Look 1117 v13 N13-S2-3: so is a send while any request waits, seen or not: held, never typed.

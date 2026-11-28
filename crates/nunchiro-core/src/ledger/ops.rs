@@ -175,6 +175,22 @@ pub(crate) fn serve(
         }
         _ => None,
     };
+    // Project notes and design first (project_notes.rs): decisions, the roadmap card, design questions, and the
+    // user's approval of a direction.
+    if matches!(
+        ask.operation.as_str(),
+        "decide" | "roadmap" | "design-ask" | "direction" | "just-do-it"
+    ) {
+        return crate::project_notes::op(
+            registry,
+            &home,
+            &who,
+            &ask.operation,
+            &ask.text,
+            ask.who.as_deref(),
+            &ask.accept,
+        );
+    }
     let changed: Vec<Task> = match ask.operation.as_str() {
         // Read only: no task is closed from here (`list` closes the merged ones of its own place).
         "list-all" => {
@@ -938,6 +954,12 @@ pub(crate) fn serve(
                         .collect::<Result<Vec<_>, _>>()?;
                     let log = home.join("judge").join(format!("{}.log", view.task.id));
                     crate::judge::run(&judge, &trees, &home, crate::judge::LIMIT, &log)?;
+                    crate::project_notes::progress(
+                        &home,
+                        &view.task.place,
+                        &format!("Judge passed · {}", view.task.title),
+                        "core",
+                    );
                     if revision_of(&view.task).as_deref() != Some(revision.as_str()) {
                         return Err(format!(
                             "task {}'s files changed while the judge ran: nothing was merged; have them reviewed again",

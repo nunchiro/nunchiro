@@ -487,6 +487,7 @@ impl Sessions {
         meta.draft_home = self.drafts_home.get(&meta.id).cloned(); // home.rs
         meta.take_back = live && self.taken_back_row(&meta.id).is_some(); // home.rs
         meta.turnover = crate::team::turnover::shown(&self.home, &meta.id);
+        meta.design_first = live && crate::project_notes::design_shown(&self.home, &meta.id);
         // Type in terminal: the agent's box is on a current screen and nothing asks.
         meta.at_box = live
             && !blocked

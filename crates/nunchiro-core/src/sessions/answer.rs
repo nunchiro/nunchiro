@@ -402,6 +402,64 @@ impl Sessions {
                 }
                 return Ok(Reply::Ack);
             }
+            // Project notes: the roadmap card writes the coordinator's roadmap on the yes; the design question's answer goes
+            // to the project's decisions ("your card") and to the coordinator, "Tell me more" (words) to the coordinator only.
+            if let Some(
+                ask @ (queue::OwnerAsk::Roadmap { place, .. }
+                | queue::OwnerAsk::Design { place, .. }),
+            ) = &item.owner
+            {
+                let place = place.clone();
+                let body = match (ask, &answer) {
+                    (queue::OwnerAsk::Roadmap { text, .. }, queue::Answer::AllowOnce) => {
+                        crate::project_notes::set_roadmap(&self.home, &place, text)?;
+                        "The user approved your roadmap: it is in the project notes.".to_string()
+                    }
+                    (
+                        queue::OwnerAsk::Roadmap { .. },
+                        queue::Answer::Deny | queue::Answer::DenyWith { .. },
+                    ) => {
+                        "The user said no to your roadmap; the project notes keep the one they had."
+                            .into()
+                    }
+                    (
+                        queue::OwnerAsk::Design {
+                            question, options, ..
+                        },
+                        queue::Answer::Choose { index },
+                    ) => {
+                        let picked = options.get(*index).ok_or("no such option")?;
+                        if crate::project_notes::exists(&place) {
+                            crate::project_notes::decide(
+                                &self.home,
+                                &place,
+                                &format!("{question} {picked}"),
+                                "your card",
+                            )?;
+                        }
+                        format!(
+                            "The user answered \"{question}\": {picked}. Ask the next question, or propose the direction."
+                        )
+                    }
+                    (
+                        queue::OwnerAsk::Design { question, .. },
+                        queue::Answer::DenyWith { text },
+                    ) => {
+                        format!("The user wants more on \"{question}\": {text}")
+                    }
+                    (queue::OwnerAsk::Design { question, .. }, queue::Answer::Deny) => {
+                        format!(
+                            "The user wants more on \"{question}\" before answering: explain the options, then ask again."
+                        )
+                    }
+                    _ => return Err("this card takes its own answers".into()),
+                };
+                self.queue.answer_owner(|i| i.id == id)?;
+                if let Err(e) = self.prompt_as_user(&item.session_id, body) {
+                    eprintln!("project notes: the coordinator was not told: {e}");
+                }
+                return Ok(Reply::Ack);
+            }
             // Ticket 1099 panel 4: the live-seat card. The yes writes the cap as Settings > Team does (`Ledger::set_cap`);
             // a yes that cannot be written keeps the card, as the role card's. The lead hears the answer.
             if let Some(queue::OwnerAsk::Cap { place, cap, .. }) = &item.owner {

@@ -60,6 +60,9 @@ pub enum Turnover {
         turn: u64,
         anyway: bool,
         note: String,
+        /// The project notes started with this handover (the first of the place): the line offers their Undo.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        notes_started: bool,
     },
 }
 
@@ -544,7 +547,12 @@ fn turn_over(
     if matches!(how, How::Budget | How::Now | How::Finish) {
         let prompt = match how {
             How::Finish => finish_prompt(&check(&note, asked, &open_tasks()?)),
-            _ => ASK.to_string(),
+            _ => match crate::project_notes::paths_line(place) {
+                Some(notes) => format!(
+                    "{ASK} {notes} Point to them in the handoff note rather than copying them."
+                ),
+                None => ASK.to_string(),
+            },
         };
         show(home, &old.id, Some(Turnover::Asking { turn, asked }));
         lock()?.prompt_as_user(&old.id, prompt)?;
@@ -603,9 +611,18 @@ fn turn_over(
         }
     }
     let text = quote(&note);
+    // The first handover of a place starts its project notes (never small work); the new session reads their paths.
+    let notes_started = crate::project_notes::start(home, place, "at the first handover")
+        .unwrap_or_else(|e| {
+            eprintln!("project notes not started: {e}");
+            false
+        });
     let budget_text = budget_line(budget)
         .map(|l| format!(" {l}"))
-        .unwrap_or_default();
+        .unwrap_or_default()
+        + &crate::project_notes::paths_line(place)
+            .map(|l| format!(" {l}"))
+            .unwrap_or_default();
     let started = match old.teammate.clone() {
         Some(bot) => bot_seat(
             registry,
@@ -656,6 +673,24 @@ fn turn_over(
         crate::events::tasks(place);
         end_when_idle(registry, &old.id, wait)?;
     }
+    let how_line = match (anyway, how) {
+        (true, _) => "started anyway, past the check",
+        (false, How::Finish | How::Retry) => "note finished after the check asked",
+        _ => "checked",
+    };
+    crate::project_notes::progress(
+        home,
+        place,
+        &{
+            let n = open_tasks()?.len();
+            format!(
+                "Handover {} · {how_line} · {n} {} carried over",
+                crate::project_notes::handovers(place) + 1,
+                if n == 1 { "task" } else { "tasks" }
+            )
+        },
+        "coordinator",
+    );
     show(home, &old.id, None);
     show(
         home,
@@ -664,6 +699,7 @@ fn turn_over(
             turn,
             anyway,
             note: text,
+            notes_started,
         }),
     );
     Ok(Some(opened))

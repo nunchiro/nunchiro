@@ -24,6 +24,10 @@ nunchiro task merge-ask on|off --project DIR (the user's choice for a place: a m
 nunchiro task cap 2|4|6|8 --project DIR (the user's choice: live seats of the place at which the core stops starting Reviewers; 4 by default)\n\
 nunchiro task main-ask on|off | coordinator <session id>|\"\" | judge \"<command>\"|\"\"|default | review-paths \"<path>, one a line\" | unattended card|act | small-fixes on|off | turn-budget 100|150|300|none --project DIR (the user's rules for a place, Settings > Team > How this place works; an agent is refused)\n\
 nunchiro task ask-cap 2|4|6|8 --why \"<what you saw>\" (a lead: asks the user on a card to change its place's live seats)\n\
+nunchiro task decide \"<the decision>\" --who \"<the user's words, exactly as the user sent them to you>\" (the coordinator: one line in the project notes' decisions; the core records the source)\n\
+nunchiro task roadmap \"1. <milestone> · <status>\n2. ...\" (the coordinator: the project notes' roadmap, on a card for the user)\n\
+nunchiro task design-ask \"<one question>\" --accept \"<option>\"... (the coordinator, while the user designs first: one question at a time on a card; the answer comes back and goes to the decisions)\n\
+nunchiro task direction | just-do-it --project DIR (the user's alone: approve the direction, or drop design first; seats may start again)\n\
 nunchiro note list\n\
 nunchiro role list | propose \"<name>\" --job \"<what it does>\" --why \"<what you counted>\" [--kind claude|codex] [--model M] [--reviews]\n\
 (add --json for the record as JSON)";
@@ -89,7 +93,8 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     match operation.as_str() {
         "new" | "pass" | "changes" | "learn" | "way" | "grant" | "auto" | "cap" | "account"
         | "merge-ask" | "ask-cap" | "goal" | "promise" | "waiting" | "main-ask" | "coordinator"
-        | "judge" | "review-paths" | "unattended" | "small-fixes" | "turn-budget" => {
+        | "judge" | "review-paths" | "unattended" | "small-fixes" | "turn-budget" | "decide"
+        | "roadmap" | "design-ask" | "direction" | "just-do-it" => {
             text = plain.next().unwrap_or_default()
         }
         "loop-close" => {

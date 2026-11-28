@@ -55,6 +55,7 @@ pub mod start_secrets; // ticket 457
 mod store;
 /// The sessions.json versions this core writes (`nunchiro diagnose` reads the same ones).
 pub use store::{TOKEN_VERSION as STORE_TOKEN_VERSION, VERSION as STORE_VERSION};
+pub mod project_notes; // lead structure F5
 pub mod team; // owner 2026-11-16: teammates
 pub mod tokens; // ticket 573
 pub mod waiting;

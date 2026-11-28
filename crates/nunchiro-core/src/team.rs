@@ -261,6 +261,18 @@ pub enum Op {
         session: String,
         how: turnover::How,
     },
+    /// Project notes (project_notes.rs): the notes of those of `projects` that have them, for the tree row and the tab.
+    NotesRead {
+        projects: Vec<PathBuf>,
+    },
+    /// Project notes: `what` is `undo` (the start line's Undo) or, from the coordinator session that heard it, `approve` (the
+    /// direction) or `just-do-it` (design first off).
+    Notes {
+        what: String,
+        project: PathBuf,
+        #[serde(default)]
+        session: Option<String>,
+    },
     /// Ticket 992 rule 6: the user picked a level on a seat's row. The running seat does not change; the level is
     /// kept for the teammate's next task (`None` takes the pick back). The window then offers the lesson as a note
     /// through the note path (`note keep`), so the place's lead reads it in its next brief.
@@ -626,10 +638,15 @@ impl Team {
                 let ledger = crate::ledger::Ledger::open(home);
                 let rules = crate::ledger::rule_sentences(&ledger.place(p), p);
                 // The turn budget is enforced by the turnover (team/turnover.rs), so its sentence comes from there.
-                match turnover::budget_line(ledger.coordinator_turn_budget(p)) {
+                let rules = match turnover::budget_line(ledger.coordinator_turn_budget(p)) {
                     // Said once while the rule sentences still carry it too.
                     Some(line) if !rules.contains(&line) => format!("{rules} {line}"),
                     Some(_) => rules,
+                    None => rules,
+                };
+                // The project notes' paths (never their content), once the place has them.
+                match crate::project_notes::paths_line(p) {
+                    Some(notes) => format!("{rules} {notes}"),
                     None => rules,
                 }
             }
@@ -1958,6 +1975,17 @@ pub fn window(
             fresh_lead(registry, &id, how, HANDOVER_WAIT).map(Opened::reply)
         }
         Op::TeamTurnover { session, how } => turnover::window(registry, &session, how),
+        Op::NotesRead { projects } => Ok(Reply::ProjectNotes {
+            notes: projects
+                .iter()
+                .filter_map(|p| crate::project_notes::view(&fs::canonicalize(p).ok()?))
+                .collect(),
+        }),
+        Op::Notes {
+            what,
+            project,
+            session,
+        } => crate::project_notes::window(registry, home, &what, &project, session.as_deref()),
         Op::TeamBrief { id } => {
             team.brief(&id, None)
                 .map(|(teammate, project, prompt)| Reply::TeamBrief {

@@ -264,6 +264,17 @@ pub enum OwnerAsk {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unreadable: bool,
     },
+    /// The coordinator proposes the place's roadmap (project_notes.rs): `text`, one `N. Title · status` a line. The yes
+    /// writes `.nunchiro/notes/roadmap.md`; a no leaves it as it is.
+    Roadmap { place: PathBuf, text: String },
+    /// Design first (project_notes.rs): the coordinator's one question at a time. The answer (an option, by index) goes
+    /// to the project's decisions with "your card" as its source and to the coordinator; "Tell me more" (a deny with
+    /// words) goes to the coordinator only.
+    Design {
+        place: PathBuf,
+        question: String,
+        options: Vec<String>,
+    },
     /// A bot (`from`) offers a new bot for work it saw come back (`why`). Nothing is made before the yes, which makes
     /// the bot in the offering bot's `place` (`team::Team::make`).
     Bot {
@@ -294,6 +305,8 @@ const OWNER_KINDS: &[&str] = &[
     "session_close", // ticket 1113
     "cap",           // ticket 1099
     "bot",
+    "roadmap",
+    "design",
 ];
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -2274,6 +2287,10 @@ impl Queue {
             ) => teammate == m && file == f,
             // Ticket 1099: one card per place; a newer ask replaces the one not yet answered.
             (Some(OwnerAsk::Cap { place, .. }), OwnerAsk::Cap { place: p, .. }) => place == p,
+            // One roadmap card per place: a newer proposal replaces the one not yet answered.
+            (Some(OwnerAsk::Roadmap { place, .. }), OwnerAsk::Roadmap { place: p, .. }) => {
+                place == p
+            }
             // One playbook card per place: a newer edit replaces the one not yet answered.
             (Some(OwnerAsk::Playbook { place, .. }), OwnerAsk::Playbook { place: p, .. }) => {
                 place == p
@@ -2433,6 +2450,11 @@ impl Queue {
                     )
                 }
             }
+            OwnerAsk::Roadmap { place, .. } => format!(
+                "the coordinator proposes {}'s roadmap: write it to the project notes?",
+                place.file_name().unwrap_or_default().to_string_lossy()
+            ),
+            OwnerAsk::Design { question, .. } => question.clone(),
             OwnerAsk::Tidy { name, file, .. } => format!(
                 "{name}'s {file} is over the 6 KB its brief quotes, so the rest does not reach {name}: let {name} tidy it?"
             ),

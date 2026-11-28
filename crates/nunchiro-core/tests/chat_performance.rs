@@ -96,6 +96,7 @@ fn chat_release_100mb_poll_and_memory_budget() {
         draft_home: None,
         take_back: false,
         turnover: None,
+        design_first: false,
         ran_mode: None,
         mode_state: None, // CHAT-MODELIST
         parent: None,

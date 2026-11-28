@@ -337,6 +337,7 @@ impl Sessions {
             if let Some(queue::OwnerAsk::Playbook {
                 place,
                 text,
+                hash,
                 unreadable,
                 ..
             }) = &item.owner
@@ -347,6 +348,21 @@ impl Sessions {
                     _ => return Err("a playbook card takes allow_once or deny".into()),
                 };
                 let ledger = crate::ledger::Ledger::open(&self.home);
+                // The file changed after the card read it: nothing is applied, and a new card shows what it says now.
+                if yes
+                    && !unreadable
+                    && crate::playbook::read_text(place)
+                        .map(|t| crate::playbook::hash(&t))
+                        .as_deref()
+                        != Some(hash.as_str())
+                {
+                    self.queue.answer_owner(|i| i.id == id)?;
+                    self.playbook_check(place)?;
+                    return Err(
+                        "playbook.toml changed after this card was shown: a new card shows it now"
+                            .into(),
+                    );
+                }
                 let now = if yes && !unreadable {
                     let text = text.clone();
                     ledger.set_rule(place, |p| {

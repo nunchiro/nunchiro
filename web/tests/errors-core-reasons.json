@@ -585,8 +585,6 @@
  "seats is ask or edits": "internal: a bad playbook.toml value is said on its Decisions card (playbook.rs `edited`), never as a refusal of a window request",
  "live_seats is 2, 4, 6 or 8": "internal: a bad playbook.toml value is said on its Decisions card (playbook.rs `edited`), never as a refusal of a window request",
  "a playbook card takes allow_once or deny": "guard: the playbook card's buttons send only allow_once or deny (lead/CapCard.tsx), so it does not trip",
- "the judge `{}` failed (exit {}) in {}: nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
- "the judge `{}` did not finish in {}s in {} ({}): nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
  "a goal run is under way here: finish it first (`nunchiro task goal-done`)": "agent: only a coordinator's `nunchiro task direction|goal-done|staff` gets it; the window sends none of these",
  "a stop time is HH:MM": "guard: the Direction card checks it before Start (lead/goal.tsx `fit`, the draft's goal kept when the field is empty), so it does not trip",
  "a direction needs its goal in one line": "guard: the Direction card checks it before Start (lead/goal.tsx `fit`, the draft's goal kept when the field is empty), so it does not trip",
@@ -595,5 +593,16 @@
  "only the user sets a goal run's judge and starts it": "agent: only a session's `nunchiro task direction-judge|direction-start|direction-drop` gets it; a window request has no session",
  "no direction waits here": "guard: the card shows Edit and Start only while a direction waits (lead/goal.tsx), so it does not trip",
  "a goal run's direction waits for the user's Start: no seat starts before it": "agent: only a coordinator's `nunchiro task direction|goal-done|staff` gets it; the window sends none of these",
- "no goal run is under way here": "agent: only a coordinator's `nunchiro task direction|goal-done|staff` gets it; the window sends none of these"
+ "no goal run is under way here": "agent: only a coordinator's `nunchiro task direction|goal-done|staff` gets it; the window sends none of these",
+ "the judge's log: {}": "internal: the judge's own run (judge.rs), reached only through a coordinator's `nunchiro task ask-merge`; no window request runs it",
+ "a path the sandbox cannot name": "internal: the judge's own run (judge.rs), reached only through a coordinator's `nunchiro task ask-merge`; no window request runs it",
+ "a path the sandbox cannot name: {}": "internal: the judge's own run (judge.rs), reached only through a coordinator's `nunchiro task ask-merge`; no window request runs it",
+ "the judge `{}` did not start: {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
+ "the judge `{}` failed (exit {}): nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
+ "the judge `{}` did not finish in {}s: nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
+ "task {} touches {}, under a required review path: a Reviewer must pass these files first, whatever the way": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
+ "task {}'s files changed while the judge ran: nothing was merged; have them reviewed again": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
+ "a call from inside a judge run": "internal: the server's owner check, written to the core log; the caller gets the general owner refusal",
+ "{} is not exactly the reviewed commit {} with no uncommitted change: the judge did not run and nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
+ "{} changed while the judge ran (its commit or its files): nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge"
 }

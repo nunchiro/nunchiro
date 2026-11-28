@@ -76,6 +76,18 @@ test('coordinator_nudge_and_time: with no coordinator the tree offers one; with 
   expect(await tm.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
 });
 
+test('coordinator_closed: the place says no session coordinates it now and offers one', async ({ app, core }) => {
+  const { project, a, b } = await scene(app, core);
+  owner(core, { op: 'task', operation: 'coordinator', project, text: a.id });
+  core.cli('session', 'close', a.id);
+  const line = app.locator('[data-coordinator-gone]');
+  await expect(line).toContainText('No session coordinates nunchiro now.');
+  await expect(app.locator('[data-lead-suggest]:not([data-coordinator-gone])')).toHaveCount(0);
+  await line.getByRole('button', { name: 'Coordinate from…' }).click();
+  await expect.poll(() => place(core, project).coordinator).toBe(b.id);
+  await expect(line).toHaveCount(0);
+});
+
 test('rules_switchboard: Settings > Team > How this place works has the four groups, the new rules and the Always-on box', async ({ app, core }) => {
   const { project, a } = await scene(app, core);
   await openSession(app, a.id);

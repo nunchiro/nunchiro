@@ -94,6 +94,7 @@ pub mod tree;
 // ticket 276
 pub mod extensions;
 // v2-10c
+mod judge; // the user's judge, sandboxed, never with the owner's authority
 pub mod ledger; // ticket 990 slice g: the job ledger
 pub mod libs;
 pub mod notes; // ticket 990 slice h: accepted notes

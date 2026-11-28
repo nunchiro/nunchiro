@@ -921,40 +921,17 @@ fn task_work_merges_by_the_users_two_merge_rules() {
     let _ = std::fs::remove_dir_all(home);
 }
 
-/// Into main with no card, the core runs the user's judge in the task's trees: a pass lets the merge go, a non-zero exit
-/// or a run past its limit refuses it, and the output is kept either way. A place whose judge is none runs nothing.
+/// A place whose judge is none runs nothing; the default judge is the project's own test command.
 #[test]
-fn the_judge_gates_a_merge_into_main() {
-    let home = home("judge");
+fn the_judge_of_a_place() {
+    let home = home("judge-of");
     let tree = home.join("tree");
     std::fs::create_dir_all(&tree).unwrap();
-    std::fs::write(tree.join("marker"), "here").unwrap();
-    let log = home.join("judge/t1.log");
-    let limit = std::time::Duration::from_secs(5);
-    let trees = std::slice::from_ref(&tree);
-    // Pass: run in the tree, output kept.
-    ops::run_judge("cat marker && echo judged", trees, limit, &log).unwrap();
-    let kept = std::fs::read_to_string(&log).unwrap();
-    assert!(kept.contains("here") && kept.contains("judged"), "{kept}");
-    // Fail: refused with the exit code; the output is kept for the log.
-    let e = ops::run_judge("echo broken >&2; exit 3", trees, limit, &log).unwrap_err();
-    assert!(
-        e.contains("failed (exit 3)") && e.contains("nothing was merged"),
-        "{e}"
-    );
-    assert!(std::fs::read_to_string(&log).unwrap().contains("broken"));
-    // Timeout: refused, and the run is stopped at its limit.
-    let at = std::time::Instant::now();
-    let e = ops::run_judge("sleep 30", trees, std::time::Duration::from_secs(1), &log).unwrap_err();
-    assert!(e.contains("did not finish in 1s"), "{e}");
-    assert!(at.elapsed() < std::time::Duration::from_secs(10));
-    // None: no judge to run (the merge op skips the gate).
     let none = Place {
         judge: Some(String::new()),
         ..Place::default()
     };
     assert_eq!(ops::judge_of(&none, &tree), None);
-    // The default judge is the project's own test command; a plain folder has none.
     assert_eq!(ops::judge_of(&Place::default(), &tree), None);
     std::fs::write(tree.join("Cargo.toml"), "").unwrap();
     assert_eq!(
@@ -962,4 +939,17 @@ fn the_judge_gates_a_merge_into_main() {
         Some("cargo test")
     );
     let _ = std::fs::remove_dir_all(home);
+}
+
+/// Required review paths match a listed file or anything inside a listed folder, never a sibling with the same prefix.
+#[test]
+fn a_required_review_path_matches_its_files() {
+    let paths = vec!["src/auth".to_string(), "Cargo.toml".to_string()];
+    assert!(ops::under("src/auth/login.rs", &paths));
+    assert!(ops::under("src/auth", &paths));
+    assert!(ops::under("Cargo.toml", &paths));
+    assert!(!ops::under("src/authz.rs", &paths));
+    assert!(!ops::under("web/Cargo.toml", &paths));
+    let slash = vec!["src/".to_string()];
+    assert!(ops::under("src/a.rs", &slash));
 }

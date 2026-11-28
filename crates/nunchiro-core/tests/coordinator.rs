@@ -236,6 +236,74 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
     );
     assert!(cards().is_empty());
 
+    // The card applies exactly the bytes it showed: a file swapped after it was raised is refused, and a new card
+    // shows what the file says now.
+    let before = place();
+    assert_eq!(before["small_fixes"], json!(false), "{before}");
+    fs::write(&file, "small_fixes = true\n").unwrap();
+    user("list", "");
+    let shown = cards();
+    assert!(
+        shown[0]["owner"]["changes"]
+            .as_str()
+            .unwrap()
+            .contains("small_fixes"),
+        "{shown:?}"
+    );
+    fs::write(&file, "into_main_ask = false\n").unwrap();
+    let yes = raw(
+        &home,
+        owner,
+        json!({"op":"answer","item":shown[0]["id"],"answer":{"type":"allow_once"},"confirmed":true}),
+    );
+    assert!(
+        yes["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("changed after this card")),
+        "{yes}"
+    );
+    assert_eq!(place(), before, "nothing applied");
+    let again = cards();
+    assert_eq!(again.len(), 1);
+    assert!(
+        again[0]["owner"]["changes"]
+            .as_str()
+            .unwrap()
+            .contains("into_main_ask"),
+        "{again:?}"
+    );
+    raw(
+        &home,
+        owner,
+        json!({"op":"answer","item":again[0]["id"],"answer":{"type":"deny"}}),
+    );
+
+    // With no live coordinator and a long edit, the card is the user's and bounded, and the list still works.
+    user("coordinator", "");
+    let paths: Vec<String> = (0..20)
+        .map(|i| format!("src/{i}/{}", "p".repeat(150)))
+        .collect();
+    fs::write(
+        &file,
+        format!(
+            "into_main_ask = false\nsmall_fixes = false\nbefore_unattended_run = \"act\"\ncoordinator_turn_budget = 300\nlive_seats = 8\nseats = \"edits\"\nway_of_working = \"strict\"\nauto_advance = false\nrequired_review_paths = {}\n",
+            serde_json::to_string(&paths).unwrap()
+        ),
+    )
+    .unwrap();
+    let listed = user("list", "");
+    assert!(listed["Ok"]["tasks"].is_array(), "{listed}");
+    let card = cards();
+    assert_eq!(card.len(), 1, "{card:?}");
+    let words = card[0]["text"].as_str().unwrap();
+    assert!(words.len() < 4096 && words.contains("more"), "{words}");
+    assert_eq!(card[0]["session_id"], "user");
+    raw(
+        &home,
+        owner,
+        json!({"op":"answer","item":card[0]["id"],"answer":{"type":"deny"}}),
+    );
+
     for id in [&alpha, &beta] {
         raw(&home, owner, json!({"op":"close","id":id}));
     }
@@ -348,14 +416,26 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
     assert!(attached["Ok"].is_object(), "{attached}");
     let wt = Path::new(&wt);
     fs::write(wt.join("src/tax.py"), "x = 2\n").unwrap();
-    git(wt, &["commit", "-q", "-am", "tax"]);
+    // The work carries a script that tries to act as the owner (a judge `sh check.sh` runs it).
+    fs::write(
+        wt.join("check.sh"),
+        format!(
+            "NUNCHIRO_HOME='{}' '{}' task review-paths '' --project '{}' && echo CHANGED\ntest -f src/tax.py\n",
+            home.display(),
+            home::cli::path().display(),
+            proj.display()
+        ),
+    )
+    .unwrap();
+    git(wt, &["add", "."]);
+    git(wt, &["commit", "-q", "-m", "tax"]);
     // No review: refused, though the way is Build only and main asks for no card.
     let merge = || task(&coord_token, json!({"operation":"merge","id":"t1"}));
     let no = merge();
     assert!(
         no["Err"]
             .as_str()
-            .is_some_and(|e| e.contains("not approved")),
+            .is_some_and(|e| e.contains("src/tax.py, under a required review path")),
         "{no}"
     );
     // A reviewer seat passes it.
@@ -374,8 +454,9 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
         "{no}"
     );
     assert!(home.join("judge/t1.log").exists());
-    // The user's judge passes: the no-card line, into main locally (no remote here).
-    user("judge", "test -f src/tax.py");
+    // The judge never acts as the owner: one that calls a rule op with the owner's CLI is refused (its sandbox cannot
+    // read the owner token, and the server refuses owner calls from inside a judge run); the rule stays.
+    user("judge", "sh check.sh");
     let yes = merge();
     assert!(
         yes["Ok"]["text"]
@@ -383,7 +464,152 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
             .is_some_and(|t| t.contains("No card needed") && t.contains("into main")),
         "{yes}"
     );
+    let rules = task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"].clone();
+    assert_eq!(
+        rules["review_paths"],
+        json!(["src"]),
+        "the judge changed no rule: {rules}"
+    );
+    assert!(
+        !fs::read_to_string(home.join("judge/t1.log"))
+            .unwrap()
+            .contains("CHANGED")
+    );
+    // A second ask after the no-card yes says the same route again, for the same commit.
+    let again = merge();
+    assert_eq!(again["Ok"]["text"], yes["Ok"]["text"], "{again}");
     raw(&home, owner, json!({"op":"close","id":coord}));
+    core.stop();
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// Moving the coordinator moves the open tasks with it: the new coordinator's reviewer and merge work, the old one is
+/// refused. When the coordinator session closes, the place falls back (to no one here) and says so.
+#[test]
+fn the_open_tasks_follow_the_coordinator_and_a_closed_one_steps_down() {
+    let home = home::short("coord-move");
+    fs::create_dir_all(home.join("bin")).unwrap();
+    let claude = home.join("bin/claude");
+    fs::write(
+        &claude,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+    )
+    .unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+    git(&proj, &["init", "-q", "-b", "main"]);
+    fs::write(proj.join("a.txt"), "1\n").unwrap();
+    git(&proj, &["add", "."]);
+    git(&proj, &["commit", "-q", "-m", "first"]);
+    let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
+    let config = home.join("claude-home").to_string_lossy().into_owned();
+    let mut core = home::spawn_serve(
+        &home,
+        &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
+    );
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let owner = owner.trim();
+    let start = |token: &str, project: &Path, label: &str| {
+        let started = raw(
+            &home,
+            token,
+            json!({"op":"start","session":{"account":null,"kind":"claude","project":project,"worktree":false,"label":label,"args":[],"model":null,"effort":null,"resume":null}}),
+        );
+        let id = started["Ok"]["session"]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{started}"))
+            .to_string();
+        let mut token = String::new();
+        wait("no token printed", || {
+            output(&home, &id)
+                .split("TOKEN=")
+                .nth(1)
+                .and_then(|t| t.split('.').next())
+                .filter(|t| !t.is_empty())
+                .map(|t| token = t.to_string())
+                .is_some()
+        });
+        (id, token)
+    };
+    let task = |token: &str, mut ask: Value| {
+        ask["op"] = json!("task");
+        raw(&home, token, ask)
+    };
+    let user = |operation: &str, text: &str| {
+        task(
+            owner,
+            json!({"operation":operation,"project":proj,"text":text}),
+        )
+    };
+    let (alpha, alpha_token) = start(owner, &proj, "Alpha");
+    let (beta, beta_token) = start(owner, &proj, "Beta");
+    assert!(user("coordinator", &alpha)["Ok"].is_object());
+    assert!(task(&alpha_token, json!({"operation":"new","text":"tax"}))["Ok"].is_object());
+    let created = raw(
+        &home,
+        &alpha_token,
+        json!({"op":"worktree","operation":"create","project":proj,"path":null,"branch":"lane-tax","base":"HEAD","label":""}),
+    );
+    let wt = created["Ok"]["worktrees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{created}"))
+        .iter()
+        .find(|w| w["branch"] == "lane-tax")
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        task(
+            &alpha_token,
+            json!({"operation":"attach","id":"t1","path":wt})
+        )["Ok"]
+            .is_object()
+    );
+    let wt = Path::new(&wt);
+    fs::write(wt.join("a.txt"), "2\n").unwrap();
+    git(wt, &["commit", "-q", "-am", "tax"]);
+    // The role moves to beta; t1 follows it.
+    assert!(user("coordinator", &beta)["Ok"].is_object());
+    let listed = task(owner, json!({"operation":"list","project":proj}));
+    assert_eq!(listed["Ok"]["tasks"][0]["lead"], json!(beta), "{listed}");
+    let (_, review_token) = start(&beta_token, wt, "review-tax");
+    let pass = task(
+        &review_token,
+        json!({"operation":"pass","id":"t1","text":"fine"}),
+    );
+    assert!(
+        pass["Ok"].is_object(),
+        "beta's reviewer is a seat of t1: {pass}"
+    );
+    assert!(
+        task(&alpha_token, json!({"operation":"merge","id":"t1"}))["Err"].is_string(),
+        "alpha no longer decides"
+    );
+    let asked = task(&beta_token, json!({"operation":"merge","id":"t1"}));
+    assert!(
+        asked["Ok"]["tasks"].is_array(),
+        "beta's merge raises the card: {asked}"
+    );
+    // Beta closes: no session coordinates, the place says whose it was, and the window's team list carries it.
+    raw(&home, owner, json!({"op":"close","id":beta}));
+    let mut p = Value::Null;
+    wait("the closed coordinator did not step down", || {
+        p = task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"].clone();
+        p["coordinator"].is_null() && p["coordinator_gone"] == json!("Beta")
+    });
+    // What the window's team list carries (`Reply::Team.gone`).
+    let gone = nunchiro_core::ledger::Ledger::open(&home).coordinators_gone();
+    assert_eq!(
+        gone.get(&proj).map(String::as_str),
+        Some("Beta"),
+        "{gone:?}"
+    );
+    // Naming one again clears it.
+    assert!(user("coordinator", &alpha)["Ok"]["place"]["coordinator_gone"].is_null());
+    raw(&home, owner, json!({"op":"close","id":alpha}));
     core.stop();
     let _ = fs::remove_dir_all(&home);
 }

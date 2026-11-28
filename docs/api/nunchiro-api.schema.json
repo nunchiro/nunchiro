@@ -4976,6 +4976,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "into": {
+          "description": "A yes the user's rules gave with no card: the branch it is for (absent: the user's own yes on a card).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pr": {
+          "description": "With `into`: that branch changes only through a pull request.",
+          "type": "boolean"
+        },
         "revision": {
           "type": "string"
         }
@@ -5917,6 +5928,11 @@
             "changes": {
               "type": "string"
             },
+            "hash": {
+              "default": "",
+              "description": "`playbook::hash` of `text`: the yes applies these bytes only while the file still holds them.",
+              "type": "string"
+            },
             "place": {
               "type": "string"
             },
@@ -6260,6 +6276,13 @@
         },
         "coordinator": {
           "description": "The session that coordinates this place (`task coordinator <session>`), the user's choice alone. Absent: the\nplace's lead bot, when it has one, coordinates (places from before the setting read so).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "coordinator_gone": {
+          "description": "The name of the coordinator session that closed, until the user names another (the window says so).",
           "type": [
             "string",
             "null"
@@ -9233,6 +9256,13 @@
                 "type": "string"
               },
               "description": "Each place's coordinator session, where the user named one (`Place.coordinator`).",
+              "type": "object"
+            },
+            "gone": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Each place whose coordinator session closed (its name), until the user names another.",
               "type": "object"
             },
             "home": {

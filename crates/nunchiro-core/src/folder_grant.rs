@@ -1111,6 +1111,11 @@ mod tests {
             format!("grep -il 'invoice due' {i}/inbox/a.eml"),
             format!("grep -iE '^(From|Subject):' {i}/inbox/a.eml"),
             format!("grep -nH -e From -e Subject {i}/inbox/a.eml"),
+            // -m only stops early: a count, read only.
+            format!("grep -m3 Subject {i}/inbox/a.eml"),
+            format!("grep -im 2 -H Subject {i}/inbox/a.eml"),
+            format!("grep --max-count=2 Subject {i}/inbox/a.eml"),
+            format!("grep --max-count 2 -e Subject {i}/inbox/a.eml"),
             format!("grep --ignore-case --regexp=x --count {i}/inbox/a.eml"),
             format!("cat -n {i}/inbox/a.eml"),
             format!("head -c 100 {i}/inbox/a.eml"),
@@ -1161,7 +1166,8 @@ mod tests {
             format!("grep -il Subject -r {i}/inbox"),
             format!("grep --recursive Subject {i}/inbox"),
             format!("grep -rS x {i}/inbox"),
-            format!("grep -m3 Subject {i}/inbox/a.eml"),
+            format!("grep -m x Subject {i}/inbox/a.eml"),
+            format!("grep --max-count=-1 Subject {i}/inbox/a.eml"),
             format!("grep -A2 Subject {i}/inbox/a.eml"),
             format!("grep --include=x Subject {i}/inbox/a.eml"),
             format!("grep -z Subject {i}/inbox/a.eml"),
@@ -1268,6 +1274,17 @@ mod tests {
         assert!(!write(format!("mkdir -p {i}/inbox/x")));
         assert!(write(format!("mkdir -p {i}/x")));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    // The brief's line is made from the hook's own lists, so the two say the same.
+    #[test]
+    fn the_brief_line_names_the_hooks_own_programs() {
+        let line = tool_rules();
+        for program in READERS {
+            assert!(line.contains(program), "{program}: {line}");
+        }
+        assert!(line.contains("mkdir -p and mv -n inside the grant"), "{line}");
+        assert!(line.contains("Recursion (-r, -R, **) and other commands ask the user"), "{line}");
     }
 
     // A file named with a leading `-` would be read as a flag by a later command: making one asks.

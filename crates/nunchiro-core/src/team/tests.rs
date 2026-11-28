@@ -217,7 +217,8 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
         "`nunchiro task loops` lists them",
         "nothing is kept or closed before their yes",
         // A folder the user names: one simple command with full paths runs without asking.
-        "use one simple command with full paths (no loops, pipes or chains)",
+        "one simple command at a time with full paths (no loops, pipes or chains)",
+        crate::folder_grant::tool_rules().as_str(),
         "When the user asked only for a draft, stop at the draft.",
     ] {
         assert!(boss.contains(part), "{part} missing in:\n{boss}");
@@ -225,7 +226,7 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
     // The send rule follows the seat's mode: with a card for every send, a send the user asked for (now or after their
     // approval) goes to its card when the draft is ready; when shell commands run unasked no card can show, so the chat
     // ask stays before a send command. Neither quotes a request's wording.
-    let card = "the Outbox card is that approval: call the send tool when the draft is ready";
+    let card = "Never ask in chat before sending. The Outbox card is the user's approval step. When the user wants something sent, including 'only with my approval', call the send tool as soon as the draft is ready, and the card asks them.";
     let chat = "ask the user with your question tool and wait for their yes before you run it";
     let (_, _, shell, _) = team
         .brief_seat(&id("Boss"), None, crate::home_lock::Mode::FullShell)

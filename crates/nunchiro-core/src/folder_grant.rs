@@ -400,12 +400,15 @@ fn read_line(command: &str, cwd: Option<&Path>, grants: &Grants) -> bool {
         p if p.is_absolute() => Some(p.to_path_buf()),
         p => cwd.filter(|c| readable(c, grants)).map(|c| c.join(p)),
     };
+    // ugrep reads a folder named to it recursively (dot files too), and with no file may search where it is.
+    let grep = program == "grep";
+    let ok = |p: &Path| readable(p, grants) && !(grep && p.is_dir());
     if paths.is_empty() {
-        return cwd.is_some_and(|c| readable(c, grants));
+        return !grep && cwd.is_some_and(|c| readable(c, grants));
     }
     paths.iter().all(|(w, glob)| {
         if !glob {
-            return place(w).is_some_and(|p| readable(&p, grants));
+            return place(w).is_some_and(|p| ok(&p));
         }
         let (dir, name) = w.rsplit_once('/').map_or((".", w.as_str()), |(d, n)| {
             (if d.is_empty() { "/" } else { d }, n)
@@ -421,8 +424,7 @@ fn read_line(command: &str, cwd: Option<&Path>, grants: &Grants) -> bool {
             entries.flatten().all(|e| {
                 let n: Vec<char> = e.file_name().to_string_lossy().chars().collect();
                 // A dot entry the pattern could match (a shell with dot globbing on) asks.
-                !wild(&pattern, &n)
-                    || n.first() != Some(&'.') && readable(&dir.join(e.file_name()), grants)
+                !wild(&pattern, &n) || n.first() != Some(&'.') && ok(&dir.join(e.file_name()))
             })
         })
     })
@@ -1069,6 +1071,10 @@ mod tests {
             format!("grep -A2 Subject {i}/inbox/a.eml"),
             format!("grep --include=x Subject {i}/inbox/a.eml"),
             format!("grep -z Subject {i}/inbox/a.eml"),
+            // ugrep reads a folder named to it recursively (dot files too), and with no file it may search the folder it is in.
+            format!("grep Subject {i}/inbox"),
+            format!("grep -l Subject {i}/in*"),
+            format!("cd {i}/inbox && grep Subject"),
             // macOS cat, head, wc and ls stop reading options at the first file: a later `-…` word is a file.
             format!("cat {i}/inbox/a.eml -x"),
             format!("head {i}/inbox/a.eml -n 3"),

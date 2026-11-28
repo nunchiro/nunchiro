@@ -978,6 +978,13 @@
           "description": "The equivalent command line (read level).",
           "type": "string"
         },
+        "extras": {
+          "description": "A plugin's shortcuts and status items, as its access lines (the sheet lists them under its parts).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "hash": {
           "description": "The hash a grant must quote, so the user approves exactly what the sheet showed.",
           "type": "string"
@@ -3589,6 +3596,11 @@
           "const": "labeled",
           "description": "An open issue or pull request has the label.",
           "type": "string"
+        },
+        {
+          "const": "mentioned",
+          "description": "An open issue or pull request mentions the owner (`@me`), once each. Anyone can mention the owner on a public\nrepository, so such a trigger always asks first.",
+          "type": "string"
         }
       ]
     },
@@ -3846,6 +3858,23 @@
         "id",
         "space",
         "verb"
+      ],
+      "type": "object"
+    },
+    "Keybinding": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "One of this plugin's commands.",
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "key"
       ],
       "type": "object"
     },
@@ -4605,6 +4634,13 @@
     "Listed": {
       "description": "One row of the Plugins page.",
       "properties": {
+        "blocked": {
+          "description": "Why the catalogue it came from blocks it (its kill list): it is off and cannot be turned on.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "error": {
           "type": [
             "string",
@@ -6242,6 +6278,13 @@
           "description": "The folder's name: a-z, 0-9, - and _ (up to 64).",
           "type": "string"
         },
+        "keybinding": {
+          "description": "Keyboard shortcuts for its commands (`Meta+Shift+KeyH`: the window's own key names). A key the window or the\nuser already holds stays theirs.",
+          "items": {
+            "$ref": "#/$defs/Keybinding"
+          },
+          "type": "array"
+        },
         "name": {
           "type": "string"
         },
@@ -6263,6 +6306,13 @@
           "description": "Values the user sets on the Plugins page; every run gets them as `settings`.",
           "items": {
             "$ref": "#/$defs/Setting"
+          },
+          "type": "array"
+        },
+        "status": {
+          "description": "Short items in the status bar; pressing one runs its command.",
+          "items": {
+            "$ref": "#/$defs/StatusItem"
           },
           "type": "array"
         },
@@ -13919,6 +13969,42 @@
           "x-stability": "window"
         },
         {
+          "description": "A bot's seat reads or changes its own memory (`nunchiro memory`): `operation` is `add` (`text` one fact;\n`topic` a topic file; `user` the shared USER.md; `from_user` the user said it), `forget` (`text`: words of the\nline) or `read` (`topic`, or the index). Nunchiro adds the date and the source; once the seat read outside\ncontent (mail, web, another MCP server) an add waits as a proposal. Refused to every caller that is no bot's\nseat. Reply: `Text`.",
+          "properties": {
+            "from_user": {
+              "default": false,
+              "type": "boolean"
+            },
+            "op": {
+              "const": "bot_memory",
+              "type": "string"
+            },
+            "operation": {
+              "type": "string"
+            },
+            "text": {
+              "default": "",
+              "type": "string"
+            },
+            "topic": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "user": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "operation"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "Ticket 993: a lead asks to `pause`, `resume` or `remove` (`change`) a schedule it may read; a card, as above.",
           "properties": {
             "change": {
@@ -16130,6 +16216,30 @@
       "required": [
         "kind",
         "project"
+      ],
+      "type": "object"
+    },
+    "StatusItem": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "One of this plugin's commands, run when the item is pressed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "description": "At most 24 characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text"
       ],
       "type": "object"
     },

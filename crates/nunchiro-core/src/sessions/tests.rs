@@ -907,6 +907,29 @@ fn a_worker_whose_shell_ends_before_the_card_is_finished() {
     assert_eq!(core.entries[&id].meta.state, SessionState::Closed);
     end(core, launch);
 }
+/// An agent that quit is shown as ended only with its card judged: until then the window would read a crash as a
+/// finished turn (a done row, a "Just finished" line) for up to `ENDED_MARK_WAIT`, then as failed.
+#[test]
+fn an_ended_agent_is_shown_ended_only_with_its_card() {
+    let (_, _, mut core, launch, id) =
+        wrapper_session_with("wrapshown", "/bin/sh", "/bin/sh", 3, true);
+    core.entries.get_mut(&id).unwrap().meta.kind = AgentKind::Claude;
+    core.refresh().unwrap();
+    assert!(core.entries[&id].agent_ended);
+    // The card still waits for the agent's last output (held here: the snapshot would judge it).
+    let entry = core.entries.get_mut(&id).unwrap();
+    entry.meta.problem = None;
+    entry.card_due = Some((
+        std::time::Instant::now() + std::time::Duration::from_secs(60),
+        Some(3),
+    ));
+    let shown = core.snapshot_session(&core.entries[&id].meta);
+    assert!(!shown.agent_ended && shown.problem.is_none(), "{shown:?}");
+    assert!(card_judged(core.entries.get_mut(&id).unwrap(), true));
+    let shown = core.snapshot_session(&core.entries[&id].meta);
+    assert!(shown.agent_ended && shown.problem.is_some(), "{shown:?}");
+    end(core, launch);
+}
 /// Ticket 512 r2: a Ctrl-C during the drain kills its `dd`, `wc` and `date` (the wrapper's INT trap does not
 /// reach its children); their empty output prints no test error onto the shell's screen, under sh and dash.
 #[test]
@@ -7660,12 +7683,11 @@ fn cancel_own_queue_uses_shared_retire() {
             assert!(!body.contains(step), "{name} repeats {step}");
         }
     }
-    // Its one definition lives in deliver.rs.
-    let deliver = include_str!("deliver.rs");
+    // The one definition lives beside the other send steps.
+    let send = include_str!("send.rs");
     assert_eq!(
-        (source.to_owned() + deliver)
-            .matches(concat!("fn ", "retire_send("))
-            .count(),
+        source.matches(concat!("fn ", "retire_send(")).count()
+            + send.matches(concat!("fn ", "retire_send(")).count(),
         1
     );
 }
@@ -10559,6 +10581,7 @@ mod gap_tests; // the gap rule
 mod home_lock_tests;
 mod home_tests; // text left in the terminal comes home
 mod lock_followups_tests; // S-m1, Q9 en-b-J7-2, ticket 1002
+mod memory_tests; // a bot's memory marks
 // Ticket 39: a core that starts stopping after the first decision (set by the hook) refuses the hand-off under
 // the lock, before it starts a target or writes any text, both when the target would be reused and when it
 // would start. (The check before the first decision: `http_handoff_refused_while_stopping`.)

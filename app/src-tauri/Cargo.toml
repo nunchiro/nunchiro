@@ -12,7 +12,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 # v25-19: `unstable` is Tauri's child-webview API (Window::add_child), approved by the coordinator for the browser view.
-tauri = { version = "2", features = ["tray-icon", "unstable"] }
+tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6", "dynamic-acl", "tray-icon", "unstable"] } # no "compression": the UI is served as stored, not inflated on each launch
 serde_json = "1"
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
@@ -31,7 +31,7 @@ semver = "1"
 
 # v1a-67: Tauri's mock runtime for the font commands' IPC test (a feature of the same crate, no new crate).
 [dev-dependencies]
-tauri = { version = "2", features = ["tray-icon", "unstable", "test"] }
+tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6", "dynamic-acl", "tray-icon", "unstable", "test"] }
 # Ticket 1107: the feed tests make their own minisign key (Ed25519) and encode it as tauri does; both are already in
 # the tree (rustls's ring, the updater's base64).
 ring = "0.17"

@@ -170,6 +170,7 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
     {
         let out = match verdict {
             nunchiro_core::folder_grant::Verdict::Allow(why) => hook_output("allow", why),
+            nunchiro_core::folder_grant::Verdict::Ask(why) => hook_output("ask", why),
             nunchiro_core::folder_grant::Verdict::Deny(why) => hook_output("deny", why),
         };
         println!("{out}");

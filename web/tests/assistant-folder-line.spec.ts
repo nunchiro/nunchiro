@@ -114,3 +114,27 @@ test('folder_offer_recall: a prompt brought back with a real Up key offers no fo
   await expect.poll(() => w.ops('send_text').length).toBe(1);
   expect(w.ops('folder_offer')).toHaveLength(0);
 });
+
+test('folder_offer_trusted_paste: a real paste (trusted insertFromPaste) leaves the box untyped @chromium', async ({ page, context, chatCore }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const a = chatCore.chat('a', true, false, 'p');
+  const w = record(page);
+  await openChat(page, a.id);
+  const box = page.locator('#composer');
+  await box.evaluate((el) => {
+    (window as unknown as { seen: unknown[] }).seen = [];
+    el.addEventListener('beforeinput', (e) =>
+      (window as unknown as { seen: unknown[] }).seen.push([e.isTrusted, (e as InputEvent).inputType]),
+    );
+  });
+  await box.click();
+  await box.pressSequentially('file them in ');
+  await page.evaluate((t) => navigator.clipboard.writeText(t), '/Users/someone/Documents/Pasted');
+  await box.press('ControlOrMeta+V');
+  await expect(box).toHaveValue('file them in /Users/someone/Documents/Pasted');
+  // The paste came from the browser itself, not a script: the TYPED list, not the trust check, keeps it out.
+  expect(await page.evaluate(() => (window as unknown as { seen: unknown[] }).seen)).toContainEqual([true, 'insertFromPaste']);
+  await box.press('Enter');
+  await expect.poll(() => w.ops('send_text').length).toBe(1);
+  expect(w.ops('folder_offer')).toHaveLength(0);
+});

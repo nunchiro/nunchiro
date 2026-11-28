@@ -218,14 +218,26 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
         "nothing is kept or closed before their yes",
         // A folder the user names: one simple command with full paths runs without asking.
         "use one simple command with full paths (no loops, pipes or chains)",
-        // The card is the user's yes: a reply the user wants sent goes to its card as soon as the draft is ready, with no
-        // second ask in chat; a reply the user only wants drafted stops at the draft.
-        "make the send call as soon as the draft is ready and let its card ask",
-        "do not also ask in chat",
         "When the user asked only for a draft, stop at the draft.",
-        "\"Do not send it without my approval\" asks for that card: never answer it with \"tell me to send it\"",
     ] {
         assert!(boss.contains(part), "{part} missing in:\n{boss}");
+    }
+    // The send rule follows the seat's mode: with a card for every send, a send the user asked for (now or after their
+    // approval) goes to its card when the draft is ready; when shell commands run unasked no card can show, so the chat
+    // ask stays before a send command. Neither quotes a request's wording.
+    let card = "the Outbox card is that approval: call the send tool when the draft is ready";
+    let chat = "ask the user with your question tool and wait for their yes before you run it";
+    let (_, _, shell, _) = team
+        .brief_seat(&id("Boss"), None, crate::home_lock::Mode::FullShell)
+        .unwrap();
+    assert!(boss.contains(card) && !boss.contains(chat), "{boss}");
+    assert!(shell.contains(chat) && !shell.contains(card), "{shell}");
+    for b in [&boss, &shell] {
+        assert!(
+            !b.to_lowercase()
+                .contains("do not send it without my approval"),
+            "{b}"
+        );
     }
     // Ticket 1003: no open loop, no block; the open ones are quoted to the Home lead as they are now, and to no one else.
     assert!(!boss.contains("Open loops kept by Nunchiro"), "{boss}");

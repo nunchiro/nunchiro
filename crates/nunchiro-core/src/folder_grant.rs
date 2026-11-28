@@ -141,10 +141,20 @@ fn paths(line: &str) -> Vec<String> {
                 word.push(c[i]);
                 i += 1;
             }
-            out.push(
-                word.trim_end_matches(|ch: char| ".,;:!?)]}>\"'`".contains(ch))
-                    .to_string(),
-            );
+            // `/a/My Orders/2026`: the next word goes on with the path, so this word is not the path; none.
+            let next: String = c[i..]
+                .iter()
+                .skip(1)
+                .take_while(|ch| !ch.is_whitespace())
+                .collect();
+            let goes_on =
+                c.get(i) == Some(&' ') && next.contains('/') && !next.starts_with(['/', '~']);
+            if !goes_on {
+                out.push(
+                    word.trim_end_matches(|ch: char| ".,;:!?)]}>\"'`".contains(ch))
+                        .to_string(),
+                );
+            }
             continue;
         }
         i += 1;
@@ -259,6 +269,7 @@ fn writable(path: &Path, grants: &Grants) -> bool {
         !m.file_type().is_symlink() && (m.is_dir() || m.nlink() == 1)
     });
     plain
+        && !dashed(path)
         && landing(path).is_some_and(|p| {
             grants.granted.iter().any(|g| p.starts_with(g))
                 && !grants.removed.iter().any(|r| {
@@ -466,8 +477,12 @@ fn read_line(command: &str, cwd: Option<&Path>, grants: &Grants) -> bool {
         std::fs::read_dir(&dir).is_ok_and(|entries| {
             entries.flatten().all(|e| {
                 let n: Vec<char> = e.file_name().to_string_lossy().chars().collect();
-                // A dot entry the pattern could match (a shell with dot globbing on) asks.
-                !wild(&pattern, &n) || n.first() != Some(&'.') && ok(&dir.join(e.file_name()))
+                // A dot entry the pattern matches (a shell with dot globbing on) asks, and so does a `-` entry from a
+                // relative glob: it would reach the program as a flag.
+                !wild(&pattern, &n)
+                    || n.first() != Some(&'.')
+                        && !(n.first() == Some(&'-') && !w.contains('/'))
+                        && ok(&dir.join(e.file_name()))
             })
         })
     })
@@ -498,7 +513,10 @@ fn grep_args<'a>(args: &'a [(String, bool)], paths: &mut Vec<&'a (String, bool)>
     let (mut ended, mut it) = (false, args.iter());
     while let Some(arg) = it.next() {
         let w = arg.0.as_str();
-        if ended || arg.1 || !w.starts_with('-') || w == "-" {
+        // A pattern is never a glob: the shell would expand it into file names that grep then reads.
+        if !ended && arg.1 && w.starts_with('-') {
+            return None;
+        } else if ended || arg.1 || !w.starts_with('-') || w == "-" {
             free.push(arg);
         } else if w == "--" {
             ended = true;
@@ -506,7 +524,9 @@ fn grep_args<'a>(args: &'a [(String, bool)], paths: &mut Vec<&'a (String, bool)>
             match long.split_once('=') {
                 Some(("regexp", _)) => given = true,
                 None if long == "regexp" => {
-                    it.next()?;
+                    if it.next()?.1 {
+                        return None;
+                    }
                     given = true;
                 }
                 None if LONG.contains(&long) || long == "no-messages" => {}
@@ -519,8 +539,8 @@ fn grep_args<'a>(args: &'a [(String, bool)], paths: &mut Vec<&'a (String, bool)>
                     if !flags[..at].chars().all(|c| SHORT.contains(c)) {
                         return None;
                     }
-                    if at + 1 == flags.len() {
-                        it.next()?;
+                    if at + 1 == flags.len() && it.next()?.1 {
+                        return None;
                     }
                     given = true;
                 }
@@ -530,7 +550,7 @@ fn grep_args<'a>(args: &'a [(String, bool)], paths: &mut Vec<&'a (String, bool)>
         }
     }
     let skip = usize::from(!given);
-    if free.len() < skip {
+    if free.len() < skip || free.first().is_some_and(|p| !given && p.1) {
         return None;
     }
     paths.extend(free.into_iter().skip(skip));
@@ -602,7 +622,14 @@ fn into<'a>(command: &'a str, cwd: Option<&Path>, grants: &Grants) -> Option<(Pa
 /// Why the hook lets a call run, or refuses it; `None` leaves the call to the lock's own rules.
 pub enum Verdict {
     Allow(&'static str),
+    Ask(&'static str),
     Deny(&'static str),
+}
+
+/// A name on the path starts with `-`: a later command would read it as a flag (`grep -l x -*` became `-R`).
+fn dashed(path: &Path) -> bool {
+    path.components()
+        .any(|c| c.as_os_str().to_str().is_none_or(|n| n.starts_with('-')))
 }
 
 /// The hook's grant rules for one call: Write, Edit, the plain file line and a plain read line (`read_line`, from the
@@ -655,6 +682,9 @@ pub fn decide(tool: &str, input: &Value, cwd: Option<&Path>, grants: &Grants) ->
     }
     const GIVEN: &str = "Home seat: a folder the owner gave for this conversation";
     match tool {
+        "Write" | "Edit" if target.is_some_and(dashed) => Some(Verdict::Ask(
+            "Home seat: a name starting with - would be read as a flag later",
+        )),
         "Write" | "Edit" if target.is_some_and(|t| writable(t, grants)) => {
             Some(Verdict::Allow(GIVEN))
         }
@@ -780,6 +810,22 @@ mod tests {
             .is_empty(),
             "cut at the space: {r}/My does not exist"
         );
+        // Even when the cut part exists: the next word goes on with the path, so the path is not this word.
+        std::fs::create_dir_all(root.join("My")).unwrap();
+        assert!(
+            named(
+                &format!("file them in {r}/My Orders/2026 now"),
+                &home,
+                &core
+            )
+            .is_empty(),
+            "the path goes on past the space"
+        );
+        assert_eq!(
+            named(&format!("file them in {r}/My and then stop"), &home, &core),
+            vec![root.join("My")]
+        );
+        std::fs::remove_dir(root.join("My")).unwrap();
         for typed in [
             format!("file them in \"{r}/My Orders\" now"),
             format!("file them in '{r}/My Orders'."),
@@ -1042,6 +1088,11 @@ mod tests {
         std::fs::write(outside.join("secret.txt"), "x").unwrap();
         std::os::unix::fs::symlink(outside.join("secret.txt"), inside.join("inbox/link.eml"))
             .unwrap();
+        // A file the seat could name `-R`: a relative glob would hand it to the program as a flag.
+        std::fs::create_dir_all(inside.join("dash")).unwrap();
+        for f in ["dash/-R", "dash/a.txt"] {
+            std::fs::write(inside.join(f), "Subject: x\n").unwrap();
+        }
         let grants = Grants {
             granted: vec![inside.clone()],
             removed: vec![],
@@ -1130,6 +1181,14 @@ mod tests {
             format!("cat {i}/sub/*"),
             format!("cat {i}/**/a.eml"),
             "cat =ls".to_string(),
+            // A glob in grep's pattern place is expanded by the shell into file names grep then reads.
+            format!("grep -v {o}/* {i}/inbox/a.eml"),
+            format!("grep -h -v -e {o}/* {i}/inbox/a.eml"),
+            format!("grep --regexp {o}/* {i}/inbox/a.eml"),
+            format!("grep --regexp={o}/* {i}/inbox/a.eml"),
+            format!("grep -e{o}/* {i}/inbox/a.eml"),
+            format!("grep -v /etc/* {i}/inbox/a.eml"),
+            format!("grep -c {o}/secret.tx? {i}/inbox/a.eml"),
             format!("find {i}/inbox"),
             format!("sed -n 1p {i}/inbox/a.eml"),
             format!("tail -f {i}/inbox/a.eml"),
@@ -1162,6 +1221,11 @@ mod tests {
             format!("cd {i}/in* && cat a.eml"),
             "cd inbox && wc -l a.eml".to_string(), // a relative cd follows CDPATH
             format!("cd {i}/inbox && grep -l Subject *.eml"), // matches link.eml, a link out
+            // A relative glob that matches a name starting with `-` hands it over as a flag.
+            format!("cd {i}/dash && grep -l Subject -*"),
+            format!("cd {i}/dash && grep -l Subject *"),
+            format!("cd {i}/dash && ls -*"),
+            format!("cd {i}/dash && cat *"),
         ] {
             assert!(!run(&line, &root, &grants), "{line}");
         }
@@ -1203,6 +1267,44 @@ mod tests {
         };
         assert!(!write(format!("mkdir -p {i}/inbox/x")));
         assert!(write(format!("mkdir -p {i}/x")));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // A file named with a leading `-` would be read as a flag by a later command: making one asks.
+    #[test]
+    fn a_name_starting_with_a_dash_asks() {
+        let root = scratch("dashname");
+        std::fs::create_dir_all(root.join("run/inbox")).unwrap();
+        std::fs::write(root.join("run/inbox/a.eml"), "x").unwrap();
+        let grants = Grants {
+            granted: vec![root.join("run")],
+            removed: vec![],
+        };
+        let r = root.join("run").display().to_string();
+        let ask = |tool: &str, input: Value| {
+            matches!(decide(tool, &input, None, &grants), Some(Verdict::Ask(_)))
+        };
+        assert!(ask("Write", json!({"file_path": format!("{r}/inbox/-R")})));
+        assert!(ask("Edit", json!({"file_path": format!("{r}/-L/x.txt")})));
+        let allowed = |line: String| {
+            matches!(
+                decide("Bash", &json!({"command": line}), None, &grants),
+                Some(Verdict::Allow(_))
+            )
+        };
+        assert!(!allowed(format!("mv -n {r}/inbox/a.eml {r}/inbox/-R")));
+        assert!(!allowed(format!("mkdir -p {r}/-R")));
+        assert!(!allowed(format!("mkdir -p {r}/x/-L/y")));
+        assert!(allowed(format!("mkdir -p {r}/x-y")));
+        assert!(matches!(
+            decide(
+                "Write",
+                &json!({"file_path": format!("{r}/inbox/b-c.eml")}),
+                None,
+                &grants
+            ),
+            Some(Verdict::Allow(_))
+        ));
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -573,15 +573,17 @@ impl Team {
         id: &str,
         task: Option<&str>,
     ) -> Result<(Teammate, PathBuf, String), String> {
-        self.brief_seat(id, task)
+        self.brief_seat(id, task, crate::home_lock::Mode::Ask)
             .map(|(mate, project, prompt, _)| (mate, project, prompt))
     }
     /// `brief`, and whether the bot's first chat was over when the brief was written (it had written its SOUL file):
     /// the open that sends this brief ends the first chat by that, not by a later look at the file (`open_seat`).
+    /// `mode`: the Home seat mode, which says whether a shell send can show a card.
     pub(crate) fn brief_seat(
         &self,
         id: &str,
         task: Option<&str>,
+        mode: crate::home_lock::Mode,
     ) -> Result<(Teammate, PathBuf, String, bool), String> {
         let all = self.list()?;
         let mate = all
@@ -608,6 +610,7 @@ impl Team {
             &quote(&self.user()),
             &others,
             &brief_end(task, first.as_ref(), &self.soul(&mate.id)),
+            mode == crate::home_lock::Mode::FullShell,
         );
         // Ticket 990 slice h: the notes the user accepted that this teammate reads (about the user, its place's, and
         // its role's: the lead's, or its own name as a role).
@@ -843,6 +846,7 @@ fn brief_text(
     user_facts: &str,
     others: &[&Teammate],
     last: &str,
+    shell_unasked: bool,
 ) -> String {
     // Ticket 990: who leads and who is led. A lead reads its team with each one's job; the others read who leads.
     let lead = others.iter().find(|o| o.lead).map(|o| o.name.as_str());
@@ -869,16 +873,25 @@ fn brief_text(
              - Which project needs the user, and every number you give: `nunchiro task digest` and `nunchiro task list --all-places`, run now. You read other projects; you change nothing there (a goal for a project's lead goes through the user's card: `nunchiro task goal`).\n\
              - A question for the user is never a line in your chat: ask it with your question tool, so it is a card that waits for them."
         };
+        // The Outbox card is the user's yes; in "Full access, shell included" a shell command runs with no card, so a
+        // send command keeps the chat ask there.
+        let send = if shell_unasked {
+            "In your current mode shell commands run without a card, so before a send command ask the user with your question tool and wait for their yes before you run it."
+        } else {
+            "When the user asks you to send, now or after their approval, the Outbox card is that approval: call the send tool when the draft is ready and let the card ask, with no ask in chat first."
+        };
         // Ticket 1002 lane 4: the chief of staff's mail and calendar duties, for a Claude Home lead only (the seat
         // lock that backs them is Claude-only in v1).
         let duties = if t.project.is_none() && t.kind == AgentKind::Claude {
-            "\n- You are the user's chief of staff for mail and calendar, read only. Triage the inbox: what needs the user, what can wait. For each mail that needs a reply, stage one reply draft with `nunchiro outbox stage`, one card per mail. Give the day's calendar, its overlaps and what to prepare for each meeting; a new or moved event is an Outbox card too. A reminder is a schedule proposal (`nunchiro schedule propose`). Work for a project goes to its lead only as a goal card (`nunchiro task goal`).\n\
+            format!(
+                "\n- You are the user's chief of staff for mail and calendar, read only. Triage the inbox: what needs the user, what can wait. For each mail that needs a reply, stage one reply draft with `nunchiro outbox stage`, one card per mail. Give the day's calendar, its overlaps and what to prepare for each meeting; a new or moved event is an Outbox card too. A reminder is a schedule proposal (`nunchiro schedule propose`). Work for a project goes to its lead only as a goal card (`nunchiro task goal`).\n\
              - A folder the user names in a message is yours to read and write for this conversation. Inside it, use one simple command with full paths (no loops, pipes or chains): one `ls`, `cat`, `grep`, `head` or `wc`, one `mkdir -p`, one `mv -n`. Those run without asking; anything else asks the user.\n\
-             - Every outward action goes through `nunchiro outbox stage`, or a send command the user named for it (that command asks the user on its own card). The card is the user's yes, so do not also ask in chat: when the user asked for a reply to be sent, now or after their approval, make the send call as soon as the draft is ready and let its card ask. \"Do not send it without my approval\" asks for that card: never answer it with \"tell me to send it\". When the user asked only for a draft, stop at the draft. A send happens only after the user's yes on that card, and only as the exact staged call (Gmail send_message, calendar create_event). Never reply or forward yourself. If you have no mail or calendar tools and the user named no send command, say so, and never use another route (a shell command, another app, another agent).\n\
+             - Every outward action goes through `nunchiro outbox stage`, or a send command the user named for it. {send} When the user asked only for a draft, stop at the draft. A send happens only after the user's yes, and only as the exact staged call (Gmail send_message, calendar create_event). Never reply or forward yourself. If you have no mail or calendar tools and the user named no send command, say so, and never use another route (a shell command, another app, another agent).\n\
              - Every number in a brief (needs you, failed runs, outbox, open loops) comes only from `nunchiro task digest` and `nunchiro schedule list`, run now.\n\
              - The user's promises and what the user waits for are open loops, kept by Nunchiro and not in your memory file: `nunchiro task loops` lists them, and a brief gives their counts (overdue, waiting) and names the overdue ones. When the user promises something or starts waiting for someone, ask to keep it: `nunchiro task promise|waiting \"<what>\" --who \"<name>\" [--due YYYY-MM-DD]`. When you find that one is done (a reply came), ask to close it: `nunchiro task loop-close <id> \"<why>\"`. Both are the user's cards; nothing is kept or closed before their yes."
+            )
         } else {
-            ""
+            String::new()
         };
         format!(
             "\n## You lead this place\n{work}{duties}\n\
@@ -1094,7 +1107,8 @@ pub(crate) fn open_seat(
     let team = Team::open(&home);
     // Ticket 1005: the memory is masked on disk before the brief quotes it; the room and a card say what was found.
     let memory = team.check_memory(id);
-    let (mate, project, prompt, first_over) = team.brief_seat(id, task)?;
+    let mode = lock()?.home_mode();
+    let (mate, project, prompt, first_over) = team.brief_seat(id, task, mode)?;
     let prompt = match opener {
         // Ticket 1130 B-L3: only a lead takes over a handover; another teammate's new conversation gets its brief alone.
         Opener::Fresh(_) if mate.lead => format!("{prompt}\n\n{TAKEOVER}"),

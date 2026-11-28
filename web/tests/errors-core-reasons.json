@@ -604,5 +604,6 @@
  "{} is not exactly the reviewed commit {} with no uncommitted change: the judge did not run and nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
  "{} changed while the judge ran (its commit or its files): nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
  "the judge `{}` failed (exit {}){}: nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
- "the judge does not run in {}: it holds {}, which a judge may never reach; nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge"
+ "the judge does not run in {}: it holds {}, which a judge may never reach; nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
+ "the goal run stopped at {}: no new seat starts for it; wrap up the open tasks and write the report": "agent: only a coordinator's `nunchiro task staff` gets it; the window sends no staff"
 }

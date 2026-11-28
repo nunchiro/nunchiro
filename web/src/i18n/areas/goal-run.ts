@@ -2,6 +2,9 @@
 // only until the translation pass.
 declare module '../index' {
   interface AreaKeys {
+    'goal.card.whyStopped': true;
+    'goal.card.stoppedAt': true;
+    'goal.line.stopped': true;
     'goal.chip.ask': true;
     'goal.chip.judge': true;
     'goal.chip.just': true;
@@ -32,6 +35,9 @@ declare module '../index' {
 }
 
 export const en = {
+  'goal.card.whyStopped': "Posted because the stop time came before the judge passed.",
+  'goal.card.stoppedAt': "Stopped at {at}: no new seats; open tasks are finished or parked",
+  'goal.line.stopped': "Goal run stopped at {at} \u00b7 the coordinator wraps up and reports",
   'goal.chip.ask': "This looks like a goal run: set a judge?",
   'goal.chip.judge': "Set a judge",
   'goal.chip.just': "Just do it",

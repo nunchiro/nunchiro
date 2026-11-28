@@ -2875,6 +2875,24 @@
             "string",
             "null"
           ]
+        },
+        "stop_at": {
+          "description": "When `stop` comes (ms), set at the start: the first such local time after it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stopped": {
+          "description": "The core reached `stop_at` with the run not ended: no new seats; the coordinator wraps up and reports.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [

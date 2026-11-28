@@ -35,6 +35,12 @@ pub struct Direction {
     /// The judge passed and the coordinator said done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<u64>,
+    /// When `stop` comes (ms), set at the start: the first such local time after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_at: Option<u64>,
+    /// The core reached `stop_at` with the run not ended: no new seats; the coordinator wraps up and reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<u64>,
 }
 
 impl Direction {
@@ -46,6 +52,28 @@ impl Direction {
     pub fn runs(&self) -> bool {
         self.started.is_some() && self.ended.is_none()
     }
+    /// Its stop time has come at `now` while it runs: no new seat starts for it.
+    pub fn past_stop(&self, now: u64) -> bool {
+        self.runs() && self.stop_at.is_some_and(|t| now >= t)
+    }
+}
+
+/// Local offset in seconds at a unix second (`usage::local_offset` in the core, a fixed one in a test).
+pub type Offset<'a> = &'a dyn Fn(i64) -> i64;
+
+fn stop_of(stop: Option<&str>, started: u64, offset: Offset) -> Option<u64> {
+    stop.and_then(|s| crate::schedule::next_at(s, started, offset).ok())
+}
+
+/// The core's own stop line to the coordinator when the stop time comes.
+pub fn stop_line(d: &Direction) -> String {
+    format!(
+        "The goal run's stop time{} has come: no new seat starts for it. Wrap up: finish or park the open tasks, then write the report.",
+        d.stop
+            .as_deref()
+            .map(|s| format!(" {s}"))
+            .unwrap_or_default()
+    )
 }
 
 fn stop_time(stop: &str) -> Result<Option<String>, String> {
@@ -91,23 +119,30 @@ pub fn draft(
     done: &[String],
     stop: Option<&str>,
     now: u64,
+    offset: Offset,
 ) -> Result<Direction, String> {
-    if p.direction.as_ref().is_some_and(Direction::runs) {
+    if p.direction
+        .as_ref()
+        .is_some_and(|d| d.runs() && d.stopped.is_none())
+    {
         return Err(
             "a goal run is under way here: finish it first (`nunchiro task goal-done`)".into(),
         );
     }
     let act = p.unattended == "act";
+    let stop = stop_time(stop.unwrap_or_default())?;
     Ok(Direction {
         goal: goal_of(goal)?,
         done: done_of(done)?,
         judge: None,
-        stop: stop_time(stop.unwrap_or_default())?,
+        stop_at: act.then(|| stop_of(stop.as_deref(), now, offset)).flatten(),
+        stop,
         by: by.into(),
         at: now,
         started: act.then_some(now),
         report: act,
         ended: None,
+        stopped: None,
     })
 }
 
@@ -119,6 +154,7 @@ pub fn start(
     done: &[String],
     stop: Option<&str>,
     now: u64,
+    offset: Offset,
 ) -> Result<Direction, String> {
     if !d.waits() {
         return Err("this direction has already started".into());
@@ -134,6 +170,7 @@ pub fn start(
         d.stop = stop_time(stop)?;
     }
     d.started = Some(now);
+    d.stop_at = stop_of(d.stop.as_deref(), now, offset);
     Ok(d)
 }
 
@@ -159,6 +196,8 @@ pub fn sentence(d: &Direction, judge: Option<&str>) -> String {
 mod tests {
     use super::*;
 
+    const UTC: fn(i64) -> i64 = |_| 0;
+
     fn rules(unattended: &str) -> Place {
         Place {
             unattended: unattended.into(),
@@ -176,45 +215,67 @@ mod tests {
             &done,
             Some("07:00"),
             5,
+            &UTC,
         )
         .unwrap();
         assert!(d.waits() && !d.report && !d.runs());
         assert_eq!(d.done, ["rows findable"]);
         assert_eq!(d.stop.as_deref(), Some("07:00"));
-        let a = draft(&rules("act"), "s1", "Search ships", &[], None, 5).unwrap();
+        let a = draft(&rules("act"), "s1", "Search ships", &[], None, 5, &UTC).unwrap();
         assert!(
             a.runs() && a.report,
             "act: started at once, posted as a report"
         );
         // Bad drafts are refused.
-        assert!(draft(&rules("card"), "s1", " ", &[], None, 5).is_err());
-        assert!(draft(&rules("card"), "s1", "g", &[], Some("7pm"), 5).is_err());
-        assert!(draft(&rules("card"), "s1", "g", &vec!["x".into(); 9], None, 5).is_err());
+        assert!(draft(&rules("card"), "s1", " ", &[], None, 5, &UTC).is_err());
+        assert!(draft(&rules("card"), "s1", "g", &[], Some("7pm"), 5, &UTC).is_err());
+        assert!(
+            draft(
+                &rules("card"),
+                "s1",
+                "g",
+                &vec!["x".into(); 9],
+                None,
+                5,
+                &UTC
+            )
+            .is_err()
+        );
         // A run under way is never replaced; a waiting draft is.
         let mut p = rules("card");
         p.direction = Some(a);
-        assert!(draft(&p, "s1", "other", &[], None, 6).is_err());
+        assert!(draft(&p, "s1", "other", &[], None, 6, &UTC).is_err());
         p.direction = Some(d.clone());
-        assert!(draft(&p, "s1", "other", &[], None, 6).is_ok());
+        assert!(draft(&p, "s1", "other", &[], None, 6, &UTC).is_ok());
     }
 
     #[test]
     fn start_takes_the_users_edits_once() {
-        let d = draft(&rules("card"), "s1", "Search ships", &[], Some("07:00"), 5).unwrap();
+        let d = draft(
+            &rules("card"),
+            "s1",
+            "Search ships",
+            &[],
+            Some("07:00"),
+            5,
+            &UTC,
+        )
+        .unwrap();
         let s = start(
             &d,
             "Search ships, keyboard first",
             &["8 languages".into()],
             Some(""),
             9,
+            &UTC,
         )
         .unwrap();
         assert_eq!(
             (s.goal.as_str(), s.done.len(), s.stop.as_deref(), s.started),
             ("Search ships, keyboard first", 1, None, Some(9))
         );
-        assert!(start(&s, "", &[], None, 10).is_err(), "started once");
-        let kept = start(&d, "", &[], None, 9).unwrap();
+        assert!(start(&s, "", &[], None, 10, &UTC).is_err(), "started once");
+        let kept = start(&d, "", &[], None, 9, &UTC).unwrap();
         assert_eq!(
             (kept.goal.as_str(), kept.stop.as_deref()),
             ("Search ships", Some("07:00"))
@@ -226,5 +287,33 @@ mod tests {
                 && line.contains("goal-done"),
             "{line}"
         );
+    }
+
+    /// A run with a stop time one minute ahead: staffing is open before it and closed after it (an injected clock).
+    #[test]
+    fn a_run_closes_to_new_seats_at_its_stop_time() {
+        // 08:59:00 UTC on some day; the stop is 09:00.
+        let day = 20_000u64 * 86_400_000;
+        let now = day + (8 * 60 + 59) * 60_000;
+        let d = draft(
+            &rules("act"),
+            "s1",
+            "Docs pass",
+            &[],
+            Some("09:00"),
+            now,
+            &UTC,
+        )
+        .unwrap();
+        assert_eq!(d.stop_at, Some(day + 9 * 60 * 60_000));
+        assert!(!d.past_stop(now + 30_000));
+        assert!(d.past_stop(now + 61_000));
+        assert!(stop_line(&d).contains("09:00") && stop_line(&d).contains("write the report"));
+        // Ended (the judge passed first): never past its stop.
+        let ended = Direction {
+            ended: Some(now + 10_000),
+            ..d.clone()
+        };
+        assert!(!ended.past_stop(now + 61_000));
     }
 }

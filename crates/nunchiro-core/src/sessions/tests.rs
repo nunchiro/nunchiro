@@ -12194,3 +12194,47 @@ fn the_users_coordinator_decides_and_an_old_lead_still_does() {
     assert!(!decides(&core, &coordinator));
     end_family(core, launches);
 }
+
+/// A goal run's stop time, with an injected clock: before it nothing happens; once it comes the run is marked stopped,
+/// once, the coordinator hears to wrap up and report, and no new seat may start for it (`past_stop`, which `task staff`
+/// reads). The seats at work are left alone.
+#[test]
+fn a_goal_run_stops_at_its_stop_time() {
+    let (mut core, launches, [coordinator, _, _, _]) = family("goal-stop");
+    let place = fs::canonicalize(&core.home).unwrap();
+    let ledger = crate::ledger::Ledger::open(&core.home);
+    let utc = |_: i64| 0;
+    // One minute before 09:00 UTC, a run that stops at 09:00 starts at once (act, then report).
+    let day = 20_000u64 * 86_400_000;
+    let now = day + (8 * 60 + 59) * 60_000;
+    ledger
+        .set_rule(&place, |p| {
+            p.unattended = "act".into();
+            p.coordinator = Some(coordinator.id.clone());
+            p.direction = Some(crate::ledger::goal::draft(
+                p,
+                &coordinator.id,
+                "Docs pass",
+                &[],
+                Some("09:00"),
+                now,
+                &utc,
+            )?);
+            Ok(())
+        })
+        .unwrap();
+    let d = || ledger.place(&place).direction.unwrap();
+    core.goal_stops(now + 30_000);
+    assert!(d().stopped.is_none() && !d().past_stop(now + 30_000));
+    core.goal_stops(now + 61_000);
+    assert_eq!(d().stopped, Some(now + 61_000));
+    assert!(d().past_stop(now + 61_000), "no new seat for it");
+    core.goal_stops(now + 120_000);
+    assert_eq!(d().stopped, Some(now + 61_000), "marked once");
+    let lines = crate::room::Log::open(&core.home, &place)
+        .find(|m| m.body.contains("stop time 09:00 has come"))
+        .unwrap();
+    assert_eq!(lines.len(), 1, "one line to the coordinator");
+    assert!(lines[0].body.contains("write the report"));
+    end_family(core, launches);
+}

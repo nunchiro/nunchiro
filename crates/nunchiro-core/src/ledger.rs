@@ -787,6 +787,24 @@ impl Ledger {
             .map(|(place, _)| place)
     }
 
+    /// Goal runs whose stop time has come at `now`: each is marked stopped (once) and returned with its place.
+    pub fn stop_goal_runs(&self, now: u64) -> Result<Vec<(PathBuf, goal::Direction)>, String> {
+        self.change(|s| {
+            let mut out = vec![];
+            for (place, p) in s.places.iter_mut() {
+                if let Some(d) = p.direction.as_mut()
+                    && d.stopped.is_none()
+                    && d.past_stop(now)
+                {
+                    d.stopped = Some(now);
+                    out.push((place.clone(), d.clone()));
+                }
+            }
+            let changed = !out.is_empty();
+            Ok((out, changed))
+        })
+    }
+
     /// Every session the user made a coordinator.
     pub fn coordinators(&self) -> Vec<String> {
         self.coordinator_map().into_values().collect()

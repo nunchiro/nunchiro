@@ -14,11 +14,13 @@ import { setPlace, useTasks, type Place } from './tasks';
 /** Words that say the work runs while the user is away or until it is finished. */
 const AWAY = /\b(while (i'?m|i am) (away|out|asleep|gone)|tonight|overnight|all night|by (the )?morning|until (it'?s |it is )?(done|finished|complete))\b/i;
 
-/** A goal run's signals in `text`: away words, or the names of two or more other open sessions of the project. */
-export function goalSignal(text: string, others: Session[]): boolean {
+/** A goal run's signals in `text`: away words, or two or more of the project's other open sessions and open tasks
+ *  named. */
+export function goalSignal(text: string, others: Session[], tasks: string[] = []): boolean {
   if (AWAY.test(text)) return true;
   const low = text.toLowerCase();
-  return others.filter((s) => agentState(s) === 'running' && sessionName(s).length >= 4 && low.includes(sessionName(s).toLowerCase())).length >= 2;
+  const names = [...others.filter((s) => agentState(s) === 'running').map(sessionName), ...tasks].map((n) => n.toLowerCase()).filter((n) => n.length >= 4);
+  return new Set(names.filter((n) => low.includes(n))).size >= 2;
 }
 
 /** What "Set a judge" (or Enter while the chip shows) adds to the message: the core's direction step, for the agent. */
@@ -129,20 +131,22 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
     window.addEventListener('keydown', on, true);
     return () => window.removeEventListener('keydown', on, true);
   }, [waits]);
-  if (!d || d.ended || (d.started && !d.report) || (d.report && hidden === d.at)) return null;
+  // A started run shows again as a report: at once under act-then-report, or when its stop time came.
+  if (!d || d.ended || (d.started && !d.report && !d.stopped) || (!waits && hidden === d.at)) return null;
+  const kind = waits ? 'waits' : d.stopped ? 'stopped' : 'report';
   const edit = () => (setFields({ goal: d.goal, done: (d.done ?? []).join('\n'), judge, stop: d.stop ?? '' }), setEditing(true));
   const budget = [t('goal.card.seats', { n: place?.cap ?? 4 }), place?.turn_budget === 0 ? null : t('goal.card.turns', { n: place?.turn_budget ?? 150 }), d.stop ? t('goal.card.stop', { at: d.stop }) : null].filter(Boolean).join(' · ');
   return (
-    <div className="coord-after" data-direction={waits ? 'waits' : 'report'}>
+    <div className="coord-after" data-direction={kind}>
       <p className="coord-line" role="status">
         <GoalIcon />
-        <span>{t(waits ? 'goal.line.card' : 'goal.line.report')}</span>
+        <span>{kind === 'stopped' ? t('goal.line.stopped', { at: d.stop ?? '' }) : t(waits ? 'goal.line.card' : 'goal.line.report')}</span>
       </p>
       <div className="dir-card" ref={box} role="group" aria-label={t('goal.card.title')}>
         <div className="dir-head">
           <GoalIcon />
           <b>{t('goal.card.title')}</b>
-          <span className="dim">{t(waits ? 'goal.card.waits' : 'goal.card.started')}</span>
+          <span className="dim">{kind === 'stopped' ? t('goal.card.stoppedAt', { at: d.stop ?? '' }) : t(waits ? 'goal.card.waits' : 'goal.card.started')}</span>
         </div>
         <dl className="dir-rows">
           <dt>{t('goal.card.goal')}</dt>
@@ -177,7 +181,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
           <dd>{place && asksOf(t, place)}</dd>
         </dl>
         <div className="dir-foot">
-          <span className="dim">{failed ? t('lead.way.failed') : t(waits ? 'goal.card.why' : 'goal.card.whyAct')}</span>
+          <span className="dim">{failed ? t('lead.way.failed') : kind === 'stopped' ? t('goal.card.whyStopped') : t(waits ? 'goal.card.why' : 'goal.card.whyAct')}</span>
           {waits ? (
             <>
               {!editing && (

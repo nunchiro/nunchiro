@@ -62,6 +62,33 @@ impl Sessions {
         }
         crate::events::tasks(&place);
     }
+    /// A goal run's stop time came (`now`): the coordinator hears it in its room (wrap up, finish or park the open
+    /// tasks, report) and the window draws the card again as the stopped run's report. Running seats go on.
+    pub(crate) fn goal_stops(&mut self, now: u64) {
+        let stopped = match crate::ledger::Ledger::open(&self.home).stop_goal_runs(now) {
+            Ok(s) => s,
+            Err(e) => return eprintln!("goal run stop times not read: {e}"),
+        };
+        for (place, d) in stopped {
+            if let Some(lead) = self.coordinator_key(&place) {
+                self.team_note(
+                    &place,
+                    &lead,
+                    None,
+                    crate::ledger::goal::stop_line(&d),
+                    crate::room::TeamNote {
+                        what: "goal-stopped".into(),
+                        worktree: None,
+                        name: d.stop.clone(),
+                        branch: None,
+                        merged: None,
+                        seat: None,
+                    },
+                );
+            }
+            crate::events::tasks(&place);
+        }
+    }
     /// The project a session works in, as the ledger keys a place.
     pub(crate) fn session_place(&self, id: &str) -> Result<PathBuf, String> {
         let project = &self.entries.get(id).ok_or("unknown session")?.meta.project;

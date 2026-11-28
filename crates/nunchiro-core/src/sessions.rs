@@ -1450,6 +1450,7 @@ impl Sessions {
         self.finish_close(close_clock()); // V2-6d
         self.expire_outbox(queue::now_ms()); // ticket 1002 lane 2
         self.loops_overdue(queue::now_ms()); // ticket 1003
+        self.goal_stops(queue::now_ms()); // a goal run's stop time
         // w10 item 12: a start question the core answers is read again each second, output or not.
         // N12-S2-3: so is a box shown after an interrupt, until it has stayed long enough to end the turn.
         for entry in self.entries.values_mut() {

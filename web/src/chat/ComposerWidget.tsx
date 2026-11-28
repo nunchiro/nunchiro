@@ -1,6 +1,7 @@
 // Chat: the composer widget (split out of App.tsx, needs 183).
 import { DIRECTION_STEP, dismissGoalChip, GoalChip, goalSignal, useGoalChipOff } from '../lead/goal'; // lead structure F3
 import { coordinates } from '../lead/coordinator';
+import { useTasks } from '../lead/tasks';
 import { flushSync } from 'react-dom';
 import { PLAIN } from '../plainText';
 import { errorNote, notePlain, rawError, type Note } from '../errors';
@@ -114,6 +115,8 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
   // Lead structure F3: the goal-run chip over the coordinator's composer, on fixed signals in the words about to go.
   const goalOff = useGoalChipOff(target?.id);
   const coordHere = !!target && coordinates(team, sessions, target);
+  // The open tasks' titles count as names too; read only for the coordinator (no list is polled otherwise).
+  const goalTasks = useTasks(core, coordHere && target ? target.project : null, connected, sessions).tasks.filter((x) => !x.closed).map((x) => x.title);
   const [goalHit, setGoalHit] = useState<string | null>(null); // the session whose words carry a goal run's signals now
   const goalOn = !!target && !goalOff && coordHere && goalHit === target.id && !!drafts[target.id];
   /** Enter, the send button and Set a judge: while the chip shows, the words go with the core's direction step. */
@@ -461,7 +464,7 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
             if (!target) return;
             if (givenBack[target.id]) setGivenBack(({ [target.id]: _, ...rest }) => rest); // typed over: it is the user's now
             const typed = !!el.value;
-            if (coordHere) setGoalHit(goalSignal(el.value, sessions.filter((s) => s.project === target.project && s.id !== target.id)) ? target.id : null); // a new state only when the answer changes
+            if (coordHere) setGoalHit(goalSignal(el.value, sessions.filter((s) => s.project === target.project && s.id !== target.id), goalTasks) ? target.id : null); // a new state only when the answer changes
             setDrafts((d) => (!!d[target.id] === typed ? d : { ...d, [target.id]: typed })); // same answer: no new object, no re-render per key
             setDraft(target.id, el.value);
           }}

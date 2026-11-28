@@ -72,6 +72,14 @@ test('goal_chip: fixed signals show it on the coordinator only; Just do it sends
   await expect(chip).toHaveCount(0);
 });
 
+test('goal_signal_names: two open tasks named are a signal, as two sessions are; one is not', async () => {
+  const { goalSignal } = await import('../src/lead/goal');
+  const tasks = ['Row index rebuild', 'Focus ring polish', 'Docs'];
+  expect(goalSignal('Do the row index rebuild and the focus ring polish', [], tasks)).toBe(true);
+  expect(goalSignal('Do the row index rebuild', [], tasks)).toBe(false);
+  expect(goalSignal('Fix the docs and the docs', [], tasks)).toBe(false); // short names and repeats do not count
+});
+
 test('direction_card: the draft waits; Edit opens the fields inline; Start (⌘↩) is the user\'s; act-then-report posts it', async ({ app, core }) => {
   const { project } = await scene(app, core);
   user(core, project, { operation: 'direction', text: 'Settings search ships', accept: ['every row findable', '8 languages'], due: '07:00' });
@@ -107,6 +115,15 @@ test('direction_card: the draft waits; Edit opens the fields inline; Start (⌘�
   const report = app.locator('[data-direction="report"] .dir-card');
   await expect(report).toContainText('the run started: act, then report');
   await expect(report.getByRole('button', { name: /^Start/ })).toHaveCount(0);
+  // Its stop time came (the core marks the run stopped; the clock is the core's own): the card is the stopped report.
+  const file = path.join(core.home, 'ledger.json');
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const key = Object.keys(stored.places).find((k) => k === project) ?? project;
+  Object.assign(stored.places[key].direction, { stop: '07:00', stop_at: 1, stopped: Date.now() });
+  fs.writeFileSync(file, JSON.stringify(stored));
+  await app.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const stopped = app.locator('[data-direction="stopped"] .dir-card');
+  await expect(stopped).toContainText('Stopped at 07:00');
 });
 
 // Pictures on request: PW_OPT_IN=shots ... --project shots -g goal_run_shots (light and dark), for the mockup check.

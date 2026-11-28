@@ -480,6 +480,7 @@ pub(crate) fn serve(
                     &ask.accept,
                     ask.due.as_deref(),
                     now,
+                    &crate::usage::local_offset,
                 )?);
                 Ok(())
             })?;
@@ -567,7 +568,14 @@ pub(crate) fn serve(
                         ..d.clone()
                     }
                 } else {
-                    goal::start(d, &ask.text, &ask.accept, ask.due.as_deref(), now)?
+                    goal::start(
+                        d,
+                        &ask.text,
+                        &ask.accept,
+                        ask.due.as_deref(),
+                        now,
+                        &crate::usage::local_offset,
+                    )?
                 };
                 p.direction = Some(next);
                 Ok(())
@@ -1149,6 +1157,17 @@ pub(crate) fn serve(
                     "a goal run's direction waits for the user's Start: no seat starts before it"
                         .into(),
                 );
+            }
+            // At its stop time a run takes no new seat; the ones at work go on.
+            if let Some(d) = ledger
+                .place(&task.place)
+                .direction
+                .filter(|d| d.past_stop(now))
+            {
+                return Err(format!(
+                    "the goal run stopped at {}: no new seat starts for it; wrap up the open tasks and write the report",
+                    d.stop.unwrap_or_default()
+                ));
             }
             return staff_plan(
                 registry,

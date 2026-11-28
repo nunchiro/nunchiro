@@ -8595,15 +8595,14 @@ fn snapshot_lists_sessions_in_start_order() {
     fake_agents();
     let home = scratch("start-order");
     let mut core = Sessions::open(&home).unwrap();
-    let started: Vec<String> = (0..6)
-        .map(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(3)); // the order's clock counts milliseconds
-            cat_as(&mut core, &home, AgentKind::Shell)
-        })
-        .collect();
-    let mut by_id = started.clone();
-    by_id.sort();
-    assert_ne!(started, by_id, "six random ids in id order: run again");
+    // Random ids can come out in id order (1 in 720 for six); start more until they do not, so the order checked
+    // below can only come from the start times.
+    let mut started: Vec<String> = Vec::new();
+    while started.len() < 6 || started.windows(2).all(|w| w[0] <= w[1]) {
+        assert!(started.len() < 20, "twenty random ids in id order");
+        std::thread::sleep(std::time::Duration::from_millis(3)); // the order's clock counts milliseconds
+        started.push(cat_as(&mut core, &home, AgentKind::Shell));
+    }
     assert_eq!(listed(&mut core, Request::Snapshot), started);
     assert_eq!(listed(&mut core, Request::List), started);
     // Stored with the queue: another core on the same home lists the same order.

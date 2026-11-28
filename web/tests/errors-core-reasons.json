@@ -596,6 +596,7 @@
  "{} changed while the judge ran (its commit or its files): nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
  "the judge `{}` failed (exit {}){}: nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
  "the judge does not run in {}: it holds {}, which a judge may never reach; nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
+ "a mention trigger asks first: anyone can mention you": "guard: a request-shape check of Add trigger; the window's form sends only Ask me first for a mention trigger",
  "not a memory request": "agent: only a bot's seat sends `nunchiro memory` (its own memory); no window request reads or changes memory yet",
  "memory belongs to a bot: only a bot's seat reads or writes it": "agent: only a bot's seat sends `nunchiro memory` (its own memory); no window request reads or changes memory yet",
  "usage: nunchiro memory add|forget|read": "agent: only a bot's seat sends `nunchiro memory` (its own memory); no window request reads or changes memory yet",

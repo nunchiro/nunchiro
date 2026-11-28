@@ -223,6 +223,7 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
         "make the send call as soon as the draft is ready and let its card ask",
         "do not also ask in chat",
         "When the user asked only for a draft, stop at the draft.",
+        "\"Do not send it without my approval\" asks for that card: never answer it with \"tell me to send it\"",
     ] {
         assert!(boss.contains(part), "{part} missing in:\n{boss}");
     }

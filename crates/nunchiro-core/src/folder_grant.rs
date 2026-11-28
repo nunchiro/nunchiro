@@ -343,6 +343,16 @@ fn file_line(command: &str, grants: &Grants) -> bool {
 /// The programs a plain read line may run unasked inside a granted folder (the owner's list, nothing else).
 const READERS: [&str; 5] = ["ls", "cat", "grep", "head", "wc"];
 
+/// The Home brief's line on what runs unasked in a granted folder, made from `READERS` and `file_line`'s two commands
+/// so the seat reads the hook's own rules.
+pub fn tool_rules() -> String {
+    let (last, rest) = READERS.split_last().unwrap();
+    format!(
+        "In folders the user granted you, these run without asking: {} and {last} on named files or simple globs, plus mkdir -p and mv -n inside the grant. Recursion (-r, -R, **) and other commands ask the user, so prefer listing the folder and naming files.",
+        rest.join(", ")
+    )
+}
+
 /// The words of one simple shell command, each with whether it holds an unquoted `*` or `?`; `None` for anything the
 /// shell would read as more than words: a pipe, `;`, `&`, a redirect, `$`, a backquote, a subshell, `~`, a brace, a
 /// line break or a comment. Single quotes keep anything; double quotes keep text with no `$`, backquote or `\`.
@@ -523,6 +533,13 @@ fn grep_args<'a>(args: &'a [(String, bool)], paths: &mut Vec<&'a (String, bool)>
         } else if let Some(long) = w.strip_prefix("--") {
             match long.split_once('=') {
                 Some(("regexp", _)) => given = true,
+                // -m only stops early: a count.
+                Some(("max-count", n)) => {
+                    n.parse::<u64>().ok()?;
+                }
+                None if long == "max-count" => {
+                    it.next()?.0.parse::<u64>().ok()?;
+                }
                 None if long == "regexp" => {
                     if it.next()?.1 {
                         return None;
@@ -534,6 +551,19 @@ fn grep_args<'a>(args: &'a [(String, bool)], paths: &mut Vec<&'a (String, bool)>
             }
         } else {
             let flags = &w[1..];
+            if let Some(at) = flags
+                .find('m')
+                .filter(|&m| flags.find('e').is_none_or(|e| m < e))
+            {
+                if !flags[..at].chars().all(|c| SHORT.contains(c)) {
+                    return None;
+                }
+                match &flags[at + 1..] {
+                    "" => it.next()?.0.parse::<u64>().ok()?,
+                    n => n.parse::<u64>().ok()?,
+                };
+                continue;
+            }
             match flags.find('e') {
                 Some(at) => {
                     if !flags[..at].chars().all(|c| SHORT.contains(c)) {
@@ -1283,8 +1313,14 @@ mod tests {
         for program in READERS {
             assert!(line.contains(program), "{program}: {line}");
         }
-        assert!(line.contains("mkdir -p and mv -n inside the grant"), "{line}");
-        assert!(line.contains("Recursion (-r, -R, **) and other commands ask the user"), "{line}");
+        assert!(
+            line.contains("mkdir -p and mv -n inside the grant"),
+            "{line}"
+        );
+        assert!(
+            line.contains("Recursion (-r, -R, **) and other commands ask the user"),
+            "{line}"
+        );
     }
 
     // A file named with a leading `-` would be read as a flag by a later command: making one asks.

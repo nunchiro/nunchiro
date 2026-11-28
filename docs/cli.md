@@ -632,7 +632,8 @@ comes.
 ### `nunchiro mcp`
 A stdio MCP (Model Context Protocol) server, one JSON-RPC message per line. Its tools are the CLI verbs: `agent_start`,
 `agent_prompt`, `agent_send`, `agent_wait`, `agent_read`, `agent_get`, `agent_list`, `agent_stop` (`session close`),
-`worktree_create`, `worktree_list`, `room_send`, `room_ask`, `room_reply`, `room_check`, `room_thread_read`. Each call
+`worktree_create`, `worktree_list`, `room_send`, `room_ask`, `room_reply`, `room_check`, `room_thread_read`,
+`memory_add`, `memory_forget`, `memory_read`. Each call
 runs on its own thread, so a long wait holds up no other request, and runs this binary with the CLI's arguments and the server's environment (`NUNCHIRO_HOME`, `NUNCHIRO_TOKEN`), so results
 and refusals are the CLI's. A result's `structuredContent` is `{"result": ...}` with the CLI's JSON output (text output
 as `{"text": ...}`); exit 2, such as an ask that timed out, is `{"needs_answer": true, "message": ...}` and not an
@@ -755,6 +756,39 @@ the user to send or save. Discard is No; a card left unanswered for 24 hours, an
 minutes, count as No. Each outcome is one line in Home's room; `nunchiro task digest` counts the waiting cards
 ("Outbox: N waiting").
 
+### `nunchiro memory add|forget|read`
+`nunchiro memory add "<one fact>" [--topic <name>] [--user] [--from-user]`, `nunchiro memory forget "<words of the
+line>"`, `nunchiro memory read [<topic>]`. A bot's seat only (its own memory; any other session, a token and the
+user's own shell are refused). A bot's memory is `team/<bot>/MEMORY.md`, an index of one fact per line with its date
+and source (`- 2026-11-27 Never send a mail without an Outbox card. (from: you)`), topic files in
+`team/<bot>/memory/<topic>.md` that an index line points to, and the shared `team/USER.md`. Every brief quotes USER.md
+and the newest index lines (at most 200 lines and 32 KB; the last one names how many older lines it left out).
+
+`add` keeps one line of up to 400 characters; the core adds today's date and the source: `you` with `--from-user`,
+otherwise `a conversation`. A line that looks like a secret is refused. `--topic mail-rules` writes the line to that
+topic file and, once, an index line that points to it; `--user` writes to USER.md. An add waits as a proposal for the
+user's look, with the source `mail`, `web` or `a tool`, once the seat's conversation read outside content: a mail
+connector, a web fetch or search, another MCP server's tool (Nunchiro's own server, `nunchiro`, excepted), or a shell
+`curl`, `wget`, `gh`, `git clone|pull|fetch` or `nunchiro browser`; or heard from a session that did (a room message it
+read, `agent send|prompt|keys`, an answer to its dialog), or read one (`agent read|get`); or continues a run that did, a
+fresh Lead taking over from one included. A seat whose tool calls the core cannot see (an ACP agent, Codex, a seat
+started without hooks, or with hooks turned off) only proposes, and a marked seat cannot `forget`. A line that reads like an instruction is not kept at all
+(only its first words are counted for the user). `forget` deletes the one line that holds the words (its exact text wins
+over a part) from the index, every saved copy (lines of an old-format file too), the topic files, USER.md and the
+waiting proposals; words that match several lines are refused with the lines, and a forget a crash cut short finishes
+on the next one. `read` prints the index and the topic files, or one topic file.
+
+The core keeps its own records in `$NUNCHIRO_HOME/memory-state/` (out of the memory folder): a hash of every line it
+wrote, the outside-read marks and the proposals. A line it did not write reads as `(from: unknown)` whatever it claims,
+on the Memory tab and in the brief. A Claude seat's settings deny edits to the memory files, that folder and the
+SOUL.md of a bot whose first chat is over. Known limit: this stops a seat's file tools, not its shell; a seat in full
+mode runs as the same user and can rewrite the records, as it can `sessions.json`. `--from-user` is the seat's own
+claim.
+
+An index from before this format is rewritten once into it, newest first, each line a fact from a conversation dated by
+the file (a line that starts with a date keeps it); the old file is kept as a saved copy for good. The user's own
+changes keep the version before them as a saved copy, kept 30 days, which Undo puts back.
+
 ### `nunchiro task loops [--json]`
 Ticket 1003: open loops, the user's promises and what the user waits for. The core keeps them as rows in
 `$NUNCHIRO_HOME/loops.json` (kind `promise` or `waiting`, who, what, an optional due date, where it came from), not the
@@ -869,6 +903,7 @@ raises no card while the project's checkout is on a named branch that is not the
 `master`): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
 refused; the coordinator hears the change in its room.
 
+### `nunchiro task main-ask on|off | coordinator <session id>|""`
 ### The place's rules (Settings > Team > How this place works)
 `nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
 a session asking any of them is refused. Settings writes them to `.nunchiro/playbook.toml` in the project; an edit made

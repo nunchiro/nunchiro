@@ -250,6 +250,40 @@ pub fn sentence(d: &Direction, judge: Option<&str>) -> String {
     out
 }
 
+impl super::Ledger {
+    /// The earliest stop time of a run under way and not stopped yet.
+    pub fn next_goal_stop(&self) -> Option<u64> {
+        self.read()
+            .ok()?
+            .places
+            .into_values()
+            .filter_map(|p| {
+                p.direction
+                    .filter(|d| d.runs() && d.stopped.is_none())?
+                    .stop_at
+            })
+            .min()
+    }
+
+    /// Goal runs whose stop time has come at `now`: each is marked stopped (once) and returned with its place.
+    pub fn stop_goal_runs(&self, now: u64) -> Result<Vec<(std::path::PathBuf, Direction)>, String> {
+        self.change(|s| {
+            let mut out = vec![];
+            for (place, p) in s.places.iter_mut() {
+                if let Some(d) = p.direction.as_mut()
+                    && d.stopped.is_none()
+                    && d.past_stop(now)
+                {
+                    d.stopped = Some(now);
+                    out.push((place.clone(), d.clone()));
+                }
+            }
+            let changed = !out.is_empty();
+            Ok((out, changed))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

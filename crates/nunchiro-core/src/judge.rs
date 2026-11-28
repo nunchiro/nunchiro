@@ -75,6 +75,16 @@ pub(crate) fn marks() -> BTreeSet<i32> {
         .unwrap_or_default()
 }
 
+/// The server's owner check: a judge run is never the owner, not the run, nor anything in its session or group, nor
+/// any process it started that the core saw (one that left with `setsid` included), nor anything below those.
+pub(crate) fn outside(peer: &crate::peer::Peer) -> Result<(), String> {
+    let marks = marks();
+    if !marks.is_empty() && crate::peer::marked(peer, &marks).unwrap_or(true) {
+        return Err("a call from inside a judge run".into());
+    }
+    Ok(())
+}
+
 /// Lists (or unlists) a process as a judge run, for the server's guard test.
 #[cfg(test)]
 pub(crate) fn hold(pid: u32, on: bool) {

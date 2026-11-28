@@ -1108,3 +1108,107 @@ fn a_webhook_takes_linears_signature_within_a_minute() {
     let first = wait_started(&c, 1).remove(0);
     assert!(first.contains("Fix the build"), "{first}");
 }
+
+// A captured Linear delivery or Slack's signed string sent again under GitHub's header is refused, whether the
+// trigger has its provider set or not; `trigger list` names the ones without, with the command that sets it.
+#[test]
+fn a_signature_never_crosses_providers_at_the_address() {
+    let c = core("tgx");
+    let secret = "shared-signing-secret-fixture-01";
+    add(&c, "loose", "webhook", true, secret);
+    for (name, provider) in [("lin", "linear"), ("sl", "slack")] {
+        let out = nunchiro(
+            &c.home,
+            None,
+            &[
+                "trigger",
+                "add",
+                name,
+                "--on",
+                "webhook",
+                "--provider",
+                provider,
+                "--kind",
+                "claude",
+                "--project",
+                c.project.to_str().unwrap(),
+                "--task",
+                "Look at it.",
+                "--auto",
+            ],
+            &format!("{secret}\n"),
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let until = Instant::now() + Duration::from_secs(5);
+    while TcpStream::connect(("127.0.0.1", c.port)).is_err() {
+        assert!(Instant::now() < until, "the webhook port never opened");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let ms = now.as_millis() as u64;
+    let old_linear = format!(
+        r#"{{"action":"create","webhookTimestamp":{}}}"#,
+        ms - 600_000
+    );
+    let fresh_linear = format!(r#"{{"action":"create","webhookTimestamp":{ms}}}"#);
+    let slack_string = format!(r#"v0:{}:{{"type":"event_callback"}}"#, now.as_secs());
+    let hub = |name: &str, body: &str| {
+        post(
+            c.port,
+            name,
+            &[(
+                "X-Hub-Signature-256",
+                &nunchiro_sig(secret, body.as_bytes()),
+            )],
+            body.as_bytes(),
+        )
+    };
+    assert!(hub("loose", &old_linear).contains("401"));
+    assert!(hub("loose", &slack_string).contains("401"));
+    assert!(hub("lin", &fresh_linear).contains("401"));
+    assert!(hub("sl", &slack_string).contains("401"));
+    assert!(started(&c).is_empty());
+    let list = ok(&c.home, &["trigger", "list"]);
+    let line = |name: &str| {
+        list.lines()
+            .find(|l| l.starts_with(&format!("{name}\t")))
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(
+        line("loose").contains(
+            "provider not set: nunchiro trigger provider loose github|slack|linear|plain"
+        ),
+        "{list}"
+    );
+    assert!(!line("lin").contains("provider not set"), "{list}");
+    // Set, it takes only Linear's header.
+    ok(&c.home, &["trigger", "provider", "loose", "linear"]);
+    assert!(!line_of(&c, "loose").contains("provider not set"));
+    assert!(hub("loose", &fresh_linear).contains("401"));
+    let sig = nunchiro_sig(secret, fresh_linear.as_bytes());
+    assert!(
+        post(
+            c.port,
+            "loose",
+            &[("Linear-Signature", &sig[7..])],
+            fresh_linear.as_bytes()
+        )
+        .contains("202")
+    );
+    wait_started(&c, 1);
+}
+fn line_of(c: &Core, name: &str) -> String {
+    ok(&c.home, &["trigger", "list"])
+        .lines()
+        .find(|l| l.starts_with(&format!("{name}\t")))
+        .unwrap_or_default()
+        .to_string()
+}

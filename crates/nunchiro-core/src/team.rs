@@ -879,7 +879,7 @@ fn brief_text(
         let send = if shell_unasked {
             "In your current mode shell commands run without a card, so before a send command ask the user with your question tool and wait for their yes before you run it."
         } else {
-            "Never ask in chat before sending. The Outbox card is the user's approval step. When the user wants something sent, including 'only with my approval', call the send tool as soon as the draft is ready, and the card asks them."
+            "Never ask in chat before sending. The Outbox card is the user's approval step. When the user wants something sent, including 'only with my approval', call the send tool as soon as the draft is ready, and the card asks them. Any send command, including one the user names, asks the user on a card before it runs, so call it when the draft is ready; never ask in chat first."
         };
         // Ticket 1002 lane 4: the chief of staff's mail and calendar duties, for a Claude Home lead only (the seat
         // lock that backs them is Claude-only in v1).

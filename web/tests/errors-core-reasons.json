@@ -588,7 +588,5 @@
  "no topic file {}": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
  "no such saved copy": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
  "not a session id": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
- "this conversation read outside content, so it cannot forget a memory line: ask the user to remove it on the Memory tab": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
- "outside read not marked: {}": "internal: the hook's reply when a mark was not written; the hook keeps its journal copy and the next core start marks it",
- "search past conversations was turned off": "internal: a refresh the owner's own Off overtook; the Memory group asks again after the switch, which shows the line off"
+ "outside read not marked: {}": "internal: the hook's reply when a mark was not written; the hook keeps its journal copy and the next core start marks it"
 }

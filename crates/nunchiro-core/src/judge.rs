@@ -1,7 +1,8 @@
 //! The user's judge (Settings > Team > How this place works), run by the core before a merge into main with no card.
 //! The judge's command comes from the user, but the code it runs is the project's, which agents write. So it never acts
 //! with the owner's authority:
-//! - it runs in a clean checkout of the reviewed commit (a temporary detached worktree), never the live worktree;
+//! - it runs in the task's own worktree (its dependencies and build caches are there), which must be exactly the reviewed
+//!   commit with no uncommitted change before the run and after it;
 //! - under a sandbox that denies reading the core's home (its owner token among them) and the credential stores seats
 //!   are denied, with no `NUNCHIRO_*` variable in its environment;
 //! - and, as a second guard, its process group is listed while it runs (`running`), so the server refuses an owner call
@@ -48,7 +49,9 @@ pub(crate) struct Tree {
     pub commit: String,
 }
 
-/// Runs `judge` in a clean checkout of each tree's commit, in order; the first that fails or times out refuses.
+/// Runs `judge` in each tree, in order; the first that fails or times out refuses. A tree must be exactly its reviewed
+/// commit with no uncommitted change (ignored files, such as installed dependencies and build caches, are allowed),
+/// before the run and again after it.
 pub(crate) fn run(
     judge: &str,
     trees: &[Tree],
@@ -62,37 +65,20 @@ pub(crate) fn run(
     let mut out = fs::File::create(log).map_err(|e| format!("the judge's log: {e}"))?;
     let mut outcome = Ok(());
     for tree in trees {
-        let tmp = std::env::temp_dir().join(format!("nunchiro-judge-{}", crate::store::new_id()?));
-        let made = crate::process::git_worktree_add(
-            &tree.repo,
-            &[
-                "worktree",
-                "add",
-                "--detach",
-                "--quiet",
-                &tmp.to_string_lossy(),
-                &tree.commit,
-            ],
-            Duration::from_secs(120),
-        );
-        outcome = made
-            .map_err(|e| {
-                format!(
-                    "the judge's checkout of {} could not be made: {e}",
-                    tree.commit
-                )
-            })
-            .and_then(|_| one(judge, &tmp, home, limit, &mut out, log));
-        if tmp.exists() {
-            let gone = crate::process::git_worktree_remove(
-                &tree.repo,
-                &tmp,
-                &["worktree", "remove", "--force", &tmp.to_string_lossy()],
-                Duration::from_secs(60),
-            );
-            if gone.is_err() {
-                let _ = fs::remove_dir_all(&tmp);
-            }
+        if !at(tree) {
+            outcome = Err(format!(
+                "{} is not exactly the reviewed commit {} with no uncommitted change: the judge did not run and nothing was merged",
+                tree.repo.display(),
+                tree.commit
+            ));
+            break;
+        }
+        outcome = one(judge, &tree.repo, home, limit, &mut out, log);
+        if outcome.is_ok() && !at(tree) {
+            outcome = Err(format!(
+                "{} changed while the judge ran (its commit or its files): nothing was merged",
+                tree.repo.display()
+            ));
         }
         if outcome.is_err() {
             break;
@@ -101,6 +87,17 @@ pub(crate) fn run(
     drop(out);
     keep_tail(log);
     outcome
+}
+
+/// Whether the tree's HEAD is its reviewed commit and `git status --porcelain` is empty.
+fn at(tree: &Tree) -> bool {
+    let read = |args: &[&str]| {
+        crate::process::git_read(&tree.repo, args, Duration::from_secs(30))
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+    };
+    read(&["rev-parse", "HEAD"]).as_deref() == Some(tree.commit.as_str())
+        && read(&["status", "--porcelain"]).is_some_and(|s| s.is_empty())
 }
 
 fn quoted(p: &Path) -> Result<String, String> {
@@ -155,7 +152,7 @@ fn one(
 ) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::process::CommandExt;
-    let _ = writeln!(out, "$ {judge}   (a clean checkout of the reviewed commit)");
+    let _ = writeln!(out, "$ {judge}   (in {})", tree.display());
     let mut c = crate::process::command("/usr/bin/sandbox-exec");
     c.arg("-p")
         .arg(profile(home, tree)?)
@@ -275,8 +272,6 @@ mod tests {
         let (root, home, trees) = scene("runs");
         let log = home.join("judge/t1.log");
         let limit = Duration::from_secs(20);
-        // An edit the commit does not have is not judged: the checkout is clean.
-        fs::write(trees[0].repo.join("marker"), "edited").unwrap();
         run(
             "grep -q committed marker && echo judged",
             &trees,
@@ -297,13 +292,54 @@ mod tests {
         assert!(e.contains("did not finish in 1s"), "{e}");
         assert!(at.elapsed() < Duration::from_secs(15));
         assert!(running().is_empty());
-        // No temporary checkout is left behind.
-        let listed = std::process::Command::new("git")
-            .current_dir(&trees[0].repo)
-            .args(["worktree", "list"])
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// The judge runs in the task's own worktree: a tree that is dirty, or not at the reviewed commit, is refused
+    /// before the run; one the run changes (a file, or a new commit) is refused after it. Ignored files are allowed.
+    #[test]
+    fn the_worktree_must_be_the_reviewed_commit_before_and_after_the_run() {
+        let (root, home, trees) = scene("tree");
+        let log = home.join("judge/t1.log");
+        let limit = Duration::from_secs(20);
+        let repo = trees[0].repo.clone();
+        // Ignored files (dependencies, build output) are fine; the judge sees them.
+        fs::write(repo.join(".gitignore"), "node_modules/\n").unwrap();
+        git(&repo, &["add", ".gitignore"]);
+        git(&repo, &["commit", "-q", "-m", "ignore"]);
+        let head = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(["rev-parse", "HEAD"])
             .output()
             .unwrap();
-        assert_eq!(String::from_utf8_lossy(&listed.stdout).lines().count(), 1);
+        let trees = vec![Tree {
+            repo: repo.clone(),
+            commit: String::from_utf8_lossy(&head.stdout).trim().to_string(),
+        }];
+        fs::create_dir_all(repo.join("node_modules")).unwrap();
+        fs::write(repo.join("node_modules/dep.js"), "ok").unwrap();
+        run("test -f node_modules/dep.js", &trees, &home, limit, &log).unwrap();
+        // Dirty before the run: refused, and the judge does not run.
+        fs::write(repo.join("marker"), "edited").unwrap();
+        let e = run("touch ran", &trees, &home, limit, &log).unwrap_err();
+        assert!(
+            e.contains("not exactly the reviewed commit") && !repo.join("ran").exists(),
+            "{e}"
+        );
+        git(&repo, &["checkout", "--", "marker"]);
+        // Changed by the run: a file, then a commit. Both refused after it.
+        let e = run("echo more >> marker", &trees, &home, limit, &log).unwrap_err();
+        assert!(e.contains("changed while the judge ran"), "{e}");
+        git(&repo, &["checkout", "--", "marker"]);
+        let e = run(
+            "git -c user.name=j -c user.email=j@j commit -q --allow-empty -m sneak",
+            &trees,
+            &home,
+            limit,
+            &log,
+        )
+        .unwrap_err();
+        assert!(e.contains("changed while the judge ran"), "{e}");
         let _ = fs::remove_dir_all(root);
     }
 

@@ -875,7 +875,8 @@ a session asking any of them is refused. Settings writes them to `.nunchiro/play
 to that file outside Settings changes nothing until the owner says Apply on its Decisions card (Keep my rules writes the
 file back).
 - `main-ask on|off` (on): "Into main: ask me". On, every merge into the default branch takes the owner's card. Off, the
-  review must still have passed and the core runs the judge first, on a clean checkout of each reviewed commit, in a
+  review must still have passed and the core runs the judge first, in each of the task's worktrees (with their installed
+  dependencies), which must be exactly the reviewed commit with no uncommitted change before and after the run, in a
   sandbox that cannot read the core's home or the credential stores, and never with the owner's authority (a call from
   inside a judge run is refused). A failing or timed-out judge, or files that changed while it ran, refuse the merge;
   the last 64 KB of its output is kept in the core's `judge/<task>.log`. Then a repository with any remote goes into

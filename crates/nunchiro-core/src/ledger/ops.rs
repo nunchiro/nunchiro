@@ -921,7 +921,7 @@ pub(crate) fn serve(
             let route = merge_route(&rules, branch, has_remote(&view.task.place));
             if let Some(line) = route.line(&view.task.id, &view.task.title, &revision) {
                 // Into main with no card: the core runs the user's judge on the reviewed files first.
-                // It runs on a clean checkout of each reviewed commit, sandboxed, never as the owner (judge.rs); files
+                // It runs in each worktree at its reviewed commit, sandboxed, never as the owner (judge.rs); files
                 // that moved while it ran are no longer the ones the review and the judge saw.
                 if into_main && let Some(judge) = judge_of(&rules, &view.task.place) {
                     let trees = view

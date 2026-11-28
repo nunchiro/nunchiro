@@ -92,9 +92,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         "new" | "pass" | "changes" | "learn" | "way" | "grant" | "auto" | "cap" | "account"
         | "merge-ask" | "ask-cap" | "goal" | "promise" | "waiting" | "main-ask" | "coordinator"
         | "judge" | "review-paths" | "unattended" | "small-fixes" | "turn-budget" | "direction"
-        | "direction-judge" | "direction-start" => {
-            text = plain.next().unwrap_or_default()
-        }
+        | "direction-judge" | "direction-start" => text = plain.next().unwrap_or_default(),
         "loop-close" => {
             id = plain.next().or(id);
             text = plain.next().unwrap_or_default();

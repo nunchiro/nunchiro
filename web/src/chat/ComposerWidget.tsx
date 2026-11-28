@@ -351,6 +351,7 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
         </div>
       )}
       {target && goalOn && (
+        <div className="goal-row">
         <GoalChip
           t={t}
           onJudge={(from) => {
@@ -363,6 +364,7 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
             if (box) void send(box, target);
           }}
         />
+        </div>
       )}
       {/* v1b-05: paste and drop of images, and their chips */}
       <div className="cbox" {...composerDrop(images, target?.id)}>

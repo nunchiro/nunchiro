@@ -122,10 +122,12 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
       const a = document.activeElement;
       if (a && a !== document.body && !box.current?.contains(a)) return;
       e.preventDefault();
+      e.stopImmediatePropagation();
       void startRef.current();
     };
-    window.addEventListener('keydown', on);
-    return () => window.removeEventListener('keydown', on);
+    // Capture: before the app's own key handlers, which would otherwise take ⌘↩ first.
+    window.addEventListener('keydown', on, true);
+    return () => window.removeEventListener('keydown', on, true);
   }, [waits]);
   if (!d || d.ended || (d.started && !d.report) || (d.report && hidden === d.at)) return null;
   const edit = () => (setFields({ goal: d.goal, done: (d.done ?? []).join('\n'), judge, stop: d.stop ?? '' }), setEditing(true));

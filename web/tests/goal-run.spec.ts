@@ -11,6 +11,7 @@ const place = (core: Core, project: string) => owner(core, { op: 'task', operati
 const user = (core: Core, project: string, request: object) => owner(core, { op: 'task', project, ...request });
 
 async function scene(app: Page, core: Core) {
+  const sent = await watch(app);
   tokenClaude(core); // a fake Claude that stays at its prompt and reads what it is sent
   const project = repo(core, 'nunchiro');
   fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'vitest' } }));
@@ -25,17 +26,26 @@ async function scene(app: Page, core: Core) {
   await app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"]`).click();
   // Its turn ends: the composer sends at once instead of holding the words for the turn's end.
   core.hook(a.id, 'Stop');
-  return { project, a, b, c };
+  return { project, a, b, c, sent };
 }
 const box = (app: Page) => app.locator('.composer .cbox textarea').first();
-/** What session `id` was sent (its send log and queue). */
-const sent = (core: Core, id: string) => {
-  const s = (core.cli('snapshot', '--json').sessions as { id: string; send_log?: { content: string }[]; send_queue?: { content: string }[] }[]).find((x) => x.id === id);
-  return [...(s?.send_log ?? []), ...(s?.send_queue ?? [])].map((r) => r.content).join('\n---\n');
-};
+/** Every request the window sends to the core, as text (the chip's words travel in one of them). */
+async function watch(app: Page) {
+  const sent: string[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      if (typeof m === 'string') sent.push(m);
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  return sent;
+}
 
 test('goal_chip: fixed signals show it on the coordinator only; Just do it sends as it is and hides it there; Set a judge adds the direction step', async ({ app, core }) => {
-  const { a, b } = await scene(app, core);
+  const { b, sent } = await scene(app, core);
+  const said = () => sent.join('\n');
   const chip = app.locator('[data-goal-chip]');
   await box(app).fill('Rename the button');
   await expect(chip).toHaveCount(0);
@@ -48,11 +58,11 @@ test('goal_chip: fixed signals show it on the coordinator only; Just do it sends
   await box(app).fill('Pull Search index and Keyboard map together');
   await expect(chip).toBeVisible();
   await chip.getByRole('button', { name: 'Set a judge' }).click();
-  await expect.poll(() => sent(core, a.id)).toContain('nunchiro task direction');
+  await expect.poll(said).toContain('nunchiro task direction');
   await box(app).fill('Keep going overnight');
   await chip.getByRole('button', { name: 'Just do it' }).click();
-  await expect.poll(() => sent(core, a.id)).toContain('Keep going overnight');
-  expect(sent(core, a.id).split('Keep going overnight')[1] ?? '').not.toContain('nunchiro task direction');
+  await expect.poll(said).toContain('Keep going overnight');
+  expect(said().split('Keep going overnight')[1] ?? '').not.toContain('nunchiro task direction');
   // Dismissed for this session: the same signals show nothing now.
   await box(app).fill('Finish it tonight');
   await expect(chip).toHaveCount(0);

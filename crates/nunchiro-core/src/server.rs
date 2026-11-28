@@ -722,8 +722,7 @@ pub(crate) fn remote_from_owner(
             | Request::ScheduleChange { .. }
             | Request::BotOffer { .. } | Request::TriggerPropose { .. } // made on this Mac, by its owner's yes
             | Request::BotMemory { .. } // a bot's memory is this Mac's
-            | Request::OutboxStage { .. } // ticket 1002: the Outbox is this Mac's
-            | Request::OutboxSpend { .. }
+            | Request::OutboxStage { .. } | Request::OutboxSpend { .. } // the Outbox is this Mac's
             | Request::LibsResolve { .. } // v2-10c
             | Request::LibsEntry { .. }
             | Request::TokenCreate { .. } // ticket 573: a token is for this core only

@@ -207,6 +207,7 @@ export const AREA: Record<string, Area> = {
   'session.open-editor': SESSIONS, // ticket 375: the tree row menu's Open session in editor
   'session.settle': SESSIONS, // Q7 point 4
   'session.coordinate': SESSIONS, // lead structure F1
+  'session.handover': SESSIONS, // coordinator turnover by hand (lead/Turnover.tsx)
   'session.give-bot': SESSIONS,
   'waiting.next': SESSIONS,
   'zone.zoom': PANES,
@@ -279,7 +280,6 @@ export const AREA: Record<string, Area> = {
   'lead.add': VIEWS, // ticket 990: the project row menu's Add a leader…, beside the other project rows
   'room.open': VIEWS, // look 1117 v11-A-S3-1: the palette's way back to a lead's Room (Team view) as a tab
   'lead.fresh': VIEWS, // ticket 1096: New Lead conversation
-  'lead.handover': VIEWS, // coordinator turnover by hand (lead/Turnover.tsx)
   // Ticket 1099: palette commands that had no area (Keys page "Other"), and the ones the cohesion pass adds.
   'bars.autohide': VIEWS,
   'tree.clear-finished': VIEWS,

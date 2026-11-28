@@ -58,10 +58,10 @@ export function TurnoverCard({ t, session, shown }: { t: T; session: Session; sh
   const to = session.turnover;
   const failed = to?.state === 'failed';
   const act = (how: 'finish' | 'anyway') => {
-    if (busy || !session.teammate) return;
+    if (busy) return;
     setBusy(true);
     setError(null);
-    askCore({ op: 'team_turnover', id: session.teammate, how }).then(
+    askCore({ op: 'team_turnover', session: session.id, how }).then(
       () => setBusy(false),
       (e) => (setBusy(false), setError(e)),
     );

@@ -13,7 +13,7 @@ import { basename, openSession } from '../tree';
 import type { ProjectTree } from '../tree/state';
 import type { Session } from '../types';
 import { UNDO_MS, pause, push, resume, run, useUndo } from '../undo/store';
-import { askCore, freshSeats, leadOf, liveSeat, openFresh, openSeat, setTeam, undoFresh, type Team, type Teammate } from './lead';
+import { freshSeats, leadOf, liveSeat, openFresh, openSeat, setTeam, undoFresh, type Team, type Teammate } from './lead';
 import { teamToTab } from './team';
 import './lead.css';
 
@@ -93,14 +93,6 @@ export function askFresh(team: Team, project: string) {
   if (mate) newConversation(mate, project, canContinue(liveSeat(mate.id)) ? 'now' : 'handover');
 }
 
-/** "Hand over now": the project's coordinator writes its note and the core checks it before a fresh session takes over
- *  (the chat shows the line, or the card when the check fails). A refusal shows in the sheet, as a new conversation's does. */
-export function handOverNow(team: Team, project: string) {
-  const mate = leadOf(team, project === team.home ? '' : project);
-  if (!mate) return;
-  askCore({ op: 'team_turnover', id: mate.id, how: 'now' }).catch((error) => setFresh({ mate, project, phase: 'failed', error }));
-}
-
 /** The header's button, on the seat of any teammate (a Lead, an assistant, a teammate). `live`: the seat while it runs. */
 export function FreshButton({ t, mate, seat, live }: { t: T; mate: Teammate; seat: Session; live: Session | null }) {
   // Round 6: shown but not offered where the press would lose the conversation; the tooltip says why.
@@ -143,8 +135,6 @@ export function leaderCommands(pt: ProjectTree, current: Session | null, team: T
       { id: 'room.open', title: t('lead.team.open'), run: () => teamToTab(place, shown) },
       // Ticket 1096: a project row hands its own folder (TAKES_PROJECT); the palette acts on the shown project.
       { id: 'lead.fresh', title: t('lead.fresh'), run: (arg) => askFresh(team, arg ?? shown) },
-      // Coordinator turnover by hand: the same ask and handoff check as at the turn budget (team/turnover.rs).
-      { id: 'lead.handover', title: t('turnover.handNow'), enabledFor: ({ arg }) => !!liveSeat(leadOf(team, (arg ?? shown) === team.home ? '' : (arg ?? shown))?.id ?? ''), run: (arg) => handOverNow(team, arg ?? shown) },
     ];
   if (shown === team.home) return [];
   return [{ id: 'lead.add', title: t('lead.add'), enabledFor: ({ arg }) => !!(arg ?? current?.project), run: (arg) => askLeader(arg ?? current?.project ?? null) }];

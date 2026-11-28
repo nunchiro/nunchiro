@@ -464,7 +464,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
       {/* A new bot's first chat: its SOUL card and its seat card follow the last row (bots/FirstChat.tsx). */}
       {main && !readOnly && session.teammate && <FirstChat t={t} session={session} working={session.attention.working} />}
       {/* Coordinator turnover: the old session writes its note, or its handoff check failed and waits for a pick. */}
-      {main && !readOnly && session.teammate && <TurnoverCard t={t} session={session} shown={shown} />}
+      {main && !readOnly && <TurnoverCard t={t} session={session} shown={shown} />}
       {/* Always present, so a screen reader hears the row that appears in it (a live region added with its text is often skipped). */}
       <div className="wlive" role="status">
         {working && !emptyChat && <Working key={session.attention.working_since ?? 0} t={t} since={session.attention.working_since} />}

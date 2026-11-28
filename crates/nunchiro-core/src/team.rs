@@ -257,7 +257,8 @@ pub enum Op {
     /// The coordinator's turnover (`turnover::run`): `how` "now" is the ⋯ menu's Hand over now; "finish" and "anyway"
     /// answer a failed handoff check's card.
     TeamTurnover {
-        id: String,
+        /// The coordinator session the card or the menu is on.
+        session: String,
         how: turnover::How,
     },
     /// Ticket 992 rule 6: the user picked a level on a seat's row. The running seat does not change; the level is
@@ -622,7 +623,13 @@ impl Team {
         // A project lead's rules are the user's switchboard, in words (`ledger::rule_sentences`).
         let rules = match (&mate.project, self.dir.parent()) {
             (Some(p), Some(home)) if mate.lead => {
-                crate::ledger::rule_sentences(&crate::ledger::Ledger::open(home).place(p), p)
+                let ledger = crate::ledger::Ledger::open(home);
+                let rules = crate::ledger::rule_sentences(&ledger.place(p), p);
+                // The turn budget is enforced by the turnover (team/turnover.rs), so its sentence comes from there.
+                match turnover::budget_line(ledger.coordinator_turn_budget(p)) {
+                    Some(line) => format!("{rules} {line}"),
+                    None => rules,
+                }
             }
             _ => String::new(),
         };
@@ -1140,7 +1147,8 @@ pub(crate) fn open_seat(
     let (mate, project, prompt, first_over) = team.brief_seat(id, task)?;
     let prompt = match opener {
         // Ticket 1130 B-L3: only a lead takes over a handover; another teammate's new conversation gets its brief alone.
-        Opener::Fresh(_, Some(note)) if hands_over(&mate) => {
+        // A turnover's checked note goes to any bot that coordinates, a lead or not.
+        Opener::Fresh(_, Some(note)) => {
             format!("{prompt}\n\n{TAKEOVER_CHECKED}\n\n<handoff>\n{note}\n</handoff>")
         }
         Opener::Fresh(..) if hands_over(&mate) => format!("{prompt}\n\n{TAKEOVER}"),
@@ -1952,8 +1960,7 @@ pub fn window(
             }
             fresh_lead(registry, &id, how, HANDOVER_WAIT).map(Opened::reply)
         }
-        Op::TeamTurnover { id, how } => turnover::run(registry, &id, how, turnover::WAIT)
-            .map(|o| o.map_or(Reply::Ack, Opened::reply)),
+        Op::TeamTurnover { session, how } => turnover::window(registry, &session, how),
         Op::TeamBrief { id } => {
             team.brief(&id, None)
                 .map(|(teammate, project, prompt)| Reply::TeamBrief {

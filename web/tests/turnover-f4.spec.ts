@@ -29,7 +29,7 @@ async function fake(page: Page, project: string) {
       const r = typeof m === 'string' ? JSON.parse(m) : null;
       if (r?.request?.op === 'team_list') return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'team', teammates: [{ id: 'lead-p', name: 'Settings search', job: 'lead', kind: 'claude', project, lead: true }], bots: [], home: '' } } }));
       if (r?.request?.op === 'team_turnover') {
-        asked.push(r.request.how);
+        asked.push(`${r.request.how} ${r.request.session}`);
         return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'ack' } } }));
       }
       server.send(m);
@@ -62,9 +62,9 @@ test('turnover_failed_card: the check rows, the waiting sentence, the three butt
   // ⌘↩ with an empty composer asks it to finish the note; Start anyway starts the fresh session.
   await page.locator('#composer').focus();
   await page.keyboard.press('Meta+Enter');
-  await expect.poll(() => asked).toEqual(['finish']);
+  await expect.poll(() => asked).toEqual([`finish ${s.id}`]);
   await card.getByRole('button', { name: 'Start anyway' }).click();
-  await expect.poll(() => asked).toEqual(['finish', 'anyway']);
+  await expect.poll(() => asked).toEqual([`finish ${s.id}`, `anyway ${s.id}`]);
 });
 
 test('turnover_took_over_line: the fresh session shows the quiet line; Show note opens the note', async ({ page, chatCore }) => {
@@ -80,15 +80,16 @@ test('turnover_took_over_line: the fresh session shows the quiet line; Show note
   await expect(chat(page, s.id).locator('[data-turnover="failed"]')).toHaveCount(0);
 });
 
-test('turnover_hand_over_now: the palette\'s Hand over now asks the core for the coordinator\'s turnover', async ({ page, chatCore }) => {
+test('turnover_hand_over_now: the coordinator header\'s ⋯ menu has Hand over now; it asks the core for that session\'s turnover', async ({ page, chatCore }) => {
   const s = chatCore.chat('nunchiro');
   const f = await fake(page, s.cwd);
   f.set(null);
   await openChat(page, s.id);
-  await page.keyboard.press('Meta+KeyK');
-  await page.locator('.palette input').fill('hand over');
-  await page.locator('#palette-list [data-command="lead.handover"]').click();
-  await expect.poll(() => f.asked).toEqual(['now']);
+  await page.locator('.shead .hmore').click();
+  const item = page.getByRole('menu').locator('[data-command="session.handover"]');
+  await expect(item.locator('.mt')).toHaveText('Hand over now');
+  await item.click();
+  await expect.poll(() => f.asked).toEqual([`now ${s.id}`]);
 });
 
 test('turnover_f4_shots @shots: the failed card and the quiet line, light and dark', async ({ page, chatCore }) => {

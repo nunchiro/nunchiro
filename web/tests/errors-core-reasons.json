@@ -573,7 +573,6 @@
  "only a labeled trigger has a label": "guard: a request-shape check of Add trigger; the window's form sends a repository and an event exactly for a GitHub trigger and a label only for a labeled one",
  "{}: expected true or false": "guard: the Settings save check of home.connectors_off; the Assistants page saves it only as true or false",
  "the lead was not told: {}": "internal: a step of the core's auto-advance thread (advance.rs), written to the core log and the room's note; no window request runs it",
- "{} does not coordinate a project": "guard: the window asks a turnover only for a project's lead (lead/LeaderDialog.tsx handOverNow, leadOf; the card shows only on a lead's seat), so it does not trip",
  "there is no failed handoff check to answer": "guard: the window offers Ask it to finish the note and Start anyway only on a failed check's card (lead/Turnover.tsx), so it does not trip",
  "that session works in another project": "guard: the window offers Coordinate from this session only on a running main-folder session of its project (lead/coordinator.tsx), so it does not trip",
  "{} is on or off": "guard: Settings > Team's rule switches send only on or off (lead/place.tsx), so it does not trip",
@@ -588,5 +587,6 @@
  "live_seats is 2, 4, 6 or 8": "internal: a bad playbook.toml value is said on its Decisions card (playbook.rs `edited`), never as a refusal of a window request",
  "a playbook card takes allow_once or deny": "guard: the playbook card's buttons send only allow_once or deny (lead/CapCard.tsx), so it does not trip",
  "the judge `{}` failed (exit {}) in {}: nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
- "the judge `{}` did not finish in {}s in {} ({}): nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge"
+ "the judge `{}` did not finish in {}s in {} ({}): nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
+ "that session does not coordinate its project": "guard: the window offers Hand over now and the card's buttons only on the session that coordinates its project (lead/coordinator.tsx coordinates), so it does not trip"
 }

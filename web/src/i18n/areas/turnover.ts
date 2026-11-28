@@ -22,6 +22,7 @@ declare module '../index' {
     'turnover.finish': true;
     'turnover.anyway': true;
     'turnover.handNow': true;
+    'turnover.handNote': true;
     'turnover.err.ended': true;
     'turnover.err.noSession': true;
   }
@@ -47,6 +48,7 @@ export const en = {
   'turnover.finish': 'Ask it to finish the note',
   'turnover.anyway': 'Start anyway',
   'turnover.handNow': 'Hand over now',
+  'turnover.handNote': 'It writes its handoff note; a fresh session takes over once the note passes the check.',
   'turnover.err.ended': "{name}'s old session ended before the handoff finished, so no fresh session started.",
   'turnover.err.noSession': '{name} has no open session to hand over.',
 };

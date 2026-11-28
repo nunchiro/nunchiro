@@ -80,6 +80,24 @@ test('goal_signal_names: two open tasks named are a signal, as two sessions are;
   expect(goalSignal('Fix the docs and the docs', [], tasks)).toBe(false); // short names and repeats do not count
 });
 
+test('goal_chip_enter: Enter sends exactly what was typed, chip or not; only Set a judge adds the direction step', async ({ app, core }) => {
+  const { sent } = await scene(app, core);
+  await box(app).fill("Keep the build green while I'm away");
+  await expect(app.locator('[data-goal-chip]')).toBeVisible();
+  await box(app).press('Enter');
+  await expect.poll(() => sent.join('\n')).toContain("Keep the build green while I'm away");
+  expect(sent.join('\n')).not.toContain('nunchiro task direction');
+});
+
+test('goal_signal_words: names match as whole words; "tonight" alone is no signal', async () => {
+  const { goalSignal } = await import('../src/lead/goal');
+  const tasks = ['Search index', 'Keyboard map'];
+  expect(goalSignal('Fix the search index and the keyboard map', [], tasks)).toBe(true);
+  expect(goalSignal('Fix the searching indexes and the keyboard maps', [], tasks)).toBe(false);
+  expect(goalSignal('Ship it tonight', [], [])).toBe(false);
+  expect(goalSignal('Keep going overnight', [], [])).toBe(true);
+});
+
 test('direction_card: the draft waits; Edit opens the fields inline; Start (鈱樷啯) is the user\'s; act-then-report posts it', async ({ app, core }) => {
   const { project } = await scene(app, core);
   user(core, project, { operation: 'direction', text: 'Settings search ships', accept: ['every row findable', '8 languages'], due: '07:00' });
@@ -88,7 +106,7 @@ test('direction_card: the draft waits; Edit opens the fields inline; Start (鈱樷
   await expect(card.locator('dd').first()).toHaveText('Settings search ships');
   await expect(card.locator('dd li')).toHaveText(['every row findable', '8 languages']);
   await expect(card).toContainText('pnpm test && cargo test');
-  await expect(card).toContainText('4 seats 路 150 coordinator turns 路 stop at 07:00');
+  await expect(card).toContainText(/4 seats 路 150 coordinator turns 路 stop at 07:00( tomorrow)?/);
   await expect(card).toContainText('Merging into main, anything outward');
   await card.getByRole('button', { name: 'Edit' }).click();
   await card.getByRole('textbox', { name: 'Goal' }).fill('Settings search ships, keyboard first');
@@ -105,6 +123,19 @@ test('direction_card: the draft waits; Edit opens the fields inline; Start (鈱樷
   user(core, project, { operation: 'direction-drop' });
   user(core, project, { operation: 'direction', text: 'Docs pass' });
   await expect(card).toBeVisible();
+  // 鈱樷啯 in the composer, or in a terminal, is theirs: the card does not start.
+  await box(app).focus();
+  await app.keyboard.press('Meta+Enter');
+  await app.evaluate(() => {
+    const term = document.createElement('textarea');
+    term.className = 'xterm-helper-textarea';
+    document.body.appendChild(term);
+    term.focus();
+  });
+  await app.keyboard.press('Meta+Enter');
+  await app.waitForTimeout(300);
+  expect(place(core, project).direction?.started).toBeUndefined();
+  await app.evaluate(() => document.querySelector('.xterm-helper-textarea')?.remove());
   await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await app.keyboard.press('Meta+Enter');
   await expect.poll(() => place(core, project).direction?.started).toBeGreaterThan(0);
@@ -123,7 +154,7 @@ test('direction_card: the draft waits; Edit opens the fields inline; Start (鈱樷
   fs.writeFileSync(file, JSON.stringify(stored));
   await app.evaluate(() => window.dispatchEvent(new Event('focus')));
   const stopped = app.locator('[data-direction="stopped"] .dir-card');
-  await expect(stopped).toContainText('Stopped at 07:00');
+  await expect(stopped).toContainText(/Stopped at \d\d:\d\d/);
 });
 
 // Pictures on request: PW_OPT_IN=shots ... --project shots -g goal_run_shots (light and dark), for the mockup check.

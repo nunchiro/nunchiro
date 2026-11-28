@@ -493,7 +493,7 @@ pub(crate) fn serve(
             let lead = lock()?.coordinator_key(&place);
             if let Some(lead) = lead {
                 let body = format!(
-                    "{} drafted a goal run's direction: {}{}",
+                    "{} drafted a goal run's direction: \"{}\".{}",
                     who.name,
                     d.goal,
                     if d.report {
@@ -546,7 +546,9 @@ pub(crate) fn serve(
                 place: Some(now_is),
             });
         }
-        op @ ("direction-judge" | "direction-start") => {
+        // The user's Start of the draft they read (`id`: its `at`), with every field as the card showed it or the user
+        // left it (`text` goal, `accept` done lines, `due` stop time, `why` the judge as Settings writes it).
+        "direction-start" => {
             if who.session.is_some() {
                 return Err("only the user sets a goal run's judge and starts it".into());
             }
@@ -554,38 +556,59 @@ pub(crate) fn serve(
                 .place
                 .as_deref()
                 .ok_or("name the project with --project")?;
+            let at: u64 = ask
+                .id
+                .as_deref()
+                .and_then(|i| i.parse().ok())
+                .ok_or("name the direction you read (its id, `task list --json` shows it)")?;
             let now_is = ledger.set_rule(place, |p| {
                 let d = p
                     .direction
                     .as_ref()
                     .filter(|d| d.waits())
                     .ok_or("no direction waits here")?;
-                let next = if op == "direction-judge" {
-                    let mut probe = p.clone();
-                    rule(&mut probe, "judge", ask.text.trim(), None)?;
-                    goal::Direction {
-                        judge: probe.judge,
-                        ..d.clone()
-                    }
-                } else {
-                    goal::start(
-                        d,
-                        &ask.text,
-                        &ask.accept,
-                        ask.due.as_deref(),
-                        now,
-                        &crate::usage::local_offset,
-                    )?
+                let rules = p.clone();
+                let resolve = |j: &str| {
+                    let mut probe = rules.clone();
+                    rule(&mut probe, "judge", j, None)?;
+                    Ok(judge_of(&probe, place))
                 };
-                p.direction = Some(next);
+                // The window sends every field (`all`); the user's shell starts the draft as `task list` showed it.
+                let (goal, done, stop, judge) = if ask.all {
+                    (
+                        ask.text.clone(),
+                        ask.accept.clone(),
+                        ask.due.clone().unwrap_or_default(),
+                        ask.why.clone().unwrap_or("default".into()),
+                    )
+                } else {
+                    (
+                        d.goal.clone(),
+                        d.done.clone(),
+                        d.stop.clone().unwrap_or_default(),
+                        d.judge.clone().unwrap_or("default".into()),
+                    )
+                };
+                let seen = goal::Seen {
+                    at,
+                    goal: &goal,
+                    done: &done,
+                    stop: &stop,
+                    judge: &judge,
+                };
+                p.direction = Some(goal::start(
+                    d,
+                    &seen,
+                    resolve,
+                    now,
+                    &crate::usage::local_offset,
+                )?);
                 Ok(())
             })?;
             crate::events::tasks(place);
             // The registry lock is taken twice, one statement each: a guard held in the `if let` would deadlock.
             let lead = lock()?.coordinator_key(place);
-            if op == "direction-start"
-                && let (Some(lead), Some(d)) = (lead, &now_is.direction)
-            {
+            if let (Some(lead), Some(d)) = (lead, &now_is.direction) {
                 let judge = run_judge_of(&now_is, place);
                 lock()?.team_note(
                     place,
@@ -617,33 +640,50 @@ pub(crate) fn serve(
             if !rules.direction.as_ref().is_some_and(goal::Direction::runs) {
                 return Err("no goal run is under way here".into());
             }
-            // The judge runs in the project's checkout, where the run's work has merged, at its committed HEAD (judge.rs:
-            // sandboxed, never as the owner, refused if the checkout is dirty or the run changes it).
-            if let Some(judge) = run_judge_of(&rules, &place) {
-                let name = place.file_name().unwrap_or_default().to_string_lossy();
-                let log = home.join("judge").join(format!("goal-{name}.log"));
-                let head = crate::process::git_read(
-                    &place,
-                    &["rev-parse", "HEAD"],
-                    std::time::Duration::from_secs(10),
-                )?;
-                let tree = crate::judge::Tree {
-                    repo: place.clone(),
-                    commit: String::from_utf8_lossy(&head).trim().to_string(),
-                };
-                crate::judge::run(&judge, &[tree], &home, crate::judge::LIMIT, &log)?;
-            }
-            ledger.set_rule(&place, |p| {
-                if let Some(d) = p.direction.as_mut() {
-                    d.ended = Some(now);
+            // The judge kept with the run at its Start runs in the project's checkout, where the run's work has merged,
+            // at its committed HEAD (judge.rs: sandboxed, never as the owner, refused if the checkout is dirty or the
+            // run changes it). The end binds to the run read here.
+            let d = rules
+                .direction
+                .clone()
+                .ok_or("no goal run is under way here")?;
+            let judge = run_judge_of(&rules, &place);
+            let judged = match &judge {
+                Some(judge) => {
+                    let name = place.file_name().unwrap_or_default().to_string_lossy();
+                    let log = home.join("judge").join(format!("goal-{name}.log"));
+                    let head = crate::process::git_read(
+                        &place,
+                        &["rev-parse", "HEAD"],
+                        std::time::Duration::from_secs(10),
+                    )?;
+                    let commit = String::from_utf8_lossy(&head).trim().to_string();
+                    let tree = crate::judge::Tree {
+                        repo: place.clone(),
+                        commit: commit.clone(),
+                    };
+                    crate::judge::run(judge, &[tree], &home, crate::judge::LIMIT, &log)?;
+                    Some(commit)
                 }
+                None => None,
+            };
+            ledger.set_rule(&place, |p| {
+                let now_d = p
+                    .direction
+                    .as_ref()
+                    .ok_or("the run changed while the judge ran: nothing was ended")?;
+                p.direction = Some(goal::end(now_d, d.at, d.started, judged.clone(), now)?);
                 Ok(())
             })?;
             crate::events::tasks(&place);
             return Ok(crate::api::Reply::Text {
-                text:
-                    "The goal run is done: the judge passed. Report it to the user in a few lines."
-                        .into(),
+                text: match (&judge, &judged) {
+                    (Some(_), Some(c)) => format!(
+                        "The goal run is done: the judge passed on {}. Report it to the user in a few lines.",
+                        &c[..c.len().min(12)]
+                    ),
+                    _ => "The goal run ended without a judge (none is set for it). Report it to the user in a few lines.".into(),
+                },
             });
         }
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
@@ -901,6 +941,7 @@ pub(crate) fn serve(
         "assign" => {
             decides("staff")?;
             let task = named(&ask.id)?;
+            goal::seat_gate(&ledger.place(&task.place), now)?;
             let session = ask.session.as_deref().ok_or("requires a session id")?;
             let (label, cwd) = lock()?.seat_place(session, &task.place)?;
             // A writer started by hand and assigned waits with its task as a staffed one does.
@@ -1146,29 +1187,6 @@ pub(crate) fn serve(
         "staff" => {
             decides("staff")?;
             let task = named(&ask.id)?;
-            // Before an unattended run: no seat starts while the direction waits for the user's Start.
-            if ledger
-                .place(&task.place)
-                .direction
-                .as_ref()
-                .is_some_and(goal::Direction::waits)
-            {
-                return Err(
-                    "a goal run's direction waits for the user's Start: no seat starts before it"
-                        .into(),
-                );
-            }
-            // At its stop time a run takes no new seat; the ones at work go on.
-            if let Some(d) = ledger
-                .place(&task.place)
-                .direction
-                .filter(|d| d.past_stop(now))
-            {
-                return Err(format!(
-                    "the goal run stopped at {}: no new seat starts for it; wrap up the open tasks and write the report",
-                    d.stop.unwrap_or_default()
-                ));
-            }
             return staff_plan(
                 registry,
                 &home,

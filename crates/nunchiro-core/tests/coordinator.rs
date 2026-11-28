@@ -714,8 +714,45 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
             .is_some_and(|e| e.contains("waits for the user's Start")),
         "{staff}"
     );
+    // Every way a seat starts passes the same gate: an assigned session and a teammate's seat too.
+    let assigned = task(
+        &token,
+        json!({"operation":"assign","id":"t1","session":coord}),
+    );
+    assert!(
+        assigned["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("waits for the user's Start")),
+        "{assigned}"
+    );
+    nunchiro_core::team::Team::open(&home)
+        .save(
+            None,
+            nunchiro_core::team::Teammate {
+                id: String::new(),
+                name: "Helper".into(),
+                job: "Helps.".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: Some(proj.clone()),
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let opened = raw(&home, &token, json!({"op":"team_open","name":"Helper"}));
+    assert!(
+        opened["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("waits for the user's Start")),
+        "{opened}"
+    );
     // The coordinator cannot set the judge, start, drop, or end a run that has not started.
-    for op in ["direction-judge", "direction-start", "direction-drop"] {
+    for op in ["direction-start", "direction-drop"] {
         let r = task(&token, json!({"operation":op,"text":"true"}));
         assert!(
             r["Err"]
@@ -725,13 +762,35 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
         );
     }
     assert!(task(&token, json!({"operation":"goal-done"}))["Err"].is_string());
-    // The user's Start, with the goal edited on the card.
-    let s =
-        user(json!({"operation":"direction-start","text":"Settings search ships, keyboard first"}));
-    assert!(s["Ok"]["place"]["direction"]["started"].is_u64(), "{s}");
+    // The user's Start binds to the draft they read: another draft's id is refused.
+    let at = place()["direction"]["at"].as_u64().unwrap();
+    let card = |id: u64| json!({"operation":"direction-start","id":id.to_string(),"all":true,"text":"Settings search ships, keyboard first","accept":["every row findable"],"due":"","why":"test -f done.flag"});
+    let stale = user(card(at + 1));
     assert!(
-        user(json!({"operation":"direction-start"}))["Err"].is_string(),
-        "started once"
+        stale["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("review it again")),
+        "{stale}"
+    );
+    // With the goal edited on the card; the judge it showed is kept with the run.
+    let s = user(card(at));
+    assert!(s["Ok"]["place"]["direction"]["started"].is_u64(), "{s}");
+    assert_eq!(
+        s["Ok"]["place"]["direction"]["judge"],
+        json!("test -f done.flag"),
+        "{s}"
+    );
+    assert!(user(card(at))["Err"].is_string(), "started once");
+    // Started: staffing is open again (the gate holds only while the card waits or after the stop).
+    let staffed = task(
+        &token,
+        json!({"operation":"staff","id":"t1","text":"builder"}),
+    );
+    assert!(
+        !staffed["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("goal run")),
+        "{staffed}"
     );
     // Done is refused while the judge fails, taken once it passes.
     let no = task(&token, json!({"operation":"goal-done"}));
@@ -760,7 +819,11 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
             .is_some_and(|t| t.contains("judge passed")),
         "{yes}"
     );
-    assert!(place()["direction"]["ended"].is_u64());
+    let ended = place()["direction"].clone();
+    assert!(
+        ended["ended"].is_u64() && ended["judged"].is_string(),
+        "{ended}"
+    );
 
     // Act, then report: the draft starts at once and is its report.
     assert!(user(json!({"operation":"unattended","text":"act"}))["Ok"].is_object());
@@ -773,7 +836,65 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     );
     let d = place()["direction"].clone();
     assert!(d["started"].is_u64() && d["report"] == json!(true), "{d}");
+    // Its stop time comes (the core's own tick reads the ledger as it changes): no new seat, and no re-draft over it.
+    let file = home.join("ledger.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    stored["places"][proj.to_string_lossy().as_ref()]["direction"]["stop"] = json!("07:00");
+    stored["places"][proj.to_string_lossy().as_ref()]["direction"]["stop_at"] = json!(1);
+    fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+    wait("the stop was not reached", || {
+        place()["direction"]["stopped"].is_u64()
+    });
+    let refused = task(
+        &token,
+        json!({"operation":"staff","id":"t1","text":"builder"}),
+    );
+    assert!(
+        refused["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("stopped at 07:00")),
+        "{refused}"
+    );
+    assert!(task(&token, json!({"operation":"direction","text":"Again"}))["Err"].is_string());
     assert!(user(json!({"operation":"direction-drop"}))["Ok"].is_object());
+    assert!(place()["direction"].is_null());
+
+    // The CLI: the coordinator drafts, the user starts it as `task list` shows it, the coordinator ends it (no judge
+    // set now: it says so), the user drops a new draft.
+    assert!(user(json!({"operation":"unattended","text":"card"}))["Ok"].is_object());
+    assert!(user(json!({"operation":"judge","text":""}))["Ok"].is_object());
+    let cli = |token: Option<&str>, args: &[&str]| {
+        let mut c = std::process::Command::new(home::cli::path());
+        c.arg("task")
+            .args(args)
+            .env("NUNCHIRO_HOME", &home)
+            .env_remove("NUNCHIRO_TOKEN");
+        if let Some(t) = token {
+            c.env("NUNCHIRO_TOKEN", t);
+        } else {
+            c.arg("--project").arg(&proj);
+        }
+        let out = c.output().unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr),
+        )
+    };
+    let (ok, out) = cli(
+        Some(&token),
+        &["direction", "CLI run", "--accept", "it ran"],
+    );
+    assert!(ok && out.contains("waits on the user's card"), "{out}");
+    let at = place()["direction"]["at"].as_u64().unwrap().to_string();
+    let (ok, out) = cli(None, &["direction-start", &at]);
+    assert!(ok, "{out}");
+    assert!(place()["direction"]["started"].is_u64());
+    let (ok, out) = cli(Some(&token), &["goal-done"]);
+    assert!(ok && out.contains("ended without a judge"), "{out}");
+    assert!(cli(Some(&token), &["direction", "Next"]).0);
+    let (ok, out) = cli(None, &["direction-drop"]);
+    assert!(ok, "{out}");
     assert!(place()["direction"].is_null());
 
     raw(&home, owner, json!({"op":"close","id":coord}));

@@ -41,6 +41,9 @@ pub struct Direction {
     /// The core reached `stop_at` with the run not ended: no new seats; the coordinator wraps up and reports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<u64>,
+    /// The commit the judge passed on when the run ended (absent: no judge, or not ended).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judged: Option<String>,
 }
 
 impl Direction {
@@ -121,12 +124,10 @@ pub fn draft(
     now: u64,
     offset: Offset,
 ) -> Result<Direction, String> {
-    if p.direction
-        .as_ref()
-        .is_some_and(|d| d.runs() && d.stopped.is_none())
-    {
+    // A run under way, stopped or not, is never replaced by a draft: the user drops it (or it ends) first.
+    if p.direction.as_ref().is_some_and(Direction::runs) {
         return Err(
-            "a goal run is under way here: finish it first (`nunchiro task goal-done`)".into(),
+            "a goal run is under way here: finish it first (`nunchiro task goal-done`), or the user drops it".into(),
         );
     }
     let act = p.unattended == "act";
@@ -134,7 +135,12 @@ pub fn draft(
     Ok(Direction {
         goal: goal_of(goal)?,
         done: done_of(done)?,
-        judge: None,
+        // The judge the user set on a waiting draft stays over a re-draft.
+        judge: p
+            .direction
+            .as_ref()
+            .filter(|d| d.waits())
+            .and_then(|d| d.judge.clone()),
         stop_at: act.then(|| stop_of(stop.as_deref(), now, offset)).flatten(),
         stop,
         by: by.into(),
@@ -143,40 +149,92 @@ pub fn draft(
         report: act,
         ended: None,
         stopped: None,
+        judged: None,
     })
 }
 
-/// The user's Start, with the fields as the user left them on the card (an empty goal or done list keeps the draft's;
-/// `stop` Some("") clears it).
+/// What the user's Start carries: the draft it read (`at`) and every field as the card showed it or the user left it
+/// (an empty done list clears the lines; `judge` as Settings writes it: a command, "" for none, "default").
+pub struct Seen<'a> {
+    pub at: u64,
+    pub goal: &'a str,
+    pub done: &'a [String],
+    pub stop: &'a str,
+    pub judge: &'a str,
+}
+
+/// The user's Start of the draft `d` it read. A re-drafted direction is refused; so is a stop time that passed since the
+/// draft's day, unless the user changed it. `judge` is the place's judge, resolved now and kept with the run.
 pub fn start(
     d: &Direction,
-    goal: &str,
-    done: &[String],
-    stop: Option<&str>,
+    seen: &Seen,
+    judge: impl FnOnce(&str) -> Result<Option<String>, String>,
     now: u64,
     offset: Offset,
 ) -> Result<Direction, String> {
     if !d.waits() {
         return Err("this direction has already started".into());
     }
+    if seen.at != d.at {
+        return Err("the coordinator changed the direction; review it again".into());
+    }
+    let stop = stop_time(seen.stop)?;
+    if stop == d.stop
+        && let Some(at) = stop_of(stop.as_deref(), d.at, offset)
+        && at <= now
+    {
+        return Err(format!(
+            "the stop time {} has passed since the draft: change it on the card, then Start",
+            stop.unwrap_or_default()
+        ));
+    }
     let mut d = d.clone();
-    if !goal.trim().is_empty() {
-        d.goal = goal_of(goal)?;
-    }
-    if !done.is_empty() {
-        d.done = done_of(done)?;
-    }
-    if let Some(stop) = stop {
-        d.stop = stop_time(stop)?;
-    }
+    d.goal = goal_of(seen.goal)?;
+    d.done = done_of(seen.done)?;
+    d.stop = stop;
+    d.judge = Some(judge(seen.judge)?.unwrap_or_default());
     d.started = Some(now);
     d.stop_at = stop_of(d.stop.as_deref(), now, offset);
     Ok(d)
 }
 
+/// The run's end after its judge: only the run that was read before the judge ran (`at`, `started`).
+pub fn end(
+    d: &Direction,
+    at: u64,
+    started: Option<u64>,
+    judged: Option<String>,
+    now: u64,
+) -> Result<Direction, String> {
+    if d.at != at || d.started != started || d.ended.is_some() {
+        return Err("the run changed while the judge ran: nothing was ended".into());
+    }
+    Ok(Direction {
+        ended: Some(now),
+        judged,
+        ..d.clone()
+    })
+}
+
+/// No new seat for the run while its direction waits for the user's Start, or once its stop time came: the one check
+/// every way a seat starts reads (`task staff` and the core's own Reviewers through `staff_plan`, `task assign`, a
+/// teammate's open).
+pub fn seat_gate(p: &Place, now: u64) -> Result<(), String> {
+    match p.direction.as_ref() {
+        Some(d) if d.waits() => Err(
+            "a goal run's direction waits for the user's Start: no seat starts before it".into(),
+        ),
+        Some(d) if d.past_stop(now) => Err(format!(
+            "the goal run stopped at {}: no new seat starts for it; wrap up the open tasks and write the report",
+            d.stop.clone().unwrap_or_default()
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// The brief's and the handoff's line for a run under way: what it is for, and when it is done.
 pub fn sentence(d: &Direction, judge: Option<&str>) -> String {
-    let mut out = format!("A goal run is under way: {}.", d.goal.trim_end_matches('.'));
+    let mut out = format!("A goal run is under way: \"{}\".", d.goal);
     if !d.done.is_empty() {
         out.push_str(&format!(" Done means: {}.", d.done.join("; ")));
     }
@@ -250,43 +308,114 @@ mod tests {
     }
 
     #[test]
-    fn start_takes_the_users_edits_once() {
+    fn start_takes_what_the_user_read_once() {
+        let day = 20_000u64 * 86_400_000;
         let d = draft(
             &rules("card"),
             "s1",
             "Search ships",
-            &[],
+            &["a".into()],
             Some("07:00"),
-            5,
+            day,
             &UTC,
         )
         .unwrap();
-        let s = start(
-            &d,
-            "Search ships, keyboard first",
-            &["8 languages".into()],
-            Some(""),
-            9,
-            &UTC,
-        )
-        .unwrap();
+        let judge = |j: &str| {
+            Ok(Some(if j == "default" {
+                "cargo test".to_string()
+            } else {
+                j.to_string()
+            }))
+        };
+        let seen = |at: u64, done: &'static [String], stop: &'static str| Seen {
+            at,
+            goal: "Search ships, keyboard first",
+            done,
+            stop,
+            judge: "default",
+        };
+        // The draft the user read, with its edits; an emptied done box clears the lines; the judge is resolved and kept.
+        let s = start(&d, &seen(d.at, &[], ""), judge, day + 60_000, &UTC).unwrap();
         assert_eq!(
-            (s.goal.as_str(), s.done.len(), s.stop.as_deref(), s.started),
-            ("Search ships, keyboard first", 1, None, Some(9))
+            (
+                s.goal.as_str(),
+                s.done.len(),
+                s.stop.as_deref(),
+                s.started,
+                s.judge.as_deref()
+            ),
+            (
+                "Search ships, keyboard first",
+                0,
+                None,
+                Some(day + 60_000),
+                Some("cargo test")
+            )
         );
-        assert!(start(&s, "", &[], None, 10, &UTC).is_err(), "started once");
-        let kept = start(&d, "", &[], None, 9, &UTC).unwrap();
+        assert!(
+            start(&s, &seen(s.at, &[], ""), judge, day + 70_000, &UTC).is_err(),
+            "started once"
+        );
+        // A re-drafted direction is not the one the user read.
+        let e = start(&d, &seen(d.at + 1, &[], ""), judge, day + 60_000, &UTC).unwrap_err();
+        assert!(e.contains("review it again"), "{e}");
+        // 07:00 has passed since the draft's day (it is 08:00 now): Start refuses unless the user changed it.
+        let late = day + 8 * 3_600_000;
+        let e = start(&d, &seen(d.at, &[], "07:00"), judge, late, &UTC).unwrap_err();
+        assert!(e.contains("has passed since the draft"), "{e}");
+        let ok = start(&d, &seen(d.at, &[], "09:00"), judge, late, &UTC).unwrap();
+        assert_eq!(ok.stop_at, Some(day + 9 * 3_600_000));
+        // A waiting draft's user judge stays over a re-draft.
+        let mut p = rules("card");
+        p.direction = Some(Direction {
+            judge: Some("make check".into()),
+            ..d.clone()
+        });
         assert_eq!(
-            (kept.goal.as_str(), kept.stop.as_deref()),
-            ("Search ships", Some("07:00"))
+            draft(&p, "s1", "again", &[], None, day + 1, &UTC)
+                .unwrap()
+                .judge
+                .as_deref(),
+            Some("make check")
         );
         let line = sentence(&s, Some("cargo test"));
         assert!(
-            line.contains("Search ships, keyboard first")
-                && line.contains("`cargo test`")
-                && line.contains("goal-done"),
+            line.contains("\"Search ships, keyboard first\"") && line.contains("`cargo test`"),
             "{line}"
         );
+    }
+
+    /// The end binds to the run read before the judge ran; a stopped run is not replaced by a draft; the seat gate.
+    #[test]
+    fn the_end_binds_and_the_gate_holds() {
+        let d = draft(&rules("act"), "s1", "Docs", &[], Some("09:00"), 0, &UTC).unwrap();
+        let e = end(&d, d.at + 1, d.started, None, 5).unwrap_err();
+        assert!(e.contains("changed while the judge ran"), "{e}");
+        assert!(end(&d, d.at, Some(99), None, 5).is_err());
+        let done = end(&d, d.at, d.started, Some("abc".into()), 5).unwrap();
+        assert_eq!((done.ended, done.judged.as_deref()), (Some(5), Some("abc")));
+        let mut p = rules("act");
+        p.direction = Some(Direction {
+            stopped: Some(9),
+            ..d.clone()
+        });
+        assert!(
+            draft(&p, "s1", "next", &[], None, 10, &UTC).is_err(),
+            "a stopped run needs the user's drop first"
+        );
+        assert!(
+            seat_gate(&p, d.stop_at.unwrap() + 1)
+                .unwrap_err()
+                .contains("stopped at 09:00")
+        );
+        p.direction = Some(draft(&rules("card"), "s1", "w", &[], None, 0, &UTC).unwrap());
+        assert!(
+            seat_gate(&p, 1)
+                .unwrap_err()
+                .contains("waits for the user's Start")
+        );
+        p.direction = Some(done);
+        assert!(seat_gate(&p, u64::MAX).is_ok());
     }
 
     /// A run with a stop time one minute ahead: staffing is open before it and closed after it (an injected clock).

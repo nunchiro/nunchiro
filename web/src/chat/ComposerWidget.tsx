@@ -119,7 +119,7 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
   const goalTasks = useTasks(core, coordHere && target ? target.project : null, connected, sessions).tasks.filter((x) => !x.closed).map((x) => x.title);
   const [goalHit, setGoalHit] = useState<string | null>(null); // the session whose words carry a goal run's signals now
   const goalOn = !!target && !goalOff && coordHere && goalHit === target.id && !!drafts[target.id];
-  /** Enter, the send button and Set a judge: while the chip shows, the words go with the core's direction step. */
+  /** Set a judge only: the words go with the core's direction step. Enter and the send button send what was typed. */
   const goalStep = (box: HTMLTextAreaElement) => goalOn && box.value.trim() && !box.value.includes(DIRECTION_STEP.trim()) && (box.value += DIRECTION_STEP);
   const homed = useHomed(target?.id); // words that came home from the terminal (draftHome.ts)
   // ⌘Z (nunchiroWrites.ts): the line a take-back leaves, by session.
@@ -508,7 +508,6 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
             if (steer) return void steerNow(e.currentTarget, target);
             if (background) return void backgroundSend(e.currentTarget, target);
             if (answerCard(e.currentTarget)) return;
-            goalStep(e.currentTarget);
             void send(e.currentTarget, target);
           }}
         />
@@ -587,7 +586,7 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
             ) : (
               <button className="send" aria-label={t('composer.send')} onClick={(e) => {
                 const box = e.currentTarget.closest('.cbox')!.querySelector<HTMLTextAreaElement>('textarea:not(.hoff-edit)')!;
-                if (!answerCard(box)) (goalStep(box), void send(box, target));
+                if (!answerCard(box)) void send(box, target);
               }} disabled={!target || agentState(target) !== 'running' || !(drafts[target.id] || images.of(target.id).length || pendingEnter[target.id] || (handoff?.fork?.id ?? handoff?.from) === target.id)}>
                 <ChromeIcon name="arrow-up" size={16} />
               </button>

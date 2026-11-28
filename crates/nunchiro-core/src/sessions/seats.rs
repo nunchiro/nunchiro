@@ -64,11 +64,39 @@ impl Sessions {
     }
     /// A goal run's stop time came (`now`): the coordinator hears it in its room (wrap up, finish or park the open
     /// tasks, report) and the window draws the card again as the stopped run's report. Running seats go on.
+    /// The ledger is read only when its file changed or the next stop time is due (one stat a tick otherwise).
     pub(crate) fn goal_stops(&mut self, now: u64) {
-        let stopped = match crate::ledger::Ledger::open(&self.home).stop_goal_runs(now) {
+        static NEXT: std::sync::Mutex<Option<(std::time::SystemTime, Option<u64>)>> =
+            std::sync::Mutex::new(None);
+        static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let stamp = fs::metadata(self.home.join("ledger.json"))
+            .and_then(|m| m.modified())
+            .ok();
+        let Ok(mut next) = NEXT.lock() else { return };
+        if let (Some(stamp), Some((seen, due))) = (stamp, *next)
+            && seen == stamp
+            && due.is_none_or(|t| now < t)
+        {
+            return;
+        }
+        let stopped = match ledger.stop_goal_runs(now) {
             Ok(s) => s,
-            Err(e) => return eprintln!("goal run stop times not read: {e}"),
+            Err(e) => {
+                // One line a minute at most.
+                if now.saturating_sub(SAID.swap(now, std::sync::atomic::Ordering::Relaxed))
+                    >= 60_000
+                {
+                    eprintln!("goal run stop times not read: {e}");
+                }
+                return;
+            }
         };
+        *next = fs::metadata(self.home.join("ledger.json"))
+            .and_then(|m| m.modified())
+            .ok()
+            .map(|stamp| (stamp, ledger.next_goal_stop()));
+        drop(next);
         for (place, d) in stopped {
             if let Some(lead) = self.coordinator_key(&place) {
                 self.team_note(
@@ -252,6 +280,10 @@ impl Sessions {
                 .map(|t| t.project.clone()),
         }
         .ok_or("only the coordinator of a place opens its teammates")?;
+        // A goal run's gate holds for a teammate's seat too.
+        if let Some(p) = &place {
+            crate::ledger::goal::seat_gate(&ledger.place(p), queue::now_ms())?;
+        }
         all.iter()
             .find(|t| {
                 Some(t.id.as_str()) != seat

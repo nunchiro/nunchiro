@@ -585,7 +585,6 @@
  "seats is ask or edits": "internal: a bad playbook.toml value is said on its Decisions card (playbook.rs `edited`), never as a refusal of a window request",
  "live_seats is 2, 4, 6 or 8": "internal: a bad playbook.toml value is said on its Decisions card (playbook.rs `edited`), never as a refusal of a window request",
  "a playbook card takes allow_once or deny": "guard: the playbook card's buttons send only allow_once or deny (lead/CapCard.tsx), so it does not trip",
- "a goal run is under way here: finish it first (`nunchiro task goal-done`)": "agent: only a coordinator's `nunchiro task direction|goal-done|staff` gets it; the window sends none of these",
  "a stop time is HH:MM": "guard: the Direction card checks it before Start (lead/goal.tsx `fit`, the draft's goal kept when the field is empty), so it does not trip",
  "a direction needs its goal in one line": "guard: the Direction card checks it before Start (lead/goal.tsx `fit`, the draft's goal kept when the field is empty), so it does not trip",
  "done means at most {} lines": "guard: the Direction card checks it before Start (lead/goal.tsx `fit`, the draft's goal kept when the field is empty), so it does not trip",
@@ -605,5 +604,9 @@
  "{} changed while the judge ran (its commit or its files): nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
  "the judge `{}` failed (exit {}){}: nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
  "the judge does not run in {}: it holds {}, which a judge may never reach; nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
- "the goal run stopped at {}: no new seat starts for it; wrap up the open tasks and write the report": "agent: only a coordinator's `nunchiro task staff` gets it; the window sends no staff"
+ "the goal run stopped at {}: no new seat starts for it; wrap up the open tasks and write the report": "agent: only a coordinator's `nunchiro task staff` gets it; the window sends no staff",
+ "a goal run is under way here: finish it first (`nunchiro task goal-done`), or the user drops it": "agent: only a coordinator's `nunchiro task direction|goal-done|staff` gets it; the window sends none of these",
+ "the run changed while the judge ran: nothing was ended": "agent: only a coordinator's `nunchiro task direction|goal-done|staff` gets it; the window sends none of these",
+ "the stop time {} has passed since the draft: change it on the card, then Start": "guard: the Direction card blocks Start while the draft's stop time has passed and the user has not changed it (lead/goal.tsx `late`)",
+ "name the direction you read (its id, `task list --json` shows it)": "cli: only the user's `nunchiro task direction-start` with no id gets it; the window's Start always names the draft"
 }

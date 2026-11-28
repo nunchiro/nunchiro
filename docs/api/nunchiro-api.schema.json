@@ -2856,6 +2856,13 @@
             "null"
           ]
         },
+        "judged": {
+          "description": "The commit the judge passed on when the run ended (absent: no judge, or not ended).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "report": {
           "description": "Started with no card (\"Act, then report\"): the card is the run's report.",
           "type": "boolean"

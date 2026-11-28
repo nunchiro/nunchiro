@@ -787,6 +787,20 @@ impl Ledger {
             .map(|(place, _)| place)
     }
 
+    /// The earliest stop time of a run under way and not stopped yet.
+    pub fn next_goal_stop(&self) -> Option<u64> {
+        self.read()
+            .ok()?
+            .places
+            .into_values()
+            .filter_map(|p| {
+                p.direction
+                    .filter(|d| d.runs() && d.stopped.is_none())?
+                    .stop_at
+            })
+            .min()
+    }
+
     /// Goal runs whose stop time has come at `now`: each is marked stopped (once) and returned with its place.
     pub fn stop_goal_runs(&self, now: u64) -> Result<Vec<(PathBuf, goal::Direction)>, String> {
         self.change(|s| {

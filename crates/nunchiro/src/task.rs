@@ -26,6 +26,7 @@ nunchiro task main-ask on|off | coordinator <session id>|\"\" | judge \"<command
 nunchiro task ask-cap 2|4|6|8 --why \"<what you saw>\" (a lead: asks the user on a card to change its place's live seats)\n\
 nunchiro task direction \"<goal>\" [--accept \"<what done means>\"]... [--due HH:MM] (the coordinator, before an unattended goal run: the user's card, or the run's report under act-then-report; no seat starts before the user's Start)\n\
 nunchiro task goal-done (the coordinator: ends the goal run; the core runs the judge first and refuses while it fails)\n\
+nunchiro task direction-start <id> --project DIR | direction-drop --project DIR (the user: starts the waiting direction `task list --json` shows, as it is, or drops the direction)\n\
 nunchiro note list\n\
 nunchiro role list | propose \"<name>\" --job \"<what it does>\" --why \"<what you counted>\" [--kind claude|codex] [--model M] [--reviews]\n\
 (add --json for the record as JSON)";
@@ -91,8 +92,12 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     match operation.as_str() {
         "new" | "pass" | "changes" | "learn" | "way" | "grant" | "auto" | "cap" | "account"
         | "merge-ask" | "ask-cap" | "goal" | "promise" | "waiting" | "main-ask" | "coordinator"
-        | "judge" | "review-paths" | "unattended" | "small-fixes" | "turn-budget" | "direction"
-        | "direction-judge" | "direction-start" => text = plain.next().unwrap_or_default(),
+        | "judge" | "review-paths" | "unattended" | "small-fixes" | "turn-budget" | "direction" => {
+            text = plain.next().unwrap_or_default()
+        }
+        // The user's Start names the draft it read (`task list --json` shows its `at`).
+        "direction-start" => id = plain.next().or(id),
+        "goal-done" | "direction-drop" => {}
         "loop-close" => {
             id = plain.next().or(id);
             text = plain.next().unwrap_or_default();

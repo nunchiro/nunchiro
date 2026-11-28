@@ -1,8 +1,8 @@
 //! The user's judge (Settings > Team > How this place works), run by the core before a merge into main with no card.
 //! The judge's command comes from the user, but the code it runs is the project's, which agents write. So it never acts
 //! with the owner's authority:
-//! - it runs in the task's own worktree (its dependencies and build caches are there), which must be exactly the reviewed
-//!   commit with no uncommitted change before the run and after it, and which must not hold the core's home or a
+//! - it runs in a tree that already has its dependencies and build caches: the task's own worktree for a merge into
+//!   main, the project's checkout for a goal run's end. The tree must be exactly the reviewed (or judged) commit with no uncommitted change before the run and after it, and which must not hold the core's home or a
 //!   credential store;
 //! - under a sandbox that writes only in that worktree, the temp folders and the common build caches (`WRITABLE`,
 //!   `CACHES`), and reads neither the core's home (its owner token) nor the credential stores (`SECRETS`), with no
@@ -188,8 +188,8 @@ fn at(tree: &Tree) -> bool {
             .map(|o| String::from_utf8_lossy(&o).trim().to_string())
     };
     read(&["rev-parse", "HEAD"]).as_deref() == Some(tree.commit.as_str())
-        // The place's own rules file (Settings writes it) is no change of the work.
-        && read(&["status", "--porcelain", "--untracked-files=all"]).is_some_and(|s| !crate::auto_pull::dirty(&s))
+        // The place's own rules file (Settings writes it) is no change of the work; the status is read untrimmed.
+        && crate::auto_pull::dirty_at(&tree.repo).is_ok_and(|dirty| !dirty)
 }
 
 fn canon(p: &Path) -> PathBuf {

@@ -9,10 +9,10 @@ import type { T } from '../i18n';
 import { KeyChip } from '../KeyChip';
 import { sessionName } from '../sessionNames';
 import { agentState, type Session } from '../types';
-import { setPlace, useTasks, type Place } from './tasks';
+import { useTasks, type Place } from './tasks';
 
 /** Words that say the work runs while the user is away or until it is finished. */
-const AWAY = /\b(while (i'?m|i am) (away|out|asleep|gone)|tonight|overnight|all night|by (the )?morning|until (it'?s |it is )?(done|finished|complete))\b/i;
+const AWAY = /\b(while (i'?m|i am) (away|out|asleep|gone)|overnight|all night|until (it'?s |it is )?(done|finished|complete))\b/i;
 
 /** A goal run's signals in `text`: away words, or two or more of the project's other open sessions and open tasks
  *  named. */
@@ -20,7 +20,9 @@ export function goalSignal(text: string, others: Session[], tasks: string[] = []
   if (AWAY.test(text)) return true;
   const low = text.toLowerCase();
   const names = [...others.filter((s) => agentState(s) === 'running').map(sessionName), ...tasks].map((n) => n.toLowerCase()).filter((n) => n.length >= 4);
-  return new Set(names.filter((n) => low.includes(n))).size >= 2;
+  // Whole words only: "Search index" is not named by "searching indexes".
+  const named = (n: string) => new RegExp(`(^|[^\\p{L}\\p{N}])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(low);
+  return new Set(names.filter(named)).size >= 2;
 }
 
 /** What "Set a judge" (or Enter while the chip shows) adds to the message: the core's direction step, for the agent. */
@@ -90,7 +92,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
   const d = place?.direction;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<boolean | 'redrafted'>(false);
   const [fields, setFields] = useState({ goal: '', done: '', judge: '', stop: '' });
   const [hidden, setHidden] = useState<number | null>(null); // a report the user closed (its `at`)
   const box = useRef<HTMLDivElement>(null);
@@ -101,19 +103,21 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
     setBusy(true);
     setFailed(false);
     try {
-      if (editing && fields.judge !== judge) await setPlace(core, session.project, 'direction-judge', fields.judge);
-      const edits = editing ? { text: fields.goal, accept: fields.done.split('\n').map((x) => x.trim()).filter(Boolean), due: fields.stop } : {};
-      await core.request({ op: 'task', operation: 'direction-start', project: session.project, ...edits });
+      // One request: the draft read (its `at`) and every field as shown or edited; an emptied done box clears the lines.
+      const f = editing ? fields : { goal: d.goal, done: (d.done ?? []).join('\n'), judge, stop: d.stop ?? '' };
+      await core.request({ op: 'task', operation: 'direction-start', project: session.project, id: String(d.at), all: true, text: f.goal, accept: f.done.split('\n').map((x) => x.trim()).filter(Boolean), due: f.stop, why: f.judge });
       setEditing(false);
-    } catch {
-      setFailed(true);
+    } catch (e) {
+      setFailed(String(e).includes('changed the direction') ? 'redrafted' : true);
     } finally {
       setBusy(false);
     }
   };
   // The core's own checks (ledger/goal.rs), so Start never sends what it refuses: HH:MM, at most 8 done lines.
   const lines = fields.done.split('\n').filter((x) => x.trim());
-  const fit = !editing || ((!fields.stop.trim() || /^([01]\d|2[0-3]):[0-5]\d$/.test(fields.stop.trim())) && lines.length <= 8);
+  // A stop time that passed since the draft's day (the core refuses it) waits for the user's edit.
+  const late = !!d?.stop && waits && nextAt(d.stop, d.at) <= Date.now() && (!editing || fields.stop.trim() === d.stop);
+  const fit = !late && (!editing || ((!fields.stop.trim() || /^([01]\d|2[0-3]):[0-5]\d$/.test(fields.stop.trim())) && lines.length <= 8));
   const startRef = useRef(start);
   startRef.current = start;
   // ⌘↩ starts it while the focus is in the card, or nowhere in particular (the composer keeps its own ⌘↩).
@@ -132,10 +136,11 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
     return () => window.removeEventListener('keydown', on, true);
   }, [waits]);
   // A started run shows again as a report: at once under act-then-report, or when its stop time came.
-  if (!d || d.ended || (d.started && !d.report && !d.stopped) || (!waits && hidden === d.at)) return null;
+  // Ended: still the report it was (its judge's commit, or no judge), never the waiting card.
+  if (!d || (d.ended && waits) || (d.started && !d.report && !d.stopped) || (!waits && hidden === d.at)) return null;
   const kind = waits ? 'waits' : d.stopped ? 'stopped' : 'report';
   const edit = () => (setFields({ goal: d.goal, done: (d.done ?? []).join('\n'), judge, stop: d.stop ?? '' }), setEditing(true));
-  const budget = [t('goal.card.seats', { n: place?.cap ?? 4 }), place?.turn_budget === 0 ? null : t('goal.card.turns', { n: place?.turn_budget ?? 150 }), d.stop ? t('goal.card.stop', { at: d.stop }) : null].filter(Boolean).join(' · ');
+  const budget = [t('goal.card.seats', { n: place?.cap ?? 4 }), place?.turn_budget === 0 ? null : t('goal.card.turns', { n: place?.turn_budget ?? 150 }), d.stop ? t('goal.card.stop', { at: whenText(t, d.stop, d.started ?? Date.now()) }) : null].filter(Boolean).join(' · ');
   return (
     <div className="coord-after" data-direction={kind}>
       <p className="coord-line" role="status">
@@ -146,7 +151,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
         <div className="dir-head">
           <GoalIcon />
           <b>{t('goal.card.title')}</b>
-          <span className="dim">{kind === 'stopped' ? t('goal.card.stoppedAt', { at: d.stop ?? '' }) : t(waits ? 'goal.card.waits' : 'goal.card.started')}</span>
+          <span className="dim">{d.ended ? (d.judged ? t('goal.card.endedJudged', { commit: d.judged.slice(0, 10) }) : t('goal.card.endedNoJudge')) : kind === 'stopped' ? t('goal.card.stoppedAt', { at: clock(d.stopped ?? Date.now()) }) : t(waits ? 'goal.card.waits' : 'goal.card.started')}</span>
         </div>
         <dl className="dir-rows">
           <dt>{t('goal.card.goal')}</dt>
@@ -157,8 +162,8 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
               <textarea aria-label={t('goal.card.done')} rows={3} value={fields.done} onChange={(e) => setFields({ ...fields, done: e.target.value })} />
             ) : (
               <ul>
-                {(d.done ?? []).map((x) => (
-                  <li key={x}>{x}</li>
+                {(d.done ?? []).map((x, i) => (
+                  <li key={`${i}:${x}`}>{x}</li>
                 ))}
               </ul>
             )}
@@ -181,7 +186,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
           <dd>{place && asksOf(t, place)}</dd>
         </dl>
         <div className="dir-foot">
-          <span className="dim">{failed ? t('lead.way.failed') : kind === 'stopped' ? t('goal.card.whyStopped') : t(waits ? 'goal.card.why' : 'goal.card.whyAct')}</span>
+          <span className="dim">{late ? t('goal.card.late', { at: d.stop ?? '' }) : failed === 'redrafted' ? t('goal.card.redrafted') : failed ? t('lead.way.failed') : kind === 'stopped' ? t('goal.card.whyStopped') : t(waits ? 'goal.card.why' : 'goal.card.whyAct')}</span>
           {waits ? (
             <>
               {!editing && (
@@ -202,4 +207,19 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
       </div>
     </div>
   );
+}
+
+/** The first local `HH:MM` strictly after `from` (as the core's `schedule::next_at`). */
+export function nextAt(hhmm: string, from: number): number {
+  const [h, m] = hhmm.split(':').map(Number);
+  const at = new Date(from);
+  at.setHours(h, m, 0, 0);
+  if (at.getTime() <= from) at.setDate(at.getDate() + 1);
+  return at.getTime();
+}
+const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
+/** "07:00", or "01:00 tomorrow" when the next such time is on another day than `from`'s. */
+function whenText(t: T, hhmm: string, from: number) {
+  const at = new Date(nextAt(hhmm, from));
+  return at.toDateString() === new Date(from).toDateString() ? hhmm : t('goal.card.tomorrow', { at: hhmm });
 }

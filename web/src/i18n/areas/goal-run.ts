@@ -2,6 +2,11 @@
 // only until the translation pass.
 declare module '../index' {
   interface AreaKeys {
+    'goal.card.redrafted': true;
+    'goal.card.endedNoJudge': true;
+    'goal.card.endedJudged': true;
+    'goal.card.late': true;
+    'goal.card.tomorrow': true;
     'goal.card.whyStopped': true;
     'goal.card.stoppedAt': true;
     'goal.line.stopped': true;
@@ -35,6 +40,11 @@ declare module '../index' {
 }
 
 export const en = {
+  'goal.card.redrafted': 'The coordinator changed the direction. Review it again, then Start.',
+  'goal.card.endedNoJudge': "Ended without a judge",
+  'goal.card.endedJudged': "Ended: the judge passed on {commit}",
+  'goal.card.late': "The stop time {at} has passed since the draft: edit it, then Start.",
+  'goal.card.tomorrow': "{at} tomorrow",
   'goal.card.whyStopped': "Posted because the stop time came before the judge passed.",
   'goal.card.stoppedAt': "Stopped at {at}: no new seats; open tasks are finished or parked",
   'goal.line.stopped': "Goal run stopped at {at} \u00b7 the coordinator wraps up and reports",

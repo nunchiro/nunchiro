@@ -873,7 +873,8 @@ refused; the coordinator hears the change in its room.
 `nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
 a session asking any of them is refused. Settings writes them to `.nunchiro/playbook.toml` in the project; an edit made
 to that file outside Settings changes nothing until the owner says Apply on its Decisions card (Keep my rules writes the
-file back).
+file back). `.nunchiro/playbook.toml` is the only file of the project a clean check (the automatic pull, a
+judge's tree) leaves aside.
 - `main-ask on|off` (on): "Into main: ask me". On, every merge into the default branch takes the owner's card. Off, the
   review must still have passed and the core runs the judge first, in each of the task's worktrees (with their installed
   dependencies), which must be exactly the reviewed commit with no uncommitted change before and after the run, and
@@ -899,11 +900,14 @@ file back).
 
 ### Goal runs
 `nunchiro task direction "<goal>" [--accept "<what done means>"]... [--due HH:MM]` (the coordinator) drafts a goal run's
-direction. While it waits for the owner's Start no seat is staffed. Only the owner sets the run's judge
-(`direction-judge "<command>"|""|default`), starts it (`direction-start`, with the card's edited goal, done lines and
-stop time) or drops it (`direction-drop`). `nunchiro task goal-done` (the coordinator) ends the run: the core runs the
-run's judge on the project's committed checkout first (as for a merge into main) and refuses while it fails.
-- `.nunchiro/playbook.toml` is the only file of the project a clean check (the automatic pull) leaves aside.
+direction. While it waits for the owner's Start, and once its stop time came, no seat starts for the run (`task staff`,
+`task assign`, a teammate's open and the core's own Reviewers alike). Only the owner starts it, from the card (with its
+edited goal, done lines, stop time and judge) or with `nunchiro task direction-start <id> --project DIR` as `task list
+--json` shows it; a direction the coordinator drafted again since is refused. The judge is resolved and kept with the
+run at its Start. `nunchiro task goal-done` (the coordinator) ends the run: the core runs that judge on the project's
+committed checkout first (as for a merge into main), refuses while it fails, and keeps the commit it passed on; a run
+with no judge ends without one. The owner drops a direction with `nunchiro task direction-drop --project DIR`; a run
+under way, stopped or not, is never replaced by a new draft before that.
 
 ### `nunchiro task cap 2|4|6|8`
 `nunchiro task cap 2|4|6|8 --project DIR` (ticket 1081 part B, 4 by default) is the owner's choice of how many live seats

@@ -1604,6 +1604,7 @@ button.lead-go {
 }
 .dir-rows dd {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 .dir-rows ul {
   margin: 0;

@@ -136,7 +136,19 @@ fn copy(home: &Path, id: &str, p: &Plugin, proof: &approval::Proof) -> Result<Pa
         std::process::id(),
         std::thread::current().id()
     ));
-    let _ = fs::remove_dir_all(&fresh);
+    // Whatever is at a name goes (a link itself, never what it points to).
+    let clear = |at: &Path| match at.symlink_metadata() {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(at),
+        Ok(_) => fs::remove_file(at),
+        Err(_) => Ok(()),
+    };
+    match fs::create_dir(&own) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.to_string()),
+        _ => {}
+    }
+    clear(&fresh).map_err(|e| e.to_string())?;
+    // `create_dir` fails on anything already there, a link planted since included, and follows nothing.
+    fs::create_dir(&fresh).map_err(|e| format!("the skills copy could not be built: {e}"))?;
     let manifest = serde_json::json!({
         "name": format!("plugin-{id}"),
         "version": "1",
@@ -161,16 +173,14 @@ fn copy(home: &Path, id: &str, p: &Plugin, proof: &approval::Proof) -> Result<Pa
         }
         crate::store::atomic_write(&at, &bytes)?;
     }
-    // Whatever is at the copy's name goes (a link itself, never what it points to), then the fresh copy takes it.
-    let clear = |at: &Path| match at.symlink_metadata() {
-        Ok(m) if m.is_dir() => fs::remove_dir_all(at),
-        Ok(_) => fs::remove_file(at),
-        Err(_) => Ok(()),
-    };
+    // What is at the copy's name goes, then the fresh copy takes it; Claude gets it only as a real folder.
     for _ in 0..3 {
         clear(&root).map_err(|e| e.to_string())?;
         if fs::rename(&fresh, &root).is_ok() {
-            return Ok(root);
+            return match root.symlink_metadata() {
+                Ok(m) if m.is_dir() => Ok(root),
+                _ => Err("the skills copy is not a folder".into()),
+            };
         }
     }
     let _ = fs::remove_dir_all(&fresh);

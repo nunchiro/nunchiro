@@ -575,6 +575,5 @@
  "the lead was not told: {}": "internal: a step of the core's auto-advance thread (advance.rs), written to the core log and the room's note; no window request runs it",
  "the plugin-skills folder is a link or a file": "internal: a Claude start's plugin skills copy (plugins/skills.rs), written to the core log; the start goes on without them",
  "the skills copy could not be put in place": "internal: a Claude start's plugin skills copy (plugins/skills.rs), written to the core log; the start goes on without them",
- "the skills copy could not be built: {}": "internal: a Claude start's plugin skills copy (plugins/skills.rs), written to the core log; the start goes on without them",
- "the skills copy is not a folder": "internal: a Claude start's plugin skills copy (plugins/skills.rs), written to the core log; the start goes on without them"
+ "the skills copy could not be built: {}": "internal: a Claude start's plugin skills copy (plugins/skills.rs), written to the core log; the start goes on without them"
 }

@@ -630,6 +630,8 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     let proj = home.join("proj");
     fs::create_dir_all(&proj).unwrap();
     let proj = fs::canonicalize(proj).unwrap();
+    git(&proj, &["init", "-q", "-b", "main"]);
+    git(&proj, &["commit", "-q", "--allow-empty", "-m", "first"]);
     let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
     let config = home.join("claude-home").to_string_lossy().into_owned();
     let mut core = home::spawn_serve(
@@ -729,6 +731,16 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     );
     assert!(place()["direction"]["ended"].is_null());
     fs::write(proj.join("done.flag"), "").unwrap();
+    // A dirty checkout is not judged; the committed work is.
+    let dirty = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        dirty["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("not exactly the reviewed commit")),
+        "{dirty}"
+    );
+    git(&proj, &["add", "done.flag"]);
+    git(&proj, &["commit", "-q", "-m", "done"]);
     let yes = task(&token, json!({"operation":"goal-done"}));
     assert!(
         yes["Ok"]["text"]

@@ -25,6 +25,11 @@ async function scene(app: Page, core: Core) {
   return { project, a, b, c };
 }
 const box = (app: Page) => app.locator('.composer .cbox textarea').first();
+/** What the window sent to session `id` (its send log and queue), newest last. */
+const sent = (core: Core, id: string) => {
+  const s = (core.cli('snapshot', '--json').sessions as { id: string; send_log?: { content: string }[]; send_queue?: { content: string }[] }[]).find((x) => x.id === id);
+  return [...(s?.send_log ?? []), ...(s?.send_queue ?? [])].map((r) => r.content).join('\n---\n');
+};
 
 test('goal_chip: fixed signals show it on the coordinator only; Just do it sends as it is and hides it there; Set a judge adds the direction step', async ({ app, core }) => {
   const { a, b } = await scene(app, core);
@@ -40,11 +45,11 @@ test('goal_chip: fixed signals show it on the coordinator only; Just do it sends
   await box(app).fill('Pull Search index and Keyboard map together');
   await expect(chip).toBeVisible();
   await chip.getByRole('button', { name: 'Set a judge' }).click();
-  await expect.poll(() => core.read(a.id)).toContain('nunchiro task direction');
+  await expect.poll(() => sent(core, a.id)).toContain('nunchiro task direction');
   await box(app).fill('Keep going overnight');
   await chip.getByRole('button', { name: 'Just do it' }).click();
-  await expect.poll(() => core.read(a.id)).toContain('Keep going overnight');
-  expect(core.read(a.id).split('Keep going overnight')[1] ?? '').not.toContain('nunchiro task direction');
+  await expect.poll(() => sent(core, a.id)).toContain('Keep going overnight');
+  expect(sent(core, a.id).split('Keep going overnight')[1] ?? '').not.toContain('nunchiro task direction');
   // Dismissed for this session: the same signals show nothing now.
   await box(app).fill('Finish it tonight');
   await expect(chip).toHaveCount(0);

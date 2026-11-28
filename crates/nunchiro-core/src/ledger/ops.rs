@@ -484,7 +484,36 @@ pub(crate) fn serve(
                 Ok(())
             })?;
             crate::events::tasks(&place);
-            let d = now_is.direction.as_ref().ok_or("no direction")?;
+            let Some(d) = now_is.direction.as_ref() else {
+                unreachable!("set just above");
+            };
+            // A room line, so the window draws the card (or the report) now, and the log keeps it.
+            if let Some(lead) = lock()?.coordinator_key(&place) {
+                let body = format!(
+                    "{} drafted a goal run's direction: {}{}",
+                    who.name,
+                    d.goal,
+                    if d.report {
+                        " It started at once (act, then report)."
+                    } else {
+                        " It waits for the user's Start."
+                    }
+                );
+                lock()?.team_note(
+                    &place,
+                    &lead,
+                    who.session.as_deref(),
+                    body,
+                    crate::room::TeamNote {
+                        what: "direction".into(),
+                        worktree: None,
+                        name: None,
+                        branch: None,
+                        merged: None,
+                        seat: None,
+                    },
+                );
+            }
             return Ok(crate::api::Reply::Text {
                 text: if d.report {
                     "The goal run starts now: the user's rules say act, then report, so this direction is posted as your report. Staff and run it."
@@ -578,11 +607,21 @@ pub(crate) fn serve(
             if !rules.direction.as_ref().is_some_and(goal::Direction::runs) {
                 return Err("no goal run is under way here".into());
             }
-            // The judge runs in the project's checkout, where the run's work has merged.
+            // The judge runs in the project's checkout, where the run's work has merged, at its committed HEAD (judge.rs:
+            // sandboxed, never as the owner, refused if the checkout is dirty or the run changes it).
             if let Some(judge) = run_judge_of(&rules, &place) {
                 let name = place.file_name().unwrap_or_default().to_string_lossy();
                 let log = home.join("judge").join(format!("goal-{name}.log"));
-                run_judge(&judge, std::slice::from_ref(&place), JUDGE_LIMIT, &log)?;
+                let head = crate::process::git_read(
+                    &place,
+                    &["rev-parse", "HEAD"],
+                    std::time::Duration::from_secs(10),
+                )?;
+                let tree = crate::judge::Tree {
+                    repo: place.clone(),
+                    commit: String::from_utf8_lossy(&head).trim().to_string(),
+                };
+                crate::judge::run(&judge, &[tree], &home, crate::judge::LIMIT, &log)?;
             }
             ledger.set_rule(&place, |p| {
                 if let Some(d) = p.direction.as_mut() {

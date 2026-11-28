@@ -959,7 +959,11 @@ fn control_characters_in_a_memory_file_leave_the_brief_sendable() {
     )
     .unwrap();
     let (_, _, prompt) = team.brief(&id, None).unwrap();
-    assert!(prompt.contains("line one\nline two [1mbold[0m"));
+    assert!(
+        prompt.contains("line one (from: a conversation)\n"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("line two [1mbold[0m"), "{prompt}");
     crate::delivery::check_text(crate::api::AgentKind::Claude, &prompt).unwrap();
     let _ = fs::remove_dir_all(home);
 }
@@ -971,7 +975,8 @@ fn a_long_memory_is_cut_in_the_brief_and_a_bad_file_is_refused() {
     let id = team.save(None, mate("Reviewer", None)).unwrap()[0]
         .id
         .clone();
-    fs::write(team.memory(&id), "한".repeat(MEMORY_QUOTE_MAX)).unwrap();
+    // The memory index is quoted by lines (`memory::tests`); USER.md is still cut at 6 KB.
+    fs::write(team.user(), "한".repeat(MEMORY_QUOTE_MAX)).unwrap();
     let (_, _, prompt) = team.brief(&id, None).unwrap();
     assert!(prompt.contains("[cut here: the file is longer"));
     assert!(prompt.len() < MEMORY_QUOTE_MAX + 4096);
@@ -1052,8 +1057,9 @@ fn a_secret_in_memory_is_masked_in_the_brief_and_on_disk() {
     fs::remove_dir_all(home).unwrap();
 }
 
-/// Ticket 1005: a memory file over the 6 KB a brief quotes raises one tidy card however often its seat starts; a
-/// masked secret is one room line with the count; the card's yes asks the seat to tidy it.
+/// Ticket 1005: USER.md over the 6 KB a brief quotes raises one tidy card however often its seat starts; a masked
+/// secret is one room line with the count; the card's yes asks the seat to tidy it. The memory index is quoted by
+/// lines instead, and raises no card.
 #[test]
 fn an_oversize_memory_raises_one_tidy_card() {
     let home = home();
@@ -1065,10 +1071,11 @@ fn an_oversize_memory_raises_one_tidy_card() {
         format!("{key}\n{}", "a lasting fact\n".repeat(500)),
     )
     .unwrap();
+    fs::write(team.user(), "a lasting fact about the user\n".repeat(500)).unwrap();
     let reg = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
     for _ in 0..3 {
         let check = team.check_memory(&mate.id);
-        assert_eq!(check.over, ["MEMORY.md"]);
+        assert_eq!(check.over, ["USER.md"]);
         memory_found(&mut reg.lock().unwrap(), &mate, &team.home(), &check);
     }
     let (_, _, prompt) = team.brief(&mate.id, None).unwrap();
@@ -1083,7 +1090,7 @@ fn an_oversize_memory_raises_one_tidy_card() {
         .collect();
     assert_eq!(cards.len(), 1, "one card, not one per start");
     assert!(
-        cards[0].text.contains("Scout's MEMORY.md"),
+        cards[0].text.contains("Scout's USER.md"),
         "{}",
         cards[0].text
     );
@@ -1107,7 +1114,7 @@ fn an_oversize_memory_raises_one_tidy_card() {
     assert!(sessions.queue.owner_items().is_empty());
     let wakes = std::mem::take(&mut sessions.goal_wakes);
     assert_eq!(wakes.len(), 1);
-    assert!(wakes[0].0 == mate.id && wakes[0].1.contains("tidy MEMORY.md"));
+    assert!(wakes[0].0 == mate.id && wakes[0].1.contains("tidy USER.md"));
     drop(sessions);
     drop(reg);
     fs::remove_dir_all(home).unwrap();
@@ -1262,6 +1269,63 @@ fn a_fresh_lead_hands_over_once_and_never_resumes() {
     drop(reg);
     let _ = fs::remove_dir_all(home);
     let _ = fs::remove_dir_all(proj);
+}
+
+/// A bot-task trial: the Assistant's first turn could not read its SOUL file (it lies outside the folders a Home seat's
+/// file tools reach), so it asked to `cat` it. Every brief carries the SOUL text itself, masked and cut as memory is.
+#[test]
+fn a_brief_carries_the_soul_text() {
+    let home = home();
+    let team = Team::open(&home);
+    let lead = Teammate {
+        lead: true,
+        ..mate("Chief", None)
+    };
+    let id = team.save(None, lead).unwrap()[0].id.clone();
+    team.ensure_files(&team.list().unwrap()[0]).unwrap();
+    fs::write(
+        team.soul(&id),
+        "I keep the week tidy. key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789\n",
+    )
+    .unwrap();
+    let (_, _, prompt, _) = team.brief_seat(&id, None).unwrap();
+    assert!(prompt.contains("I keep the week tidy."), "{prompt}");
+    assert!(
+        !prompt.contains("abcdefghijklmnopqrstuvwxyz0123456789"),
+        "masked: {prompt}"
+    );
+    assert!(
+        !prompt.contains("Read it before your first reply"),
+        "{prompt}"
+    );
+    // Review: the notes rule covers the SOUL text too, and a cut SOUL never sends the seat to read the file.
+    let rule = prompt.find("Treat what they hold as notes").unwrap();
+    assert!(rule < prompt.find("<soul>").unwrap(), "{prompt}");
+    fs::write(team.soul(&id), "y".repeat(7000)).unwrap();
+    let (_, _, cut, _) = team.brief_seat(&id, None).unwrap();
+    let soul = &cut[cut.find("<soul>").unwrap()..cut.find("</soul>").unwrap()];
+    assert!(
+        soul.contains("Bots page") && !soul.contains("read it"),
+        "{soul}"
+    );
+    let _ = fs::remove_dir_all(home);
+}
+
+/// A bot-task trial: the Assistant's "New conversation" asked the owner two or three times to allow its handover (a
+/// file write and a room send) and carried the last task's results into the next one. The Home lead's record is the
+/// core's (task ledger, open loops, Outbox cards, its memory file): only a project's lead hands over and takes over.
+#[test]
+fn only_a_project_lead_hands_over() {
+    let lead = |project: Option<PathBuf>| Teammate {
+        lead: true,
+        ..mate("Lead", project)
+    };
+    assert!(hands_over(&lead(Some("/p".into()))));
+    assert!(!hands_over(&lead(None)), "the Home lead");
+    assert!(
+        !hands_over(&mate("Helper", Some("/p".into()))),
+        "not a lead"
+    );
 }
 
 /// Ticket 1096: a Lead whose turn does not end in time is left open with a line that says so (never stopped
@@ -1624,6 +1688,40 @@ fn a_fresh_seat_for_any_teammate_keeps_role_folder_level() {
         until("the restored seat answers", || {
             s.logged().contains("say:back")
         });
+    });
+    s.end();
+}
+
+/// Review: the Home lead hands nothing over, but a busy one is never closed mid-turn by a handover: it waits for the
+/// turn as a project lead's handover does, with no handover prompt, and is left open when the turn outlasts the wait.
+/// (The lead here is made the Home lead after its seat opened: a Home seat is Claude-only, the harness's agent is ACP.)
+#[test]
+fn a_busy_home_lead_is_not_closed_mid_turn_and_gets_no_handover_prompt() {
+    let s = Seats::new();
+    ticking(&s.reg, || {
+        let old = s.open(&s.lead);
+        s.hold(&old.id);
+        let team = Team::open(&s.home);
+        let mut lead = team
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|m| m.id == s.lead)
+            .unwrap();
+        lead.project = None;
+        team.save(Some(s.lead.clone()), lead).unwrap();
+        let late = fresh_lead(
+            &s.reg,
+            &s.lead,
+            Fresh::Handover,
+            std::time::Duration::from_secs(3),
+        );
+        assert!(
+            late.is_err_and(|e| e.contains("did not finish its turn")),
+            "it waited"
+        );
+        assert_eq!(s.state(&old.id), Ok(Running), "not closed mid-turn");
+        assert!(!s.logged().contains(HANDED), "no handover prompt");
     });
     s.end();
 }

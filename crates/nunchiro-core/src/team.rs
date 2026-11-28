@@ -1005,7 +1005,7 @@ pub(crate) enum Opener<'a> {
     WindowAnyway,
     /// Ticket 1096: the window's "New Lead conversation": a new session, never the old conversation resumed.
     /// Ticket 1130 B-L3 round 2: with the session that started the old seat (a worker's Lead), which the new seat keeps.
-    /// The second field: a checked handoff note (`turnover::run`), quoted in the takeover prompt.
+    /// The second field: a turnover's takeover text (`turnover::run`: the check's outcome and the quoted note).
     Fresh(Option<String>, Option<&'a str>),
     /// Ticket 1130 B-L3: the window's Undo of a new conversation: this ended seat's conversation is continued, in
     /// place of the seat the new conversation opened (the second id), which must still be the teammate's seat.
@@ -1150,9 +1150,7 @@ pub(crate) fn open_seat(
     let prompt = match opener {
         // Ticket 1130 B-L3: only a lead takes over a handover; another teammate's new conversation gets its brief alone.
         // A turnover's checked note goes to any bot that coordinates, a lead or not.
-        Opener::Fresh(_, Some(note)) => {
-            format!("{prompt}\n\n{TAKEOVER_CHECKED}\n\n<handoff>\n{note}\n</handoff>")
-        }
+        Opener::Fresh(_, Some(section)) => format!("{prompt}\n\n{section}"),
         Opener::Fresh(..) if hands_over(&mate) => format!("{prompt}\n\n{TAKEOVER}"),
         _ => prompt,
     };
@@ -1539,10 +1537,6 @@ const TAKEOVER: &str = "## You take over\n\
      You are a fresh Lead conversation that takes over from an earlier one. When .scratch/lead/handoff.md exists, \
      read it first and take over from it. The earlier Lead's last report, if it sent one, is in the room: \
      `nunchiro agent thread read lead-handover`.";
-/// A turnover's takeover (`turnover::run`): the old session's note follows, checked.
-const TAKEOVER_CHECKED: &str = "## You take over\n\
-     You are a fresh Lead conversation that takes over from an earlier one whose turn budget ran out. Its handoff note \
-     (.scratch/lead/handoff.md), as Nunchiro checked it, is below: take over from it.";
 /// The leads with a fresh open on its way: a second press while the first waits would send a second handover prompt.
 static HANDING: std::sync::Mutex<std::collections::BTreeSet<String>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());

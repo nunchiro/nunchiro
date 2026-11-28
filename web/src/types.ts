@@ -213,6 +213,8 @@ export interface Session {
 export type Turnover =
   | { state: 'asking'; turn: number; asked: number }
   | { state: 'held'; turn: number; asked: number }
+  | { state: 'start_failed'; turn: number; asked: number; at: number; reason: string; anyway: boolean }
+  | { state: 'past'; turn: number; budget: number }
   | { state: 'failed'; turn: number; asked: number; at: number; written: number | null; missing: string[]; note: string }
   | { state: 'took_over'; turn: number; anyway: boolean; note: string };
 /** One row of a session's send queue or log (delivery.rs `Send`). `sender` is `user`, a session id, `core` or `widget:<name>`. */

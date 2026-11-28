@@ -89,6 +89,45 @@ test('turnover_held_line: a fresh start held by memory pressure says so on the o
   await expect(chat(page, s.id).locator('.to-card')).toHaveCount(0);
 });
 
+test('turnover_start_failed_card: a fresh start that failed says why and offers Retry and Keep this session', async ({ page, chatCore }) => {
+  const s = chatCore.chat('nunchiro');
+  const f = await fake(page, s.cwd);
+  f.set({ state: 'start_failed', turn: 150, asked: Date.now(), at: Date.now(), reason: 'claude is not installed', anyway: false });
+  await openChat(page, s.id);
+  const card = chat(page, s.id).locator('[data-turnover="start_failed"] .to-card');
+  await expect(card.locator('.to-hd')).toHaveText('Handoff checked, but the fresh session could not start: claude is not installed');
+  await expect(card.locator('.to-fine')).toHaveText('This session keeps coordinating. Nothing is asked again until you pick.');
+  await expect(card.getByRole('button')).toHaveText(['Keep this session', 'Retry']);
+  await card.getByRole('button', { name: 'Retry' }).click();
+  await card.getByRole('button', { name: 'Keep this session' }).click();
+  await expect.poll(() => f.asked).toEqual([`retry ${s.id}`, `keep ${s.id}`]);
+});
+
+test('turnover_past_line: a session named past its budget says so, and Keep it asks the core', async ({ page, chatCore }) => {
+  const s = chatCore.chat('nunchiro');
+  const f = await fake(page, s.cwd);
+  f.set({ state: 'past', turn: 180, budget: 150 });
+  await openChat(page, s.id);
+  const line = chat(page, s.id).locator('[data-turnover="past"] .to-quiet');
+  await expect(line).toHaveText('nunchiro is past its turn budget (150): it hands over at its next pauseKeep it');
+  await line.getByRole('button', { name: 'Keep it' }).click();
+  await expect.poll(() => f.asked).toEqual([`keep ${s.id}`]);
+});
+
+test('turnover_cmd_enter_scope: ⌘↩ finishes the note only from this chat or its empty composer', async ({ page, chatCore }) => {
+  const s = chatCore.chat('nunchiro');
+  const { asked } = await fake(page, s.cwd);
+  await openChat(page, s.id);
+  await expect(chat(page, s.id).locator('.to-card')).toBeVisible();
+  await page.locator('#composer').fill('my own words');
+  await page.locator('#composer').press('Meta+Enter');
+  await page.locator('.palette-trigger, .tree').first().focus().catch(() => {});
+  await page.locator('#composer').fill('');
+  await page.locator('#composer').focus();
+  await page.keyboard.press('Meta+Enter');
+  await expect.poll(() => asked).toEqual([`finish ${s.id}`]);
+});
+
 test('turnover_hand_over_now: the coordinator header\'s ⋯ menu has Hand over now; it asks the core for that session\'s turnover', async ({ page, chatCore }) => {
   const s = chatCore.chat('nunchiro');
   const f = await fake(page, s.cwd);

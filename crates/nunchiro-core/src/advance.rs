@@ -280,11 +280,7 @@ pub(crate) fn review_way<'a>(
     if matches!(way, "team" | "strict") || paths.is_empty() {
         return way;
     }
-    let hit = touched().iter().any(|f| {
-        paths
-            .iter()
-            .any(|p| f.starts_with(p.trim_start_matches("./")))
-    });
+    let hit = touched().iter().any(|f| crate::ledger::under(f, paths));
     if hit { "team" } else { way }
 }
 

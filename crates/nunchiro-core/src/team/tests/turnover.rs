@@ -2,6 +2,16 @@
 use super::*;
 use crate::team::turnover::{self, How, Turnover};
 
+/// The id of the one open task in `proj`.
+fn task_id(home: &Path, proj: &Path) -> String {
+    let all = crate::ledger::Ledger::open(home).list().unwrap();
+    let open: Vec<_> = all
+        .iter()
+        .filter(|t| t.place == proj && t.closed.is_none())
+        .collect();
+    assert_eq!(open.len(), 1);
+    open[0].id.clone()
+}
 fn task(home: &Path, proj: &Path, lead: &str, title: &str) -> crate::ledger::Task {
     crate::ledger::Ledger::open(home)
         .make(proj, Some(lead), title, &[], false, 1)
@@ -45,6 +55,14 @@ fn the_check_needs_a_fresh_note_naming_every_open_task() {
     );
     // No open task: a fresh note passes on its own.
     assert!(turnover::check(&note, 0, &[]).passed());
+    // An id counts as a whole word only: t12 is not t1; punctuation and line ends bound it.
+    let mut t1 = open[0].clone();
+    t1.id = "t1".into();
+    t1.title = "first".into();
+    fs::write(&note, "t12 and xt1 and t1x and t1-b\n").unwrap();
+    assert!(!turnover::check(&note, 0, std::slice::from_ref(&t1)).passed());
+    fs::write(&note, "done: (t1).\n").unwrap();
+    assert!(turnover::check(&note, 0, std::slice::from_ref(&t1)).passed());
     let _ = fs::remove_dir_all(home);
     let _ = fs::remove_dir_all(proj);
 }
@@ -67,10 +85,14 @@ fn a_coordinator_is_due_at_its_turn_budget_and_never_without_one() {
         });
         let turns = || reg.lock().unwrap().queue.attention(&seat).completion_seq;
         assert_eq!(turns(), 1, "the brief is the first turn");
-        let due = |budget: Option<u32>| {
-            turnover::due(&reg.lock().unwrap(), std::slice::from_ref(&proj), |_| {
-                budget
-            })
+        let mut seen = std::collections::BTreeMap::new();
+        let mut due = |budget: Option<u32>| {
+            turnover::due(
+                &reg.lock().unwrap(),
+                std::slice::from_ref(&proj),
+                |_| budget,
+                &mut seen,
+            )
         };
         assert!(due(Some(3)).is_empty());
         for n in 2..=3 {
@@ -82,9 +104,23 @@ fn a_coordinator_is_due_at_its_turn_budget_and_never_without_one() {
                 turns() == n && reg.lock().unwrap().seat_idle(&seat)
             });
         }
-        assert_eq!(due(Some(3)), vec![(proj.clone(), seat.clone(), 3)]);
+        assert_eq!(
+            due(Some(3)),
+            vec![turnover::Due::Ask(proj.clone(), seat.clone(), 3)]
+        );
         assert!(due(Some(4)).is_empty());
         assert!(due(None).is_empty(), "no budget, no turnover");
+        // First seen past its budget (just named, or a restart): said, not asked.
+        let mut fresh_eyes = std::collections::BTreeMap::new();
+        assert_eq!(
+            turnover::due(
+                &reg.lock().unwrap(),
+                std::slice::from_ref(&proj),
+                |_| Some(3),
+                &mut fresh_eyes
+            ),
+            vec![turnover::Due::Past(seat.clone(), 3, 3)]
+        );
     });
     let _ = reg.lock().unwrap().stop();
     drop(reg);
@@ -222,10 +258,14 @@ fn a_failed_check_waits_and_finish_the_note_checks_again() {
         assert_eq!(missing, ["the 100 ms check"]);
         assert!(written.is_some() && note.contains("Japanese and Korean"));
         // Nothing new starts on its own: the old session is not due again while its card waits.
+        let mut seen = std::collections::BTreeMap::from([(old.clone(), 0)]);
         assert!(
-            turnover::due(&reg.lock().unwrap(), std::slice::from_ref(&proj), |_| Some(
-                1
-            ))
+            turnover::due(
+                &reg.lock().unwrap(),
+                std::slice::from_ref(&proj),
+                |_| Some(1),
+                &mut seen
+            )
             .is_empty()
         );
         // Ask it to finish the note: the missing task goes to the old session by id and title, then the check again.
@@ -270,6 +310,14 @@ fn start_anyway_takes_over_past_a_failed_check() {
         let fresh = turnover::run(&reg, &proj, How::Anyway, std::time::Duration::from_secs(1))
             .unwrap()
             .expect("started anyway");
+        // Told what failed, never that the note was checked.
+        let missing = task_id(&home, &proj);
+        until("the fresh session was told what failed", || {
+            let logged = fs::read_to_string(&log).unwrap_or_default();
+            logged.contains(&format!(
+                "these tasks were not in the note: {missing} (the 100 ms check)"
+            )) && !logged.contains("as Nunchiro checked it")
+        });
         assert_eq!(
             reg.lock().unwrap().seat_of(&id),
             Some(fresh.session.id.clone())
@@ -286,18 +334,18 @@ fn start_anyway_takes_over_past_a_failed_check() {
     let _ = fs::remove_dir_all(proj);
 }
 
-/// A plain ACP session in `proj` on the fake agent, made the place's coordinator by the user, past its first turn.
-fn plain_coordinator(
+/// A plain ACP session in `proj` on the fake agent (no bot), past its first turn.
+fn plain_session(
     reg: &std::sync::Mutex<crate::sessions::Sessions>,
-    home: &Path,
     proj: &Path,
+    label: &str,
 ) -> String {
     let start = crate::api::StartSession {
         account: None,
         kind: AgentKind::Acp,
         project: proj.to_path_buf(),
         worktree: false,
-        label: "Settings search".into(),
+        label: label.into(),
         args: vec!["fake".into()],
         model: None,
         effort: None,
@@ -312,12 +360,6 @@ fn plain_coordinator(
     let mut launch = launch.prepare().unwrap();
     let id = reg.lock().unwrap().start(&launch).unwrap().id;
     launch.committed = true;
-    crate::ledger::Ledger::open(home)
-        .set_rule(proj, |p| {
-            p.coordinator = Some(id.clone());
-            Ok(())
-        })
-        .unwrap();
     reg.lock()
         .unwrap()
         .prompt_as_user(&id, "say:hello".into())
@@ -327,11 +369,55 @@ fn plain_coordinator(
     });
     id
 }
+/// `plain_session`, made the place's coordinator by the user.
+fn plain_coordinator(
+    reg: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    proj: &Path,
+) -> String {
+    let id = plain_session(reg, proj, "Settings search");
+    name_coordinator(home, proj, &id);
+    id
+}
+fn name_coordinator(home: &Path, proj: &Path, id: &str) {
+    let ledger = crate::ledger::Ledger::open(home);
+    ledger
+        .set_rule(proj, |p| {
+            p.coordinator = Some(id.to_string());
+            Ok(())
+        })
+        .unwrap();
+    ledger.rekey(proj, id).unwrap();
+}
+/// The place's open task's lead, the session that lead key opens, and the coordinator record.
+fn work_of(
+    reg: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    proj: &Path,
+) -> (String, Option<String>, Option<String>, Option<String>) {
+    let lead = crate::ledger::Ledger::open(home)
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.place == proj && t.closed.is_none())
+        .and_then(|t| t.lead)
+        .unwrap();
+    let seat = reg.lock().unwrap().seat_of(&lead);
+    let place = crate::ledger::Ledger::open(home).place(proj);
+    (lead, seat, place.coordinator, place.coordinator_gone)
+}
+fn cleanup(reg: std::sync::Mutex<crate::sessions::Sessions>, home: PathBuf, proj: PathBuf) {
+    let _ = reg.lock().unwrap().stop();
+    drop(reg);
+    turnover::forget(&home);
+    let _ = fs::remove_dir_all(home);
+    let _ = fs::remove_dir_all(proj);
+}
 
 /// The coordinator the user named (a session, no bot): a passed check starts a new session of the same agent with the
-/// note, the role moves to it, and the old one stops.
+/// note; the role, its tasks and its workers move to it; the old one stops, leaving no "coordinator gone".
 #[test]
-fn a_named_coordinator_session_hands_over_to_a_new_session_that_coordinates() {
+fn a_named_coordinator_session_hands_its_role_tasks_and_workers_over() {
     use crate::api::SessionState;
     use crate::sessions::Sessions;
     let (home, proj) = (home(), self::home());
@@ -340,10 +426,9 @@ fn a_named_coordinator_session_hands_over_to_a_new_session_that_coordinates() {
     let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
     ticking(&reg, || {
         let old = plain_coordinator(&reg, &home, &proj);
-        assert_eq!(
-            reg.lock().unwrap().coordinator_key(&proj),
-            Some(old.clone())
-        );
+        let worker = plain_session(&reg, &proj, "Builder · check");
+        reg.lock().unwrap().seat_parent(&worker, &old).unwrap();
+        assert_eq!(work_of(&reg, &home, &proj).0, old);
         let note = format!("{}: the 100 ms check is next\n", open.id);
         let fresh = turn_over(
             &reg,
@@ -355,16 +440,27 @@ fn a_named_coordinator_session_hands_over_to_a_new_session_that_coordinates() {
         )
         .unwrap()
         .expect("the check passed");
-        assert_ne!(fresh.session.id, old);
+        let new = fresh.session.id.clone();
+        assert_ne!(new, old);
         assert_eq!(
             fresh.session.acp_agent.as_deref(),
             Some("fake"),
             "the same agent"
         );
+        // The task's lead is the new session, and its lead key opens it (advance's nudges and wakes go there).
         assert_eq!(
-            crate::ledger::Ledger::open(&home).coordinator(&proj),
-            Some(fresh.session.id.clone()),
-            "the role moved to the new session"
+            work_of(&reg, &home, &proj),
+            (new.clone(), Some(new.clone()), Some(new.clone()), None)
+        );
+        assert_eq!(
+            reg.lock()
+                .unwrap()
+                .session_of(&worker)
+                .unwrap()
+                .parent
+                .as_deref(),
+            Some(new.as_str()),
+            "the worker's wake lines reach the new session"
         );
         let state = reg.lock().unwrap().session_of(&old).unwrap().state;
         assert_ne!(state, SessionState::Running, "the old session stopped");
@@ -372,15 +468,69 @@ fn a_named_coordinator_session_hands_over_to_a_new_session_that_coordinates() {
             let logged = fs::read_to_string(&log).unwrap_or_default();
             logged.contains("takes over as the coordinator")
                 && logged.contains(&format!("{}: the 100 ms check is next", open.id))
+                && logged.contains("Your turn budget is 150 turns")
         });
     });
-    let _ = reg.lock().unwrap().stop();
-    drop(reg);
-    let _ = fs::remove_dir_all(home);
-    let _ = fs::remove_dir_all(proj);
+    cleanup(reg, home, proj);
 }
 
-/// A failed card is kept on disk: after a core restart it is shown again, not asked anew.
+/// A bot that does not lead its place, named as the coordinator: its new seat coordinates on, with the tasks, and its
+/// old seat's close leaves no "coordinator gone".
+#[test]
+fn a_named_bot_seat_coordinates_on_through_its_new_seat() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (_lead, log) = fake_lead(&home, &proj, ", \"held\"");
+    let bot = Teammate {
+        kind: AgentKind::Acp,
+        agent: Some("fake".into()),
+        lead: false,
+        ..mate("Helper", Some(proj.clone()))
+    };
+    let bot = Team::open(&home)
+        .save(None, bot)
+        .unwrap()
+        .into_iter()
+        .find(|t| t.name == "Helper")
+        .unwrap()
+        .id;
+    let open = task(&home, &proj, "x", "the 100 ms check");
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    ticking(&reg, || {
+        let old = open_seat(&reg, &bot, None, None, Opener::Window)
+            .unwrap()
+            .session
+            .id;
+        until("the brief's turn ended", || {
+            reg.lock().unwrap().seat_idle(&old)
+        });
+        name_coordinator(&home, &proj, &old);
+        let note = format!("{}\n", open.id);
+        let fresh = turn_over(
+            &reg,
+            &log,
+            How::Now,
+            "turn budget as coordinator",
+            &note,
+            &proj,
+        )
+        .unwrap()
+        .expect("the check passed");
+        let new = fresh.session.id;
+        assert_eq!(
+            reg.lock().unwrap().seat_of(&bot),
+            Some(new.clone()),
+            "the same bot"
+        );
+        assert_eq!(
+            work_of(&reg, &home, &proj),
+            (new.clone(), Some(new.clone()), Some(new), None)
+        );
+    });
+    cleanup(reg, home, proj);
+}
+
+/// A failed card is kept on disk: after a core restart the window's row shows it again, not asked anew.
 #[test]
 fn a_failed_card_comes_back_after_a_restart() {
     use crate::sessions::Sessions;
@@ -413,13 +563,14 @@ fn a_failed_card_comes_back_after_a_restart() {
     reg.lock().unwrap().stop().unwrap();
     drop(reg);
     turnover::forget(&home);
-    let reg = Sessions::open(&home).unwrap();
+    let mut reg = Sessions::open(&home).unwrap();
     assert_eq!(
-        turnover::shown(&home, &old),
+        reg.session_of(&old).unwrap().turnover,
         card,
-        "read back from the core's home"
+        "the window's row, read back from the core's home"
     );
     drop(reg);
+    turnover::forget(&home);
     let _ = fs::remove_dir_all(home);
     let _ = fs::remove_dir_all(proj);
 }
@@ -447,11 +598,161 @@ fn the_brief_says_the_turn_budget_and_nothing_without_one() {
     let _ = fs::remove_dir_all(proj);
 }
 
-/// The fresh session starts through the owner's Start path (`server::start_as_owner`), so a memory-pressure hold
-/// applies: it is shown on the old session ("held") and never passed, and the old session keeps coordinating. The
-/// pressure is faked by env, so the check runs in a child of this test binary (no other test reads it).
+/// The window's ask comes only from the session that coordinates its place.
+#[test]
+fn the_window_asks_a_turnover_only_of_the_coordinator() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (_lead, _log) = fake_lead(&home, &proj, "");
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    ticking(&reg, || {
+        let _coordinator = plain_coordinator(&reg, &home, &proj);
+        let other = plain_session(&reg, &proj, "Search index");
+        let refused = turnover::window(&reg, &other, How::Now).err().unwrap();
+        assert_eq!(refused, "that session does not coordinate its project");
+        assert!(turnover::shown(&home, &other).is_none());
+    });
+    cleanup(reg, home, proj);
+}
+
+/// The loop: a coordinator first seen past its budget is told so (Keep raises its budget once); one that reaches it is
+/// asked once. A fresh start that fails is asked nothing again: its card offers Retry and Keep, nothing is left behind,
+/// and Retry takes over once the start works. A closed session's card goes.
+#[test]
+fn the_loop_asks_once_and_a_failed_start_waits_for_the_user() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (lead, log) = fake_lead(&home, &proj, ", \"held\"");
+    let open = task(&home, &proj, &lead, "the 100 ms check");
+    let reg = std::sync::Arc::new(std::sync::Mutex::new(Sessions::open(&home).unwrap()));
+    let asks = || {
+        fs::read_to_string(&log)
+            .unwrap_or_default()
+            .matches("turn budget as coordinator")
+            .count()
+    };
+    let pass = || {
+        std::thread::sleep(std::time::Duration::from_millis(2100)); // the loop looks every 2 s per core
+        turnover::watch(&reg);
+    };
+    ticking(&reg, || {
+        let old = plain_coordinator(&reg, &home, &proj);
+        crate::ledger::Ledger::open(&home)
+            .set_rule(&proj, |p| {
+                p.turn_budget = 1; // the test's own budget, past the choices Settings offers
+                Ok(())
+            })
+            .unwrap();
+        // Named past its budget: said, not asked; Keep raises it once (to 2) and the line goes.
+        pass();
+        assert_eq!(
+            turnover::shown(&home, &old),
+            Some(Turnover::Past { turn: 1, budget: 1 })
+        );
+        assert_eq!(asks(), 0);
+        turnover::window(&reg, &old, How::Keep).unwrap();
+        assert_eq!(turnover::shown(&home, &old), None);
+        pass();
+        assert_eq!(turnover::shown(&home, &old), None, "kept");
+        // Its next turn reaches the raised budget: asked once.
+        reg.lock()
+            .unwrap()
+            .prompt_as_user(&old, "say:more".into())
+            .unwrap();
+        until("the turn ended", || {
+            let s = reg.lock().unwrap();
+            s.queue.attention(&old).completion_seq == 2 && s.seat_idle(&old)
+        });
+        pass();
+        until("asked for its note", || asks() == 1);
+        // The agent can no longer start (its entry changed, so it is not approved): the fresh start fails.
+        let agents = fs::read_to_string(home.join("agents.toml")).unwrap();
+        fs::write(
+            home.join("agents.toml"),
+            agents.replace("\"held\"]", "\"held\", \"x\"]"),
+        )
+        .unwrap();
+        let file = proj.join(turnover::NOTE);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, format!("{}\n", open.id)).unwrap();
+        fs::write(log.with_extension("log.go"), "").unwrap();
+        until("the start failed", || {
+            matches!(
+                turnover::shown(&home, &old),
+                Some(Turnover::StartFailed { .. })
+            )
+        });
+        for _ in 0..2 {
+            pass();
+        }
+        assert_eq!(asks(), 1, "a failed start asks nothing again");
+        let rows = |reg: &std::sync::Mutex<Sessions>| match reg.lock().unwrap().snapshot().unwrap()
+        {
+            Reply::Snapshot { sessions, .. } => sessions
+                .into_iter()
+                .filter(|s| s.project == proj && s.state != crate::api::SessionState::Closed)
+                .map(|s| s.id)
+                .collect::<Vec<_>>(),
+            _ => vec![],
+        };
+        assert_eq!(rows(&reg), vec![old.clone()], "nothing left behind");
+        assert_eq!(
+            crate::ledger::Ledger::open(&home).coordinator(&proj),
+            Some(old.clone())
+        );
+        // Retry once the agent starts again: the fresh session takes over.
+        fs::write(home.join("agents.toml"), agents).unwrap();
+        let fresh = turnover::window(&reg, &old, How::Retry).unwrap();
+        let Reply::TeamOpened { session, .. } = fresh else {
+            panic!("no takeover: {:?}", turnover::shown(&home, &old));
+        };
+        assert_eq!(
+            crate::ledger::Ledger::open(&home).coordinator(&proj),
+            Some(session.id.clone())
+        );
+        assert_eq!(asks(), 1);
+        // A card of a session that closed goes at the next pass.
+        let closed = plain_session(&reg, &proj, "Gone");
+        name_coordinator(&home, &proj, &closed);
+        crate::ledger::Ledger::open(&home)
+            .set_rule(&proj, |p| {
+                p.turn_budget = 0;
+                Ok(())
+            })
+            .unwrap();
+        let card = turn_over(
+            &reg,
+            &log,
+            How::Now,
+            "turn budget as coordinator",
+            "nothing\n",
+            &proj,
+        )
+        .unwrap();
+        assert!(
+            card.is_none()
+                && matches!(
+                    turnover::shown(&home, &closed),
+                    Some(Turnover::Failed { .. })
+                )
+        );
+        reg.lock().unwrap().close(&closed, true, false).unwrap();
+        pass();
+        assert_eq!(turnover::shown(&home, &closed), None);
+    });
+    let reg = std::sync::Arc::try_unwrap(reg).ok().unwrap();
+    cleanup(reg, home, proj);
+}
+
+/// The fresh session starts through the window's own Start (`http::start_like_window`), so a memory-pressure hold
+/// applies: it is shown on the old session ("held") and never passed, the old session keeps coordinating, and once
+/// the hold ends the fresh session takes over. The pressure is faked by env (a file), so the check runs in a child of
+/// this test binary (no other test reads it).
 #[test]
 fn a_held_fresh_start_is_shown_and_waited_out() {
+    let level =
+        std::env::temp_dir().join(format!("nunchiro-pressure-{}", store::new_id().unwrap()));
+    fs::write(&level, "4").unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -459,23 +760,26 @@ fn a_held_fresh_start_is_shown_and_waited_out() {
             "--nocapture",
             "--test-threads=1",
         ])
-        .env("NUNCHIRO_TEST_MEMORY_PRESSURE", "4")
+        .env("NUNCHIRO_TEST_MEMORY_PRESSURE", &level)
         .env("NUNCHIRO_TURNOVER_HELD_CHILD", "1")
         .output()
         .unwrap();
+    let _ = fs::remove_file(&level);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
         "{text}{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(text.contains("held start shown"), "{text}");
+    assert!(text.contains("held, then took over"), "{text}");
 }
 #[test]
 fn held_start_child() {
-    if std::env::var_os("NUNCHIRO_TURNOVER_HELD_CHILD").is_none() {
+    let Some(level) = std::env::var_os("NUNCHIRO_TEST_MEMORY_PRESSURE")
+        .filter(|_| std::env::var_os("NUNCHIRO_TURNOVER_HELD_CHILD").is_some())
+    else {
         return; // only the child of `a_held_fresh_start_is_shown_and_waited_out` runs it
-    }
+    };
     use crate::sessions::Sessions;
     let (home, proj) = (home(), self::home());
     let (lead, log) = fake_lead(&home, &proj, ", \"held\"");
@@ -483,9 +787,9 @@ fn held_start_child() {
     let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
     ticking(&reg, || {
         let old = plain_coordinator(&reg, &home, &proj);
-        std::thread::scope(|s| {
-            // Runs until the hold ends: this process exits while it still waits.
-            s.spawn(|| turnover::run(&reg, &proj, How::Now, std::time::Duration::from_secs(30)));
+        let fresh = std::thread::scope(|s| {
+            let run = s
+                .spawn(|| turnover::run(&reg, &proj, How::Now, std::time::Duration::from_secs(30)));
             until("the old session got the ask", || {
                 fs::read_to_string(&log)
                     .unwrap_or_default()
@@ -501,27 +805,33 @@ fn held_start_child() {
                     Some(Turnover::Held { turn: 1, .. })
                 )
             });
-            std::thread::sleep(std::time::Duration::from_secs(6)); // past one retry
-            assert!(matches!(
-                turnover::shown(&home, &old),
-                Some(Turnover::Held { .. })
-            ));
             assert_eq!(
                 crate::ledger::Ledger::open(&home).coordinator(&proj),
-                Some(old.clone()),
-                "the old session still coordinates"
+                Some(old.clone())
             );
             assert_eq!(
                 reg.lock().unwrap().session_of(&old).unwrap().state,
-                crate::api::SessionState::Running
+                crate::api::SessionState::Running,
+                "the old session still coordinates"
             );
             assert!(
                 !fs::read_to_string(&log)
                     .unwrap_or_default()
                     .contains("takes over as the coordinator")
             );
-            println!("held start shown");
-            std::process::exit(0);
-        })
+            // The hold ends: the fresh session takes over at the next try.
+            fs::write(&level, "1").unwrap();
+            run.join()
+                .unwrap()
+                .unwrap()
+                .expect("took over after the hold")
+        });
+        assert_eq!(
+            crate::ledger::Ledger::open(&home).coordinator(&proj),
+            Some(fresh.session.id)
+        );
+        assert!(turnover::shown(&home, &old).is_none());
+        println!("held, then took over");
     });
+    cleanup(reg, home, proj);
 }

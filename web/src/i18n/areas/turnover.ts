@@ -23,6 +23,12 @@ declare module '../index' {
     'turnover.finish': true;
     'turnover.anyway': true;
     'turnover.handNow': true;
+    'turnover.past': true;
+    'turnover.keepIt': true;
+    'turnover.startFailed': true;
+    'turnover.startFailedNote': true;
+    'turnover.keepSession': true;
+    'turnover.retry': true;
     'turnover.handNote': true;
     'turnover.err.ended': true;
     'turnover.err.noSession': true;
@@ -52,6 +58,12 @@ export const en = {
   'turnover.finish': 'Ask it to finish the note',
   'turnover.anyway': 'Start anyway',
   'turnover.handNow': 'Hand over now',
+  'turnover.past': "{name} is past its turn budget ({n}): it hands over at its next pause",
+  'turnover.keepIt': "Keep it",
+  'turnover.startFailed': "Handoff checked, but the fresh session could not start: {reason}",
+  'turnover.startFailedNote': "This session keeps coordinating. Nothing is asked again until you pick.",
+  'turnover.keepSession': "Keep this session",
+  'turnover.retry': "Retry",
   'turnover.handNote': 'It writes its handoff note; a fresh session takes over once the note passes the check.',
   'turnover.err.ended': "{name}'s old session ended before the handoff finished, so no fresh session started.",
   'turnover.err.noSession': '{name} has no open session to hand over.',

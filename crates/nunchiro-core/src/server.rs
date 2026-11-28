@@ -743,33 +743,6 @@ pub(crate) fn remote_from_owner(
 
 /// A new seat's start over the socket, past its memory check: the owner's (`caller` none) or a session's, which is
 /// checked again by its token at the start.
-/// The owner's Start of `session` as `Request::Start` runs it for a window with no `--anyway`: a plugin's check, the
-/// memory-pressure hold, then `start_seat`. For a start the core makes on the owner's behalf (a coordinator's turnover),
-/// so every start check and hook applies; a hold comes back as `pressure::HELD`.
-pub(crate) fn start_as_owner(
-    registry: &Mutex<Sessions>,
-    home: &std::path::Path,
-    session: &StartSession,
-) -> Response {
-    crate::plugins::check_start(home, Asker::Owner, session)?;
-    crate::pressure::check_start(session, crate::pressure::Who::Owner, false, "start")?;
-    let stopping = AtomicBool::new(
-        registry
-            .lock()
-            .map_err(|_| "session registry unavailable")?
-            .stopped(),
-    );
-    start_seat(
-        registry,
-        &stopping,
-        None,
-        "",
-        session,
-        None,
-        Default::default(),
-    )
-}
-
 fn start_seat(
     registry: &Mutex<Sessions>,
     stopping: &AtomicBool,

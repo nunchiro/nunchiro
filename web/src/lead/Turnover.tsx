@@ -57,7 +57,7 @@ export function TurnoverCard({ t, session, shown }: { t: T; session: Session; sh
   const [now, setNow] = useState(Date.now());
   const to = session.turnover;
   const failed = to?.state === 'failed';
-  const act = (how: 'finish' | 'anyway') => {
+  const act = (how: 'finish' | 'anyway' | 'retry' | 'keep') => {
     if (busy) return;
     setBusy(true);
     setError(null);
@@ -71,8 +71,10 @@ export function TurnoverCard({ t, session, shown }: { t: T; session: Session; sh
     const tick = setInterval(() => setNow(Date.now()), 30_000);
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Enter' || !e.metaKey || e.shiftKey || e.altKey || e.ctrlKey) return;
+      // Only from this session's own chat or its empty composer: ⌘↩ elsewhere is that place's own key.
       const box = document.activeElement;
-      if (box instanceof HTMLTextAreaElement && box.value.trim()) return; // ⌘↩ sends the composer's own words
+      const mine = box instanceof HTMLTextAreaElement && box.id === 'composer' ? box.dataset.draftFor === session.id && !box.value.trim() : !!box?.closest(`.chat[data-session="${session.id}"]`);
+      if (!mine) return;
       e.preventDefault();
       e.stopPropagation();
       act('finish');
@@ -90,6 +92,45 @@ export function TurnoverCard({ t, session, shown }: { t: T; session: Session; sh
           </span>
         </div>
         <ErrorLine t={t} error={error} />
+      </div>
+    );
+  if (to?.state === 'past')
+    return (
+      <div className="cin to-wrap" data-turnover="past">
+        <div className="to-quiet" role="status">
+          <span className="in">
+            <Svg d={ICON.swap} />
+            <span>{t('turnover.past', { name: session.label, n: to.budget })}</span>
+            <button type="button" className="to-link" disabled={busy} onClick={() => act('keep')}>
+              {t('turnover.keepIt')}
+            </button>
+          </span>
+        </div>
+        <ErrorLine t={t} error={error} />
+      </div>
+    );
+  if (to?.state === 'start_failed')
+    return (
+      <div className="cin to-wrap" data-turnover="start_failed">
+        <div className="to-card" role="group" aria-label={t('turnover.startFailed', { reason: to.reason })}>
+          <div className="to-hd">
+            <span className="to-warn">
+              <Svg d={ICON.warn} size={16} />
+            </span>
+            <b>{t('turnover.startFailed', { reason: to.reason })}</b>
+          </div>
+          <p className="to-fine">{t('turnover.startFailedNote')}</p>
+          <ErrorLine t={t} error={error} />
+          <div className="to-acts">
+            <span className="sp" />
+            <button type="button" className="to-btn" disabled={busy} onClick={() => act('keep')}>
+              {t('turnover.keepSession')}
+            </button>
+            <button type="button" className="to-btn primary" disabled={busy} onClick={() => act('retry')}>
+              {t('turnover.retry')}
+            </button>
+          </div>
+        </div>
       </div>
     );
   if (to?.state !== 'failed') return null;

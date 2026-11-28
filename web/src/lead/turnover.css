@@ -152,3 +152,7 @@
   border-radius: var(--r-4, 4px);
   font: var(--fs-11) var(--font-ui);
 }
+/* A turnover line or card in a chat with no row yet stands in place of the empty chat's headline. */
+.cscroll:has(> .to-wrap) > .empty {
+  display: none;
+}

@@ -1104,7 +1104,7 @@ pub(super) fn touched(task: &Task, paths: &[String]) -> Vec<String> {
 }
 
 /// Whether `file` (repo-relative) is one of `paths` or inside one.
-pub(super) fn under(file: &str, paths: &[String]) -> bool {
+pub(crate) fn under(file: &str, paths: &[String]) -> bool {
     paths.iter().any(|p| {
         let p = p.trim_end_matches('/');
         file == p
@@ -1117,8 +1117,11 @@ pub(super) fn under(file: &str, paths: &[String]) -> bool {
 /// The room line a session gets when the user names it the coordinator: its place, the rules and where to start. The
 /// turn budget joins it with the turnover that acts on it.
 pub(crate) fn coordinator_line(name: &str, p: &Place, project: &Path) -> String {
+    let budget = crate::team::turnover::budget_line(Some(p.turn_budget).filter(|b| *b > 0))
+        .map(|l| format!(" {l}"))
+        .unwrap_or_default();
     format!(
-        "The user made this session the coordinator of {name}. {} Run `nunchiro task list` first.",
+        "The user made this session the coordinator of {name}. {}{budget} Run `nunchiro task list` first.",
         rule_sentences(p, project)
     )
 }

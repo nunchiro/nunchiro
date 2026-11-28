@@ -1,24 +1,29 @@
 //! Coordinator turnover. At its turn budget (or on the user's "Hand over now") the coordinator is asked for its handoff
 //! note, and the core checks it: the note was written after the ask, and every open task of the place is named in it
 //! (its id or its title). A pass ends the old session and opens a fresh one with the note in its first prompt: the same
-//! bot's seat when a bot coordinates, else a session of the same agent, model and account that becomes the place's
-//! coordinator. A fail leaves the old session open: the user picks on a card (finish the note, start anyway). No model
-//! judges. The coordinator is the place's (`Sessions::coordinator_key`): the session the user named, else its lead bot.
+//! bot's seat when a bot coordinates, else a session of the same agent, model, account, permission mode and arguments
+//! that becomes the place's coordinator, with its tasks and workers. A fail leaves the old session open: the user picks
+//! on a card (finish the note, start anyway). A fresh start that fails asks nothing again: its card offers Retry and
+//! Keep this session. No model judges. The coordinator is the place's (`Sessions::coordinator_key`): the session the
+//! user named, else its lead bot. Turns count over the session's whole life (they stand for its context fill).
 use super::*;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-/// Where a coordinator writes its handoff note, in its project (the `HANDOVER` prompt's path).
+/// Where a coordinator writes its handoff note, in its project (the `ASK` prompt's path).
 pub(crate) const NOTE: &str = ".scratch/lead/handoff.md";
-/// Where the shown states are kept, in the core's home: a failed card comes back after a restart.
+/// Where the shown states and the kept budgets are, in the core's home: a card comes back after a restart.
 const FILE: &str = "turnover.json";
-/// How long the old session has for the turn that writes its note; past it the note is checked as it is.
+/// How long the old session has for the turn that writes its note; past it the note is checked as it is. Also how long
+/// a fresh start waits for the old session to finish a turn before it ends it.
 pub(crate) const WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-/// How often the core's loop looks for a coordinator past its budget.
+/// How often the core's loop looks for a coordinator past its budget, per core.
 const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+/// How often a held start is tried again.
+const HELD_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// What the window shows for a session (`api::Session::turnover`). Kept in `FILE` (an asked or held state is not:
-/// after a restart the coordinator is asked again).
+/// What the window shows for a session (`api::Session::turnover`). Kept in `FILE`, except an asked or held state
+/// (after a restart that coordinator is asked again).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -35,9 +40,21 @@ pub enum Turnover {
         missing: Vec<String>,
         note: String,
     },
-    /// The note passed (or the user said Start anyway), and the fresh session's start is held by memory pressure: the
-    /// old session keeps coordinating, and the start is tried again until the hold ends.
+    /// The fresh session's start is held by memory pressure: the old session keeps coordinating, and the start is tried
+    /// again until the hold ends.
     Held { turn: u64, asked: u64 },
+    /// The note passed (or the user said Start anyway), but the fresh session could not start (`reason`): nothing is
+    /// asked again until the user picks Retry or Keep this session.
+    StartFailed {
+        turn: u64,
+        asked: u64,
+        at: u64,
+        reason: String,
+        anyway: bool,
+    },
+    /// The user named this session the coordinator when it was past its turn budget (`budget`) already: it hands over
+    /// once a turn ends after `turn`, unless the user keeps it.
+    Past { turn: u64, budget: u64 },
     /// On the new session: it took over from a session at turn `turn`. `anyway`: the user started it past a failed check.
     TookOver {
         turn: u64,
@@ -57,48 +74,49 @@ pub enum How {
     Now,
     /// A failed check's "Ask it to finish the note": the missing items go to the old session, then the check again.
     Finish,
-    /// A failed check's "Start anyway": the fresh session starts with the note as it is.
+    /// A failed check's "Start anyway": the fresh session starts with the note as it is, and is told what failed.
     Anyway,
+    /// A failed start's "Retry": the note is checked again and the fresh session started again; nothing is asked.
+    Retry,
+    /// "Keep this session" (a failed start) and "Keep" (a session past its budget when named): its budget is raised
+    /// once by the place's setting, and the card goes.
+    Keep,
 }
 
-/// By session: its home and what it shows. One map for every core of the process (tests run several homes).
-static SHOWN: Mutex<BTreeMap<String, (PathBuf, Turnover)>> = Mutex::new(BTreeMap::new());
-/// The homes whose `FILE` was read into `SHOWN`.
-static LOADED: Mutex<std::collections::BTreeSet<PathBuf>> =
-    Mutex::new(std::collections::BTreeSet::new());
+/// One core's file: the shown states, and the turns each kept session's budget was raised by.
+#[derive(Default, Serialize, Deserialize)]
+struct Disk {
+    #[serde(default)]
+    shown: BTreeMap<String, Turnover>,
+    #[serde(default)]
+    kept: BTreeMap<String, u64>,
+}
+/// Every core of the process (tests run several homes), by home.
+static STATE: Mutex<BTreeMap<PathBuf, Disk>> = Mutex::new(BTreeMap::new());
 
-fn shown_map() -> std::sync::MutexGuard<'static, BTreeMap<String, (PathBuf, Turnover)>> {
-    SHOWN.lock().unwrap_or_else(|e| e.into_inner())
+fn kept_on_disk(t: &Turnover) -> bool {
+    !matches!(t, Turnover::Asking { .. } | Turnover::Held { .. })
 }
-/// Reads `FILE` once per home.
-fn load(home: &Path) {
-    let Ok(mut loaded) = LOADED.lock() else {
-        return;
-    };
-    if !loaded.insert(home.to_path_buf()) {
-        return;
-    }
-    let read: BTreeMap<String, Turnover> = store::read_regular(&home.join(FILE))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    let mut map = shown_map();
-    for (id, t) in read {
-        if !matches!(t, Turnover::Asking { .. } | Turnover::Held { .. }) {
-            map.entry(id).or_insert((home.to_path_buf(), t));
-        }
-    }
+/// This home's state, read from `FILE` the first time.
+fn with<T>(home: &Path, f: impl FnOnce(&mut Disk) -> T) -> T {
+    let mut all = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let disk = all.entry(home.to_path_buf()).or_insert_with(|| {
+        let mut d: Disk = store::read_regular(&home.join(FILE))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        d.shown.retain(|_, t| kept_on_disk(t));
+        d
+    });
+    f(disk)
 }
-/// Writes this home's states (asked ones left out).
-fn save(home: &Path, map: &BTreeMap<String, (PathBuf, Turnover)>) {
-    let mine: BTreeMap<&String, &Turnover> = map
-        .iter()
-        .filter(|(_, (h, t))| {
-            h == home && !matches!(t, Turnover::Asking { .. } | Turnover::Held { .. })
-        })
-        .map(|(id, (_, t))| (id, t))
-        .collect();
-    let bytes = serde_json::to_vec(&mine).unwrap_or_default();
+fn save(home: &Path) {
+    let bytes = with(home, |d| {
+        let shown: BTreeMap<&String, &Turnover> =
+            d.shown.iter().filter(|(_, t)| kept_on_disk(t)).collect();
+        serde_json::to_vec(&serde_json::json!({ "shown": shown, "kept": d.kept }))
+            .unwrap_or_default()
+    });
     if let Err(e) = store::atomic_write(&home.join(FILE), &bytes) {
         eprintln!("coordinator turnover: {FILE} not written: {e}");
     }
@@ -106,20 +124,21 @@ fn save(home: &Path, map: &BTreeMap<String, (PathBuf, Turnover)>) {
 
 /// The turnover a session shows, if any (sessions/read.rs fills `api::Session::turnover` from it).
 pub(crate) fn shown(home: &Path, session: &str) -> Option<Turnover> {
-    load(home);
-    shown_map().get(session).map(|(_, t)| t.clone())
+    with(home, |d| d.shown.get(session).cloned())
 }
 fn show(home: &Path, session: &str, turnover: Option<Turnover>) {
-    load(home);
-    let mut map = shown_map();
-    match turnover {
-        Some(t) => map.insert(session.to_string(), (home.to_path_buf(), t)),
-        None => map.remove(session),
-    };
-    save(home, &map);
+    with(home, |d| match turnover {
+        Some(t) => d.shown.insert(session.to_string(), t),
+        None => d.shown.remove(session),
+    });
+    save(home);
+}
+/// The turns a session's budget was raised by ("Keep").
+fn kept(home: &Path, session: &str) -> u64 {
+    with(home, |d| d.kept.get(session).copied().unwrap_or(0))
 }
 
-/// The brief's sentence for a place's turn budget; none without a budget.
+/// The brief's (and a named coordinator's room line's) sentence for a place's turn budget; none without a budget.
 pub(crate) fn budget_line(budget: Option<u32>) -> Option<String> {
     budget.map(|b| {
         format!(
@@ -142,7 +161,18 @@ impl Check {
     }
 }
 
-/// Checks `note` against the ask at `asked` (ms) and the place's open tasks. Plain text matching, case-insensitive.
+/// Whether `text` holds `word` with no letter, digit, `-` or `_` on either side (a task id `t1` is not in `t12`).
+fn has_word(text: &str, word: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+    !word.is_empty()
+        && text.match_indices(word).any(|(i, _)| {
+            !text[..i].chars().next_back().is_some_and(part)
+                && !text[i + word.len()..].chars().next().is_some_and(part)
+        })
+}
+
+/// Checks `note` against the ask at `asked` (ms) and the place's open tasks: an id as a whole word, a title as a
+/// phrase, both case-insensitive.
 pub(crate) fn check(note: &Path, asked: u64, open: &[crate::ledger::Task]) -> Check {
     let written = fs::symlink_metadata(note)
         .ok()
@@ -157,7 +187,7 @@ pub(crate) fn check(note: &Path, asked: u64, open: &[crate::ledger::Task]) -> Ch
         .unwrap_or_default();
     let named = |t: &crate::ledger::Task| {
         written.is_some()
-            && (text.contains(&t.id.to_lowercase()) || text.contains(&t.title.to_lowercase()))
+            && (has_word(&text, &t.id.to_lowercase()) || text.contains(&t.title.to_lowercase()))
     };
     Check {
         written,
@@ -169,10 +199,6 @@ const ASK: &str = "Your turn budget as coordinator is reached: a fresh session t
      checked your handoff note. Start no new work. In this turn only: write what is unfinished (open tasks, workers \
      still running, questions waiting for the user, decisions not yet recorded) into .scratch/lead/handoff.md, and name \
      every open task of `nunchiro task list` in it by its id and title.";
-/// The first prompt of a fresh coordinator session that is no bot's seat (a bot's seat gets its brief and
-/// `TAKEOVER_CHECKED`).
-const TAKEOVER_PLAIN: &str = "You are a fresh session that takes over as the coordinator of this project from an \
-     earlier session whose turn budget ran out. Run `nunchiro task list` first.";
 
 fn finish_prompt(c: &Check) -> String {
     let mut what = vec![];
@@ -180,14 +206,9 @@ fn finish_prompt(c: &Check) -> String {
         what.push("it was not written after the handover was asked".to_string());
     }
     if !c.missing.is_empty() {
-        let tasks: Vec<String> = c
-            .missing
-            .iter()
-            .map(|t| format!("{} ({})", t.id, t.title))
-            .collect();
         what.push(format!(
             "these open tasks are not named in it: {}",
-            tasks.join("; ")
+            tasks_named(&c.missing)
         ));
     }
     format!(
@@ -195,6 +216,47 @@ fn finish_prompt(c: &Check) -> String {
          .scratch/lead/handoff.md; start no new work.",
         what.join(", and ")
     )
+}
+fn tasks_named(tasks: &[crate::ledger::Task]) -> String {
+    tasks
+        .iter()
+        .map(|t| format!("{} ({})", t.id, t.title))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The fresh session's takeover text, after its brief (a bot) or alone (a session the user named): what the check
+/// found and the note, quoted so nothing in it can close the quote.
+fn takeover(bot: bool, budget: &str, c: &Check, note: &str, anyway: bool) -> String {
+    let who = if bot {
+        "## You take over\nYou are a fresh Lead conversation that takes over from an earlier one whose turn budget ran out."
+    } else {
+        "You are a fresh session that takes over as the coordinator of this project from an earlier session whose turn \
+         budget ran out. Run `nunchiro task list` first."
+    };
+    let quoted = || {
+        format!(
+            "\n\n<handoff>\n{}\n</handoff>",
+            note.replace("</handoff", "<\\/handoff")
+        )
+    };
+    let found = match (c.written.is_some() && !note.is_empty(), anyway) {
+        (true, false) => format!(
+            " Its handoff note (.scratch/lead/handoff.md), as Nunchiro checked it, is below: take over from it.{}",
+            quoted()
+        ),
+        (true, true) => format!(
+            " The handoff check failed and the user started you anyway: these tasks were not in the note: {}. Read \
+             them in `nunchiro task list`. Its note is below.{}",
+            tasks_named(&c.missing),
+            quoted()
+        ),
+        (false, _) => {
+            " There is no handoff note from it: start from `nunchiro task list` and the room."
+                .into()
+        }
+    };
+    format!("{who}{budget}{found}")
 }
 
 /// The places a coordinator may work in: those with a session the user named, and the lead bots' projects.
@@ -214,40 +276,69 @@ fn places(home: &Path) -> Vec<PathBuf> {
     all.into_iter().collect()
 }
 
-/// The coordinators past their place's budget, between turns, with no turnover asked or waiting: (place, seat, turns).
+/// What the loop does for a coordinator past its budget.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Due {
+    /// Ask it for its note: (place, seat, turns).
+    Ask(PathBuf, String, u64),
+    /// It was first seen past its budget (the user just named it, or the core just started): say so, and hand over
+    /// once a turn ends after this one: (seat, turns, budget).
+    Past(String, u64, u64),
+}
+
+/// The coordinators past their place's budget (raised by Keep), between turns, with no card up: what to do with each.
+/// `seen`: each seat's turns at the last pass, so a seat first seen past its budget gets `Due::Past`, not an ask.
 pub(crate) fn due(
     sessions: &crate::sessions::Sessions,
     places: &[PathBuf],
     budget: impl Fn(&Path) -> Option<u32>,
-) -> Vec<(PathBuf, String, u64)> {
+    seen: &mut BTreeMap<String, u64>,
+) -> Vec<Due> {
     let busy = |key: &str| HANDING.lock().map_or(true, |on| on.contains(key));
-    places
-        .iter()
-        .filter_map(|place| {
-            let key = sessions.coordinator_key(place)?;
-            let seat = sessions.seat_of(&key).filter(|_| !busy(&key))?;
-            let limit = u64::from(budget(place)?);
-            let turns = sessions.queue.attention(&seat).completion_seq;
-            (turns >= limit && shown(sessions.home(), &seat).is_none() && sessions.seat_idle(&seat))
-                .then(|| (place.clone(), seat, turns))
-        })
-        .collect()
+    let home = sessions.home();
+    let mut out = vec![];
+    for place in places {
+        let Some(key) = sessions.coordinator_key(place) else {
+            continue;
+        };
+        let Some(seat) = sessions.seat_of(&key).filter(|_| !busy(&key)) else {
+            continue;
+        };
+        let turns = sessions.queue.attention(&seat).completion_seq;
+        let before = seen.insert(seat.clone(), turns);
+        let Some(limit) = budget(place).map(|b| u64::from(b) + kept(home, &seat)) else {
+            continue;
+        };
+        if turns < limit || !sessions.seat_idle(&seat) {
+            continue;
+        }
+        match shown(home, &seat) {
+            None if before.is_none_or(|b| b >= limit) => out.push(Due::Past(seat, turns, limit)),
+            None => out.push(Due::Ask(place.clone(), seat, turns)),
+            Some(Turnover::Past { turn, .. }) if turns > turn => {
+                out.push(Due::Ask(place.clone(), seat, turns))
+            }
+            Some(_) => {}
+        }
+    }
+    out
 }
 
 /// The core's loop: each coordinator past its budget gets its turnover on a thread of its own. A closed session's
 /// state goes, and so does a card of a session that no longer coordinates.
 pub(crate) fn watch(registry: &std::sync::Arc<Mutex<crate::sessions::Sessions>>) {
-    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-    {
-        let Ok(mut last) = LAST.lock() else { return };
-        if last.is_some_and(|l| l.elapsed() < WATCH_EVERY) {
-            return;
-        }
-        *last = Some(std::time::Instant::now());
-    }
+    static LAST: Mutex<BTreeMap<PathBuf, std::time::Instant>> = Mutex::new(BTreeMap::new());
+    static SEEN: Mutex<BTreeMap<PathBuf, BTreeMap<String, u64>>> = Mutex::new(BTreeMap::new());
     let Ok(home) = registry.lock().map(|s| s.home().to_path_buf()) else {
         return;
     };
+    {
+        let Ok(mut last) = LAST.lock() else { return };
+        if last.get(&home).is_some_and(|l| l.elapsed() < WATCH_EVERY) {
+            return;
+        }
+        last.insert(home.clone(), std::time::Instant::now());
+    }
     let places = places(&home);
     let ledger = crate::ledger::Ledger::open(&home);
     let due = {
@@ -259,12 +350,12 @@ pub(crate) fn watch(registry: &std::sync::Arc<Mutex<crate::sessions::Sessions>>)
             .filter_map(|p| sessions.coordinator_key(p))
             .filter_map(|k| sessions.seat_of(&k))
             .collect();
-        load(&home);
-        let mine: Vec<(String, Turnover)> = shown_map()
-            .iter()
-            .filter(|(_, (h, _))| *h == home)
-            .map(|(id, (_, t))| (id.clone(), t.clone()))
-            .collect();
+        let mine: Vec<(String, Turnover)> = with(&home, |d| {
+            d.shown
+                .iter()
+                .map(|(id, t)| (id.clone(), t.clone()))
+                .collect()
+        });
         for (id, t) in mine {
             let keep = match sessions.session_of(&id) {
                 Err(_) => false,
@@ -279,28 +370,38 @@ pub(crate) fn watch(registry: &std::sync::Arc<Mutex<crate::sessions::Sessions>>)
                 show(&home, &id, None);
             }
         }
-        due(&sessions, &places, |place| {
-            ledger.coordinator_turn_budget(place)
-        })
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = seen.entry(home.clone()).or_default();
+        seen.retain(|id, _| seats.contains(id));
+        due(
+            &sessions,
+            &places,
+            |place| ledger.coordinator_turn_budget(place),
+            seen,
+        )
     };
-    for (place, seat, turn) in due {
+    for d in due {
+        let (place, seat, turn) = match d {
+            Due::Past(seat, turn, budget) => {
+                show(&home, &seat, Some(Turnover::Past { turn, budget }));
+                continue;
+            }
+            Due::Ask(place, seat, turn) => (place, seat, turn),
+        };
         // Marked before the thread starts, so the next pass does not start a second one.
         let asked = crate::queue::now_ms();
         show(&home, &seat, Some(Turnover::Asking { turn, asked }));
-        let (registry, home) = (registry.clone(), home.clone());
+        let registry = registry.clone();
         let spawned = std::thread::Builder::new()
             .name("turnover".into())
             .spawn(move || {
                 if let Err(e) = run(&registry, &place, How::Budget, WAIT) {
                     eprintln!("coordinator turnover for {}: {e}", place.display());
-                    // Refused before it asked (a new conversation was opening): the next pass tries again.
-                    if matches!(shown(&home, &seat), Some(Turnover::Asking { .. })) {
-                        show(&home, &seat, None);
-                    }
                 }
             });
         if let Err(e) = spawned {
             eprintln!("coordinator turnover: no thread ({e})");
+            show(&home, &seat, None);
         }
     }
 }
@@ -325,26 +426,60 @@ pub(crate) fn window(
     run(registry, &place, how, WAIT).map(|o| o.map_or(Reply::Ack, Opened::reply))
 }
 
-/// One turnover of `place`'s coordinator. `Ok(Some)`: a fresh session took over. `Ok(None)`: the check failed, and the
-/// old session waits with its card. The old session is ended only once the check passed or the user said Start anyway.
+/// One turnover of `place`'s coordinator. `Ok(Some)`: a fresh session took over. `Ok(None)`: a card waits (a failed
+/// check or start), or Keep took one away. The old session ends only once its successor runs. Whatever goes wrong, no
+/// asked or held state is left behind: the card the user answered comes back, or none.
 pub(crate) fn run(
     registry: &Mutex<crate::sessions::Sessions>,
     place: &Path,
     how: How,
     wait: std::time::Duration,
 ) -> Result<Option<Opened>, String> {
+    let (home, seat) = {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        let seat = sessions
+            .coordinator_key(place)
+            .and_then(|k| sessions.seat_of(&k));
+        (sessions.home().to_path_buf(), seat)
+    };
+    let prior = seat.as_deref().and_then(|s| shown(&home, s));
+    let out = turn_over(registry, &home, place, how, wait);
+    if let Some(seat) = &seat
+        && matches!(
+            shown(&home, seat),
+            Some(Turnover::Asking { .. } | Turnover::Held { .. })
+        )
+    {
+        let back = prior.filter(|t| {
+            matches!(
+                t,
+                Turnover::Failed { .. } | Turnover::StartFailed { .. } | Turnover::Past { .. }
+            )
+        });
+        show(&home, seat, back);
+    }
+    out
+}
+
+fn turn_over(
+    registry: &Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    place: &Path,
+    how: How,
+    wait: std::time::Duration,
+) -> Result<Option<Opened>, String> {
     let unavailable = || "session registry unavailable".to_string();
     let lock = || registry.lock().map_err(|_| unavailable());
-    let (home, key) = {
-        let sessions = lock()?;
-        let key = sessions.coordinator_key(place).ok_or_else(|| {
-            format!(
-                "{} has no coordinator",
-                place.file_name().unwrap_or_default().to_string_lossy()
-            )
-        })?;
-        (sessions.home().to_path_buf(), key)
-    };
+    let project = place
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    let key = lock()?
+        .coordinator_key(place)
+        .ok_or_else(|| format!("{project} has no coordinator"))?;
     if !HANDING
         .lock()
         .map_err(|_| unavailable())?
@@ -354,56 +489,76 @@ pub(crate) fn run(
     }
     let _one = Handing(key.clone());
     let note = place.join(NOTE);
-    let (old, name, turn, prior) = {
+    let (old, turn, prior) = {
         let mut sessions = lock()?;
-        let old = sessions.seat_of(&key).ok_or_else(|| {
-            format!(
-                "{} has no open session",
-                place.file_name().unwrap_or_default().to_string_lossy()
-            )
-        })?;
-        let name = sessions.session_of(&old)?.label;
+        let old = sessions
+            .seat_of(&key)
+            .ok_or_else(|| format!("{project} has no open session"))?;
+        let row = sessions.session_of(&old)?;
         let turn = sessions.queue.attention(&old).completion_seq;
-        (old.clone(), name, turn, shown(&home, &old))
+        (row, turn, shown(home, &old))
     };
+    let budget = crate::ledger::Ledger::open(home).coordinator_turn_budget(place);
+    if how == How::Keep {
+        if !matches!(
+            prior,
+            Some(Turnover::StartFailed { .. } | Turnover::Past { .. })
+        ) {
+            return Err("there is no turnover card to answer".into());
+        }
+        with(home, |d| {
+            *d.kept.entry(old.id.clone()).or_default() += u64::from(budget.unwrap_or(0))
+        });
+        show(home, &old.id, None);
+        return Ok(None);
+    }
     let open_tasks = || -> Result<Vec<crate::ledger::Task>, String> {
-        Ok(crate::ledger::Ledger::open(&home)
+        Ok(crate::ledger::Ledger::open(home)
             .list()?
             .into_iter()
             .filter(|t| t.place == place && t.closed.is_none())
             .collect())
     };
-    let (asked, turn) = match (how, &prior) {
-        (How::Finish | How::Anyway, Some(Turnover::Failed { asked, turn, .. })) => (*asked, *turn),
+    let (asked, turn, anyway) = match (how, &prior) {
+        (How::Finish | How::Anyway, Some(Turnover::Failed { asked, turn, .. })) => {
+            (*asked, *turn, how == How::Anyway)
+        }
         (How::Finish | How::Anyway, _) => {
             return Err("there is no failed handoff check to answer".into());
         }
-        _ => (crate::queue::now_ms(), turn),
+        (
+            How::Retry,
+            Some(Turnover::StartFailed {
+                asked,
+                turn,
+                anyway,
+                ..
+            }),
+        ) => (*asked, *turn, *anyway),
+        (How::Retry, _) => return Err("there is no failed start to retry".into()),
+        _ => (crate::queue::now_ms(), turn, false),
     };
     let still = |sessions: &crate::sessions::Sessions| {
-        sessions.seat_of(&key).as_deref() == Some(old.as_str())
+        sessions.seat_of(&key).as_deref() == Some(old.id.as_str())
     };
-    if how != How::Anyway {
+    if matches!(how, How::Budget | How::Now | How::Finish) {
         let prompt = match how {
             How::Finish => finish_prompt(&check(&note, asked, &open_tasks()?)),
             _ => ASK.to_string(),
         };
-        show(&home, &old, Some(Turnover::Asking { turn, asked }));
-        if let Err(e) = lock()?.prompt_as_user(&old, prompt) {
-            show(&home, &old, prior);
-            return Err(e);
-        }
+        show(home, &old.id, Some(Turnover::Asking { turn, asked }));
+        lock()?.prompt_as_user(&old.id, prompt)?;
         let until = std::time::Instant::now() + wait;
         loop {
             {
                 let sessions = lock()?;
                 if !still(&sessions) {
-                    show(&home, &old, None);
                     return Err(format!(
-                        "{name}'s session ended before its note was checked"
+                        "{}'s session ended before its note was checked",
+                        old.label
                     ));
                 }
-                if sessions.seat_idle(&old) {
+                if sessions.seat_idle(&old.id) {
                     break;
                 }
             }
@@ -414,180 +569,244 @@ pub(crate) fn run(
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
     }
-    let checked = check(&note, asked, &open_tasks()?);
-    let text = quote(&note);
-    if how != How::Anyway && !checked.passed() {
+    let failed = |c: &Check| {
         show(
-            &home,
-            &old,
+            home,
+            &old.id,
             Some(Turnover::Failed {
                 turn,
                 asked,
                 at: crate::queue::now_ms(),
-                written: checked.written,
-                missing: checked.missing.into_iter().map(|t| t.title).collect(),
-                note: text,
+                written: c.written,
+                missing: c.missing.iter().map(|t| t.title.clone()).collect(),
+                note: quote(&note),
             }),
         );
+    };
+    let mut checked = check(&note, asked, &open_tasks()?);
+    if !anyway && !checked.passed() {
+        failed(&checked);
         return Ok(None);
     }
-    let shown_note = (checked.written.is_some() && !text.is_empty()).then_some(text.as_str());
-    let seat = {
-        let sessions = lock()?;
-        if !still(&sessions) {
-            drop(sessions);
-            show(&home, &old, None);
-            return Err(format!(
-                "{name}'s session ended before the fresh one started"
-            ));
+    // The start's own checks (a plugin's, the memory hold), as the user's Start runs them; a hold is waited out.
+    let start = fresh_start(lock()?, &old);
+    let held = unheld(registry, home, &key, &old.id, turn, asked, || {
+        crate::plugins::check_start(home, crate::plugins::Asker::Owner, &start)?;
+        crate::pressure::check_start(&start, crate::pressure::Who::Window, false, "window start")
+    })?;
+    // A hold took time: the tasks may have changed, so the note is checked again.
+    if held {
+        checked = check(&note, asked, &open_tasks()?);
+        if !anyway && !checked.passed() {
+            failed(&checked);
+            return Ok(None);
         }
-        drop(sessions);
-        lock()?.session_of(&old)?
+    }
+    let text = quote(&note);
+    let budget_text = budget_line(budget)
+        .map(|l| format!(" {l}"))
+        .unwrap_or_default();
+    let started = match old.teammate.clone() {
+        Some(bot) => bot_seat(
+            registry,
+            &old,
+            &bot,
+            &takeover(true, &budget_text, &checked, &text, anyway),
+            wait,
+        ),
+        None => named_session(
+            registry,
+            home,
+            &start,
+            &old,
+            &takeover(false, &budget_text, &checked, &text, anyway),
+        ),
     };
-    let opened = match seat.teammate.clone() {
-        // A bot's seat: the same bot, a new conversation (its brief, then the note).
-        Some(bot) => {
-            // The checks the window's New conversation runs before the old seat ends (`Op::TeamOpen` with `fresh`):
-            // a plugin's check and the memory hold, waited out here.
-            let start = crate::api::StartSession {
-                account: None,
-                kind: seat.kind,
-                project: place.to_path_buf(),
-                worktree: false,
-                label: seat.label.clone(),
-                args: vec![],
-                model: None,
-                effort: None,
-                resume: None,
-            };
-            unheld(registry, &home, &key, &old, turn, asked, || {
-                crate::plugins::check_start(&home, crate::plugins::Asker::Owner, &start)?;
-                crate::pressure::check_start(&start, crate::pressure::Who::Owner, false, "start")
-            })?;
-            lock()?.end_seat(&old)?;
-            open_seat(
-                registry,
-                &bot,
-                None,
-                seat.level,
-                Opener::Fresh(seat.parent.clone(), shown_note),
-            )?
+    let opened = match started {
+        Ok(opened) => opened,
+        // No fresh session: the old one keeps coordinating, and nothing is asked again until the user picks.
+        Err(e) if still(&*lock()?) => {
+            show(
+                home,
+                &old.id,
+                Some(Turnover::StartFailed {
+                    turn,
+                    asked,
+                    at: crate::queue::now_ms(),
+                    reason: e,
+                    anyway,
+                }),
+            );
+            return Ok(None);
         }
-        // A session the user named: a new one of the same agent, model and account, started before the old one ends.
-        None => fresh_session(registry, &home, &key, &seat, turn, asked, shown_note)?,
+        Err(e) => return Err(e),
     };
-    // A coordinator the user named is a session id: the role moves to the new session.
-    if key == old {
-        crate::ledger::Ledger::open(&home).set_rule(place, |p| {
-            p.coordinator = Some(opened.session.id.clone());
+    // A coordinator the user named is a session id: the role, its tasks and its workers move to the new session
+    // before the old one ends, so its close leaves no "coordinator gone" behind.
+    if key == old.id {
+        let new = opened.session.id.clone();
+        let ledger = crate::ledger::Ledger::open(home);
+        ledger.set_rule(place, |p| {
+            p.coordinator = Some(new.clone());
+            p.coordinator_gone = None;
             Ok(())
         })?;
+        ledger.rekey(place, &new)?;
+        lock()?.hand_workers(&old.id, &new);
         crate::events::tasks(place);
-        lock()?.end_seat(&old)?;
+        end_when_idle(registry, &old.id, wait)?;
     }
-    show(&home, &old, None);
+    show(home, &old.id, None);
     show(
-        &home,
+        home,
         &opened.session.id,
         Some(Turnover::TookOver {
             turn,
-            anyway: how == How::Anyway,
+            anyway,
             note: text,
         }),
     );
     Ok(Some(opened))
 }
 
-/// How often a held start is tried again.
-const HELD_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+/// The start of a session like `old`: its agent, model, account and launch arguments (never wider: unknown ones are
+/// left out). An ACP agent's model and thinking level are its own options, set once it listed them (`seat_wants`).
+fn fresh_start(
+    sessions: std::sync::MutexGuard<'_, crate::sessions::Sessions>,
+    old: &crate::api::Session,
+) -> crate::api::StartSession {
+    let args = sessions
+        .launch_args(&old.id)
+        .unwrap_or_else(|| old.acp_agent.clone().into_iter().collect());
+    crate::api::StartSession {
+        account: old.account.clone(),
+        kind: old.kind,
+        project: old.project.clone(),
+        worktree: false,
+        label: old.label.clone(),
+        args,
+        model: old.model.clone().filter(|_| old.kind != AgentKind::Acp),
+        effort: old.effort.clone().filter(|_| old.kind != AgentKind::Acp),
+        resume: None,
+    }
+}
 
-/// Runs `go` until no memory-pressure hold refuses it, showing the hold on `old` meanwhile. Ends early, with an error,
-/// when `old` is no longer the coordinator's seat or the core stops.
-#[allow(clippy::too_many_arguments)]
-fn unheld<T>(
+/// Runs `go` until no memory-pressure hold refuses it, showing the hold on `old` meanwhile. `Ok(true)`: it was held
+/// at least once. Ends early, with an error, when `old` is no longer the coordinator's seat or the core stops.
+fn unheld(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
     key: &str,
     old: &str,
     turn: u64,
     asked: u64,
-    mut go: impl FnMut() -> Result<T, String>,
-) -> Result<T, String> {
+    mut go: impl FnMut() -> Result<(), String>,
+) -> Result<bool, String> {
+    let mut held = false;
     loop {
         match go() {
             Err(e) if crate::pressure::is_held(&e) => {
+                held = true;
                 show(home, old, Some(Turnover::Held { turn, asked }));
                 std::thread::sleep(HELD_RETRY);
                 let sessions = registry
                     .lock()
                     .map_err(|_| "session registry unavailable".to_string())?;
                 if sessions.stopped() || sessions.seat_of(key).as_deref() != Some(old) {
-                    drop(sessions);
-                    show(home, old, None);
                     return Err(format!("{e}; the handover stopped"));
                 }
             }
-            r => return r,
+            Err(e) => return Err(e),
+            Ok(()) => return Ok(held),
         }
     }
 }
 
-/// A new session like `old` (no bot's seat) in its project, with the takeover prompt and the note as its first prompt.
-fn fresh_session(
+/// Ends `old` once it is between turns (the check and the end in one lock, as `fresh_lead`); past `wait` it is ended
+/// as it is, since its successor already runs.
+fn end_when_idle(
+    registry: &Mutex<crate::sessions::Sessions>,
+    old: &str,
+    wait: std::time::Duration,
+) -> Result<(), String> {
+    let until = std::time::Instant::now() + wait;
+    loop {
+        {
+            let mut sessions = registry
+                .lock()
+                .map_err(|_| "session registry unavailable".to_string())?;
+            let ended = sessions
+                .session_of(old)
+                .is_ok_and(|s| s.state != crate::api::SessionState::Running);
+            if ended || sessions.seat_idle(old) || std::time::Instant::now() >= until {
+                return sessions.end_seat(old);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+/// A bot's seat: the same bot, a new conversation (its brief, then `section`). The old seat ends between turns first
+/// (one seat per bot). A bot the user named as a session coordinates on through its new seat (`turn_over`).
+fn bot_seat(
+    registry: &Mutex<crate::sessions::Sessions>,
+    old: &crate::api::Session,
+    bot: &str,
+    section: &str,
+    wait: std::time::Duration,
+) -> Result<Opened, String> {
+    end_when_idle(registry, &old.id, wait)?;
+    open_seat(
+        registry,
+        bot,
+        None,
+        old.level,
+        Opener::Fresh(old.parent.clone(), Some(section)),
+    )
+}
+
+/// A session the user named: a new one through the window's own Start (`start_like_window`: a plugin's check, the
+/// memory hold, then the start) in the permission mode `old` ran with, and `section` as its first prompt. A row that
+/// failed, or a first prompt that did not go, closes the new session again.
+fn named_session(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
-    key: &str,
+    start: &crate::api::StartSession,
     old: &crate::api::Session,
-    turn: u64,
-    asked: u64,
-    note: Option<&str>,
+    section: &str,
 ) -> Result<Opened, String> {
-    let budget = turnover_budget_line(registry, &old.project);
-    let start = crate::api::StartSession {
-        account: old.account.clone(),
-        kind: old.kind,
-        project: old.project.clone(),
-        worktree: false,
-        label: old.label.clone(),
-        args: old.acp_agent.clone().into_iter().collect(),
-        // An ACP agent's model and thinking level are its own options, set once it listed them (`seat_wants`).
-        model: old.model.clone().filter(|_| old.kind != AgentKind::Acp),
-        effort: old.effort.clone().filter(|_| old.kind != AgentKind::Acp),
-        resume: None,
-    };
-    // The owner's own Start path: every start check and hook applies, a memory hold too (waited out, never passed).
-    let session = match unheld(registry, home, key, &old.id, turn, asked, || {
-        crate::server::start_as_owner(registry, home, &start)
-    })? {
+    let session = match crate::http::start_like_window(registry, home, start, old.ran_mode.clone())?
+    {
         Reply::Started { session } => session,
         _ => return Err("the fresh session did not start".into()),
     };
-    if session.state != crate::api::SessionState::Running {
-        return Err(format!(
-            "the fresh session did not start: {}",
-            session
-                .problem
-                .as_ref()
-                .map(|p| p.cause.as_str())
-                .unwrap_or("it failed")
-        ));
-    }
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
+    let gone = |sessions: &mut crate::sessions::Sessions, why: String| {
+        let _ = sessions.close(&session.id, true, false);
+        Err(why)
+    };
+    if session.state != crate::api::SessionState::Running {
+        let why = session
+            .problem
+            .as_ref()
+            .map(|p| p.cause.clone())
+            .unwrap_or_else(|| "it failed".into());
+        return gone(
+            &mut sessions,
+            format!("the fresh session did not start: {why}"),
+        );
+    }
     if old.kind == AgentKind::Acp {
         sessions.seat_wants(&session.id, old.model.clone(), old.effort.clone());
     }
-    let prompt = match note {
-        Some(note) => format!(
-            "{TAKEOVER_PLAIN}{budget} Its handoff note (.scratch/lead/handoff.md), as Nunchiro checked it, is below: take \
-             over from it.\n\n<handoff>\n{note}\n</handoff>"
-        ),
-        None => format!(
-            "{TAKEOVER_PLAIN}{budget} When .scratch/lead/handoff.md exists, read it first and take over from it."
-        ),
-    };
-    sessions.prompt_as_user(&session.id, prompt)?;
+    if let Err(e) = sessions.prompt_as_user(&session.id, section.to_string()) {
+        return gone(
+            &mut sessions,
+            format!("the fresh session did not take its first prompt: {e}"),
+        );
+    }
     Ok(Opened {
         session,
         started: true,
@@ -595,22 +814,8 @@ fn fresh_session(
     })
 }
 
-/// " <budget sentence>" for the place of `project`, or nothing without a budget.
-fn turnover_budget_line(registry: &Mutex<crate::sessions::Sessions>, project: &Path) -> String {
-    let Ok(home) = registry.lock().map(|s| s.home().to_path_buf()) else {
-        return String::new();
-    };
-    let place = fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
-    budget_line(crate::ledger::Ledger::open(&home).coordinator_turn_budget(&place))
-        .map(|l| format!(" {l}"))
-        .unwrap_or_default()
-}
-
-/// A core restart, for tests: this home's states leave memory; the next read takes them from `FILE`.
+/// A core restart, for tests: this home's state leaves memory; the next read takes it from `FILE`.
 #[cfg(test)]
 pub(crate) fn forget(home: &Path) {
-    shown_map().retain(|_, (h, _)| h != home);
-    if let Ok(mut loaded) = LOADED.lock() {
-        loaded.remove(home);
-    }
+    STATE.lock().unwrap_or_else(|e| e.into_inner()).remove(home);
 }

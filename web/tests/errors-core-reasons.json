@@ -597,5 +597,8 @@
  "the judge `{}` failed (exit {}){}: nothing was merged; its output is in {}": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
  "the judge does not run in {}: it holds {}, which a judge may never reach; nothing was merged": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge",
  "there is no failed handoff check to answer": "guard: the window offers Ask it to finish the note and Start anyway only on a failed check's card (lead/Turnover.tsx), so it does not trip",
- "that session does not coordinate its project": "guard: the window offers Hand over now and the card's buttons only on the session that coordinates its project (lead/coordinator.tsx coordinates), so it does not trip"
+ "that session does not coordinate its project": "guard: the window offers Hand over now and the card's buttons only on the session that coordinates its project (lead/coordinator.tsx coordinates), so it does not trip",
+ "{} has no coordinator": "guard: the window asks a turnover only from the session that coordinates its place (team/turnover.rs `window` checks it first), so it does not trip",
+ "there is no turnover card to answer": "guard: the window offers Keep only on a past-budget line or a failed start's card (lead/Turnover.tsx), so it does not trip",
+ "there is no failed start to retry": "guard: the window offers Retry only on a failed start's card (lead/Turnover.tsx), so it does not trip"
 }

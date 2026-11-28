@@ -236,6 +236,11 @@ impl Sessions {
     pub(crate) fn home(&self) -> &Path {
         &self.home
     }
+    /// The extra arguments session `id` was launched with (`None` when not known: restored from disk or a resume), for a
+    /// start that replaces it with no wider arguments (a coordinator's turnover).
+    pub(crate) fn launch_args(&self, id: &str) -> Option<Vec<String>> {
+        self.entries.get(id).and_then(|e| e.args.clone())
+    }
     /// True once the owner's Stop or an exit ran: nothing starts after it.
     pub(crate) fn stopped(&self) -> bool {
         self.left || self.halted

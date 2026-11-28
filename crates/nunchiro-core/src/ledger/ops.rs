@@ -488,7 +488,9 @@ pub(crate) fn serve(
                 unreachable!("set just above");
             };
             // A room line, so the window draws the card (or the report) now, and the log keeps it.
-            if let Some(lead) = lock()?.coordinator_key(&place) {
+            // One statement per lock: a guard held in the `if let` would deadlock the second.
+            let lead = lock()?.coordinator_key(&place);
+            if let Some(lead) = lead {
                 let body = format!(
                     "{} drafted a goal run's direction: {}{}",
                     who.name,

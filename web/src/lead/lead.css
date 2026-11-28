@@ -1630,6 +1630,8 @@ button.lead-go {
 }
 .dir-foot .dim {
   flex: 1;
+}
+
 /* The playbook card's Review all changes: every rule in full, monospace, scrollable. */
 .pb-full {
   max-height: 220px;

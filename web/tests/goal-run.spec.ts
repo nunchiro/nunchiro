@@ -5,12 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
-import { owner, repo } from './leader-990';
+import { owner, repo, tokenClaude } from './leader-990';
 
 const place = (core: Core, project: string) => owner(core, { op: 'task', operation: 'list', project }).Ok.place;
 const user = (core: Core, project: string, request: object) => owner(core, { op: 'task', project, ...request });
 
 async function scene(app: Page, core: Core) {
+  tokenClaude(core); // a fake Claude that stays at its prompt and reads what it is sent
   const project = repo(core, 'nunchiro');
   fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'vitest' } }));
   fs.writeFileSync(path.join(project, 'pnpm-lock.yaml'), '');
@@ -22,10 +23,12 @@ async function scene(app: Page, core: Core) {
   user(core, project, { operation: 'coordinator', text: a.id });
   await openWindow(app, {}, core);
   await app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"]`).click();
+  // Its turn ends: the composer sends at once instead of holding the words for the turn's end.
+  core.hook(a.id, 'Stop');
   return { project, a, b, c };
 }
 const box = (app: Page) => app.locator('.composer .cbox textarea').first();
-/** What the window sent to session `id` (its send log and queue), newest last. */
+/** What session `id` was sent (its send log and queue). */
 const sent = (core: Core, id: string) => {
   const s = (core.cli('snapshot', '--json').sessions as { id: string; send_log?: { content: string }[]; send_queue?: { content: string }[] }[]).find((x) => x.id === id);
   return [...(s?.send_log ?? []), ...(s?.send_queue ?? [])].map((r) => r.content).join('\n---\n');

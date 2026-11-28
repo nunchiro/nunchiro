@@ -33,6 +33,7 @@ import './handoff.css'; // v2-3b
 import { keyText } from '../keys';
 import { freshSeats } from '../lead/lead';
 import { FirstChat } from '../bots/FirstChat';
+import { TurnoverCard, TurnoverLine } from '../lead/Turnover';
 
 interface State {
   generation: number | null;
@@ -445,6 +446,8 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
         {!emptyChat && readOnly && state.generation !== null && rows.length === 0 && !banner && !(session.state === 'failed' && session.problem) && (
           <div className="empty ro">{t('chat.empty', { name: session.label || t('chat.theAgent') })}</div>
         )}
+        {/* Coordinator turnover: the session that took over says so above its first row (lead/Turnover.tsx). */}
+        <TurnoverLine t={t} session={session} />
         <Open.Provider value={openCtx}>
           <Pending.Provider value={pending}>{/* v1b-12 */}
           <div className="clist" role="feed" aria-label={t('chat.feed')} aria-busy={state.generation === null} style={{ height: total }}>
@@ -460,6 +463,8 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
         </Open.Provider>
       {/* A new bot's first chat: its SOUL card and its seat card follow the last row (bots/FirstChat.tsx). */}
       {main && !readOnly && session.teammate && <FirstChat t={t} session={session} working={session.attention.working} />}
+      {/* Coordinator turnover: the old session writes its note, or its handoff check failed and waits for a pick. */}
+      {main && !readOnly && session.teammate && <TurnoverCard t={t} session={session} shown={shown} />}
       {/* Always present, so a screen reader hears the row that appears in it (a live region added with its text is often skipped). */}
       <div className="wlive" role="status">
         {working && !emptyChat && <Working key={session.attention.working_since ?? 0} t={t} since={session.attention.working_since} />}

@@ -1,0 +1,52 @@
+// Coordinator turnover (team/turnover.rs; lead/Turnover.tsx): the quiet line when a fresh session took over, the line
+// while the old one writes its note, the failed handoff check's card, and the ⋯ menu's Hand over now. English only for
+// now (the other languages fall back to it until their native read).
+declare module '../index' {
+  interface AreaKeys {
+    'turnover.took': true;
+    'turnover.tookAnyway': true;
+    'turnover.asking': true;
+    'turnover.showNote': true;
+    'turnover.hideNote': true;
+    'turnover.noNote': true;
+    'turnover.failed': true;
+    'turnover.failedMeta': true;
+    'turnover.notes': true;
+    'turnover.notesNot': true;
+    'turnover.notesAgo': true;
+    'turnover.notesNow': true;
+    'turnover.tasksOne': true;
+    'turnover.tasksOther': true;
+    'turnover.tasksOk': true;
+    'turnover.waits': true;
+    'turnover.finish': true;
+    'turnover.anyway': true;
+    'turnover.handNow': true;
+    'turnover.err.ended': true;
+    'turnover.err.noSession': true;
+  }
+}
+
+export const en = {
+  'turnover.took': 'Turn {n}: a fresh session took over · handoff checked: notes, task list',
+  'turnover.tookAnyway': 'Turn {n}: a fresh session took over · started anyway, past the handoff check',
+  'turnover.asking': 'Turn {n}: writing the handoff note before a fresh session takes over',
+  'turnover.showNote': 'Show note',
+  'turnover.hideNote': 'Hide note',
+  'turnover.noNote': 'No handoff note was written.',
+  'turnover.failed': 'Handoff check failed',
+  'turnover.failedMeta': 'turn budget reached at {n} · {time}',
+  'turnover.notes': 'Notes written',
+  'turnover.notesNot': 'Notes not written since the handover was asked',
+  'turnover.notesAgo': 'handoff.md · {n} min ago',
+  'turnover.notesNow': 'handoff.md · just now',
+  'turnover.tasksOne': 'Task list: 1 open task is not in the notes',
+  'turnover.tasksOther': 'Task list: {n} open tasks are not in the notes',
+  'turnover.tasksOk': 'Task list: every open task is in the notes',
+  'turnover.waits': 'The old session is still open and waits. Nothing new starts until you pick.',
+  'turnover.finish': 'Ask it to finish the note',
+  'turnover.anyway': 'Start anyway',
+  'turnover.handNow': 'Hand over now',
+  'turnover.err.ended': "{name}'s old session ended before the handoff finished, so no fresh session started.",
+  'turnover.err.noSession': '{name} has no open session to hand over.',
+};

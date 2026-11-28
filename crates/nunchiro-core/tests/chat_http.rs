@@ -578,6 +578,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             at_box: false,
             draft_home: None,
             take_back: false,
+            turnover: None,
             ran_mode: None,
             mode_state: None, // CHAT-MODELIST
             parent: None,

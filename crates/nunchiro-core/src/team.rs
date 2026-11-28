@@ -254,6 +254,12 @@ pub enum Op {
         #[serde(default)]
         anyway: bool,
     },
+    /// The coordinator's turnover (`turnover::run`): `how` "now" is the ⋯ menu's Hand over now; "finish" and "anyway"
+    /// answer a failed handoff check's card.
+    TeamTurnover {
+        id: String,
+        how: turnover::How,
+    },
     /// Ticket 992 rule 6: the user picked a level on a seat's row. The running seat does not change; the level is
     /// kept for the teammate's next task (`None` takes the pick back). The window then offers the lesson as a note
     /// through the note path (`note keep`), so the place's lead reads it in its next brief.
@@ -964,7 +970,8 @@ pub(crate) enum Opener<'a> {
     WindowAnyway,
     /// Ticket 1096: the window's "New Lead conversation": a new session, never the old conversation resumed.
     /// Ticket 1130 B-L3 round 2: with the session that started the old seat (a worker's Lead), which the new seat keeps.
-    Fresh(Option<String>),
+    /// The second field: a checked handoff note (`turnover::run`), quoted in the takeover prompt.
+    Fresh(Option<String>, Option<&'a str>),
     /// Ticket 1130 B-L3: the window's Undo of a new conversation: this ended seat's conversation is continued, in
     /// place of the seat the new conversation opened (the second id), which must still be the teammate's seat.
     Undo(&'a str, &'a str),
@@ -983,7 +990,7 @@ impl Opener<'_> {
             Opener::Window => Some((Who::Window, "team seat")),
             Opener::Schedule(_, who) => Some((*who, "schedule")),
             Opener::Lead(_) => Some((Who::Session, "team open")),
-            Opener::Fresh(_) | Opener::Undo(..) | Opener::WindowAnyway => None,
+            Opener::Fresh(..) | Opener::Undo(..) | Opener::WindowAnyway => None,
         }
     }
 }
@@ -1107,7 +1114,10 @@ pub(crate) fn open_seat(
     let (mate, project, prompt, first_over) = team.brief_seat(id, task)?;
     let prompt = match opener {
         // Ticket 1130 B-L3: only a lead takes over a handover; another teammate's new conversation gets its brief alone.
-        Opener::Fresh(_) if hands_over(&mate) => format!("{prompt}\n\n{TAKEOVER}"),
+        Opener::Fresh(_, Some(note)) if hands_over(&mate) => {
+            format!("{prompt}\n\n{TAKEOVER_CHECKED}\n\n<handoff>\n{note}\n</handoff>")
+        }
+        Opener::Fresh(..) if hands_over(&mate) => format!("{prompt}\n\n{TAKEOVER}"),
         _ => prompt,
     };
     memory_found(&mut *lock()?, &mate, &project, &memory);
@@ -1203,7 +1213,7 @@ pub(crate) fn open_seat(
         // schedule's row shows this line.
         if !matches!(
             opener,
-            Opener::Window | Opener::WindowAnyway | Opener::Fresh(_) | Opener::Undo(..)
+            Opener::Window | Opener::WindowAnyway | Opener::Fresh(..) | Opener::Undo(..)
         ) && session.home_mode.as_deref() == Some("full-access-shell")
         {
             return Err(format!(
@@ -1241,12 +1251,12 @@ pub(crate) fn open_seat(
         Opener::Window => Some(crate::plugins::Asker::Owner),
         Opener::Schedule(..) => Some(crate::plugins::Asker::Schedule),
         Opener::Lead(_) => Some(crate::plugins::Asker::Agent),
-        Opener::Fresh(_) | Opener::Undo(..) | Opener::WindowAnyway => None,
+        Opener::Fresh(..) | Opener::Undo(..) | Opener::WindowAnyway => None,
     };
 
     let undo = matches!(opener, Opener::Undo(..));
     let mut parent = match &opener {
-        Opener::Fresh(parent) => parent.clone(),
+        Opener::Fresh(parent, _) => parent.clone(),
         _ => None,
     };
     let launch = {
@@ -1283,7 +1293,7 @@ pub(crate) fn open_seat(
         let resumes = match &opener {
             Opener::Window | Opener::WindowAnyway => task.is_none(),
             Opener::Schedule(..) => mate.lead,
-            Opener::Lead(_) | Opener::Fresh(_) | Opener::Undo(..) => false,
+            Opener::Lead(_) | Opener::Fresh(..) | Opener::Undo(..) => false,
         };
         if resumes {
             start.resume = sessions.seat_to_resume(&mate.id, &start, level, None);
@@ -1301,9 +1311,11 @@ pub(crate) fn open_seat(
             });
         }
         match &opener {
-            Opener::Window | Opener::WindowAnyway | Opener::Fresh(_) | Opener::Undo(..) => sessions
-                .launch_as(None, start.clone(), false)?
-                .owner_start(),
+            Opener::Window | Opener::WindowAnyway | Opener::Fresh(..) | Opener::Undo(..) => {
+                sessions
+                    .launch_as(None, start.clone(), false)?
+                    .owner_start()
+            }
             Opener::Schedule(..) => sessions.launch_as(None, start.clone(), false)?,
             Opener::Lead(caller) => sessions.launch_as(Some(caller), start.clone(), false)?,
         }
@@ -1491,6 +1503,10 @@ const TAKEOVER: &str = "## You take over\n\
      You are a fresh Lead conversation that takes over from an earlier one. When .scratch/lead/handoff.md exists, \
      read it first and take over from it. The earlier Lead's last report, if it sent one, is in the room: \
      `nunchiro agent thread read lead-handover`.";
+/// A turnover's takeover (`turnover::run`): the old session's note follows, checked.
+const TAKEOVER_CHECKED: &str = "## You take over\n\
+     You are a fresh Lead conversation that takes over from an earlier one whose turn budget ran out. Its handoff note \
+     (.scratch/lead/handoff.md), as Nunchiro checked it, is below: take over from it.";
 /// The leads with a fresh open on its way: a second press while the first waits would send a second handover prompt.
 static HANDING: std::sync::Mutex<std::collections::BTreeSet<String>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
@@ -1655,7 +1671,7 @@ pub(crate) fn fresh_lead(
             }
         }
     }
-    open_seat(registry, id, None, level, Opener::Fresh(parent))
+    open_seat(registry, id, None, level, Opener::Fresh(parent, None))
 }
 
 /// Ticket 1130 B-L3 round 4: the refusals of an Undo. Each one says that nothing was lost.
@@ -1909,6 +1925,8 @@ pub fn window(
             }
             fresh_lead(registry, &id, how, HANDOVER_WAIT).map(Opened::reply)
         }
+        Op::TeamTurnover { id, how } => turnover::run(registry, &id, how, turnover::WAIT)
+            .map(|o| o.map_or(Reply::Ack, Opened::reply)),
         Op::TeamBrief { id } => {
             team.brief(&id, None)
                 .map(|(teammate, project, prompt)| Reply::TeamBrief {
@@ -1922,6 +1940,7 @@ pub fn window(
 }
 
 mod bots;
+pub mod turnover;
 pub(crate) use bots::offered;
 pub use bots::{Bot, Face, First, ModelRule, Seat, V1, face_of};
 

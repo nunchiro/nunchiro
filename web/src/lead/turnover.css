@@ -1,0 +1,154 @@
+/* Coordinator turnover (lead/Turnover.tsx; the approved lead-structure mockup, frame F4): the quiet line between two
+   hairlines, and the failed check's card, raised with the warm left edge of a card that waits for you. */
+.to-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  padding: var(--sp-8) 0;
+  font-size: var(--fs-13);
+}
+.to-quiet {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  color: var(--muted);
+}
+.to-quiet::before,
+.to-quiet::after {
+  content: '';
+  flex: 1;
+  min-width: var(--sp-16);
+  border-top: 1px solid var(--line);
+}
+.to-quiet .in {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+  max-width: 85%;
+}
+.to-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.to-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px var(--sp-16) 14px 18px;
+  border-radius: var(--r-12);
+  background: var(--raised);
+  box-shadow: var(--shadow-card), inset 3px 0 0 var(--light-warn);
+}
+.to-hd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+.to-hd b {
+  font-weight: 600;
+}
+.to-warn {
+  display: inline-flex;
+  color: var(--warn-text);
+}
+.to-card .m {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.to-chk {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.to-chk > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+}
+.to-chk .ok {
+  display: inline-flex;
+  color: var(--ok-text);
+}
+.to-chk .no {
+  display: inline-flex;
+  color: var(--warn-text);
+}
+.to-fine {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.to-note {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--sp-8) 10px;
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+  color: var(--text);
+  font: var(--fs-12) / 1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.to-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+}
+.to-acts .sp {
+  flex: 1;
+}
+.to-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+  height: var(--btn-h);
+  padding: 0 var(--btn-pad);
+  border: 0;
+  border-radius: var(--btn-r);
+  background: var(--tint-2);
+  color: var(--text);
+  font: 500 var(--fs-ui) / 1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.to-btn:hover:not(:disabled) {
+  background: var(--tint-3);
+}
+.to-btn.quiet {
+  background: none;
+}
+.to-btn.quiet:hover:not(:disabled) {
+  background: var(--tint-1);
+}
+.to-btn.primary {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.to-btn.primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+.to-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.to-btn:focus-visible,
+.to-link:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.to-kbd {
+  padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--on-primary) 55%, transparent);
+  border-radius: var(--r-4, 4px);
+  font: var(--fs-11) var(--font-ui);
+}

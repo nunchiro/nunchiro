@@ -71,6 +71,7 @@ mod no_transcript {
             at_box: false,
             draft_home: None,
             take_back: false,
+            turnover: None,
             ran_mode: None,
             mode_state: None, // CHAT-MODELIST
             parent: None,

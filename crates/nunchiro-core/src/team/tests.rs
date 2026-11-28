@@ -2131,6 +2131,7 @@ fn window_ops_parse_and_agents_cannot_send_them() {
 }
 
 mod one_minute;
+mod turnover;
 
 /// Under memory pressure a seat that starts now is held by who opens it: the owner's window (Settings Open, a goal, a
 /// bot hand-over) at critical only, a lead or a due schedule from warning, the owner's Run now as the window. A new
@@ -2148,6 +2149,6 @@ fn openers_hold_a_new_seat_by_who_opens_it() {
     assert_eq!(who(Opener::Lead(&lead)), Some(Who::Session));
     assert_eq!(who(Opener::Schedule("s", Who::Session)), Some(Who::Session));
     assert_eq!(who(Opener::Schedule("s", Who::Window)), Some(Who::Window));
-    assert_eq!(who(Opener::Fresh(None)), None);
+    assert_eq!(who(Opener::Fresh(None, None)), None);
     assert_eq!(who(Opener::Undo("old", "seat")), None);
 }

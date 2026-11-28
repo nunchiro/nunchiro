@@ -220,6 +220,9 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^the old conversation cannot be continued here; it is still in History$/, 'lead.newConvNoUndo'],
   // Round 6, team.rs fresh_lead: no one-press new conversation on a seat whose conversation could not be continued.
   [/^this agent cannot continue an old conversation, so a new one would lose this one$/, 'lead.newConvNoContinue'],
+  // team/turnover.rs: the coordinator's old session ended while its handoff ran, or it has none to hand over.
+  [/^(?<name>.+)'s session ended before (?:its note was checked|the fresh one started)$/, 'turnover.err.ended'],
+  [/^(?<name>.+) has no open session$/, 'turnover.err.noSession'],
   // Round 4, team.rs UNDO_STALE and undo_kept: an Undo that was refused or could not start changed and deleted nothing.
   [/^this seat changed since the new conversation opened, so nothing was undone; both conversations are in History$/, 'lead.newConvUndoStale'],
   [/^(?<error>[\s\S]+); nothing was deleted, and both conversations are in History$/, 'lead.newConvUndoKept'],

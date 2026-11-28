@@ -572,5 +572,7 @@
  "only a GitHub trigger watches a repository": "guard: a request-shape check of Add trigger; the window's form sends a repository and an event exactly for a GitHub trigger and a label only for a labeled one",
  "only a labeled trigger has a label": "guard: a request-shape check of Add trigger; the window's form sends a repository and an event exactly for a GitHub trigger and a label only for a labeled one",
  "{}: expected true or false": "guard: the Settings save check of home.connectors_off; the Assistants page saves it only as true or false",
- "the lead was not told: {}": "internal: a step of the core's auto-advance thread (advance.rs), written to the core log and the room's note; no window request runs it"
+ "the lead was not told: {}": "internal: a step of the core's auto-advance thread (advance.rs), written to the core log and the room's note; no window request runs it",
+ "{} does not coordinate a project": "guard: the window asks a turnover only for a project's lead (lead/LeaderDialog.tsx handOverNow, leadOf; the card shows only on a lead's seat), so it does not trip",
+ "there is no failed handoff check to answer": "guard: the window offers Ask it to finish the note and Start anyway only on a failed check's card (lead/Turnover.tsx), so it does not trip"
 }

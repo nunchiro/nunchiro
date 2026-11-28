@@ -487,3 +487,44 @@ fn board_sources_foreground_metadata_rejects_oversized_flat_folder() {
         "{first}"
     );
 }
+
+#[test]
+fn board_sources_cache_behind_a_link_is_refused() {
+    use nunchiro_core::approval::{self, Level};
+    let h = Home::new();
+    let d = h.0.join("sources/demo");
+    fs::create_dir_all(&d).unwrap();
+    fs::write(
+        d.join("widget.toml"),
+        "version=1\nkind='integration'\ncommand=['/bin/sh','run.sh']\ninterval=1\n",
+    )
+    .unwrap();
+    fs::write(
+        d.join("run.sh"),
+        "echo ran > \"$NUNCHIRO_CACHE/spawned\"\necho '{\"cards\":[]}'\n",
+    )
+    .unwrap();
+    let outside = h.0.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, h.0.join("cache")).unwrap();
+    fs::write(h.0.join("board.toml"),"version=1\n[[columns]]\nid='working'\ntitle='Working'\n[sources]\nversion=1\n[[sources.entries]]\nname='command'\nkind='command'\nsubject='demo'\n").unwrap();
+    let v = approval::source_status(&h.0, "demo").unwrap();
+    approval::grant_source(&h.0, "demo", Level::Read, &v.hash).unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        let b = h.snapshot();
+        if b["sources"][0]["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("source cache must not be a symlink"))
+        {
+            break;
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{b}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(
+        fs::read_dir(&outside).unwrap().count(),
+        0,
+        "written through the link"
+    );
+}

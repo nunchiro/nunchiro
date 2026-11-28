@@ -114,11 +114,6 @@ fn bad_manifests_are_refused_with_one_sentence() {
             "[[command]]\nname = \"a\"\ncommand = [\"/bin/sh\", \"a.sh\"]\n[[panel]]\nname = \"a\"\nkind = \"script\"\ncommand = [\"/bin/sh\", \"a.sh\"]\n",
             "two panels",
         ),
-        // A bare program name is found on the sandbox's PATH (python3 there is a stub that fails): a full path only.
-        (
-            "[[command]]\nname = \"a\"\ncommand = [\"python3\", \"a.py\"]\n",
-            "full path",
-        ),
     ];
     for (extra, want) in cases {
         let err = parse(&format!("{BASE}{extra}"), "x").unwrap_err();
@@ -286,5 +281,22 @@ fn a_cache_folder_in_a_plugin_is_content_its_approval_covers() {
     assert_ne!(now.hash, view.hash);
     // No check and no new access: the change stays approved and the Plugins page says it changed.
     assert!(now.updated);
+    fs::remove_dir_all(&h).unwrap();
+}
+
+#[test]
+fn a_bare_program_name_fails_plugin_check_but_never_stops_a_check_deciding() {
+    // The sandbox's PATH may find a stub (python3) that fails there: `plugin check` says to write a full path. It is
+    // no boundary, so the plugin still parses and its check, refusing on error, keeps deciding.
+    let h = home("bare");
+    let dir = scaffold(&h, "x", &[]).unwrap();
+    let toml = dir.join(MANIFEST);
+    let text = fs::read_to_string(&toml).unwrap();
+    fs::write(&toml, format!("{text}\n[[gate]]\nname = \"g\"\non = \"prompt.send.before\"\ncommand = [\"sh\", \"g.sh\"]\non_error = \"refuse\"\n")).unwrap();
+    fs::write(dir.join("g.sh"), "printf '{\"allow\": true}\\n'\n").unwrap();
+    assert!(read(&h, "x").is_ok());
+    let (_, tried) = trial(&h, "x").unwrap();
+    let err = tried[0].result.as_ref().unwrap_err();
+    assert!(err.contains("full path"), "{err}");
     fs::remove_dir_all(&h).unwrap();
 }

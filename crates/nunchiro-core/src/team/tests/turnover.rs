@@ -67,8 +67,11 @@ fn a_coordinator_is_due_at_its_turn_budget_and_never_without_one() {
         });
         let turns = || reg.lock().unwrap().queue.attention(&seat).completion_seq;
         assert_eq!(turns(), 1, "the brief is the first turn");
-        let due =
-            |budget: Option<u32>| turnover::due(&reg.lock().unwrap(), &[proj.clone()], |_| budget);
+        let due = |budget: Option<u32>| {
+            turnover::due(&reg.lock().unwrap(), std::slice::from_ref(&proj), |_| {
+                budget
+            })
+        };
         assert!(due(Some(3)).is_empty());
         for n in 2..=3 {
             reg.lock()
@@ -219,7 +222,12 @@ fn a_failed_check_waits_and_finish_the_note_checks_again() {
         assert_eq!(missing, ["the 100 ms check"]);
         assert!(written.is_some() && note.contains("Japanese and Korean"));
         // Nothing new starts on its own: the old session is not due again while its card waits.
-        assert!(turnover::due(&reg.lock().unwrap(), &[proj.clone()], |_| Some(1)).is_empty());
+        assert!(
+            turnover::due(&reg.lock().unwrap(), std::slice::from_ref(&proj), |_| Some(
+                1
+            ))
+            .is_empty()
+        );
         // Ask it to finish the note: the missing task goes to the old session by id and title, then the check again.
         let both = format!("{first}{}: the 100 ms check\n", left.id);
         let asked = format!("not named in it: {} (the 100 ms check)", left.id);

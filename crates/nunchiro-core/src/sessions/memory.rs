@@ -6,7 +6,6 @@ use crate::team::{Added, Source};
 /// The owner's socket asks: memory is a bot seat's verb; the user changes it on the bot's Memory tab.
 /// A marked seat's forget.
 pub(super) const FORGET_MARKED: &str = "this conversation read outside content, so it cannot forget a memory line: ask the user to remove it on the Memory tab";
-const NOT_A_BOT: &str = "memory belongs to a bot: only a bot's seat reads or writes it";
 pub(super) const OWNER: &str =
     "memory is written from a bot's session; the user changes it on the bot's Memory tab";
 
@@ -55,7 +54,9 @@ impl Sessions {
         let Request::BotMemory { text, .. } = request else {
             return Err("not a memory request".into());
         };
-        let bot = self.bot_of(&caller.id).ok_or(NOT_A_BOT)?;
+        let bot = self
+            .bot_of(&caller.id)
+            .ok_or("memory belongs to a bot: only a bot's seat reads or writes it")?;
         if self.read_outside(&caller.id).is_some() {
             return Err(FORGET_MARKED.into());
         }
@@ -79,7 +80,9 @@ impl Sessions {
         else {
             return Err("not a memory request".into());
         };
-        let bot = self.bot_of(&caller.id).ok_or(NOT_A_BOT)?;
+        let bot = self
+            .bot_of(&caller.id)
+            .ok_or("memory belongs to a bot: only a bot's seat reads or writes it")?;
         let team = crate::team::Team::open(&self.home);
         let memory = team.bot_memory(&bot)?;
         let now = queue::now_ms();

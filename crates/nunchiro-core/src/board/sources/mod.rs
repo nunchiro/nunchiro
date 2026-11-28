@@ -478,7 +478,13 @@ fn check_command(home: &Path, subject: &str, due: bool) -> CommandResult {
         let user_home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .ok_or("HOME missing; sandbox disabled")?;
-        let cache = home.join("sources").join(subject).join("cache");
+        let cache = home
+            .join(crate::sandbox::CACHES)
+            .join("sources")
+            .join(subject);
+        if crate::sandbox::linked(home, &cache) {
+            return Err("source cache must not be a symlink".into());
+        }
         let profile = crate::sandbox::Profile::new(home.to_path_buf(), cache, user_home);
         outcome.started = Some(std::time::Instant::now());
         crate::sandbox::run(&profile, &proof)

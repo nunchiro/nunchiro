@@ -451,19 +451,6 @@ pub(crate) fn part_manifest(p: &Plugin, part: &str) -> Result<approval::Manifest
             p.id
         ));
     }
-    let words = t
-        .get("command")
-        .and_then(|c| c.as_array())
-        .into_iter()
-        .flatten();
-    let mut words = words
-        .filter_map(|w| w.as_str())
-        .chain(t.get("entry").and_then(|e| e.as_str()));
-    if let Some(w) = words.find(|w| names_cache(w)) {
-        return Err(format!(
-            "{part}: {w:?} names the plugin's cache/ folder, which approval does not cover; keep scripts and pages outside cache/"
-        ));
-    }
     if let Some(program) = t
         .get("command")
         .and_then(|c| c.get(0))
@@ -477,18 +464,6 @@ pub(crate) fn part_manifest(p: &Plugin, part: &str) -> Result<approval::Manifest
     let text = toml::to_string(&t).map_err(|e| e.to_string())?;
     approval::parse_manifest(&text)
         .map_err(|e| format!("{part}: {}", e.replace("widget folder", "plugin folder")))
-}
-
-/// A path into the folder's top-level `cache/` anywhere in a word: alone, after a separator (`--file=cache/x`) or
-/// glued to a short option (`-Icache/x`), with any `./` before it.
-fn names_cache(word: &str) -> bool {
-    word.split(approval::separator).any(|w| {
-        [Some(w), w.strip_prefix('-').and_then(|g| g.get(1..))]
-            .into_iter()
-            .flatten()
-            .map(|w| w.trim_start_matches(['.', '/']))
-            .any(|w| w == "cache" || w.starts_with("cache/"))
-    })
 }
 
 /// One part as the permission sheet lists it: what it is and exactly what it runs.
@@ -1203,6 +1178,11 @@ pub(crate) fn set_aside(home: &Path, id: &str) -> Result<(), String> {
         .unwrap_or_default();
     fs::rename(&from, to).map_err(|e| e.to_string())?;
     crate::sandbox::stop_subjects(home, &part_name(id, ""));
+    // Its parts' caches go with it (an update starts clean, as when they sat in its folder).
+    let cache = home.join(crate::sandbox::CACHES).join("plugins").join(id);
+    if !crate::sandbox::linked(home, &cache) {
+        let _ = fs::remove_dir_all(cache);
+    }
     Ok(())
 }
 

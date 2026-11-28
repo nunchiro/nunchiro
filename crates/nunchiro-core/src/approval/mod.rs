@@ -17,7 +17,7 @@ pub use command::{
 };
 pub use manifest::{Act, Manifest, expand, home_wide}; // v1b-20: Act; v1b-33: expand, home_wide
 // A plugin part's manifest is checked by the widget rules (`plugins::part_manifest`).
-pub(crate) use manifest::{parse as parse_manifest, separator};
+pub(crate) use manifest::parse as parse_manifest;
 // v1b-17
 pub(crate) use hash::FileStamp;
 pub use hash::SnapshotFile;
@@ -254,7 +254,6 @@ fn plugin_subject(home: &Path, id: &str, part: Option<&str>) -> Result<Subject, 
     {
         return Err("plugin folder must not be a symlink".into());
     }
-    runtime_cache(&home.join(&relative))?;
     let (hash, files) = hash::folder(home, &relative).map_err(|e| {
         e.replace("widget folder", "plugin folder")
             .replace("widgets may not", "plugins may not")
@@ -277,37 +276,6 @@ fn plugin_subject(home: &Path, id: &str, part: Option<&str>) -> Result<Subject, 
         hash,
         files,
     })
-}
-
-/// A plugin's `cache/` is outside its hash (its parts' caches live there), so it may hold only what the runner makes:
-/// private folders (0700) named as parts. A file, a link or a folder a copy or checkout made is shipped content that
-/// a part could read and run unapproved, so the plugin is refused until it is removed.
-fn runtime_cache(dir: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    let cache = dir.join("cache");
-    let made = |p: &Path| {
-        p.symlink_metadata()
-            .is_ok_and(|m| m.is_dir() && m.permissions().mode() & 0o777 == 0o700)
-    };
-    let shipped = |what: &str| {
-        Err(format!(
-            "the plugin folder ships {what}, which approval does not cover; remove its cache/ folder"
-        ))
-    };
-    match cache.symlink_metadata() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e.to_string()),
-        Ok(_) if !made(&cache) => return shipped("cache/"),
-        Ok(_) => {}
-    }
-    for e in std::fs::read_dir(&cache).map_err(|e| e.to_string())? {
-        let e = e.map_err(|e| e.to_string())?;
-        let name = e.file_name();
-        if !(made(&e.path()) && name.to_str().is_some_and(valid_name)) {
-            return shipped(&format!("cache/{}", name.to_string_lossy()));
-        }
-    }
-    Ok(())
 }
 
 /// Where an approval is stored: a plugin and each of its parts under the plugin's id.

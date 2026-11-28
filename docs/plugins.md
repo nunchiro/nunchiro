@@ -86,8 +86,9 @@ may write only its cache, reach only the `network` hosts, and read only the proj
 `read`. A run stops after 5 seconds.
 
 A command's program is a full path (`/bin/sh`, `/opt/homebrew/bin/python3`): a bare name is refused, because the
-sandbox's `PATH` may hold a stub that fails there. The folder's top-level `cache/` is where Nunchiro keeps each
-part's cache, outside the approval, so a plugin never ships files there and no command or page names it.
+sandbox's `PATH` may hold a stub that fails there. Each part's cache (`$NUNCHIRO_CACHE`) is
+`$NUNCHIRO_HOME/cache/plugins/<id>/<part>`, outside the plugin's folder: every file in the folder, a `cache/` folder
+among them, is approved content.
 
 ## Approval and the switch
 

@@ -225,6 +225,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   // team/turnover.rs: the coordinator's old session ended while its handoff ran, or it has none to hand over.
   [/^(?<name>.+)'s session ended before (?:its note was checked|the fresh one started)$/, 'turnover.err.ended'],
   [/^(?<name>.+) has no open session$/, 'turnover.err.noSession'],
+  [/^[\s\S]+; the handover stopped$/, 'turnover.err.stopped'],
+  [/^the fresh session did not start(?:: [\s\S]+)?$/, 'turnover.err.notStarted'],
   // Round 4, team.rs UNDO_STALE and undo_kept: an Undo that was refused or could not start changed and deleted nothing.
   [/^this seat changed since the new conversation opened, so nothing was undone; both conversations are in History$/, 'lead.newConvUndoStale'],
   [/^(?<error>[\s\S]+); nothing was deleted, and both conversations are in History$/, 'lead.newConvUndoKept'],

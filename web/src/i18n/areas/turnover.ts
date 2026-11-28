@@ -6,6 +6,7 @@ declare module '../index' {
     'turnover.took': true;
     'turnover.tookAnyway': true;
     'turnover.asking': true;
+    'turnover.held': true;
     'turnover.showNote': true;
     'turnover.hideNote': true;
     'turnover.noNote': true;
@@ -25,6 +26,8 @@ declare module '../index' {
     'turnover.handNote': true;
     'turnover.err.ended': true;
     'turnover.err.noSession': true;
+    'turnover.err.stopped': true;
+    'turnover.err.notStarted': true;
   }
 }
 
@@ -32,6 +35,7 @@ export const en = {
   'turnover.took': 'Turn {n}: a fresh session took over · handoff checked: notes, task list',
   'turnover.tookAnyway': 'Turn {n}: a fresh session took over · started anyway, past the handoff check',
   'turnover.asking': 'Turn {n}: writing the handoff note before a fresh session takes over',
+  'turnover.held': 'Turn {n}: handoff checked · Waiting: memory pressure',
   'turnover.showNote': 'Show note',
   'turnover.hideNote': 'Hide note',
   'turnover.noNote': 'No handoff note was written.',
@@ -51,4 +55,6 @@ export const en = {
   'turnover.handNote': 'It writes its handoff note; a fresh session takes over once the note passes the check.',
   'turnover.err.ended': "{name}'s old session ended before the handoff finished, so no fresh session started.",
   'turnover.err.noSession': '{name} has no open session to hand over.',
+  'turnover.err.stopped': 'The handover stopped: the old session ended or the core stopped while memory pressure held the fresh session.',
+  'turnover.err.notStarted': 'The fresh session did not start, so the old session keeps coordinating.',
 };

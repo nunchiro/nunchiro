@@ -80,6 +80,15 @@ test('turnover_took_over_line: the fresh session shows the quiet line; Show note
   await expect(chat(page, s.id).locator('[data-turnover="failed"]')).toHaveCount(0);
 });
 
+test('turnover_held_line: a fresh start held by memory pressure says so on the old session\'s line', async ({ page, chatCore }) => {
+  const s = chatCore.chat('nunchiro');
+  const f = await fake(page, s.cwd);
+  f.set({ state: 'held', turn: 150, asked: Date.now() });
+  await openChat(page, s.id);
+  await expect(chat(page, s.id).locator('[data-turnover="held"] .to-quiet')).toHaveText('Turn 150: handoff checked · Waiting: memory pressure');
+  await expect(chat(page, s.id).locator('.to-card')).toHaveCount(0);
+});
+
 test('turnover_hand_over_now: the coordinator header\'s ⋯ menu has Hand over now; it asks the core for that session\'s turnover', async ({ page, chatCore }) => {
   const s = chatCore.chat('nunchiro');
   const f = await fake(page, s.cwd);

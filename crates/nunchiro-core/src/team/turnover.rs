@@ -17,8 +17,8 @@ pub(crate) const WAIT: std::time::Duration = std::time::Duration::from_secs(10 *
 /// How often the core's loop looks for a coordinator past its budget.
 const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// What the window shows for a session (`api::Session::turnover`). Kept in `FILE` (an asked state is not: after a
-/// restart the coordinator is asked again).
+/// What the window shows for a session (`api::Session::turnover`). Kept in `FILE` (an asked or held state is not:
+/// after a restart the coordinator is asked again).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -35,6 +35,9 @@ pub enum Turnover {
         missing: Vec<String>,
         note: String,
     },
+    /// The note passed (or the user said Start anyway), and the fresh session's start is held by memory pressure: the
+    /// old session keeps coordinating, and the start is tried again until the hold ends.
+    Held { turn: u64, asked: u64 },
     /// On the new session: it took over from a session at turn `turn`. `anyway`: the user started it past a failed check.
     TookOver {
         turn: u64,
@@ -81,7 +84,7 @@ fn load(home: &Path) {
         .unwrap_or_default();
     let mut map = shown_map();
     for (id, t) in read {
-        if !matches!(t, Turnover::Asking { .. }) {
+        if !matches!(t, Turnover::Asking { .. } | Turnover::Held { .. }) {
             map.entry(id).or_insert((home.to_path_buf(), t));
         }
     }
@@ -90,7 +93,9 @@ fn load(home: &Path) {
 fn save(home: &Path, map: &BTreeMap<String, (PathBuf, Turnover)>) {
     let mine: BTreeMap<&String, &Turnover> = map
         .iter()
-        .filter(|(_, (h, t))| h == home && !matches!(t, Turnover::Asking { .. }))
+        .filter(|(_, (h, t))| {
+            h == home && !matches!(t, Turnover::Asking { .. } | Turnover::Held { .. })
+        })
         .map(|(id, (_, t))| (id, t))
         .collect();
     let bytes = serde_json::to_vec(&mine).unwrap_or_default();
@@ -442,6 +447,23 @@ pub(crate) fn run(
     let opened = match seat.teammate.clone() {
         // A bot's seat: the same bot, a new conversation (its brief, then the note).
         Some(bot) => {
+            // The checks the window's New conversation runs before the old seat ends (`Op::TeamOpen` with `fresh`):
+            // a plugin's check and the memory hold, waited out here.
+            let start = crate::api::StartSession {
+                account: None,
+                kind: seat.kind,
+                project: place.to_path_buf(),
+                worktree: false,
+                label: seat.label.clone(),
+                args: vec![],
+                model: None,
+                effort: None,
+                resume: None,
+            };
+            unheld(registry, &home, &key, &old, turn, asked, || {
+                crate::plugins::check_start(&home, crate::plugins::Asker::Owner, &start)?;
+                crate::pressure::check_start(&start, crate::pressure::Who::Owner, false, "start")
+            })?;
             lock()?.end_seat(&old)?;
             open_seat(
                 registry,
@@ -452,7 +474,7 @@ pub(crate) fn run(
             )?
         }
         // A session the user named: a new one of the same agent, model and account, started before the old one ends.
-        None => fresh_session(registry, &seat, shown_note)?,
+        None => fresh_session(registry, &home, &key, &seat, turn, asked, shown_note)?,
     };
     // A coordinator the user named is a session id: the role moves to the new session.
     if key == old {
@@ -476,17 +498,50 @@ pub(crate) fn run(
     Ok(Some(opened))
 }
 
+/// How often a held start is tried again.
+const HELD_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Runs `go` until no memory-pressure hold refuses it, showing the hold on `old` meanwhile. Ends early, with an error,
+/// when `old` is no longer the coordinator's seat or the core stops.
+#[allow(clippy::too_many_arguments)]
+fn unheld<T>(
+    registry: &Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    key: &str,
+    old: &str,
+    turn: u64,
+    asked: u64,
+    mut go: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    loop {
+        match go() {
+            Err(e) if crate::pressure::is_held(&e) => {
+                show(home, old, Some(Turnover::Held { turn, asked }));
+                std::thread::sleep(HELD_RETRY);
+                let sessions = registry
+                    .lock()
+                    .map_err(|_| "session registry unavailable".to_string())?;
+                if sessions.stopped() || sessions.seat_of(key).as_deref() != Some(old) {
+                    drop(sessions);
+                    show(home, old, None);
+                    return Err(format!("{e}; the handover stopped"));
+                }
+            }
+            r => return r,
+        }
+    }
+}
+
 /// A new session like `old` (no bot's seat) in its project, with the takeover prompt and the note as its first prompt.
 fn fresh_session(
     registry: &Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    key: &str,
     old: &crate::api::Session,
+    turn: u64,
+    asked: u64,
     note: Option<&str>,
 ) -> Result<Opened, String> {
-    let lock = || {
-        registry
-            .lock()
-            .map_err(|_| "session registry unavailable".to_string())
-    };
     let budget = turnover_budget_line(registry, &old.project);
     let start = crate::api::StartSession {
         account: old.account.clone(),
@@ -500,11 +555,26 @@ fn fresh_session(
         effort: old.effort.clone().filter(|_| old.kind != AgentKind::Acp),
         resume: None,
     };
-    let launch = lock()?.launch_as(None, start, false)?.owner_start();
-    let mut launch = launch.prepare()?;
-    let mut sessions = lock()?;
-    let session = sessions.start(&launch)?;
-    launch.committed = true;
+    // The owner's own Start path: every start check and hook applies, a memory hold too (waited out, never passed).
+    let session = match unheld(registry, home, key, &old.id, turn, asked, || {
+        crate::server::start_as_owner(registry, home, &start)
+    })? {
+        Reply::Started { session } => session,
+        _ => return Err("the fresh session did not start".into()),
+    };
+    if session.state != crate::api::SessionState::Running {
+        return Err(format!(
+            "the fresh session did not start: {}",
+            session
+                .problem
+                .as_ref()
+                .map(|p| p.cause.as_str())
+                .unwrap_or("it failed")
+        ));
+    }
+    let mut sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
     if old.kind == AgentKind::Acp {
         sessions.seat_wants(&session.id, old.model.clone(), old.effort.clone());
     }

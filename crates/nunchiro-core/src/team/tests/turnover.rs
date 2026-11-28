@@ -446,3 +446,82 @@ fn the_brief_says_the_turn_budget_and_nothing_without_one() {
     let _ = fs::remove_dir_all(home);
     let _ = fs::remove_dir_all(proj);
 }
+
+/// The fresh session starts through the owner's Start path (`server::start_as_owner`), so a memory-pressure hold
+/// applies: it is shown on the old session ("held") and never passed, and the old session keeps coordinating. The
+/// pressure is faked by env, so the check runs in a child of this test binary (no other test reads it).
+#[test]
+fn a_held_fresh_start_is_shown_and_waited_out() {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "team::tests::turnover::held_start_child",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("NUNCHIRO_TEST_MEMORY_PRESSURE", "4")
+        .env("NUNCHIRO_TURNOVER_HELD_CHILD", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("held start shown"), "{text}");
+}
+#[test]
+fn held_start_child() {
+    if std::env::var_os("NUNCHIRO_TURNOVER_HELD_CHILD").is_none() {
+        return; // only the child of `a_held_fresh_start_is_shown_and_waited_out` runs it
+    }
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (lead, log) = fake_lead(&home, &proj, ", \"held\"");
+    let open = task(&home, &proj, &lead, "the 100 ms check");
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    ticking(&reg, || {
+        let old = plain_coordinator(&reg, &home, &proj);
+        std::thread::scope(|s| {
+            // Runs until the hold ends: this process exits while it still waits.
+            s.spawn(|| turnover::run(&reg, &proj, How::Now, std::time::Duration::from_secs(30)));
+            until("the old session got the ask", || {
+                fs::read_to_string(&log)
+                    .unwrap_or_default()
+                    .contains("turn budget as coordinator")
+            });
+            let file = proj.join(turnover::NOTE);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, format!("{}\n", open.id)).unwrap();
+            fs::write(log.with_extension("log.go"), "").unwrap();
+            until("the hold is shown", || {
+                matches!(
+                    turnover::shown(&home, &old),
+                    Some(Turnover::Held { turn: 1, .. })
+                )
+            });
+            std::thread::sleep(std::time::Duration::from_secs(6)); // past one retry
+            assert!(matches!(
+                turnover::shown(&home, &old),
+                Some(Turnover::Held { .. })
+            ));
+            assert_eq!(
+                crate::ledger::Ledger::open(&home).coordinator(&proj),
+                Some(old.clone()),
+                "the old session still coordinates"
+            );
+            assert_eq!(
+                reg.lock().unwrap().session_of(&old).unwrap().state,
+                crate::api::SessionState::Running
+            );
+            assert!(
+                !fs::read_to_string(&log)
+                    .unwrap_or_default()
+                    .contains("takes over as the coordinator")
+            );
+            println!("held start shown");
+            std::process::exit(0);
+        })
+    });
+}

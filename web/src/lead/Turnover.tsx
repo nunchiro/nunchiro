@@ -80,13 +80,13 @@ export function TurnoverCard({ t, session, shown }: { t: T; session: Session; sh
     window.addEventListener('keydown', key, true);
     return () => (clearInterval(tick), window.removeEventListener('keydown', key, true));
   }); // eslint-disable-line react-hooks/exhaustive-deps
-  if (to?.state === 'asking')
+  if (to?.state === 'asking' || to?.state === 'held')
     return (
-      <div className="cin to-wrap" data-turnover="asking">
+      <div className="cin to-wrap" data-turnover={to.state}>
         <div className="to-quiet" role="status">
           <span className="in">
             <Svg d={ICON.swap} />
-            <span>{t('turnover.asking', { n: to.turn })}</span>
+            <span>{t(to.state === 'held' ? 'turnover.held' : 'turnover.asking', { n: to.turn })}</span>
           </span>
         </div>
         <ErrorLine t={t} error={error} />

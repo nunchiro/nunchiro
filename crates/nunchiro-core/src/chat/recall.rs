@@ -541,13 +541,16 @@ pub fn forget(
             }
         }
     }
-    if forgotten.len() == before {
+    if forgotten.len() == before && pruned.is_empty() {
         return Ok(());
     }
-    // The hashes first: a crash or a failed write below leaves lines a rerun finds and prunes.
-    store::private_dir(&home.join("memory-state"))?;
-    let f = serde_json::to_vec(&forgotten).map_err(|e| e.to_string())?;
-    store::atomic_write(&forgotten_file(home), &f)?;
+    // The hashes first: a crash or a failed write below leaves lines a rerun finds and prunes (its hashes already
+    // kept, it only prunes).
+    if forgotten.len() != before {
+        store::private_dir(&home.join("memory-state"))?;
+        let f = serde_json::to_vec(&forgotten).map_err(|e| e.to_string())?;
+        store::atomic_write(&forgotten_file(home), &f)?;
+    }
     for (path, body) in &pruned {
         store::atomic_write(path, body.as_bytes())?;
     }

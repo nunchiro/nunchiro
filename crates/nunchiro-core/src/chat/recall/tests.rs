@@ -405,3 +405,44 @@ fn a_transcript_rewritten_in_place_and_longer_is_read_from_the_start() {
     assert_eq!(find(&home, "new start").unwrap().1, 1);
     assert_eq!(find(&home, "and more").unwrap().1, 1);
 }
+
+#[test]
+fn a_forget_whose_prune_fails_after_its_hashes_are_saved_prunes_on_the_rerun() {
+    let home = home();
+    let a = source(
+        &home,
+        "s1",
+        &user("Lunch is at noon", "2026-11-01T00:00:00Z"),
+    );
+    refresh(&home, std::slice::from_ref(&a), generation(&home), 1).unwrap();
+    // The index file cannot be replaced (immutable); the hashes are saved before it.
+    let file = home.join(DIR).join("s1.jsonl");
+    let flag = |f: &str| {
+        let ok = std::process::Command::new("chflags")
+            .arg(f)
+            .arg(&file)
+            .status();
+        assert!(ok.unwrap().success());
+    };
+    flag("uchg");
+    let failed = forget(
+        &home,
+        std::slice::from_ref(&a),
+        true,
+        generation(&home),
+        "lunch",
+    );
+    flag("nouchg");
+    assert!(failed.is_err());
+    assert!(fs::read_to_string(forgotten_file(&home)).is_ok_and(|f| f.len() > 2));
+    // The rerun has no new hash, and still prunes.
+    forget(
+        &home,
+        std::slice::from_ref(&a),
+        true,
+        generation(&home),
+        "lunch",
+    )
+    .unwrap();
+    assert_eq!(find(&home, "lunch").unwrap().1, 0);
+}

@@ -29,7 +29,9 @@ const first: Promise<ReactNode> = isBrowserRole()
     })
   : waitForBoot().then((boot) => {
       testCrash('boot');
-      return <App core={new CoreClient(boot)} boot={boot} />;
+      const core = new CoreClient(boot);
+      core.preconnect(); // the first snapshot comes while the window draws
+      return <App core={core} boot={boot} />;
     });
 // A throw before the first draw (the boot hand-off, a client that cannot be made) gets the same screen.
 void first.then(draw).catch((error: unknown) => {

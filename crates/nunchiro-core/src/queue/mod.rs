@@ -287,13 +287,13 @@ const OWNER_KINDS: &[&str] = &[
     "schedule",
     "outward",
     // Ticket 1004 (fable/w31-stall) adds `OwnerAsk::Stall`; listed early so whichever lands second shows stall cards.
-    // Until that variant is here, a store holding a stall card fails to load (only a 1004 core writes one).
     "stall",
     "loop",          // ticket 1003
     "tidy",          // ticket 1005
     "session_close", // ticket 1113
     "cap",           // ticket 1099
     "bot",
+    "playbook",
 ];
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -3476,6 +3476,28 @@ mod owner_tests {
             level: crate::approval::Level::Read,
             hash: hash.into(),
         }
+    }
+
+    #[test]
+    fn a_playbook_card_survives_a_reopen() {
+        let home = home("playbook");
+        let card = OwnerAsk::Playbook {
+            place: "/p".into(),
+            text: "seats = \"ask\"\n".into(),
+            hash: "h".into(),
+            changes: "seats: ask".into(),
+            full: vec!["seats: ask".into()],
+            cut: false,
+            unreadable: false,
+        };
+        Queue::open(&home)
+            .unwrap()
+            .ask_owner("s1", card.clone())
+            .unwrap();
+        let items = Queue::open(&home).unwrap().owner_items();
+        assert_eq!(items.len(), 1, "a core restart dropped the playbook card");
+        assert_eq!(items[0].owner, Some(card));
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

@@ -903,6 +903,7 @@ raises no card while the project's checkout is on a named branch that is not the
 `master`): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
 refused; the coordinator hears the change in its room.
 
+### `nunchiro task main-ask on|off | coordinator <session id>|""`
 ### The place's rules (Settings > Team > How this place works)
 `nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
 a session asking any of them is refused. Settings writes them to `.nunchiro/playbook.toml` in the project; an edit made

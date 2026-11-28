@@ -69,12 +69,14 @@ impl Sessions {
         id: &str,
         kind: &str,
         place: Option<&Path>,
+        of: Option<String>,
     ) -> Result<(), String> {
         let row = crate::api::CoreRow {
             id: store::new_id()?,
             at: queue::now_ms(),
             kind: kind.into(),
             place: place.map(Path::to_path_buf),
+            of,
         };
         let rows = &mut self.entry(id)?.meta.core_rows;
         rows.push(row);
@@ -82,6 +84,44 @@ impl Sessions {
         rows.drain(..over);
         self.changed();
         self.save()
+    }
+    /// A goal run's stop time came (`now`): the coordinator hears it in its room (wrap up, finish or park the open
+    /// tasks, report) and the window draws the card again as the stopped run's report. Running seats go on.
+    pub(crate) fn goal_stops(&mut self, now: u64) {
+        let stopped = match crate::ledger::Ledger::open(&self.home).stop_goal_runs(now) {
+            Ok(s) => s,
+            Err(e) => return eprintln!("goal run stop times not read: {e}"),
+        };
+        for (place, d) in stopped {
+            // The stopped report is a row in the coordinator's chat, where the stop came.
+            if let Some(seat) = self.coordinator_key(&place).and_then(|k| self.seat_of(&k))
+                && let Err(e) = self.core_row(
+                    &seat,
+                    "direction-stopped",
+                    Some(&place),
+                    Some(d.at.to_string()),
+                )
+            {
+                eprintln!("stopped run row not written: {e}");
+            }
+            if let Some(lead) = self.coordinator_key(&place) {
+                self.team_note(
+                    &place,
+                    &lead,
+                    None,
+                    crate::ledger::goal::stop_line(&d),
+                    crate::room::TeamNote {
+                        what: "goal-stopped".into(),
+                        worktree: None,
+                        name: d.stop.clone(),
+                        branch: None,
+                        merged: None,
+                        seat: None,
+                    },
+                );
+            }
+            crate::events::tasks(&place);
+        }
     }
     /// The project a session works in, as the ledger keys a place.
     pub(crate) fn session_place(&self, id: &str) -> Result<PathBuf, String> {

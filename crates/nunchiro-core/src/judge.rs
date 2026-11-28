@@ -180,7 +180,7 @@ impl Ring {
     }
 }
 
-/// Whether the tree's HEAD is its reviewed commit and `git status --porcelain` is empty.
+/// Whether the tree's HEAD is its reviewed commit and `git status --porcelain` shows no change but the rules file.
 fn at(tree: &Tree) -> bool {
     let read = |args: &[&str]| {
         crate::process::git_read(&tree.repo, args, Duration::from_secs(30))
@@ -188,7 +188,8 @@ fn at(tree: &Tree) -> bool {
             .map(|o| String::from_utf8_lossy(&o).trim().to_string())
     };
     read(&["rev-parse", "HEAD"]).as_deref() == Some(tree.commit.as_str())
-        && read(&["status", "--porcelain"]).is_some_and(|s| s.is_empty())
+        // The place's own rules file (Settings writes it) is no change of the work.
+        && read(&["status", "--porcelain", "--untracked-files=all"]).is_some_and(|s| !crate::auto_pull::dirty(&s))
 }
 
 fn canon(p: &Path) -> PathBuf {

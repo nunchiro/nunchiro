@@ -12,6 +12,7 @@ use package::Packages;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
+pub mod goal;
 mod ops;
 mod staff;
 pub(crate) use ops::*;
@@ -448,6 +449,10 @@ pub struct Place {
     /// Read through `Ledger::coordinator_turn_budget`.
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
     pub turn_budget: u32,
+    /// The goal run's direction (`goal.rs`): drafted by the coordinator, started by the user's Start alone (or at once
+    /// with "Act, then report"), ended when the judge passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<crate::ledger::goal::Direction>,
     /// The project's own test command (`judge_default`), for Settings' Judge row. Reply only: never stored or read.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub judge_found: Option<String>,
@@ -499,6 +504,7 @@ impl Default for Place {
             unattended: card(),
             small_fixes: true,
             turn_budget: TURN_BUDGET,
+            direction: None,
             judge_found: None,
         }
     }
@@ -779,6 +785,24 @@ impl Ledger {
             .into_iter()
             .find(|(_, p)| p.coordinator.as_deref() == Some(session))
             .map(|(place, _)| place)
+    }
+
+    /// Goal runs whose stop time has come at `now`: each is marked stopped (once) and returned with its place.
+    pub fn stop_goal_runs(&self, now: u64) -> Result<Vec<(PathBuf, goal::Direction)>, String> {
+        self.change(|s| {
+            let mut out = vec![];
+            for (place, p) in s.places.iter_mut() {
+                if let Some(d) = p.direction.as_mut()
+                    && d.stopped.is_none()
+                    && d.past_stop(now)
+                {
+                    d.stopped = Some(now);
+                    out.push((place.clone(), d.clone()));
+                }
+            }
+            let changed = !out.is_empty();
+            Ok((out, changed))
+        })
     }
 
     /// Every session the user made a coordinator.

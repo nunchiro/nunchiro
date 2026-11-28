@@ -161,8 +161,8 @@ pub struct DraftHome {
 
 /// A row the core writes into a session's chat (not into the agent's transcript, and never sent to the agent): the
 /// window draws it between the transcript's rows at the moment it happened. `kind` says which (`coordinated`: the user
-/// made this session its project's coordinator; later stages add the goal run's Direction card and the coordinator
-/// turnover). Kept with the session, the newest `CORE_ROWS_MAX`.
+/// made this session its project's coordinator; `direction`: a goal run's Direction card; `direction-stopped`: the run's
+/// stop time came; later stages add the coordinator turnover). Kept with the session, the newest `CORE_ROWS_MAX`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct CoreRow {
@@ -172,6 +172,9 @@ pub struct CoreRow {
     /// The project it is about, when it is about one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<PathBuf>,
+    /// What it is about within the place (`direction`: the direction's `at`), so an older row is told from the current.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
 }
 /// The core rows a session keeps; the oldest goes first.
 pub const CORE_ROWS_MAX: usize = 30;

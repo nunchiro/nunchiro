@@ -16,6 +16,7 @@ export const hasTranscript = (s: Session | null | undefined): boolean => !!s && 
 const isLive = (s: Session | null | undefined): s is Session => !!s && hasTranscript(s) && agentState(s) === 'running'; // ticket 286: read-only once the agent ends
 import { chatFeed, type ChatEvent, type ChatFeed, type Page, type PageKind } from './feed';
 import { buildRows, mergeEvents, viewRows, withCoreRows } from './model';
+import { CoreRowView } from '../lead/coordinator';
 import { cycleView, useView, VIEW_LABEL } from './view'; // CHROME
 import { PlanStrip } from './PlanStrip'; // needs 168
 import { matches, Pending } from './pending'; // v1b-12; ticket 212
@@ -165,6 +166,17 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
   // The core's own rows (a coordinator switch, a goal run's card), in among the transcript's where they happened.
   const rows = useMemo(() => withCoreRows(plainRows, session.core_rows, state.generation !== null), [plainRows, session.core_rows, state.generation]);
   const stopped = plainRows !== shownRows && tail?.kind === 'user' ? tail : null;
+  // The newest Direction card row (the pin's candidate; its card draws nothing once it no longer waits).
+  const pin = useMemo(() => [...(session.core_rows ?? [])].reverse().find((r) => r.kind === 'direction') ?? null, [session.core_rows]);
+  const [pinOut, setPinOut] = useState(false);
+  const lookPin = useCallback(() => {
+    const el = scroller.current;
+    const card = el?.querySelector('[data-direction="waits"]:not([data-pinned])');
+    if (!el || !pin) return setPinOut(false);
+    const a = el.getBoundingClientRect();
+    const b = card?.getBoundingClientRect();
+    setPinOut(!b || b.bottom <= a.top || b.top >= a.bottom);
+  }, [pin]);
   useEffect(() => {
     const text = stopped && claimReturn(session.id, stopped.key) ? recallable(stopped.text) : '';
     if (text) window.dispatchEvent(new CustomEvent(STOP_RETURN_EVENT, { detail: { id: session.id, text } }));
@@ -258,8 +270,13 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
     lastTop.current = el.scrollTop;
     lastHeight.current = el.scrollHeight;
     remember();
+    lookPin();
     if (el.scrollTop < 400) older();
   };
+  useEffect(() => {
+    const id = requestAnimationFrame(lookPin);
+    return () => cancelAnimationFrame(id);
+  }, [rows, lookPin]);
 
   const total = v.getTotalSize();
   const prevLast = useRef<number | undefined>(was?.lastKey);
@@ -472,6 +489,13 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
         </div>
       )}
       </div>
+      {/* A pending card (a goal run's Direction card that waits for Start) stays in reach: when its row is out of view, a
+          copy sits here, above the composer. Only one copy takes ⌘↩. */}
+      {pin && pinOut && (
+        <Pending.Provider value={pending}>
+          <CoreRowView row={pin} last pinned keys />
+        </Pending.Provider>
+      )}
       <PlanStrip events={state.events} session={session.id} /> {/* needs 168: above the composer, in the chat column */}
       {unseen && (
         <button className="newchip" onClick={toBottom}>

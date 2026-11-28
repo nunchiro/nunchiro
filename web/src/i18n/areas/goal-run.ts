@@ -1,0 +1,67 @@
+// Lead structure stage 2 (mockup docs/design/lead-structure-m1 F3): the goal run's chip and Direction card. English
+// only until the translation pass.
+declare module '../index' {
+  interface AreaKeys {
+    'goal.card.whyStopped': true;
+    'goal.card.stoppedAt': true;
+    'goal.line.stopped': true;
+    'goal.chip.ask': true;
+    'goal.chip.judge': true;
+    'goal.chip.just': true;
+    'goal.line.card': true;
+    'goal.line.report': true;
+    'goal.card.title': true;
+    'goal.card.waits': true;
+    'goal.card.started': true;
+    'goal.card.goal': true;
+    'goal.card.done': true;
+    'goal.card.judge': true;
+    'goal.card.judgeRules': true;
+    'goal.card.judgeSet': true;
+    'goal.card.budget': true;
+    'goal.card.seats': true;
+    'goal.card.turns': true;
+    'goal.card.stop': true;
+    'goal.card.stopAt': true;
+    'goal.card.asks': true;
+    'goal.card.asksMain': true;
+    'goal.card.asksWork': true;
+    'goal.card.asksOutward': true;
+    'goal.card.why': true;
+    'goal.card.whyAct': true;
+    'goal.card.edit': true;
+    'goal.card.start': true;
+  }
+}
+
+export const en = {
+  'goal.card.whyStopped': "Posted because the stop time came before the judge passed.",
+  'goal.card.stoppedAt': "Stopped at {at}: no new seats; open tasks are finished or parked",
+  'goal.line.stopped': "Goal run stopped at {at} \u00b7 the coordinator wraps up and reports",
+  'goal.chip.ask': "This looks like a goal run: set a judge?",
+  'goal.chip.judge': "Set a judge",
+  'goal.chip.just': "Just do it",
+  'goal.line.card': "Goal run · judge from this project's rules",
+  'goal.line.report': "Goal run started · reported, as this project's rules say",
+  'goal.card.title': "Direction",
+  'goal.card.waits': "drafted by this coordinator · nothing runs until you press Start",
+  'goal.card.started': "the run started: act, then report",
+  'goal.card.goal': "Goal",
+  'goal.card.done': "Done means",
+  'goal.card.judge': "Judge",
+  'goal.card.judgeRules': "from this project's rules",
+  'goal.card.judgeSet': "set for this run",
+  'goal.card.budget': "Budget",
+  'goal.card.seats': "{n} seats",
+  'goal.card.turns': "{n} coordinator turns",
+  'goal.card.stop': "stop at {at}",
+  'goal.card.stopAt': "Stop at",
+  'goal.card.asks': "Asks you",
+  'goal.card.asksMain': "Merging into main",
+  'goal.card.asksWork': "merging task work",
+  'goal.card.asksOutward': "anything outward",
+  'goal.card.why': "Shown because \"Before an unattended run\" is Direction card.",
+  'goal.card.whyAct': "Posted because \"Before an unattended run\" is Act, then report.",
+  'goal.card.edit': "Edit",
+  'goal.card.start': "Start",
+};

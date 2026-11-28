@@ -893,8 +893,16 @@ file back).
 - `review-paths "<path>"` (one per line, inside the project; none by default): `task ask-merge` refuses work that
   touches one until a Reviewer passed those files, whatever the way of working.
 - `small-fixes on|off` (on).
-- `unattended card|act` (card) and `turn-budget 100|150|300|none` (150) are stored now and used from the next update
-  (the goal run and the coordinator turnover).
+- `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
+  card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
+- `turn-budget 100|150|300|none` (150) is stored now and used from the next update (the coordinator turnover).
+
+### Goal runs
+`nunchiro task direction "<goal>" [--accept "<what done means>"]... [--due HH:MM]` (the coordinator) drafts a goal run's
+direction. While it waits for the owner's Start no seat is staffed. Only the owner sets the run's judge
+(`direction-judge "<command>"|""|default`), starts it (`direction-start`, with the card's edited goal, done lines and
+stop time) or drops it (`direction-drop`). `nunchiro task goal-done` (the coordinator) ends the run: the core runs the
+run's judge on the project's committed checkout first (as for a merge into main) and refuses while it fails.
 - `.nunchiro/playbook.toml` is the only file of the project a clean check (the automatic pull) leaves aside.
 
 ### `nunchiro task cap 2|4|6|8`

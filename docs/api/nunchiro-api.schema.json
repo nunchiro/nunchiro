@@ -2848,6 +2848,89 @@
       ],
       "type": "object"
     },
+    "Direction": {
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "description": "The session that drafted it.",
+          "type": "string"
+        },
+        "done": {
+          "description": "What done means, one line each.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ended": {
+          "description": "The judge passed and the coordinator said done.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "goal": {
+          "type": "string"
+        },
+        "judge": {
+          "description": "The run's judge as the user set it on the card; absent: the place's judge (`ops::judge_of`); empty: none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "report": {
+          "description": "Started with no card (\"Act, then report\"): the card is the run's report.",
+          "type": "boolean"
+        },
+        "started": {
+          "description": "The user's Start (or the draft itself under \"Act, then report\"); absent: the card waits.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stop": {
+          "description": "When the run stops, `HH:MM` local time.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stop_at": {
+          "description": "When `stop` comes (ms), set at the start: the first such local time after it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stopped": {
+          "description": "The core reached `stop_at` with the run not ended: no new seats; the coordinator wraps up and reports.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "goal",
+        "by",
+        "at"
+      ],
+      "type": "object"
+    },
     "Draft": {
       "description": "What the Create PR form starts with (`pr_draft`). All text is git's or the repository's: the window draws it as text.",
       "properties": {
@@ -6327,6 +6410,17 @@
             "string",
             "null"
           ]
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Direction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The goal run's direction (`goal.rs`): drafted by the coordinator, started by the user's Start alone (or at once\nwith \"Act, then report\"), ended when the judge passes."
         },
         "judge": {
           "description": "The judge: the command a goal run must pass. Absent: the project's test command (`judge_default`); empty: none.\nAgents cannot change it.",

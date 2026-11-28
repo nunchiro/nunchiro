@@ -47,6 +47,8 @@ export const useTeamNow = (): Team =>
     (f) => (subs.add(f), () => subs.delete(f)),
     () => state,
   );
+/** The window's core client, for a piece drawn with no client of its own (a core row in the chat). */
+export const coreNow = () => client;
 /** One request on the window's core, for the same pieces. */
 export async function askCore<R>(request: { op: string; [k: string]: unknown }) {
   if (!client) throw new Error('core disconnected');

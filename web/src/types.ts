@@ -335,4 +335,4 @@ export type TreeEdit =
   | { op: 'fold_set'; folded: string[] };
 
 /** A row the core wrote into a session's chat; the chat draws it between the transcript's rows where it happened. */
-export type CoreRow = { id: string; at: number; kind: 'coordinated' | string; place?: string };
+export type CoreRow = { id: string; at: number; kind: 'coordinated' | 'direction' | 'direction-stopped' | string; place?: string; of?: string };

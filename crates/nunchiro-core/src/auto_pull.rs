@@ -49,7 +49,7 @@ pub(crate) fn origin_default(project: &Path) -> Result<String, String> {
 
 /// Whether `git status --porcelain` output shows a change, the place's own rules file (`.nunchiro/playbook.toml`,
 /// which Settings writes) aside.
-fn dirty(status: &str) -> bool {
+pub(crate) fn dirty(status: &str) -> bool {
     status.lines().any(|l| {
         l.get(3..)
             .is_some_and(|path| path != ".nunchiro/playbook.toml")

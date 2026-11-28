@@ -14,7 +14,8 @@ import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
 import { Pending } from '../chat/pending';
 import { push as pushUndo, run as runUndo, useUndo, type Entry } from '../undo/store';
 import { askLeader } from './LeaderDialog';
-import { leadOf, refreshTeam, seatOf, useTeamNow, type Team } from './lead';
+import { coreNow, leadOf, refreshTeam, seatOf, useTeamNow, type Team } from './lead';
+import { DirectionCard } from './goal';
 import { openPlace } from './place';
 import { setPlace } from './tasks';
 
@@ -118,14 +119,19 @@ const offersOff = new Set<string>(
 
 /** A core row in a chat (chat/Rows.tsx, types.ts `CoreRow`). `coordinated`: the quiet line where the session became its
  *  project's coordinator (mockup F1), with Undo while the switch's Undo is pending (the newest such row only), and the
- *  optional bot offer while the project has no lead bot. */
-export function CoreRowView({ row, last }: { row: CoreRow; last: boolean }) {
+ *  optional bot offer while the project has no lead bot. `direction` and `direction-stopped`: the goal run's card (F3),
+ *  waiting, reported or stopped; `pinned` draws a waiting card's copy near the composer. */
+export function CoreRowView({ row, last, pinned, keys }: { row: CoreRow; last: boolean; pinned?: boolean; keys?: boolean }) {
   const t = useHtmlLangT();
   const team = useTeamNow();
   const session = useContext(Pending).session;
   const m = useMoved();
   const pending = useUndo().entry;
   const [offer, setOffer] = useState(() => !offersOff.has(row.id));
+  const core = coreNow();
+  if ((row.kind === 'direction' || row.kind === 'direction-stopped') && session && core) {
+    return <DirectionCard core={core} t={t} session={session} of={row.of} row={row.kind} pinned={pinned} keys={keys ?? true} />;
+  }
   if (row.kind !== 'coordinated' || !row.place) return null;
   const place = row.place;
   const undo = last && !!pending && m?.session === session?.id && pending === m?.entry;

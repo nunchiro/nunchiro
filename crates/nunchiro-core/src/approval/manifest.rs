@@ -203,7 +203,7 @@ fn in_folder(arg: &str, program: bool) -> bool {
 }
 
 // v1b-21 r3: characters that end a path inside a word (`--file=/x`, `@/x`, `sh -c '. /x'`).
-pub(crate) fn separator(c: char) -> bool {
+fn separator(c: char) -> bool {
     c.is_whitespace() || "=@:,;'\"()[]{}<>|&`$".contains(c)
 }
 /// A path starting anywhere inside the word (at its start or after a separator), or a `..` component. A `//` right

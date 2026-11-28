@@ -33,9 +33,6 @@ def entry(folder: str) -> dict:
         ["git", "ls-files", "-z", "--", folder], cwd=ROOT, capture_output=True, text=True, check=True
     ).stdout
     files = sorted(ROOT / f for f in tracked.split("\0") if f)
-    # cache/ is outside the approval hash (the parts' caches live there): a shipped file there could run unapproved.
-    if any(f.relative_to(path).parts[0] == "cache" for f in files):
-        sys.exit(f"{folder}: ships files in cache/, which approval does not cover; remove them")
     parts = [p for kind in KINDS for p in manifest.get(kind, [])]
     out = {
         "id": manifest["id"],

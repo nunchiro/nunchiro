@@ -100,7 +100,7 @@ fn the_example_runs_only_when_on_and_approved() {
             .map(|w| w["name"].as_str().unwrap().to_string())
             .collect::<Vec<_>>()
     };
-    let cache = home.join("plugins/quiet-hours/cache");
+    let cache = home.join("cache/plugins/quiet-hours");
 
     assert_eq!(
         ok(&home, &["plugin", "list"]).trim(),
@@ -180,6 +180,13 @@ fn the_example_runs_only_when_on_and_approved() {
         "quiet-hours\ton\tapproved"
     );
     let status = ok(&home, &["plugin", "run", "quiet-hours", "status"]);
+    // A run's cache is outside the plugin's folder, so nothing it writes is ever in the approved folder.
+    assert!(
+        cache.join("status").is_dir(),
+        "no cache at {}",
+        cache.display()
+    );
+    assert!(!home.join("plugins/quiet-hours/cache").exists());
     assert!(
         // Inside the quiet hours it says when they end, outside when they start.
         status.to_lowercase().contains("quiet")
@@ -247,5 +254,7 @@ fn the_example_runs_only_when_on_and_approved() {
     ok(&home, &["plugin", "remove", "quiet-hours"]);
     assert!(ok(&home, &["plugin", "list"]).contains("no plugins"));
     assert!(home.join("plugins/.removed").read_dir().unwrap().count() == 1);
+    // Its parts' caches go with it, as they did while they sat in its folder.
+    assert!(!cache.exists(), "a removed plugin's cache was kept");
     drop(core);
 }

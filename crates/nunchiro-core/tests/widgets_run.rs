@@ -55,7 +55,7 @@ impl H {
         widgets::run(&self.home, &self.config(), name, self.project(), &context())
     }
     fn cache(&self, name: &str) -> PathBuf {
-        self.home.join("widgets").join(name).join("cache")
+        self.home.join("cache/widgets").join(name)
     }
 }
 impl Drop for H {

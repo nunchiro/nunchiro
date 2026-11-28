@@ -1,7 +1,9 @@
 // Ticket 1099 (owner 11-24, mockup docs/design/cohesion-1099 panels 1-3): how a project's lead works (way of working, what
 // its seats may do, auto-advance, live seats) is a setting, so it lives in Settings > Team as one section per project.
 // Lead structure stage 1 (mockup docs/design/lead-structure-m1 F2): the same section is the user's switchboard, grouped
-// Merging / Checks / Running / Budget; the core enforces each rule and refuses every change from an agent.
+// Merging / Checks / Running / Budget. The core refuses every change from an agent. It enforces the merge rules, the
+// judge and the required review paths now; "Before an unattended run" and the turn budget are stored for the goal run
+// and the coordinator turnover that come with the next update, and their rows say so.
 // The Team view's gear and the day-one card's "Change" open that section on their project. The core still refuses these
 // place ops from a session (ledger.rs `op @ ("way" | "grant" | "auto" | "cap" | ...)`): only this page, the user, sets them.
 import { useEffect, useState } from 'react';

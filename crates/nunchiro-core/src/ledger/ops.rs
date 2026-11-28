@@ -372,8 +372,11 @@ pub(crate) fn serve(
         }
         "list" => {
             // The invariant: an edit of playbook.toml made outside Settings waits for the user's card.
-            if let Some(place) = who.place.as_deref() {
-                lock()?.playbook_check(place)?;
+            // A playbook problem never fails the list: it is logged.
+            if let Some(place) = who.place.as_deref()
+                && let Err(e) = lock()?.playbook_check(place)
+            {
+                eprintln!("playbook check for {} skipped: {e}", place.display());
             }
             let mut tasks = ledger.list()?;
             // A task whose approved commit is in the project is closed here, not when its lead gets to say done
@@ -500,9 +503,22 @@ pub(crate) fn serve(
             } else {
                 None
             };
-            let now_is = ledger.set_rule(place, |p| rule(p, op, text, coordinator))?;
+            let before = lock()?.coordinator_key(place);
+            let now_is = ledger.set_rule(place, |p| {
+                if op == "coordinator" {
+                    p.coordinator_gone = None;
+                }
+                rule(p, op, text, coordinator)
+            })?;
             crate::events::tasks(place);
             let lead = lock()?.coordinator_key(place);
+            // The open tasks follow the role (and follow it back on Undo).
+            if op == "coordinator"
+                && let Some(to) = lead.as_deref()
+                && before.as_deref() != Some(to)
+            {
+                ledger.rekey(place, before.as_deref(), to)?;
+            }
             if let Some(lead) = lead {
                 let name = place.file_name().unwrap_or_default().to_string_lossy();
                 let body = if op == "coordinator" {
@@ -836,6 +852,17 @@ pub(crate) fn serve(
             }
             // Never a card for files no review saw: the state is read now, from the files as they are.
             let view = views(registry, &home, vec![task])?.remove(0);
+            // The user's required review paths, whatever the way: work that touches one merges only after a passed
+            // review of these very files, on every route.
+            let required = ledger.place(&view.task.place).review_paths;
+            if !matches!(view.state.as_str(), "approved" | "merge")
+                && let Some(file) = touched(&view.task, &required).into_iter().next()
+            {
+                return Err(format!(
+                    "task {} touches {file}, under a required review path: a Reviewer must pass these files first, whatever the way",
+                    view.task.id
+                ));
+            }
             if !matches!(view.state.as_str(), "approved" | "merge") {
                 let why = if view.stale {
                     ", the files changed after the review"
@@ -849,6 +876,23 @@ pub(crate) fn serve(
                 ));
             }
             if view.state == "merge" {
+                // A no-card yes of the user's rules says its route again (the pull request one included).
+                if let Some(MergeOk {
+                    into: Some(into),
+                    pr,
+                    revision,
+                    ..
+                }) = &view.task.merge
+                {
+                    let route = if *pr {
+                        Route::PullRequest(into.clone())
+                    } else {
+                        Route::Merge(into.clone())
+                    };
+                    if let Some(line) = route.line(&view.task.id, &view.task.title, revision) {
+                        return Ok(crate::api::Reply::Text { text: line });
+                    }
+                }
                 return Err(format!(
                     "the user already said yes to merging task {} at these files: merge it now",
                     view.task.id
@@ -877,11 +921,40 @@ pub(crate) fn serve(
             let route = merge_route(&rules, branch, has_remote(&view.task.place));
             if let Some(line) = route.line(&view.task.id, &view.task.title, &revision) {
                 // Into main with no card: the core runs the user's judge on the reviewed files first.
+                // It runs on a clean checkout of each reviewed commit, sandboxed, never as the owner (judge.rs); files
+                // that moved while it ran are no longer the ones the review and the judge saw.
                 if into_main && let Some(judge) = judge_of(&rules, &view.task.place) {
+                    let trees = view
+                        .task
+                        .worktrees
+                        .iter()
+                        .map(|w| {
+                            crate::process::git_read(
+                                w,
+                                &["rev-parse", "HEAD"],
+                                std::time::Duration::from_secs(10),
+                            )
+                            .map(|o| crate::judge::Tree {
+                                repo: w.clone(),
+                                commit: String::from_utf8_lossy(&o).trim().to_string(),
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
                     let log = home.join("judge").join(format!("{}.log", view.task.id));
-                    run_judge(&judge, &view.task.worktrees, JUDGE_LIMIT, &log)?;
+                    crate::judge::run(&judge, &trees, &home, crate::judge::LIMIT, &log)?;
+                    if revision_of(&view.task).as_deref() != Some(revision.as_str()) {
+                        return Err(format!(
+                            "task {}'s files changed while the judge ran: nothing was merged; have them reviewed again",
+                            view.task.id
+                        ));
+                    }
                 }
-                ledger.merge_ok(&view.task.id, &revision, now)?;
+                let (into, pr) = match &route {
+                    Route::Merge(b) => (b.clone(), false),
+                    Route::PullRequest(b) => (b.clone(), true),
+                    Route::Card => unreachable!("a card has no line"),
+                };
+                ledger.merge_granted(&view.task.id, &revision, &into, pr, now)?;
                 crate::events::tasks(&view.task.place);
                 return Ok(crate::api::Reply::Text { text: line });
             }
@@ -1013,61 +1086,36 @@ impl Route {
     }
 }
 
-/// How long the judge may run before a merge into main with no card.
-pub(crate) const JUDGE_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+/// The task's changed files (each worktree since where it left the project's checkout) that fall under `paths`.
+pub(super) fn touched(task: &Task, paths: &[String]) -> Vec<String> {
+    if paths.is_empty() {
+        return vec![];
+    }
+    let read = |dir: &Path, args: &[&str]| {
+        crate::process::git_read(dir, args, std::time::Duration::from_secs(10))
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o).into_owned())
+    };
+    let Some(base) = read(&task.place, &["rev-parse", "HEAD"]).map(|b| b.trim().to_string()) else {
+        return vec![];
+    };
+    task.worktrees
+        .iter()
+        .filter_map(|w| read(w, &["diff", "--name-only", &format!("{base}...HEAD")]))
+        .flat_map(|out| out.lines().map(String::from).collect::<Vec<_>>())
+        .filter(|f| under(f, paths))
+        .collect()
+}
 
-/// The user's judge, run by the core in each of the task's worktrees (the reviewed files) before a merge into main with
-/// no card. A non-zero exit, a run that does not finish within `limit` or one that cannot start refuses the merge. The
-/// output of every run is kept in `log` (one file per task, the latest run).
-pub(crate) fn run_judge(
-    judge: &str,
-    trees: &[PathBuf],
-    limit: std::time::Duration,
-    log: &Path,
-) -> Result<(), String> {
-    let mut kept = Vec::new();
-    let mut outcome = Ok(());
-    for tree in trees {
-        let mut c = crate::process::command("/bin/sh");
-        c.arg("-c").arg(judge).current_dir(tree);
-        kept.extend_from_slice(format!("$ {judge}   (in {})\n", tree.display()).as_bytes());
-        match crate::process::output(c, limit) {
-            Ok(out) => {
-                kept.extend_from_slice(&out.stdout);
-                kept.extend_from_slice(&out.stderr);
-                if !out.status.success() {
-                    let code = out
-                        .status
-                        .code()
-                        .map_or("a signal".into(), |c| c.to_string());
-                    outcome = Err(format!(
-                        "the judge `{judge}` failed (exit {code}) in {}: nothing was merged; its output is in {}",
-                        tree.display(),
-                        log.display()
-                    ));
-                }
-            }
-            Err(e) => {
-                kept.extend_from_slice(format!("({e})\n").as_bytes());
-                outcome = Err(format!(
-                    "the judge `{judge}` did not finish in {}s in {} ({e}): nothing was merged; its output is in {}",
-                    limit.as_secs(),
-                    tree.display(),
-                    log.display()
-                ));
-            }
-        }
-        if outcome.is_err() {
-            break;
-        }
-    }
-    if let Some(dir) = log.parent()
-        && let Err(e) =
-            crate::store::private_dir(dir).and_then(|_| crate::store::atomic_write(log, &kept))
-    {
-        eprintln!("judge output not kept in {}: {e}", log.display());
-    }
-    outcome
+/// Whether `file` (repo-relative) is one of `paths` or inside one.
+pub(super) fn under(file: &str, paths: &[String]) -> bool {
+    paths.iter().any(|p| {
+        let p = p.trim_end_matches('/');
+        file == p
+            || file
+                .strip_prefix(p)
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
 }
 
 /// The one refusal of every rule a session asks to change: the invariant.
@@ -1198,11 +1246,6 @@ pub(crate) fn rule_sentences(p: &Place, project: &Path) -> String {
         out.push(format!(
             "A Reviewer must pass every change under {}.",
             p.review_paths.join(", ")
-        ));
-    }
-    if let Some(b) = Some(p.turn_budget).filter(|b| *b > 0) {
-        out.push(format!(
-            "Your turn budget is {b} turns; then a fresh session takes over with a checked handoff."
         ));
     }
     out.push("Only the user changes these rules, your permissions or the judge, and only the user approves for the user.".into());

@@ -32,6 +32,9 @@ declare module '../index' {
     'lead.rules.openFile': true;
     'lead.rules.custom': true;
     'lead.coord.from': true;
+    'lead.coord.gone': true;
+    'lead.rules.cardChanged': true;
+    'lead.coord.fromAny': true;
     'lead.coord.cmd': true;
     'lead.coord.note': true;
     'lead.coord.moves': true;
@@ -73,12 +76,12 @@ export const en = {
   'lead.rules.unattended': 'Before an unattended run',
   'lead.rules.card': 'Direction card',
   'lead.rules.act': 'Act, then report',
-  'lead.rules.cardNote': 'The coordinator shows goal, done, judge and budget first.',
-  'lead.rules.actNote': 'The coordinator starts at once and reports what it did.',
+  'lead.rules.cardNote': 'The coordinator shows goal, done, judge and budget first. Used from the next update.',
+  'lead.rules.actNote': 'The coordinator starts at once and reports what it did. Used from the next update.',
   'lead.rules.small': 'Small fixes',
   'lead.rules.smallNote': 'The coordinator makes small fixes itself, on its own branch.',
   'lead.rules.turns': 'Coordinator turn budget',
-  'lead.rules.turnsNote': 'Then a fresh session takes over with a checked handoff.',
+  'lead.rules.turnsNote': 'Then a fresh session takes over with a checked handoff. Used from the next update.',
   'lead.rules.always': 'Always on.',
   'lead.rules.alwaysText': 'An agent cannot change these rules, its permissions or the judge, and cannot approve for you.',
   'lead.rules.alwaysOff': 'Cannot be turned off',
@@ -86,6 +89,9 @@ export const en = {
   'lead.rules.openFile': 'Open as file',
   'lead.rules.custom': 'Custom…',
   'lead.coord.from': 'Coordinate from a session',
+  'lead.coord.gone': 'No session coordinates {project} now.',
+  'lead.rules.cardChanged': 'The rules file changed after this card was shown. A new card shows it now.',
+  'lead.coord.fromAny': 'Coordinate from…',
   'lead.coord.cmd': 'Coordinate from this session',
   'lead.coord.note': "It plans, starts sessions, staffs tasks and merges for {project}, under this project's rules.",
   'lead.coord.moves': '{name} stops coordinating. Its tasks stay.',

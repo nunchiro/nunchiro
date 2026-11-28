@@ -47,12 +47,24 @@ pub(crate) fn origin_default(project: &Path) -> Result<String, String> {
         .ok_or_else(|| "origin/HEAD is not on origin".into())
 }
 
+/// Whether `git status --porcelain` output shows a change, the place's own rules file (`.nunchiro/playbook.toml`,
+/// which Settings writes) aside.
+fn dirty(status: &str) -> bool {
+    status.lines().any(|l| {
+        l.get(3..)
+            .is_some_and(|path| path != ".nunchiro/playbook.toml")
+    })
+}
+
 /// Fast-forwards `project` when it qualifies. An Err (no origin, offline, a diverged branch) changes nothing; `pass` logs it.
 fn update(project: &Path) -> Result<(), String> {
     let head = ["symbolic-ref", "--quiet", "--short"];
     let branch = &origin_default(project)?;
     if text(project, &[&head[..], &["HEAD"]].concat())? != *branch
-        || !text(project, &["status", "--porcelain"])?.is_empty()
+        || dirty(&text(
+            project,
+            &["status", "--porcelain", "--untracked-files=all"],
+        )?)
     {
         return Ok(());
     }
@@ -105,6 +117,18 @@ pub(crate) fn spawn(
 
 #[cfg(test)]
 mod tests {
+    /// The rules file Settings writes keeps a checkout clean for the pull; anything else, beside it or not, does not.
+    #[test]
+    fn the_playbook_alone_leaves_a_checkout_clean() {
+        assert!(!super::dirty(""));
+        assert!(!super::dirty("?? .nunchiro/playbook.toml\n"));
+        assert!(!super::dirty(" M .nunchiro/playbook.toml\n"));
+        assert!(super::dirty(
+            "?? .nunchiro/playbook.toml\n?? .nunchiro/other.toml\n"
+        ));
+        assert!(super::dirty(" M src/main.rs\n"));
+    }
+
     use super::*;
     use std::{fs, process::Command};
 

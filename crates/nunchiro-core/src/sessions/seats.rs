@@ -1,5 +1,7 @@
 //! Team seats: a teammate's seat session, its lead, and the cards and notes a lead's work raises.
 use super::*;
+/// The asker of the playbook card: the user's own rules file, no session.
+pub(crate) const PLAYBOOK_ASKER: &str = "user";
 impl Sessions {
     /// Ticket 990: the live session that is this teammate's seat, by the id the core stored on it when it opened the
     /// seat (a renamed tab is still the seat; a tab that only shares the name is not).
@@ -21,6 +23,44 @@ impl Sessions {
                 let team = crate::team::Team::open(&self.home);
                 team.lead_of(team.place(place).as_deref()).map(|t| t.id)
             })
+    }
+    /// A coordinator session closed: its place falls back to its lead bot (or none), its open tasks follow, and the
+    /// window says no session coordinates there now.
+    pub(crate) fn coordinator_left(&mut self, id: &str) {
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let Some(place) = ledger.coordinated_by(id) else {
+            return;
+        };
+        let name = self
+            .entries
+            .get(id)
+            .map(|e| e.meta.label.clone())
+            .unwrap_or_default();
+        let done = ledger.set_rule(&place, |p| {
+            p.coordinator = None;
+            p.coordinator_gone = Some(if name.is_empty() {
+                id[..id.len().min(6)].to_string()
+            } else {
+                name
+            });
+            Ok(())
+        });
+        if let Err(e) = done {
+            eprintln!(
+                "coordinator of {} not cleared after its close: {e}",
+                place.display()
+            );
+            return;
+        }
+        if let Some(to) = self.coordinator_key(&place)
+            && let Err(e) = ledger.rekey(&place, Some(id), &to)
+        {
+            eprintln!(
+                "open tasks of {} not given to its lead: {e}",
+                place.display()
+            );
+        }
+        crate::events::tasks(&place);
     }
     /// The project a session works in, as the ledger keys a place.
     pub(crate) fn session_place(&self, id: &str) -> Result<PathBuf, String> {
@@ -590,28 +630,27 @@ impl Sessions {
     /// replaces) its card; a file that says the rules in force again takes the card away.
     pub(crate) fn playbook_check(&mut self, place: &Path) -> Result<(), String> {
         let current = crate::ledger::Ledger::open(&self.home).place(place);
-        let changes = match crate::playbook::edited(place, &current) {
-            None => {
-                let mine = |i: &queue::Decision| matches!(&i.owner, Some(queue::OwnerAsk::Playbook { place: p, .. }) if p == place);
-                if self.queue.owner_items().iter().any(&mine) {
-                    self.queue.answer_owner(mine)?;
-                }
-                return Ok(());
+        let mine = |i: &queue::Decision| matches!(&i.owner, Some(queue::OwnerAsk::Playbook { place: p, .. }) if p == place);
+        // The file is read once: the card shows, keeps and applies the same bytes.
+        let Some(edit) = crate::playbook::edited(place, &current) else {
+            if self.queue.owner_items().iter().any(&mine) {
+                self.queue.answer_owner(mine)?;
             }
-            Some(Ok(next)) => Ok(crate::playbook::changes(&current, &next)),
-            Some(Err(e)) => Err(e),
+            return Ok(());
         };
-        let session = self
-            .coordinator_key(place)
-            .and_then(|k| self.seat_of(&k))
-            .unwrap_or_default();
+        let (changes, unreadable) = match &edit.next {
+            Ok(next) => (crate::playbook::changes(&current, next), false),
+            Err(e) => (crate::playbook::bounded(vec![e.clone()]), true),
+        };
+        // Addressed to the user, not a session: it needs no live seat.
         self.queue.ask_owner(
-            &session,
+            PLAYBOOK_ASKER,
             queue::OwnerAsk::Playbook {
                 place: place.to_path_buf(),
-                text: crate::playbook::read_text(place).unwrap_or_default(),
-                unreadable: changes.is_err(),
-                changes: changes.unwrap_or_else(|e| e),
+                text: edit.text,
+                hash: edit.hash,
+                unreadable,
+                changes,
             },
         )?;
         Ok(())

@@ -37,6 +37,22 @@ pub enum Source {
     Github,
 }
 
+/// Who signs a webhook trigger's requests: only that provider's header and checks are taken. A trigger made before
+/// it has none and takes any of them (`webhook.rs` refuses another provider's signed bytes on the raw-body path).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    /// `X-Hub-Signature-256`.
+    Github,
+    /// `X-Slack-Signature` within five minutes of `X-Slack-Request-Timestamp`.
+    Slack,
+    /// `Linear-Signature`, the body's `webhookTimestamp` within a minute.
+    Linear,
+    /// `X-Nunchiro-Secret` (a relay).
+    Plain,
+}
+
 /// What a GitHub trigger watches: one repository and one kind of event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -90,7 +106,10 @@ pub struct Trigger {
     /// A GitHub trigger's repository and event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github: Option<Github>,
-    /// HMAC of name, on, run, mode, secret and github under `schedule.key`.
+    /// A webhook trigger's provider; none on one made before providers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<Provider>,
+    /// HMAC of name, on, run, mode, secret, github and provider under `schedule.key`.
     #[serde(default)]
     pub mac: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -123,9 +142,14 @@ struct Stored {
 }
 
 fn mac_of(key: &[u8], t: &Trigger) -> String {
-    let msg = serde_json::to_vec(&(
+    let fields = (
         &t.name, t.on, &t.run, t.mode, &t.secret, t.paused, &t.github,
-    ))
+    );
+    // A trigger with no provider keeps the MAC it was written with.
+    let msg = match t.provider {
+        None => serde_json::to_vec(&fields),
+        Some(p) => serde_json::to_vec(&(fields, p)),
+    }
     .unwrap_or_default();
     super::hmac(key, &msg)
         .iter()
@@ -175,13 +199,13 @@ static WRITE: Mutex<()> = Mutex::new(());
 pub fn webhook_on(home: &Path) -> bool {
     load(home).is_ok_and(|all| all.iter().any(|t| t.on == Source::Webhook && !t.paused))
 }
-/// A webhook trigger's secret, for the listener's check.
-pub(crate) fn secret(home: &Path, name: &str) -> Option<String> {
-    load(home)
+/// A webhook trigger's secret and provider, for the listener's check.
+pub(crate) fn secret(home: &Path, name: &str) -> Option<(String, Option<Provider>)> {
+    let t = load(home)
         .ok()?
         .into_iter()
-        .find(|t| t.name == name && t.on == Source::Webhook)?
-        .secret
+        .find(|t| t.name == name && t.on == Source::Webhook)?;
+    Some((t.secret?, t.provider))
 }
 
 /// What the owner and the CLI ask of triggers.
@@ -203,6 +227,14 @@ pub enum Action {
         /// What a `github` trigger watches.
         #[serde(default)]
         github: Option<Github>,
+        /// Who signs a webhook trigger's requests.
+        #[serde(default)]
+        provider: Option<Provider>,
+    },
+    /// Sets the provider of a webhook trigger; then only its header is taken.
+    Provider {
+        name: String,
+        provider: Provider,
     },
     Remove {
         name: String,
@@ -260,7 +292,11 @@ pub(crate) fn handle(
             mode,
             secret,
             github,
+            provider,
         } => {
+            if provider.is_some() && on != Source::Webhook {
+                return Err("only a webhook trigger has a provider".into());
+            }
             if !crate::approval::valid_name(&name) {
                 return Err("trigger name: a-z, 0-9, - and _ (up to 64)".into());
             }
@@ -306,6 +342,7 @@ pub(crate) fn handle(
                 mode,
                 secret,
                 github,
+                provider,
                 mac: String::new(),
                 paused: false,
                 fired: vec![],
@@ -324,6 +361,21 @@ pub(crate) fn handle(
             if all.len() == before {
                 return Err(format!("no trigger {name}"));
             }
+            save(home, all)?;
+            drop(_w);
+            listed(home)
+        }
+        Action::Provider { name, provider } => {
+            let _w = WRITE.lock().map_err(|_| "triggers unavailable")?;
+            let mut all = load(home)?;
+            let t = all
+                .iter_mut()
+                .find(|t| t.name == name)
+                .ok_or(format!("no trigger {name}"))?;
+            if t.on != Source::Webhook {
+                return Err("only a webhook trigger has a provider".into());
+            }
+            t.provider = Some(provider);
             save(home, all)?;
             drop(_w);
             listed(home)

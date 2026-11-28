@@ -1,16 +1,16 @@
-//! `nunchiro trigger add|list|fire|pause|resume|remove` (docs/triggers.md). Everything but `fire` is the owner's; `fire`
+//! `nunchiro trigger add|provider|list|fire|pause|resume|remove` (docs/triggers.md). Everything but `fire` is the owner's; `fire`
 //! also works with a token of the `trigger` scope (`NUNCHIRO_TOKEN`), which can do nothing else.
 use nunchiro_core::{
     api::*,
     schedule::{
         Run,
-        triggers::{Action, Github, GithubEvent, Mode, Source},
+        triggers::{Action, Github, GithubEvent, Mode, Provider, Source},
     },
 };
 use std::io::Read;
 use std::path::Path;
 
-const USAGE: &str = "usage: nunchiro trigger add <name> --on cli|webhook|github [--repo <owner/name> --event checks_failed|changes_requested|labeled [--issue-label <l>] [--any-author]] --kind claude|codex --project <dir> --task <text> [--label <name>] [--model <m>] [--effort <e>] [--auto] | list [--json] | fire <name> [--data @<file>|-] | pause <name> | resume <name> | remove <name>";
+const USAGE: &str = "usage: nunchiro trigger add <name> --on cli|webhook|github [--provider github|slack|linear|plain] [--repo <owner/name> --event checks_failed|changes_requested|labeled [--issue-label <l>] [--any-author]] --kind claude|codex --project <dir> --task <text> [--label <name>] [--model <m>] [--effort <e>] [--auto] | provider <name> github|slack|linear|plain | list [--json] | fire <name> [--data @<file>|-] | pause <name> | resume <name> | remove <name>";
 
 pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -25,6 +25,10 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         ["resume", name] => Action::Pause {
             name: name.to_string(),
             paused: false,
+        },
+        ["provider", name, provider] => Action::Provider {
+            name: name.to_string(),
+            provider: provider_of(provider)?,
         },
         ["remove", name] => Action::Remove {
             name: name.to_string(),
@@ -62,8 +66,16 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
                     .last
                     .and_then(|l| l.reason.or(l.session))
                     .unwrap_or_else(|| "-".into());
+                // A webhook trigger with no provider takes any provider's header: say how to pin it.
+                let unpinned = match (t.on, t.provider) {
+                    (Source::Webhook, None) => format!(
+                        "\tprovider not set: nunchiro trigger provider {} github|slack|linear|plain",
+                        t.name
+                    ),
+                    _ => String::new(),
+                };
                 println!(
-                    "{}\t{on}\t{mode}\t{state}\t{}\t{last}",
+                    "{}\t{on}\t{mode}\t{state}\t{}\t{last}{unpinned}",
                     t.name,
                     t.run.project.display()
                 );
@@ -101,6 +113,7 @@ fn add(name: &str, rest: &[&str]) -> Result<Action, String> {
     let (mut on, mut kind, mut project, mut task, mut label, mut model, mut effort, mut mode) =
         (None, None, None, None, None, None, None, Mode::Ask);
     let (mut repo, mut event, mut gh_label, mut any_author) = (None, None, None, false);
+    let mut provider = None;
     let mut i = 0;
     while i < rest.len() {
         if rest[i] == "--auto" || rest[i] == "--any-author" {
@@ -134,6 +147,7 @@ fn add(name: &str, rest: &[&str]) -> Result<Action, String> {
             "--model" => model = Some(value.to_string()),
             "--effort" => effort = Some(value.to_string()),
             "--repo" => repo = Some(value.to_string()),
+            "--provider" => provider = Some(provider_of(value)?),
             "--event" => {
                 event = Some(match value {
                     "checks_failed" => GithubEvent::ChecksFailed,
@@ -185,5 +199,11 @@ fn add(name: &str, rest: &[&str]) -> Result<Action, String> {
         mode,
         secret,
         github,
+        provider,
     })
+}
+
+fn provider_of(word: &str) -> Result<Provider, String> {
+    serde_json::from_value(word.into())
+        .map_err(|_| "--provider is github, slack, linear or plain".into())
 }

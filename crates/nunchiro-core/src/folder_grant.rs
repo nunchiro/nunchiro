@@ -1163,6 +1163,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    // A named path that does not exist yet is granted as "to be created", exactly that path (cut at a placeholder word
+    // like `<label>`), when its nearest existing folder is the task folder holding a folder the message names or the run
+    // has. The seat may then make it and move files into it unasked; a sibling nobody named still asks.
+    #[test]
+    fn a_named_path_still_to_be_made_is_granted_exactly() {
+        let root = scratch("tocreate");
+        let (home, core) = (root.join("home"), root.join("core"));
+        let run = root.join("run");
+        std::fs::create_dir_all(run.join("inbox")).unwrap();
+        std::fs::create_dir_all(&core).unwrap();
+        std::fs::write(run.join("inbox/a.eml"), "x").unwrap();
+        let r = run.display();
+        let text = format!(
+            "The folder {r}/inbox holds ten mails. Move each mail into {r}/labels/<label>/, one label per mail."
+        );
+        let held = named(&text, &home, &core);
+        assert_eq!(held, vec![run.join("inbox")]);
+        assert_eq!(to_create(&text, &home, &core, &held), vec![run.join("labels")]);
+        // Nothing when no named or held folder sits beside it, when it is already inside a held folder, when it exists,
+        // or when its nearest existing folder may never be granted (the home).
+        assert!(to_create(&format!("make {r}/labels"), &home, &core, &[]).is_empty());
+        assert!(to_create(&format!("make {r}/inbox/new"), &home, &core, &held).is_empty());
+        assert!(to_create(&format!("use {r}/inbox"), &home, &core, &held).is_empty());
+        std::fs::create_dir_all(home.join("Documents")).unwrap();
+        let docs = vec![home.join("Documents")];
+        let h = home.display();
+        assert!(to_create(&format!("make {h}/Fresh"), &home, &core, &docs).is_empty());
+        assert!(to_create(&format!("make {r}/.hidden/x"), &home, &core, &held).is_empty());
+        let grants = Grants {
+            granted: vec![run.join("inbox"), run.join("labels")],
+            removed: vec![],
+        };
+        let allowed = |line: String| {
+            matches!(
+                decide("Bash", &json!({"command": line}), None, &grants),
+                Some(Verdict::Allow(_))
+            )
+        };
+        assert!(allowed(format!("mkdir -p {r}/labels/Billing {r}/labels/Meetings")));
+        assert!(allowed(format!("mv -n {r}/inbox/a.eml {r}/labels/Billing/")));
+        assert!(!allowed(format!("mkdir -p {r}/other")));
+        assert!(!allowed(format!("mkdir -p {r}/labelsx")));
+        assert!(!allowed(format!("mv -n {r}/inbox/a.eml {r}/")));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     // A folder that changed while it was added stays among Claude's folders: it, and where it now leads, are refused.
     #[test]
     fn a_folder_changed_during_its_add_is_refused_where_it_leads() {

@@ -395,15 +395,35 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
         "allow",
         "inbox is still given"
     );
-    // Naming the removed folder again gives it back at once: Claude still has it, so no `/add-dir` goes in.
+    // A path named that does not exist yet, beside a held folder, is granted at once as to be made (no `/add-dir`: it
+    // is not there yet): exactly that path, so making it and moving into it run unasked, and a sibling still asks.
     let adds = || screen().matches("/add-dir").count();
     let before = adds();
+    let sorted = window(
+        &home,
+        offer(&format!("put each mail in {r}/sorted/<label>/ please")),
+    );
+    assert_eq!(sorted["Ok"]["folders"], json!([run.join("sorted")]), "{sorted}");
+    assert_eq!(row().folders, vec![run.join("inbox"), run.join("sorted")]);
+    for (line, want) in [
+        (format!("mkdir -p {r}/sorted/Billing"), "allow"),
+        (format!("mv -n {r}/inbox/a.eml {r}/sorted/Billing/"), "allow"),
+        (format!("mkdir -p {r}/unsorted"), "ask"),
+    ] {
+        assert_eq!(hook("Bash", json!({"command": line})), want, "{line}");
+    }
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(adds(), before);
+    // Naming the removed folder again gives it back at once: Claude still has it, so no `/add-dir` goes in.
     let again = window(
         &home,
         offer(&format!("and {}/notes.txt too", run.display())),
     );
     assert_eq!(again["Ok"]["folders"], json!([run.clone()]), "{again}");
-    assert_eq!(row().folders, vec![run.join("inbox"), run.clone()]);
+    assert_eq!(
+        row().folders,
+        vec![run.join("inbox"), run.join("sorted"), run.clone()]
+    );
     assert_eq!(
         hook("Edit", json!({"file_path": run.join("notes.txt")})),
         "allow"

@@ -1,0 +1,110 @@
+// Lead structure stage 2 (mockup docs/design/lead-structure-m1 F3): the goal-run chip over the coordinator's composer
+// (fixed signals, no model), "Just do it" sends as it is and hides the chip for that session, "Set a judge" sends the
+// core's direction step; the Direction card waits for the user's Start (Edit inline, ⌘↩), and "Act, then report" posts it.
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Page } from '@playwright/test';
+import { type Core, expect, openWindow, REPO, test } from './fixtures';
+import { owner, repo } from './leader-990';
+
+const place = (core: Core, project: string) => owner(core, { op: 'task', operation: 'list', project }).Ok.place;
+const user = (core: Core, project: string, request: object) => owner(core, { op: 'task', project, ...request });
+
+async function scene(app: Page, core: Core) {
+  const project = repo(core, 'nunchiro');
+  fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'vitest' } }));
+  fs.writeFileSync(path.join(project, 'pnpm-lock.yaml'), '');
+  fs.writeFileSync(path.join(project, 'Cargo.toml'), '[workspace]\n');
+  const a = core.agent(project, 'Settings search', 'never');
+  const b = core.agent(project, 'Search index', 'never');
+  const c = core.agent(project, 'Keyboard map', 'never');
+  for (const s of [a, b, c]) core.hook(s.id, 'UserPromptSubmit');
+  user(core, project, { operation: 'coordinator', text: a.id });
+  await openWindow(app, {}, core);
+  await app.locator(`.tree button.row.wt2[data-menu-session="${a.id}"]`).click();
+  return { project, a, b, c };
+}
+const box = (app: Page) => app.locator('.composer .cbox textarea').first();
+
+test('goal_chip: fixed signals show it on the coordinator only; Just do it sends as it is and hides it there; Set a judge adds the direction step', async ({ app, core }) => {
+  const { a, b } = await scene(app, core);
+  const chip = app.locator('[data-goal-chip]');
+  await box(app).fill('Rename the button');
+  await expect(chip).toHaveCount(0);
+  // Away words.
+  await box(app).fill("Finish all of settings search tonight while I'm away");
+  await expect(chip).toContainText('This looks like a goal run: set a judge?');
+  await box(app).fill('Tidy the readme');
+  await expect(chip).toHaveCount(0);
+  // Two other open sessions named.
+  await box(app).fill('Pull Search index and Keyboard map together');
+  await expect(chip).toBeVisible();
+  await chip.getByRole('button', { name: 'Set a judge' }).click();
+  await expect.poll(() => core.read(a.id)).toContain('nunchiro task direction');
+  await box(app).fill('Keep going overnight');
+  await chip.getByRole('button', { name: 'Just do it' }).click();
+  await expect.poll(() => core.read(a.id)).toContain('Keep going overnight');
+  expect(core.read(a.id).split('Keep going overnight')[1] ?? '').not.toContain('nunchiro task direction');
+  // Dismissed for this session: the same signals show nothing now.
+  await box(app).fill('Finish it tonight');
+  await expect(chip).toHaveCount(0);
+  // Not the coordinator: never.
+  await app.locator(`.tree button.row.wt2[data-menu-session="${b.id}"]`).click();
+  await box(app).fill('Finish it tonight while I am away');
+  await expect(chip).toHaveCount(0);
+});
+
+test('direction_card: the draft waits; Edit opens the fields inline; Start (⌘↩) is the user\'s; act-then-report posts it', async ({ app, core }) => {
+  const { project } = await scene(app, core);
+  user(core, project, { operation: 'direction', text: 'Settings search ships', accept: ['every row findable', '8 languages'], due: '07:00' });
+  const card = app.locator('[data-direction="waits"] .dir-card');
+  await expect(card).toBeVisible();
+  await expect(card.locator('dd').first()).toHaveText('Settings search ships');
+  await expect(card.locator('dd li')).toHaveText(['every row findable', '8 languages']);
+  await expect(card).toContainText('pnpm test && cargo test');
+  await expect(card).toContainText('4 seats · 150 coordinator turns · stop at 07:00');
+  await expect(card).toContainText('Merging into main, anything outward');
+  await card.getByRole('button', { name: 'Edit' }).click();
+  await card.getByRole('textbox', { name: 'Goal' }).fill('Settings search ships, keyboard first');
+  await card.getByRole('textbox', { name: 'Judge' }).fill('pnpm test');
+  await card.getByRole('textbox', { name: 'Stop at' }).fill('7pm');
+  await expect(card.getByRole('button', { name: /^Start/ })).toBeDisabled();
+  await card.getByRole('textbox', { name: 'Stop at' }).fill('06:30');
+  await card.getByRole('button', { name: /^Start/ }).click();
+  await expect.poll(() => place(core, project).direction?.started).toBeGreaterThan(0);
+  const d = place(core, project).direction;
+  expect([d.goal, d.judge, d.stop]).toEqual(['Settings search ships, keyboard first', 'pnpm test', '06:30']);
+  await expect(card).toHaveCount(0);
+  // ⌘↩ starts a waiting card when the focus is nowhere in particular.
+  user(core, project, { operation: 'direction-drop' });
+  user(core, project, { operation: 'direction', text: 'Docs pass' });
+  await expect(card).toBeVisible();
+  await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await app.keyboard.press('Meta+Enter');
+  await expect.poll(() => place(core, project).direction?.started).toBeGreaterThan(0);
+  // Act, then report: no Start; the card is the run's report.
+  user(core, project, { operation: 'direction-drop' });
+  user(core, project, { operation: 'unattended', text: 'act' });
+  user(core, project, { operation: 'direction', text: 'Docs pass' });
+  const report = app.locator('[data-direction="report"] .dir-card');
+  await expect(report).toContainText('the run started: act, then report');
+  await expect(report.getByRole('button', { name: /^Start/ })).toHaveCount(0);
+});
+
+// Pictures on request: PW_OPT_IN=shots ... --project shots -g goal_run_shots (light and dark), for the mockup check.
+test('goal_run_shots @shots: F3 the chip, then the Direction card', async ({ app, core }) => {
+  const shots = path.join(REPO, '.scratch/shots');
+  fs.mkdirSync(shots, { recursive: true });
+  const { project } = await scene(app, core);
+  for (const scheme of ['light', 'dark'] as const) {
+    await app.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await box(app).fill("Finish all of settings search tonight while I'm away, including the keyboard map and the 7 languages.");
+    await expect(app.locator('[data-goal-chip]')).toBeVisible();
+    await app.screenshot({ path: path.join(shots, `ls2-f3-chip-${scheme}.png`) });
+    user(core, project, { operation: 'direction', text: 'Settings search ships: every row findable, keyboard first, all 8 languages.', accept: ["Typing any row's words finds it in under 100 ms", '↑ ↓ ↩ and Esc work without the mouse', 'The 7 translations are in, no English left'], due: '07:00' });
+    await expect(app.locator('[data-direction="waits"] .dir-card')).toBeVisible();
+    await app.screenshot({ path: path.join(shots, `ls2-f3-card-${scheme}.png`) });
+    user(core, project, { operation: 'direction-drop' });
+    await box(app).fill('');
+  }
+});

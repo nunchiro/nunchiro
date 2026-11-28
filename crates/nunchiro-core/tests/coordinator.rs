@@ -387,3 +387,146 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
     core.stop();
     let _ = fs::remove_dir_all(&home);
 }
+
+/// A goal run: the coordinator drafts the direction; no seat starts and only the user sets its judge or presses Start;
+/// done is refused while the judge fails and taken once it passes. Under "Act, then report" the draft starts at once.
+#[test]
+fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
+    let home = home::short("coord-goal");
+    fs::create_dir_all(home.join("bin")).unwrap();
+    let claude = home.join("bin/claude");
+    fs::write(
+        &claude,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+    )
+    .unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+    let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
+    let config = home.join("claude-home").to_string_lossy().into_owned();
+    let mut core = home::spawn_serve(
+        &home,
+        &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
+    );
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let owner = owner.trim();
+    let started = raw(
+        &home,
+        owner,
+        json!({"op":"start","session":{"account":null,"kind":"claude","project":proj,"worktree":false,"label":"Coordinator","args":[],"model":null,"effort":null,"resume":null}}),
+    );
+    let coord = started["Ok"]["session"]["id"].as_str().unwrap().to_string();
+    let mut token = String::new();
+    wait("no token printed", || {
+        output(&home, &coord)
+            .split("TOKEN=")
+            .nth(1)
+            .and_then(|t| t.split('.').next())
+            .filter(|t| !t.is_empty())
+            .map(|t| token = t.to_string())
+            .is_some()
+    });
+    let task = |token: &str, mut ask: Value| {
+        ask["op"] = json!("task");
+        raw(&home, token, ask)
+    };
+    let user = |ask: Value| {
+        let mut ask = ask;
+        ask["project"] = json!(proj);
+        task(owner, ask)
+    };
+    let place = || user(json!({"operation":"list"}))["Ok"]["place"].clone();
+    assert!(user(json!({"operation":"coordinator","text":coord}))["Ok"].is_object());
+    assert!(user(json!({"operation":"judge","text":"test -f done.flag"}))["Ok"].is_object());
+
+    // The draft waits: nothing staffs a seat before the user's Start.
+    let drafted = task(
+        &token,
+        json!({"operation":"direction","text":"Settings search ships","accept":["every row findable","8 languages"],"due":"07:00"}),
+    );
+    assert!(
+        drafted["Ok"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("waits on the user's card")),
+        "{drafted}"
+    );
+    let d = place()["direction"].clone();
+    assert_eq!(
+        (&d["goal"], &d["done"], &d["stop"], &d["started"]),
+        (
+            &json!("Settings search ships"),
+            &json!(["every row findable", "8 languages"]),
+            &json!("07:00"),
+            &Value::Null
+        ),
+        "{d}"
+    );
+    assert!(task(&token, json!({"operation":"new","text":"box"}))["Ok"].is_object());
+    let staff = task(
+        &token,
+        json!({"operation":"staff","id":"t1","text":"builder"}),
+    );
+    assert!(
+        staff["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("waits for the user's Start")),
+        "{staff}"
+    );
+    // The coordinator cannot set the judge, start, drop, or end a run that has not started.
+    for op in ["direction-judge", "direction-start", "direction-drop"] {
+        let r = task(&token, json!({"operation":op,"text":"true"}));
+        assert!(
+            r["Err"]
+                .as_str()
+                .is_some_and(|e| e.contains("only the user")),
+            "{op}: {r}"
+        );
+    }
+    assert!(task(&token, json!({"operation":"goal-done"}))["Err"].is_string());
+    // The user's Start, with the goal edited on the card.
+    let s =
+        user(json!({"operation":"direction-start","text":"Settings search ships, keyboard first"}));
+    assert!(s["Ok"]["place"]["direction"]["started"].is_u64(), "{s}");
+    assert!(
+        user(json!({"operation":"direction-start"}))["Err"].is_string(),
+        "started once"
+    );
+    // Done is refused while the judge fails, taken once it passes.
+    let no = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        no["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("the judge") && e.contains("failed")),
+        "{no}"
+    );
+    assert!(place()["direction"]["ended"].is_null());
+    fs::write(proj.join("done.flag"), "").unwrap();
+    let yes = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        yes["Ok"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("judge passed")),
+        "{yes}"
+    );
+    assert!(place()["direction"]["ended"].is_u64());
+
+    // Act, then report: the draft starts at once and is its report.
+    assert!(user(json!({"operation":"unattended","text":"act"}))["Ok"].is_object());
+    let act = task(&token, json!({"operation":"direction","text":"Docs pass"}));
+    assert!(
+        act["Ok"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("act, then report")),
+        "{act}"
+    );
+    let d = place()["direction"].clone();
+    assert!(d["started"].is_u64() && d["report"] == json!(true), "{d}");
+    assert!(user(json!({"operation":"direction-drop"}))["Ok"].is_object());
+    assert!(place()["direction"].is_null());
+
+    raw(&home, owner, json!({"op":"close","id":coord}));
+    core.stop();
+    let _ = fs::remove_dir_all(&home);
+}

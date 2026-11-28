@@ -463,6 +463,137 @@ pub(crate) fn serve(
                 .brief(&task.id, seat, &ask.text, now)
                 .map(|text| crate::api::Reply::Text { text });
         }
+        // A goal run (mockup lead-structure-m1 F3). The coordinator drafts the direction; the user alone sets its judge
+        // and presses Start; the coordinator ends it with goal-done, which the core refuses while the judge fails.
+        "direction" => {
+            decides("direct")?;
+            let place = who.place.clone().ok_or("no place for this session")?;
+            let by = who.session.clone().unwrap_or_else(|| "user".into());
+            let now_is = ledger.set_rule(&place, |p| {
+                p.direction = Some(goal::draft(
+                    p,
+                    &by,
+                    &ask.text,
+                    &ask.accept,
+                    ask.due.as_deref(),
+                    now,
+                )?);
+                Ok(())
+            })?;
+            crate::events::tasks(&place);
+            let d = now_is.direction.as_ref().ok_or("no direction")?;
+            return Ok(crate::api::Reply::Text {
+                text: if d.report {
+                    "The goal run starts now: the user's rules say act, then report, so this direction is posted as your report. Staff and run it."
+                    .to_string()
+                } else {
+                    "The direction waits on the user's card; no seat starts before they press Start. End your turn now: their Start comes as a line in your room."
+                    .to_string()
+                },
+            });
+        }
+        // The user's way out of a run whose judge cannot pass, or a card they do not want: the direction goes.
+        "direction-drop" => {
+            if who.session.is_some() {
+                return Err("only the user sets a goal run's judge and starts it".into());
+            }
+            let place = who
+                .place
+                .as_deref()
+                .ok_or("name the project with --project")?;
+            let now_is = ledger.set_rule(place, |p| {
+                p.direction = None;
+                Ok(())
+            })?;
+            crate::events::tasks(place);
+            return Ok(crate::api::Reply::Tasks {
+                tasks: vec![],
+                place: Some(now_is),
+            });
+        }
+        op @ ("direction-judge" | "direction-start") => {
+            if who.session.is_some() {
+                return Err("only the user sets a goal run's judge and starts it".into());
+            }
+            let place = who
+                .place
+                .as_deref()
+                .ok_or("name the project with --project")?;
+            let now_is = ledger.set_rule(place, |p| {
+                let d = p
+                    .direction
+                    .as_ref()
+                    .filter(|d| d.waits())
+                    .ok_or("no direction waits here")?;
+                let next = if op == "direction-judge" {
+                    let mut probe = p.clone();
+                    rule(&mut probe, "judge", ask.text.trim(), None)?;
+                    goal::Direction {
+                        judge: probe.judge,
+                        ..d.clone()
+                    }
+                } else {
+                    goal::start(d, &ask.text, &ask.accept, ask.due.as_deref(), now)?
+                };
+                p.direction = Some(next);
+                Ok(())
+            })?;
+            crate::events::tasks(place);
+            // The registry lock is taken twice, one statement each: a guard held in the `if let` would deadlock.
+            let lead = lock()?.coordinator_key(place);
+            if op == "direction-start"
+                && let (Some(lead), Some(d)) = (lead, &now_is.direction)
+            {
+                let judge = run_judge_of(&now_is, place);
+                lock()?.team_note(
+                    place,
+                    &lead,
+                    None,
+                    format!(
+                        "The user pressed Start. {}",
+                        goal::sentence(d, judge.as_deref())
+                    ),
+                    crate::room::TeamNote {
+                        what: "goal-start".into(),
+                        worktree: None,
+                        name: None,
+                        branch: None,
+                        merged: None,
+                        seat: None,
+                    },
+                );
+            }
+            return Ok(crate::api::Reply::Tasks {
+                tasks: vec![],
+                place: Some(now_is),
+            });
+        }
+        "goal-done" => {
+            decides("end the goal run of")?;
+            let place = who.place.clone().ok_or("no place for this session")?;
+            let rules = ledger.place(&place);
+            if !rules.direction.as_ref().is_some_and(goal::Direction::runs) {
+                return Err("no goal run is under way here".into());
+            }
+            // The judge runs in the project's checkout, where the run's work has merged.
+            if let Some(judge) = run_judge_of(&rules, &place) {
+                let name = place.file_name().unwrap_or_default().to_string_lossy();
+                let log = home.join("judge").join(format!("goal-{name}.log"));
+                run_judge(&judge, std::slice::from_ref(&place), JUDGE_LIMIT, &log)?;
+            }
+            ledger.set_rule(&place, |p| {
+                if let Some(d) = p.direction.as_mut() {
+                    d.ended = Some(now);
+                }
+                Ok(())
+            })?;
+            crate::events::tasks(&place);
+            return Ok(crate::api::Reply::Text {
+                text:
+                    "The goal run is done: the judge passed. Report it to the user in a few lines."
+                        .into(),
+            });
+        }
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
         op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended"
@@ -897,6 +1028,18 @@ pub(crate) fn serve(
         "staff" => {
             decides("staff")?;
             let task = named(&ask.id)?;
+            // Before an unattended run: no seat starts while the direction waits for the user's Start.
+            if ledger
+                .place(&task.place)
+                .direction
+                .as_ref()
+                .is_some_and(goal::Direction::waits)
+            {
+                return Err(
+                    "a goal run's direction waits for the user's Start: no seat starts before it"
+                        .into(),
+                );
+            }
             return staff_plan(
                 registry,
                 &home,
@@ -1142,6 +1285,14 @@ pub(crate) fn rule(
 const JUDGE_MAX: usize = 300;
 const REVIEW_PATHS_MAX: usize = 20;
 
+/// The judge of the place's goal run: the one the user set on its card, else the place's.
+pub(crate) fn run_judge_of(p: &Place, project: &Path) -> Option<String> {
+    match p.direction.as_ref().and_then(|d| d.judge.as_ref()) {
+        Some(j) => Some(j.clone()).filter(|j| !j.trim().is_empty()),
+        None => judge_of(p, project),
+    }
+}
+
 /// The judge a place uses: the user's, else the project's test command; `None` when there is none.
 pub(crate) fn judge_of(p: &Place, project: &Path) -> Option<String> {
     match &p.judge {
@@ -1204,6 +1355,9 @@ pub(crate) fn rule_sentences(p: &Place, project: &Path) -> String {
         out.push(format!(
             "Your turn budget is {b} turns; then a fresh session takes over with a checked handoff."
         ));
+    }
+    if let Some(d) = p.direction.as_ref().filter(|d| d.runs()) {
+        out.push(goal::sentence(d, run_judge_of(p, project).as_deref()));
     }
     out.push("Only the user changes these rules, your permissions or the judge, and only the user approves for the user.".into());
     out.join(" ")

@@ -1,0 +1,199 @@
+// Lead structure stage 2 (mockup docs/design/lead-structure-m1 F3): a goal run. Above the coordinator's composer a chip
+// offers depth when the message about to be sent has cheap, fixed signals (no model decides): "Set a judge" (or Enter)
+// sends it with the core's direction step, "Just do it" sends it as it is and hides the chip for that session. The
+// coordinator then drafts the Direction card (`nunchiro task direction`); the core keeps it, and nothing staffs a seat
+// until the user presses Start here (a user-only op). Under "Act, then report" the card is the run's report.
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { CoreClient } from '../api';
+import type { T } from '../i18n';
+import { KeyChip } from '../KeyChip';
+import { sessionName } from '../sessionNames';
+import { agentState, type Session } from '../types';
+import { setPlace, useTasks, type Place } from './tasks';
+
+/** Words that say the work runs while the user is away or until it is finished. */
+const AWAY = /\b(while (i'?m|i am) (away|out|asleep|gone)|tonight|overnight|all night|by (the )?morning|until (it'?s |it is )?(done|finished|complete))\b/i;
+
+/** A goal run's signals in `text`: away words, or the names of two or more other open sessions of the project. */
+export function goalSignal(text: string, others: Session[]): boolean {
+  if (AWAY.test(text)) return true;
+  const low = text.toLowerCase();
+  return others.filter((s) => agentState(s) === 'running' && sessionName(s).length >= 4 && low.includes(sessionName(s).toLowerCase())).length >= 2;
+}
+
+/** What "Set a judge" (or Enter while the chip shows) adds to the message: the core's direction step, for the agent. */
+export const DIRECTION_STEP =
+  '\n\n(Nunchiro: this is a goal run. Before any seat starts, write its direction: `nunchiro task direction "<the goal in one line>" --accept "<what done means>"... [--due HH:MM]`. The judge and the budget come from the user\'s rules; the user starts it.)';
+
+// Per session: "Just do it" hides the chip there for good (this window's storage; memory only when it is blocked).
+const KEY = 'nunchiro.goalChip.off';
+const off = new Set<string>(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem(KEY) ?? '[]') as string[];
+    } catch {
+      return [];
+    }
+  })(),
+);
+const subs = new Set<() => void>();
+let n = 0;
+export function dismissGoalChip(session: string) {
+  off.add(session);
+  n++;
+  try {
+    localStorage.setItem(KEY, JSON.stringify([...off].slice(-200)));
+  } catch {
+    // memory only
+  }
+  subs.forEach((f) => f());
+}
+export const useGoalChipOff = (session: string | undefined) => {
+  useSyncExternalStore(
+    (f) => (subs.add(f), () => subs.delete(f)),
+    () => n,
+  );
+  return !!session && off.has(session);
+};
+
+export function GoalChip({ t, onJudge, onJust }: { t: T; onJudge: (from: HTMLElement) => void; onJust: (from: HTMLElement) => void }) {
+  return (
+    <div className="goal-chip" role="group" aria-label={t('goal.chip.ask')} data-goal-chip>
+      <GoalIcon />
+      <span>{t('goal.chip.ask')}</span>
+      <button type="button" className="btn sm" onClick={(e) => onJudge(e.currentTarget)}>
+        {t('goal.chip.judge')}
+      </button>
+      <button type="button" className="btn sm q" onClick={(e) => onJust(e.currentTarget)}>
+        {t('goal.chip.just')}
+      </button>
+    </div>
+  );
+}
+
+const GoalIcon = () => (
+  <svg className="oi si" width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} aria-hidden="true" focusable="false">
+    <circle cx="8" cy="8" r="6" />
+    <circle cx="8" cy="8" r="2.5" />
+  </svg>
+);
+
+/** What asks the user during the run, from the place's rules. */
+const asksOf = (t: T, p: Place) => [p.ask_main !== false && t('goal.card.asksMain'), p.ask_merge && t('goal.card.asksWork'), t('goal.card.asksOutward')].filter(Boolean).join(', ');
+
+/** The coordinator's Direction card (mockup F3, after): a waiting draft with Edit and Start (⌘↩), or a started run's
+ *  report under "Act, then report". */
+export function DirectionCard({ core, t, session, connected, sessions }: { core: CoreClient; t: T; session: Session; connected: boolean; sessions: Session[] }) {
+  const { place } = useTasks(core, session.project, connected, sessions);
+  const d = place?.direction;
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [fields, setFields] = useState({ goal: '', done: '', judge: '', stop: '' });
+  const [hidden, setHidden] = useState<number | null>(null); // a report the user closed (its `at`)
+  const box = useRef<HTMLDivElement>(null);
+  const waits = !!d && !d.started;
+  const judge = d?.judge !== undefined ? d.judge : (place?.judge ?? place?.judge_found ?? '');
+  const start = async () => {
+    if (!d || busy || !fit) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      if (editing && fields.judge !== judge) await setPlace(core, session.project, 'direction-judge', fields.judge);
+      const edits = editing ? { text: fields.goal, accept: fields.done.split('\n').map((x) => x.trim()).filter(Boolean), due: fields.stop } : {};
+      await core.request({ op: 'task', operation: 'direction-start', project: session.project, ...edits });
+      setEditing(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  // The core's own checks (ledger/goal.rs), so Start never sends what it refuses: HH:MM, at most 8 done lines.
+  const lines = fields.done.split('\n').filter((x) => x.trim());
+  const fit = !editing || ((!fields.stop.trim() || /^([01]\d|2[0-3]):[0-5]\d$/.test(fields.stop.trim())) && lines.length <= 8);
+  const startRef = useRef(start);
+  startRef.current = start;
+  // ⌘↩ starts it while the focus is in the card, or nowhere in particular (the composer keeps its own ⌘↩).
+  useEffect(() => {
+    if (!waits) return;
+    const on = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || !e.metaKey || e.shiftKey || e.altKey || e.isComposing) return;
+      const a = document.activeElement;
+      if (a && a !== document.body && !box.current?.contains(a)) return;
+      e.preventDefault();
+      void startRef.current();
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, [waits]);
+  if (!d || d.ended || (d.started && !d.report) || (d.report && hidden === d.at)) return null;
+  const edit = () => (setFields({ goal: d.goal, done: (d.done ?? []).join('\n'), judge, stop: d.stop ?? '' }), setEditing(true));
+  const budget = [t('goal.card.seats', { n: place?.cap ?? 4 }), place?.turn_budget === 0 ? null : t('goal.card.turns', { n: place?.turn_budget ?? 150 }), d.stop ? t('goal.card.stop', { at: d.stop }) : null].filter(Boolean).join(' · ');
+  return (
+    <div className="coord-after" data-direction={waits ? 'waits' : 'report'}>
+      <p className="coord-line" role="status">
+        <GoalIcon />
+        <span>{t(waits ? 'goal.line.card' : 'goal.line.report')}</span>
+      </p>
+      <div className="dir-card" ref={box} role="group" aria-label={t('goal.card.title')}>
+        <div className="dir-head">
+          <GoalIcon />
+          <b>{t('goal.card.title')}</b>
+          <span className="dim">{t(waits ? 'goal.card.waits' : 'goal.card.started')}</span>
+        </div>
+        <dl className="dir-rows">
+          <dt>{t('goal.card.goal')}</dt>
+          <dd>{editing ? <input aria-label={t('goal.card.goal')} value={fields.goal} maxLength={300} onChange={(e) => setFields({ ...fields, goal: e.target.value })} /> : d.goal}</dd>
+          <dt>{t('goal.card.done')}</dt>
+          <dd>
+            {editing ? (
+              <textarea aria-label={t('goal.card.done')} rows={3} value={fields.done} onChange={(e) => setFields({ ...fields, done: e.target.value })} />
+            ) : (
+              <ul>
+                {(d.done ?? []).map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+            )}
+          </dd>
+          <dt>{t('goal.card.judge')}</dt>
+          <dd>
+            {editing ? (
+              <input aria-label={t('goal.card.judge')} className="mono" value={fields.judge} maxLength={300} onChange={(e) => setFields({ ...fields, judge: e.target.value })} />
+            ) : judge ? (
+              <>
+                <code>{judge}</code> <span className="dim">{t(d.judge !== undefined ? 'goal.card.judgeSet' : 'goal.card.judgeRules')}</span>
+              </>
+            ) : (
+              t('lead.rules.none')
+            )}
+          </dd>
+          <dt>{t('goal.card.budget')}</dt>
+          <dd>{editing ? <span>{budget} <input aria-label={t('goal.card.stopAt')} className="dir-stop" placeholder="07:00" value={fields.stop} maxLength={5} onChange={(e) => setFields({ ...fields, stop: e.target.value })} /></span> : budget}</dd>
+          <dt>{t('goal.card.asks')}</dt>
+          <dd>{place && asksOf(t, place)}</dd>
+        </dl>
+        <div className="dir-foot">
+          <span className="dim">{failed ? t('lead.way.failed') : t(waits ? 'goal.card.why' : 'goal.card.whyAct')}</span>
+          {waits ? (
+            <>
+              {!editing && (
+                <button type="button" className="btn" onClick={edit}>
+                  {t('goal.card.edit')}
+                </button>
+              )}
+              <button type="button" className="btn p dir-start" disabled={busy || !fit} onClick={() => void start()}>
+                {t('goal.card.start')} <KeyChip binding="Meta+Enter" bindings={{}} />
+              </button>
+            </>
+          ) : (
+            <button type="button" className="btn q" onClick={() => setHidden(d.at)}>
+              {t('lead.coord.notNow')}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

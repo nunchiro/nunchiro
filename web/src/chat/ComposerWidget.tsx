@@ -1,4 +1,6 @@
 // Chat: the composer widget (split out of App.tsx, needs 183).
+import { DIRECTION_STEP, dismissGoalChip, GoalChip, goalSignal, useGoalChipOff } from '../lead/goal'; // lead structure F3
+import { coordinates } from '../lead/coordinator';
 import { flushSync } from 'react-dom';
 import { PLAIN } from '../plainText';
 import { errorNote, notePlain, rawError, type Note } from '../errors';
@@ -93,6 +95,8 @@ const dockHeight = (el: HTMLDivElement | null) => {
 };
 
 /** The composer of the focused session, or of a pinned one (`pin`). Its send path is useComposerSend's. */
+const boxOf = (from: HTMLElement) => from.closest('.composer')?.querySelector<HTMLTextAreaElement>('.cbox textarea:not(.hoff-edit)') ?? null;
+
 export function ComposerWidget({ first, pin, composerHidden, pinned, current, termComposer, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, owner }: Props) {
   if (composerHidden) return null;
   const target = pin ? pinned(pin) : current;
@@ -107,6 +111,13 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
   const refused = useRefused(target?.id);
   const queued = useQueue(target?.id);
   const team = useTeamNow();
+  // Lead structure F3: the goal-run chip over the coordinator's composer, on fixed signals in the words about to go.
+  const goalOff = useGoalChipOff(target?.id);
+  const coordHere = !!target && coordinates(team, sessions, target);
+  const [goalHit, setGoalHit] = useState<string | null>(null); // the session whose words carry a goal run's signals now
+  const goalOn = !!target && !goalOff && coordHere && goalHit === target.id && !!drafts[target.id];
+  /** Enter, the send button and Set a judge: while the chip shows, the words go with the core's direction step. */
+  const goalStep = (box: HTMLTextAreaElement) => goalOn && box.value.trim() && !box.value.includes(DIRECTION_STEP.trim()) && (box.value += DIRECTION_STEP);
   const homed = useHomed(target?.id); // words that came home from the terminal (draftHome.ts)
   // ⌘Z (nunchiroWrites.ts): the line a take-back leaves, by session.
   const [undone, setUndone] = useState<{ id: string; text: string } | null>(null);
@@ -339,6 +350,20 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
           <small>{`${mcpAdded.kept ? `${t('composer.mcp.kept')} ` : ''}${t('composer.mcp.listed')}`}</small>
         </div>
       )}
+      {target && goalOn && (
+        <GoalChip
+          t={t}
+          onJudge={(from) => {
+            const box = boxOf(from);
+            if (box) (goalStep(box), void send(box, target));
+          }}
+          onJust={(from) => {
+            const box = boxOf(from);
+            dismissGoalChip(target.id);
+            if (box) void send(box, target);
+          }}
+        />
+      )}
       {/* v1b-05: paste and drop of images, and their chips */}
       <div className="cbox" {...composerDrop(images, target?.id)}>
         {target && <ImageChips chips={images.of(target.id)} error={images.error(target.id)} onRemove={(id) => images.remove(target.id, id)} />}
@@ -434,6 +459,7 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
             if (!target) return;
             if (givenBack[target.id]) setGivenBack(({ [target.id]: _, ...rest }) => rest); // typed over: it is the user's now
             const typed = !!el.value;
+            if (coordHere) setGoalHit(goalSignal(el.value, sessions.filter((s) => s.project === target.project && s.id !== target.id)) ? target.id : null); // a new state only when the answer changes
             setDrafts((d) => (!!d[target.id] === typed ? d : { ...d, [target.id]: typed })); // same answer: no new object, no re-render per key
             setDraft(target.id, el.value);
           }}
@@ -477,6 +503,7 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
             if (steer) return void steerNow(e.currentTarget, target);
             if (background) return void backgroundSend(e.currentTarget, target);
             if (answerCard(e.currentTarget)) return;
+            goalStep(e.currentTarget);
             void send(e.currentTarget, target);
           }}
         />
@@ -555,7 +582,7 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
             ) : (
               <button className="send" aria-label={t('composer.send')} onClick={(e) => {
                 const box = e.currentTarget.closest('.cbox')!.querySelector<HTMLTextAreaElement>('textarea:not(.hoff-edit)')!;
-                if (!answerCard(box)) void send(box, target);
+                if (!answerCard(box)) (goalStep(box), void send(box, target));
               }} disabled={!target || agentState(target) !== 'running' || !(drafts[target.id] || images.of(target.id).length || pendingEnter[target.id] || (handoff?.fork?.id ?? handoff?.from) === target.id)}>
                 <ChromeIcon name="arrow-up" size={16} />
               </button>

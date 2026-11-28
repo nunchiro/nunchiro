@@ -62,6 +62,7 @@ import { Icon as WidgetIcon } from '../layout/icons';
 import { teamWaiting } from '../tree/decisions';
 import { LevelChip } from '../lead/level'; // ticket 992
 import { coordinates, CoordinatorBadge, CoordinatorLine } from '../lead/coordinator'; // lead structure F1
+import { DirectionCard } from '../lead/goal'; // lead structure F3
 import { kindOf } from '../layout/model';
 import { useScrollKeep } from './scrollKeep';
 import { useSplitGlue } from '../split/useSplitGlue';
@@ -685,6 +686,8 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
       <ProblemCard t={t} core={core} session={current ?? null} connected={connected} onReplaced={(old, next) => (setTabs((t) => t.map((x) => (x === old ? next.id : x)).filter((x, i, a) => a.indexOf(x) === i)), setActive((a) => (a === old ? next.id : a)))} onOpen={(s) => open(s.id)} />
       <LimitBand t={t} core={core} session={current ?? null} />
       {current && <CoordinatorLine t={t} session={current} team={team} />}
+      {/* Lead structure F3: the goal run's Direction card, in the coordinator's own chat. */}
+      {current && coordinates(team, sessions, current) && <DirectionCard core={core} t={t} session={current} connected={connected} sessions={sessions} />}
       <SplitHost
         t={t}
         session={current}

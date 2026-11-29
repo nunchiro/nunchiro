@@ -1380,44 +1380,6 @@ impl Ledger {
             }
         })
     }
-
-    pub fn close(&self, id: &str, how: &str, now: u64) -> Result<Task, String> {
-        let kind = self.kind(id);
-        self.change(|s| {
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id)
-                .ok_or_else(|| format!("no task {id}"))?;
-            if t.closed.is_some() {
-                return Ok((t.clone(), false));
-            }
-            t.closed = Some(Closed {
-                at: now,
-                how: how.into(),
-            });
-            t.kind = t.kind.take().or(kind.clone());
-            t.updated = now;
-            let closed = t.clone();
-            // A task the core made for a new worktree, dropped before anyone sat on it, leaves no row (real-app look
-            // 11-17: a lead made its worktrees, then its own tasks, and the view read "2 dropped today").
-            if how == "dropped"
-                && closed.auto
-                // Its waiters read it as dropped and ask; gone, they would start as if it had landed.
-                && !s.tasks.iter().any(|w| w.closed.is_none() && w.after.contains(&closed.id))
-                && closed.seats.is_empty()
-                && closed.told.is_empty()
-                && closed.review.is_none()
-                // Ticket 1095: a package the lead filled keeps its task's row.
-                && self.file.parent().is_some_and(|home| {
-                    Packages::open(home).get(id).is_ok_and(|p| p.is_empty())
-                })
-            {
-                s.tasks.retain(|t| t.id != id);
-            }
-            Ok((closed, true))
-        })
-    }
 }
 
 /// The task's work is in its place: the user said yes to exactly these committed files, and the place's checkout

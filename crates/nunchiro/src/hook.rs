@@ -206,13 +206,8 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
             let sock = home.join("core.sock");
             let token = env::var("NUNCHIRO_TOKEN").unwrap_or_default();
             // The folders this seat can write: its start folder (never the shell's current one) and its grants.
-            let start = grants
-                .start
-                .clone()
-                .unwrap_or_else(|| nunchiro_core::team::Team::open(home).home());
-            let folders: Vec<std::path::PathBuf> = std::iter::once(start)
-                .chain(grants.granted.iter().cloned())
-                .collect();
+            let folders =
+                send_command::seat_folders(home, grants.start.as_deref(), &grants.granted);
             // What the card cannot show is not staged, and the run is refused.
             let out = match send_command::call(command, cwd.as_deref(), &folders) {
                 Err(e) => hook_output("deny", &format!("Home seat: {e}")),

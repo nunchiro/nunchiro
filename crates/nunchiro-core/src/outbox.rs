@@ -242,8 +242,14 @@ fn command(args: &Value) -> Result<Shown, String> {
     let program = get("program")?;
     one_line("program", &program["path"], 1000)?;
     hash("program", &program["sha256"])?;
-    if program.as_object().is_none_or(|o| o.len() != 2) {
-        return Err("`program` is its path and sha256 only".into());
+    if let Some(link) = program.get("link") {
+        one_line("program", link, 1000)?;
+    }
+    if program.as_object().is_none_or(|o| {
+        o.keys()
+            .any(|k| !["path", "sha256", "link"].contains(&k.as_str()))
+    }) {
+        return Err("`program` is its path, sha256 and link only".into());
     }
     for (path, f) in get("files")?
         .as_object()

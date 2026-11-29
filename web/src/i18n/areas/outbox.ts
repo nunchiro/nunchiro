@@ -37,7 +37,8 @@ declare module '../index' {
     'outbox.card.command': true;
     'outbox.card.bytes': true;
     'outbox.card.draftFile': true;
-    'outbox.card.attachment': true;
+    'outbox.card.file': true;
+    'outbox.field.program': true;
     'lead.note.outbox_yes': true;
     'lead.note.outbox_no': true;
     'lead.note.outbox_hand': true;
@@ -83,7 +84,8 @@ export const en = {
   'outbox.card.command': "The command that runs",
   'outbox.card.bytes': "{n} bytes",
   'outbox.card.draftFile': "draft",
-  'outbox.card.attachment': "attachment",
+  'outbox.card.file': "file",
+  'outbox.field.program': "Program",
   'lead.note.outbox_yes': "You approved the draft for {name}",
   'lead.note.outbox_no': "You discarded the draft for {name}",
   'lead.note.outbox_hand': "You opened the draft for {name} to send it yourself",

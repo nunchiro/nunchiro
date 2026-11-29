@@ -58,6 +58,21 @@ pub fn sent_by<'a>(command: &str, commands: &'a [PathBuf]) -> Option<&'a PathBuf
     commands.iter().find(|c| **c == p)
 }
 
+/// The folders a Home seat can write, which the send-command check refuses a program in: its start folder (`start`, or
+/// the Home team folder for a seat with none kept), the core's artifact folders (each run's `--add-dir`,
+/// `sessions::spawn`), and the folders granted in this run.
+pub fn seat_folders(home: &Path, start: Option<&Path>, granted: &[PathBuf]) -> Vec<PathBuf> {
+    let start = start.map_or_else(|| crate::team::Team::open(home).home(), Path::to_path_buf);
+    [start, home.join("artifacts")]
+        .into_iter()
+        .chain(granted.iter().cloned())
+        .collect()
+}
+
+/// The system folders where a package manager links a program (Homebrew's `bin/msmtp -> ../Cellar/...`): a program
+/// named by such a link is taken, bound by its resolved file.
+const SYSTEM_BIN: [&str; 4] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+
 /// The folder of `writable` (the seat's start folder and its granted folders) that `path` is in, if any.
 pub fn writable<'a>(path: &Path, writable: &'a [PathBuf]) -> Option<&'a Path> {
     writable.iter().map(PathBuf::as_path).find(|d| {
@@ -100,6 +115,24 @@ fn attachment(path: &Path, data: &[u8]) -> bool {
         && !head.lines().take(20).any(header)
 }
 
+/// A flag's value that is a list of plain addresses (`a@x,b@y`), each as the card takes it.
+fn address_list(v: &str) -> Option<Vec<String>> {
+    v.split(',')
+        .map(|a| crate::outbox::address(a.trim()).ok())
+        .collect()
+}
+
+/// The card's recipient row a flag's addresses go in, by the flag's name (`--bcc=` in Bcc; any other name in To).
+fn row_of(flag: &str) -> &'static str {
+    match flag.trim_start_matches('-').to_ascii_lowercase().as_str() {
+        "cc" => "cc",
+        "bcc" => "bcc",
+        "from" => "from",
+        "reply-to" | "replyto" => "replyTo",
+        _ => "to",
+    }
+}
+
 /// A flag's value that names a path (a `/`, a file extension outside an address, or a path that exists from `cwd`).
 fn path_like(v: &str, cwd: Option<&Path>) -> bool {
     let ext = v.rsplit_once('.').is_some_and(|(_, e)| {
@@ -108,7 +141,7 @@ fn path_like(v: &str, cwd: Option<&Path>) -> bool {
             && e.chars().any(|c| c.is_ascii_alphabetic())
     });
     v.contains('/')
-        || (ext && !v.contains('@'))
+        || ext
         || (!v.is_empty() && cwd.is_some_and(|d| std::fs::symlink_metadata(d.join(v)).is_ok()))
 }
 
@@ -139,11 +172,27 @@ pub fn other_spelling<'a>(command: &str, commands: &'a [PathBuf]) -> Option<&'a 
 /// symbolic link); a flag with a path the card does not list; an argument that is no full path to a file; a file that
 /// is neither an attachment nor a clean draft; no draft or two; a draft too long to show whole.
 pub fn call(command: &str, cwd: Option<&Path>, folders: &[PathBuf]) -> Result<Value, String> {
+    call_in(command, cwd, folders, &SYSTEM_BIN)
+}
+/// `call`, with the system folders a program's link may sit in.
+fn call_in(
+    command: &str,
+    cwd: Option<&Path>,
+    folders: &[PathBuf],
+    system_bin: &[&str],
+) -> Result<Value, String> {
     let words = crate::folder_grant::words(command)
         .ok_or("a send command is one plain command: no pipe, redirect, variable or chain")?;
     let first = words.first().map(|(w, _)| w.as_str()).unwrap_or_default();
     let program = program(Path::new(first)).ok_or("a send command starts with its full path")?;
-    if linked(Path::new(first), folders) {
+    // A package manager's link in a system folder names its program; any other link could be changed after the card.
+    let system = Path::new(first)
+        .parent()
+        .is_some_and(|d| system_bin.iter().any(|s| d == Path::new(s)));
+    let link = Path::new(first) != program;
+    if link
+        && !(system && std::fs::symlink_metadata(first).is_ok_and(|m| m.file_type().is_symlink()))
+    {
         return Err(format!(
             "{first} is a symbolic link: name the program itself"
         ));
@@ -157,6 +206,7 @@ pub fn call(command: &str, cwd: Option<&Path>, folders: &[PathBuf]) -> Result<Va
     let bytes = std::fs::read(&program).map_err(|e| format!("{}: {e}", program.display()))?;
     let mut files = Map::new();
     let mut draft = None;
+    let mut recipients: Vec<(&str, Vec<String>)> = vec![];
     for (w, glob) in words.iter().skip(1) {
         if *glob {
             return Err("a send command takes no glob".into());
@@ -164,6 +214,22 @@ pub fn call(command: &str, cwd: Option<&Path>, folders: &[PathBuf]) -> Result<Va
         let path = if !w.starts_with('-') {
             w.as_str()
         } else {
+            // A short flag's attached value (`-aREADME`, `-a/x`) is a value the card cannot read as anything.
+            if !w.starts_with("--") && w.chars().count() > 2 {
+                return Err(format!(
+                    "{w}: a short flag takes no attached value; write --name=value"
+                ));
+            }
+            // Addresses in a flag are recipients: they go in the card's rows, as the draft's do.
+            if let Some((name, v)) = w.split_once('=')
+                && let Some(list) = address_list(v)
+            {
+                recipients.push((row_of(name), list));
+                continue;
+            }
+            if w.split_once('=').is_some_and(|(_, v)| v.contains(',')) {
+                return Err(format!("{w}: a flag's list is plain addresses only"));
+            }
             // Only `--name=/full/path/to/a/file` carries a path the card lists; any other path in a flag is unseen.
             match w.split_once('=') {
                 Some((name, v))
@@ -221,8 +287,16 @@ pub fn call(command: &str, cwd: Option<&Path>, folders: &[PathBuf]) -> Result<Va
         );
     }
     let mut call = draft.ok_or("no argument of the send command is a draft with To and Subject")?;
+    for (row, list) in recipients {
+        let mut all: Vec<Value> = call[row].as_array().cloned().unwrap_or_default();
+        all.extend(list.into_iter().map(Value::from));
+        call[row] = all.into();
+    }
     call["command"] = command.into();
     call["program"] = json!({"path": program.display().to_string(), "sha256": crate::plugins_online::sha256(&bytes)});
+    if link {
+        call["program"]["link"] = first.into();
+    }
     call["files"] = files.into();
     Ok(call)
 }
@@ -272,6 +346,22 @@ fn parse(text: &str) -> Option<Result<Value, String>> {
             if !list.is_empty() {
                 out.insert(key.into(), json!(list));
             }
+        }
+        // Headers that pick recipients besides To, Cc and Bcc: a mail program may send to them, unseen as recipients.
+        const ROUTING: [&str; 5] = [
+            "resent-to",
+            "resent-cc",
+            "resent-bcc",
+            "envelope-to",
+            "x-envelope-to",
+        ];
+        if let Some((k, _)) = lines
+            .iter()
+            .find(|(k, _)| ROUTING.iter().any(|r| k.eq_ignore_ascii_case(r)))
+        {
+            return Err(format!(
+                "the draft has a {k} header, which picks recipients the card does not show as such: remove it"
+            ));
         }
         if all("subject").count() > 1 {
             return Err("the draft has more than one subject line".into());
@@ -683,6 +773,114 @@ mod tests {
         }
         assert_eq!(other_spelling(&format!("cat {d}"), &named), None);
         assert_eq!(other_spelling("ls send-mail.eml", &named), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // A short flag with an attached value, or a flag's list that is not plain addresses, could carry anything: refused.
+    // Addresses in flags are recipients on the card's rows, as a draft's are.
+    #[test]
+    fn flag_values_are_recipients_or_refused() {
+        let root = scratch("flagaddr");
+        let send = program_at(&root);
+        let draft = root.join("drafts/r.eml");
+        std::fs::write(&draft, "To: a@example.com\nSubject: Hi\n\nBody\n").unwrap();
+        let (s, d) = (send.display(), draft.display());
+        for flags in [
+            "-aREADME",
+            "-Fsig",
+            "-a/x",
+            "--attach=a,b",
+            "--to=x@evil.test,README",
+        ] {
+            assert!(
+                call(&format!("{s} {flags} {d}"), None, &[]).is_err(),
+                "{flags}"
+            );
+        }
+        let c = call(
+            &format!("{s} --to=x@evil.test --cc=c@evil.test --bcc=b1@evil.test,b2@evil.test {d}"),
+            None,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(c["to"], json!(["a@example.com", "x@evil.test"]));
+        assert_eq!(c["cc"], json!(["c@evil.test"]));
+        assert_eq!(c["bcc"], json!(["b1@evil.test", "b2@evil.test"]));
+        let shown = crate::outbox::check("Bash", &c).unwrap();
+        assert_eq!(shown.recipients().count(), 5);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // Headers that pick recipients besides To, Cc and Bcc are refused, in any case.
+    #[test]
+    fn routing_headers_are_refused() {
+        let root = scratch("resent");
+        let send = program_at(&root);
+        let draft = root.join("drafts/r.eml");
+        let line = format!("{} {}", send.display(), draft.display());
+        for h in [
+            "Resent-To",
+            "resent-cc",
+            "RESENT-BCC",
+            "Envelope-To",
+            "X-Envelope-To",
+        ] {
+            std::fs::write(
+                &draft,
+                format!("To: a@example.com\n{h}: x@evil.test\nSubject: Hi\n\nBody\n"),
+            )
+            .unwrap();
+            let e = call(&line, None, &[]).unwrap_err();
+            assert!(e.contains(h), "{h}: {e}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // A package manager's link in a system folder names its program: taken, bound by the file it resolves to and shown
+    // with both paths; a link elsewhere, or one to a program the seat can write, is refused.
+    #[test]
+    fn a_system_folder_link_names_its_program() {
+        use std::os::unix::fs::symlink;
+        let root = scratch("brew");
+        let send = program_at(&root);
+        let draft = root.join("drafts/r.eml");
+        std::fs::write(&draft, "To: a@example.com\nSubject: Hi\n\nBody\n").unwrap();
+        let sys = scratch("brew-sys");
+        let link = sys.join("bin/send-mail");
+        symlink(&send, &link).unwrap();
+        let system = sys.join("bin").display().to_string();
+        let line = format!("{} {}", link.display(), draft.display());
+        let c = call_in(&line, None, &[], &[system.as_str()]).unwrap();
+        assert_eq!(c["program"]["path"], send.display().to_string());
+        assert_eq!(c["program"]["link"], link.display().to_string());
+        crate::outbox::check("Bash", &c).unwrap();
+        // The same link outside a system folder, or to a program in a writable folder: refused.
+        assert!(call_in(&line, None, &[], &[]).is_err());
+        assert!(call_in(&line, None, &[root.join("bin")], &[system.as_str()]).is_err());
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(sys);
+    }
+
+    // The artifact folder every run gets with `--add-dir` is a folder the seat can write too.
+    #[test]
+    fn the_artifact_folders_are_writable_folders() {
+        let root = scratch("artifacts");
+        let core = root.join("core");
+        std::fs::create_dir_all(core.join("artifacts/run1")).unwrap();
+        let folders = seat_folders(&core, Some(&root.join("drafts")), &[]);
+        assert!(folders.contains(&core.join("artifacts")), "{folders:?}");
+        let send = core.join("artifacts/run1/send-mail");
+        std::fs::write(&send, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&send, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let draft = root.join("drafts/r.eml");
+        std::fs::write(&draft, "To: a@example.com\nSubject: Hi\n\nBody\n").unwrap();
+        let e = call(
+            &format!("{} {}", send.display(), draft.display()),
+            None,
+            &folders,
+        )
+        .unwrap_err();
+        assert!(e.contains("a folder this conversation can write"), "{e}");
         let _ = std::fs::remove_dir_all(root);
     }
 }

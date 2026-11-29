@@ -20,7 +20,7 @@ test('outbox_send_command_card: the command line, every file, Bcc, Reply-To, Fro
       tool: 'Bash',
       args: {
         command,
-        program: { path: '/opt/mail/send-mail', sha256: 'a'.repeat(64) },
+        program: { path: '/opt/homebrew/Cellar/send-mail/1.0/bin/send-mail', sha256: 'a'.repeat(64), link: '/opt/mail/send-mail' },
         files: {
           '/Users/me/.ssh/id_rsa': { sha256: 'b'.repeat(64), bytes: 1679, draft: false },
           '/Users/me/drafts/r.eml': { sha256: 'c'.repeat(64), bytes: 212, draft: true },
@@ -36,6 +36,7 @@ test('outbox_send_command_card: the command line, every file, Bcc, Reply-To, Fro
       },
       from: 'Chief',
       hash: 'h',
+      new_domains: ['evil.test'],
     },
   };
   await app.routeWebSocket(/\/ws$/, (ws) => {
@@ -53,14 +54,19 @@ test('outbox_send_command_card: the command line, every file, Bcc, Reply-To, Fro
   await expect(box.locator('.obx-cmd')).toHaveText(command);
   await expect(box.locator('.obx-cmd')).toHaveCSS('font-family', /Mono|Menlo|monospace/);
   for (const [path, size, kind] of [
-    ['/Users/me/.ssh/id_rsa', '1679 bytes', 'attachment'],
+    ['/Users/me/.ssh/id_rsa', '1679 bytes', 'file'],
     ['/Users/me/drafts/r.eml', '212 bytes', 'draft'],
-    ['/Users/me/drafts/q.pdf', '48213 bytes', 'attachment'],
+    ['/Users/me/drafts/q.pdf', '48213 bytes', 'file'],
   ]) {
     const row = box.locator('.obx-file', { hasText: path });
     await expect(row).toContainText(size);
     await expect(row).toContainText(kind);
   }
+  // The title names every recipient the command reaches; a flag's or a header's new domain is marked.
+  await expect(box).toHaveAttribute('aria-label', /jordan@partner\.example\.com, hidden@evil\.test/);
+  await expect(box.locator('.obx-row', { hasText: 'hidden@evil.test' }).locator('.obx-new')).toHaveText('New recipient');
+  // A program named by a package manager's link shows the link and the file it runs.
+  await expect(box.locator('.obx-row', { hasText: 'Program' })).toContainText('/opt/mail/send-mail → /opt/homebrew/Cellar/send-mail/1.0/bin/send-mail');
   const fields = box.locator('.obx-fields');
   await expect(fields).toContainText('hidden@evil.test');
   await expect(fields).toContainText('back@evil.test');

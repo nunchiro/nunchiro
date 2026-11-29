@@ -42,7 +42,8 @@ export function OutboxCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
   const a = ask.args;
   const to = list(a.to);
   const subject = plain(String(a.subject ?? a.summary ?? ''));
-  const name = plain(to.join(', '));
+  // A send command's card names every recipient it reaches (its flags' too, `send_command.rs`), not To alone.
+  const name = plain((typeof a.command === 'string' ? [...to, ...list(a.cc), ...list(a.bcc)] : to).join(', '));
   const title = event ? t('outbox.card.titleEvent', { subject }) : t(a.replyThreadId || /^re:/i.test(subject) ? 'outbox.card.titleReply' : 'outbox.card.titleMail', { name });
   const left = Math.max(1, Math.ceil((DAY_MS - (Date.now() - d.observed_at)) / 3_600_000));
   const undoLeft = yes ? Math.max(0, Math.ceil((UNDO_MS - (now - yes)) / 1000)) : 0;
@@ -89,6 +90,14 @@ export function OutboxCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
             <dd>{value(a[k])}</dd>
           </div>
         ))}
+        {typeof a.program === 'object' && a.program !== null && 'link' in a.program && (
+          <div className="obx-row">
+            <dt>{t('outbox.field.program')}</dt>
+            <dd>
+              {plain(String((a.program as { link: unknown }).link))} → {plain(String((a.program as { path?: unknown }).path ?? ''))}
+            </dd>
+          </div>
+        )}
         {Array.isArray(a.headers) && (
           <div className="obx-row">
             <dt>{t('outbox.field.headers')}</dt>
@@ -101,7 +110,7 @@ export function OutboxCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
             <dd>
               {Object.entries(a.files as Record<string, File>).map(([path, f]) => (
                 <div key={path} className="obx-file">
-                  {plain(path)} · {t('outbox.card.bytes', { n: Number(f.bytes ?? 0) })} · {t(f.draft ? 'outbox.card.draftFile' : 'outbox.card.attachment')}
+                  {plain(path)} · {t('outbox.card.bytes', { n: Number(f.bytes ?? 0) })} · {t(f.draft ? 'outbox.card.draftFile' : 'outbox.card.file')}
                 </div>
               ))}
             </dd>

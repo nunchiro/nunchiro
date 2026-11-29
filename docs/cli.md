@@ -760,10 +760,13 @@ A send command (a program the user names in a message typed to the Home seat as 
 Settings as `home.send_commands`) goes through the same card. Its run is refused until the user's yes: the seat's hook
 stages a card that shows the command line exactly as it runs, the program and every file it names (path and size), and
 the one draft whole (every header, the whole body). The program and every file are bound by their hashes. What the card
-cannot show is not staged, and the run is refused: a program or file that is a symbolic link, a program in the seat's
-start folder or a granted folder, a flag that names a path other than `--name=/full/path/to/a/file`, a file that is
-neither an attachment (pdf, png, jpg, jpeg, gif, heic, csv, xlsx, docx, pptx, zip or txt, with nothing in it that reads
-as a message) nor a clean draft, two drafts, or a draft over 8000 characters. Not shown or bound: configuration the
+cannot show is not staged, and the run is refused: a program or file that is a symbolic link (except a program linked
+from /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin, shown with the file it runs), a program in the seat's start
+folder, its artifact folder or a granted folder, a short flag with an attached value, a flag that names a path other
+than `--name=/full/path/to/a/file`, a file that is neither a listed file (pdf, png, jpg, jpeg, gif, heic, csv, xlsx,
+docx, pptx, zip or txt, with nothing in it that reads as a message) nor a clean draft, two drafts, a draft with a
+Resent-To, Resent-Cc, Resent-Bcc, Envelope-To or X-Envelope-To header, or a draft over 8000 characters. Addresses in a
+flag (`--bcc=a@x`) are recipients on the card. Not shown or bound: configuration the
 program reads by itself (`~/.mailrc`, `~/.msmtprc`, a script it sources); name only a program whose configuration the
 seat cannot write. Another spelling of the command (`env`, `sh -c`, the bare name) is refused; a script that calls it
 gets Claude's own permission prompt. In Full access, shell included the hook stays out.

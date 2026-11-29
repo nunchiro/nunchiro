@@ -1352,6 +1352,164 @@ pub(crate) fn open_seat(
     })
 }
 
+/// Ticket 1096: a new conversation as the lead's seat. A live old seat hands over first (`Fresh::Handover`): it
+/// gets one prompt, and is closed once that turn ends; the wait takes the registry lock only to look. Only then does
+/// the new seat open, so there is never a second live seat for the same teammate. Past `wait` the old seat stays
+/// open, nothing new starts, and the error says so (the window offers `Fresh::Close`).
+pub(crate) fn fresh_lead(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    id: &str,
+    how: Fresh,
+    wait: std::time::Duration,
+) -> Result<Opened, String> {
+    if !HANDING
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?
+        .insert(id.to_string())
+    {
+        return Err("a new conversation is already being opened".into());
+    }
+    let _one = Handing(id.to_string());
+    let lock = || {
+        registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())
+    };
+    let home = lock()?.home().to_path_buf();
+    let mate = Team::open(&home)
+        .list()?
+        .into_iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| format!("no teammate {id}"))?;
+    if !mate.lead && how != Fresh::Now {
+        return Err(format!("{} does not lead a place", mate.name));
+    }
+    let handed = |seat: &str, on: bool| {
+        if let Ok(mut set) = HANDED_OVER.lock() {
+            let _ = if on {
+                set.insert(seat.to_string())
+            } else {
+                set.remove(seat)
+            };
+        }
+    };
+    // The new seat opens at the old one's level (a teammate's seat a task opened at Deep stays Deep; a lead keeps
+    // its own, `open_seat`) and keeps the session that started the old one (a worker's Lead).
+    let (old, how, level, parent) = {
+        let mut sessions = lock()?;
+        let old = sessions.seat_of(id);
+        let asked = how;
+        let how = match how {
+            Fresh::Now
+                if hands_over(&mate) && old.as_ref().is_some_and(|o| !sessions.seat_busy(o)) =>
+            {
+                Fresh::Handover
+            }
+            Fresh::Now => Fresh::Close,
+            how => how,
+        };
+        let (level, parent) = match &old {
+            Some(old) => {
+                let seat = sessions.session_of(old)?;
+                // Round 6: no one-press for a seat whose conversation could not be continued afterwards (an ACP
+                // agent without `loadSession` keeps no conversation id, and an ended ACP run's chat is not kept
+                // either): the press would lose it, with no Undo. Ticket 1096's own handover and close are as
+                // they were.
+                if asked == Fresh::Now && seat.agent_session_id.is_none() {
+                    return Err("this agent cannot continue an old conversation, so a new one would lose this one".into());
+                }
+                (seat.level, seat.parent)
+            }
+            None => (sessions.last_seat_level(id), None),
+        };
+        // Round 2: the choice and the close in this one lock, and by `end_seat`. In two locks an agent that exited
+        // in between was closed as an ended session, and its row left History ten seconds later.
+        if how == Fresh::Close
+            && let Some(old) = &old
+        {
+            sessions.end_seat(old)?;
+            handed(old, false);
+        }
+        (old, how, level, parent)
+    };
+    let old_seat = old.clone();
+    if let Some(old) = old {
+        match how {
+            Fresh::Close | Fresh::Now => {}
+            Fresh::Handover => {
+                // One handover prompt per old seat: one it already took is not sent again. A Home lead gets none (it
+                // hands nothing over), but a busy one is still waited for, never closed mid-turn.
+                let prompt = hands_over(&mate);
+                if prompt && !HANDED_OVER.lock().is_ok_and(|set| set.contains(&old)) {
+                    lock()?.prompt_as_user(&old, HANDOVER.into())?;
+                }
+                let until = std::time::Instant::now() + wait;
+                loop {
+                    {
+                        let mut sessions = lock()?;
+                        // Ended or closed meanwhile (its own exit, the owner's Close): nothing left to close.
+                        if sessions.seat_of(id).as_deref() != Some(old.as_str()) {
+                            handed(&old, false);
+                            break;
+                        }
+                        if sessions.seat_idle(&old) {
+                            sessions.end_seat(&old)?;
+                            handed(&old, false);
+                            break;
+                        }
+                    }
+                    if std::time::Instant::now() >= until {
+                        // A prompt still waiting in the queue is taken back, so a Lead left open is not told it is
+                        // closed. One already typed in cannot be: it is remembered, and the line says what follows.
+                        let withdrawn = {
+                            let mut sessions = lock()?;
+                            let queued = sessions
+                                .session_of(&old)?
+                                .send_queue
+                                .iter()
+                                .find(|q| q.content == HANDOVER && q.status == "queued")
+                                .map(|q| q.id.clone());
+                            queued.is_some_and(|send| {
+                                sessions
+                                    .handle(crate::api::Request::CancelSend {
+                                        id: old.clone(),
+                                        send,
+                                    })
+                                    .is_ok()
+                            })
+                        };
+                        let withdrawn = withdrawn || !prompt;
+                        handed(&old, !withdrawn);
+                        return Err(format!(
+                            "{} did not finish its turn within {} minutes, so it is still open and no new conversation started; {}",
+                            mate.name,
+                            wait.as_secs().div_ceil(60),
+                            if withdrawn {
+                                LATE_WITHDRAWN
+                            } else {
+                                LATE_HANDED
+                            }
+                        ));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            }
+        }
+    }
+    let opened = open_seat(registry, id, None, level, Opener::Fresh(parent, None))?;
+    // The new Lead reads the old one's handoff: it takes over the old seat's outside-read mark.
+    if let Some(old) = old_seat
+        && let Some(source) = lock()?.read_outside(&old)
+        && let Err(e) = crate::team::mark_outside(&home, &opened.session.id, source)
+    {
+        eprintln!(
+            "session {}: outside read not carried over: {e}",
+            opened.session.id
+        );
+    }
+    Ok(opened)
+}
+
 /// The window's team ops.
 pub fn window(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,

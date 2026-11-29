@@ -4,7 +4,8 @@ SOURCE/NOT_SOURCE, `#[cfg(test)]` code left out) with more than 100 code lines, 
 
 Code lines are clippy::too_many_lines' kind: lines from the function's `{` to its `}` that hold code, not blank and
 not only a comment. Peer: clippy's too_many_lines (100), which runs only with a build; this one runs in the
-pull-request lint job, which has no build. Usage: fn-sizes.py [root]; prints one line per function, longest first.
+pull-request lint job, which has no build. Usage: fn-sizes.py [--all] [root]; prints one line per function over 100
+lines, longest first; with --all, every function with its count (the ratchet reads whether a function still exists).
 """
 import re
 import subprocess
@@ -112,7 +113,10 @@ def self_test():
 def main():
     if sys.argv[1:] == ["--self-test"]:
         self_test(); print("fn-sizes: self-test ok"); return
-    root = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
+    args = sys.argv[1:]
+    every = args[:1] == ["--all"]
+    args = args[1:] if every else args
+    root = Path(args[0] if args else ".")
     # the scorecard next to this copy of the script (the base commit's in CI), never the tree under count: a pull
     # request must not change which files the rule reads
     sys.path.insert(0, str(Path(__file__).resolve().parent / "measure"))
@@ -128,7 +132,7 @@ def main():
             # shortcut: two functions of one name in one file share a key (the longer counts), so a new one can grow
             # up to a listed one's number unseen; key by impl too if that is ever used to dodge the rule
             key = f"{p}::{name}"
-            if n > LIMIT: rows[key] = max(rows.get(key, 0), n)
+            if n > LIMIT or every: rows[key] = max(rows.get(key, 0), n)
     for key, n in sorted(rows.items(), key=lambda r: (-r[1], r[0])):
         print(n, key)
 

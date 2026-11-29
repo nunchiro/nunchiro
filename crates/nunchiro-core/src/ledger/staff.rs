@@ -15,6 +15,7 @@ pub(crate) fn staff_plan(
     asked_effort: Option<String>,
     asked_account: Option<String>,
     asked_kind: Option<crate::api::AgentKind>,
+    by: Option<&str>,
 ) -> crate::api::Response {
     // Every seat for a goal run's work passes the run's gate: none while its direction waits, none after its stop
     // (the user's `task staff` and the core's own Reviewers alike).
@@ -59,7 +60,7 @@ pub(crate) fn staff_plan(
         }
     }
     let folder = folder_of(task, path)?;
-    seat_gates(registry, &ledger, task, &role)?;
+    seat_gates(registry, &ledger, task, &role, by)?;
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does (`team::open_seat`): standard
     // when none is asked, the level table gives model and effort. A role with its own model keeps it (it
     // was the agent's own default before, the strongest and dearest model).
@@ -299,6 +300,7 @@ fn seat_gates(
     ledger: &Ledger,
     task: &Task,
     role: &crate::roles::Role,
+    by: Option<&str>,
 ) -> Result<(), String> {
     let all = ledger.list()?;
     let sessions = registry
@@ -316,6 +318,7 @@ fn seat_gates(
             &name,
             crate::roles::read_only_args(role.kind),
             crate::queue::now_ms(),
+            by,
         );
     }
     Ok(())

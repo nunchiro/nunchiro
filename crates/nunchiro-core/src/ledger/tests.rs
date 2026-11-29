@@ -292,30 +292,113 @@ fn a_seat_is_read_only_by_its_launch_and_a_resume_keeps_one_writer() {
         &["-s".into(), "read-only".into()]
     ));
     let (codex, claude) = (AgentKind::Codex, AgentKind::Claude);
-    staffed("t-ro", "Reviewer · keys", vec![], 1_000);
-    assert!(!take_staffed("t-ro", "Reviewer · other", codex, &[], 2_000));
+    staffed("t-ro", "Reviewer · keys", vec![], 1_000, None);
+    assert!(!take_staffed(
+        "t-ro",
+        "Reviewer · other",
+        codex,
+        &[],
+        2_000,
+        None
+    ));
     assert!(
-        !take_staffed("t-ro", "Reviewer · keys", claude, &[], 2_000),
+        !take_staffed("t-ro", "Reviewer · keys", claude, &[], 2_000, None),
         "a Claude start"
     );
     assert!(
-        !take_staffed("t-ro", "Reviewer · keys", codex, &["-s".into()], 2_000),
+        !take_staffed(
+            "t-ro",
+            "Reviewer · keys",
+            codex,
+            &["-s".into()],
+            2_000,
+            None
+        ),
         "other args"
     );
-    assert!(take_staffed("t-ro", "Reviewer · keys", codex, &[], 2_000));
+    assert!(take_staffed(
+        "t-ro",
+        "Reviewer · keys",
+        codex,
+        &[],
+        2_000,
+        None
+    ));
     assert!(
-        !take_staffed("t-ro", "Reviewer · keys", codex, &[], 3_000),
+        !take_staffed("t-ro", "Reviewer · keys", codex, &[], 3_000, None),
         "taken once"
     );
     // One note per task and name: a second staffing replaces the first.
-    staffed("t-ro", "Reviewer · keys", vec![], 4_000);
-    staffed("t-ro", "Reviewer · keys", vec![], 5_000);
-    assert!(take_staffed("t-ro", "Reviewer · keys", codex, &[], 6_000));
-    assert!(!take_staffed("t-ro", "Reviewer · keys", codex, &[], 6_000));
-    staffed("t-ro", "Reviewer · keys", vec![], 1_000);
+    staffed("t-ro", "Reviewer · keys", vec![], 4_000, None);
+    staffed("t-ro", "Reviewer · keys", vec![], 5_000, None);
+    assert!(take_staffed(
+        "t-ro",
+        "Reviewer · keys",
+        codex,
+        &[],
+        6_000,
+        None
+    ));
+    assert!(!take_staffed(
+        "t-ro",
+        "Reviewer · keys",
+        codex,
+        &[],
+        6_000,
+        None
+    ));
+    staffed("t-ro", "Reviewer · keys", vec![], 1_000, None);
     assert!(
-        !take_staffed("t-ro", "Reviewer · keys", codex, &[], 1_000 + 11 * 60_000),
+        !take_staffed(
+            "t-ro",
+            "Reviewer · keys",
+            codex,
+            &[],
+            1_000 + 11 * 60_000,
+            None
+        ),
         "ten minutes at most"
+    );
+    // Only the session that planned it takes it (or a start with no session: the user, the core itself).
+    staffed("t-ro", "Reviewer · keys", vec![], 20_000, Some("lead-a"));
+    assert!(
+        !take_staffed(
+            "t-ro",
+            "Reviewer · keys",
+            codex,
+            &[],
+            21_000,
+            Some("lead-b")
+        ),
+        "another session"
+    );
+    assert!(
+        take_staffed(
+            "t-ro",
+            "Reviewer · keys",
+            codex,
+            &[],
+            21_000,
+            Some("lead-a")
+        ),
+        "its planner"
+    );
+    staffed("t-ro", "Reviewer · keys", vec![], 22_000, Some("lead-a"));
+    assert!(
+        take_staffed("t-ro", "Reviewer · keys", codex, &[], 23_000, None),
+        "no session behind the start"
+    );
+    staffed("t-ro", "Reviewer · keys", vec![], 24_000, None);
+    assert!(
+        !take_staffed(
+            "t-ro",
+            "Reviewer · keys",
+            codex,
+            &[],
+            25_000,
+            Some("lead-b")
+        ),
+        "the user's, by a session"
     );
     // Claude's restriction counts only as its first two arguments: after a `--` it is no option.
     let after_dashes: Vec<String> = [

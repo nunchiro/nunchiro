@@ -487,6 +487,40 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
     // A second ask after the no-card yes says the same route again, for the same commit.
     let again = merge();
     assert_eq!(again["Ok"]["text"], yes["Ok"]["text"], "{again}");
+    // A stored route is said again only while the user's rules still give it: one stored for another branch is not.
+    let file = home.join("ledger.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    for t in stored["tasks"].as_array_mut().unwrap() {
+        if t["id"] == "t1" {
+            t["merge"]["into"] = json!("elsewhere");
+        }
+    }
+    fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+    let rechecked = merge();
+    let line = rechecked["Ok"]["text"].as_str().unwrap_or_default();
+    assert!(
+        line.contains("into main") && !line.contains("elsewhere"),
+        "{rechecked}"
+    );
+    // Changing "Into main: ask me" clears the no-card yes: the next ask raises the user's card.
+    user("main-ask", "on");
+    let listed = task(owner, json!({"operation":"list","project":proj}));
+    assert!(listed["Ok"]["tasks"][0]["merge"].is_null(), "{listed}");
+    let carded = merge();
+    assert!(carded["Ok"]["tasks"].is_array(), "{carded}");
+    // The rules are read again once the judge ends: "Into main: ask me" turned on while it ran means the card, never
+    // a no-card yes from the rules that were in force before.
+    user("main-ask", "off");
+    user("judge", "sleep 3");
+    let raced = std::thread::scope(|scope| {
+        let asked = scope.spawn(merge);
+        thread::sleep(Duration::from_millis(1000));
+        user("main-ask", "on");
+        asked.join().unwrap()
+    });
+    assert!(raced["Ok"]["tasks"].is_array(), "{raced}");
+    let listed = task(owner, json!({"operation":"list","project":proj}));
+    assert!(listed["Ok"]["tasks"][0]["merge"].is_null(), "{listed}");
     // A task's review is never its own leader's. A pass recorded as by its leader counts for no merge.
     let file = home.join("ledger.json");
     let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
@@ -633,7 +667,35 @@ fn the_open_tasks_follow_the_coordinator_and_a_closed_one_steps_down() {
         asked["Ok"]["tasks"].is_array(),
         "beta's merge raises the card: {asked}"
     );
-    // Beta closes: no session coordinates, the place says whose it was, and the window's team list carries it.
+    // A session cannot close the coordinator, itself included: that would clear the user's choice. It stays.
+    let by_session = raw(&home, &beta_token, json!({"op":"close","id":beta}));
+    assert!(
+        by_session["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("only the user closes it")),
+        "{by_session}"
+    );
+    // The tidy path too (`nunchiro session close <id> --why`): it never closes the coordinator itself. An empty one is
+    // refused; one with work asks the user on a card, and only the user's Close there closes it.
+    let tidied = raw(
+        &home,
+        &beta_token,
+        json!({"op":"session_tidy","id":beta,"why":"nothing left to do"}),
+    );
+    assert!(
+        tidied["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("only the user closes it"))
+            || tidied["Ok"]["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("Asked the owner")),
+        "{tidied}"
+    );
+    assert_eq!(
+        task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"]["coordinator"],
+        json!(beta)
+    );
+    // The user closes Beta: no session coordinates, the place says whose it was, and the window's team list carries it.
     raw(&home, owner, json!({"op":"close","id":beta}));
     let mut p = Value::Null;
     wait("the closed coordinator did not step down", || {
@@ -899,7 +961,8 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
             .as_str()
             .is_some_and(|e| e.contains("done by hand")
                 && e.contains("not exactly a merge of reviewed task work")
-                && e.contains("The user can end it (`nunchiro task direction-drop`)")),
+                && e.contains("The user can end it (`nunchiro task direction-drop`)")
+                && !e.contains("Before an unattended run")),
         "{by_hand}"
     );
     assert!(place()["direction"]["ended"].is_null());
@@ -966,9 +1029,11 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     assert!(d["started"].is_u64() && d["report"] == json!(true), "{d}");
     let early = task(&token, json!({"operation":"goal-done"}));
     assert!(
-        early["Err"].as_str().is_some_and(
-            |e| e.contains("fix before the act run") && e.contains("task direction-drop")
-        ),
+        early["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("fix before the act run")
+                && e.contains("task direction-drop")
+                && e.contains("\"Before an unattended run\" to Direction card")),
         "{early}"
     );
     assert!(place()["direction"]["ended"].is_null());

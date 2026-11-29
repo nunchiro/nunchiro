@@ -762,10 +762,9 @@ impl Ledger {
 
     /// The user's "Ask me before merging task work" for a place.
     pub fn set_ask_merge(&self, place: &Path, on: bool) -> Result<Place, String> {
-        self.change(|s| {
-            let p = s.places.entry(place.to_path_buf()).or_default();
+        self.set_rule(place, |p| {
             p.ask_merge = on;
-            Ok((p.clone(), true))
+            Ok(())
         })
     }
 

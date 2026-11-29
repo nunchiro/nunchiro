@@ -13,7 +13,7 @@
         "check": 1
       },
       "network": [],
-      "commit": "3c04da85d6ae460a7e29143aff819aeb37157c91",
+      "commit": "f45b288917614cfcc212effc89935bbd6bbe5477",
       "dir": "docs/api/examples/plugins/quiet-hours",
       "files": [
         {

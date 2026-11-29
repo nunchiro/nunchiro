@@ -90,7 +90,7 @@ test('lead_header_team_chip (990 c5, owner 11-17): a lead\'s seat wears a Lead t
   const card = team.locator('[data-way-card]');
   await expect(card).toContainText('Tell Main what you want. It creates a task, assigns your roles to it and asks you before a merge.');
   await expect(card.locator('[data-way-line]')).toContainText('Reviewers check each task automatically');
-  await expect(card.locator('.way-roles li')).toHaveText([/^BBuilderBuild the task in its worktree.*Claude$/, /^RReviewer.*$/]);
+  await expect(card.locator('.way-roles li')).toHaveText([/^BBuilderBuild the task in its worktree.*Claude$/, /^RReviewer.*$/, /^SScout.*Claude$/]);
   // The way is the user's to set (ticket 1099: in Settings > Team, from the card's Change); the card shows the stored value.
   await card.getByRole('button', { name: 'Change' }).click();
   await app.locator('.settings .place-sec').getByRole('radio', { name: 'Strict' }).click();

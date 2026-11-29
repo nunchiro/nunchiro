@@ -197,7 +197,8 @@ async function change(c: Locator, kind: Kind): Promise<boolean> {
   if (kind === 'switch') return (await c.click(), true);
   if (kind === 'select') {
     const now = await c.inputValue();
-    const other = await c.evaluate((s, now) => [...(s as HTMLSelectElement).options].find((o) => !o.disabled && o.value !== now)?.value ?? null, now);
+    // An option marked `data-action` opens something (Judge's Custom… opens a field) and sets no value: not a change.
+    const other = await c.evaluate((s, now) => [...(s as HTMLSelectElement).options].find((o) => !o.disabled && o.value !== now && !('action' in o.dataset))?.value ?? null, now);
     return other === null ? false : (await c.selectOption(other), true);
   }
   if (kind === 'number') {

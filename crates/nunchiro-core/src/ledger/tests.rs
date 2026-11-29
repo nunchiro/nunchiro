@@ -1138,6 +1138,7 @@ fn a_bot_never_reviews_its_own_task() {
     let (mut t, _) = Ledger::open(&home)
         .make(&home, None, "own", &[], false, 1)
         .unwrap();
+    let core = crate::sessions::Sessions::open(&home).unwrap();
     t.seats = vec![
         seat("b", true, Some("mina")),
         seat("r1", false, Some("mina")),

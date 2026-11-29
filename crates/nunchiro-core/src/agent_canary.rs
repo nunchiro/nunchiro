@@ -21,6 +21,10 @@ mod delivery;
 pub(crate) use delivery::{
     check_failed, enter_not_taken, overdue, seat_waits, sent, tick, trust, watched,
 };
+mod turn;
+pub(crate) use turn::{turn_folder, watch as turn_watch};
+#[cfg(test)]
+pub(crate) use {delivery::opt_in, turn::room as turn_room, turn::turn_now};
 
 const FILE: &str = "agent-canary.json";
 const READ_MAX: u64 = 64 << 10;
@@ -82,6 +86,10 @@ pub(crate) struct Record {
     pub submitted: bool,
     #[serde(default)]
     pub turn_end: bool,
+    /// VC1 part A (`turn`): the canary's own turn on the owner's default account ran for this agent version. Kept for
+    /// the same agent version across core builds and restarts, so it runs once per version.
+    #[serde(default)]
+    pub turn_run: bool,
 }
 type State = BTreeMap<String, Record>;
 
@@ -106,6 +114,8 @@ struct Kept {
     strikes: BTreeMap<String, u8>,
     /// The check in progress per agent (`delivery::overdue`).
     waited: BTreeMap<String, delivery::Waited>,
+    /// The canary's own turn in progress per agent (`turn`).
+    turns: BTreeMap<String, turn::Turn>,
 }
 static KEPT: Mutex<BTreeMap<PathBuf, Kept>> = Mutex::new(BTreeMap::new());
 
@@ -170,9 +180,10 @@ pub(crate) fn version_seen(home: &Path, kind: AgentKind, version: &str) {
         }
         // The delivery steps of the same agent version carry over to another core build.
         let same = kept.state.get(k).filter(|r| r.version == version);
-        let (landed, submitted, turn_end) = same.map_or((false, false, false), |r| {
-            (r.landed, r.submitted, r.turn_end)
-        });
+        let (landed, submitted, turn_end, turn_run) = same
+            .map_or((false, false, false, false), |r| {
+                (r.landed, r.submitted, r.turn_end, r.turn_run)
+            });
         kept.state.insert(
             k.into(),
             Record {
@@ -181,6 +192,7 @@ pub(crate) fn version_seen(home: &Path, kind: AgentKind, version: &str) {
                 landed,
                 submitted,
                 turn_end,
+                turn_run,
                 ..Default::default()
             },
         );

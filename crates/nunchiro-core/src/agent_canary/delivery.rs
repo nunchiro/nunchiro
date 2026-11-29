@@ -10,9 +10,8 @@
 //!
 //! Until all three passed, seats that sessions start on that version wait (`seat_waits`, held in `pressure::wait` with
 //! the owner's Start anyway); the first seat on a new version is not held, since it is the one that gets checked. The
-//! owner's own starts are never held. An active probe (a throwaway session sending a fixed prompt) can report through
-//! the same `sent` and `tick`; none runs today, so a version is checked only once a session of the owner's gets a
-//! message.
+//! owner's own starts are never held. Part A (`turn`) also runs one turn of its own on a new version, which reports
+//! through the same `sent` and `tick`; one miss on that turn is already a failure.
 use super::{Kept, Record, current, key, save, with};
 use crate::api::AgentKind;
 use std::path::Path;
@@ -26,7 +25,7 @@ pub(crate) const NO_TURN_END: &str =
 pub(crate) const NEVER_TURN_END: &str =
     "the end of a turn was never read in 10 minutes of checking";
 pub(crate) const ENDED_EVERY: &str = "the agent ended on every message in 10 minutes of checking";
-const STEPS: [&str; 5] = [
+pub(super) const STEPS: [&str; 5] = [
     NO_LANDED,
     NO_SUBMIT,
     NO_TURN_END,
@@ -74,7 +73,7 @@ enum Out {
     Missed(&'static str),
 }
 
-fn checked(r: &Record) -> bool {
+pub(super) fn checked(r: &Record) -> bool {
     r.landed && r.submitted && r.turn_end
 }
 /// The record of `kind` that still needs its delivery seen: this build's, not yet checked (a failed one is watched
@@ -169,7 +168,10 @@ pub(crate) fn tick(
                 kept.deliveries.insert(k.into(), w);
             }
             Out::Passed => change |= passed(kept, k),
-            Out::Missed(why) => change |= missed(kept, k, why),
+            Out::Missed(why) => {
+                let turn = super::turn::is_turn(kept, k, id);
+                change |= missed(kept, k, why, turn)
+            }
         }
         if change {
             save(home, &kept.state);
@@ -188,7 +190,8 @@ pub(crate) fn enter_not_taken(home: &Path, kind: AgentKind, version: &str, id: &
             return;
         }
         kept.deliveries.remove(k);
-        if missed(kept, k, NO_SUBMIT) {
+        let turn = super::turn::is_turn(kept, k, id);
+        if missed(kept, k, NO_SUBMIT, turn) {
             save(home, &kept.state);
         }
     });
@@ -206,12 +209,15 @@ fn passed(kept: &mut Kept, k: &str) -> bool {
     had != r.failed.len()
 }
 
-/// A miss of step `why`: the second in a row is a failure on the card (once), and the count starts again. Whether the
-/// record changed.
-fn missed(kept: &mut Kept, k: &str, why: &'static str) -> bool {
+/// A miss of step `why`: the second in a row (the first on the canary's own `turn`, which has no second message) is a
+/// failure on the card (once), and the count starts again. Whether the record changed.
+fn missed(kept: &mut Kept, k: &str, why: &'static str, turn: bool) -> bool {
+    if let Some(t) = kept.turns.get_mut(k).filter(|_| turn) {
+        t.missed = Some(why);
+    }
     let n = kept.strikes.entry(k.into()).or_insert(0);
     *n += 1;
-    if *n < STRIKES {
+    if *n < STRIKES && !turn {
         return false;
     }
     kept.strikes.remove(k);
@@ -364,6 +370,11 @@ fn seen(_: &Path) -> bool {
 #[cfg(test)]
 fn seen(home: &Path) -> bool {
     SEATS_HOME.with(|h| h.borrow().as_deref() == Some(home))
+}
+/// A unit test's own home, the only one its thread checks.
+#[cfg(test)]
+pub(crate) fn opt_in(home: Option<&Path>) {
+    SEATS_HOME.with(|h| *h.borrow_mut() = home.map(Path::to_path_buf));
 }
 #[cfg(test)]
 thread_local! {

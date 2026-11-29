@@ -206,7 +206,11 @@ impl Sessions {
             .entries
             .values()
             .any(|e| e.meta.project == project && e.meta.state != SessionState::Closed);
-        if added || live || crate::team::Team::open(&self.home).home() == project {
+        if added
+            || live
+            || crate::team::Team::open(&self.home).home() == project
+            || crate::agent_canary::turn_folder(&self.home, project)
+        {
             return;
         }
         let add = crate::tree::TreeEdit::Add {

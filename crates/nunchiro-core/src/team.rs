@@ -1880,44 +1880,8 @@ pub fn window(
             id,
             text,
         }),
-        Op::BotMemory { id, change } => {
-            let mut sessions = registry
-                .lock()
-                .map_err(|_| "session registry unavailable".to_string())?;
-            let settings: memory::Settings =
-                sessions.feature(memory::MEMORY_KEY).unwrap_or_default();
-            let plan = crate::chat::recall::Plan::of(&mut sessions, home)?;
-            drop(sessions);
-            team.list()?
-                .iter()
-                .find(|t| t.id == id)
-                .ok_or_else(|| format!("no bot {id}"))?;
-            let memory = team.bot_memory(&id)?;
-            // A forget: the line the text names, out of the search index first (the line, never the request's words),
-            // then out of memory; a failure on the way leaves the line for a rerun.
-            let change = match change {
-                Some(memory::Change::Forget { text }) => {
-                    let line = memory.resolve(&text)?;
-                    plan.forget(home, &line)?;
-                    Some(memory::Change::Forget { text: line })
-                }
-                other => other,
-            };
-            let view = memory.view(&team.soul(&id), change, &settings)?;
-            Ok(Reply::BotMemory { id, view })
-        }
-        Op::MemorySearch {} => {
-            let mut sessions = registry
-                .lock()
-                .map_err(|_| "session registry unavailable".to_string())?;
-            let plan = crate::chat::recall::Plan::of(&mut sessions, home)?;
-            drop(sessions);
-            let on = plan.on;
-            plan.refresh(home)?;
-            Ok(Reply::MemorySearch {
-                status: crate::chat::recall::status(home, on),
-            })
-        }
+        Op::BotMemory { id, change } => memory::window_bot(registry, home, &team, id, change),
+        Op::MemorySearch {} => memory::window_search(registry, home),
         Op::BotNew {
             name,
             job,

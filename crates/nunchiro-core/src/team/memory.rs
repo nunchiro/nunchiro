@@ -1280,6 +1280,56 @@ pub(crate) fn instruction_like(text: &str) -> bool {
     SAYS.iter().any(|s| t.contains(s))
 }
 
+/// The Memory tab (`Op::BotMemory`): a bot's memory as the window shows it, after `change`. A forget takes the line the
+/// text names out of the search index first (the line, never the request's words), then out of memory; a failure on
+/// the way leaves the line for a rerun.
+pub(super) fn window_bot(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    team: &Team,
+    id: String,
+    change: Option<Change>,
+) -> Result<crate::api::Reply, String> {
+    let mut sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let settings: Settings = sessions.feature(MEMORY_KEY).unwrap_or_default();
+    let plan = crate::chat::recall::Plan::of(&mut sessions, home)?;
+    drop(sessions);
+    team.list()?
+        .iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| format!("no bot {id}"))?;
+    let memory = team.bot_memory(&id)?;
+    let change = match change {
+        Some(Change::Forget { text }) => {
+            let line = memory.resolve(&text)?;
+            plan.forget(home, &line)?;
+            Some(Change::Forget { text: line })
+        }
+        other => other,
+    };
+    let view = memory.view(&team.soul(&id), change, &settings)?;
+    Ok(crate::api::Reply::BotMemory { id, view })
+}
+/// The Memory group's Search past conversations line (`Op::MemorySearch`): the index brought up to date first while
+/// it is on.
+pub(super) fn window_search(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+) -> Result<crate::api::Reply, String> {
+    let mut sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let plan = crate::chat::recall::Plan::of(&mut sessions, home)?;
+    drop(sessions);
+    let on = plan.on;
+    plan.refresh(home)?;
+    Ok(crate::api::Reply::MemorySearch {
+        status: crate::chat::recall::status(home, on),
+    })
+}
+
 #[cfg(test)]
 #[path = "memory/tests.rs"]
 mod tests;

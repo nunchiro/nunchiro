@@ -236,6 +236,10 @@ impl Sessions {
     pub(crate) fn home(&self) -> &Path {
         &self.home
     }
+    /// The Home seat mode in Settings, as the owner set it (the most a seat of it may get).
+    pub(crate) fn home_mode(&self) -> crate::home_lock::Mode {
+        crate::home_lock::mode(self.settings.features.get(crate::home_lock::MODE_KEY))
+    }
     /// True once the owner's Stop or an exit ran: nothing starts after it.
     pub(crate) fn stopped(&self) -> bool {
         self.left || self.halted

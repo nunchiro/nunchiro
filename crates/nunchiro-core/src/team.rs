@@ -589,15 +589,17 @@ impl Team {
         id: &str,
         task: Option<&str>,
     ) -> Result<(Teammate, PathBuf, String), String> {
-        self.brief_seat(id, task)
+        self.brief_seat(id, task, crate::home_lock::Mode::Ask)
             .map(|(mate, project, prompt, _)| (mate, project, prompt))
     }
     /// `brief`, and whether the bot's first chat was over when the brief was written (it had written its SOUL file):
     /// the open that sends this brief ends the first chat by that, not by a later look at the file (`open_seat`).
+    /// `mode`: the Home seat mode, which says whether a shell send can show a card.
     pub(crate) fn brief_seat(
         &self,
         id: &str,
         task: Option<&str>,
+        mode: crate::home_lock::Mode,
     ) -> Result<(Teammate, PathBuf, String, bool), String> {
         let all = self.list()?;
         let mate = all
@@ -636,6 +638,7 @@ impl Team {
             &others,
             &rules,
             &brief_end(task, first.as_ref(), &self.soul(&mate.id)),
+            mode == crate::home_lock::Mode::FullShell,
         );
         // Ticket 990 slice h: the notes the user accepted that this teammate reads (about the user, its place's, and
         // its role's: the lead's, or its own name as a role).
@@ -869,6 +872,7 @@ fn brief_text(
     others: &[&Teammate],
     rules: &str,
     last: &str,
+    shell_unasked: bool,
 ) -> String {
     // Ticket 990: who leads and who is led. A lead reads its team with each one's job; the others read who leads.
     let lead = others.iter().find(|o| o.lead).map(|o| o.name.as_str());
@@ -901,12 +905,9 @@ fn brief_text(
         // Ticket 1002 lane 4: the chief of staff's mail and calendar duties, for a Claude Home lead only (the seat
         // lock that backs them is Claude-only in v1).
         let duties = if t.project.is_none() && t.kind == AgentKind::Claude {
-            "\n- You are the user's chief of staff for mail and calendar, read only. Triage the inbox: what needs the user, what can wait. For each mail that needs a reply, stage one reply draft with `nunchiro outbox stage`, one card per mail. Give the day's calendar, its overlaps and what to prepare for each meeting; a new or moved event is an Outbox card too. A reminder is a schedule proposal (`nunchiro schedule propose`). Work for a project goes to its lead only as a goal card (`nunchiro task goal`).\n\
-             - Every outward action goes through `nunchiro outbox stage`. A send happens only after the user's yes, and only as the exact staged call (Gmail send_message, calendar create_event). Never reply or forward yourself. When the user's way to send is a command (a script they name), stage that command line instead: `nunchiro outbox stage --command '<program> <file>' --source \"<what it answers>\"`, every word a full path to a file (the program, then the files it uses; put recipients and text in a file, never as bare words); after the yes, run exactly that line once. If you have neither mail tools nor such a command, say so, and never use another route (a shell command without its card, another app, another agent).\n\
-             - Every number in a brief (needs you, failed runs, outbox, open loops) comes only from `nunchiro task digest` and `nunchiro schedule list`, run now.\n\
-             - The user's promises and what the user waits for are open loops, kept by Nunchiro and not in your memory file: `nunchiro task loops` lists them, and a brief gives their counts (overdue, waiting) and names the overdue ones. When the user promises something or starts waiting for someone, ask to keep it: `nunchiro task promise|waiting \"<what>\" --who \"<name>\" [--due YYYY-MM-DD]`. When you find that one is done (a reply came), ask to close it: `nunchiro task loop-close <id> \"<why>\"`. Both are the user's cards; nothing is kept or closed before their yes."
+            chief::duties(shell_unasked)
         } else {
-            ""
+            String::new()
         };
         format!(
             "\n## You lead this place\n{work}{duties}\n\
@@ -1129,7 +1130,8 @@ pub(crate) fn open_seat(
     let team = Team::open(&home);
     // Ticket 1005: the memory is masked on disk before the brief quotes it; the room and a card say what was found.
     let memory = team.check_memory(id);
-    let (mate, project, prompt, first_over) = team.brief_seat(id, task)?;
+    let mode = lock()?.home_mode();
+    let (mate, project, prompt, first_over) = team.brief_seat(id, task, mode)?;
     let prompt = match opener {
         // Ticket 1130 B-L3: only a lead takes over a handover; another teammate's new conversation gets its brief alone.
         Opener::Fresh(_) if hands_over(&mate) => format!("{prompt}\n\n{TAKEOVER}"),
@@ -1976,6 +1978,7 @@ pub fn window(
 }
 
 mod bots;
+mod chief;
 mod memory;
 pub(crate) use bots::offered;
 pub use bots::{Bot, Face, First, ModelRule, Seat, V1, face_of};

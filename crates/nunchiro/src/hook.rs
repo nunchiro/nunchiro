@@ -15,9 +15,15 @@ use std::{
     thread,
     time::Duration,
 };
-/// `hold` (ticket 991 B3): the agent gave this hook a long timeout (Claude's permission hook), so the core may keep
-/// it until the person answers the card (`queue::HOLD_MS`); the bounds here follow.
-pub fn run(home: &Path, event: &str, hold: bool) -> Result<(), String> {
+/// `--hold` (ticket 991 B3): the agent gave this hook a long timeout (Claude's permission hook), so the core may keep
+/// it until the person answers the card (`queue::HOLD_MS`); the bounds here follow. `mac` is the Mac's line for heavy
+/// work (`mac_wait`), `--done` its release.
+pub fn run(home: &Path, event: &str, flag: Option<&str>) -> Result<(), String> {
+    if event == "mac" {
+        crate::mac_wait::run(home, flag == Some("--done"));
+        return Ok(());
+    }
+    let hold = flag == Some("--hold");
     let extra = Duration::from_millis(if hold {
         nunchiro_core::queue::HOLD_MS
     } else {
@@ -88,7 +94,7 @@ fn forward(
     Ok(decision)
 }
 /// One hook event to the core and the core's answer to it, if it gave one; the read waits `extra` longer for a hold.
-fn exchange(
+pub(crate) fn exchange(
     home: &Path,
     event: Event,
     started_ms: u64,

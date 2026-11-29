@@ -41,6 +41,7 @@ impl Default for Place {
             review_paths: vec![],
             unattended: card(),
             small_fixes: true,
+            one_heavy: false,
             reviewer_family: true,
             turn_budget: TURN_BUDGET,
             context_handover: crate::team::turnover::CONTEXT_DEFAULT,

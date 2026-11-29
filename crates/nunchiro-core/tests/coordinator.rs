@@ -286,7 +286,7 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
     fs::write(
         &file,
         format!(
-            "into_main_ask = false\nsmall_fixes = false\nbefore_unattended_run = \"act\"\ncoordinator_turn_budget = 300\nlive_seats = 8\nseats = \"edits\"\nway_of_working = \"strict\"\nauto_advance = false\nrequired_review_paths = {}\n",
+            "into_main_ask = false\nsmall_fixes = false\nbefore_unattended_run = \"act\"\ncoordinator_turn_budget = 300\ntask_work_ask = true\nseats = \"edits\"\nway_of_working = \"strict\"\nauto_advance = false\nrequired_review_paths = {}\n",
             serde_json::to_string(&paths).unwrap()
         ),
     )

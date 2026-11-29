@@ -280,6 +280,7 @@ pub fn seat_up(
             due: None,
             effort: None,
             package: None,
+            why: None,
             account: None,
             after: vec![],
         })?;
@@ -301,6 +302,7 @@ pub fn seat_up(
             due: None,
             effort: None,
             package: None,
+            why: None,
             account: None,
             after: vec![],
         }) {

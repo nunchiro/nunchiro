@@ -550,8 +550,11 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     // Lead structure m5 F4: no seat number to set or to ask for. `cap` and `ask-cap` are gone for the lead and the user
     // alike, no card comes, and the place carries no cap.
     for (token, ask) in [
-        (&lead, json!({"operation":"cap","text":"6"})),
-        (&lead, json!({"operation":"ask-cap","text":"6","why":"x"})),
+        (lead.as_str(), json!({"operation":"cap","text":"6"})),
+        (
+            lead.as_str(),
+            json!({"operation":"ask-cap","text":"6","why":"x"}),
+        ),
         (owner, json!({"operation":"cap","text":"6","project":proj})),
     ] {
         let r = task(token, ask.clone());

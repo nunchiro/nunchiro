@@ -6090,39 +6090,6 @@
           "type": "object"
         },
         {
-          "description": "Ticket 1099 panel 4: a place's lead asks to change its live seats (`Place.cap`) from `was` to `cap`, for its\nreason `why` (`nunchiro task ask-cap`). Nothing changes before the yes, which sets the cap as Settings does.",
-          "properties": {
-            "cap": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "place": {
-              "type": "string"
-            },
-            "type": {
-              "const": "cap",
-              "type": "string"
-            },
-            "was": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": "integer"
-            },
-            "why": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "place",
-            "was",
-            "cap",
-            "why"
-          ],
-          "type": "object"
-        },
-        {
           "description": "A project's lead proposes a trigger (`line` says it). Nothing is added before the yes, which adds it, asking\nfirst, in the lead's `place`.",
           "properties": {
             "github": {
@@ -6556,12 +6523,6 @@
         "auto": {
           "description": "Ticket 1081: the core nudges stalled seats, raises their card and wakes the lead (advance.rs). Off: it does nothing.\nLeft out while on, so a place reads as before the setting (tests/ledger.rs).",
           "type": "boolean"
-        },
-        "cap": {
-          "description": "Ticket 1081 part B: the live seats of this place at which the core stops starting Reviewers (`task cap`). The\nlead's own staffing is counted, never held back. Left out at the default.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
         },
         "coordinator": {
           "description": "The session that coordinates this place (`task coordinator <session>`), the user's choice alone. Absent: the\nplace's lead bot, when it has one, coordinates (places from before the setting read so).",
@@ -14887,7 +14848,7 @@
               ]
             },
             "why": {
-              "description": "Ticket 1099 panel 4, `ask-cap`: the lead's reason for the live-seat change it asks the user for.",
+              "description": "`direction-start` from the window: the judge the user picked on the Direction card.",
               "type": [
                 "string",
                 "null"

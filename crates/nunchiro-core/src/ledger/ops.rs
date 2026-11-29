@@ -29,6 +29,7 @@ pub(crate) struct Ask {
     pub due: Option<String>,
     pub effort: Option<String>,
     pub package: Option<package::Fill>,
+    pub why: Option<String>,
     pub account: Option<String>,
     pub after: Vec<String>,
 }
@@ -56,6 +57,7 @@ pub(crate) fn dispatch(
             due,
             effort,
             package,
+            why,
             account,
             after,
         } => serve(
@@ -76,6 +78,7 @@ pub(crate) fn dispatch(
                 due,
                 effort,
                 package,
+                why,
                 account,
                 after,
             },
@@ -972,7 +975,9 @@ pub(crate) fn serve(
                 let brings = ledger.of_worktree(&path).is_some_and(|from| {
                     from.id != task.id
                         && from.seats.iter().any(|s| {
-                            s.writes && s.worktree.as_deref() == Some(path.as_path()) && live(&s.session)
+                            s.writes
+                                && s.worktree.as_deref() == Some(path.as_path())
+                                && live(&s.session)
                         })
                 });
                 if brings {

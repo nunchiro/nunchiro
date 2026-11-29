@@ -87,8 +87,8 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let mut plain = plain.into_iter();
     match operation.as_str() {
         "new" | "pass" | "changes" | "learn" | "way" | "grant" | "auto" | "account"
-        | "merge-ask" | "goal" | "promise" | "waiting" | "main-ask" | "coordinator"
-        | "judge" | "review-paths" | "unattended" | "small-fixes" | "turn-budget" | "direction" => {
+        | "merge-ask" | "goal" | "promise" | "waiting" | "main-ask" | "coordinator" | "judge"
+        | "review-paths" | "unattended" | "small-fixes" | "turn-budget" | "direction" => {
             text = plain.next().unwrap_or_default()
         }
         // The user's Start names the draft it read (`task list --json` shows its `at`).
@@ -164,6 +164,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             due,
             effort,
             package,
+            why: None,
             account,
             after,
         },

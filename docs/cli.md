@@ -1299,6 +1299,11 @@ least 16 characters); `--provider` pins whose signature its address takes (GitHu
 watch your own pull requests unless `--any-author`. A `mentioned` trigger always asks first.
 Without `--auto` a fire leaves a card in Decisions and starts on Start.
 
+### `nunchiro trigger propose <name> --on cli|github [--repo <owner/name> --event checks_failed|changes_requested|labeled] [--issue-label <l>] [--any-author] [--kind claude|codex] --task <text>`
+A project's lead, from its session: asks the user on a card for a trigger in its project. Nothing is stored until
+the user's yes, which adds it asking first. A webhook trigger is not proposed: its secret and provider are the
+user's.
+
 ### `nunchiro trigger provider <name> github|slack|linear|plain`
 Owner only. Pins a webhook trigger made without `--provider` to one provider; then its address takes only that
 provider's signature.

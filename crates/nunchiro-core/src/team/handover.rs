@@ -23,6 +23,8 @@ pub(super) fn hold_lead_open(
         .map(crate::pressure::place_name)
         .unwrap_or_else(|| "Home".into());
     let key = format!("lead:{}:{}", caller.id, mate.id);
+    let why = crate::pressure::Why::of(kind);
+    let check = crate::agent_canary::seat_waits(kind).then_some(kind);
     let (caller, id, name) = (caller.clone(), mate.id.clone(), mate.name.clone());
     let go: crate::pressure::Go = Box::new(move |registry, _, done| {
         use crate::pressure::Done;
@@ -32,7 +34,7 @@ pub(super) fn hold_lead_open(
             }
             Done::Cancelled | Done::Dropped => Err(String::new()),
         };
-        let line = crate::pressure::asker_line(&name, done, &result);
+        let line = crate::pressure::asker_line(&name, done, &result, why);
         if let Ok(mut sessions) = registry.lock()
             && let Err(e) = sessions.memory_line(&caller.id, line)
         {
@@ -40,15 +42,16 @@ pub(super) fn hold_lead_open(
         }
         result
     });
-    crate::pressure::hold(
+    crate::pressure::hold_check(
         key,
         agent,
         project,
         crate::pressure::Asker::Session(lead),
         2,
+        check,
         go,
     );
-    crate::pressure::waiting_lead(&mate.name)
+    crate::pressure::waiting_lead(&mate.name, why)
 }
 
 /// Ticket 1096: how a fresh Lead conversation treats a running old seat.

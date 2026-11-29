@@ -3794,11 +3794,20 @@
     },
     "Fix": {
       "description": "A fix the window asks for on an ended session. Owner and window only.",
-      "enum": [
-        "restart",
-        "start_without_hooks"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "restart",
+            "start_without_hooks"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "trust_version",
+          "description": "VC1: the agent-version card's Trust this version (`agent_canary::trust`); `id` is not read.",
+          "type": "string"
+        }
+      ]
     },
     "Folder": {
       "description": "Ticket 1123: one folder an agent worked in, for onboarding's Folder row. No title field: the type cannot carry the\nwords of a conversation (a first message can hold a secret).",

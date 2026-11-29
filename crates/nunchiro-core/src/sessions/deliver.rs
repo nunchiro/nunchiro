@@ -219,7 +219,7 @@ impl Sessions {
                 .insert(id.clone(), attention.completion_seq);
             self.inflight_at
                 .insert(id.clone(), std::time::Instant::now());
-            self.submitted(&id, paste);
+            self.submitted(&id, paste, echoed);
             self.finish_send(&id, &enter.send, "delivered")?;
         }
         Ok(delivered)
@@ -358,13 +358,20 @@ impl Sessions {
                         composer(&e.observer.screen.text(), e.meta.kind).is_some()
                     }))
     }
-    /// N1: the core wrote `text` and its Enter into session `id`'s input box; `verify_submits` looks once more.
-    pub(super) fn submitted(&mut self, id: &str, text: &str) {
+    /// N1: the core wrote `text` and its Enter into session `id`'s input box (`echoed`: the box showed it first);
+    /// `verify_submits` looks once more. A new agent version's delivery check (VC1) watches it too.
+    pub(super) fn submitted(&mut self, id: &str, text: &str, echoed: bool) {
         let agent = self.entries.get(id).is_some_and(|e| {
             e.acp.is_none() && matches!(e.meta.kind, AgentKind::Claude | AgentKind::Codex)
         });
         if !agent || text.trim().is_empty() {
             return;
+        }
+        if let Some(e) = self.entries.get(id)
+            && let Some(version) = e.meta.agent_version.as_deref()
+        {
+            let seq = self.queue.attention(id).completion_seq;
+            crate::agent_canary::sent(&self.home, e.meta.kind, version, id, echoed, seq);
         }
         let now = std::time::Instant::now();
         self.submitted.insert(
@@ -385,6 +392,7 @@ impl Sessions {
     /// turn, a question, an empty box or one with other words (the user's own), a key or text from the user or an agent
     /// (`write_send`, `SendText`, `SendKeys` drop it), a model switch or mode walk.
     fn verify_submits(&mut self) {
+        self.delivery_check();
         for id in self.submitted.keys().cloned().collect::<Vec<_>>() {
             let a = self.queue.attention(&id);
             let blocked = crate::delivery::blocked(&self.queue.items_of(&id));
@@ -432,6 +440,9 @@ impl Sessions {
                 eprintln!(
                     "session {id}: the prompt is still in the input box after {SUBMIT_TRIES} more Enters"
                 );
+                if let Some(version) = entry.meta.agent_version.as_deref() {
+                    crate::agent_canary::enter_not_taken(&self.home, entry.meta.kind, version, &id);
+                }
                 self.submitted.remove(&id);
                 continue;
             }
@@ -443,6 +454,29 @@ impl Sessions {
             if self.live(&id).and_then(|pty| pty.write(b"\r")).is_err() {
                 self.submitted.remove(&id);
             }
+        }
+    }
+    /// VC1: the session a new agent version's delivery check watches, one read per pass (`agent_canary::tick`).
+    fn delivery_check(&mut self) {
+        for kind in [AgentKind::Claude, AgentKind::Codex] {
+            crate::agent_canary::overdue(&self.home, kind);
+            let Some(id) = crate::agent_canary::watched(&self.home, kind) else {
+                continue;
+            };
+            // A session that went, or whose agent ended, is dropped from the watch with no miss.
+            let entry = self.entries.get(&id);
+            let version = entry.and_then(|e| e.meta.agent_version.clone());
+            let live = entry.is_some_and(|e| e.agent_live());
+            let a = self.queue.attention(&id);
+            crate::agent_canary::tick(
+                &self.home,
+                kind,
+                version.as_deref(),
+                &id,
+                live,
+                a.working,
+                a.completion_seq,
+            );
         }
     }
     /// One delivery pass on freshly read state, as a tick runs it (tests drive it directly; ticket 1081's resend).

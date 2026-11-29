@@ -73,3 +73,41 @@ pub(super) fn install(home: &Path, orchestration: bool) -> Result<PathBuf, Strin
     }
     Ok(dir)
 }
+
+/// CT3 (docs/measure/rubric.md): what Nunchiro puts in every agent's context stays under 4 KB. A Claude session loads
+/// the nunchiro skill (its file) and the other skills' name and description (their frontmatter; a body loads only when
+/// used); a Codex session gets `CODEX_INSTRUCTION`. The reference files (`nunchiro skill get nunchiro`) are read on
+/// demand. Run with `--nocapture` to see the sizes.
+#[cfg(test)]
+mod tests {
+    const LIMIT: usize = 4000;
+
+    #[test]
+    fn always_loaded_context_stays_under_4_kb() {
+        let mut claude = 0;
+        for (rel, body) in super::FILES
+            .iter()
+            .filter(|(rel, _)| rel.ends_with("SKILL.md"))
+        {
+            let loaded = if *rel == "skills/nunchiro/SKILL.md" {
+                body.len()
+            } else {
+                body[..body[3..].find("\n---").expect("frontmatter") + 7].len()
+            };
+            eprintln!("{loaded:>6} B  {rel}");
+            claude += loaded;
+        }
+        let codex = super::CODEX_INSTRUCTION.len();
+        eprintln!(
+            "{claude:>6} B  Claude, always loaded\n{codex:>6} B  Codex, always loaded (CODEX_INSTRUCTION)"
+        );
+        assert!(
+            claude < LIMIT,
+            "Claude sessions get {claude} B; keep it under {LIMIT}"
+        );
+        assert!(
+            codex < LIMIT,
+            "Codex sessions get {codex} B; keep it under {LIMIT}"
+        );
+    }
+}

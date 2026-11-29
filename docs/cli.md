@@ -1519,6 +1519,13 @@ Nunchiro reads and starts it; an older Nunchiro starts no one-project entry.
 
 ## Skills
 
+### `nunchiro skill get nunchiro [--file <name>] [--full]`
+Prints a reference file of the `nunchiro` skill compiled into this binary: `dialogs.md` by default, one file with
+`--file` (`dialogs.md`, `workers.md`, `widgets.md`, `browser.md`; any other name is refused), or every file with
+`--full`. The skill every Claude session loads stays short (what Nunchiro adds to each agent's context is kept under
+4 KB) and names these files for an agent to read when its task needs one. The user's folder
+`$NUNCHIRO_HOME/skills/nunchiro/` overrides a file by name, as for orchestration below. Needs no core.
+
 ### `nunchiro skill get orchestration [--file <name>] [--full]`
 Prints the orchestration guide compiled into this binary: `guide.md` by default, one file with `--file`
 (`guide.md`, `brief-template.md`, `report-template.md`, `review.md`, `levels.md`; any other name is refused), or every

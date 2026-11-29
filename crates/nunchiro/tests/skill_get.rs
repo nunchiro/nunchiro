@@ -181,3 +181,35 @@ fn orchestration_guide_mentions_board() {
     }
     fs::remove_dir_all(h).unwrap();
 }
+
+// The short nunchiro skill sends an agent to its reference files; each one it names is served as built in.
+#[test]
+fn every_file_the_nunchiro_skill_names_is_served() {
+    let h = home("nunchiro");
+    let skill = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugin/skills/nunchiro/SKILL.md"),
+    )
+    .unwrap();
+    let named: Vec<&str> = (skill.split('`').skip(1).step_by(2))
+        .filter(|w| w.ends_with(".md") && !w.contains(' '))
+        .collect();
+    assert_eq!(
+        named,
+        ["dialogs.md", "workers.md", "widgets.md", "browser.md"]
+    );
+    for f in named {
+        let out = git_env::scrubbed(bin())
+            .args(["skill", "get", "nunchiro", "--file", f])
+            .env("NUNCHIRO_HOME", &h)
+            .env_remove("NUNCHIRO_TOKEN")
+            .output()
+            .unwrap();
+        let built = fs::read_to_string(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("guides/nunchiro")
+                .join(f),
+        );
+        assert_eq!(ok(out), built.unwrap(), "{f}");
+    }
+    fs::remove_dir_all(h).unwrap();
+}

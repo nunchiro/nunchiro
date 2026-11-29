@@ -53,7 +53,7 @@ fn budget_cards(core: &Sessions, scope: &str) -> usize {
 }
 
 /// One card at 80% of the run's budget (25% of the week by default), once; at 100% the run stops: no new seat, and the
-/// card the user did not answer is spent.
+/// card the user did not answer is updated.
 #[test]
 fn a_run_gets_one_card_at_80_and_stops_at_100() {
     let (mut core, home) = place_core("budget-run", AgentKind::Claude, true, |_| {});
@@ -85,10 +85,18 @@ fn a_run_gets_one_card_at_80_and_stops_at_100() {
     let p = place();
     let d = p.direction.as_ref().unwrap();
     assert!(d.stopped.is_some() && d.ended.is_none(), "{d:?}");
+    let used = core
+        .queue
+        .owner_items()
+        .into_iter()
+        .find_map(|i| match i.owner {
+            Some(queue::OwnerAsk::Budget { used, .. }) => Some(used),
+            _ => None,
+        });
     assert_eq!(
-        budget_cards(&core, "run"),
-        0,
-        "the unanswered card is spent"
+        (budget_cards(&core, "run"), used),
+        (1, Some(25)),
+        "the unanswered card stays, updated: its yes lets the run go on"
     );
     assert!(
         goal::seat_gate(&p, 3)
@@ -135,5 +143,136 @@ fn unknown_usage_never_stops_a_run() {
     assert_eq!(d.budget.as_ref().unwrap().unknown, ["codex:own"]);
     assert!(goal::seat_gate(&p, 4).is_ok());
     assert_eq!(core.queue.owner_items().len(), 0);
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// Out follows the share in force: a run stopped at its budget goes on when the user raises it, and the day's card
+/// yes works once the day is out.
+#[test]
+fn a_raised_budget_or_the_cards_yes_lifts_the_stop() {
+    let (mut core, home) = place_core("budget-raise", AgentKind::Claude, true, |_| {});
+    let claude = crate::accounts::Agent::Claude;
+    core.budget_check(claude, &week(0), 1_000);
+    core.budget_check(claude, &week(25), 1_000);
+    let place = || Ledger::open(&home).place(&home);
+    assert!(place().direction.unwrap().stopped.is_some());
+    Ledger::open(&home)
+        .set_rule(&home, |p| crate::ledger::rule(p, "run-budget", "50", None))
+        .unwrap();
+    let p = place();
+    assert!(
+        p.direction.as_ref().unwrap().stopped.is_none(),
+        "raised: it goes on"
+    );
+    assert!(goal::seat_gate(&p, queue::now_ms()).is_ok());
+    // The day at 40% is out; its card's yes adds 10 points and lifts it.
+    core.budget_check(claude, &week(40), 1_000);
+    assert!(crate::ledger::budget::day_out(&place(), 1_000_000));
+    let day = place().day.unwrap().date;
+    Ledger::open(&home)
+        .budget_answer(
+            &home,
+            crate::ledger::budget::Scope::Day,
+            day,
+            true,
+            1_000_000,
+        )
+        .unwrap();
+    assert!(!crate::ledger::budget::day_out(&place(), 1_000_000));
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// A day at 100% with no goal run: an agent starts no new seat in the place (the user's own starts still do), and the
+/// day's card is raised again with what it used.
+#[test]
+fn a_spent_day_refuses_agent_seats_and_shows_its_card() {
+    let (mut core, home) = place_core("budget-dayout", AgentKind::Claude, false, |p| {
+        p.day_budget = 20
+    });
+    let claude = crate::accounts::Agent::Claude;
+    core.budget_check(claude, &week(0), 1_000);
+    core.budget_check(claude, &week(16), 1_000);
+    assert_eq!(budget_cards(&core, "day"), 1, "80% of 20");
+    core.budget_check(claude, &week(20), 1_000);
+    let p = Ledger::open(&home).place(&home);
+    let now = 1_000_000;
+    assert_eq!(
+        crate::ledger::budget::agent_gate(&p, now).unwrap_err(),
+        crate::ledger::budget::DAY_OUT
+    );
+    assert!(goal::seat_gate(&p, now).is_ok(), "the user's own starts");
+    let used = core
+        .queue
+        .owner_items()
+        .into_iter()
+        .find_map(|i| match i.owner {
+            Some(queue::OwnerAsk::Budget { used, .. }) => Some(used),
+            _ => None,
+        });
+    assert_eq!(
+        (budget_cards(&core, "day"), used),
+        (1, Some(20)),
+        "the card again, updated"
+    );
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// A yes that cannot be applied (the run it was for is over) leaves the card.
+#[test]
+fn a_yes_that_fails_keeps_the_card() {
+    let (mut core, home) = place_core("budget-keep", AgentKind::Claude, true, |_| {});
+    let item = core
+        .queue
+        .ask_owner(
+            "user",
+            queue::OwnerAsk::Budget {
+                place: home.clone(),
+                scope: "run".into(),
+                key: 12_345,
+                limit: 25,
+                used: 20,
+                lines: vec![],
+            },
+        )
+        .unwrap();
+    let yes = core.handle(Request::Answer {
+        item,
+        answer: queue::Answer::AllowOnce,
+        confirmed: true,
+    });
+    assert!(yes.is_err(), "{yes:?}");
+    assert_eq!(budget_cards(&core, "run"), 1);
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// A session the place's coordinator started counts for the place wherever it runs (here in another folder, on
+/// another account).
+#[test]
+fn a_session_the_coordinator_started_counts_wherever_it_runs() {
+    let (mut core, home) = place_core("budget-chain", AgentKind::Claude, false, |_| {});
+    let coord = core.entries.keys().next().unwrap().clone();
+    Ledger::open(&home)
+        .set_rule(&home, |p| {
+            p.coordinator = Some(coord.clone());
+            Ok(())
+        })
+        .unwrap();
+    let elsewhere = home.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let child = cat_as(&mut core, &elsewhere, AgentKind::Codex);
+    let meta = &mut core.entries.get_mut(&child).unwrap().meta;
+    meta.parent = Some(coord);
+    meta.config_dir = Some(home.join("accounts/codex/work"));
+    let weekly: std::collections::BTreeMap<String, Limit> = [(
+        "work".to_string(),
+        Limit {
+            left_pct: 90,
+            resets_at: RESET,
+        },
+    )]
+    .into();
+    core.budget_check(crate::accounts::Agent::Codex, &weekly, 1_000);
+    let day = Ledger::open(&home).place(&home).day.unwrap();
+    assert!(day.tally.accounts.contains_key("codex:work"), "{day:?}");
     fs::remove_dir_all(home).unwrap();
 }

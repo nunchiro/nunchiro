@@ -365,7 +365,7 @@ pub fn seat_gate(p: &Place, now: u64) -> Result<(), String> {
         Some(d) if d.waits() => Err(
             "a goal run's direction waits for the user's Start: no seat starts before it".into(),
         ),
-        Some(d) if d.runs() && d.budget.as_ref().is_some_and(|b| b.out) => Err(
+        Some(d) if d.runs() && d.budget.as_ref().is_some_and(|b| b.halted) => Err(
             "the goal run used its budget: no new seat starts for it; wrap up the open tasks and write the report".into(),
         ),
         Some(d) if d.past_stop(now) => Err(format!(

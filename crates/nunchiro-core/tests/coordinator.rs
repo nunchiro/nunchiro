@@ -1112,6 +1112,18 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
             .is_some_and(|e| e.contains("stopped at 07:00")),
         "{refused}"
     );
+    // Every way a seat starts: a plain start in the place, outside any task's worktree, too.
+    let plain = raw(
+        &home,
+        &token,
+        json!({"op":"start","session":{"account":null,"kind":"claude","project":proj,"worktree":false,"label":"Scout","args":[],"model":null,"effort":null,"resume":null}}),
+    );
+    assert!(
+        plain["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("stopped at 07:00")),
+        "{plain}"
+    );
     assert!(task(&token, json!({"operation":"direction","text":"Again"}))["Err"].is_string());
     assert!(user(json!({"operation":"direction-drop"}))["Ok"].is_object());
     assert!(place()["direction"].is_null());

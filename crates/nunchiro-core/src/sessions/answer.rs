@@ -453,11 +453,20 @@ impl Sessions {
                 } else {
                     crate::ledger::budget::Scope::Day
                 };
-                self.queue.answer_owner(|i| i.id == id)?;
+                // Applied before the card goes: a yes that cannot be applied leaves the card; a no on a run or day
+                // that is over just takes it away.
+                let applied = crate::ledger::Ledger::open(&self.home).budget_answer(
+                    place,
+                    which,
+                    *key,
+                    yes,
+                    queue::now_ms(),
+                );
                 if yes {
-                    crate::ledger::Ledger::open(&self.home).budget_extra(place, which, *key)?;
-                    crate::events::tasks(place);
+                    applied?;
                 }
+                crate::events::tasks(place);
+                self.queue.answer_owner(|i| i.id == id)?;
                 if let Some(lead) = self.coordinator_key(place) {
                     let what = if scope == "run" {
                         "this goal run"

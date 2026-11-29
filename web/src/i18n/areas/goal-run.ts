@@ -116,6 +116,6 @@ export const en = {
   'budget.card.stop': "Stop at the limit",
   'budget.card.onCard': "Answer it on its card in Decisions.",
   'budget.card.over': "This budget card is for a run or a day that is over.",
-  'budget.card.gone': "The run already used its budget and stopped. Start a new run to go on.",
+  'budget.card.gone': "This project used its daily budget today. Answer its card in Decisions or raise the daily budget, then Start.",
   'goal.card.whyBudget': "Posted because the run used its budget.",
 };

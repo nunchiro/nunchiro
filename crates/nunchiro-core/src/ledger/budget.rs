@@ -15,6 +15,8 @@ const DAY_BUDGET: u8 = 40;
 pub const NEAR: u8 = 80;
 /// What the card's yes adds, in points of the week, for this run or this day.
 pub const EXTRA: u8 = 10;
+/// A reset time that moves by less than this is the same week.
+const WEEK_JITTER: i64 = 3_600;
 
 pub(super) fn run_default() -> u8 {
     RUN_BUDGET
@@ -66,9 +68,15 @@ pub struct Tally {
     /// Points the user's yes on the card added.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub extra: u8,
-    /// It reached 100%: the run stopped.
+    /// It is at 100% of the share in force (`settle`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub out: bool,
+    /// The user said Stop at the limit on its card: no card again for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub declined: bool,
+    /// A run's tally: the run is stopped by a budget (its own, or the day's), until a budget is raised.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub halted: bool,
 }
 fn is_zero(n: &u8) -> bool {
     *n == 0
@@ -121,12 +129,14 @@ impl Tally {
                         last: w.used,
                         carried: 0,
                     });
-                    if w.resets_at != s.window {
-                        // A new week began: what the old one used since the start is kept, the new one counts from 0.
+                    // A new week began when its reset moved on by more than an hour, or the share dropped; a reset
+                    // that moves by seconds is the records disagreeing. What the old week used since the start is
+                    // kept; the new one counts from 0.
+                    if w.resets_at > s.window.saturating_add(WEEK_JITTER) || w.used < s.last {
                         s.carried = s.carried.saturating_add(s.last.saturating_sub(s.start));
                         s.start = 0;
-                        s.window = w.resets_at;
                     }
+                    s.window = w.resets_at;
                     s.last = w.used;
                 }
                 None if !self.accounts.contains_key(key) && !self.unknown.contains(key) => {
@@ -135,16 +145,23 @@ impl Tally {
                 None => {}
             }
         }
-        if share == 0 || self.out {
-            return Step::Quiet;
-        }
+        self.settle(share)
+    }
+
+    /// The card or the stop from what is used against `share` (0: none) and the points the user added. Out follows
+    /// the share in force: a budget raised or turned off, or the card's points, lift it; `Out` is said once each time.
+    pub fn settle(&mut self, share: u8) -> Step {
         let limit = u16::from(share) + u16::from(self.extra);
         let used = u16::from(self.used());
-        if used >= limit {
+        if share == 0 || used < limit {
+            self.out = false;
+        } else if !self.out {
             self.out = true;
             return Step::Out;
+        } else {
+            return Step::Quiet;
         }
-        if !self.carded && used * 100 >= limit * u16::from(NEAR) {
+        if share != 0 && !self.carded && used * 100 >= limit * u16::from(NEAR) {
             self.carded = true;
             return Step::Near;
         }
@@ -185,12 +202,68 @@ pub struct Found {
     pub lines: Vec<String>,
     /// The run's draft (`Direction.at`) or the day (days since 1970, local): a card answers only this one.
     pub key: i64,
+    /// The user said Stop at the limit on its card: the stop raises no card again.
+    pub declined: bool,
+}
+
+/// Today, in days since 1970 local, at `now_ms`.
+pub fn today_of(now_ms: u64) -> i64 {
+    let secs = (now_ms / 1000) as i64;
+    (secs + crate::usage::local_offset(secs)).div_euclid(86_400)
+}
+
+/// The place's day reached its budget today (`now_ms`): an agent starts no new seat here (`agent_gate`).
+pub fn day_out(p: &super::Place, now_ms: u64) -> bool {
+    p.day
+        .as_ref()
+        .is_some_and(|d| d.date == today_of(now_ms) && d.tally.out)
+}
+
+/// The refusal of a new seat an agent starts in a place: what the goal run's gate refuses (`goal::seat_gate`), and
+/// any new seat on a day that used its budget. The user's own starts are not gated by the day.
+pub fn agent_gate(p: &super::Place, now_ms: u64) -> Result<(), String> {
+    super::goal::seat_gate(p, now_ms)?;
+    if day_out(p, now_ms) {
+        return Err(DAY_OUT.into());
+    }
+    Ok(())
+}
+pub const DAY_OUT_START: &str = "this project used its daily budget today: answer its card (add 10% for today) or raise the daily budget, then Start";
+pub const DAY_OUT: &str = "this project used its daily budget: no new seat an agent starts here today; the user can add 10% on its card or raise the daily budget";
+
+/// Out and the run's stop from the shares in force (after new records, a yes on a card, or a rule the user changed):
+/// a run is halted while its own budget or the day's is out, and starts again when neither is (unless its stop time
+/// came). Returns the run's step when it was just halted.
+fn settle_place(p: &mut super::Place, today: i64, now_ms: u64) -> Option<Step> {
+    let day_out = match p.day.as_mut().filter(|d| d.date == today) {
+        Some(day) => {
+            day.tally.settle(p.day_budget);
+            day.tally.out
+        }
+        None => false,
+    };
+    let run_share = p.run_budget;
+    let d = p.direction.as_mut().filter(|d| d.runs())?;
+    let t = d.budget.get_or_insert_with(Tally::default);
+    t.settle(run_share);
+    let over = t.out || day_out;
+    if over && !t.halted {
+        t.halted = true;
+        d.stopped.get_or_insert(now_ms);
+        return Some(Step::Out);
+    }
+    if !over && t.halted {
+        t.halted = false;
+        if !d.past_stop(now_ms) {
+            d.stopped = None;
+        }
+    }
+    None
 }
 
 impl super::Ledger {
     /// Takes the weekly records for the accounts `place`'s seats use (`in_use`), against today's tally and the goal
-    /// run's, under the ledger's lock. A run that reaches 100% of its budget, or runs on a day that reached its own, is
-    /// stopped here (`Direction.stopped`): no new seat starts for it.
+    /// run's, under the ledger's lock. A run is stopped here while its budget or the day's is out (`settle_place`).
     // shortcut: a run's tally begins at its first record after the Start, not at the Start itself; read the records at
     // the Start when a run's first minutes matter.
     pub fn budget_step(
@@ -214,57 +287,63 @@ impl super::Ledger {
                     tally: Tally::default(),
                 });
             }
-            let day_share = p.day_budget;
-            let day_out = match p.day.as_mut() {
-                Some(day) => {
-                    let step = day.tally.step(in_use, week, day_share);
-                    if step != Step::Quiet {
-                        found.push(Found {
-                            scope: Scope::Day,
-                            limit: day_share.saturating_add(day.tally.extra),
-                            used: day.tally.used(),
-                            lines: day.tally.lines(day_share, name),
-                            key: today,
-                            step,
-                        });
-                    }
-                    day.tally.out
+            let (day_share, run_share) = (p.day_budget, p.run_budget);
+            if let Some(day) = p.day.as_mut() {
+                let step = day.tally.step(in_use, week, day_share);
+                if step != Step::Quiet {
+                    found.push(Found {
+                        scope: Scope::Day,
+                        limit: day_share.saturating_add(day.tally.extra),
+                        used: day.tally.used(),
+                        lines: day.tally.lines(day_share, name),
+                        key: today,
+                        declined: day.tally.declined,
+                        step,
+                    });
                 }
-                None => false,
-            };
-            let run_share = p.run_budget;
+            }
             if let Some(d) = p.direction.as_mut().filter(|d| d.runs()) {
                 let t = d.budget.get_or_insert_with(Tally::default);
-                let mut step = t.step(in_use, week, run_share);
-                if day_out && !t.out {
-                    t.out = true;
-                    step = Step::Out;
-                }
-                if step == Step::Out && d.stopped.is_none() {
-                    d.stopped = Some(now_ms);
-                }
-                if step != Step::Quiet {
+                if t.step(in_use, week, run_share) == Step::Near {
                     found.push(Found {
                         scope: Scope::Run,
                         limit: run_share.saturating_add(t.extra),
                         used: t.used(),
                         lines: t.lines(run_share, name),
                         key: d.at as i64,
-                        step,
+                        declined: t.declined,
+                        step: Step::Near,
                     });
                 }
+            }
+            if settle_place(p, today, now_ms).is_some()
+                && let Some(d) = p.direction.as_ref()
+                && let Some(t) = d.budget.as_ref()
+            {
+                found.push(Found {
+                    scope: Scope::Run,
+                    limit: run_share.saturating_add(t.extra),
+                    used: t.used(),
+                    lines: t.lines(run_share, name),
+                    key: d.at as i64,
+                    declined: t.declined,
+                    step: Step::Out,
+                });
             }
             let changed = *p != before;
             Ok((found, changed))
         })
     }
 
-    /// The user's yes on a budget card: `EXTRA` more points for the run the card read (`key`, its draft) or the day.
-    pub fn budget_extra(
+    /// The user's answer on a budget card for the run the card read (`key`, its draft) or the day: the yes adds
+    /// `EXTRA` points (also once it is out: the run goes on), the no is kept (no card again for it).
+    pub fn budget_answer(
         &self,
         place: &std::path::Path,
         scope: Scope,
         key: i64,
+        yes: bool,
+        now_ms: u64,
     ) -> Result<(), String> {
         self.change(|s| {
             let p = s.places.get_mut(place).ok_or("no such place")?;
@@ -273,23 +352,29 @@ impl super::Ledger {
                     .day
                     .as_mut()
                     .filter(|d| d.date == key)
-                    .map(|d| &mut d.tally),
+                    .map(|d| &mut d.tally)
+                    .ok_or("this budget card is for a day that is over")?,
                 Scope::Run => p
                     .direction
                     .as_mut()
                     .filter(|d| d.runs() && d.at as i64 == key)
-                    .and_then(|d| d.budget.as_mut()),
+                    .and_then(|d| d.budget.as_mut())
+                    .ok_or("this budget card is for a run that is over")?,
+            };
+            if yes {
+                t.extra = t.extra.saturating_add(EXTRA);
+            } else {
+                t.declined = true;
             }
-            .ok_or("this budget card is for a run or a day that is over")?;
-            if t.out {
-                return Err(
-                    "it already used its budget and stopped: start a new run to go on".into(),
-                );
-            }
-            t.extra = t.extra.saturating_add(EXTRA);
+            settle_place(p, today_of(now_ms), now_ms);
             Ok(((), true))
         })
     }
+}
+
+/// The user changed a budget rule: out and the run's stop follow the new share at once (`settle_place`).
+pub(super) fn resettle(p: &mut super::Place, now_ms: u64) {
+    settle_place(p, today_of(now_ms), now_ms);
 }
 
 /// Checks a budget choice the user sends (`run-budget` or `day-budget`): a listed share, or `none`.
@@ -422,6 +507,42 @@ mod tests {
         );
         assert_eq!(t.accounts["claude:own"].used(), 12);
         assert_eq!(t.used(), 12);
+    }
+
+    /// A reset time that moves by a second (the records disagree a little) is the same week; one an hour later, or a
+    /// share that drops, is a new one.
+    #[test]
+    fn a_jitter_of_the_reset_time_is_the_same_week() {
+        let use_ = ["claude:own".to_string()];
+        let mut t = Tally::default();
+        t.step(&use_, &week(&[("claude:own", 10, 1_000)]), 25);
+        t.step(&use_, &week(&[("claude:own", 15, 1_001)]), 25);
+        assert_eq!(t.used(), 5, "same week");
+        t.step(&use_, &week(&[("claude:own", 2, 1_002 + 7 * 86_400)]), 25);
+        assert_eq!(t.used(), 7, "a new week: 5 carried and 2 more");
+    }
+
+    /// Out follows the share in force: a raised or removed budget, or the card's added points, lift it.
+    #[test]
+    fn out_follows_the_share_in_force() {
+        let use_ = ["claude:own".to_string()];
+        let mut t = Tally::default();
+        t.step(&use_, &week(&[("claude:own", 0, 9)]), 25);
+        t.step(&use_, &week(&[("claude:own", 20, 9)]), 25);
+        assert_eq!(
+            t.step(&use_, &week(&[("claude:own", 25, 9)]), 25),
+            Step::Out
+        );
+        assert!(t.out);
+        assert_eq!(t.settle(50), Step::Quiet);
+        assert!(!t.out, "raised to 50");
+        assert_eq!(t.settle(25), Step::Out, "back to 25: out again");
+        t.settle(0);
+        assert!(!t.out, "none");
+        t.settle(25);
+        t.extra = EXTRA;
+        t.settle(25);
+        assert!(!t.out, "the card's 10 points");
     }
 
     #[test]

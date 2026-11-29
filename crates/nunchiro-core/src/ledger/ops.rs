@@ -498,7 +498,8 @@ pub(crate) fn serve(
                 // With no trusted point there is nothing to check a run from: under act, then report it waits on a
                 // card too, whose Start accepts the checkout as it is.
                 let mut rules = p.clone();
-                if trusted.is_none() {
+                // On a day that used its budget it waits too: the user decides on the day's card first.
+                if trusted.is_none() || super::budget::day_out(p, now) {
                     rules.unattended = "card".into();
                 }
                 let mut d = goal::draft(
@@ -602,6 +603,11 @@ pub(crate) fn serve(
                 .as_deref()
                 .and_then(|i| i.parse().ok())
                 .ok_or("name the direction you read (its id, `task list --json` shows it)")?;
+            // A Start on a day that used its budget would stop at once: the day's card comes first.
+            if super::budget::day_out(&ledger.place(place), now) {
+                lock()?.budget_day_card(place);
+                return Err(super::budget::DAY_OUT_START.into());
+            }
             let head = head_of(place);
             let now_is = ledger.set_rule(place, |p| {
                 let d = p
@@ -1573,8 +1579,16 @@ pub(crate) fn rule(
             }
             p.turn_budget = b;
         }
-        "run-budget" => p.run_budget = super::budget::choice(op, text)?,
-        "day-budget" => p.day_budget = super::budget::choice(op, text)?,
+        "run-budget" | "day-budget" => {
+            let share = super::budget::choice(op, text)?;
+            if op == "run-budget" {
+                p.run_budget = share;
+            } else {
+                p.day_budget = share;
+            }
+            // A budget raised or turned off lifts its stop at once.
+            super::budget::resettle(p, crate::queue::now_ms());
+        }
         _ => return Err("unknown rule".into()),
     }
     Ok(())

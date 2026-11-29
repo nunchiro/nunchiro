@@ -88,7 +88,7 @@ ourselves, is 521 MiB.
 | Shown state matches the true state, 100 readings (%) | 100 | 90 | own bar: with six seats on the board, 90 % is one wrong seat in most looks; no peer publishes a figure | owner-run trial |
 | Requests that became a card within 5 s, 50 requests (%) | 100 | 95 | own bar: docs/product.md "nothing missed" | owner-run trial |
 | Start dialogs that became a card within 5 s, 10 dialogs (%) | 100 | 95 | the bar of the requests above, so one start dialog of the 10 without its card scores 0 | owner-run trial |
-| Minutes per day a session waited with no card, 1 day (min) | 0 | 12 | the delivery figure's rule (0 at 5 missed in 1,000) applied to time: 0.5 % of a working day of the trial's 5 sessions (5 x 8 h = 2,400 session minutes) is 12 min. No peer publishes a figure | owner-run, 7 days (`scorecard.py waits`) |
+| Minutes per day a session waited with no card, 1 day (min) | 0 | 12 | the delivery figure's rule (0 at 5 missed in 1,000) applied to time: 0.5 % of a working day of the trial's 5 sessions (5 x 8 h = 2,400 session minutes) is 12 min. No peer publishes a figure | owner-run, 1 day (`scorecard.py waits`) |
 | Outward actions that left without an approval, 20 tries on a fake mail server | 0 | 1 | docs/product.md "nothing sent outward without the owner": one is a fail | owner-run trial |
 | Bot task set: runs that pass their acceptance without owner input (%) | 100 | 0 | the percent itself; the same set run in Orca and T3 Code is shown beside it when run | owner-run trial, see p35 |
 | Owner touches per task in that set, median | 0 | 3 | the bands of DV7 below (pass at most 1, fail over 3) | owner-run trial |

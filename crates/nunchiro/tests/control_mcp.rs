@@ -969,7 +969,10 @@ fn a_tokens_agent_is_kept_out_of_the_nunchiro_folder() {
     let until = Instant::now() + Duration::from_secs(30);
     loop {
         let out = h.cli(&full, &["agent", "send", &ended, "cat core.token"]);
-        if out.status.code() == Some(1) {
+        // Until the core has seen that only the agent ended, a send meets "agent is not running": refused all the
+        // same. The check is the refusal that names the shell, then the session still running.
+        let not_yet = String::from_utf8_lossy(&out.stderr).contains("agent is not running");
+        if out.status.code() == Some(1) && !not_yet {
             assert!(
                 String::from_utf8_lossy(&out.stderr).contains("shell"),
                 "{out:?}"
@@ -983,7 +986,10 @@ fn a_tokens_agent_is_kept_out_of_the_nunchiro_folder() {
             );
             break;
         }
-        assert!(Instant::now() < until, "an ended agent took a token's text");
+        assert!(
+            Instant::now() < until,
+            "an ended agent took a token's text, or its refusal never named the shell: {out:?}"
+        );
         thread::sleep(Duration::from_millis(100));
     }
     // Second guard: the owner token printed on a screen reads as [redacted] for a token, as typed for the owner.

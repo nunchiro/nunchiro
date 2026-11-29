@@ -356,7 +356,7 @@ impl Sessions {
         meta.send_log.extend(meta.send_queue.iter().cloned());
         meta.send_log.sort_by_key(|s| s.at);
         cap_log(&mut meta.send_log);
-        meta.attention = Box::new(self.queue.attention(&meta.id));
+        meta.attention = Box::new(self.attention_of(&meta.id));
         // Ticket 1121: shown only, so an older core never meets it in a store.
         meta.stopped_sends = (meta.send_queue.iter())
             .filter(|s| s.status == "queued" && self.spent.contains(&s.id))

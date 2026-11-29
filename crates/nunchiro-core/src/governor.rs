@@ -5,8 +5,8 @@
 //!
 //! Heavy is a fixed list (cargo, xcodebuild, pnpm, npm or yarn build and test, tsc, playwright) plus what this Mac saw
 //! run long before (`OBSERVED`). The slots follow the core's CPU count, and one under memory pressure. The user alone
-//! lets a waiting job run now, or keeps a place to one heavy job at a time (`Place.heavy`); an agent never jumps the
-//! line. A seat that waits here is not stalled (`Sessions::seat_facts`).
+//! lets a waiting job run now, or keeps a place to one heavy job at a time (`Place.one_heavy`); an agent never jumps
+//! the line. A seat that waits here is not stalled (`Sessions::seat_facts`).
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -86,7 +86,9 @@ pub fn heavy(command: &str, observed: &[String]) -> bool {
         let rest = &words[1.min(words.len())..];
         let has = |set: &[&str]| rest.iter().take(3).any(|w| set.contains(w));
         let listed = match program {
-            "cargo" => has(&["build", "test", "check", "clippy", "nextest", "run", "bench", "doc", "b", "t", "c"]),
+            "cargo" => has(&[
+                "build", "test", "check", "clippy", "nextest", "run", "bench", "doc", "b", "t", "c",
+            ]),
             "xcodebuild" | "tsc" | "playwright" | "swiftc" => true,
             "pnpm" | "npm" | "yarn" | "bun" => has(&["build", "test", "tsc", "playwright", "e2e"]),
             "npx" | "pnpx" | "bunx" => has(&["tsc", "playwright", "vitest", "jest"]),
@@ -103,7 +105,11 @@ pub fn heavy(command: &str, observed: &[String]) -> bool {
 /// The slots for heavy work now: one for every five cores (at least one), and one only under memory pressure.
 pub fn slots() -> usize {
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    if pressure() >= 2 { 1 } else { (cores / 5).max(1) }
+    if pressure() >= 2 {
+        1
+    } else {
+        (cores / 5).max(1)
+    }
 }
 
 /// macOS's memory pressure level (1 normal, 2 warning, 4 critical); 1 when it cannot be read.
@@ -152,13 +158,12 @@ pub struct Ask<'a> {
     pub call: &'a str,
     pub command: &'a str,
     pub place: &'a Path,
-    /// "One at a time" for this place (`Place.heavy`).
-    pub one: bool,
     pub slots: usize,
     pub now: u64,
 }
 
-/// A seat's `Bash` call asks to run (and asks again while it waits). `live`: whether a session is still running.
+/// A seat's `Bash` call asks to run (and asks again while it waits). `live`: whether a session is still running;
+/// `one`: whether a place runs one heavy job at a time (`Place.one_heavy`).
 pub fn ask(a: &Ask, live: &dyn Fn(&str) -> bool, one: &dyn Fn(&Path) -> bool) -> Turn {
     let observed = observed(a.home);
     let Ok(mut lines) = LINES.lock() else {
@@ -170,6 +175,8 @@ pub fn ask(a: &Ask, live: &dyn Fn(&str) -> bool, one: &dyn Fn(&Path) -> bool) ->
         .retain(|j| live(&j.session) && a.now.saturating_sub(j.since) < LEASE_MS);
     line.waiting
         .retain(|j| mine(j) || (live(&j.session) && a.now.saturating_sub(j.seen) < GONE_MS));
+    line.started
+        .retain(|(s, _), (_, at)| live(s) && a.now.saturating_sub(*at) < LEASE_MS);
     if line.running.iter().any(mine) {
         return Turn::Go;
     }
@@ -192,7 +199,6 @@ pub fn ask(a: &Ask, live: &dyn Fn(&str) -> bool, one: &dyn Fn(&Path) -> bool) ->
             now_please: false,
         }),
     }
-    let _ = a.one;
     admit(line, a.slots, one, a.now);
     if line.running.iter().any(mine) {
         return Turn::Go;
@@ -236,19 +242,18 @@ pub fn done(home: &Path, session: &str, call: &str, now: u64) {
     }
 }
 
-/// The user's "Run now": every waiting job of `session` runs at once, whatever the slots.
-pub fn run_now(home: &Path, session: &str) -> Result<usize, String> {
-    let mut lines = LINES.lock().map_err(|_| "the Mac's line is unavailable")?;
+/// The user's "Run now": every waiting job of `session` runs at once, whatever the slots. How many there were.
+pub fn run_now(home: &Path, session: &str) -> usize {
+    let Ok(mut lines) = LINES.lock() else {
+        return 0;
+    };
     let line = lines.entry(home.to_path_buf()).or_default();
     let mut n = 0;
     for j in line.waiting.iter_mut().filter(|j| j.session == session) {
         j.now_please = true;
         n += 1;
     }
-    if n == 0 {
-        return Err("that session waits for nothing on this Mac".into());
-    }
-    Ok(n)
+    n
 }
 
 /// Where `session` waits in line (1: next) and the command's key, while it does.
@@ -266,21 +271,24 @@ mod tests {
     use super::*;
 
     fn home(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "gov-{name}-{}",
-            crate::store::new_id().unwrap()
-        ));
+        let d =
+            std::env::temp_dir().join(format!("gov-{name}-{}", crate::store::new_id().unwrap()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }
-    fn asking<'a>(home: &'a Path, session: &'a str, command: &'a str, place: &'a Path, now: u64) -> Ask<'a> {
+    fn asking<'a>(
+        home: &'a Path,
+        session: &'a str,
+        command: &'a str,
+        place: &'a Path,
+        now: u64,
+    ) -> Ask<'a> {
         Ask {
             home,
             session,
             call: "c1",
             command,
             place,
-            one: false,
             slots: 1,
             now,
         }
@@ -301,7 +309,14 @@ mod tests {
         ] {
             assert!(heavy(heavy_one, &none), "{heavy_one}");
         }
-        for light in ["ls -la", "git status", "cat Cargo.toml", "rg cargo", "cargo --version", "pnpm install"] {
+        for light in [
+            "ls -la",
+            "git status",
+            "cat Cargo.toml",
+            "rg cargo",
+            "cargo --version",
+            "pnpm install",
+        ] {
             assert!(!heavy(light, &none), "{light}");
         }
         assert_eq!(key_of("cd web && FOO=1 make e2e -j4"), "make e2e");
@@ -318,7 +333,10 @@ mod tests {
         let b = asking(&h, "s2", "pnpm build", &p, 2);
         assert_eq!(ask(&b, &LIVE, &AUTO), Turn::Wait(1));
         assert_eq!(waiting(&h, "s2"), Some((1, "pnpm build".into())));
-        assert_eq!(ask(&asking(&h, "s3", "git status", &p, 3), &LIVE, &AUTO), Turn::Go);
+        assert_eq!(
+            ask(&asking(&h, "s3", "git status", &p, 3), &LIVE, &AUTO),
+            Turn::Go
+        );
         assert_eq!(ask(&b, &LIVE, &AUTO), Turn::Wait(1), "still full");
         done(&h, "s1", "c1", 4);
         assert_eq!(ask(&b, &LIVE, &AUTO), Turn::Go, "a slot freed");
@@ -331,11 +349,14 @@ mod tests {
     fn run_now_and_gone_sessions() {
         let h = home("now");
         let p = PathBuf::from("/p");
-        assert_eq!(ask(&asking(&h, "s1", "cargo build", &p, 1), &LIVE, &AUTO), Turn::Go);
+        assert_eq!(
+            ask(&asking(&h, "s1", "cargo build", &p, 1), &LIVE, &AUTO),
+            Turn::Go
+        );
         let b = asking(&h, "s2", "cargo build", &p, 2);
         assert_eq!(ask(&b, &LIVE, &AUTO), Turn::Wait(1));
-        assert!(run_now(&h, "s9").is_err(), "nothing waits");
-        assert_eq!(run_now(&h, "s2"), Ok(1));
+        assert_eq!(run_now(&h, "s9"), 0, "nothing waits");
+        assert_eq!(run_now(&h, "s2"), 1);
         assert_eq!(ask(&b, &LIVE, &AUTO), Turn::Go);
         // s1 and s2 end without their release: the next one runs.
         let c = asking(&h, "s3", "cargo build", &p, 3);
@@ -367,7 +388,10 @@ mod tests {
     fn a_long_run_is_remembered() {
         let h = home("long");
         let p = PathBuf::from("/p");
-        assert_eq!(ask(&asking(&h, "s1", "make e2e", &p, 1), &LIVE, &AUTO), Turn::Go);
+        assert_eq!(
+            ask(&asking(&h, "s1", "make e2e", &p, 1), &LIVE, &AUTO),
+            Turn::Go
+        );
         done(&h, "s1", "c1", 1 + LONG_MS);
         assert_eq!(observed(&h), ["make e2e"]);
         assert!(heavy("make e2e", &observed(&h)));

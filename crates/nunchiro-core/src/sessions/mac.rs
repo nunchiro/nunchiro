@@ -12,21 +12,32 @@ impl Sessions {
             let now = queue::now_ms() as i64 / 1000;
             let dir = entry.meta.config_dir.clone();
             // Ticket 1126: the moment a weekly share changes, so the card shows without waiting for a start.
-            if crate::usage::observe_status(&self.home, dir.as_deref(), &payload["rate_limits"], now) {
+            if crate::usage::observe_status(
+                &self.home,
+                dir.as_deref(),
+                &payload["rate_limits"],
+                now,
+            ) {
                 let (home, weekly) = (
                     self.home.clone(),
                     crate::account_near::claude_weekly(&self.home),
                 );
-                crate::account_near::check(self, &home, crate::accounts::Agent::Claude, &weekly, now);
+                crate::account_near::check(
+                    self,
+                    &home,
+                    crate::accounts::Agent::Claude,
+                    &weekly,
+                    now,
+                );
             }
             crate::session_context::observe(id, &payload["context_window"]); // ticket 1048
         }
         Ok(Reply::Ack)
     }
 
-    /// `MacWait` (a `Bash` call asks to run; `{"mac": "go"}` or `{"mac": "wait", "place": n}`), `MacDone` (it ended)
-    /// and `MacRunNow` (the user's: `payload.session`'s waiting calls run at once). Only the owner reaches `MacRunNow`:
-    /// a session's own hook token is not taken for it (`authorize_hook`), and `check_agent` refuses it then.
+    /// `MacWait` (a `Bash` call asks to run; `{"mac": "go"}` or `{"mac": "wait", "place": n}`) and `MacDone` (it
+    /// ended), from the session's own `nunchiro hook mac`. The user's Run now is `Request::MacRunNow`, which
+    /// `check_agent` refuses a session.
     pub(super) fn mac_hook(
         &mut self,
         id: &str,
@@ -44,17 +55,26 @@ impl Sessions {
                     home: &self.home,
                     session: id,
                     call: payload["tool_use_id"].as_str().unwrap_or_default(),
-                    command: payload["tool_input"]["command"].as_str().unwrap_or_default(),
+                    command: payload["tool_input"]["command"]
+                        .as_str()
+                        .unwrap_or_default(),
                     place: &place,
-                    one: false,
                     slots: crate::governor::slots(),
                     now,
                 };
-                let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
-                let one = |p: &Path| ledger.place(p).heavy == "one";
+                // A turn that ended holds no slot: a call refused after its wait never sends its release.
+                let live = |s: &str| {
+                    self.entries.get(s).is_some_and(|e| e.agent_live())
+                        && self.queue.attention(s).working
+                };
+                let one = |p: &Path| ledger.place(p).one_heavy;
                 let decision = match crate::governor::ask(&ask, &live, &one) {
                     crate::governor::Turn::Go => serde_json::json!({"mac": "go"}),
-                    crate::governor::Turn::Wait(n) => serde_json::json!({"mac": "wait", "place": n}),
+                    crate::governor::Turn::Wait(n) => {
+                        // Waiting for the Mac is not a quiet turn: no stall card while it lasts.
+                        let _ = self.queue.activity(id, now);
+                        serde_json::json!({"mac": "wait", "place": n})
+                    }
                 };
                 Ok(Reply::HookDecision {
                     decision: Some(decision),
@@ -65,13 +85,15 @@ impl Sessions {
                 crate::governor::done(&self.home, id, call, now);
                 Ok(Reply::Ack)
             }
-            "MacRunNow" => {
-                let session = payload["session"].as_str().ok_or("name the session")?;
-                crate::governor::run_now(&self.home, session)?;
-                Ok(Reply::Ack)
-            }
             _ => Err("unknown Mac event".into()),
         }
+    }
+
+    /// The user's Run now (`Request::MacRunNow`): the session's waiting heavy work runs at once. A session that no
+    /// longer waits (it just got its slot) leaves nothing to do.
+    pub(super) fn mac_run_now(&mut self, id: &str) -> Reply {
+        crate::governor::run_now(&self.home, id);
+        Reply::Ack
     }
 
     /// A session's attention as the window sees it: the queue's, and its place in the Mac's line while it waits there.

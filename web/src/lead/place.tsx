@@ -193,6 +193,12 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         control={<Seg name="place-day-budget" value={place ? dayShare : null} label={t('lead.rules.dayBudget')} onChange={(v) => set('day-budget', v === '0' ? 'none' : v)} options={DAY_SHARES.map(share)} />}
       />
       <Row
+        label={t('lead.rules.heavy')}
+        desc={t('lead.rules.heavyNote')}
+        reset={reset(t('lead.rules.heavy'), !!place?.one_heavy, 'heavy', 'auto')}
+        control={<Seg name="place-heavy" value={place ? (place.one_heavy ? 'one' : 'auto') : null} label={t('lead.rules.heavy')} onChange={(v) => set('heavy', v)} options={[['auto', t('lead.rules.heavyAuto')], ['one', t('lead.rules.heavyOne')]]} />}
+      />
+      <Row
         label={t('lead.rules.turns')}
         desc={t('lead.rules.turnsNote')}
         reset={reset(t('lead.rules.turns'), budget !== '150', 'turn-budget', '150')}

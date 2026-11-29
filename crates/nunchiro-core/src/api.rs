@@ -1065,6 +1065,10 @@ pub enum Request {
     MemoryWaitCancel {
         id: String,
     },
+    /// The owner's Run now on a session waiting for the Mac (`governor`): its waiting heavy work runs at once.
+    MacRunNow {
+        id: String,
+    },
     List,
     Snapshot,
     Read {

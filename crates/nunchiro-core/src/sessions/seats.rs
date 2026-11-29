@@ -577,7 +577,9 @@ impl Sessions {
         crate::advance::Facts {
             live: e.agent_live(),
             working: s.attention.working,
-            waits: s.attention.asking || crate::delivery::blocked(&s.pending),
+            waits: s.attention.asking
+                || s.attention.mac_wait.is_some()
+                || crate::delivery::blocked(&s.pending),
             last: s.attention.last_activity,
             since: s.attention.working_since,
             queued: e

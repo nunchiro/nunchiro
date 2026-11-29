@@ -452,6 +452,15 @@ Ticket 1151: the card shows the call's input without its fields named like a sec
 and Claude would run the call with them. You are never asked to allow what the card does not show, so an outward
 Claude call with such a field is refused, not asked, as a Codex one is; the agent is told why and there is no
 "allow anyway". Calls that are not outward are unchanged.
+Heavy work waits its turn on this Mac. With Nunchiro's hooks on, every Claude session's `Bash` call passes
+`nunchiro hook mac` first: a build or test suite (`cargo build`, `test`, `check`, `clippy` and the like, `xcodebuild`,
+`swift build` or `test`, `tsc`, `playwright`, a package manager's `build` or `test`, and any command this Mac saw run
+for 90 seconds or more) waits in one line, first in first out, for a free slot: one for every five cores, one under
+memory pressure. Reading, editing, chat and other commands never wait. The seat shows "Waiting for the Mac" and its
+place in line, and a seat that waits there is not stalled. Only the owner lets it go at once (Run now on its Team
+card, `mac_run_now`); the place's `heavy one` keeps it to one heavy job at a time. The hook never refuses a call: a
+core that is down, or an hour of waiting, lets it run. `nunchiro hook mac --done` (PostToolUse) frees the slot; a
+slot whose turn ended is freed too.
 Ticket 1149: Codex and ACP sessions ask too.
 - Codex: every Codex start (with or without your arguments, your own hooks or Nunchiro's other hooks) gets one
   PreToolUse hook, `nunchiro hook outward --codex`, as `-c` values: `features.hooks=true`, `hooks.PreToolUse` and a
@@ -988,6 +997,8 @@ judge's tree) leaves aside.
 - `review-paths "<path>"` (one per line, inside the project; none by default): `task ask-merge` refuses work that
   touches one until a Reviewer passed those files, whatever the way of working.
 - `small-fixes on|off` (on).
+- `heavy auto|one` (auto): heavy work on this Mac. Every seat's builds and test suites already wait in one line for a
+  free slot (one per five cores, one under memory pressure); `one` also keeps this place to one such job at a time.
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
   card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
 - `turn-budget 100|150|300|none` (150) is stored now and used from the next update (the coordinator turnover).

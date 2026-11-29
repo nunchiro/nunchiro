@@ -416,29 +416,9 @@ impl Sessions {
                 _ => return Err("the Home seat lock hook could not be written".into()),
             }
         }
-        // Ticket 1130 S1: outward actions ask in every Claude session, with or without Nunchiro's other hooks, decided in
-        // the hook process (`nunchiro_core::outward`); a failed run blocks the call, as the lock's does. Round 2 (Codex 3):
-        // no project, local or user layer may turn it off; `--settings` outranks them all but managed settings.
         if start.kind == AgentKind::Claude {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let lock = if home_mode.is_some() {
-                " --home-lock"
-            } else {
-                ""
-            };
-            let command = format!("{} hook outward{lock}", shell_quote(&exe.to_string_lossy()));
-            let block = serde_json::json!({"matcher": crate::outward::MATCHER, "hooks": [{"type": "command", "command": command, "timeout": 10, "onFailure": "block"}]});
-            settings.insert("disableAllHooks".into(), false.into());
-            let hooks = settings
-                .entry("hooks")
-                .or_insert_with(|| serde_json::json!({}));
-            match hooks.as_object_mut().map(|h| {
-                h.entry("PreToolUse")
-                    .or_insert_with(|| serde_json::json!([]))
-            }) {
-                Some(serde_json::Value::Array(pre)) => pre.push(block),
-                _ => return Err("the outward hook could not be written".into()),
-            }
+            let mac = !self.settings.disable_hook_injection && !without_hooks;
+            claude_own_hooks(&mut settings, home_mode.is_some(), mac)?;
         }
         // Ticket 1149: and in every Codex session, whatever its arguments, its config or the hook setting. Codex has no
         // "ask", so its hook holds for Nunchiro's own card and refuses the call unless the owner allowed it
@@ -1079,6 +1059,43 @@ pub(super) fn extension_flags(
     }
     Ok(out)
 }
+/// Ticket 1130 S1: outward actions ask in every Claude session, with or without Nunchiro's other hooks, decided in the
+/// hook process (`nunchiro_core::outward`); a failed run blocks the call, as the lock's does. Round 2 (Codex 3): no
+/// project, local or user layer may turn it off; `--settings` outranks them all but managed settings.
+/// `mac`, with Nunchiro's other hooks: the Mac's line for heavy work (`crate::governor`), before the outward hook (which
+/// stays last). A `Bash` call waits in `hook mac` for a free slot (up to an hour; a failed run lets the call go, so a
+/// core that is down never holds a seat), and `hook mac --done` frees it.
+fn claude_own_hooks(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+    home_lock: bool,
+    mac: bool,
+) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = shell_quote(&exe.to_string_lossy());
+    let lock = if home_lock { " --home-lock" } else { "" };
+    let outward = serde_json::json!({"matcher": crate::outward::MATCHER, "hooks": [{"type": "command", "command": format!("{exe} hook outward{lock}"), "timeout": 10, "onFailure": "block"}]});
+    let wait = serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": format!("{exe} hook mac"), "timeout": 3600}]});
+    let done = serde_json::json!({"matcher": "Bash", "hooks": [{"type": "command", "command": format!("{exe} hook mac --done"), "timeout": 5}]});
+    settings.insert("disableAllHooks".into(), false.into());
+    let hooks = settings
+        .entry("hooks")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or("the outward hook could not be written")?;
+    let mut blocks = vec![("PreToolUse", outward)];
+    if mac {
+        blocks.insert(0, ("PreToolUse", wait));
+        blocks.push(("PostToolUse", done));
+    }
+    for (event, block) in blocks {
+        match hooks.entry(event).or_insert_with(|| serde_json::json!([])) {
+            serde_json::Value::Array(list) => list.push(block),
+            _ => return Err("the outward hook could not be written".into()),
+        }
+    }
+    Ok(())
+}
+
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }

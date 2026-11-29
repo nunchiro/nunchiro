@@ -1222,6 +1222,7 @@ impl Sessions {
             Request::Hook { id, event, payload } if event == "StatusLine" => self.status_line(&id, &payload),
             // The Mac's line for heavy work (`nunchiro hook mac`, sessions/mac.rs).
             Request::Hook { id, event, payload } if event.starts_with("Mac") => self.mac_hook(&id, &event, &payload),
+            Request::MacRunNow { id } => Ok(self.mac_run_now(&id)),
             Request::Hook { id, event, payload } => {
                 let entry = self.entry(&id)?;
                 if !entry.agent_live() {

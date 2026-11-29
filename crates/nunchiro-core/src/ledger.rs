@@ -454,6 +454,9 @@ pub struct Place {
     /// The coordinator makes small fixes itself, on its own branch (on by default).
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub small_fixes: bool,
+    /// "Heavy work on this Mac: One at a time" (`task heavy one|auto`, auto): one heavy job of this place at a time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_heavy: bool,
     /// Coordinator turns before a fresh session takes over with a checked handoff, one of `TURN_BUDGETS`; 0 is none.
     /// Read through `Ledger::coordinator_turn_budget`.
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
@@ -531,6 +534,7 @@ impl Default for Place {
             review_paths: vec![],
             unattended: card(),
             small_fixes: true,
+            one_heavy: false,
             turn_budget: TURN_BUDGET,
             run_budget: budget::run_default(),
             day_budget: budget::day_default(),

@@ -1267,7 +1267,8 @@ button:disabled {
   font-family: 'SF Mono', Menlo, monospace;
   font-size: var(--fs-11);
 }
-/* The scope chips under the input: each types its prefix (> commands, @ sessions, # settings). */
+/* The scope chips under the input type a prefix (> commands, @ sessions, # settings). Tints, the current scope the select
+   step and bold, as the filter chips (.tchips). */
 .palette .pscopes {
   display: flex;
   gap: var(--sp-4);
@@ -1277,7 +1278,7 @@ button:disabled {
   padding: 0 var(--sp-8);
   border: 0;
   border-radius: var(--r-4);
-  background: var(--hover);
+  background: var(--control-quiet-bg);
   color: var(--muted);
   font-size: var(--fs-11);
   line-height: 20px;
@@ -1286,6 +1287,7 @@ button:disabled {
 .palette .pscope[aria-pressed='true'] {
   background: var(--select-bg);
   color: var(--select-text);
+  font-weight: 600;
 }
 /* "Go to session… · N" lines up with the session names after their dots (8 px dot + 8 px gap). */
 .palette li.pmore {

@@ -185,7 +185,8 @@ export function Palette({ commands, recent, bindings, onClose, t }: { commands: 
               aria-disabled={c.enabled === false}
               data-command={c.id}
               className={c.id === MORE ? 'pmore' : undefined}
-              onMouseEnter={() => setSel(i)}
+              // A move, not an enter: a list that changes under a resting pointer (the session scope opening) keeps the first row selected.
+              onMouseMove={() => sel !== i && setSel(i)}
               onClick={() => run(c)}
               style={c.enabled === false ? { opacity: 0.5 } : undefined}
             >

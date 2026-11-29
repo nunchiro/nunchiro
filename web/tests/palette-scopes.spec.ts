@@ -17,6 +17,8 @@ const openPalette = async (app: Page) => {
   await expect(app.locator('#palette-list [data-command]').first()).toBeVisible();
   return search;
 };
+/** The selected row's command id. */
+const selected = (app: Page) => app.locator('#palette-list [aria-selected="true"]').getAttribute('data-command');
 const kinds = async (app: Page) => new Set((await ids(app)).map((id) => (id.startsWith('session.open.') ? 'sessions' : id.startsWith('settings.') ? 'settings' : 'commands')));
 
 test('palette_empty_query_shows_three_sessions_and_more_row', async ({ app, core }) => {
@@ -36,7 +38,11 @@ test('palette_empty_query_shows_three_sessions_and_more_row', async ({ app, core
   await expect(search).toBeFocused();
   await expect(sessionRows(app)).toHaveCount(6);
   expect(await kinds(app)).toEqual(new Set(['sessions']));
+  // The pointer still rests over the list where the row was: the selection starts on the first row all the same.
+  expect(await selected(app)).toBe((await ids(app))[0]);
   await shot(app, 'palette-session-scope');
+  await app.emulateMedia({ colorScheme: 'dark' });
+  await shot(app, 'palette-session-scope-dark');
 });
 
 test('palette_prefixes_scope_results_and_backspace_leaves', async ({ app, core }) => {
@@ -70,6 +76,12 @@ test('palette_chip_inserts_prefix_and_focuses_input', async ({ app, core }) => {
     await expect(search).toHaveValue(prefix);
     await expect(search).toBeFocused();
     expect(await kinds(app)).toEqual(new Set([kind]));
+    expect(await selected(app)).toBe((await ids(app))[0]);
+    // A row under the pointer, then a prefix typed: the selection goes back to the first row.
+    await app.locator('#palette-list [data-command]').nth(3).hover();
+    await search.fill('');
+    await search.pressSequentially(prefix);
+    expect(await selected(app)).toBe((await ids(app))[0]);
   }
 });
 

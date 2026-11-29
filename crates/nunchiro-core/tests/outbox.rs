@@ -886,6 +886,14 @@ fn outbox_command_card_runs_exactly_its_line_once() {
             .extend(extra.as_object().unwrap().clone());
         let mut cmd = std::process::Command::new(home::cli::path());
         cmd.args(["hook", "home-lock", "--mode", "ask"])
+            // The seat's shell finds the CLI the core ships on its PATH, as a real seat does.
+            .env(
+                "PATH",
+                format!(
+                    "{}:/usr/bin:/bin",
+                    home::cli::path().parent().unwrap().display()
+                ),
+            )
             .env("NUNCHIRO_HOME", &home)
             .env("NUNCHIRO_TOKEN", &chief_t)
             .stdin(std::process::Stdio::piped())

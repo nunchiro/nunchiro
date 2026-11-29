@@ -1,5 +1,12 @@
 //! Team seats: a teammate's seat session, its lead, and the cards and notes a lead's work raises.
 use super::*;
+/// Clears its flag when dropped: a "one at a time" flag of a thread stays right however the thread ends.
+pub(crate) struct ClearOnDrop(pub &'static std::sync::atomic::AtomicBool);
+impl Drop for ClearOnDrop {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 /// The asker of the playbook card: the user's own rules file, no session.
 pub(crate) const PLAYBOOK_ASKER: &str = "user";
 impl Sessions {
@@ -98,9 +105,10 @@ impl Sessions {
         let spawned = std::thread::Builder::new()
             .name("budget-usage".into())
             .spawn(move || {
+                // Cleared however the thread ends, a panic included, so a later tick reads again.
+                let _busy = ClearOnDrop(&BUSY);
                 let reply = crate::usage::reply(&home, true);
                 crate::account_near::after_usage(&registry, &home, &reply, now as i64 / 1000);
-                BUSY.store(false, Ordering::SeqCst);
             });
         if spawned.is_err() {
             BUSY.store(false, Ordering::SeqCst);

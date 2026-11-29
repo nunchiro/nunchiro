@@ -225,9 +225,15 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
             .unwrap_or_default()
     };
     // The seat's real lock hook, as Claude runs it for a Bash call.
-    let hook_with = |mode: &str, command: &str, extra: Value| {
+    // The seat's shell finds the CLI the core ships on its PATH, as a real seat does.
+    let cli_dir = home::cli::path().parent().unwrap().to_path_buf();
+    let seat_path = format!("{}:/usr/bin:/bin", cli_dir.display());
+    // The hook's whole answer, run from `dir` with the seat's shell PATH `path`.
+    let hook_json = |mode: &str, command: &str, extra: Value, path: &str, dir: &Path| {
         let mut cmd = std::process::Command::new(home::cli::path());
         cmd.args(["hook", "home-lock", "--mode", mode])
+            .current_dir(dir)
+            .env("PATH", path)
             .env("NUNCHIRO_HOME", &home)
             .env("NUNCHIRO_SESSION", &seat.id)
             .env("NUNCHIRO_TOKEN", &token)
@@ -252,15 +258,17 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
             .unwrap();
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success(), "{out:?}");
-        serde_json::from_slice::<Value>(&out.stdout)
-            .ok()
-            .and_then(|v| {
-                v["hookSpecificOutput"]["permissionDecision"]
-                    .as_str()
-                    .map(String::from)
-            })
+        serde_json::from_slice::<Value>(&out.stdout).unwrap_or_default()
+    };
+    let hook_in = |mode: &str, command: &str, extra: Value, path: &str| {
+        let v = hook_json(mode, command, extra, path, &home);
+        v["hookSpecificOutput"]["permissionDecision"]
+            .as_str()
+            .map(String::from)
             .unwrap_or_else(|| "mode".into())
     };
+    let hook_with =
+        |mode: &str, command: &str, extra: Value| hook_in(mode, command, extra, &seat_path);
     let hook = |mode: &str, command: &str| hook_with(mode, command, json!({}));
     let line = format!("{} {}", send.display(), draft.display());
     // Not named yet: a plain shell command, which asks as before; no card.
@@ -290,6 +298,57 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
         ),
         "allow"
     );
+    // A `nunchiro` the seat put first on PATH is not the CLI: its stage line, or any `nunchiro` line, asks.
+    let planted = work.join("planted");
+    fs::create_dir_all(&planted).unwrap();
+    fs::write(planted.join("nunchiro"), "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(planted.join("nunchiro"), fs::Permissions::from_mode(0o755)).unwrap();
+    let first = format!("{}:{seat_path}", planted.display());
+    for c in [
+        format!("nunchiro outbox stage --command '{line}' --source \"Jordan's mail\""),
+        "nunchiro task list".to_string(),
+    ] {
+        assert_eq!(hook_in("ask", &c, json!({}), &first), "ask", "{c}");
+        assert_eq!(hook_in("full-access", &c, json!({}), &first), "ask", "{c}");
+    }
+    // Whatever PATH the shell has, a `nunchiro` line the hook lets through runs the CLI the core ships: the answer hands
+    // Claude the line with that CLI's full path as its first word. A relative PATH entry (the shell reads it from the
+    // folder it is in, where the seat may have put its own `nunchiro`) asks, with the same pinned line.
+    let shipped = format!(
+        "'{}' ",
+        fs::canonicalize(home::cli::path()).unwrap().display()
+    );
+    let stage = format!("nunchiro outbox stage --command '{line}' --source \"Jordan's mail\"");
+    let pinned = |v: &Value| {
+        v["hookSpecificOutput"]["updatedInput"]["command"]
+            .as_str()
+            .map(String::from)
+    };
+    let v = hook_json("ask", &stage, json!({}), &seat_path, &home);
+    assert_eq!(
+        v["hookSpecificOutput"]["permissionDecision"], "allow",
+        "{v}"
+    );
+    assert_eq!(
+        pinned(&v),
+        Some(stage.replacen("nunchiro ", &shipped, 1)),
+        "{v}"
+    );
+    assert_eq!(
+        v["hookSpecificOutput"]["updatedInput"]["description"], "Send the reply",
+        "{v}"
+    );
+    fs::create_dir_all(work.join("bin")).ok();
+    fs::write(work.join("bin/nunchiro"), "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(work.join("bin/nunchiro"), fs::Permissions::from_mode(0o755)).unwrap();
+    for path in [format!("bin:{seat_path}"), format!(":{seat_path}")] {
+        let v = hook_json("full-access", "nunchiro task list", json!({}), &path, &work);
+        assert_eq!(
+            v["hookSpecificOutput"]["permissionDecision"], "ask",
+            "{path}: {v}"
+        );
+        assert_eq!(pinned(&v), Some(format!("{shipped}task list")), "{v}");
+    }
     // The seat stages the line (`nunchiro outbox stage --command`): the card shows the program, the draft whole and
     // its recipients.
     let staged = raw(

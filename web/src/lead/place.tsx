@@ -17,6 +17,7 @@ import { basename } from '../tree';
 import type { Session } from '../types';
 import { setPlace, useTasks, type Place, type PlaceOp } from './tasks';
 import { openInEditor } from '../files/open';
+import { PLAIN } from '../plainText';
 
 const WAYS = ['solo', 'team', 'strict'] as const;
 const SEATS = ['ask', 'edits'] as const;
@@ -210,6 +211,12 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
           </span>
         }
       />
+      <Row
+        label={t('lead.rules.heavy')}
+        desc={t('lead.rules.heavyNote')}
+        reset={reset(t('lead.rules.heavy'), !!place?.one_heavy, 'heavy', 'auto')}
+        control={<Seg name="place-heavy" value={place ? (place.one_heavy ? 'one' : 'auto') : null} label={t('lead.rules.heavy')} onChange={(v) => set('heavy', v)} options={[['auto', t('lead.rules.heavyAuto')], ['one', t('lead.rules.heavyOne')]]} />}
+      />
       {/* The hidden safety limit (ledger.rs SAFETY_LIMIT): read only, under Advanced, never a speed setting. */}
       <details className="place-adv">
         <summary>{t('lead.rules.advanced')}</summary>
@@ -259,7 +266,7 @@ function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabl
         </span>
       ))}
       {adding ? (
-        <input
+        <input {...PLAIN}
           autoFocus
           className="place-path-in"
           aria-label={t('lead.rules.pathField')}
@@ -285,7 +292,7 @@ function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabl
 function JudgeField({ t, start, done }: { t: T; start: string; done: (text: string | null) => void }) {
   const [text, setText] = useState(start);
   return (
-    <input
+    <input {...PLAIN}
       autoFocus
       className="place-judge-in"
       aria-label={t('lead.rules.judge')}

@@ -1140,6 +1140,15 @@
           "minimum": 0,
           "type": "integer"
         },
+        "mac_wait": {
+          "description": "Its `Bash` call waits for the Mac (`crate::governor`): its place in line, 1 next. Set per snapshot, never stored.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "observer_error": {
           "default": null,
           "type": [
@@ -7123,6 +7132,10 @@
             "string",
             "null"
           ]
+        },
+        "one_heavy": {
+          "description": "\"Heavy work on this Mac: One at a time\" (`task heavy one|auto`, auto): one heavy job of this place at a time.",
+          "type": "boolean"
         },
         "review_paths": {
           "description": "Paths (prefixes, relative to the project) where a Reviewer must pass every change, whatever the way.",
@@ -13113,6 +13126,24 @@
             },
             "op": {
               "const": "memory_wait_cancel",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The owner's Run now on a session waiting for the Mac (`governor`): its waiting heavy work runs at once.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "mac_run_now",
               "type": "string"
             }
           },

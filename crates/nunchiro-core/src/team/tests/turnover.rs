@@ -414,6 +414,134 @@ fn cleanup(reg: std::sync::Mutex<crate::sessions::Sessions>, home: PathBuf, proj
     let _ = fs::remove_dir_all(proj);
 }
 
+/// The context rule: at or past the place's share of the window, never when off or without a window, and at most
+/// once in four hours per place.
+#[test]
+fn the_context_handover_rule() {
+    let hour = 60 * 60 * 1000;
+    let now = 100 * hour;
+    assert_eq!(
+        turnover::context_ready(160_000, 200_000, 80, None, now),
+        Some(80)
+    );
+    assert_eq!(
+        turnover::context_ready(150_000, 200_000, 80, None, now),
+        None,
+        "75%"
+    );
+    assert_eq!(
+        turnover::context_ready(190_000, 200_000, 0, None, now),
+        None,
+        "off"
+    );
+    assert_eq!(
+        turnover::context_ready(10, 0, 80, None, now),
+        None,
+        "no window"
+    );
+    assert_eq!(
+        turnover::context_ready(190_000, 200_000, 90, Some(now - 3 * hour), now),
+        None,
+        "3 h since"
+    );
+    assert_eq!(
+        turnover::context_ready(190_000, 200_000, 90, Some(now - 4 * hour), now),
+        Some(95)
+    );
+    assert!(turnover::context_choice("75").is_err());
+    assert_eq!(turnover::context_choice("none"), Ok(0));
+}
+
+/// A coordinator whose context is past its place's share is chosen between turns only, never with a merge card waiting;
+/// its context handover asks for the note in context words, and the tasks and workers move to the fresh session with
+/// the note, as at the turn budget.
+#[test]
+fn a_full_context_hands_the_coordinator_over_with_its_work() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (lead, log) = fake_lead(&home, &proj, ", \"held\"");
+    let open = task(&home, &proj, &lead, "the 100 ms check");
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    ticking(&reg, || {
+        let old = plain_coordinator(&reg, &home, &proj);
+        let worker = plain_session(&reg, &proj, "Builder · check");
+        reg.lock().unwrap().seat_parent(&worker, &old).unwrap();
+        let places = [proj.clone()];
+        let pick = |fill: (u64, u64)| {
+            turnover::context_due(
+                &reg.lock().unwrap(),
+                &places,
+                |_| 80,
+                |_| Some(fill),
+                |_| None,
+                1,
+            )
+        };
+        assert!(pick((100_000, 200_000)).is_empty(), "50% is not due");
+        assert_eq!(
+            pick((170_000, 200_000)),
+            vec![(proj.clone(), old.clone(), 85)]
+        );
+        // A merge card waiting in the place holds it.
+        let card = reg
+            .lock()
+            .unwrap()
+            .queue
+            .ask_owner(
+                &old,
+                crate::queue::OwnerAsk::Merge {
+                    task: open.id.clone(),
+                    title: open.title.clone(),
+                    place: proj.clone(),
+                    revision: "0".repeat(40),
+                    learned: vec![],
+                },
+            )
+            .unwrap();
+        assert!(pick((170_000, 200_000)).is_empty(), "a merge waits");
+        reg.lock()
+            .unwrap()
+            .queue
+            .answer_owner(|i| i.id == card)
+            .unwrap();
+        assert_eq!(pick((170_000, 200_000)).len(), 1);
+        let note = format!("{}: the 100 ms check is next\n", open.id);
+        let fresh = turn_over(
+            &reg,
+            &log,
+            How::Context,
+            "context as coordinator is nearly full",
+            &note,
+            &proj,
+        )
+        .unwrap()
+        .expect("the check passed");
+        let new = fresh.session.id.clone();
+        assert_ne!(new, old);
+        assert_eq!(
+            work_of(&reg, &home, &proj),
+            (new.clone(), Some(new.clone()), Some(new.clone()), None),
+            "the task and the role moved"
+        );
+        assert_eq!(
+            reg.lock()
+                .unwrap()
+                .session_of(&worker)
+                .unwrap()
+                .parent
+                .as_deref(),
+            Some(new.as_str()),
+            "the worker moved"
+        );
+        until("the fresh session got the note", || {
+            let logged = fs::read_to_string(&log).unwrap_or_default();
+            logged.contains("takes over as the coordinator")
+                && logged.contains(&format!("{}: the 100 ms check is next", open.id))
+        });
+    });
+    cleanup(reg, home, proj);
+}
+
 /// The coordinator the user named (a session, no bot): a passed check starts a new session of the same agent with the
 /// note; the role, its tasks and its workers move to it; the old one stops, leaving no "coordinator gone".
 #[test]

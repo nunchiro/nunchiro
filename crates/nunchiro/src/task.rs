@@ -21,7 +21,7 @@ nunchiro task package <id> quote \"<words, exactly>\" --who \"<who said it>\" --
 nunchiro task auto on|off --project DIR (the user's choice for a place: the core nudges stalled seats, wakes the lead, starts Reviewers)\n\
 nunchiro task account <label>|own --project DIR (the user's choice for a place: the agent account its seats start on, staffed and auto-started alike; own is the lead's own)\n\
 nunchiro task merge-ask on|off --project DIR (the user's choice for a place: a merge card before task work merges into the coordinator's working branch; off by default; the default branch follows main-ask)\n\
-nunchiro task main-ask on|off | coordinator <session id>|\"\" | judge \"<command>\"|\"\"|default | review-paths \"<path>, one a line\" | unattended card|act | small-fixes on|off | reviewer-family on|off | turn-budget 100|150|300|none | run-budget 10|25|50|none | day-budget 20|40|none --project DIR (the user's rules for a place, Settings > Team > How this place works; an agent is refused)\n\
+nunchiro task main-ask on|off | coordinator <session id>|\"\" | judge \"<command>\"|\"\"|default | review-paths \"<path>, one a line\" | unattended card|act | small-fixes on|off | reviewer-family on|off | turn-budget 100|150|300|none | context-handover 70|80|90|none | run-budget 10|25|50|none | day-budget 20|40|none --project DIR (the user's rules for a place, Settings > Team > How this place works; an agent is refused)\n\
 nunchiro task direction \"<goal>\" [--accept \"<what done means>\"]... [--due HH:MM] (the coordinator, before an unattended goal run: the user's card, or the run's report under act-then-report; no seat starts before the user's Start)\n\
 nunchiro task goal-done (the coordinator: ends the goal run; the core runs the judge first and refuses while it fails)\n\
 nunchiro task direction-start <id> --project DIR | direction-drop --project DIR (the user: starts the waiting direction `task list --json` shows, as it is, or drops the direction)\n\
@@ -89,7 +89,9 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         "new" | "pass" | "changes" | "learn" | "way" | "grant" | "auto" | "account"
         | "merge-ask" | "goal" | "promise" | "waiting" | "main-ask" | "coordinator" | "judge"
         | "review-paths" | "unattended" | "small-fixes" | "reviewer-family" | "turn-budget"
-        | "run-budget" | "day-budget" | "direction" => text = plain.next().unwrap_or_default(),
+        | "context-handover" | "run-budget" | "day-budget" | "direction" => {
+            text = plain.next().unwrap_or_default()
+        }
         // The user's Start names the draft it read (`task list --json` shows its `at`).
         "direction-start" => id = plain.next().or(id),
         "goal-done" | "direction-drop" => {}

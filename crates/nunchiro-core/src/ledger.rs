@@ -464,6 +464,12 @@ pub struct Place {
     /// Read through `Ledger::coordinator_turn_budget`.
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
     pub turn_budget: u32,
+    /// Percent of its context at which a coordinator hands over the same way (`turnover::CONTEXT_HANDOVERS`; 0 off).
+    #[serde(
+        default = "crate::team::turnover::context_default",
+        skip_serializing_if = "crate::team::turnover::is_context_default"
+    )]
+    pub context_handover: u32,
     /// A goal run's budget: percent of each account's week (`budget::RUN_BUDGETS`; 0 none). The user's alone.
     #[serde(
         default = "budget::run_default",
@@ -533,6 +539,7 @@ impl Default for Place {
             small_fixes: true,
             reviewer_family: true,
             turn_budget: TURN_BUDGET,
+            context_handover: crate::team::turnover::CONTEXT_DEFAULT,
             run_budget: budget::run_default(),
             day_budget: budget::day_default(),
             day: None,

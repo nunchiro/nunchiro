@@ -754,8 +754,8 @@ pub(crate) fn serve(
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
         op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended"
-        | "small-fixes" | "reviewer-family" | "turn-budget" | "run-budget" | "day-budget"
-        | "playbook-file") => {
+        | "small-fixes" | "reviewer-family" | "turn-budget" | "context-handover"
+        | "run-budget" | "day-budget" | "playbook-file") => {
             if who.session.is_some() {
                 return Err(RULES_USER_ONLY.into());
             }
@@ -1616,6 +1616,7 @@ pub(crate) fn rule(
             }
             p.turn_budget = b;
         }
+        "context-handover" => p.context_handover = crate::team::turnover::context_choice(text)?,
         "run-budget" | "day-budget" => {
             let share = super::budget::choice(op, text)?;
             if op == "run-budget" {

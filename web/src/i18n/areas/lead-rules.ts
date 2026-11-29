@@ -32,6 +32,8 @@ declare module '../index' {
     'lead.rules.dayBudgetNote': true;
     'lead.rules.budgetCounts': true;
     'lead.rules.turnsNote': true;
+    'lead.rules.contextAt': true;
+    'lead.rules.contextAtNote': true;
     'lead.rules.always': true;
     'lead.rules.alwaysText': true;
     'lead.rules.alwaysOff': true;
@@ -106,6 +108,8 @@ export const en = {
   'lead.rules.dayBudgetNote': 'Everything in this project in one day. A card comes at 80%.',
   'lead.rules.budgetCounts': 'A budget counts the weekly usage each account reports. An account that reports none is shown as unknown and never stops a run.',
   'lead.rules.turnsNote': 'Then a fresh session takes over with a checked handoff. Used from the next update.',
+  'lead.rules.contextAt': 'Hand over at context',
+  'lead.rules.contextAtNote': 'When the coordinator has used this much of its context, a fresh session takes over the same way, between turns. At most once in four hours.',
   'lead.rules.always': 'Always on.',
   'lead.rules.alwaysText': 'An agent cannot change these rules, its permissions or the judge, and cannot approve for you.',
   'lead.rules.alwaysOff': 'Cannot be turned off',

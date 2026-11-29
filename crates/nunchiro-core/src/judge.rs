@@ -260,6 +260,11 @@ fn profile(home: &Path, user: &Path, tree: &Path) -> Result<String, String> {
         .join(" ");
     let mut s =
         format!("(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* {allow})\n");
+    // What the judge measures stays as reviewed: never the tree's git data (its hooks, its config), nor the crate sources
+    // cargo builds from (the registry's downloads and index stay writable).
+    for dir in [tree.join(".git"), canon(user).join(".cargo/registry/src")] {
+        s.push_str(&format!("(deny file-write* (subpath {}))\n", quoted(&dir)?));
+    }
     for dir in secrets(home, user) {
         s.push_str(&format!(
             "(deny file-read* file-write* (require-all (subpath {}) (require-not (subpath {}))))\n",
@@ -622,7 +627,14 @@ mod tests {
             &log,
         )
         .unwrap_err();
-        assert!(e.contains("changed while the judge ran"), "{e}");
+        // The sandbox denies the commit's write to .git: the run fails and HEAD stays the reviewed commit.
+        assert!(e.contains("failed"), "{e}");
+        let now = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&now.stdout).trim(), trees[0].commit);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -705,6 +717,23 @@ mod tests {
                     .unwrap()
                     .contains("the sandbox denied writing")
             );
+        }
+        // The tree's git data (a hook that would run later) and the crate sources cargo builds from are never written.
+        fs::create_dir_all(user.join(".cargo/registry/src")).unwrap();
+        for target in [
+            trees[0].repo.join(".git/hooks/x"),
+            user.join(".cargo/registry/src/x.rs"),
+        ] {
+            let e = run_as(
+                &format!("echo bad > '{}'", target.display()),
+                &trees,
+                &home,
+                &user,
+                limit,
+                &log,
+            )
+            .unwrap_err();
+            assert!(e.contains("failed") && !target.exists(), "{e}");
         }
         // A tree that holds a credential store (a project at the home folder) is never judged.
         let at_home = vec![Tree {

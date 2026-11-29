@@ -10831,7 +10831,7 @@ fn merge_yes_while_the_lead_is_down_reaches_its_resumed_seat() {
     assert!(
         sent.iter().any(
             |c| c.starts_with("The user said yes: merge task t1 (Tax in cents)")
-                && c.contains("`git merge abcdef0123`")
+                && c.contains("`git merge --no-ff abcdef0123`")
         ),
         "{sent:?}"
     );

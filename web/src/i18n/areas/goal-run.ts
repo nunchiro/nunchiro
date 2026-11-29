@@ -36,6 +36,10 @@ declare module '../index' {
     'goal.card.whyAct': true;
     'goal.card.edit': true;
     'goal.card.start': true;
+    'goal.end.title': true;
+    'goal.end.line': true;
+    'goal.end.yes': true;
+    'goal.end.onCard': true;
   }
 }
 
@@ -74,4 +78,8 @@ export const en = {
   'goal.card.whyAct': "Posted because \"Before an unattended run\" is Act, then report.",
   'goal.card.edit': "Edit",
   'goal.card.start': "Start",
+  'goal.end.title': "End the goal run?",
+  'goal.end.line': "The coordinator says the run is done. No judge is set for it, so it ends only on your word.",
+  'goal.end.yes': "End the run",
+  'goal.end.onCard': "End the run on its card in Decisions.",
 };

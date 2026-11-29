@@ -2826,6 +2826,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "base": {
+          "description": "The project checkout's HEAD when the run started: its end judges only reviewed task merges on top of it\n(`reviewed`), so nothing the run's agents commit by hand changes what the judge measures.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "by": {
           "description": "The session that drafted it.",
           "type": "string"
@@ -4195,6 +4202,13 @@
             "string",
             "null"
           ]
+        },
+        "granted": {
+          "description": "Every commit a yes let merge, kept after the yes went: a goal run ends only on merges of these (`goal::reviewed`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "id": {
           "type": "string"
@@ -6058,6 +6072,41 @@
             "place",
             "text",
             "changes"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A goal run with no judge: the coordinator said done, and only the user's yes ends the run it read (`at`,\n`started`). A no leaves the run going.",
+          "properties": {
+            "at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "goal": {
+              "type": "string"
+            },
+            "place": {
+              "type": "string"
+            },
+            "started": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "goal_end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "place",
+            "goal",
+            "at"
           ],
           "type": "object"
         },

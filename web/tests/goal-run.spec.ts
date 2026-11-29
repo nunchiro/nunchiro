@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
-import { owner, repo, tokenClaude } from './leader-990';
+import { asSeat, owner, repo, tokenClaude, tokenOf } from './leader-990';
 
 const place = (core: Core, project: string) => owner(core, { op: 'task', operation: 'list', project }).Ok.place;
 const user = (core: Core, project: string, request: object) => owner(core, { op: 'task', project, ...request });
@@ -155,6 +155,27 @@ test('direction_card: the draft waits; Edit opens the fields inline; Start (âŒ˜â
   await app.evaluate(() => window.dispatchEvent(new Event('focus')));
   const stopped = app.locator('[data-direction="stopped"] .dir-card');
   await expect(stopped).toContainText(/Stopped at \d\d:\d\d/);
+});
+
+test('goal_end_card: with no judge the coordinator\'s done is the user\'s card; Not now keeps the run, End the run ends it', async ({ app, core }) => {
+  const { project, a } = await scene(app, core);
+  user(core, project, { operation: 'judge', text: '' });
+  user(core, project, { operation: 'unattended', text: 'act' });
+  user(core, project, { operation: 'direction', text: 'Docs pass' });
+  const token = await tokenOf(core, a.id);
+  const done = () => asSeat(core, token, 'task', 'goal-done', '--json');
+  expect(JSON.stringify(done())).toContain('the user ends it');
+  expect(place(core, project).direction?.ended).toBeUndefined();
+  await app.locator('#icon-decisions').click();
+  const card = app.locator('.dw [data-goal-end-card]');
+  await expect(card).toContainText('End the goal run?');
+  await expect(card).toContainText('Docs pass');
+  await card.locator('[data-act="not-now"]').click();
+  await expect(card).toHaveCount(0);
+  expect(place(core, project).direction?.ended).toBeUndefined();
+  done();
+  await card.locator('[data-act="end-run"]').click();
+  await expect.poll(() => place(core, project).direction?.ended).toBeGreaterThan(0);
 });
 
 // Pictures on request: PW_OPT_IN=shots ... --project shots -g goal_run_shots (light and dark), for the mockup check.

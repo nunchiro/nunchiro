@@ -487,6 +487,36 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
     // A second ask after the no-card yes says the same route again, for the same commit.
     let again = merge();
     assert_eq!(again["Ok"]["text"], yes["Ok"]["text"], "{again}");
+    // A task's review is never its own leader's. A pass stored as the coordinator's counts for no merge.
+    let file = home.join("ledger.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    for t in stored["tasks"].as_array_mut().unwrap() {
+        if t["id"] == "t1" {
+            t["review"]["by"] = json!(coord);
+        }
+    }
+    fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+    let own = merge();
+    assert!(
+        own["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("its review would be its own")),
+        "{own}"
+    );
+    // A coordinator named `review…` cannot take a reviewer seat of its own task either.
+    let (lead, lead_token) = start(owner, &proj, "review-lead");
+    user("coordinator", &lead);
+    let seat = task(
+        &lead_token,
+        json!({"operation":"assign","id":"t1","session":lead}),
+    );
+    assert!(
+        seat["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("its review would be its own")),
+        "{seat}"
+    );
+    raw(&home, owner, json!({"op":"close","id":lead}));
     raw(&home, owner, json!({"op":"close","id":coord}));
     core.stop();
     let _ = fs::remove_dir_all(&home);
@@ -751,6 +781,34 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
             .is_some_and(|e| e.contains("waits for the user's Start")),
         "{opened}"
     );
+    // And a start in the task's worktree (`nunchiro start --cwd <worktree>`).
+    let created = raw(
+        &home,
+        &token,
+        json!({"op":"worktree","operation":"create","project":proj,"path":null,"branch":"lane-box","base":"HEAD","label":""}),
+    );
+    let wt = created["Ok"]["worktrees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{created}"))
+        .iter()
+        .find(|w| w["branch"] == "lane-box")
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(task(&token, json!({"operation":"attach","id":"t1","path":wt}))["Ok"].is_object());
+    let direct = raw(
+        &home,
+        &token,
+        json!({"op":"start","session":{"account":null,"kind":"claude","project":wt,"worktree":false,"label":"Builder","args":[],"model":null,"effort":null,"resume":null}}),
+    );
+    assert!(
+        direct["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("waits for the user's Start")),
+        "{direct}"
+    );
+    let wt = Path::new(&wt).to_path_buf();
     // The coordinator cannot set the judge, start, drop, or end a run that has not started.
     for op in ["direction-start", "direction-drop"] {
         let r = task(&token, json!({"operation":op,"text":"true"}));
@@ -810,8 +868,52 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
             .is_some_and(|e| e.contains("not exactly the reviewed commit")),
         "{dirty}"
     );
+    // A commit by hand that makes the judge pass is no reviewed work: refused and named, the judge does not run.
     git(&proj, &["add", "done.flag"]);
-    git(&proj, &["commit", "-q", "-m", "done"]);
+    git(&proj, &["commit", "-q", "-m", "done by hand"]);
+    let by_hand = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        by_hand["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("done by hand")
+                && e.contains("not a merge of reviewed task work")
+                && e.contains("only the user can end it")),
+        "{by_hand}"
+    );
+    assert!(place()["direction"]["ended"].is_null());
+    git(&proj, &["reset", "-q", "--hard", "HEAD~1"]);
+    // The task's reviewed commit, merged as the user's yes let it: the judge runs on it and passes.
+    fs::write(wt.join("done.flag"), "").unwrap();
+    git(&wt, &["add", "done.flag"]);
+    git(&wt, &["commit", "-q", "-m", "box done"]);
+    let reviewed = String::from_utf8(
+        home::git_env::scrubbed("git")
+            .arg("-C")
+            .arg(&wt)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_string();
+    git(&proj, &["merge", "-q", "--no-ff", "--no-edit", "lane-box"]);
+    let unseen = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        unseen["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("Merge branch")),
+        "a merge of a commit no yes let merge is refused: {unseen}"
+    );
+    let file = home.join("ledger.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    for t in stored["tasks"].as_array_mut().unwrap() {
+        if t["id"] == "t1" {
+            t["granted"] = json!([reviewed]);
+        }
+    }
+    fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
     let yes = task(&token, json!({"operation":"goal-done"}));
     assert!(
         yes["Ok"]["text"]
@@ -890,8 +992,33 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     let (ok, out) = cli(None, &["direction-start", &at]);
     assert!(ok, "{out}");
     assert!(place()["direction"]["started"].is_u64());
+    // No judge: the coordinator's done ends nothing; it raises the user's card, which only the user answers.
     let (ok, out) = cli(Some(&token), &["goal-done"]);
-    assert!(ok && out.contains("ended without a judge"), "{out}");
+    assert!(ok && out.contains("the user ends it"), "{out}");
+    assert!(place()["direction"]["ended"].is_null());
+    let cards = raw(&home, owner, json!({"op":"snapshot"}))["Ok"]["owner_decisions"].clone();
+    let card = cards
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["owner"]["type"] == "goal_end"))
+        .unwrap_or_else(|| panic!("no goal end card: {cards}"))["id"]
+        .clone();
+    let by_agent = raw(
+        &home,
+        &token,
+        json!({"op":"answer","item":card,"answer":{"type":"allow_once"}}),
+    );
+    assert!(by_agent["Err"].is_string(), "{by_agent}");
+    assert!(place()["direction"]["ended"].is_null());
+    let by_user = raw(
+        &home,
+        owner,
+        json!({"op":"answer","item":card,"answer":{"type":"allow_once"}}),
+    );
+    assert!(
+        by_user["Ok"].is_string() || by_user["Ok"].is_object(),
+        "{by_user}"
+    );
+    assert!(place()["direction"]["ended"].is_u64());
     assert!(cli(Some(&token), &["direction", "Next"]).0);
     let (ok, out) = cli(None, &["direction-drop"]);
     assert!(ok, "{out}");

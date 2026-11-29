@@ -666,6 +666,23 @@ impl Sessions {
         )?;
         Ok(Reply::Ack)
     }
+    /// A goal run with no judge: the coordinator's done becomes the user's card; only its yes ends the run.
+    pub(crate) fn ask_goal_end(
+        &mut self,
+        session: &str,
+        place: &Path,
+        d: &crate::ledger::goal::Direction,
+    ) -> Result<String, String> {
+        self.queue.ask_owner(
+            session,
+            queue::OwnerAsk::GoalEnd {
+                place: place.to_path_buf(),
+                goal: d.goal.clone(),
+                at: d.at,
+                started: d.started,
+            },
+        )
+    }
     /// Ticket 1099 panel 4: a lead's ask to change its place's live seats, as a card for the owner.
     pub(crate) fn ask_cap(
         &mut self,

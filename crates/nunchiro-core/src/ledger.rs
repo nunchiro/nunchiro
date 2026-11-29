@@ -71,6 +71,9 @@ pub struct Task {
     /// Slice h: the user's yes to the merge, for the files at this revision only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge: Option<MergeOk>,
+    /// Every commit a yes let merge, kept after the yes went: a goal run ends only on merges of these (`goal::reviewed`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
     /// Ticket 1004: what its seats' check-ins found; absent until the first one.
@@ -826,6 +829,7 @@ impl Ledger {
                 review: None,
                 learned: vec![],
                 merge: None,
+                granted: vec![],
                 closed: None,
                 stall: None,
                 advance: Advance::default(),
@@ -1271,43 +1275,6 @@ impl Ledger {
             text.to_string()
         } else {
             format!("{block}\n{text}")
-        })
-    }
-
-    /// The user's yes to merging the files at `revision`.
-    pub fn merge_ok(&self, id: &str, revision: &str, now: u64) -> Result<Task, String> {
-        self.change(|s| {
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            t.merge = Some(MergeOk {
-                revision: revision.into(),
-                at: now,
-                into: None,
-                pr: false,
-            });
-            t.updated = now;
-            Ok((t.clone(), true))
-        })
-    }
-
-    /// The user's no: any yes left from an earlier answer goes. A task the ledger does not hold open has none.
-    pub fn merge_no(&self, id: &str, now: u64) -> Result<(), String> {
-        self.change(|s| {
-            match s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none() && t.merge.is_some())
-            {
-                Some(t) => {
-                    t.merge = None;
-                    t.updated = now;
-                    Ok(((), true))
-                }
-                None => Ok(((), false)),
-            }
         })
     }
 

@@ -44,6 +44,10 @@ pub struct Direction {
     /// The commit the judge passed on when the run ended (absent: no judge, or not ended).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judged: Option<String>,
+    /// The project checkout's HEAD when the run started: its end judges only reviewed task merges on top of it
+    /// (`reviewed`), so nothing the run's agents commit by hand changes what the judge measures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 }
 
 impl Direction {
@@ -150,6 +154,7 @@ pub fn draft(
         ended: None,
         stopped: None,
         judged: None,
+        base: None,
     })
 }
 
@@ -214,6 +219,69 @@ pub fn end(
         judged,
         ..d.clone()
     })
+}
+
+/// The most commits a run's end reads on the checkout's first-parent line; more is refused (the user ends the run).
+const REVIEWED_MAX: usize = 500;
+
+/// Every commit on `place`'s first-parent line since the run's `base` is the merge of a reviewed task's commit the
+/// user's yes let merge (`granted`): two parents, the second one granted, and exactly the tree a plain merge of the two
+/// makes. Anything else (a commit by hand, a fast-forward, an edited merge, a rewritten history) is refused and named,
+/// before the judge runs: the judge then measures only reviewed work.
+pub fn reviewed(
+    place: &std::path::Path,
+    base: Option<&str>,
+    granted: &[String],
+) -> Result<(), String> {
+    let git = |args: &[&str]| {
+        crate::process::git_read(place, args, std::time::Duration::from_secs(10))
+            .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+    };
+    let out = |what: String| {
+        format!("{what}: the judge did not run and the run goes on; only the user can end it now")
+    };
+    let base = base.ok_or_else(|| out("this run kept no commit it started on".into()))?;
+    git(&["merge-base", "--is-ancestor", base, "HEAD"]).map_err(|_| {
+        out(format!(
+            "the checkout no longer holds the commit the run started on ({})",
+            short(base)
+        ))
+    })?;
+    let range = format!("{base}..HEAD");
+    let max = format!("--max-count={}", REVIEWED_MAX + 1);
+    let list = git(&["rev-list", "--first-parent", "--parents", &max, &range])?;
+    let lines: Vec<&str> = list.lines().filter(|l| !l.is_empty()).collect();
+    if lines.len() > REVIEWED_MAX {
+        return Err(out(format!(
+            "more than {REVIEWED_MAX} commits came since the run started"
+        )));
+    }
+    // Oldest first: the refusal names the first commit that is not a reviewed merge.
+    for line in lines.iter().rev() {
+        let ids: Vec<&str> = line.split(' ').collect();
+        let merged = match ids.as_slice() {
+            [commit, first, second] if granted.iter().any(|g| g == second) => {
+                let made = git(&["merge-tree", "--write-tree", first, second])
+                    .ok()
+                    .and_then(|t| t.lines().next().map(str::to_string));
+                made.is_some() && made == git(&["rev-parse", &format!("{commit}^{{tree}}")]).ok()
+            }
+            _ => false,
+        };
+        if !merged {
+            let subject = git(&["log", "-1", "--format=%s", ids[0]]).unwrap_or_default();
+            return Err(out(format!(
+                "commit {} (\"{}\") came on the checkout since the run started and is not a merge of reviewed task work the user's rules or yes let merge",
+                short(ids[0]),
+                super::line(&subject, 80)
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn short(commit: &str) -> &str {
+    &commit[..commit.len().min(12)]
 }
 
 /// No new seat for the run while its direction waits for the user's Start, or once its stop time came: the one check

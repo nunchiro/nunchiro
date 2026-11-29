@@ -145,6 +145,16 @@ pub(crate) fn serve(
             .lead
             .as_ref()
             .is_some_and(|l| team.lead_of(None).is_some_and(|t| t.id == *l));
+    // A task's review is never its own leader's: the place's coordinator, the task's lead, or that lead's live seat.
+    let leads_it = |t: &Task, session: &str| -> Result<bool, String> {
+        let sessions = lock()?;
+        let coordinator = sessions.coordinator_key(&t.place);
+        let keys = [coordinator.as_deref(), t.lead.as_deref()];
+        Ok(keys
+            .into_iter()
+            .flatten()
+            .any(|k| k == session || sessions.seat_of(k).as_deref() == Some(session)))
+    };
     let named = |id: &Option<String>| -> Result<Task, String> {
         let id = id
             .as_deref()
@@ -472,8 +482,9 @@ pub(crate) fn serve(
             decides("direct")?;
             let place = who.place.clone().ok_or("no place for this session")?;
             let by = who.session.clone().unwrap_or_else(|| "user".into());
+            let head = head_of(&place);
             let now_is = ledger.set_rule(&place, |p| {
-                p.direction = Some(goal::draft(
+                let mut d = goal::draft(
                     p,
                     &by,
                     &ask.text,
@@ -481,7 +492,12 @@ pub(crate) fn serve(
                     ask.due.as_deref(),
                     now,
                     &crate::usage::local_offset,
-                )?);
+                )?;
+                // Started at once (act, then report): it starts on the checkout as it is now.
+                if d.started.is_some() {
+                    d.base = head;
+                }
+                p.direction = Some(d);
                 Ok(())
             })?;
             crate::events::tasks(&place);
@@ -561,6 +577,7 @@ pub(crate) fn serve(
                 .as_deref()
                 .and_then(|i| i.parse().ok())
                 .ok_or("name the direction you read (its id, `task list --json` shows it)")?;
+            let head = head_of(place);
             let now_is = ledger.set_rule(place, |p| {
                 let d = p
                     .direction
@@ -596,13 +613,9 @@ pub(crate) fn serve(
                     stop: &stop,
                     judge: &judge,
                 };
-                p.direction = Some(goal::start(
-                    d,
-                    &seen,
-                    resolve,
-                    now,
-                    &crate::usage::local_offset,
-                )?);
+                let mut started = goal::start(d, &seen, resolve, now, &crate::usage::local_offset)?;
+                started.base = head;
+                p.direction = Some(started);
                 Ok(())
             })?;
             crate::events::tasks(place);
@@ -647,25 +660,51 @@ pub(crate) fn serve(
                 .direction
                 .clone()
                 .ok_or("no goal run is under way here")?;
-            let judge = run_judge_of(&rules, &place);
-            let judged = match &judge {
-                Some(judge) => {
-                    let name = place.file_name().unwrap_or_default().to_string_lossy();
-                    let log = home.join("judge").join(format!("goal-{name}.log"));
-                    let head = crate::process::git_read(
-                        &place,
-                        &["rev-parse", "HEAD"],
-                        std::time::Duration::from_secs(10),
-                    )?;
-                    let commit = String::from_utf8_lossy(&head).trim().to_string();
-                    let tree = crate::judge::Tree {
-                        repo: place.clone(),
-                        commit: commit.clone(),
-                    };
-                    crate::judge::run(judge, &[tree], &home, crate::judge::LIMIT, &log)?;
-                    Some(commit)
+            // No judge: the coordinator's word alone ends nothing; the user ends the run on a card (or ends it here).
+            let Some(judge) = run_judge_of(&rules, &place) else {
+                if let Some(session) = &who.session {
+                    lock()?.ask_goal_end(session, &place, &d)?;
+                    return Ok(crate::api::Reply::Text {
+                        text: "No judge is set for this run, so the user ends it: a card asks them now. End your turn; their answer comes as a line in your room.".into(),
+                    });
                 }
-                None => None,
+                ledger.set_rule(&place, |p| {
+                    let now_d = p
+                        .direction
+                        .as_ref()
+                        .ok_or("the run changed while the judge ran: nothing was ended")?;
+                    p.direction = Some(goal::end(now_d, d.at, d.started, None, now)?);
+                    Ok(())
+                })?;
+                crate::events::tasks(&place);
+                return Ok(crate::api::Reply::Text {
+                    text: "The goal run ended without a judge.".into(),
+                });
+            };
+            // What the judge measures is only reviewed work: every commit since the run started is a merge of a
+            // reviewed task's commit that a yes let merge.
+            let granted: Vec<String> = ledger
+                .list()?
+                .into_iter()
+                .filter(|t| t.place == place)
+                .flat_map(|t| t.granted)
+                .collect();
+            goal::reviewed(&place, d.base.as_deref(), &granted)?;
+            let judged = {
+                let name = place.file_name().unwrap_or_default().to_string_lossy();
+                let log = home.join("judge").join(format!("goal-{name}.log"));
+                let head = crate::process::git_read(
+                    &place,
+                    &["rev-parse", "HEAD"],
+                    std::time::Duration::from_secs(10),
+                )?;
+                let commit = String::from_utf8_lossy(&head).trim().to_string();
+                let tree = crate::judge::Tree {
+                    repo: place.clone(),
+                    commit: commit.clone(),
+                };
+                crate::judge::run(&judge, &[tree], &home, crate::judge::LIMIT, &log)?;
+                Some(commit)
             };
             ledger.set_rule(&place, |p| {
                 let now_d = p
@@ -677,13 +716,13 @@ pub(crate) fn serve(
             })?;
             crate::events::tasks(&place);
             return Ok(crate::api::Reply::Text {
-                text: match (&judge, &judged) {
-                    (Some(_), Some(c)) => format!(
-                        "The goal run is done: the judge passed on {}. Report it to the user in a few lines.",
-                        &c[..c.len().min(12)]
-                    ),
-                    _ => "The goal run ended without a judge (none is set for it). Report it to the user in a few lines.".into(),
-                },
+                text: format!(
+                    "The goal run is done: the judge passed on {}. Report it to the user in a few lines.",
+                    judged
+                        .as_deref()
+                        .map(|c| &c[..c.len().min(12)])
+                        .unwrap_or_default()
+                ),
             });
         }
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
@@ -944,6 +983,11 @@ pub(crate) fn serve(
             goal::seat_gate(&ledger.place(&task.place), now)?;
             let session = ask.session.as_deref().ok_or("requires a session id")?;
             let (label, cwd) = lock()?.seat_place(session, &task.place)?;
+            if !crate::roles::of(&home, &label).1 && leads_it(&task, session)? {
+                return Err(format!(
+                    "session {session} is the place's coordinator or the task's lead: its review would be its own; another session reviews it"
+                ));
+            }
             // A writer started by hand and assigned waits with its task as a staffed one does.
             if crate::roles::of(&home, &label).1 {
                 let waits = blockers(&task, &ledger.list()?);
@@ -997,6 +1041,9 @@ pub(crate) fn serve(
                              name that starts with `review`)",
                             task.id
                         ));
+                    }
+                    if leads_it(&task, session)? {
+                        return Err("this session is the place's coordinator or the task's lead: its review would be its own; another session reviews it".into());
                     }
                     session.clone()
                 }
@@ -1077,6 +1124,19 @@ pub(crate) fn serve(
             {
                 return Err(format!(
                     "task {} touches {file}, under a required review path: a Reviewer must pass these files first, whatever the way",
+                    view.task.id
+                ));
+            }
+            // A passed review counts only when its reviewer does not lead the task (as the merge reads it now).
+            if let Some(r) = view
+                .task
+                .review
+                .as_ref()
+                .filter(|r| r.pass && r.by != "user")
+                && leads_it(&view.task, &r.by)?
+            {
+                return Err(format!(
+                    "task {}'s review was by the place's coordinator or the task's lead: its review would be its own; another session reviews it",
                     view.task.id
                 ));
             }
@@ -1229,6 +1289,18 @@ fn cap(word: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The project checkout's HEAD commit; `None` when it has none or does not read.
+fn head_of(project: &Path) -> Option<String> {
+    crate::process::git_read(
+        project,
+        &["rev-parse", "HEAD"],
+        std::time::Duration::from_secs(10),
+    )
+    .ok()
+    .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+    .filter(|c| !c.is_empty())
+}
+
 /// The project checkout's branch, and whether it is the default one (origin's, or `main`/`master`). None for a
 /// detached HEAD or an unreadable checkout.
 pub(super) fn checkout_branch(project: &Path) -> Option<(String, bool)> {
@@ -1291,7 +1363,7 @@ impl Route {
             Route::Card => return None,
             Route::Merge(branch) => format!(
                 "No card needed: the user's rules here let reviewed task work merge into {branch}. Merge task {task} \
-                 ({title}) now into {branch}, exactly the reviewed commit (`git merge {revision}`), with the message \
+                 ({title}) now into {branch}, exactly the reviewed commit as a merge commit (`git merge --no-ff {revision}`), with the message \
                  \"Merge task {task}: {title}\"."
             ),
             Route::PullRequest(branch) => format!(

@@ -17,7 +17,7 @@ impl Sessions {
                 meta.account = Some(label.clone());
             }
         }
-        let entries: BTreeMap<String, Entry> = rows
+        let mut entries: BTreeMap<String, Entry> = rows
             .into_iter()
             .map(|meta| {
                 (
@@ -51,7 +51,6 @@ impl Sessions {
                 )
             })
             .collect();
-        let mut entries = entries;
         for entry in entries.values_mut() {
             crate::delivery::validate(&entry.meta.send_log)?;
             crate::delivery::validate_queue(&entry.meta.send_queue, &entry.meta.send_log)?;
@@ -408,6 +407,7 @@ impl Sessions {
             }
         }
         sessions.end_pre_lock_home_seats();
+        sessions.close_canary_turns();
         sessions.drop_orphan_asides(); // a closed session's words that never came home
         Ok(sessions)
     }

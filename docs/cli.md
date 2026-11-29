@@ -269,6 +269,12 @@ reviewers, remote (`--machine`) callers and ACP sessions stay on their own accou
 default. Run outside a session it is your own switch; run from inside a session, `on` puts a card in the Decisions
 widget and waits for your yes, and `off` is refused.
 
+### `nunchiro account version-check on|off`
+
+Whether the core checks a new Claude Code or Codex version with one short turn of its own on your default account
+(on by default; see New agent versions under Agents). Stored as `agents.version_check_turn` in `settings.json`
+`features`, by the same owner-only write as `leads-any`.
+
 ## Agents
 
 An `<agent>` is a session id or label. A label that matches two sessions is refused as ambiguous; use the id.
@@ -290,6 +296,21 @@ with what it asks in `pending`, and stderr says `agent_blocked: ...`. Per verb:
 
 `nunchiro agent` alone, or any agent verb with `--help` among its options (before `--`), prints every agent and room
 verb's usage and exits 0; it starts nothing and sends nothing.
+
+New agent versions: when the core first sees a Claude Code or Codex version, seats that sessions start on it wait
+until a typed message is seen to land, Enter to submit it and its turn end to be read. The core checks this itself
+once per version: it starts one session on your default account in a throwaway folder under `$NUNCHIRO_HOME/canary`,
+at the lightest level through launch arguments (Claude `--model haiku --tools "" --strict-mcp-config
+--permission-mode manual`, so none of your MCP servers or connectors and never Skip permissions; Codex low effort, a
+read-only sandbox and that folder trusted for this run only), types `Reply with the single word ok. Use no tools.`,
+reads the three steps, closes the session and removes the folder. One line goes to the Home room, such as `Checked
+Claude Code 2.1.400: delivery ok`. A step not seen there is a failure: the agent-version card names it and the
+seats keep waiting (Start anyway, or Trust this version on the card). No answer in 5 minutes leaves the check to the
+first message one of your sessions gets on that version; a core that stops during the turn writes no line and closes
+the turn's session when it starts again. Claude records the temporary folder's trust in its own config and keeps a
+transcript of the turn, as it does for Home folders. The version is recorded in `agent-canary.json` (the last 8 per
+agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off` turns this turn off; the seats then wait
+for your own session's first message. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
 
 ### `nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so

@@ -257,7 +257,7 @@ export interface Kid {
 }
 
 /** V2-5b: crates/nunchiro-core/src/problems.rs `Case`; `core_unreachable` is the window's own. */
-export type ProblemCase = 'not_installed' | 'logged_out' | 'usage_limit' | 'hook_trust' | 'machine_unreachable' | 'version_mismatch' | 'folder_permission' | 'holder_restart' | 'set_aside' | 'unexpected' | 'acp_no_answer' | 'acp_refused' | 'core_unreachable';
+export type ProblemCase = 'not_installed' | 'logged_out' | 'usage_limit' | 'hook_trust' | 'machine_unreachable' | 'version_mismatch' | 'folder_permission' | 'holder_restart' | 'set_aside' | 'unexpected' | 'acp_no_answer' | 'acp_refused' | 'core_unreachable' | 'agent_changed';
 export interface Problem {
   case: ProblemCase;
   cause: string;

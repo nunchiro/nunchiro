@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 mod delivery;
-pub(crate) use delivery::{enter_not_taken, seat_waits, sent, tick, watched};
+pub(crate) use delivery::{check_failed, enter_not_taken, seat_waits, sent, tick, trust, watched};
 
 const FILE: &str = "agent-canary.json";
 const READ_MAX: u64 = 64 << 10;
@@ -100,6 +100,8 @@ struct Kept {
     /// The delivery watch per agent (`delivery`), and the agents a seat started on since their version was new.
     deliveries: BTreeMap<String, delivery::Watch>,
     spawned: std::collections::BTreeSet<String>,
+    /// Misses in a row per agent since its last pass or failure.
+    strikes: BTreeMap<String, u8>,
 }
 static KEPT: Mutex<BTreeMap<PathBuf, Kept>> = Mutex::new(BTreeMap::new());
 
@@ -177,6 +179,7 @@ pub(crate) fn version_seen(home: &Path, kind: AgentKind, version: &str) {
         );
         kept.watches.remove(k);
         kept.deliveries.remove(k);
+        kept.strikes.remove(k);
         kept.spawned.insert(k.into());
         save(home, &kept.state);
     });

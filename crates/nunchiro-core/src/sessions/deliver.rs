@@ -462,15 +462,20 @@ impl Sessions {
             let Some(id) = crate::agent_canary::watched(&self.home, kind) else {
                 continue;
             };
-            let Some(version) = self
-                .entries
-                .get(&id)
-                .and_then(|e| e.meta.agent_version.clone())
-            else {
-                continue;
-            };
+            // A session that went, or whose agent ended, is dropped from the watch with no miss.
+            let entry = self.entries.get(&id);
+            let version = entry.and_then(|e| e.meta.agent_version.clone());
+            let live = entry.is_some_and(|e| e.agent_live());
             let a = self.queue.attention(&id);
-            crate::agent_canary::tick(&self.home, kind, &version, &id, a.working, a.completion_seq);
+            crate::agent_canary::tick(
+                &self.home,
+                kind,
+                version.as_deref(),
+                &id,
+                live,
+                a.working,
+                a.completion_seq,
+            );
         }
     }
     /// One delivery pass on freshly read state, as a tick runs it (tests drive it directly; ticket 1081's resend).

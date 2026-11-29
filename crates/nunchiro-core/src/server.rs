@@ -850,10 +850,7 @@ fn hold_session_start(
         check,
         go,
     );
-    match why {
-        crate::pressure::Why::Memory => crate::pressure::WAITING_SESSION.to_string(),
-        crate::pressure::Why::Check => crate::pressure::WAITING_CHECK.to_string(),
-    }
+    why.waiting_session().to_string()
 }
 
 fn connection(

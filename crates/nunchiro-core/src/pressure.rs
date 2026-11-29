@@ -29,30 +29,42 @@ pub const DROPPED_SCHEDULE: &str = "low memory";
 
 /// A session's `agent start` that waits for a new agent version's delivery check (`agent_canary::seat_waits`).
 pub const WAITING_CHECK: &str = "This agent version is new to Nunchiro and its delivery is not checked yet, so the new session is waiting. It starts by itself once a message reached a session on it, and you get a message then. Do not start it again. It starts with no first prompt: send it one when that message comes";
-/// The reviewer's start held for the same check (the pass plans it again).
+/// The same, after the version failed a step of its check (`agent_canary::check_failed`).
+pub const WAITING_FAILED: &str = "This agent version failed Nunchiro's delivery check, so the new session is waiting. It starts by itself once a message reaches a session on it, or when the owner trusts this version on its card, and you get a message then. Do not start it again. It starts with no first prompt: send it one when that message comes";
+/// A start held for the check, before its waiting sentence.
 pub const HELD_CHECK: &str =
     "This agent version is new to Nunchiro and its delivery is not checked yet";
 
-/// Why a held start waits: memory, or a new agent version's delivery check.
+/// Why a held start waits: memory, a new agent version's delivery check, or that check failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Why {
     Memory,
     Check,
+    Failed,
 }
 impl Why {
     /// A session's held start of `kind`: memory while the Mac is low on it (the sentence a session acts on first),
     /// else the new agent version's check when that holds it.
     pub(crate) fn of(kind: crate::api::AgentKind) -> Why {
         let low = level().is_some_and(|level| level >= from(Who::Session));
-        match !low && crate::agent_canary::seat_waits(kind) {
-            true => Why::Check,
-            false => Why::Memory,
+        match (low, crate::agent_canary::seat_waits(kind)) {
+            (false, true) if crate::agent_canary::check_failed(kind) => Why::Failed,
+            (false, true) => Why::Check,
+            _ => Why::Memory,
         }
     }
     fn waited(self) -> &'static str {
         match self {
             Why::Memory => "waiting for memory",
-            Why::Check => "waiting for the new agent version's check",
+            Why::Check | Why::Failed => "waiting for the new agent version's check",
+        }
+    }
+    /// What a session's held `agent start` answers.
+    pub(crate) fn waiting_session(self) -> &'static str {
+        match self {
+            Why::Memory => WAITING_SESSION,
+            Why::Check => WAITING_CHECK,
+            Why::Failed => WAITING_FAILED,
         }
     }
 }
@@ -65,6 +77,9 @@ pub(crate) fn waiting_lead(name: &str, why: Why) -> String {
         ),
         Why::Check => format!(
             "This agent version is new to Nunchiro and its delivery is not checked yet, so {name}'s seat is waiting. The task is kept and goes to {name} when the seat opens. Do not open it again"
+        ),
+        Why::Failed => format!(
+            "This agent version failed Nunchiro's delivery check, so {name}'s seat is waiting. It opens once a message reaches a session on it, or when the owner trusts this version on its card. The task is kept and goes to {name} when the seat opens. Do not open it again"
         ),
     }
 }
@@ -113,6 +128,9 @@ pub(crate) fn asker_line(
         }
         (Done::Dropped, _, Why::Check) => format!(
             "{name} was not started: no message reached a session on the new agent version for 30 minutes."
+        ),
+        (Done::Dropped, _, Why::Failed) => format!(
+            "{name} was not started: the new agent version failed its delivery check and was not trusted within 30 minutes."
         ),
     }
 }
@@ -263,7 +281,6 @@ pub(crate) fn check_once(
     if start.kind == crate::api::AgentKind::Shell || start.resume.is_some() {
         return Ok(());
     }
-    check_agent_version(start, who, wait::passing(), path)?;
     checked(level(), who, false, path, Some(key))
 }
 
@@ -317,23 +334,21 @@ pub(crate) fn check_start(
     check(who, anyway, path)
 }
 
-/// VC1: a seat a session or a lead starts (`agent start`, `team open`, the auto Reviewer) waits while its agent's new
-/// version has had no delivery seen (`agent_canary::seat_waits`). The owner's starts are never held: one of them is
-/// what gets checked. Schedules and triggers keep only the memory hold.
+/// VC1: a seat a session or a lead starts (`agent start`, `team open`) waits while its agent's new version has had no
+/// delivery seen (`agent_canary::seat_waits`). The owner's starts are never held: one of them is what gets checked.
+/// The auto Reviewer, schedules and triggers keep only the memory hold: the core retries the Reviewer every pass with no
+/// list to show it in, and its brief is a message the check watches.
 fn check_agent_version(
     start: &crate::api::StartSession,
     who: Who,
     anyway: bool,
     path: &str,
 ) -> Result<(), String> {
-    let seat = matches!(path, "start" | "team open" | "reviewer");
+    let seat = matches!(path, "start" | "team open");
     if who == Who::Session && seat && !anyway && crate::agent_canary::seat_waits(start.kind) {
-        if path != "reviewer" {
-            // The Reviewer's hold is tried again every pass: logged by the start that waits, not each try.
-            eprintln!(
-                "agent canary: held a new seat until the new agent version's delivery is seen ({path})"
-            );
-        }
+        eprintln!(
+            "agent canary: held a new seat until the new agent version's delivery is seen ({path})"
+        );
         return Err(HELD_CHECK.into());
     }
     Ok(())

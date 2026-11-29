@@ -498,7 +498,7 @@ pub(crate) fn serve(
                 // With no trusted point there is nothing to check a run from: under act, then report it waits on a
                 // card too, whose Start accepts the checkout as it is.
                 let mut rules = p.clone();
-                if trusted.is_none() {
+                if trusted.is_none() || super::budget::day_out(p, now) {
                     rules.unattended = "card".into();
                 }
                 let mut d = goal::draft(
@@ -602,7 +602,7 @@ pub(crate) fn serve(
                 .as_deref()
                 .and_then(|i| i.parse().ok())
                 .ok_or("name the direction you read (its id, `task list --json` shows it)")?;
-            let head = head_of(place);
+            let head = start_head(registry, &ledger, place, now)?;
             let now_is = ledger.set_rule(place, |p| {
                 let d = p
                     .direction
@@ -765,7 +765,7 @@ pub(crate) fn serve(
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
         op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended"
-        | "small-fixes" | "turn-budget" | "playbook-file") => {
+        | "small-fixes" | "turn-budget" | "run-budget" | "day-budget" | "playbook-file") => {
             if who.session.is_some() {
                 return Err(RULES_USER_ONLY.into());
             }
@@ -1367,6 +1367,24 @@ fn cap(word: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The checkout's HEAD a Start binds to. A Start on a day that used its budget would stop at once: the day's card
+/// comes first, and the Start is refused.
+fn start_head(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    ledger: &Ledger,
+    place: &Path,
+    now: u64,
+) -> Result<Option<String>, String> {
+    if !super::budget::day_out(&ledger.place(place), now) {
+        return Ok(head_of(place));
+    }
+    registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?
+        .budget_day_card(place);
+    Err(super::budget::DAY_OUT_START.into())
+}
+
 /// Every commit a yes let merge in `place` (each task keeps its own).
 fn granted_of(ledger: &Ledger, place: &Path) -> Result<Vec<String>, String> {
     Ok(ledger
@@ -1579,6 +1597,16 @@ pub(crate) fn rule(
             }
             p.turn_budget = b;
         }
+        "run-budget" | "day-budget" => {
+            let share = super::budget::choice(op, text)?;
+            if op == "run-budget" {
+                p.run_budget = share;
+            } else {
+                p.day_budget = share;
+            }
+            // A budget raised or turned off lifts its stop at once.
+            super::budget::resettle(p, crate::queue::now_ms());
+        }
         _ => return Err("unknown rule".into()),
     }
     Ok(())
@@ -1655,6 +1683,15 @@ pub(crate) fn rule_sentences(p: &Place, project: &Path) -> String {
     if let Some(d) = p.direction.as_ref().filter(|d| d.runs()) {
         out.push(goal::sentence(d, run_judge_of(p, project).as_deref()));
     }
+    let share = |n: u8| match n {
+        0 => "no limit".to_string(),
+        n => format!("{n}% of each account's week"),
+    };
+    out.push(format!(
+        "Budget: a goal run may use {}, this project a day {}; the user gets a card at 80%, and the run stops at 100%.",
+        share(p.run_budget),
+        share(p.day_budget)
+    ));
     out.push("Only the user changes these rules, your permissions or the judge, and only the user approves for the user.".into());
     out.join(" ")
 }

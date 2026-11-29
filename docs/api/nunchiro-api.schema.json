@@ -4242,7 +4242,7 @@
           "type": "integer"
         },
         "bot": {
-          "description": "The bot (a teammate id) and model family the core knew the session as when it sat (`seated_as`): what a track\nrecord counts (`team::track`), never the seat's own word.",
+          "description": "The bot and model family the core knew the session as when it sat (`seated_as`), never the seat's own word.",
           "type": [
             "string",
             "null"
@@ -4361,8 +4361,14 @@
             "null"
           ]
         },
+        "fixers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "fixes": {
-          "description": "Reviews that asked for changes, counted as each lands; and what the task touched (`team::track::kind_of`).",
+          "description": "Reviews that asked for changes and the sessions that gave them (`record::fixed`); what it touched (`kind_of`).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -7527,7 +7533,7 @@
           "type": "array"
         },
         "since": {
-          "description": "When it first sat on a task (ms).",
+          "description": "When the bot was made (ms): its folder's creation time (`of_bots`).",
           "format": "uint64",
           "minimum": 0,
           "type": [

@@ -298,3 +298,16 @@ fn a_budget_card_survives_a_reopen() {
     assert_eq!(items[0].owner, Some(card));
     fs::remove_dir_all(home).unwrap();
 }
+
+/// The usage check's "one at a time" flag is cleared when its thread panics, so a later tick reads again.
+#[test]
+fn a_panicking_usage_check_clears_its_flag() {
+    static FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    let ended = std::thread::spawn(|| {
+        let _busy = super::super::seats::ClearOnDrop(&FLAG);
+        panic!("a usage read that failed");
+    })
+    .join();
+    assert!(ended.is_err());
+    assert!(!FLAG.load(std::sync::atomic::Ordering::SeqCst));
+}

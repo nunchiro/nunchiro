@@ -884,6 +884,56 @@ fn the_run_log_keeps_earlier_runs_newest_first() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A plain scheduled run on a day its project used its budget does not start; its run says the budget stopped it.
+#[test]
+fn a_scheduled_run_on_a_spent_day_does_not_start() {
+    let dir = home("spent-day");
+    let now = crate::queue::now_ms();
+    crate::ledger::Ledger::open(&dir)
+        .set_rule(&dir, |p| {
+            p.day = Some(crate::ledger::budget::Day {
+                date: crate::ledger::budget::today_of(now),
+                tally: crate::ledger::budget::Tally {
+                    out: true,
+                    ..Default::default()
+                },
+            });
+            Ok(())
+        })
+        .unwrap();
+    let core = Mutex::new(Sessions::open(&dir).unwrap());
+    let entry = Entry {
+        id: "s1".into(),
+        run: Run {
+            task: Some("sort the inbox".into()),
+            ..run(&dir)
+        },
+        at: "21:00".into(),
+        daily: false,
+        next_ms: 0,
+        mac: String::new(),
+        days: vec![],
+        paused: false,
+        last: None,
+        earlier: vec![],
+    };
+    let e = start(
+        &core,
+        &AtomicBool::new(false),
+        &entry,
+        crate::pressure::Who::Owner,
+        crate::plugins::Asker::Schedule,
+    )
+    .unwrap_err();
+    assert!(e.starts_with("the budget stopped it:"), "{e}");
+    let snapshot = core.lock().unwrap().handle(Request::Snapshot);
+    assert!(
+        matches!(snapshot, Ok(crate::api::Reply::Snapshot { ref sessions, .. }) if sessions.is_empty()),
+        "no session started"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Ticket 1002 lane 3: the Home lead's two briefs arrive once, switched off, and the key is set; with the key
 /// cleared they are not added a second time; a removed one does not come back while the key is set.
 #[test]

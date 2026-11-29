@@ -997,8 +997,10 @@ judge's tree) leaves aside.
   run stops as at its stop time; at 100% of the day's, no new seat an agent starts in the place today (a goal run under
   way stops, and the owner's own starts still work; a Start shows the day's card first). Every way a seat starts is
   gated: `task staff` and `task assign`, a teammate's open (a schedule's too), any start or resume in the place or by
-  its coordinator. The coordinator hears it once, the card comes again with what was used (unless the owner said Stop
-  at the limit), and a budget the owner raises or turns off, or the card's 10%, lets the run go on. An account that
+  its coordinator, and a scheduled run (its run says the budget stopped it). A coordinator turnover still starts the
+  new coordinator on a spent day, and a shell is never gated. The coordinator hears it once, the card comes again with
+  what was used (unless the owner said Stop at the limit), and a budget the owner raises or turns off, or the card's
+  10%, lets the run go on. An account that
   reports no weekly share (an API-key account, or none reported yet) is shown as "usage unknown" on the card and never
   stops anything. The share is the account's whole week, so other projects on the same account count too. A session
   is refused.

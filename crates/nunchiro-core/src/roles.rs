@@ -45,14 +45,16 @@ pub struct Roles {
     file: PathBuf,
 }
 
-/// The launch args that hold a seat of `kind` to reading; `task staff` adds them to a role that does not write. Only
-/// a seat launched with them counts as read-only (`launched_read_only`), whatever its name says. Codex has none: its
-/// read-only sandbox also blocks the core's socket (measured with `codex sandbox` on codex-cli 0.161.0), so a Codex
-/// seat could not report; it counts as a writer and waits for the task's writer to end.
-/// shortcut: Claude's shell can still write; upgrade to a read-only sandbox profile when seats must be held to it.
+/// The launch args `task staff` gives a role that does not write. A Claude seat launched with them counts as read-only
+/// (`launched_read_only`), whatever its name says. A Codex seat is read-only by its role only, when the core staffed it
+/// (`ledger::take_staffed`): Codex's read-only sandbox also blocks the core's socket (measured with `codex sandbox` on
+/// codex-cli 0.161.0), so it starts in `workspace-write` to reach the core, and its brief says not to edit.
+/// shortcut: Claude's shell and a staffed Codex can still write; upgrade to a read-only sandbox profile that keeps the
+/// socket when seats must be held to it.
 pub fn read_only_args(kind: AgentKind) -> Vec<String> {
     match kind {
         AgentKind::Claude => vec!["--disallowedTools".into(), CLAUDE_EDIT_TOOLS.into()],
+        AgentKind::Codex => vec!["--sandbox".into(), "workspace-write".into()],
         _ => vec![],
     }
 }

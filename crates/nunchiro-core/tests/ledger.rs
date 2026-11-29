@@ -93,6 +93,16 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     )
     .unwrap();
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    // A Codex that prints its token, for the Codex Reviewer below (no model, no usage).
+    let codex = home.join("bin/codex");
+    fs::write(
+        &codex,
+        home::codex_fake(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit; fi\nprintf '\\342\\200\\272 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o700)).unwrap();
     let proj = home.join("proj");
     fs::create_dir_all(&proj).unwrap();
     let proj = fs::canonicalize(proj).unwrap();
@@ -110,6 +120,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
                     "CLAUDE_CONFIG_DIR",
                     &home.join("claude-home").to_string_lossy(),
                 ),
+                ("CODEX_HOME", &home.join("codex-home").to_string_lossy()),
             ],
         )
     };
@@ -352,6 +363,58 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         .to_string();
     let (builder_token, reviewer_token) = (token_of(&home, &builder), token_of(&home, &reviewer));
 
+    // A Codex Reviewer is read-only by its role, not by its sandbox (Codex's read-only sandbox blocks the core): the
+    // core staffs it beside the live builder, in workspace-write, and it records a verdict. A hand start of the same
+    // name is a writer, refused.
+    let role = json!({"name":"Codex reviewer","job":"Reviews. Edits nothing.","kind":"codex","writes":false});
+    let saved = raw(
+        &home,
+        owner,
+        json!({"op":"role","operation":"save","role":role}),
+    );
+    assert!(saved["Ok"].is_object(), "{saved}");
+    let staff = task(
+        &lead,
+        json!({"operation":"staff","id":"t1","text":"codex reviewer"}),
+    );
+    assert_eq!(
+        staff["Ok"]["session"]["args"],
+        json!(["--sandbox", "workspace-write"]),
+        "{staff}"
+    );
+    let started = raw(
+        &home,
+        &lead,
+        json!({"op":"start","session":staff["Ok"]["session"],"folder":staff["Ok"]["folder"]}),
+    );
+    let cx = started["Ok"]["session"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{started}"))
+        .to_string();
+    let verdict = task(
+        &token_of(&home, &cx),
+        json!({"operation":"changes","text":"name the rate"}),
+    );
+    assert!(verdict["Ok"].is_object(), "{verdict}");
+    let hand = raw(
+        &home,
+        &lead,
+        json!({"op":"start","session":{"account":null,"kind":"codex","project":wt,"worktree":false,"label":staff["Ok"]["session"]["label"],"args":["--sandbox","workspace-write"],"model":null,"effort":null,"resume":null}}),
+    );
+    assert!(
+        hand["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("One writer per task")),
+        "a hand-started Codex reviewer writes: {hand}"
+    );
+    assert!(raw(&home, owner, json!({"op":"close","id":cx}))["Err"].is_null());
+    let removed = raw(
+        &home,
+        owner,
+        json!({"op":"role","operation":"remove","name":"Codex reviewer"}),
+    );
+    assert!(removed["Ok"].is_object(), "{removed}");
+
     // The lead's first prompt to the builder carries the notes; its second does not repeat them.
     for words in ["read BRIEF.md and start", "also add a test"] {
         let sent = raw(
@@ -424,7 +487,8 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         assert!(refused["Err"].is_string(), "{refused}");
     }
     let t = tasks(&task(&lead, json!({"operation":"show","id":"t1"}))).remove(0);
-    assert_eq!(t["seats"].as_array().unwrap().len(), 2, "{t}");
+    // The builder, the reviewer and the Codex Reviewer (ended): the planted session is no seat.
+    assert_eq!(t["seats"].as_array().unwrap().len(), 3, "{t}");
     for id in [&planted, &outsider] {
         let closed = raw(&home, owner, json!({"op":"close","id":id}));
         assert!(closed["Err"].is_null(), "{closed}");
@@ -1119,6 +1183,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         [
             ("builder", "lane-tax"),
             ("reviewer", "review-tax"),
+            ("codex reviewer", "Codex reviewer · Tax in integer cents"),
             ("reviewer", "Reviewer · Tax in integer cents")
         ]
     );

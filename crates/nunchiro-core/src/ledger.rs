@@ -20,7 +20,9 @@ mod staff;
 mod writers; // one writer per task and the hidden safety limit
 pub(crate) use ops::*;
 use staff::known_account;
-pub(crate) use writers::{at_limit, one_writer, refusal_due, under_limit, writer_refusal};
+pub(crate) use writers::{
+    at_limit, one_writer, refusal_due, staffed, take_staffed, under_limit, writer_refusal,
+};
 mod lines;
 pub use lines::lines;
 pub use staff::seat_up;

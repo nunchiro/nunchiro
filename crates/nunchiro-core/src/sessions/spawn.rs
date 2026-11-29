@@ -83,10 +83,26 @@ impl Sessions {
         }) {
             return Err("conversation is already running".into());
         }
+        // A resumed reviewer stays one: when every seat its earlier runs held was read-only, the read-only args come back
+        // (the window's Resume and a restart pass none).
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let held = start.resume.is_some() && ledger.seats_read_only(&prior_ids);
+        let restored;
+        let start = if held && !crate::roles::launched_read_only(start.kind, &start.args) {
+            let mut args = start.args.clone();
+            args.extend(crate::roles::read_only_args(start.kind));
+            restored = StartSession {
+                args,
+                ..start.clone()
+            };
+            &restored
+        } else {
+            start
+        };
         // One writer per task: a resumed writer takes its seat back, so not while the task has another live writer. A
-        // resume is read-only only when its own launch is (the window's Resume passes no args: it writes).
-        let read_only = crate::roles::launched_read_only(start.kind, &start.args);
-        let free = crate::ledger::Ledger::open(&self.home).resume_free(
+        // resume is read-only only when its launch is or its seats were (above).
+        let read_only = held || crate::roles::launched_read_only(start.kind, &start.args);
+        let free = ledger.resume_free(
             &prior_ids,
             &|s| self.entries.get(s).is_some_and(|e| e.agent_live()),
             read_only,

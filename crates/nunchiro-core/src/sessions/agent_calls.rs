@@ -622,8 +622,14 @@ impl Sessions {
         if let Some(task) = seat_in.as_deref().and_then(|cwd| ledger.of_worktree(cwd)) {
             crate::ledger::goal::seat_gate(&ledger.place(&task.place), queue::now_ms())?;
         }
-        // A seat is read-only only when its launch is (`roles::read_only_args`), whatever its name says.
-        let read_only = crate::roles::launched_read_only(launch.start.kind, &launch.start.args);
+        // A seat is read-only only when its launch is (`roles::read_only_args`), or when the core staffed it from a role
+        // that does not write (`take_staffed`): never by its name alone.
+        let label = &launch.start.label;
+        let read_only = crate::roles::launched_read_only(launch.start.kind, &launch.start.args)
+            || in_task.as_ref().is_some_and(|(t, _)| {
+                !crate::roles::of(&self.home, label).1
+                    && crate::ledger::take_staffed(&t.id, label, queue::now_ms())
+            });
         if let Some((task, cwd)) = &in_task {
             let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
             if crate::roles::of(&self.home, &launch.start.label).1 || !read_only {

@@ -284,12 +284,32 @@ fn a_seat_is_read_only_by_its_launch_and_a_resume_keeps_one_writer() {
         &read_only_args(AgentKind::Claude)
     ));
     assert!(!launched_read_only(AgentKind::Claude, &[]));
-    // Codex's read-only sandbox blocks the core's socket: a Codex seat is never read-only, whatever it asks.
-    assert!(read_only_args(AgentKind::Codex).is_empty());
+    // Codex's read-only sandbox blocks the core's socket: its launch never makes it read-only (it starts in
+    // workspace-write); only the core's staffing from a role that does not write does, once.
+    assert_eq!(
+        read_only_args(AgentKind::Codex),
+        ["--sandbox", "workspace-write"]
+    );
+    assert!(!launched_read_only(
+        AgentKind::Codex,
+        &read_only_args(AgentKind::Codex)
+    ));
     assert!(!launched_read_only(
         AgentKind::Codex,
         &["-s".into(), "read-only".into()]
     ));
+    staffed("t-ro", "Reviewer · keys", 1_000);
+    assert!(!take_staffed("t-ro", "Reviewer · other", 2_000));
+    assert!(take_staffed("t-ro", "Reviewer · keys", 2_000));
+    assert!(
+        !take_staffed("t-ro", "Reviewer · keys", 3_000),
+        "taken once"
+    );
+    staffed("t-ro", "Reviewer · keys", 1_000);
+    assert!(
+        !take_staffed("t-ro", "Reviewer · keys", 1_000 + 11 * 60_000),
+        "ten minutes at most"
+    );
     assert!(!launched_read_only(
         AgentKind::Claude,
         &["--disallowedTools".into(), "Edit".into()]
@@ -337,6 +357,12 @@ fn a_seat_is_read_only_by_its_launch_and_a_resume_keeps_one_writer() {
         .find(|x| x.id == t.id)
         .unwrap();
     assert!(t.seats.iter().any(|s| s.session == "r3" && s.writes));
+    // A run whose every seat was read-only resumes read-only (`Sessions::spawn` puts its args back); a writer does not.
+    l.seat_as(&t.id, "r4", "review-keys", None, 6, &|_| false, true)
+        .unwrap();
+    assert!(l.seats_read_only(&["r4".into()]));
+    assert!(!l.seats_read_only(&["r3".into()]));
+    assert!(!l.seats_read_only(&["nobody".into()]));
 }
 
 /// Lead structure m5 F4: the old "live seats" setting reads and limits nothing; only the hidden safety limit stops a

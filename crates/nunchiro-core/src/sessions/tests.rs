@@ -10923,6 +10923,76 @@ fn merge_yes_while_the_lead_is_down_reaches_its_resumed_seat() {
     );
     end_family(core, launches);
 }
+/// One writer per task across a resume: a reviewer resumed with no arguments (as the window's Resume and a restart
+/// start it) stays a reviewer, so it comes back beside the task's live builder and its seat still does not write; a
+/// resumed writer is refused while the builder lives.
+#[test]
+fn a_resumed_reviewer_stays_read_only_beside_the_live_builder() {
+    let (mut core, mut launches, [builder, reviewer, writer, _]) = family("resume-reviewer");
+    let ledger = crate::ledger::Ledger::open(&core.home);
+    let (task, _) = ledger
+        .make(&core.home, Some("main"), "Tax in cents", &[], false, 1)
+        .unwrap();
+    ledger
+        .seat_as(&task.id, &builder.id, "Builder", None, 1, &|_| true, false)
+        .unwrap();
+    let mut resume = |core: &mut Sessions, seat: &crate::grants::Caller, read_only: bool| {
+        let conversation = store::new_id().unwrap();
+        core.entries
+            .get_mut(&seat.id)
+            .unwrap()
+            .meta
+            .agent_session_id = Some(conversation.clone());
+        ledger
+            .seat_as(
+                &task.id,
+                &seat.id,
+                "review-tax",
+                None,
+                2,
+                &|_| false,
+                read_only,
+            )
+            .unwrap();
+        core.handle(Request::Close {
+            id: seat.id.clone(),
+        })
+        .unwrap();
+        let mut launch = core
+            .launch(StartSession {
+                account: None,
+                kind: AgentKind::Shell,
+                project: core.home.clone(),
+                worktree: false,
+                label: String::new(),
+                args: vec!["/bin/cat".into()],
+                model: None,
+                effort: None,
+                resume: Some(conversation),
+            })
+            .prepare()
+            .unwrap();
+        let resumed = core.start(&launch);
+        launch.committed = true;
+        launches.push(launch);
+        resumed
+    };
+    let resumed = resume(&mut core, &reviewer, true).unwrap();
+    let t = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == task.id)
+        .unwrap();
+    assert!(
+        t.seats.iter().any(|s| s.session == resumed.id && !s.writes),
+        "{t:?}"
+    );
+    // A seat that wrote is a writer when resumed: refused while the builder runs.
+    let no = resume(&mut core, &writer, false).unwrap_err();
+    assert!(no.contains("One writer per task"), "{no}");
+    end_family(core, launches);
+}
 /// Look 1117 v13 B N13-S2-1: a task card its lead put in the needs-decision column while a seat waits for the lead
 /// is not the person's: the board shows it in Working; the same card waits there once its merge card is open.
 #[test]

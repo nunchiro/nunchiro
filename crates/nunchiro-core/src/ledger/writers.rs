@@ -33,6 +33,32 @@ pub(crate) fn refusal_due(key: &str, now: u64) -> bool {
     true
 }
 
+/// The read-only seats the core staffed (`staff_plan` for a role that does not write): task, seat name, when. Its
+/// start counts as read-only by the role (`take_staffed`), which is how a Codex Reviewer is one (its launch cannot say
+/// so: `roles::read_only_args`). A hand start of the same name with no staffing is a writer.
+static STAFFED: std::sync::Mutex<Vec<(String, String, u64)>> = std::sync::Mutex::new(Vec::new());
+const STAFFED_MS: u64 = 10 * 60_000;
+pub(crate) fn staffed(task: &str, label: &str, now: u64) {
+    if let Ok(mut all) = STAFFED.lock() {
+        all.retain(|s| now.saturating_sub(s.2) < STAFFED_MS);
+        all.push((task.into(), label.into(), now));
+    }
+}
+/// The core staffed this read-only seat in the last ten minutes: taken once, by its start or its assign.
+pub(crate) fn take_staffed(task: &str, label: &str, now: u64) -> bool {
+    let Ok(mut all) = STAFFED.lock() else {
+        return false;
+    };
+    all.retain(|s| now.saturating_sub(s.2) < STAFFED_MS);
+    match all.iter().position(|s| s.0 == task && s.1 == label) {
+        Some(at) => {
+            all.remove(at);
+            true
+        }
+        None => false,
+    }
+}
+
 /// A one-writer refusal (`one_writer`), however it reached the caller.
 pub(crate) fn writer_refusal(e: &str) -> bool {
     e.contains(ONE_WRITER)
@@ -63,6 +89,18 @@ pub(crate) fn under_limit(
 }
 
 impl Ledger {
+    /// Every seat the runs in `prior` held was read-only (a resumed reviewer stays one: `Sessions::spawn` puts its
+    /// read-only args back). False when they held none.
+    pub fn seats_read_only(&self, prior: &[String]) -> bool {
+        let all = self.list().unwrap_or_default();
+        let held: Vec<&Seat> = all
+            .iter()
+            .flat_map(|t| &t.seats)
+            .filter(|s| prior.contains(&s.session))
+            .collect();
+        !held.is_empty() && held.iter().all(|s| !s.writes)
+    }
+
     /// One writer per task across a resume: refused when a run in `prior` holds a writing seat on an open task that has
     /// another live writer (the resumed run would take that seat back, `reseat`). A resume whose own launch is not
     /// read-only (`read_only` false) writes whatever its seat was: every seat of `prior` counts as a writer then.

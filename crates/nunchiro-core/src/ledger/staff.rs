@@ -79,6 +79,14 @@ pub(crate) fn staff_plan(
         // The hidden safety limit, for the lead's staffing and the core's alike.
         under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
     }
+    // A role that does not write: its seat counts as read-only by the role when it starts (`take_staffed`).
+    if !role.writes {
+        staffed(
+            &task.id,
+            &crate::roles::seat_name(&role.name, &task.title),
+            crate::queue::now_ms(),
+        );
+    }
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does (`team::open_seat`): standard
     // when none is asked, the level table gives model and effort. A role with its own model keeps it (it
     // was the agent's own default before, the strongest and dearest model).

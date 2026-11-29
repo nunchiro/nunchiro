@@ -83,11 +83,16 @@ def main():
                 for p, n in sorted(size_counts(read(SIZES)).items()) if n > max(listed.get(p, 0), size(base / p))]
         # function sizes: the base's counter over both trees (no build; clippy's too_many_lines bar)
         if (base / "scripts/fn-sizes.py").is_file():
-            fns = lambda root: {l.split()[1]: int(l.split()[0]) for l in subprocess.run(  # noqa: E731
-                [sys.executable, "-I", str(base / "scripts/fn-sizes.py"), str(root)],
-                capture_output=True, text=True, check=True).stdout.splitlines()}
-            listed_fns, base_fns = {k: int(n) for n, k in (l.split() for l in lines(read(base / FNS)))}, fns(base)
-            for k, n in sorted(fns(Path(".")).items()):
+            def fns(root):
+                run = subprocess.run([sys.executable, "-I", str(base / "scripts/fn-sizes.py"), str(root)],
+                                     capture_output=True, text=True)
+                if run.returncode:  # fail closed, with the counter's own words
+                    bad.append(f"fn-sizes.py failed on {root}: {run.stderr.strip()[-400:]}")
+                    return None
+                return {l.split()[1]: int(l.split()[0]) for l in run.stdout.splitlines()}
+            listed_fns, base_fns, head_fns = ({k: int(n) for n, k in (l.split() for l in lines(read(base / FNS)))},
+                                              fns(base) or {}, fns(Path(".")) or {})
+            for k, n in sorted(head_fns.items()):
                 cap = max(listed_fns.get(k, FN_LIMIT), base_fns.get(k, 0))
                 if n > cap:
                     bad.append(f"function size: {k}: {n} code lines, allowed {cap}")

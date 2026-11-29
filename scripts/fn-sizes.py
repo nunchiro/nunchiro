@@ -58,7 +58,7 @@ def functions(text):
     lines = clean.split("\n")
     found, skip_until = [], -1
     # the line where each `#[cfg(test)]` item starts: its body is left out
-    tests = {k for k, l in enumerate(raw) if "#[cfg(test)]" in l}
+    tests = {k for k, l in enumerate(raw) if "#[cfg(test)]" in l and "#[cfg(test)]" in lines[k]}
     pos, k = 0, 0
     starts = []
     for k, l in enumerate(lines):
@@ -83,11 +83,13 @@ def functions(text):
     for t in tests:
         b = clean.find("{", starts[t])
         semi = clean.find(";", starts[t])
-        if b >= 0 and (semi < 0 or b < semi): hidden.append((b, close(b)))
+        if b >= 0 and (semi < 0 or b < semi): hidden.append((starts[t], close(b)))
     for m in FN.finditer(clean):
         if any(a <= m.start() <= b for a, b in hidden): continue
-        q = m.end()
-        while q < len(clean) and clean[q] not in "{;": q += 1
+        q, nest = m.end(), 0
+        while q < len(clean) and (nest or clean[q] not in "{;"):
+            nest += {"(": 1, "[": 1, ")": -1, "]": -1}.get(clean[q], 0)
+            q += 1
         if q >= len(clean) or clean[q] == ";": continue  # a declaration, no body
         end = close(q)
         first, last = line_of(q), line_of(end)
@@ -101,14 +103,19 @@ def self_test():
     src = (f'fn a() {{\n{body}\n    // only a comment\n\n    let s = "}} fn b() {{";\n    let r = r#"{{"#;\n    let c = \'{{\';\n}}\n'
            "fn decl();\n#[cfg(test)]\nmod tests {\n    fn t() {\n        x();\n    }\n}\n")
     got = dict(functions(src))
-    assert got == {"a": 8}, got  # 3 lets + string + raw + char lines + the two brace lines; comment, blank, test fn out
+    assert got == {"a": 8}, got
+    long = "\n".join("    x();" for _ in range(3))
+    got = dict(functions(f"// like #[cfg(test)] items\nfn arr(x: [u8; 4]) -> [u8; 4] {{\n{long}\n}}\n#[cfg(test)]\nfn t() {{\n{long}\n}}\n"))
+    assert got == {"arr": 5}, got  # a ; in the signature is no declaration; a #[cfg(test)] in a comment hides nothing  # 3 lets + string + raw + char lines + the two brace lines; comment, blank, test fn out
 
 
 def main():
     if sys.argv[1:] == ["--self-test"]:
         self_test(); print("fn-sizes: self-test ok"); return
     root = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
-    sys.path.insert(0, str(root / "scripts/measure"))
+    # the scorecard next to this copy of the script (the base commit's in CI), never the tree under count: a pull
+    # request must not change which files the rule reads
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "measure"))
     from scorecard import SOURCE, NOT_SOURCE
     ls = subprocess.run(["git", "-C", str(root), "ls-files", "*.rs"], capture_output=True, text=True)
     files = ls.stdout.split() if ls.returncode == 0 else []
@@ -118,6 +125,8 @@ def main():
     for p in files:
         if not SOURCE.search(p) or NOT_SOURCE.search(p) or not (root / p).is_file(): continue
         for name, n in functions((root / p).read_text(errors="replace")):
+            # shortcut: two functions of one name in one file share a key (the longer counts), so a new one can grow
+            # up to a listed one's number unseen; key by impl too if that is ever used to dodge the rule
             key = f"{p}::{name}"
             if n > LIMIT: rows[key] = max(rows.get(key, 0), n)
     for key, n in sorted(rows.items(), key=lambda r: (-r[1], r[0])):

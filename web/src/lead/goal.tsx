@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { KeyChip } from '../KeyChip';
+import { PLAIN } from '../plainText';
 import { sessionName } from '../sessionNames';
 import { agentState, type Session } from '../types';
 import { useTasks, type Place } from './tasks';
@@ -155,11 +156,11 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
         </div>
         <dl className="dir-rows">
           <dt>{t('goal.card.goal')}</dt>
-          <dd>{editing ? <input aria-label={t('goal.card.goal')} value={fields.goal} maxLength={300} onChange={(e) => setFields({ ...fields, goal: e.target.value })} /> : d.goal}</dd>
+          <dd>{editing ? <input {...PLAIN} aria-label={t('goal.card.goal')} value={fields.goal} maxLength={300} onChange={(e) => setFields({ ...fields, goal: e.target.value })} /> : d.goal}</dd>
           <dt>{t('goal.card.done')}</dt>
           <dd>
             {editing ? (
-              <textarea aria-label={t('goal.card.done')} rows={3} value={fields.done} onChange={(e) => setFields({ ...fields, done: e.target.value })} />
+              <textarea {...PLAIN} aria-label={t('goal.card.done')} rows={3} value={fields.done} onChange={(e) => setFields({ ...fields, done: e.target.value })} />
             ) : (
               <ul>
                 {(d.done ?? []).map((x, i) => (
@@ -171,7 +172,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
           <dt>{t('goal.card.judge')}</dt>
           <dd>
             {editing ? (
-              <input aria-label={t('goal.card.judge')} className="mono" value={fields.judge} maxLength={300} onChange={(e) => setFields({ ...fields, judge: e.target.value })} />
+              <input {...PLAIN} aria-label={t('goal.card.judge')} className="mono" value={fields.judge} maxLength={300} onChange={(e) => setFields({ ...fields, judge: e.target.value })} />
             ) : judge ? (
               <>
                 <code>{judge}</code> <span className="dim">{t(d.judge !== undefined ? 'goal.card.judgeSet' : 'goal.card.judgeRules')}</span>
@@ -181,7 +182,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
             )}
           </dd>
           <dt>{t('goal.card.budget')}</dt>
-          <dd>{editing ? <span>{budget} <input aria-label={t('goal.card.stopAt')} className="dir-stop" placeholder="07:00" value={fields.stop} maxLength={5} onChange={(e) => setFields({ ...fields, stop: e.target.value })} /></span> : budget}</dd>
+          <dd>{editing ? <span>{budget} <input {...PLAIN} aria-label={t('goal.card.stopAt')} className="dir-stop" placeholder="07:00" value={fields.stop} maxLength={5} onChange={(e) => setFields({ ...fields, stop: e.target.value })} /></span> : budget}</dd>
           <dt>{t('goal.card.asks')}</dt>
           <dd>{place && asksOf(t, place)}</dd>
           {waits && d.untrusted && (

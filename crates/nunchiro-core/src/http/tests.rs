@@ -1036,3 +1036,62 @@ fn codex_start_sandbox_read_holds_no_registry_lock() {
         .handle(crate::api::Request::Stop);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// The window and the paired browser reach the core over this socket: a composer send typed there is the user's own
+/// words, heard by the project notes (`Sessions::handle_heard`), as the owner socket's is.
+#[test]
+fn a_composer_send_over_the_window_socket_is_heard_by_the_notes() {
+    use std::sync::{Mutex, atomic::AtomicBool};
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("http-composer-heard-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    let registry = Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    let start = crate::api::StartSession {
+        account: None,
+        kind: crate::api::AgentKind::Shell,
+        project: home.clone(),
+        worktree: false,
+        label: "Settings search".into(),
+        args: vec!["/bin/cat".into()],
+        model: None,
+        effort: None,
+        resume: None,
+    };
+    let launch = registry
+        .lock()
+        .unwrap()
+        .launch_as(None, start, false)
+        .unwrap()
+        .owner_start();
+    let mut launch = launch.prepare().unwrap();
+    let id = registry.lock().unwrap().start(&launch).unwrap().id;
+    launch.committed = true;
+    let words = "index every settings row by its label first";
+    let frame = serde_json::from_value(serde_json::json!({
+        "id": 3,
+        "request": {"op": "send_text", "id": id, "text": format!("{words}\r"), "composer": true, "seen": []},
+    }))
+    .unwrap();
+    let out = super::answer(
+        frame,
+        &registry,
+        &AtomicBool::new(false),
+        &mut Default::default(),
+        &home,
+        Some(&super::layout::Window::open(&home)),
+        &mut super::layout::stamp(&home),
+    );
+    assert!(out["response"]["Err"].is_null(), "{out}");
+    assert!(
+        crate::project_notes::user_said(&id, words),
+        "not heard: {out}"
+    );
+    let _ = registry
+        .lock()
+        .unwrap()
+        .handle(crate::api::Request::Close { id: id.clone() });
+    let _ = std::fs::remove_dir_all(&home);
+}

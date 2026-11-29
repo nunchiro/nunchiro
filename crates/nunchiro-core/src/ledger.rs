@@ -1139,7 +1139,7 @@ impl Ledger {
             for t in s
                 .tasks
                 .iter_mut()
-                .filter(|t| t.id != id && t.closed.is_none())
+                .filter(|t| t.closed.is_none() && t.id != id)
             {
                 t.seats.retain(|s| s.session != session);
             }
@@ -1253,27 +1253,6 @@ impl Ledger {
             }
             t.updated = now;
             Ok((true, true))
-        })
-    }
-
-    /// The review of what the worktrees hold now. A later review replaces it.
-    pub fn review(&self, id: &str, review: Review) -> Result<Task, String> {
-        let kind = self.kind(id);
-        self.change(|s| {
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            t.updated = review.at;
-            t.merge = None; // the yes was for the earlier review's files
-            record::fixed(t, &review);
-            t.kind = kind.clone().or(t.kind.take());
-            t.review = Some(Review {
-                note: note(&review.note),
-                ..review
-            });
-            Ok((t.clone(), true))
         })
     }
 

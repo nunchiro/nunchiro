@@ -1,0 +1,360 @@
+//! The user's data out and back in (rubric DS5). `nunchiro export <file>` writes the home's own data to one JSON file:
+//! the sessions and their names, the tree of projects, schedules, the rules in force (the ledger), accepted notes, the
+//! bots' souls and memory, and the decisions record. `nunchiro import <file>` writes it into a fresh home. Only the
+//! files named here are carried; secrets never are (tokens, accounts and their folders, keys, webhook secrets), and
+//! the file names each one it left out. Words shaped like a secret in the carried text are masked, and counted.
+//! Past conversations themselves come in through the first-run import (`import`), from the agents' own folders.
+use crate::store;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs::{self, OpenOptions},
+    io::{Read, Write},
+    os::unix::fs::OpenOptionsExt,
+    path::{Component, Path},
+};
+
+const VERSION: u32 = 1;
+/// The files carried, by their path in the home.
+const FILES: [&str; 8] = [
+    "sessions.json",
+    "tree.toml",
+    "layout.toml",
+    "ledger.json",
+    "notes.json",
+    "schedules.json",
+    "project-notes.json",
+    "import.json",
+];
+/// The folders whose text files are carried: the bots (`team/`) and the decisions record.
+const DIRS: [&str; 2] = ["team", "project-notes"];
+/// What stays home on purpose, and why; the rest of the home is runtime state, caches and logs.
+const KEPT: [(&str, &str); 11] = [
+    ("tokens.json", "agent and API tokens"),
+    ("core.token", "the core's own token"),
+    ("accounts.toml", "account sign-ins: sign in again"),
+    ("accounts", "account folders with sign-in secrets"),
+    ("triggers.json", "webhook secrets: add the triggers again"),
+    (
+        "schedule.key",
+        "this home's signing key: imported schedules are signed again and switched off",
+    ),
+    ("extensions.key", "this home's signing key"),
+    ("approvals.json", "approvals of this home's sessions"),
+    ("queue.json", "open cards of running sessions"),
+    (
+        "settings.json",
+        "settings name this Mac's folders and environment: set them again",
+    ),
+    (
+        "memory-state",
+        "which memory lines this core wrote: imported lines read as from: unknown",
+    ),
+];
+/// Fields of a session row that stay home: its account folder and label, and what only a running session has.
+const SESSION_KEPT: [&str; 6] = [
+    "config_dir",
+    "account",
+    "pending",
+    "send_queue",
+    "send_log",
+    "attention",
+];
+const FILE_MAX: u64 = 16 << 20;
+const TOTAL_MAX: usize = 64 << 20;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Export {
+    nunchiro_export: u32,
+    files: BTreeMap<String, String>,
+    left_out: Vec<Left>,
+    masked: usize,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Left {
+    path: String,
+    why: String,
+}
+
+/// `nunchiro export <file>` and `nunchiro import <file>`.
+pub fn run(home: &Path, verb: &str, args: &[String]) -> Result<(), String> {
+    let [file] = args else {
+        return Err(format!("usage: nunchiro {verb} <file>"));
+    };
+    let said = match verb {
+        "export" => export(home, Path::new(file))?,
+        _ => import(home, Path::new(file))?,
+    };
+    println!("{said}");
+    Ok(())
+}
+
+pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
+    let mut paths: Vec<String> = FILES.iter().map(|f| f.to_string()).collect();
+    let mut left = Vec::new();
+    for dir in DIRS {
+        walk(home, dir, &mut paths, &mut left);
+    }
+    let (mut files, mut masked, mut total) = (BTreeMap::new(), 0, 0);
+    for rel in paths {
+        let Some(text) = read_text(&home.join(&rel), &rel, &mut left)? else {
+            continue;
+        };
+        let (text, n) = clean(&rel, text).map_err(|e| format!("{rel}: {e}"))?;
+        total += text.len();
+        if total > TOTAL_MAX {
+            return Err(format!(
+                "the data is over {} MiB: nothing written",
+                TOTAL_MAX >> 20
+            ));
+        }
+        masked += n;
+        files.insert(rel, text);
+    }
+    let mut names: Vec<String> = fs::read_dir(home)
+        .map_err(|e| format!("{}: {e}", home.display()))?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !FILES.contains(&n.as_str()) && !DIRS.contains(&n.as_str()))
+        .collect();
+    names.sort();
+    for name in names {
+        let why = KEPT
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map_or("runtime state, caches or logs", |(_, w)| w);
+        left.push(Left {
+            path: name,
+            why: why.into(),
+        });
+    }
+    let count = files.len();
+    let export = Export {
+        nunchiro_export: VERSION,
+        files,
+        left_out: left,
+        masked,
+    };
+    let bytes = serde_json::to_vec_pretty(&export).map_err(|e| e.to_string())?;
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(to)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => {
+                format!("{} already exists: choose a new file", to.display())
+            }
+            _ => format!("{}: {e}", to.display()),
+        })?;
+    out.write_all(&bytes)
+        .and_then(|_| out.sync_all())
+        .map_err(|e| format!("{}: {e}", to.display()))?;
+    Ok(format!(
+        "wrote {}: {count} files, {masked} secret-looking words masked; left out (named in the file): tokens, accounts, keys and runtime state",
+        to.display()
+    ))
+}
+
+/// Every regular file under `dir` (links and others are named as left out), as paths in the home.
+fn walk(home: &Path, dir: &str, paths: &mut Vec<String>, left: &mut Vec<Left>) {
+    let Ok(entries) = fs::read_dir(home.join(dir)) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let rel = format!("{dir}/{}", e.file_name().to_string_lossy());
+        match e.file_type() {
+            Ok(t) if t.is_dir() => walk(home, &rel, paths, left),
+            Ok(t) if t.is_file() => paths.push(rel),
+            _ => left.push(Left {
+                path: rel,
+                why: "not a plain file".into(),
+            }),
+        }
+    }
+}
+
+/// The file's text; `None` when it is missing, and named as left out when it is a link, too large or not text.
+fn read_text(path: &Path, rel: &str, left: &mut Vec<Left>) -> Result<Option<String>, String> {
+    let mut skip = |why: &str| {
+        left.push(Left {
+            path: rel.into(),
+            why: why.into(),
+        });
+        Ok(None)
+    };
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{rel}: {e}")),
+        Ok(m) if !m.is_file() => return skip("not a plain file"),
+        Ok(_) => {}
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(FILE_MAX + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("{rel}: {e}"))?;
+    if bytes.len() as u64 > FILE_MAX {
+        return skip("over the size limit");
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(Some(text)),
+        Err(_) => skip("not text"),
+    }
+}
+
+/// The text as carried and how many words were masked: JSON string by string (a session row also loses what stays
+/// home), Markdown as text, and TOML as it is (names and paths only; masking inside quotes could break it).
+fn clean(rel: &str, text: String) -> Result<(String, usize), String> {
+    if rel.ends_with(".md") {
+        return Ok(crate::team::mask_secrets(&text));
+    }
+    if !rel.ends_with(".json") {
+        return Ok((text, 0));
+    }
+    let mut value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if rel == "sessions.json" {
+        sessions_out(&mut value);
+    }
+    let masked = mask(&mut value);
+    Ok((
+        serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?,
+        masked,
+    ))
+}
+
+/// No live record (session token hashes, holders), no account, and no row still running: one with a conversation
+/// comes back to resume, others as exited.
+fn sessions_out(store: &mut Value) {
+    if let Some(o) = store.as_object_mut() {
+        o.remove("live");
+    }
+    for row in store
+        .get_mut("sessions")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        let Some(row) = row.as_object_mut() else {
+            continue;
+        };
+        for key in SESSION_KEPT {
+            row.remove(key);
+        }
+        if row.get("state") == Some(&json!("running")) {
+            let resume = row.get("agent_session_id").is_some_and(|id| !id.is_null());
+            row.insert(
+                "state".into(),
+                json!(if resume { "resumable" } else { "exited" }),
+            );
+        }
+        row.insert("pid".into(), Value::Null);
+    }
+}
+
+fn mask(value: &mut Value) -> usize {
+    match value {
+        Value::String(s) => {
+            let (masked, n) = crate::team::mask_secrets(s);
+            *s = masked;
+            n
+        }
+        Value::Array(a) => a.iter_mut().map(mask).sum(),
+        Value::Object(o) => o.values_mut().map(mask).sum(),
+        _ => 0,
+    }
+}
+
+/// Only a fresh home: nothing it would write is there yet, and no core runs on it while the files land.
+pub(crate) fn import(home: &Path, from: &Path) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    fs::File::open(from)
+        .and_then(|f| f.take(2 * TOTAL_MAX as u64).read_to_end(&mut bytes))
+        .map_err(|e| format!("{}: {e}", from.display()))?;
+    let export: Export = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("{} is not a Nunchiro export: {e}", from.display()))?;
+    if export.nunchiro_export != VERSION {
+        return Err(format!(
+            "export version {} is not one this Nunchiro reads",
+            export.nunchiro_export
+        ));
+    }
+    for rel in export.files.keys() {
+        if !carried(rel) {
+            return Err(format!("{rel:?} is not a file an export carries"));
+        }
+    }
+    for name in FILES.iter().chain(DIRS.iter()) {
+        if home.join(name).symlink_metadata().is_ok() {
+            return Err(format!(
+                "{} already holds {name}: import goes into a fresh home (set NUNCHIRO_HOME to a new folder)",
+                home.display()
+            ));
+        }
+    }
+    store::private_dir(home)?;
+    let _lock = lock(home)?;
+    // The checked files first, so a refused one leaves nothing else behind.
+    let files = &export.files;
+    if let Some(text) = files.get("sessions.json") {
+        store::atomic_write(&home.join("sessions.json"), text.as_bytes())?;
+        if let Err(e) = store::load(home) {
+            let _ = fs::remove_file(home.join("sessions.json"));
+            return Err(format!("sessions.json did not load: {e}"));
+        }
+    }
+    let schedules = match files.get("schedules.json") {
+        Some(text) => crate::schedule::restore(home, text.as_bytes())?,
+        None => 0,
+    };
+    for (rel, text) in files
+        .iter()
+        .filter(|(r, _)| !["sessions.json", "schedules.json"].contains(&r.as_str()))
+    {
+        let path = home.join(rel);
+        if let Some(parent) = path.parent().filter(|p| *p != home) {
+            fs::create_dir_all(parent).map_err(|e| format!("{rel}: {e}"))?;
+        }
+        store::atomic_write(&path, text.as_bytes()).map_err(|e| format!("{rel}: {e}"))?;
+    }
+    Ok(format!(
+        "imported {} files into {}; {schedules} schedules switched off until you turn them on; sign in to your accounts again",
+        files.len(),
+        home.display()
+    ))
+}
+
+/// One of `FILES`, or a file under one of `DIRS`, with plain names only.
+fn carried(rel: &str) -> bool {
+    let path = Path::new(rel);
+    let plain = path.components().all(|c| matches!(c, Component::Normal(_)));
+    let mut parts = rel.split('/');
+    plain
+        && (FILES.contains(&rel)
+            || (parts.next().is_some_and(|d| DIRS.contains(&d)) && parts.next().is_some()))
+}
+
+/// The core's own lock, held while the files land, so no core starts on the half-written home.
+fn lock(home: &Path) -> Result<fs::File, String> {
+    use std::os::fd::AsRawFd;
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(home.join("core.lock"))
+        .map_err(|e| format!("core.lock: {e}"))?;
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err("a core runs on this home: stop it, then import".into());
+    }
+    Ok(lock)
+}
+
+#[cfg(test)]
+mod tests;

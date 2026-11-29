@@ -26,7 +26,7 @@ mod worktree;
 use nunchiro_core::{
     accounts::{SignedIn, agent_name},
     api::*,
-    server,
+    export, server,
 };
 use std::{
     env,
@@ -110,13 +110,12 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let home = home()?;
-    // v1a-06
-    if args.first().map(String::as_str) == Some("machine") {
-        return machine::run(&home, &args[1..]);
-    }
-    // v2-1a: a session's PTY holder, started by the core (internal).
-    if args.first().map(String::as_str) == Some("hold") {
-        return nunchiro_core::holder::main(&home, &args[1..]);
+    // v1a-06 machine, v2-1a hold (a session's PTY holder, internal); export and import need no core.
+    match args.first().map(String::as_str) {
+        Some("machine") => return machine::run(&home, &args[1..]),
+        Some("hold") => return nunchiro_core::holder::main(&home, &args[1..]),
+        Some(v @ ("export" | "import")) => return export::run(&home, v, &args[1..]),
+        _ => {}
     }
     if args == ["serve"] && env::var_os("NUNCHIRO_MACHINE").is_none() {
         let user_home = env::var_os("HOME").map(PathBuf::from);
@@ -141,7 +140,7 @@ fn run() -> Result<(), String> {
             "nunchiro agent start|prompt|send|wait|read|get|list|send-keys|cancel|ask|reply|check\nnunchiro events [--project DIR] [--since ID]\nnunchiro agent thread read THREAD\nnunchiro worktree create|open|list|remove\nnunchiro layout <command> (see nunchiro layout --help)\nnunchiro session open --project DIR -- COMMAND\nnunchiro serve restart\nnunchiro serve update\nnunchiro diagnose\nnunchiro account list [--json]\nnunchiro account codex-reset [--reason TEXT] [--account ID] [--yes]\nnunchiro account leads-any on|off\nnunchiro browser open|goto|snapshot|click|fill|select|press|scroll|tabs|tab|handoff ARGS (inside a session)"
         );
         println!(
-            "nunchiro --machine <m> ...\nnunchiro machine status [<label>]\nnunchiro --version\nnunchiro hold <session-id> (internal: a session's PTY holder, started by the core)"
+            "nunchiro --machine <m> ...\nnunchiro machine status [<label>]\nnunchiro --version\nnunchiro hold <session-id> (internal: a session's PTY holder, started by the core)\nnunchiro export FILE (your data, never tokens or sign-ins)\nnunchiro import FILE (into a fresh home)"
         ); // v1a-06, v2-1a
         println!("nunchiro skill get orchestration [--file NAME] [--full]"); // V2.5-31
         println!(

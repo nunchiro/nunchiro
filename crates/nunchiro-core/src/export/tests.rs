@@ -1,0 +1,224 @@
+use super::*;
+use crate::schedule::{Run, Schedules};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static N: AtomicU32 = AtomicU32::new(0);
+
+fn dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "nunchiro-export-{name}-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+const PLANTED: &str = "sk-ant-api03-PLANTEDsecretPLANTEDsecretPLANTEDsecret0123456789";
+
+/// A home with the user's data and secrets beside it: a running session on an account, schedules, the tree, a bot's
+/// soul and memory, decisions and the token stores.
+fn filled_home(project: &Path) -> PathBuf {
+    let home = dir("from");
+    let p = project.display();
+    let sessions = format!(
+        r#"{{"version":2,"sessions":[
+        {{"id":"s1","kind":"claude","project":"{p}","cwd":"{p}","label":"Fix the login","state":"running",
+          "agent_session_id":"c0ffee00-0000-4000-8000-000000000001","agent_version":null,"untested":false,"pid":4242,
+          "config_dir":"{h}/accounts/claude/work","account":"work",
+          "send_log":[{{"text":"token: {PLANTED}"}}]}},
+        {{"id":"s2","kind":"shell","project":"{p}","cwd":"{p}","label":"build","state":"closed",
+          "agent_session_id":null,"agent_version":null,"untested":false,"pid":null}}],
+        "live":{{"s1":{{"token_sha256":"{sha}","holder":null}}}}}}"#,
+        h = home.display(),
+        sha = "a".repeat(64),
+    );
+    fs::write(home.join("sessions.json"), sessions).unwrap();
+    fs::write(
+        home.join("tree.toml"),
+        format!("[[folder]]\nname = \"Work\"\nprojects = [\"{p}\"]\n"),
+    )
+    .unwrap();
+    fs::write(
+        home.join("notes.json"),
+        format!(r#"{{"notes":[{{"text":"use API_KEY={PLANTED} carefully"}}]}}"#),
+    )
+    .unwrap();
+    fs::create_dir_all(home.join("team/bot1/memory")).unwrap();
+    fs::write(
+        home.join("team/bots.json"),
+        r#"{"bots":[{"id":"bot1","name":"Ada"}]}"#,
+    )
+    .unwrap();
+    fs::write(home.join("team/bot1/SOUL.md"), "Careful and short.\n").unwrap();
+    fs::write(
+        home.join("team/bot1/MEMORY.md"),
+        format!("- the key is {PLANTED}\n- tests first\n"),
+    )
+    .unwrap();
+    fs::create_dir_all(home.join("project-notes")).unwrap();
+    fs::write(
+        home.join("project-notes/place.jsonl"),
+        "{\"line\":\"ship on Fridays\"}\n",
+    )
+    .unwrap();
+    // What stays home.
+    fs::write(
+        home.join("tokens.json"),
+        format!(r#"{{"tokens":[{{"secret":"{PLANTED}"}}]}}"#),
+    )
+    .unwrap();
+    fs::write(
+        home.join("accounts.toml"),
+        format!("[[claude]]\nid = \"work\"\ntoken = \"{PLANTED}\"\n"),
+    )
+    .unwrap();
+    fs::write(home.join("core.token"), PLANTED).unwrap();
+    fs::write(
+        home.join("triggers.json"),
+        format!(r#"{{"secret":"{PLANTED}"}}"#),
+    )
+    .unwrap();
+    fs::create_dir_all(home.join("accounts/claude/work")).unwrap();
+    fs::write(home.join("accounts/claude/work/.credentials.json"), PLANTED).unwrap();
+    let run = Run {
+        kind: crate::api::AgentKind::Claude,
+        project: project.to_path_buf(),
+        label: "nightly".into(),
+        model: None,
+        effort: None,
+        task: Some("run the tests".into()),
+        teammate: None,
+        level: None,
+    };
+    let known = BTreeSet::from([project.to_string_lossy().into_owned()]);
+    Schedules::load(&home)
+        .add(run, "21:00".into(), true, None, &known, 0, &|_| 0)
+        .unwrap();
+    home
+}
+
+#[test]
+fn export_then_import_into_a_fresh_home_round_trips_and_leaves_secrets_out() {
+    let project = dir("project");
+    let from = filled_home(&project);
+    let file = dir("file").join("export.json");
+    export(&from, &file).unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(
+        !text.contains("PLANTEDsecret"),
+        "a planted token is never in the file"
+    );
+    assert!(
+        !text.contains("token_sha256") && !text.contains("accounts/claude"),
+        "no session token or account folder"
+    );
+    let written: Value = serde_json::from_str(&text).unwrap();
+    let left: Vec<&str> = written["left_out"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["path"].as_str().unwrap())
+        .collect();
+    for name in [
+        "tokens.json",
+        "accounts.toml",
+        "accounts",
+        "core.token",
+        "triggers.json",
+        "schedule.key",
+    ] {
+        assert!(
+            left.contains(&name),
+            "{name} is named as left out: {left:?}"
+        );
+    }
+    assert!(
+        written["masked"].as_u64().unwrap() >= 2,
+        "the masked words are counted"
+    );
+    // Never written over.
+    assert!(export(&from, &file).unwrap_err().contains("already exists"));
+
+    let to = dir("to");
+    import(&to, &file).unwrap();
+    let sessions = crate::store::load(&to).unwrap();
+    let names: Vec<_> = sessions
+        .iter()
+        .map(|s| (s.id.as_str(), s.label.as_str()))
+        .collect();
+    assert_eq!(names, [("s1", "Fix the login"), ("s2", "build")]);
+    let s1 = &sessions[0];
+    assert_eq!(
+        s1.state,
+        crate::api::SessionState::Resumable,
+        "a running row comes back to resume"
+    );
+    assert_eq!(
+        (s1.pid, s1.account.as_deref(), s1.config_dir.as_deref()),
+        (None, None, None)
+    );
+    assert_eq!(
+        s1.agent_session_id.as_deref(),
+        Some("c0ffee00-0000-4000-8000-000000000001")
+    );
+    assert_eq!(
+        fs::read_to_string(to.join("tree.toml")).unwrap(),
+        fs::read_to_string(from.join("tree.toml")).unwrap()
+    );
+    assert_eq!(
+        fs::read_to_string(to.join("team/bot1/SOUL.md")).unwrap(),
+        "Careful and short.\n"
+    );
+    let memory = fs::read_to_string(to.join("team/bot1/MEMORY.md")).unwrap();
+    assert!(memory.contains("tests first") && !memory.contains("PLANTED"));
+    assert!(to.join("project-notes/place.jsonl").is_file());
+    // Schedules load under the new home's own key, switched off until the user turns them on.
+    let schedules = Schedules::load(&to).list().unwrap();
+    assert_eq!(schedules.len(), 1);
+    assert_eq!(
+        (schedules[0].run.label.as_str(), schedules[0].paused),
+        ("nightly", true)
+    );
+    for gone in [
+        "tokens.json",
+        "accounts.toml",
+        "accounts",
+        "core.token",
+        "triggers.json",
+    ] {
+        assert!(!to.join(gone).exists(), "{gone} is not made");
+    }
+    // A second import into the same home is refused: import fills a fresh home only.
+    assert!(import(&to, &file).unwrap_err().contains("fresh home"));
+    for d in [&project, &from, &to, file.parent().unwrap()] {
+        let _ = fs::remove_dir_all(d);
+    }
+}
+
+#[test]
+fn import_refuses_a_path_outside_the_carried_files() {
+    let dir = dir("bad");
+    for rel in [
+        "../out.json",
+        "/etc/x.json",
+        "tokens.json",
+        "team/../tokens.json",
+        "team",
+        "accounts.toml",
+    ] {
+        let file = dir.join("bad.json");
+        let export =
+            json!({"nunchiro_export": 1, "files": {rel: "{}"}, "left_out": [], "masked": 0});
+        fs::write(&file, export.to_string()).unwrap();
+        let home = dir.join("home");
+        let _ = fs::remove_dir_all(&home);
+        let err = import(&home, &file).unwrap_err();
+        assert!(err.contains("not a file an export carries"), "{rel}: {err}");
+        assert!(!dir.join("out.json").exists() && !home.join("tokens.json").exists());
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

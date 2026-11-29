@@ -1,0 +1,11 @@
+{
+ "usage: nunchiro {} <file>": "cli: a `nunchiro` command-line flag or command; the window sends these fields itself",
+ "the data is over {} MiB: nothing written": "cli: `nunchiro export`; the window never exports",
+ "{} is not a Nunchiro export: {}": "cli: `nunchiro import`; the window never imports a data file",
+ "export version {} is not one this Nunchiro reads": "cli: `nunchiro import`; the window never imports a data file",
+ "\"{}\" is not a file an export carries": "cli: `nunchiro import`; the window never imports a data file",
+ "{} already holds {}: import goes into a fresh home (set NUNCHIRO_HOME to a new folder)": "cli: `nunchiro import`; the window never imports a data file",
+ "sessions.json did not load: {}": "cli: `nunchiro import`; the window never imports a data file",
+ "a core runs on this home: stop it, then import": "cli: `nunchiro import`; the window never imports a data file",
+ "core.lock: {}": "cli: `nunchiro import`; the window never imports a data file"
+}

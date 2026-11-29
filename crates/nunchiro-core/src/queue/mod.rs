@@ -248,6 +248,17 @@ pub enum OwnerAsk {
         cap: u32,
         why: String,
     },
+    /// A project's lead proposes a trigger (`line` says it). Nothing is added before the yes, which adds it, asking
+    /// first, in the lead's `place`.
+    Trigger {
+        name: String,
+        on: crate::schedule::triggers::Source,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        github: Option<crate::schedule::triggers::Github>,
+        run: crate::schedule::Run,
+        line: String,
+        place: PathBuf,
+    },
     /// The place's playbook.toml changed outside Settings (`playbook::edited`). The old rules hold until the yes, which
     /// sets the rules of `text` (the file as the card read it). `changes` says what it changes, or why it does not
     /// read; a no writes the file back from the rules in force.
@@ -297,6 +308,7 @@ const OWNER_KINDS: &[&str] = &[
     "cap",           // ticket 1099
     "bot",
     "night_tidy", // bot memory night tidy
+    "trigger",
     "playbook",
 ];
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2282,6 +2294,13 @@ impl Queue {
             }
             // Ticket 1099: one card per place; a newer ask replaces the one not yet answered.
             (Some(OwnerAsk::Cap { place, .. }), OwnerAsk::Cap { place: p, .. }) => place == p,
+            // One proposal per trigger name and place; a reworded one replaces it.
+            (
+                Some(OwnerAsk::Trigger { name, place, .. }),
+                OwnerAsk::Trigger {
+                    name: n, place: p, ..
+                },
+            ) => place == p && name == n,
             // One playbook card per place: a newer edit replaces the one not yet answered.
             (Some(OwnerAsk::Playbook { place, .. }), OwnerAsk::Playbook { place: p, .. }) => {
                 place == p
@@ -2429,6 +2448,7 @@ impl Queue {
                 bots.len(),
                 if bots.len() == 1 { "" } else { "s" }
             ),
+            OwnerAsk::Trigger { line, .. } => format!("add the trigger: {line}"),
             OwnerAsk::Playbook {
                 place,
                 changes,

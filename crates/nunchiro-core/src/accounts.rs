@@ -519,15 +519,21 @@ fn rename_own(
         .map(|_| ())
 }
 
-/// `agent`'s "Your own" row for a choice the core makes itself (the Reviewer's family), never waiting: the last check's answer, else
-/// `Unknown` while a check runs on its own thread (started here when nothing checked the row since the core started,
-/// or the last check could not tell; at core start too, `check_own_soon`). With real probes off (tests and scenarios)
-/// nothing is checked and an unchecked row is `No`.
+/// `agent`'s "Your own" row for a choice the core makes itself (the Reviewer's family), never waiting: the window's last
+/// check, else the core's own (`check_own_soon`), else `Unknown` while that one runs on its own thread (started here
+/// when neither could tell, and at core start). With real probes off (tests and scenarios) nothing is checked and an
+/// unchecked row is `No`. The core's checks keep their own record and take no probe slot: the window's checks
+/// (`check_own`) answer and wait exactly as before.
 pub(crate) fn own_state_now(home: &Path, agent: Agent) -> SignedIn {
-    own_or_soon(own_checked(agent).map(|e| e.state), probes_on(home), || {
-        check_own_soon(home, agent)
-    })
+    let window = own_checked(agent).map(|e| e.state);
+    let last = match window {
+        Some(SignedIn::Yes | SignedIn::No) => window,
+        _ => CORE_CHECKS.lock().ok().and_then(|c| c[agent as usize]),
+    };
+    own_or_soon(last, probes_on(home), || check_own_soon(home, agent))
 }
+/// The core's own "Your own" answers (`check_own_soon`), apart from the window's (`OWN_CHECKS`).
+static CORE_CHECKS: Mutex<[Option<SignedIn>; 2]> = Mutex::new([None, None]);
 fn own_or_soon(last: Option<SignedIn>, probes: bool, soon: impl FnOnce()) -> SignedIn {
     match last {
         Some(SignedIn::Yes) => SignedIn::Yes,
@@ -552,7 +558,7 @@ pub(crate) fn check_own_rows_soon(home: &Path) {
     check_own_soon(home, Agent::Claude);
     check_own_soon(home, Agent::Codex);
 }
-/// Checks `agent`'s "Your own" row on its own thread (one at a time per agent; `check_own` answers from its minute).
+/// Checks `agent`'s "Your own" row on its own thread, one at a time per agent, into `CORE_CHECKS`.
 pub(crate) fn check_own_soon(home: &Path, agent: Agent) {
     static RUNNING: [std::sync::atomic::AtomicBool; 2] = [
         std::sync::atomic::AtomicBool::new(false),
@@ -562,12 +568,17 @@ pub(crate) fn check_own_soon(home: &Path, agent: Agent) {
     if !probes_on(home) || flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    let home = home.to_path_buf();
     std::thread::spawn(move || {
         // The flag clears on a panic too, so a later pick starts the check again.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            check_own(&home, agent, false)
-        }));
+        let state = std::panic::catch_unwind(|| {
+            probe_runs(agent, PROBE_TIMEOUT, || {
+                probe_command(agent, None, |key| std::env::var_os(key))
+            })
+            .0
+        });
+        if let (Ok(state), Ok(mut c)) = (state, CORE_CHECKS.lock()) {
+            c[agent as usize] = Some(state);
+        }
         flag.store(false, std::sync::atomic::Ordering::SeqCst);
     });
 }

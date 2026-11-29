@@ -1533,9 +1533,10 @@ fn start_step(
     };
     let mut launch = launch.prepare().map_err(mine)?;
     if crate::ledger::revision_of(task).as_deref() != Some(rev) {
-        return Err(any(
-            "skipped: the files changed since the done report".into()
-        ));
+        // Spelled as an `Err(".."` so the window's refusal ledger finds it (web/tests/core-reasons.ts).
+        let changed: Result<crate::api::Reply, String> =
+            Err("skipped: the files changed since the done report".into());
+        return changed.map_err(any);
     }
     let mut sessions = lock()?;
     if sessions.stopped() {

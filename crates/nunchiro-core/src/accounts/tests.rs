@@ -785,3 +785,24 @@ fn the_core_s_own_pick_never_waits_for_a_sign_in_check() {
         "a test never probes the real agents"
     );
 }
+
+// The core's own check (for the Reviewer's family) keeps its own record: the window's "Your own" check never reads
+// the core's answer, so what the Accounts page and onboarding show is checked as before.
+#[test]
+fn the_core_s_own_checks_never_answer_the_window() {
+    let before = own_checked(Agent::Codex).map(|e| e.state);
+    CORE_CHECKS.lock().unwrap()[Agent::Codex as usize] = Some(SignedIn::Yes);
+    if !matches!(before, Some(SignedIn::Yes | SignedIn::No)) {
+        assert_eq!(
+            own_state_now(Path::new("/"), Agent::Codex),
+            SignedIn::Yes,
+            "the pick reads the core's answer"
+        );
+    }
+    assert_eq!(
+        own_checked(Agent::Codex).map(|e| e.state),
+        before,
+        "the window's record is untouched"
+    );
+    CORE_CHECKS.lock().unwrap()[Agent::Codex as usize] = None;
+}

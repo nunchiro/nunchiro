@@ -202,9 +202,8 @@ fn a_restart_repeats_nothing() {
     assert!(run(&bare, &f, NOW + EVERY_MS).0.is_empty());
     let _ = std::fs::remove_dir_all(home);
 }
-#[test]
-fn the_heartbeat_goes_only_when_something_waits_and_at_most_every_ten_minutes() {
-    let view = |waits: Option<&str>, stalled: usize| View {
+fn view(id: &str, waits: Option<&str>, stalled: usize) -> View {
+    View {
         task: Task {
             advance: Advance {
                 stalled: (0..stalled)
@@ -219,6 +218,7 @@ fn the_heartbeat_goes_only_when_something_waits_and_at_most_every_ten_minutes() 
                     .collect(),
                 ..Default::default()
             },
+            id: id.into(),
             ..task()
         },
         state: "idle".into(),
@@ -235,7 +235,11 @@ fn the_heartbeat_goes_only_when_something_waits_and_at_most_every_ten_minutes() 
         waiters: 0,
         stuck: None,
         early: None,
-    };
+    }
+}
+#[test]
+fn the_heartbeat_goes_only_when_something_waits_and_at_most_every_ten_minutes() {
+    let view = |waits: Option<&str>, stalled: usize| view("t1", waits, stalled);
     assert_eq!(beat(&[view(None, 0)]), None);
     assert_eq!(
         beat(&[
@@ -250,6 +254,92 @@ fn the_heartbeat_goes_only_when_something_waits_and_at_most_every_ten_minutes() 
     assert!(beat_due(None, NOW));
     assert!(!beat_due(Some(NOW - 9 * MIN), NOW));
     assert!(beat_due(Some(NOW - 10 * MIN), NOW));
+}
+
+/// CT4: an unchanged wait costs the lead no model turn; a new wait, a new stall or a wait that ended and came back does.
+#[test]
+fn the_heartbeat_repeats_nothing_the_lead_already_heard() {
+    let heard = waiting(&[view("t1", Some("review"), 0), view("t2", Some("merge"), 1)]);
+    let last = Beat {
+        at: NOW,
+        sent: NOW,
+        print: heard.clone(),
+        carded: false,
+    };
+    let same = waiting(&[view("t2", Some("merge"), 1), view("t1", Some("review"), 0)]);
+    assert!(
+        !beat_news(Some(&last), &same),
+        "same waits, any order: nothing sent"
+    );
+    for changed in [
+        waiting(&[view("t1", Some("review"), 0)]),
+        waiting(&[view("t1", Some("merge"), 0), view("t2", Some("merge"), 1)]),
+        waiting(&[view("t1", Some("review"), 0), view("t2", Some("merge"), 2)]),
+        waiting(&[
+            view("t1", Some("review"), 0),
+            view("t2", Some("merge"), 1),
+            view("t3", Some("review"), 0),
+        ]),
+    ] {
+        assert!(beat_news(Some(&last), &changed), "{changed}");
+    }
+    assert!(beat_news(None, &heard), "a first wait is news");
+    let cleared = Beat {
+        print: String::new(),
+        ..last
+    };
+    assert!(
+        beat_news(Some(&cleared), &heard),
+        "a wait that ended and came back is news"
+    );
+}
+
+/// A lead that heard the waits and then did nothing gets the owner's stall card, once; a busy lead does not.
+#[test]
+fn a_lead_quiet_after_its_heartbeat_gets_the_stall_card_once() {
+    let b = Beat {
+        at: NOW,
+        sent: NOW,
+        print: "t1:review".into(),
+        carded: false,
+    };
+    let idle = Facts {
+        live: true,
+        last: NOW - MIN,
+        ..Default::default()
+    };
+    assert!(!lead_stuck(&b, &idle, NOW + CARD_MS - 1));
+    assert!(lead_stuck(&b, &idle, NOW + CARD_MS));
+    assert!(
+        !lead_stuck(&Beat { carded: true, ..b }, &idle, NOW + CARD_MS),
+        "once"
+    );
+    let b = Beat {
+        at: NOW,
+        sent: NOW,
+        print: "t1:review".into(),
+        carded: false,
+    };
+    for f in [
+        Facts {
+            working: true,
+            ..idle.clone()
+        },
+        Facts {
+            waits: true,
+            ..idle.clone()
+        },
+        Facts {
+            last: NOW + MIN,
+            ..idle.clone()
+        },
+        Facts {
+            live: false,
+            ..idle.clone()
+        },
+    ] {
+        assert!(!lead_stuck(&b, &f, NOW + CARD_MS));
+    }
 }
 // Part B.
 fn built() -> Task {

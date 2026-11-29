@@ -137,6 +137,7 @@ fn three_working_agents_survive_twenty_client_reattachments() {
                 id: s.id.clone(),
                 text: format!("round-{i}\n"),
                 composer: false,
+                unheard: false,
                 seen: vec![],
             });
             h.wait_text(&s.id, &format!("ACK:round-{i}"));
@@ -338,6 +339,7 @@ fn labels_keys_close_and_input_limits_are_checked_through_socket() {
         id: s.id.clone(),
         text: "눈치로".into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     });
     assert!(
@@ -366,6 +368,7 @@ fn labels_keys_close_and_input_limits_are_checked_through_socket() {
                 id: s.id.clone(),
                 text: "X".repeat(65537),
                 composer: false,
+                unheard: false,
                 seen: vec![],
             }
         )
@@ -395,6 +398,7 @@ fn labels_keys_close_and_input_limits_are_checked_through_socket() {
                 id: s.id.clone(),
                 text: "x".into(),
                 composer: false,
+                unheard: false,
                 seen: vec![],
             }
         )
@@ -556,6 +560,7 @@ fn stalled_terminal_input_does_not_freeze_snapshot_or_stop() {
                 id,
                 text: "x".repeat(65536),
                 composer: false,
+                unheard: false,
                 seen: vec![],
             },
         )
@@ -606,6 +611,7 @@ fn refused_terminal_write_marks_session_until_a_whole_write() {
                 id: s.id.clone(),
                 text,
                 composer: false,
+                unheard: false,
                 seen: vec![],
             },
         )
@@ -784,6 +790,7 @@ fn type_text(h: &Harness, id: &str, text: &str) {
         id: id.into(),
         text: text.into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     });
 }
@@ -2692,6 +2699,7 @@ fn scrollback_survives_a_core_restart_and_seeds_the_resumed_session() {
         id: first.id.clone(),
         text: "MARK-1\n".into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     });
     h.wait_text(&first.id, "ACK:MARK-1");

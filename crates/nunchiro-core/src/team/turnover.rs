@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 /// A lead's rule sentences with the turn budget's: the turnover enforces the budget, so its sentence comes from here,
 /// said once while the rule sentences still carry it too.
-pub(super) fn rules_with_budget(ledger: &crate::ledger::Ledger, p: &Path) -> String {
+pub(crate) fn rules_with_budget(ledger: &crate::ledger::Ledger, p: &Path) -> String {
     let rules = crate::ledger::rule_sentences(&ledger.place(p), p);
     match budget_line(ledger.coordinator_turn_budget(p)) {
         Some(line) if !rules.contains(&line) => format!("{rules} {line}"),
@@ -70,6 +70,9 @@ pub enum Turnover {
         turn: u64,
         anyway: bool,
         note: String,
+        /// The project notes started with this handover (the first of the place): the line offers their Undo.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        notes_started: bool,
     },
 }
 
@@ -473,6 +476,54 @@ pub(crate) fn run(
     out
 }
 
+/// The ask for the handoff note; a place with project notes is pointed at them rather than having them copied.
+fn ask_prompt(home: &Path, place: &Path) -> String {
+    match crate::project_notes::paths_line(home, place, false) {
+        Some(notes) => {
+            format!("{ASK} {notes} Point to them in the handoff note rather than copying them.")
+        }
+        None => ASK.to_string(),
+    }
+}
+
+/// Whether this handover starts the place's project notes (its first, never small work: once the fresh session
+/// started), and the lines after the note in the fresh session's first prompt: the turn budget and the notes' paths.
+fn takeover_lines(home: &Path, place: &Path, budget: Option<u32>) -> (bool, String) {
+    let starting = crate::project_notes::will_start(home, place);
+    let line = |l: Option<String>| l.map(|l| format!(" {l}")).unwrap_or_default();
+    let text =
+        line(budget_line(budget)) + &line(crate::project_notes::paths_line(home, place, starting));
+    (starting, text)
+}
+
+/// The handover's line in the project notes' progress (how its check went, the tasks carried over), after the notes
+/// started when this is the place's first handover. Whether they started.
+fn handover_noted(
+    home: &Path,
+    place: &Path,
+    starting: bool,
+    (anyway, how): (bool, How),
+    carried: usize,
+) -> bool {
+    let started = starting
+        && crate::project_notes::start(home, place, "at the first handover").unwrap_or_else(|e| {
+            eprintln!("project notes not started: {e}");
+            false
+        });
+    let how_line = match (anyway, how) {
+        (true, _) => "started anyway, past the check",
+        (false, How::Finish | How::Retry) => "note finished after the check asked",
+        _ => "checked",
+    };
+    let line = format!(
+        "Handover {} · {how_line} · {carried} {} carried over",
+        crate::project_notes::handovers(home, place) + 1,
+        if carried == 1 { "task" } else { "tasks" }
+    );
+    crate::project_notes::progress(home, place, &line, "coordinator", started);
+    started
+}
+
 fn turn_over(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
@@ -556,7 +607,7 @@ fn turn_over(
     if matches!(how, How::Budget | How::Now | How::Finish) {
         let prompt = match how {
             How::Finish => finish_prompt(&check(&note, asked, &open_tasks()?)),
-            _ => ASK.to_string(),
+            _ => ask_prompt(home, place),
         };
         show(home, &old.id, Some(Turnover::Asking { turn, asked }));
         lock()?.prompt_as_user(&old.id, prompt)?;
@@ -636,9 +687,9 @@ fn turn_over(
         }
     }
     let text = quote(&note);
-    let budget_text = budget_line(budget)
-        .map(|l| format!(" {l}"))
-        .unwrap_or_default();
+    // The tasks carried over, counted before the takeover (nothing fails after it).
+    let ((starting, budget_text), carried) =
+        (takeover_lines(home, place, budget), open_tasks()?.len());
     let started = match old.teammate.clone() {
         Some(bot) => bot_seat(
             registry,
@@ -687,6 +738,7 @@ fn turn_over(
             turn,
             anyway,
             note: text,
+            notes_started: handover_noted(home, place, starting, (anyway, how), carried),
         }),
     );
     Ok(Some(opened))

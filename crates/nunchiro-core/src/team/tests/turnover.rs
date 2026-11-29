@@ -3,7 +3,7 @@ use super::*;
 use crate::team::turnover::{self, How, Turnover};
 
 /// The id of the one open task in `proj`.
-fn task_id(home: &Path, proj: &Path) -> String {
+pub(super) fn task_id(home: &Path, proj: &Path) -> String {
     let all = crate::ledger::Ledger::open(home).list().unwrap();
     let open: Vec<_> = all
         .iter()
@@ -12,7 +12,7 @@ fn task_id(home: &Path, proj: &Path) -> String {
     assert_eq!(open.len(), 1);
     open[0].id.clone()
 }
-fn task(home: &Path, proj: &Path, lead: &str, title: &str) -> crate::ledger::Task {
+pub(super) fn task(home: &Path, proj: &Path, lead: &str, title: &str) -> crate::ledger::Task {
     crate::ledger::Ledger::open(home)
         .make(proj, Some(lead), title, &[], false, 1)
         .unwrap()
@@ -175,7 +175,7 @@ fn until_logged(
 
 /// Runs `how` on its own thread, writes `note` once the old session got its ask (`asked` in its log), lets that turn
 /// end, and returns what the turnover did.
-fn turn_over(
+pub(super) fn turn_over(
     reg: &std::sync::Mutex<crate::sessions::Sessions>,
     log: &Path,
     how: How,
@@ -234,7 +234,7 @@ fn a_passed_check_hands_the_seat_to_a_fresh_session_with_the_note() {
         assert!(turnover::shown(&home, &old).is_none());
         assert!(matches!(
             turnover::shown(&home, &fresh.session.id),
-            Some(Turnover::TookOver { turn: 1, anyway: false, note: n }) if n.contains(&open.id)
+            Some(Turnover::TookOver { turn: 1, anyway: false, note: n, .. }) if n.contains(&open.id)
         ));
         // The fresh session's first prompt carries the checked note.
         until("the fresh session got the note", || {
@@ -380,7 +380,7 @@ fn start_anyway_takes_over_past_a_failed_check() {
 }
 
 /// A plain ACP session in `proj` on the fake agent (no bot), past its first turn.
-fn plain_session(
+pub(super) fn plain_session(
     reg: &std::sync::Mutex<crate::sessions::Sessions>,
     proj: &Path,
     label: &str,
@@ -417,7 +417,7 @@ fn plain_session(
     id
 }
 /// `plain_session`, made the place's coordinator by the user.
-fn plain_coordinator(
+pub(super) fn plain_coordinator(
     reg: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
     proj: &Path,
@@ -426,7 +426,7 @@ fn plain_coordinator(
     name_coordinator(home, proj, &id);
     id
 }
-fn name_coordinator(home: &Path, proj: &Path, id: &str) {
+pub(super) fn name_coordinator(home: &Path, proj: &Path, id: &str) {
     let ledger = crate::ledger::Ledger::open(home);
     ledger
         .set_rule(proj, |p| {
@@ -437,7 +437,7 @@ fn name_coordinator(home: &Path, proj: &Path, id: &str) {
     ledger.rekey(proj, id).unwrap();
 }
 /// The place's open task's lead, the session that lead key opens, and the coordinator record.
-fn work_of(
+pub(super) fn work_of(
     reg: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
     proj: &Path,
@@ -453,7 +453,11 @@ fn work_of(
     let place = crate::ledger::Ledger::open(home).place(proj);
     (lead, seat, place.coordinator, place.coordinator_gone)
 }
-fn cleanup(reg: std::sync::Mutex<crate::sessions::Sessions>, home: PathBuf, proj: PathBuf) {
+pub(super) fn cleanup(
+    reg: std::sync::Mutex<crate::sessions::Sessions>,
+    home: PathBuf,
+    proj: PathBuf,
+) {
     let _ = reg.lock().unwrap().stop();
     drop(reg);
     turnover::forget(&home);

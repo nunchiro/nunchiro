@@ -296,6 +296,14 @@ pub struct Session {
         skip_deserializing
     )]
     pub take_back: bool,
+    /// Design first (project_notes.rs): this coordinator heard "design it with me first", and no seat of its place starts
+    /// until the user approves a direction. Set per snapshot, never saved.
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        skip_deserializing
+    )]
+    pub design_first: bool,
     /// The coordinator's turnover this session shows (team/turnover.rs): asked, a failed handoff check, or took over.
     /// Set per snapshot, never saved.
     #[serde(default, skip_serializing_if = "Option::is_none", skip_deserializing)]
@@ -1081,6 +1089,10 @@ pub enum Request {
         /// Gate composer text before any byte can answer an unseen dialog.
         #[serde(default)]
         composer: bool,
+        /// The window's fork send (a handoff preview with the user's words after it): not all the user's own words,
+        /// so the project notes do not hear it (project_notes.rs `heard`). Changes nothing else.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unheard: bool,
     },
     SendKeys {
         id: String,

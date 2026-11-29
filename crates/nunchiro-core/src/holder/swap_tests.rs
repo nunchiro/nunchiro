@@ -82,6 +82,7 @@ fn a_running_session_survives_the_core_swap() {
         text: "after\r".into(),
         seen: vec![],
         composer: false,
+        unheard: false,
     })
     .unwrap();
     wait("input reaches the agent", || {

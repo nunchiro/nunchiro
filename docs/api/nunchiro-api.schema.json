@@ -2651,6 +2651,38 @@
       ],
       "type": "object"
     },
+    "Decision": {
+      "description": "Where a line of a file stands against the core's record: `core` (its own, unchanged), `changed` (a core line\nwhose words were changed in the file), `removed` (a core line no longer in the file; its words are the record's)\nor `file` (written in the file, not through Nunchiro).",
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "quote": {
+          "description": "The user's own words the decision rests on (the record's); `text` is the coordinator's summary of them.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "description": "The record's source; empty for a `changed` or `file` line.",
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "text",
+        "source",
+        "state"
+      ],
+      "type": "object"
+    },
     "Detail": {
       "properties": {
         "active_days": {
@@ -5375,6 +5407,30 @@
       ],
       "type": "object"
     },
+    "Milestone": {
+      "properties": {
+        "n": {
+          "type": "string"
+        },
+        "state": {
+          "description": "`done` (its judge passed), `run` (under way) or `idle` (not started).",
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "n",
+        "title",
+        "status",
+        "state"
+      ],
+      "type": "object"
+    },
     "Mode": {
       "oneOf": [
         {
@@ -6331,6 +6387,55 @@
           "type": "object"
         },
         {
+          "description": "The coordinator proposes the place's roadmap (project_notes.rs): `text`, one `N. Title · status` a line. The yes\nwrites `.nunchiro/notes/roadmap.md`; a no leaves it as it is.",
+          "properties": {
+            "place": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "roadmap",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "place",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Design first (project_notes.rs): the coordinator's one question at a time. The answer (an option, by index) goes\nto the project's decisions with \"your card\" as its source and to the coordinator; \"Tell me more\" (a deny with\nwords) goes to the coordinator only.",
+          "properties": {
+            "options": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "place": {
+              "type": "string"
+            },
+            "question": {
+              "type": "string"
+            },
+            "type": {
+              "const": "design",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "place",
+            "question",
+            "options"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A goal run with no judge: the coordinator said done, and only the user's yes ends the run it read (`at`,\n`started`). A no leaves the run going.",
           "properties": {
             "at": {
@@ -7264,6 +7369,31 @@
       ],
       "type": "object"
     },
+    "Progress": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "state": {
+          "description": "As `Decision::state`.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "who": {
+          "description": "The record's writer; empty for a `changed` or `file` line.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "text",
+        "who",
+        "state"
+      ],
+      "type": "object"
+    },
     "Proposal": {
       "additionalProperties": false,
       "description": "A fact that waits for the owner: it came from a seat that read outside content.",
@@ -7696,6 +7826,34 @@
           },
           "required": [
             "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Project notes (project_notes.rs): the notes of the asked projects that have them.",
+          "properties": {
+            "notes": {
+              "items": {
+                "$ref": "#/$defs/View"
+              },
+              "type": "array"
+            },
+            "off": {
+              "description": "The asked places whose notes the user undid (the place menu offers Turn on).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "project_notes",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "notes",
+            "off"
           ],
           "type": "object"
         },
@@ -10074,7 +10232,7 @@
               "type": "string"
             },
             "view": {
-              "$ref": "#/$defs/View"
+              "$ref": "#/$defs/View2"
             }
           },
           "required": [
@@ -12846,6 +13004,10 @@
             },
             "text": {
               "type": "string"
+            },
+            "unheard": {
+              "description": "The window's fork send (a handoff preview with the user's words after it): not all the user's own words,\nso the project notes do not hear it (project_notes.rs `heard`). Changes nothing else.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -18552,6 +18714,52 @@
       ]
     },
     "View": {
+      "description": "What the window shows of a place's notes.",
+      "properties": {
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "type": "array"
+        },
+        "place": {
+          "type": "string"
+        },
+        "progress": {
+          "description": "Newest first.",
+          "items": {
+            "$ref": "#/$defs/Progress"
+          },
+          "type": "array"
+        },
+        "roadmap": {
+          "items": {
+            "$ref": "#/$defs/Milestone"
+          },
+          "type": "array"
+        },
+        "started": {
+          "description": "\"started 2026-11-29 at the first handover\".",
+          "type": "string"
+        },
+        "updated": {
+          "description": "When a file last changed (ms).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "place",
+        "started",
+        "updated",
+        "decisions",
+        "roadmap",
+        "progress"
+      ],
+      "type": "object"
+    },
+    "View2": {
       "description": "A bot's memory as its Memory tab draws it.",
       "properties": {
         "copies": {

@@ -139,6 +139,7 @@ fn ended(home: &Path, id: &str) {
                 id: id.into(),
                 text: "exit\r".into(),
                 composer: false,
+                unheard: false,
                 seen: vec![],
             },
         );

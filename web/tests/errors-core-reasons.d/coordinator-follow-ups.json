@@ -1,3 +1,5 @@
 {
- "that session coordinates {}: only the user closes it": "agent: only a session's own `nunchiro session close` (with or without --why) gets it; the window closes as the user, which clears the coordinator"
+ "that session coordinates {}: only the user closes it": "agent: only a session's own `nunchiro session close` (with or without --why) gets it; the window closes as the user, which clears the coordinator",
+ "the user's merge rules changed while this was decided: nothing was merged; ask again": "agent: only a coordinator's `nunchiro task ask-merge` gets it; the window sends no merge",
+ "the user's rules or the checkout changed while the judge ran: nothing was merged; ask to merge task {} again": "agent: only a coordinator's `nunchiro task ask-merge` gets it; the window sends no merge"
 }

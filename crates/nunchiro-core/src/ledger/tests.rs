@@ -506,7 +506,8 @@ fn a_merge_rule_change_clears_the_no_card_yes_only() {
     let l = Ledger::open(&home);
     let (a, _) = l.make(&place, Some("lead"), "a", &[], false, 1).unwrap();
     let (b, _) = l.make(&place, Some("lead"), "b", &[], false, 1).unwrap();
-    l.merge_granted(&a.id, "abc", "main", false, 2).unwrap();
+    l.merge_granted(&a.id, "abc", "main", false, &l.place(&place), 2)
+        .unwrap();
     l.merge_ok(&b.id, "def", 2).unwrap();
     let merge = |id: &str| {
         l.list()
@@ -521,7 +522,16 @@ fn a_merge_rule_change_clears_the_no_card_yes_only() {
     l.set_ask_merge(&place, true).unwrap();
     assert!(merge(&a.id).is_none(), "the rules' yes went");
     assert!(merge(&b.id).is_some(), "the user's card yes stays");
-    l.merge_granted(&a.id, "abc", "main", false, 3).unwrap();
+    // Read before a change of the rules, a yes is not stored after it.
+    let before = l.place(&place);
+    l.set_ask_merge(&place, false).unwrap();
+    let e = l
+        .merge_granted(&a.id, "abc", "main", false, &before, 3)
+        .unwrap_err();
+    assert!(e.contains("merge rules changed"), "{e}");
+    assert!(merge(&a.id).is_none());
+    l.merge_granted(&a.id, "abc", "main", false, &l.place(&place), 3)
+        .unwrap();
     l.set_rule(&place, |p| {
         p.ask_main = !p.ask_main;
         Ok(())

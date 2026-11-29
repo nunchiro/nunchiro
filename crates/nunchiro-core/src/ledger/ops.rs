@@ -969,14 +969,31 @@ pub(crate) fn serve(
                         ));
                     }
                 }
-                let (into, pr) = match &route {
-                    Route::Merge(b) => (b.clone(), false),
-                    Route::PullRequest(b) => (b.clone(), true),
-                    Route::Card => unreachable!("a card has no line"),
-                };
-                ledger.merge_granted(&view.task.id, &revision, &into, pr, now)?;
-                crate::events::tasks(&view.task.place);
-                return Ok(crate::api::Reply::Text { text: line });
+                // The judge may have run for minutes: the rules and the checkout are read again, and only the route they
+                // still give is stored. Changed to the card, the card is raised below; changed to another route, the
+                // coordinator asks again.
+                let rules_now = ledger.place(&view.task.place);
+                let route_now = merge_route(
+                    &rules_now,
+                    checkout_branch(&view.task.place),
+                    has_remote(&view.task.place),
+                );
+                if route_now == route {
+                    let (into, pr) = match &route {
+                        Route::Merge(b) => (b.clone(), false),
+                        Route::PullRequest(b) => (b.clone(), true),
+                        Route::Card => unreachable!("a card has no line"),
+                    };
+                    ledger.merge_granted(&view.task.id, &revision, &into, pr, &rules_now, now)?;
+                    crate::events::tasks(&view.task.place);
+                    return Ok(crate::api::Reply::Text { text: line });
+                }
+                if route_now != Route::Card {
+                    return Err(format!(
+                        "the user's rules or the checkout changed while the judge ran: nothing was merged; ask to merge task {} again",
+                        view.task.id
+                    ));
+                }
             }
             let session = who.session.clone().unwrap_or_default();
             lock()?.ask_merge(&session, &view.task, &revision)?;

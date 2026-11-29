@@ -508,6 +508,19 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
     assert!(listed["Ok"]["tasks"][0]["merge"].is_null(), "{listed}");
     let carded = merge();
     assert!(carded["Ok"]["tasks"].is_array(), "{carded}");
+    // The rules are read again once the judge ends: "Into main: ask me" turned on while it ran means the card, never
+    // a no-card yes from the rules that were in force before.
+    user("main-ask", "off");
+    user("judge", "sleep 3");
+    let raced = std::thread::scope(|scope| {
+        let asked = scope.spawn(merge);
+        thread::sleep(Duration::from_millis(1000));
+        user("main-ask", "on");
+        asked.join().unwrap()
+    });
+    assert!(raced["Ok"]["tasks"].is_array(), "{raced}");
+    let listed = task(owner, json!({"operation":"list","project":proj}));
+    assert!(listed["Ok"]["tasks"][0]["merge"].is_null(), "{listed}");
     raw(&home, owner, json!({"op":"close","id":coord}));
     core.stop();
     let _ = fs::remove_dir_all(&home);
@@ -631,6 +644,22 @@ fn the_open_tasks_follow_the_coordinator_and_a_closed_one_steps_down() {
             .as_str()
             .is_some_and(|e| e.contains("only the user closes it")),
         "{by_session}"
+    );
+    // The tidy path too (`nunchiro session close <id> --why`): it never closes the coordinator itself. An empty one is
+    // refused; one with work asks the user on a card, and only the user's Close there closes it.
+    let tidied = raw(
+        &home,
+        &beta_token,
+        json!({"op":"session_tidy","id":beta,"why":"nothing left to do"}),
+    );
+    assert!(
+        tidied["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("only the user closes it"))
+            || tidied["Ok"]["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("Asked the owner")),
+        "{tidied}"
     );
     assert_eq!(
         task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"]["coordinator"],

@@ -57,16 +57,29 @@ impl Ledger {
         Some(self.place(place).turn_budget).filter(|b| *b > 0)
     }
 
-    /// The no-card yes of the user's rules: valid for exactly this commit and this branch (and its route).
+    /// The no-card yes of the user's rules: valid for exactly this commit and this branch (and its route). `given` is
+    /// the place's rules the route was read from: when its merge rules changed since, nothing is stored (checked under
+    /// the ledger's own lock, so a change that lands just before is never missed).
     pub fn merge_granted(
         &self,
         id: &str,
         revision: &str,
         into: &str,
         pr: bool,
+        given: &Place,
         now: u64,
     ) -> Result<Task, String> {
         self.change(|s| {
+            let place = s
+                .tasks
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.place.clone())
+                .unwrap_or_default();
+            let rules = s.places.get(&place).cloned().unwrap_or_default();
+            if (rules.ask_main, rules.ask_merge) != (given.ask_main, given.ask_merge) {
+                return Err("the user's merge rules changed while this was decided: nothing was merged; ask again".into());
+            }
             let t = s
                 .tasks
                 .iter_mut()

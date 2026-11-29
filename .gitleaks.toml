@@ -31,4 +31,11 @@ regexes = [
   '''^sk-or-v1-abcdef0123456789$''',
   # web/tests/queue.spec.ts (curl-auth-header)
   '''^sk-live-SECRET123$''',
+  # crates/nunchiro-core/src/chat/recall/tests.rs (generic-api-key)
+  '''^sk-proj-abcdefghijklmnop1234$''',
+  # crates/nunchiro-core/src/chat/recall/tests.rs (private-key): each fake key block by its made-up body, which a real
+  # key never holds; the block itself spans lines, so its exact text is no one-line value
+  '''\\nQyNTUxOQAAACDsecretbody\\n''',
+  '''\\nMIIEpAIBAAKCAQEAsecretrsa\\n''',
+  '''\\nlQOYBGpgpsecretbody\\n''',
 ]

@@ -1003,6 +1003,10 @@ judge's tree) leaves aside.
 - `review-paths "<path>"` (one per line, inside the project; none by default): `task ask-merge` refuses work that
   touches one until a Reviewer passed those files, whatever the way of working.
 - `small-fixes on|off` (on).
+- `reviewer-family on|off` (on): the Reviewer the core starts runs on another model family than the task's writer
+  (Codex for work Claude wrote, Claude for Codex's) when one is signed in: the account picked for new sessions of that
+  agent, or its own sign-in once checked. Else a fresh session of the writer's family reviews. A writer never reviews
+  its own task.
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
   card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
 - `turn-budget 100|150|300|none` (150) is stored now and used from the next update (the coordinator turnover).

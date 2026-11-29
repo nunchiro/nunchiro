@@ -302,7 +302,7 @@ pub(crate) fn import(home: &Path, from: &Path) -> Result<String, String> {
     let files = &export.files;
     if let Some(text) = files.get("sessions.json") {
         store::atomic_write(&home.join("sessions.json"), text.as_bytes())?;
-        if let Err(e) = store::load(home) {
+        if let Err(e) = store::load_all(home) {
             let _ = fs::remove_file(home.join("sessions.json"));
             return Err(format!("sessions.json did not load: {e}"));
         }

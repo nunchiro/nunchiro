@@ -407,7 +407,7 @@ mod tests {
             Some(sig),
             at
         ));
-        assert!(!linear_signed(secret, body, Some("00".into()), at));
+        assert!(!linear_signed(secret, body, Some("00"), at));
         assert!(!linear_signed(secret, body, None, at));
         let untimed = br#"{"action":"create"}"#;
         assert!(!linear_signed(

@@ -13,6 +13,7 @@ declare module '../index' {
     'issues.start': true;
     'issues.noProject': true;
     'issues.noWorktree': true;
+    'issues.noAgent': true;
     'pr.close': true;
     'pr.loading': true;
     'pr.off': true;
@@ -74,6 +75,7 @@ export const en = {
   'issues.start': 'Start a session on this issue',
   'issues.noProject': 'No project here has {repo} as its origin, so a session cannot start from this issue.',
   'issues.noWorktree': 'The worktree for this issue was not made.',
+  'issues.noAgent': 'A session starts from an issue with Claude or Codex as the default agent. Choose one in Settings › Agents.',
   'pr.close': 'Close',
   'pr.loading': 'Loading with the GitHub CLI (gh)…',
   'pr.off': 'The PR view uses the GitHub CLI (gh) on this Mac. Turn on live PR status to use it.',

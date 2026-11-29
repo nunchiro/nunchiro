@@ -12,6 +12,7 @@ import { STRIP_CREDITS } from '../features/small-rows-values'; // ticket 270 G34
 import { buildFixBrokenChecksPrompt } from './fixPrompt'; // ticket 373
 import { ErrorLine, rawError } from '../errors';
 import { IssueDetail, IssueList } from './Issues';
+import { Off, OFF } from './Off';
 
 /** Ticket 373: the session the view was opened from; Fix with agent asks its agent. */
 export type PrFrom = { id: string; shell: boolean };
@@ -19,18 +20,6 @@ export type PrFrom = { id: string; shell: boolean };
 type Core = Pick<CoreClient, 'prView' | 'prList' | 'prMerge' | 'prLive' | 'request' | 'issueList' | 'issueView' | 'worktree'>;
 type Method = 'merge' | 'squash' | 'rebase';
 const METHODS: Method[] = ['squash', 'merge', 'rebase'];
-const OFF = 'off:';
-
-function Off({ core, onOn, t }: { core: Core; onOn: () => void; t: T }) {
-  return (
-    <p className="pr-off">
-      {t('pr.off')}{' '}
-      <button className="btn p" onClick={() => void core.prLive({ op: 'pr_live_set', on: true, offered: true }).then(onOn, () => {})}>
-        {t('pr.turnOn')}
-      </button>
-    </p>
-  );
-}
 
 /** G34 (ticket 270): the PR view's note under the method picker while the setting is on: rebase cannot rewrite commits. */
 function RebaseNote({ core, t }: { core: Pick<CoreClient, 'request'>; t: T }) {

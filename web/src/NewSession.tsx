@@ -18,6 +18,7 @@ import type { WithLog } from './picker/Picker';
 import type { AgentKind, Session } from './types';
 import { setPendingStart, startText, takePendingStart } from './board/startFromCard';
 import { setDraft } from './composer-drafts';
+import { setupGate } from './tree/setupGate';
 import { listDir } from './files/api';
 import { openFileAt } from './files/open';
 import { openBrowserTab } from './pane/browser/view/centreTab'; // ticket 997 L1
@@ -332,12 +333,7 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
       onWorktree?.(at);
     }
     const at = made.current.path;
-    for (const until = Date.now() + 30 * 60_000; ; ) {
-      const agent = await core.request({ op: 'setup_status', path: at }).then((r) => (r as { status: { agent: string } }).status.agent, () => 'start');
-      if (agent === 'start') return at;
-      if (agent === 'user' || Date.now() > until) return (say('setupScripts.agentLeft'), null);
-      await new Promise((r) => window.setTimeout(r, 1000));
-    }
+    return (await setupGate(core, at, () => say('setupScripts.agentLeft'))) ? at : null;
   };
 
   // Ticket 991 (A8): asked with `go`, the asked-for agent starts once the folder is known (a Browse folder pick sets it later).

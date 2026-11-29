@@ -1,31 +1,39 @@
 // The PR dialog's Issues tab: the open issues of the repositories the PRs tab shows, one issue's text and comments, and
-// Start a session, which makes a worktree named after the issue in its local project, starts the default agent there
-// and sends it the issue as its brief. Everything from GitHub is outside text and renders as text only; nothing is
-// written to GitHub.
+// Start a session, which makes (or reuses) a worktree named after the issue in its local project, waits for its setup
+// scripts, starts the default agent there and leaves the issue as a brief in that session's composer, unsent: the issue
+// is outside text and the user reads it before it reaches a full-permission agent. Everything from GitHub renders as
+// text only; nothing is written to GitHub.
 import { useEffect, useState } from 'react';
 import { type CoreClient, type IssueItem, type IssueView } from '../api';
 import type { T } from '../i18n';
 import { openExternal } from '../sandbox/link';
-import { ErrorLine, rawError, startOp } from '../errors';
+import { ErrorLine, OwnWords, rawError, startOp } from '../errors';
+import { setDraft } from '../composer-drafts';
 import { likeNew } from '../NewSession';
 import { currentFeature } from '../settings/useFeatureSetting';
 import { DEFAULT_AGENT } from '../settings/onboarding/state';
+import { agentOff } from '../settings/agents/newDefaults';
+import { setupGate } from '../tree/setupGate';
+import { Off, OFF } from './Off';
 import { buildIssueBrief } from './issueBrief';
 
-type Core = Pick<CoreClient, 'issueList' | 'issueView' | 'worktree' | 'request'>;
+type Core = Pick<CoreClient, 'issueList' | 'issueView' | 'worktree' | 'request' | 'prLive'>;
 
 export function IssueList({ core, onOpen, t }: { core: Core; onOpen: (url: string) => void; t: T }) {
   const [rows, setRows] = useState<IssueItem[] | null>(null);
   const [error, setError] = useState('');
   const [hint, setHint] = useState('');
+  const [n, setN] = useState(0);
   useEffect(() => {
     let alive = true;
+    setRows(null);
     core.issueList().then(
       (r) => alive && (setRows([...r.issues].sort((a, b) => b.updated_at.localeCompare(a.updated_at))), setError(''), setHint(r.hint ?? '')),
       (e: Error) => alive && setError(rawError(e)),
     );
     return () => void (alive = false);
-  }, [core]);
+  }, [core, n]);
+  if (error.startsWith(OFF)) return <Off core={core} onOn={() => (setError(''), setN(n + 1))} t={t} />;
   return (
     <div className="pr-list">
       {hint && <p role="alert">{hint}</p>}
@@ -56,6 +64,8 @@ export function IssueDetail({ core, url, onStarted, t }: { core: Core; url: stri
   const [issue, setIssue] = useState<IssueView | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<unknown>('');
+  const [n, setN] = useState(0);
   useEffect(() => {
     let alive = true;
     setIssue(null);
@@ -65,25 +75,33 @@ export function IssueDetail({ core, url, onStarted, t }: { core: Core; url: stri
       (e: Error) => alive && setError(rawError(e)),
     );
     return () => void (alive = false);
-  }, [core, url]);
+  }, [core, url, n]);
+  if (error.startsWith(OFF) && !issue) return <Off core={core} onOn={() => setN(n + 1)} t={t} />;
   if (error && !issue) return <ErrorLine t={t} error={error} className="" />;
   if (!issue) return <p className="dim">{t('pr.loading')}</p>;
-  const start = async () => {
+  const start = async (anyway = false) => {
     const project = issue.project;
     if (!project || busy) return;
+    // Only these two start here, as the tree's + (worktrees.tsx startNew); never another agent in their place.
+    const kind = currentFeature(DEFAULT_AGENT);
+    if ((kind !== 'claude' && kind !== 'codex') || agentOff(kind)) return setFailed(new OwnWords(t('issues.noAgent')));
     setBusy(true);
-    setError('');
+    setFailed('');
     try {
-      const made = await core.worktree({ operation: 'create', project, from: issue.url, branch: null, base: '' });
-      const path = made.worktrees?.at(-1)?.path;
+      // A second press (after a hold, a refusal or a reopen) starts in the issue's worktree made before.
+      const name = `issue-${issue.number}`;
+      const listed = (await core.worktree({ operation: 'list', project })).worktrees ?? [];
+      let path = listed.find((w) => w.project === project && w.label === name && !w.missing)?.path;
+      path ??= (await core.worktree({ operation: 'create', project, from: issue.url, branch: null, base: '' })).worktrees?.at(-1)?.path;
       if (!path) throw new Error(t('issues.noWorktree'));
-      const kind = currentFeature(DEFAULT_AGENT) === 'codex' ? 'codex' : 'claude';
-      const reply = (await core.request(startOp({ op: 'start', folder: path, session: { kind, project, ...likeNew(null, [], kind, project), resume: null } }))) as { session: { id: string } };
-      await core.request({ op: 'agent_prompt', id: reply.session.id, text: buildIssueBrief(issue) });
+      if (!(await setupGate(core, path, () => setFailed(new OwnWords(t('setupScripts.agentLeft')))))) return;
+      const reply = (await core.request(startOp({ op: 'start', folder: path, session: { kind, project, ...likeNew(null, [], kind, project), resume: null } }, anyway))) as { session: { id: string } };
+      // Outside text never goes to the agent unseen: the brief waits in the composer and the user sends it.
+      setDraft(reply.session.id, buildIssueBrief(issue));
       window.dispatchEvent(new CustomEvent('nunchiro:notify.click', { detail: { session: reply.session.id } }));
       onStarted();
     } catch (e) {
-      setError(rawError(e));
+      setFailed(e);
     } finally {
       setBusy(false);
     }
@@ -108,7 +126,7 @@ export function IssueDetail({ core, url, onStarted, t }: { core: Core; url: stri
             {t('pr.github')}
           </button>
         </p>
-        <ErrorLine t={t} error={error} className="" />
+        <ErrorLine t={t} error={failed} anyway={() => void start(true)} className="" />
       </section>
       <section aria-label={t('pr.labels')}>
         <h4>{t('pr.labels')}</h4>

@@ -53,6 +53,7 @@ impl Sessions {
         id: &str,
         label: &str,
         now: u64,
+        by: Option<&str>,
     ) -> bool {
         if let Some(seat) = task.seats.iter().find(|s| s.session == id) {
             return !seat.writes;
@@ -64,7 +65,7 @@ impl Sessions {
         self.launched_read_only(id)
             || reviews
                 && e.args.as_deref().is_some_and(|args| {
-                    crate::ledger::take_staffed(&task.id, label, e.meta.kind, args, now)
+                    crate::ledger::take_staffed(&task.id, label, e.meta.kind, args, now, by)
                 })
     }
     /// Whether this session's launch held it to reading (`roles::launched_read_only`); a launch the core no longer

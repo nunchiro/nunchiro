@@ -8,11 +8,14 @@ import { expect, openWindow, REPO, test } from './fixtures';
 import { mates, openSeat, openTeam } from './leader-990';
 import { reachedText, stamp } from '../src/room/room';
 import { makeT } from './i18n-tables';
+import { restoreDocument, stubLang } from './stub-document';
 
 const SHOTS = path.join(REPO, '.scratch', 'shots');
 
+test.afterEach(restoreDocument);
+
 test('1089: a line to no seat says nothing more; a waiting line says waiting; a delivered one its time, with its day when that is not the day it was written', () => {
-  (globalThis as { document?: unknown }).document = { documentElement: { lang: 'en' } }; // the time helpers read the window's language
+  stubLang(); // the time helpers read the window's language
   const t = makeT('en', 'en');
   const now = new Date(2026, 10, 23, 15, 0).getTime();
   const at = (d: number, h: number, m: number) => new Date(2026, 10, d, h, m).getTime();

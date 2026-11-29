@@ -3818,7 +3818,7 @@ mod owner_tests {
         let home = home("role-retired");
         let mut q = Queue::open(&home).unwrap();
         q.ask_owner("s1", widget("a")).unwrap();
-        q.ask_owner("s1", widget("b")).unwrap();
+        q.ask_owner("s1", outward("x")).unwrap();
         drop(q);
         let mut disk: Value =
             serde_json::from_slice(&fs::read(home.join("queue.json")).unwrap()).unwrap();

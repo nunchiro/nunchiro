@@ -152,6 +152,49 @@ pub(crate) fn containing(peer: &Peer, leaders: &[(u32, u32)]) -> io::Result<Opti
 /// Ticket 353: an app update renames the bundle away under a running process and its path then reads ENOENT for good,
 /// so no process can be matched by path: holders are told by their first argument, as in `under_holder`. That can only
 /// add leaders, and a leader only ever refuses a peer.
+/// Every process id on this Mac (ours among them).
+pub(crate) fn all_pids() -> io::Result<Vec<i32>> {
+    let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    if n <= 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut pids = vec![0i32; n as usize + 64];
+    let size = (pids.len() * std::mem::size_of::<i32>()) as libc::c_int;
+    let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size) };
+    if n <= 0 {
+        return Err(io::Error::last_os_error());
+    }
+    pids.truncate(n as usize);
+    Ok(pids)
+}
+
+/// A process's parent, session, group and unique id (the id tells a reused pid apart).
+pub(crate) fn facts(pid: i32) -> io::Result<(i32, i32, i32, u64)> {
+    let p = read(pid)?;
+    let group = unsafe { libc::getpgid(pid) };
+    Ok((p.ppid, p.sid, group, p.id))
+}
+
+/// Whether `peer`, or any process above it, is one of `marks` by its pid, its session or its process group (a judge
+/// run's processes, `judge::marks`). Fails closed on a tree that changes under the walk.
+pub(crate) fn marked(peer: &Peer, marks: &std::collections::BTreeSet<i32>) -> io::Result<bool> {
+    let mut p = read(peer.pid)?;
+    if p.version != peer.version {
+        return Err(io::Error::other("peer exited before its check"));
+    }
+    for _ in 0..256 {
+        let group = unsafe { libc::getpgid(p.pid) };
+        if marks.contains(&p.pid) || marks.contains(&p.sid) || marks.contains(&group) {
+            return Ok(true);
+        }
+        if p.ppid <= 1 {
+            return Ok(false);
+        }
+        p = read(p.ppid)?;
+    }
+    Err(io::Error::other("process tree too deep"))
+}
+
 pub(crate) fn held_leaders() -> io::Result<Vec<(u32, u32)>> {
     let own = std::process::id() as i32;
     let me = match path(own) {

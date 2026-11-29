@@ -1,11 +1,11 @@
 // Ticket 1099 (owner 11-24, mockup docs/design/cohesion-1099 panels 1-3): how a project's lead works (way of working, what
-// its seats may do, auto-advance, live seats) is a setting, so it lives in Settings > Team as one section per project.
+// its seats may do, auto-advance) is a setting, so it lives in Settings > Team as one section per project.
 // Lead structure stage 1 (mockup docs/design/lead-structure-m1 F2): the same section is the user's switchboard, grouped
 // Merging / Checks / Running / Budget. The core refuses every change from an agent. It enforces the merge rules, the
 // judge, the required review paths and "Before an unattended run" (the goal run's Direction card, lead/goal.tsx); the
 // turn budget is stored for the coordinator turnover that comes with the next update, and its row says so.
 // The Team view's gear and the day-one card's "Change" open that section on their project. The core still refuses these
-// place ops from a session (ledger.rs `op @ ("way" | "grant" | "auto" | "cap" | ...)`): only this page, the user, sets them.
+// place ops from a session (ledger.rs `op @ ("way" | "grant" | "auto" | ...)`): only this page, the user, sets them.
 import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
@@ -20,7 +20,6 @@ import { openInEditor } from '../files/open';
 
 const WAYS = ['solo', 'team', 'strict'] as const;
 const SEATS = ['ask', 'edits'] as const;
-const CAPS = ['2', '4', '6', '8'] as const; // ledger.rs CAPS
 const BUDGETS = ['100', '150', '300', '0'] as const; // ledger.rs TURN_BUDGETS, 0 none
 const RUN_SHARES = ['10', '25', '50', '0'] as const; // ledger/budget.rs RUN_BUDGETS, percent of the week, 0 none
 const DAY_SHARES = ['20', '40', '0'] as const; // ledger/budget.rs DAY_BUDGETS
@@ -72,11 +71,10 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
       live = false;
     };
   }, [core]);
-  // The page summary (mockup panel 1: "nunchiro Build + review · Live seats 4") says the shown project's way.
+  // The page summary (mockup panel 1: "nunchiro Build + review") says the shown project's way.
   useEffect(() => onSummary?.(shown && place ? { project: shown, place } : null), [shown, place, onSummary]);
   if (!shown) return null;
   const set = (operation: PlaceOp, text: string) => (setErr(false), void setPlace(core, shown, operation, text).catch(() => setErr(operation === 'account' ? 'account' : 'other')));
-  const cap = String(place?.cap ?? 4);
   // Ticket 1122 (ticket 543's rule): each row shows a reset while it differs from the core's default (ledger.rs Place).
   const reset = (label: string, changed: boolean, operation: PlaceOp, text: string) => <Reset t={t} label={label} show={!!place && changed} run={() => set(operation, text)} />;
   const failed = err === 'other' && <p className="place-err" role="status">{t('lead.way.failed')}</p>;
@@ -130,7 +128,10 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
               <option value="default">{place?.judge_found ?? t('lead.rules.none')}</option>
               {place?.judge_found && <option value="none">{t('lead.rules.none')}</option>}
               {judge === 'custom' && <option value="custom">{place?.judge}</option>}
-              <option value="type">{t('lead.rules.custom')}</option>
+              {/* An action, not a value: it opens the field (the reset walk changes values only). */}
+              <option value="type" data-action>
+                {t('lead.rules.custom')}
+              </option>
             </Select>
           )
         }
@@ -174,12 +175,9 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         />
       )}
       <Grp>{t('lead.rules.budget')}</Grp>
-      <Row
-        label={t('lead.cap.group')}
-        desc={t('lead.cap.note', { n: cap })}
-        reset={reset(t('lead.cap.group'), cap !== '4', 'cap', '4')}
-        control={<Seg name="place-cap" value={place ? cap : null} label={t('lead.cap.group')} onChange={(v) => set('cap', v)} options={CAPS.map((n) => [n, n])} />}
-      />
+      <p className="place-quiet" data-seats-gone>
+        <b>{t('lead.rules.seatsGone')}</b> {t('lead.rules.seatsGoneText')}
+      </p>
       <Row
         label={t('lead.rules.runBudget')}
         desc={t('lead.rules.runBudgetNote')}
@@ -199,6 +197,23 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         control={<Seg name="place-turns" value={place ? budget : null} label={t('lead.rules.turns')} onChange={(v) => set('turn-budget', v === '0' ? 'none' : v)} options={BUDGETS.map((n) => [n, n === '0' ? t('lead.rules.none') : n])} />}
         why={failed}
       />
+      <Grp>{t('lead.rules.atOnce')}</Grp>
+      {/* Lead structure m5 F4: no seat number to set. One writer per task is a core rule with no switch. */}
+      <Row
+        label={t('lead.rules.writers')}
+        desc={t('lead.rules.writersNote')}
+        control={
+          <span className="place-enforced">
+            <StrokeIcon name="lock" size={12} />
+            {t('lead.rules.writersOn')}
+          </span>
+        }
+      />
+      {/* The hidden safety limit (ledger.rs SAFETY_LIMIT): read only, under Advanced, never a speed setting. */}
+      <details className="place-adv">
+        <summary>{t('lead.rules.advanced')}</summary>
+        <p className="place-quiet">{t('lead.rules.safety', { n: 16 })}</p>
+      </details>
       <div className="place-always" role="note">
         <StrokeIcon name="lock" size={14} />
         <span>
@@ -276,8 +291,9 @@ function JudgeField({ t, start, done }: { t: T; start: string; done: (text: stri
       maxLength={300}
       value={text}
       onChange={(e) => setText(e.target.value.replace(/\n/g, ' '))}
-      onBlur={() => done(text)}
-      onKeyDown={(e) => (e.key === 'Enter' ? done(text) : e.key === 'Escape' && (e.stopPropagation(), done(null)))}
+      // Leaving the field as it opened (Custom… picked, nothing typed) changes nothing, as Esc: it is no new judge.
+      onBlur={() => done(text.trim() === start.trim() ? null : text)}
+      onKeyDown={(e) => (e.key === 'Enter' ? done(text.trim() === start.trim() ? null : text) : e.key === 'Escape' && (e.stopPropagation(), done(null)))}
     />
   );
 }

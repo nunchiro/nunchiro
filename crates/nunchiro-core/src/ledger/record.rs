@@ -3,20 +3,6 @@
 use super::{Ledger, Review, SEATS_KEPT, Seat, Task};
 
 impl Ledger {
-    /// Records a seat on a named task (`worktree` absent: a task that uses none); its bot is recorded later
-    /// (`seated_as`), or with it (`seat_with`).
-    pub fn seat_on(
-        &self,
-        id: &str,
-        session: &str,
-        name: &str,
-        worktree: Option<&std::path::Path>,
-        now: u64,
-        live: &dyn Fn(&str) -> bool,
-    ) -> Result<Task, String> {
-        self.seat_with(id, session, name, worktree, now, live, None)
-    }
-
     /// The review of what the worktrees hold now. A later review replaces it.
     pub fn review(&self, id: &str, review: Review) -> Result<Task, String> {
         let kind = self.kind(id);
@@ -44,8 +30,9 @@ impl Ledger {
         crate::team::track::kind_of(&super::ops::changed(&task))
     }
 
-    /// Marks the seat of `session` as bot `bot` (a teammate id, or none) running on model family `family`, as the core
-    /// knows the session. Only the core calls it, from its own session record: no request carries these words.
+    /// Marks the seat of `session` as bot `bot` (a teammate id, or none) running on model family `family`: the tests'
+    /// way to set what the core records with a seat (`seat_as`'s `known`). No request carries these words.
+    #[cfg(test)]
     pub(crate) fn seated_as(
         &self,
         session: &str,

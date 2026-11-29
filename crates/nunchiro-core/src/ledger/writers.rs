@@ -1,0 +1,137 @@
+//! One writer per task (the second structural rule next to the invariant, with no switch) and the hidden safety limit
+//! of live seats in a place.
+use super::*;
+
+/// The second structural rule, next to the invariant, with no switch: one live writing seat per task, whatever
+/// worktree it sits in. Read-only seats (reviewers, scouts, verifiers) are not counted. Parallel writing is parallel
+/// tasks.
+pub(crate) fn one_writer(t: &Task, live: &dyn Fn(&str) -> bool) -> Result<(), String> {
+    match t.seats.iter().find(|s| s.writes && live(&s.session)) {
+        Some(s) => Err(format!(
+            "Refused: task {} ({}) already has a writer: {} ({}). {ONE_WRITER} Send it the work \
+             (`nunchiro agent send`), add read-only seats (a reviewer or a scout), or split the work into a new task \
+             with its own tests.",
+            t.id, t.title, s.name, s.session
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The room's "Refused by Nunchiro" line at most once a minute for the same refusal in the same place (a coordinator
+/// or the core's own pass may try the same start every few seconds).
+pub(crate) fn refusal_due(key: &str, now: u64) -> bool {
+    use std::collections::BTreeMap;
+    static SAID: std::sync::Mutex<BTreeMap<String, u64>> = std::sync::Mutex::new(BTreeMap::new());
+    let Ok(mut said) = SAID.lock() else {
+        return true;
+    };
+    said.retain(|_, at| now.saturating_sub(*at) < 60_000);
+    if said.contains_key(key) {
+        return false;
+    }
+    said.insert(key.to_string(), now);
+    true
+}
+
+/// The Codex seats the core staffed from a role that does not write (`staff_plan`): task, seat name, the planned
+/// args, when. Its start counts as read-only by the role (`take_staffed`): a Codex launch cannot say so
+/// (`roles::read_only_args`). One note per task and name; a hand start of the same name with no staffing is a writer.
+type Note = (String, String, Vec<String>, u64);
+static STAFFED: std::sync::Mutex<Vec<Note>> = std::sync::Mutex::new(Vec::new());
+const STAFFED_MS: u64 = 10 * 60_000;
+pub(crate) fn staffed(task: &str, label: &str, args: Vec<String>, now: u64) {
+    if let Ok(mut all) = STAFFED.lock() {
+        all.retain(|s| now.saturating_sub(s.3) < STAFFED_MS && !(s.0 == task && s.1 == label));
+        all.push((task.into(), label.into(), args, now));
+    }
+}
+/// The core staffed this Codex seat in the last ten minutes, with exactly these args: taken once, by its start or its
+/// assign. Any other kind or args never takes it.
+pub(crate) fn take_staffed(
+    task: &str,
+    label: &str,
+    kind: crate::api::AgentKind,
+    args: &[String],
+    now: u64,
+) -> bool {
+    let Ok(mut all) = STAFFED.lock() else {
+        return false;
+    };
+    all.retain(|s| now.saturating_sub(s.3) < STAFFED_MS);
+    let planned = |s: &Note| s.0 == task && s.1 == label && s.2 == args;
+    match all
+        .iter()
+        .position(planned)
+        .filter(|_| kind == crate::api::AgentKind::Codex)
+    {
+        Some(at) => {
+            all.remove(at);
+            true
+        }
+        None => false,
+    }
+}
+
+/// A one-writer refusal (`one_writer`), however it reached the caller.
+pub(crate) fn writer_refusal(e: &str) -> bool {
+    e.contains(ONE_WRITER)
+}
+const ONE_WRITER: &str = "One writer per task.";
+
+/// The safety limit's refusal (`under_limit`), however it reached the caller.
+pub(crate) fn at_limit(e: &str) -> bool {
+    e.contains(LIMIT_WORDS)
+}
+const LIMIT_WORDS: &str = "live task seats, its safety limit against runaway loops";
+
+/// The hidden safety limit (`SAFETY_LIMIT`): refused while `place` already has that many live task seats (its tasks'
+/// seats and leads; a session started outside every task is not counted).
+pub(crate) fn under_limit(
+    all: &[Task],
+    place: &Path,
+    live: &dyn Fn(&str) -> bool,
+    lead_seat: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    if crate::advance::live_seats(all, place, live, lead_seat) >= SAFETY_LIMIT {
+        return Err(format!(
+            "Refused: this place already has {SAFETY_LIMIT} {LIMIT_WORDS}. Wait for a seat to end, or close one you \
+             no longer need."
+        ));
+    }
+    Ok(())
+}
+
+impl Ledger {
+    /// Every seat the runs in `prior` held was read-only (a resumed reviewer stays one: `Sessions::spawn` puts its
+    /// read-only args back). False when they held none.
+    pub fn seats_read_only(&self, prior: &[String]) -> bool {
+        let all = self.list().unwrap_or_default();
+        let held: Vec<&Seat> = all
+            .iter()
+            .flat_map(|t| &t.seats)
+            .filter(|s| prior.contains(&s.session))
+            .collect();
+        !held.is_empty() && held.iter().all(|s| !s.writes)
+    }
+
+    /// One writer per task across a resume: refused when a run in `prior` holds a writing seat on an open task that has
+    /// another live writer (the resumed run would take that seat back, `reseat`). A resume whose own launch is not
+    /// read-only (`read_only` false) writes whatever its seat was: every seat of `prior` counts as a writer then.
+    pub fn resume_free(
+        &self,
+        prior: &[String],
+        live: &dyn Fn(&str) -> bool,
+        read_only: bool,
+    ) -> Result<(), String> {
+        let other = |s: &str| !prior.iter().any(|p| p == s) && live(s);
+        for t in self.list()?.iter().filter(|t| t.closed.is_none()) {
+            if t.seats
+                .iter()
+                .any(|s| (s.writes || !read_only) && prior.contains(&s.session))
+            {
+                one_writer(t, &other)?;
+            }
+        }
+        Ok(())
+    }
+}

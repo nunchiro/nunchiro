@@ -264,7 +264,6 @@ impl Sessions {
                     | queue::OwnerAsk::Schedule { place, .. } // ticket 993
                     | queue::OwnerAsk::Stall { place, .. } // ticket 1004
                     | queue::OwnerAsk::Tidy { place, .. } // ticket 1005
-                    | queue::OwnerAsk::Cap { place, .. } // ticket 1099
                     | queue::OwnerAsk::Playbook { place, .. }
                     | queue::OwnerAsk::GoalEnd { place, .. }
                     | queue::OwnerAsk::Budget { place, .. }

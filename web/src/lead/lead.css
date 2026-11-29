@@ -1517,6 +1517,21 @@ button.lead-go {
   font-size: var(--fs-12);
   white-space: nowrap;
 }
+/* Lead structure m5 F4: the Writers row's lock (no control: a core rule), and Advanced's safety limit line. */
+.place-enforced {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.place-adv > summary {
+  padding: var(--sp-6) var(--sp-16) 0;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
 .place-paths {
   display: flex;
   flex-wrap: wrap;

@@ -28,7 +28,8 @@ pub struct Role {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    /// Whether its seats change files. One live writer per worktree.
+    /// Whether its seats change files. One live writer per task; a seat that does not write starts read-only
+    /// (`read_only_args`).
     pub writes: bool,
 }
 
@@ -44,7 +45,34 @@ pub struct Roles {
     file: PathBuf,
 }
 
-/// The two roles every user has with no setup.
+/// The launch args `task staff` gives a role that does not write: Claude without its edit tools, first, so a launch
+/// with them counts as read-only (`launched_read_only`), whatever its name says. Codex gets none: a Codex seat is
+/// read-only by its role only, when the core staffed it (`ledger::take_staffed`).
+/// shortcut: what a read-only seat does with its shell (Claude's, and all of a staffed Codex's) is its brief's word,
+/// not enforced; upgrade to a read-only sandbox that still reaches the core when seats must be held to it.
+pub fn read_only_args(kind: AgentKind) -> Vec<String> {
+    match kind {
+        AgentKind::Claude => vec!["--disallowedTools".into(), CLAUDE_EDIT_TOOLS.into()],
+        _ => vec![],
+    }
+}
+const CLAUDE_EDIT_TOOLS: &str = "Edit,Write,MultiEdit,NotebookEdit";
+
+/// Whether a launch of `kind` with `args` carries the read-only restriction (`read_only_args`) as its first two
+/// arguments: later ones may be text after a `--` that Claude never reads as its options.
+pub fn launched_read_only(kind: AgentKind, args: &[String]) -> bool {
+    match (kind, args) {
+        (AgentKind::Claude, [flag, tools, ..]) => {
+            flag == "--disallowedTools"
+                && CLAUDE_EDIT_TOOLS
+                    .split(',')
+                    .all(|t| tools.split([',', ' ']).any(|x| x.trim() == t))
+        }
+        _ => false,
+    }
+}
+
+/// The roles every user has with no setup.
 pub fn defaults() -> Vec<Role> {
     vec![
         Role {
@@ -63,6 +91,17 @@ pub fn defaults() -> Vec<Role> {
             job: "Review the task's change against its acceptance conditions for the files as they are now. Read \
                   the code around the diff and run the checks. Do not edit files. Record the verdict with \
                   `nunchiro task pass \"<one line>\"` or `nunchiro task changes \"<what must change>\"`."
+                .into(),
+            kind: AgentKind::Claude,
+            model: None,
+            effort: None,
+            writes: false,
+        },
+        Role {
+            name: "Scout".into(),
+            job: "Read what the task needs before anyone builds it: the code it touches, its callers and tests, and \
+                  what could break. Do not edit files. Report what you found to your lead with `nunchiro agent \
+                  send \"<findings>\"`."
                 .into(),
             kind: AgentKind::Claude,
             model: None,
@@ -136,7 +175,17 @@ impl Roles {
             }
             _ => role,
         };
-        stored.roles.into_iter().map(current).map(checked).collect()
+        let mut all: Vec<Role> = stored
+            .roles
+            .into_iter()
+            .map(current)
+            .map(checked)
+            .collect::<Result<_, _>>()?;
+        // A file from before the Scout lists it too (read here, nothing written): a refusal that names one works for all.
+        if !all.iter().any(|r| r.name.eq_ignore_ascii_case("scout")) {
+            all.extend(defaults().into_iter().filter(|r| r.name == "Scout"));
+        }
+        Ok(all)
     }
 
     pub fn get(&self, name: &str) -> Option<Role> {
@@ -166,11 +215,11 @@ impl Roles {
         Ok(all)
     }
 
-    /// Removes a role. Builder and Reviewer stay: the default way of working needs both.
+    /// Removes a role. Builder, Reviewer and Scout stay: the default way of working needs them.
     pub fn remove(&self, name: &str) -> Result<Vec<Role>, String> {
         let name = name.trim().to_lowercase();
-        if ["builder", "reviewer"].contains(&name.as_str()) {
-            return Err("Builder and Reviewer stay; change their model instead".into());
+        if ["builder", "reviewer", "scout"].contains(&name.as_str()) {
+            return Err("Builder, Reviewer and Scout stay; change their model instead".into());
         }
         let _one = CHANGE.lock().map_err(|_| "roles unavailable".to_string())?;
         let mut all = self.list()?;
@@ -291,7 +340,7 @@ mod tests {
                 .iter()
                 .map(|r| (r.name.as_str(), r.writes))
                 .collect::<Vec<_>>(),
-            [("Builder", true), ("Reviewer", false)]
+            [("Builder", true), ("Reviewer", false), ("Scout", false)]
         );
         assert!(!home.join("roles.json").exists(), "a read writes nothing");
         // A seat's name says its role; an unknown word before the dot, or the guide's old names, fall back.
@@ -324,9 +373,9 @@ mod tests {
             writes: false,
         };
         let all = roles.save(new.clone()).unwrap();
-        assert_eq!(all.len(), 3);
+        assert_eq!(all.len(), 4);
         assert_eq!(
-            (all[2].name.as_str(), all[2].job.as_str()),
+            (all[3].name.as_str(), all[3].job.as_str()),
             (
                 "Frontend reviewer",
                 "Review web/ for style and accessibility."
@@ -337,7 +386,7 @@ mod tests {
             ("frontend reviewer".into(), false)
         );
         // The same name again replaces; a shell, a name with the seat separator, and an empty job are refused.
-        assert_eq!(roles.save(new.clone()).unwrap().len(), 3);
+        assert_eq!(roles.save(new.clone()).unwrap().len(), 4);
         for bad in [
             Role {
                 kind: AgentKind::Shell,
@@ -355,8 +404,23 @@ mod tests {
             assert!(roles.save(bad).is_err());
         }
         assert!(roles.remove("reviewer").is_err());
-        assert_eq!(roles.remove("FRONTEND REVIEWER").unwrap().len(), 2);
+        assert_eq!(roles.remove("FRONTEND REVIEWER").unwrap().len(), 3);
         assert!(roles.get("frontend reviewer").is_none());
+    }
+
+    /// A roles.json from before the Scout lists it too, read-time only: the file is not written.
+    #[test]
+    fn a_file_from_before_the_scout_lists_it() {
+        let home = home("scout");
+        let old = serde_json::json!({"version": 1, "roles": &defaults()[..2]}).to_string();
+        std::fs::write(home.join("roles.json"), &old).unwrap();
+        let roles = Roles::open(&home);
+        assert_eq!(roles.get("scout").map(|r| r.writes), Some(false));
+        assert_eq!(
+            std::fs::read_to_string(home.join("roles.json")).unwrap(),
+            old
+        );
+        assert!(roles.remove("scout").is_err());
     }
 
     /// Q9 pin-J24-1: a stored role whose model a newer build retired still lists, gets and saves.
@@ -379,6 +443,6 @@ mod tests {
         );
         assert_eq!(of(&home, "Reviewer · tax"), ("reviewer".into(), false));
         assert!(roles.remove("builder").is_err());
-        assert_eq!(roles.save(defaults()[0].clone()).unwrap().len(), 2);
+        assert_eq!(roles.save(defaults()[0].clone()).unwrap().len(), 3);
     }
 }

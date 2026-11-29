@@ -46,7 +46,6 @@ export type OwnerAsk =
   // Home view change 4: the Home lead (`from`) asks to give the lead (teammate id) of `place` a goal; Send or Not now.
   | { type: 'goal'; place: string; lead: string; from: string; text: string }
   | { type: 'session_close'; from?: string; target: string; label: string; place: string; why: string } // ticket 1113
-  | { type: 'cap'; place: string; was: number; cap: number; why: string } // ticket 1099 panel 4
   // A goal run with no judge: the coordinator said done; only the user's yes ends the run.
   | { type: 'goal_end'; place: string; goal: string; at: number; started?: number }
   // A goal run's or a day's budget at 80% (ledger/budget.rs): the yes adds 10 points, the no stops at the limit.

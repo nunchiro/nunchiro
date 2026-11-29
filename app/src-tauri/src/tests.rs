@@ -161,6 +161,7 @@ fn every_registered_command_checks_the_main_window() {
         ("browser::control", include_str!("browser/control.rs")),
         ("permissions", include_str!("permissions.rs")),
         ("cli_install", include_str!("cli_install.rs")),
+        ("crash", include_str!("crash.rs")),
         ("rc_update", include_str!("rc_update.rs")),
     ];
     // A guard named only in a comment is no guard: block comments and the text after `//` are not scanned (tickets 559, 566).

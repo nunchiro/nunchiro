@@ -52,6 +52,8 @@ import { useTasks, withMerges } from '../lead/tasks';
 import { closeTeamTab, focusTeam, onShowTeamTab, showTeamTab, useTeamAt } from '../lead/team'; // owner 11-17
 import { TeamView } from '../lead/TeamView';
 import { closeSchedTab, onShowSchedTab, SCHED_TAB, useSchedAt } from '../schedule/schedules'; // ticket 993
+import { closeNotes, NOTES_TAB, onShowNotesTab, useNotesShown } from '../projectnotes/projectNotes'; // lead structure F5
+import { DocIcon, NotesView } from '../projectnotes/NotesView'; // lead structure F5
 import { SchedulesView } from '../schedule/SchedulesView';
 import { closeHistTab, HIST_TAB, onShowHistTab, useHistAt } from '../history/history'; // ticket 1022
 import { HistoryView } from '../history/HistoryView';
@@ -255,6 +257,16 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     if (wantHist && histTab) (setActive(HIST_TAB), setWantHist(false));
     else if (!histAt.tab && !wantHist && active === HIST_TAB) setActive(strip[0] ?? null);
   }, [wantHist, histTab, histAt.tab, active, strip, setActive]);
+  // Project notes (mockup F5): one notes tab at a time, the first in the strip, for the project its tree row opened.
+  const notesFor = useNotesShown();
+  const notesTab = !!notesFor && !pin;
+  const notesOpen = notesTab && active === NOTES_TAB;
+  const [wantNotes, setWantNotes] = useState(false);
+  useEffect(() => onShowNotesTab(() => setWantNotes(true)), []);
+  useEffect(() => {
+    if (wantNotes && notesTab) (setActive(NOTES_TAB), setWantNotes(false));
+    else if (!notesFor && !wantNotes && active === NOTES_TAB) setActive(strip[0] ?? null);
+  }, [wantNotes, notesTab, notesFor, active, strip, setActive]);
   // Ticket 997 L1 (A6): My browser as a centre tab, the first after the session tabs, in whichever project is shown; drawn and
   // shown as the Schedules tab above.
   const [browserAt] = useBrowserTab();
@@ -378,7 +390,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   };
   // needs 171: arrows move to the neighbour and activate it (wrap), Home/End the first/last. Ticket 571: the project's Room tab is
   // the last stop of the walk.
-  const walk = [...strip, ...(browserTab ? [BROWSER_TAB] : []), ...(schedTab ? [SCHED_TAB] : []), ...(histTab ? [HIST_TAB] : []), ...(roomTab ? [roomTabId(project!)] : [])];
+  const walk = [...(notesTab ? [NOTES_TAB] : []), ...strip, ...(browserTab ? [BROWSER_TAB] : []), ...(schedTab ? [SCHED_TAB] : []), ...(histTab ? [HIST_TAB] : []), ...(roomTab ? [roomTabId(project!)] : [])];
   const walkKey = (e: React.KeyboardEvent, id: string) => {
     if (e.key === 'Enter') return setActive(id);
     const at = walk.indexOf(id);
@@ -455,6 +467,19 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     <div className="centre">
       <div className="zh" data-hint-quiet data-tauri-drag-region={settings.titleBar === 'hidden' ? 'deep' : undefined /* v25f-title-hidden: the window's drag; tabs and + still click */}>
       <div className="tabs" ref={stripRef} role="tablist" aria-label={t('chrome.sessions')} onScroll={markCut}>
+        {notesTab && (
+          <div className="tabw" role="presentation" data-tip={t('pnotes.title')} onPointerDown={(e) => grabTab(e, NOTES_TAB)} onClick={() => setActive(NOTES_TAB)}>
+            <div className="stab" role="tab" aria-selected={notesOpen} aria-label={t('pnotes.title')} data-notes-tab data-tab={NOTES_TAB} tabIndex={notesOpen ? 0 : -1} onKeyDown={(e) => e.target === e.currentTarget && walkKey(e, NOTES_TAB)}>
+              <span className="ticon" aria-hidden>
+                <DocIcon size={14} />
+              </span>
+              <span className="tname">{t('pnotes.title')}</span>
+            </div>
+            <button className="x" aria-label={t('chrome.closeTab', { name: t('pnotes.title') })} data-tip={t('chrome.closeTip')} data-tip-cmd="tab.close" onClick={(e) => (e.stopPropagation(), closeNotes())}>
+              <Icon name="x" size={12} />
+            </button>
+          </div>
+        )}
         {strip.map((id, at) => {
           const s = byId.get(id);
           const jumpKey = at < 9 ? jumpChip(bindings, 'session.jump', at + 1) : ''; // ticket 377: ⌘N opens strip[N-1], so the number is the tab's place
@@ -742,6 +767,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
         ))}
         {browserOpen && <BrowserSpaces initial={YOU_SPACE} sessions={sessions} insert={windowCtx().notes?.insert} to={windowCtx().notes?.name} t={t} />}
         {schedOpen && <SchedulesView core={core} t={t} sessions={sessions} open={open} where="tab" />}
+        {notesOpen && notesFor && <NotesView t={t} project={notesFor} />}
         {histOpen && <HistoryView core={core} t={t} sessions={sessions} open={open} where="tab" settled={wtc?.settled} places={wtc?.list} projects={windowCtx().projects} />}
         {roomOpen && teamTab && <TeamView core={core} t={t} folder={project} sessions={sessions} open={open} wt={wtc} owner={owner} decide={windowCtx().decide} where="tab" term={(id) => paneTerm(id, true, true)} />}
         {roomOpen && !teamTab && <RoomView core={core} t={t} project={project} sessions={sessions} byId={byId} messages={room.messages} pins={room.pins} names={room.names} delivery={room.delivery} dropped={room.dropped} toggle={room.toggle} refresh={room.refresh} open={open} />}

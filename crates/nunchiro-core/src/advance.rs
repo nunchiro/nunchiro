@@ -825,11 +825,11 @@ fn open_asks(home: &Path, place: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// One pass. `beats`: when each place's lead last heard a heartbeat (memory only: a restart may send one early).
+/// One pass. `beats`: each place's last heartbeat (memory only: a restart may send one early, once).
 pub(crate) fn pass(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
-    beats: &mut BTreeMap<PathBuf, u64>,
+    beats: &mut BTreeMap<PathBuf, Beat>,
     now: u64,
 ) -> Result<(), String> {
     let ledger = Ledger::open(home);
@@ -956,10 +956,10 @@ pub(crate) fn pass(
                 }
                 Err(e) => {
                     // A memory hold has its own once-per-task line (`pressure::check_once`).
-                    if !e
-                        .strip_prefix("skipped: ")
-                        .is_some_and(crate::pressure::is_held)
-                    {
+                    // So does design first: it holds until the user approves.
+                    if !e.strip_prefix("skipped: ").is_some_and(|e| {
+                        crate::pressure::is_held(e) || e == crate::project_notes::DESIGN_HOLD
+                    }) {
                         eprintln!("auto-advance: task {}: {e}", task.id);
                     }
                     if !e.starts_with("skipped") {
@@ -984,15 +984,75 @@ pub(crate) fn pass(
         }
         crate::events::tasks(&task.place);
     }
-    // Rule 4: per place with a live lead, at most every BEAT_MS, only when something waits.
+    heartbeats(registry, home, &ledger, &leads, beats, tasks, now)
+}
+
+/// Rule 4's state per place: when its lead last heard a heartbeat, and which waits that one named.
+#[derive(Default)]
+pub(crate) struct Beat {
+    /// The last try and the last line that went.
+    at: u64,
+    sent: u64,
+    print: String,
+    /// The owner already has the stall card for these waits.
+    carded: bool,
+}
+
+/// Which open tasks wait for review or merge, and which seats stall (by stall count): changes when the waits do.
+pub(crate) fn waiting(views: &[View]) -> String {
+    let mut keys: Vec<String> = views
+        .iter()
+        .filter(|v| v.task.closed.is_none())
+        .flat_map(|v| {
+            let waits = match v.waits.as_deref() {
+                Some(w @ ("review" | "merge")) => Some(format!("{}:{w}", v.task.id)),
+                _ => None,
+            };
+            let stalled = v
+                .task
+                .advance
+                .stalled
+                .iter()
+                .map(|s| format!("{}:{}:{}", v.task.id, s.session, s.n));
+            waits.into_iter().chain(stalled)
+        })
+        .collect();
+    keys.sort();
+    keys.join(" ")
+}
+
+fn beat_news(last: Option<&Beat>, print: &str) -> bool {
+    last.is_none_or(|b| b.print != print)
+}
+
+/// The lead heard these waits and has done nothing since, for CARD_MS: the owner gets the stall card, once.
+fn lead_stuck(b: &Beat, f: &Facts, now: u64) -> bool {
+    !b.carded
+        && f.live
+        && !f.working
+        && !f.waits
+        && f.last <= b.sent
+        && now.saturating_sub(b.sent) >= CARD_MS
+}
+
+/// Rule 4: per place with a live lead, at most every BEAT_MS, only when something waits that the lead has not heard.
+fn heartbeats(
+    registry: &Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    ledger: &Ledger,
+    leads: &BTreeMap<String, String>,
+    beats: &mut BTreeMap<PathBuf, Beat>,
+    tasks: Vec<Task>,
+    now: u64,
+) -> Result<(), String> {
     let mut by_place: BTreeMap<(PathBuf, String), Vec<Task>> = BTreeMap::new();
     for t in tasks {
-        if let Some(lead) = lead_of(&t) {
+        if let Some(lead) = t.lead.as_ref().and_then(|l| leads.get(l)).cloned() {
             by_place.entry((t.place.clone(), lead)).or_default().push(t);
         }
     }
     for ((place, lead), tasks) in by_place {
-        if !beat_due(beats.get(&place).copied(), now) {
+        if !beat_due(beats.get(&place).map(|b| b.at), now) {
             continue;
         }
         // Re-read: this pass may have changed the stalled seats.
@@ -1002,9 +1062,34 @@ pub(crate) fn pass(
             .into_iter()
             .filter(|t| ids.contains(&t.id))
             .collect();
-        let Some(line) = beat(&crate::ledger::views(registry, home, fresh)?) else {
+        let views = crate::ledger::views(registry, home, fresh)?;
+        let Some(line) = beat(&views) else {
+            // Nothing waits: the next wait is news, even the same one again.
+            if let Some(b) = beats.get_mut(&place) {
+                b.print.clear();
+            }
             continue;
         };
+        // The same waits the lead already heard: no model turn for them again (the stall card still goes, `run`).
+        let print = waiting(&views);
+        if !beat_news(beats.get(&place), &print) {
+            if let Some(b) = beats.get_mut(&place) {
+                let mut sessions = registry
+                    .lock()
+                    .map_err(|_| "session registry unavailable")?;
+                if lead_stuck(b, &sessions.seat_facts(&lead), now) {
+                    let m = now.saturating_sub(b.sent) / MIN;
+                    let why = format!(
+                        "the lead has not acted on what waits for {m} min, still after the heartbeat"
+                    );
+                    if let Some(v) = views.iter().find(|v| v.task.closed.is_none()) {
+                        sessions.stall_card(&check_in(&v.task, &lead, "Lead", why), true);
+                        b.carded = true;
+                    }
+                }
+            }
+            continue;
+        }
         let sent = {
             let mut sessions = registry
                 .lock()
@@ -1018,7 +1103,13 @@ pub(crate) fn pass(
             due.and_then(|()| sessions.core_line(&lead, line.clone()))
         };
         // A skipped heartbeat waits its 10 minutes too: the log says so once then, not every pass.
-        beats.insert(place.clone(), now);
+        let b = beats.entry(place.clone()).or_default();
+        b.at = now;
+        if sent.is_ok() {
+            b.sent = now;
+            b.print = print;
+            b.carded = false;
+        }
         match sent {
             Ok(()) => {
                 let said = format!("core told the lead: {line}");
@@ -1362,7 +1453,16 @@ pub(crate) fn in_core(
                     id: lead.into(),
                     project: sessions.session_of(lead)?.project,
                 };
-                let launch = sessions.launch_as(Some(&caller), session, false)?;
+                // Design first holds the start as "skipped": no try is used, and a pass after the approval starts it.
+                let launch = sessions
+                    .launch_as(Some(&caller), session, false)
+                    .map_err(|e| {
+                        if e == crate::project_notes::DESIGN_HOLD {
+                            format!("skipped: {e}")
+                        } else {
+                            e
+                        }
+                    })?;
                 (caller, launch.with_folder(folder))
             };
             let mut launch = launch.prepare()?;

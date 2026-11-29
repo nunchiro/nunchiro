@@ -1,0 +1,133 @@
+/* Project notes (approved lead-structure mockup, frame F5): the tab's head, two cards side by side and the progress log
+   under them; the tree row; and the design-first card in the chat. */
+.notesv {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-16);
+  height: 100%;
+  overflow: auto;
+  padding: var(--sp-16) 28px 28px;
+  box-sizing: border-box;
+  background: var(--panel);
+  font-size: var(--fs-13);
+}
+.nv-h {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+.nv-h h3 {
+  margin: 0;
+  font-size: var(--fs-15);
+  font-weight: 600;
+}
+.nv-h .m {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.nv-h .sp {
+  flex: 1;
+}
+.nv-open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  height: var(--btn-h);
+  padding: 0 var(--btn-pad);
+  border: 0;
+  border-radius: var(--btn-r);
+  background: none;
+  color: var(--text);
+  font: 500 var(--fs-ui) / 1 var(--font-ui);
+  cursor: pointer;
+}
+.nv-open:hover {
+  background: var(--tint-1);
+}
+.nv-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: var(--sp-12);
+}
+.nv-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: 14px var(--sp-16);
+  border-radius: var(--r-12);
+  background: var(--raised);
+  box-shadow: var(--shadow-card);
+}
+.nv-card header {
+  margin-bottom: var(--sp-6);
+  font-weight: 600;
+}
+.nv-card header small {
+  margin-left: var(--sp-6);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  font-weight: 400;
+}
+.nv-row,
+.nv-ms {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-12);
+  padding: 5px 0;
+}
+.nv-ms {
+  align-items: center;
+}
+.nv-row .d {
+  flex: none;
+  width: 44px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.nv-row .tx,
+.nv-ms .tx {
+  flex: 1;
+  min-width: 0;
+}
+.nv-row .tx .q {
+  color: var(--muted);
+}
+.nv-row .s,
+.nv-ms .s {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.nv-empty,
+.nv-none {
+  margin: 0;
+  color: var(--muted);
+}
+.nv-open:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+/* The tree row: a notes icon in place of the state dot, "updated 9m" at the right. */
+.row.notes-row .nicon {
+  display: inline-flex;
+  width: 8px;
+  justify-content: center;
+  color: var(--muted);
+}
+/* Design first: the coordinator's one question, a card in its chat (the mockup's ask card). */
+.design-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px var(--sp-16);
+  border-radius: var(--r-10);
+  background: var(--tint-1);
+}
+.design-ask b {
+  font-weight: 600;
+}
+.design-ask .opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+}

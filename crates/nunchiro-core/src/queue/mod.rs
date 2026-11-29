@@ -34,8 +34,10 @@ use std::{
 };
 
 pub mod journal;
+mod once;
 pub mod risk; // V2-8e
 mod session_scope; // ticket 1030
+use once::once_per_place;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -270,6 +272,17 @@ pub enum OwnerAsk {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unreadable: bool,
     },
+    /// The coordinator proposes the place's roadmap (project_notes.rs): `text`, one `N. Title · status` a line. The yes
+    /// writes `.nunchiro/notes/roadmap.md`; a no leaves it as it is.
+    Roadmap { place: PathBuf, text: String },
+    /// Design first (project_notes.rs): the coordinator's one question at a time. The answer (an option, by index) goes
+    /// to the project's decisions with "your card" as its source and to the coordinator; "Tell me more" (a deny with
+    /// words) goes to the coordinator only.
+    Design {
+        place: PathBuf,
+        question: String,
+        options: Vec<String>,
+    },
     /// A goal run with no judge: the coordinator said done, and only the user's yes ends the run it read (`at`,
     /// `started`). A no leaves the run going.
     GoalEnd {
@@ -452,6 +465,7 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
         OwnerAsk::Tidy { name, file, .. } => format!(
             "{name}'s {file} is over the 6 KB its brief quotes, so the rest does not reach {name}: let {name} tidy it?"
         ),
+        OwnerAsk::Roadmap { .. } | OwnerAsk::Design { .. } => crate::project_notes::card_text(ask),
         _ => unreachable!("owner_text says the other kinds"),
     }
 }
@@ -473,6 +487,8 @@ const OWNER_KINDS: &[&str] = &[
     "tidy",          // ticket 1005
     "session_close", // ticket 1113
     "bot",
+    "roadmap",
+    "design",
     "night_tidy", // bot memory night tidy
     "trigger",
     "playbook",
@@ -2463,6 +2479,8 @@ impl Queue {
                     ..
                 },
             ) => teammate == m && file == f,
+            // One card per place of these kinds (`once_per_place`); a newer ask replaces the one not yet answered.
+            (Some(a), b) if once_per_place(a).is_some() => once_per_place(a) == once_per_place(b),
             // One budget card per place and budget.
             (
                 Some(OwnerAsk::Budget { place, scope, .. }),
@@ -2470,10 +2488,6 @@ impl Queue {
                     place: p, scope: s, ..
                 },
             ) => place == p && scope == s,
-            // One end card per place's run.
-            (Some(OwnerAsk::GoalEnd { place, .. }), OwnerAsk::GoalEnd { place: p, .. }) => {
-                place == p
-            }
             // One proposal per trigger name and place; a reworded one replaces it.
             (
                 Some(OwnerAsk::Trigger { name, place, .. }),
@@ -2481,10 +2495,6 @@ impl Queue {
                     name: n, place: p, ..
                 },
             ) => place == p && name == n,
-            // One playbook card per place: a newer edit replaces the one not yet answered.
-            (Some(OwnerAsk::Playbook { place, .. }), OwnerAsk::Playbook { place: p, .. }) => {
-                place == p
-            }
             // One card per offered name and place; a reworded offer replaces it.
             (
                 Some(OwnerAsk::Bot { name, place, .. }),

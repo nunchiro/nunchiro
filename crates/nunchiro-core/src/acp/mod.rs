@@ -1002,13 +1002,15 @@ impl Acp {
                 self.listed(effort, value)?;
             }
         }
-        self.want(model, effort);
-        self.apply_want(meta);
+        self.want(meta, model, effort);
         Ok(())
     }
-    /// Ticket 994: a seat's level slot, set once the agent has listed its options (`apply_want`).
-    pub fn want(&mut self, model: Option<String>, effort: Option<String>) {
+    /// Ticket 994: a seat's level slot, set once the agent has listed its options (`apply_want`): at its handshake, or
+    /// at once when the handshake already ended (a fast agent answers before the seat's start asks), so no prompt
+    /// waits on a want nothing would apply.
+    pub fn want(&mut self, meta: &Session, model: Option<String>, effort: Option<String>) {
         self.want = (model.is_some() || effort.is_some()).then_some((model, effort));
+        self.apply_want(meta);
     }
     /// Sends the next part of `want`, the model first (an agent's thinking levels may follow its model), each after the
     /// answer to the one before. A part the agent does not list, or cannot take now, is said in the chat and left as

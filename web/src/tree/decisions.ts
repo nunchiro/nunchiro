@@ -52,7 +52,7 @@ const keyOf = (d: Decision) => (d.owner?.type === 'merge' ? `item:${d.id}` : d.s
 /** An owner item answered on its own card in Decisions (a lead's merge, role, goal or schedule, the Home lead's Outbox
  *  card, a stalled task, a memory past its brief's limit): the widget's icon gets a dot. Tickets 1002 ('outward'), 1004 ('stall')
  *  and 1005 ('tidy'); ticket 1003: an open loop's card ('loop'). */
-export const hasCard = (d: Decision) => ['merge', 'bot', 'goal', 'schedule', 'outward', 'stall', 'tidy', 'night_tidy', 'loop', 'session_close', 'playbook', 'goal_end', 'trigger', 'budget'].includes(d.owner?.type ?? ''); // playbook, goal_end: lead/ProposalCard.tsx; trigger: a lead's proposed trigger
+export const hasCard = (d: Decision) => ['merge', 'bot', 'goal', 'schedule', 'outward', 'stall', 'tidy', 'night_tidy', 'loop', 'session_close', 'playbook', 'goal_end', 'trigger', 'budget', 'roadmap', 'design'].includes(d.owner?.type ?? ''); // playbook, goal_end: lead/ProposalCard.tsx; trigger: a lead's proposed trigger
 /** N25 (look 1117 v3, v4f): a board card whose task waits on a merge names that merge, as its card does; a merge with no
  *  board card still gets a line in its project's rows (answered on its card only: its plan has no row buttons). The line
  *  keeps the card's asker, not the board card's empty one, so it sits under the lead's row and names it (look v15 B). */

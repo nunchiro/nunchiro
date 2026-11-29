@@ -1254,8 +1254,10 @@ impl Sessions {
     }
     /// Ticket 994: an ACP seat's model and thinking level, set once its agent has listed its options.
     pub(crate) fn seat_wants(&mut self, id: &str, model: Option<String>, effort: Option<String>) {
-        if let Some(acp) = self.entries.get_mut(id).and_then(|e| e.acp.as_mut()) {
-            acp.want(model, effort);
+        if let Some(entry) = self.entries.get_mut(id)
+            && let Some(acp) = entry.acp.as_mut()
+        {
+            acp.want(&entry.meta, model, effort);
         }
     }
     /// Look v9 B N-S3-6: the level a role's seat on a task opened at (`task staff`), as a teammate's seat has it. A

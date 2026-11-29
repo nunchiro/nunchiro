@@ -6,6 +6,7 @@ mod events; // ticket 573 slice 2
 mod extensions; // ticket 455
 mod hook;
 mod layout;
+mod mac_wait;
 mod machine; // v1a-06
 mod mcp; // ticket 573
 mod memory;
@@ -192,8 +193,8 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     if args.first().map(String::as_str) == Some("hook") {
-        let hold = args.get(2).map(String::as_str) == Some("--hold");
-        return hook::run(&home, args.get(1).map(String::as_str).unwrap_or(""), hold);
+        let flag = args.get(2).map(String::as_str);
+        return hook::run(&home, args.get(1).map(String::as_str).unwrap_or(""), flag);
     }
     // The local API's JSON Schema, generated from the core's types by its tests (docs/api.md); no core needed.
     if args.first().map(String::as_str) == Some("api") {

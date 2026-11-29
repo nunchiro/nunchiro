@@ -27,6 +27,7 @@ pub mod projects; // V2.5-15
 // v1b-11
 pub mod diff;
 pub mod events; // ticket 573 slice 2
+pub mod governor; // the Mac's line for heavy work
 pub mod grants;
 pub mod machines; // v1a-06
 // v1b-15

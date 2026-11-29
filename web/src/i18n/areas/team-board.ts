@@ -29,6 +29,9 @@ declare module '../index' {
     'tboard.early': true;
     'tboard.stuck': true;
     'tboard.stopWaiting': true;
+    'tboard.macNext': true;
+    'tboard.macAhead': true;
+    'tboard.macRunNow': true;
     'tboard.dropTask': true;
     'tboard.waitFor': true;
     'tboard.waitNothing': true;
@@ -73,6 +76,9 @@ export const en = {
   'tboard.early': 'started before "{title}" landed',
   'tboard.stuck': '"{title}" was dropped, so this cannot start. Stop waiting for it, or drop this too?',
   'tboard.stopWaiting': 'Stop waiting',
+  'tboard.macNext': 'Waiting for the Mac · next in line',
+  'tboard.macAhead': 'Waiting for the Mac · {n} ahead',
+  'tboard.macRunNow': 'Run now',
   'tboard.dropTask': 'Drop this task',
   'tboard.waitFor': 'Wait for…',
   'tboard.waitNothing': 'Wait for nothing',

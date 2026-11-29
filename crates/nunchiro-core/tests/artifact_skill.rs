@@ -409,6 +409,20 @@ fn extensions_list_hooks_are_the_claude_launch_hooks() {
             .unwrap()
             .ends_with(" hook outward")
     );
+    // The Mac's line for heavy work rides with Nunchiro's hooks, as the session's own, not a listed one.
+    for (event, command) in [
+        ("PreToolUse", " hook mac"),
+        ("PostToolUse", " hook mac --done"),
+    ] {
+        let mac = launched[event].as_array_mut().unwrap().pop().unwrap();
+        assert_eq!(mac["matcher"], "Bash");
+        assert!(
+            mac["hooks"][0]["command"]
+                .as_str()
+                .unwrap()
+                .ends_with(command)
+        );
+    }
     let Reply::Extensions { hooks, .. } = call(&core.home, Request::ExtensionsList).unwrap() else {
         panic!("wrong reply")
     };

@@ -1,0 +1,4 @@
+{
+ "heavy work on this Mac is auto or one": "guard: Settings > Team's Heavy work on this Mac control sends only auto or one (lead/place.tsx), so it does not trip",
+ "unknown Mac event": "internal: `nunchiro hook mac` sends only MacWait or MacDone and the window's Run now only MacRunNow, so it does not trip"
+}

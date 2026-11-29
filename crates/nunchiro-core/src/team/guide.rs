@@ -1,5 +1,5 @@
-//! The coordinator's guide lines that hold in every place: one writer per task, and how its Reviewer is picked. The
-//! brief lists them with the place's rules (`ledger::rule_sentences`).
+//! The coordinator's guide lines that hold in every place: one writer per task (its own line of a coordinator's brief,
+//! after the place's rules), and how its Reviewer is picked (with the place's rules, `ledger::rule_sentences`).
 
 /// One writer per task; four checks before work is split among parallel writers. Read-only seats run freely.
 pub(crate) const ONE_WRITER: &str = "One writer per task. Before you split work among parallel writers, check all four: \

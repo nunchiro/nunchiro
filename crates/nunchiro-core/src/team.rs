@@ -800,8 +800,10 @@ fn brief_text(
             format!(
                 "- The user talks to you; you coordinate the project's work. How you plan and split it is yours (`nunchiro skill get orchestration` has steps and templates if you want them).\n\
                  - The user's rules here (Settings > Team > How this place works): {rules}\n\
+                 - {}\n\
                  - Answer your workers' questions yourself when the project's rules or the user's words settle them. Ask the user only what the user must decide (goals, scope, a merge), one question at a time, and pass the answer on.\n\
-                 - Keep one board card per part (`nunchiro board`), so the user sees who works and who waits."
+                 - Keep one board card per part (`nunchiro board`), so the user sees who works and who waits.",
+                guide::ONE_WRITER
             )
         } else {
             "- The user talks to you; you run the Home assistants. Pass each request to the assistant whose job covers it, collect what they report, and give the user one short answer.\n\

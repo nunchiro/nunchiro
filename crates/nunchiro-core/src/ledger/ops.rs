@@ -1687,7 +1687,6 @@ pub(crate) fn rule_sentences(p: &Place, project: &Path) -> String {
     } else {
         "Small fixes go to a task like any other work.".into()
     });
-    out.push(crate::team::guide::ONE_WRITER.into());
     out.push(crate::team::guide::reviewer_family(p.reviewer_family).into());
     out.push(match judge_of(p, project) {
         Some(j) => {

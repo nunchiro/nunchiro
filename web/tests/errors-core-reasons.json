@@ -624,7 +624,7 @@
  "one question at a time: the user has not answered the last one yet": "agent: only the coordinator session's `nunchiro task decide|roadmap|design-ask` gets it; the window sends none of these",
  "not a notes request": "guard: the window sends only undo, on, approve or just-do-it (projectnotes/projectNotes.ts notesAct), and the ledger only its five notes operations, so it does not trip",
  "no such option": "guard: the design card answers only with the index of an option it shows (projectnotes/NotesCards.tsx DesignAsk), so it does not trip",
- "this card takes its own answers": "guard: the roadmap card sends allow_once or deny and the design card choose or deny (projectnotes/NotesCards.tsx), so it does not trip"
+ "this card takes its own answers": "guard: the roadmap card sends allow_once or deny and the design card choose or deny (projectnotes/NotesCards.tsx), so it does not trip",
  "the goal run stopped at {}: no new seat starts for it; wrap up the open tasks and write the report": "agent: only a coordinator's `nunchiro task staff` gets it; the window sends no staff",
  "a goal run is under way here: finish it first (`nunchiro task goal-done`), or the user drops it": "agent: only a coordinator's `nunchiro task direction|goal-done|staff` gets it; the window sends none of these",
  "the run changed while the judge ran: nothing was ended": "agent: only a coordinator's `nunchiro task direction|goal-done|staff` gets it; the window sends none of these",

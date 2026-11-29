@@ -58,10 +58,10 @@ pub(crate) fn dirty(status: &str) -> bool {
     ];
     // Porcelain v1 by column: two status letters, a space, the path. Never trimmed first: a first line's leading space
     // is its first status letter.
-    status.lines().filter(|l| !l.is_empty()).any(|l| {
-        l.get(3..)
-            .is_none_or(|path| !CORE_FILES.contains(&path))
-    })
+    status
+        .lines()
+        .filter(|l| !l.is_empty())
+        .any(|l| l.get(3..).is_none_or(|path| !CORE_FILES.contains(&path)))
 }
 
 /// `dirty` of `dir`'s `git status`, read untrimmed.

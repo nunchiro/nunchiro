@@ -93,20 +93,6 @@ fn a_session_that_waits_for_the_user_is_not_working() {
     assert!(!working_now(false, &working, 0), "not running");
 }
 
-#[test]
-fn the_seat_cap_is_two_to_eight_and_left_out_at_four() {
-    let home = home("cap");
-    let l = Ledger::open(&home);
-    let p = Path::new("/p");
-    assert_eq!(l.place(p).cap, 4);
-    assert!(l.set_cap(p, 3).is_err());
-    assert_eq!(l.set_cap(p, 6).unwrap().cap, 6);
-    assert_eq!(Ledger::open(&home).place(p).cap, 6);
-    l.set_cap(p, 4).unwrap();
-    let file = std::fs::read_to_string(home.join("ledger.json")).unwrap();
-    assert!(!file.contains("cap"), "{file}");
-    let _ = std::fs::remove_dir_all(home);
-}
 fn home(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.scratch")
@@ -214,7 +200,7 @@ fn one_writer_per_worktree_and_the_seat_follows_a_resume() {
         .unwrap();
     assert_eq!(t.seats.len(), 2);
     // The builder's run is resumed under a new id: still the one writer, now under that id.
-    l.reseat(&["s1".into()], "s9").unwrap();
+    l.reseat(&["s1".into()], "s9", false).unwrap();
     assert!(l.writer_free(&wt, |s| s == "s9").is_err());
     // After one Codex look: a full task forgets its oldest ended seat, never a running one.
     for n in 0..SEATS_KEPT {
@@ -239,6 +225,196 @@ fn one_writer_per_worktree_and_the_seat_follows_a_resume() {
         .unwrap()
         .unwrap();
     assert!(t.seats.iter().any(|s| s.session == "s3"));
+}
+
+/// Lead structure m5 F4: one writer per task, whatever worktree it sits in; a read-only seat is never held back, and an
+/// ended writer frees the task. The rule has no switch.
+#[test]
+fn one_writer_per_task_across_its_worktrees() {
+    let home = home("one-writer");
+    let (place, w1, w2) = (home.join("p"), home.join("w1"), home.join("w2"));
+    let l = Ledger::open(&home);
+    let (t, _) = l.make(&place, Some("lead"), "keys", &[], false, 1).unwrap();
+    for w in [&w1, &w2] {
+        l.worktree_made(&place, "lead", w, "keys-lane", 1).unwrap();
+        l.attach(&t.id, w, 2).unwrap();
+    }
+    l.seat(&w1, "s1", "Builder", 3, &|_| true).unwrap().unwrap();
+    // A second writer in the task's other worktree: refused, naming the first and the way out.
+    let no = l.writer_free(&w2, |s| s == "s1").unwrap_err();
+    assert!(
+        no.contains("already has a writer: Builder (s1)") && no.contains("One writer per task"),
+        "{no}"
+    );
+    // The record refuses it too (a hand-started seat assigned to the task), and a reviewer is never refused.
+    assert!(l.seat(&w2, "s2", "Builder 2", 4, &|s| s == "s1").is_err());
+    let r = l
+        .seat(&w2, "s3", "review-keys", 4, &|_| true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.seats.iter().filter(|s| s.writes).count(), 1);
+    // The writer ended: the next one may start.
+    l.writer_free(&w2, |_| false).unwrap();
+    l.seat(&w2, "s4", "Builder 3", 5, &|s| s == "s4").unwrap();
+    // The room's refusal line is said at most once a minute for the same refusal.
+    assert!(refusal_due("p\nsame refusal", 1_000));
+    assert!(!refusal_due("p\nsame refusal", 30_000));
+    assert!(refusal_due("p\nanother refusal", 30_000));
+    assert!(refusal_due("p\nsame refusal", 70_000));
+    // A task with no worktree is under the same rule.
+    let (bare, _) = l.make(&place, Some("lead"), "docs", &[], false, 6).unwrap();
+    l.seat_on(&bare.id, "b1", "Builder · docs", None, 6, &|_| true)
+        .unwrap();
+    assert!(
+        l.seat_on(&bare.id, "b2", "Builder · docs", None, 7, &|_| true)
+            .is_err()
+    );
+    l.seat_on(&bare.id, "b3", "Reviewer · docs", None, 7, &|_| true)
+        .unwrap();
+}
+
+/// Review of the one-writer rule: a name never makes a seat read-only (only its launch does), and a resumed writer is
+/// refused while its task has another live writer.
+#[test]
+fn a_seat_is_read_only_by_its_launch_and_a_resume_keeps_one_writer() {
+    use crate::api::AgentKind;
+    use crate::roles::{launched_read_only, read_only_args};
+    assert!(launched_read_only(
+        AgentKind::Claude,
+        &read_only_args(AgentKind::Claude)
+    ));
+    assert!(!launched_read_only(AgentKind::Claude, &[]));
+    // A Codex launch never makes a seat read-only: only the core's staffing of a Codex role that does not write does,
+    // once, for a Codex start with exactly the planned args.
+    assert!(read_only_args(AgentKind::Codex).is_empty());
+    assert!(!launched_read_only(
+        AgentKind::Codex,
+        &["-s".into(), "read-only".into()]
+    ));
+    let (codex, claude) = (AgentKind::Codex, AgentKind::Claude);
+    staffed("t-ro", "Reviewer · keys", vec![], 1_000);
+    assert!(!take_staffed("t-ro", "Reviewer · other", codex, &[], 2_000));
+    assert!(
+        !take_staffed("t-ro", "Reviewer · keys", claude, &[], 2_000),
+        "a Claude start"
+    );
+    assert!(
+        !take_staffed("t-ro", "Reviewer · keys", codex, &["-s".into()], 2_000),
+        "other args"
+    );
+    assert!(take_staffed("t-ro", "Reviewer · keys", codex, &[], 2_000));
+    assert!(
+        !take_staffed("t-ro", "Reviewer · keys", codex, &[], 3_000),
+        "taken once"
+    );
+    // One note per task and name: a second staffing replaces the first.
+    staffed("t-ro", "Reviewer · keys", vec![], 4_000);
+    staffed("t-ro", "Reviewer · keys", vec![], 5_000);
+    assert!(take_staffed("t-ro", "Reviewer · keys", codex, &[], 6_000));
+    assert!(!take_staffed("t-ro", "Reviewer · keys", codex, &[], 6_000));
+    staffed("t-ro", "Reviewer · keys", vec![], 1_000);
+    assert!(
+        !take_staffed("t-ro", "Reviewer · keys", codex, &[], 1_000 + 11 * 60_000),
+        "ten minutes at most"
+    );
+    // Claude's restriction counts only as its first two arguments: after a `--` it is no option.
+    let after_dashes: Vec<String> = [
+        "--",
+        "--disallowedTools",
+        "Edit,Write,MultiEdit,NotebookEdit",
+    ]
+    .map(String::from)
+    .into();
+    assert!(!launched_read_only(claude, &after_dashes));
+    assert!(!launched_read_only(
+        AgentKind::Claude,
+        &["--disallowedTools".into(), "Edit".into()]
+    ));
+    let home = home("launch-ro");
+    let place = home.join("p");
+    let l = Ledger::open(&home);
+    let (t, _) = l.make(&place, Some("lead"), "keys", &[], false, 1).unwrap();
+    l.seat_as(&t.id, "b1", "Builder", None, 2, &|_| true, false)
+        .unwrap();
+    // A "review" name launched with no restriction is a second writer.
+    assert!(
+        l.seat_as(&t.id, "r1", "review-keys", None, 3, &|_| true, false)
+            .is_err()
+    );
+    let t = l
+        .seat_as(&t.id, "r2", "review-keys", None, 3, &|_| true, true)
+        .unwrap();
+    assert_eq!(t.seats.iter().filter(|s| s.writes).count(), 1);
+    // b1 ended and b2 writes now: b1's resume is refused; with b2 ended it may take its seat back.
+    l.seat_as(&t.id, "b2", "Builder", None, 4, &|s| s == "r2", false)
+        .unwrap();
+    let no = l
+        .resume_free(&["b1".into()], &|s| s == "b2", false)
+        .unwrap_err();
+    assert!(
+        no.contains("b2") && no.contains("One writer per task"),
+        "{no}"
+    );
+    l.resume_free(&["b1".into()], &|_| false, false).unwrap();
+    // A reviewer's resume launched read-only is never refused.
+    l.resume_free(&["r2".into()], &|_| true, true).unwrap();
+    // Resumed with no read-only launch (the window's Resume passes no args), the reviewer writes: refused while b2
+    // writes, and once b2 ended its seat comes back as a writer.
+    assert!(
+        l.resume_free(&["r2".into()], &|s| s == "b2", false)
+            .is_err()
+    );
+    l.resume_free(&["r2".into()], &|_| false, false).unwrap();
+    l.reseat(&["r2".into()], "r3", false).unwrap();
+    let t = l
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|x| x.id == t.id)
+        .unwrap();
+    assert!(t.seats.iter().any(|s| s.session == "r3" && s.writes));
+    // A run whose every seat was read-only resumes read-only (`Sessions::spawn` puts its args back); a writer does not.
+    l.seat_as(&t.id, "r4", "review-keys", None, 6, &|_| false, true)
+        .unwrap();
+    assert!(l.seats_read_only(&["r4".into()]));
+    assert!(!l.seats_read_only(&["r3".into()]));
+    assert!(!l.seats_read_only(&["nobody".into()]));
+}
+
+/// Lead structure m5 F4: the old "live seats" setting reads and limits nothing; only the hidden safety limit stops a
+/// runaway place.
+#[test]
+fn the_old_seat_cap_is_gone_and_the_safety_limit_holds() {
+    let old: Place = serde_json::from_str(r#"{"way":"team","seats":"ask","cap":2}"#).unwrap();
+    assert!(!serde_json::to_string(&old).unwrap().contains("cap"));
+    let home = home("safety");
+    let place = home.join("p");
+    let l = Ledger::open(&home);
+    let (t, _) = l.make(&place, Some("lead"), "many", &[], false, 1).unwrap();
+    for n in 0..SAFETY_LIMIT - 1 {
+        l.seat_on(
+            &t.id,
+            &format!("r{n}"),
+            "Reviewer · many",
+            None,
+            2,
+            &|_| true,
+        )
+        .unwrap();
+    }
+    let all = l.list().unwrap();
+    let no_lead = |_: &str| None;
+    // Past the old cap of 2, under the limit: no refusal.
+    under_limit(&all, &place, &|_| true, &no_lead).unwrap();
+    // The lead's seat makes 16.
+    let lead = |_: &str| Some("lead-seat".to_string());
+    let no = under_limit(&all, &place, &|_| true, &lead).unwrap_err();
+    assert!(
+        no.contains("16 live task seats") && no.contains("safety limit"),
+        "{no}"
+    );
+    // Ended seats do not count.
+    under_limit(&all, &place, &|s| s == "lead-seat", &lead).unwrap();
 }
 
 #[test]

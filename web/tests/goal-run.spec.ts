@@ -107,7 +107,7 @@ test('direction_card: the draft waits; Edit opens the fields inline; Start (⌘�
   await expect(card.locator('dd').first()).toHaveText('Settings search ships');
   await expect(card.locator('dd li')).toHaveText(['every row findable', '8 languages']);
   await expect(card).toContainText('pnpm test && cargo test');
-  await expect(card).toContainText(/4 seats · 150 coordinator turns · stop at 07:00( tomorrow)?/);
+  await expect(card).toContainText(/150 coordinator turns · stop at 07:00( tomorrow)?/);
   await expect(card).toContainText('Merging into main, anything outward');
   await card.getByRole('button', { name: 'Edit' }).click();
   await card.getByRole('textbox', { name: 'Goal' }).fill('Settings search ships, keyboard first');

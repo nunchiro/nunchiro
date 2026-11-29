@@ -264,13 +264,15 @@ fn foreign(body: &[u8], now_ms: u64) -> bool {
         let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
         digits > 0 && rest.get(digits) == Some(&b':')
     });
-    let stale = serde_json::from_slice::<serde_json::Value>(body)
-        .ok()
-        .and_then(|v| v.get("webhookTimestamp").cloned())
-        .is_some_and(|t| {
+    // A body serde_json refuses (a lone UTF-16 surrogate escape, which JavaScript writes) cannot be read for its
+    // timestamp, so naming the field at all makes it foreign: failing open would let that delivery be sent forever.
+    let stale = match serde_json::from_slice::<serde_json::Value>(body) {
+        Ok(v) => v.get("webhookTimestamp").is_some_and(|t| {
             t.as_u64()
                 .is_none_or(|at| now_ms.abs_diff(at) > LINEAR_WINDOW_MS)
-        });
+        }),
+        Err(_) => body.windows(16).any(|w| w == b"webhookTimestamp"),
+    };
     slack || stale
 }
 /// The hex HMAC-SHA256 of `msg` under `secret`, as every provider's signature spells it.
@@ -444,6 +446,19 @@ mod tests {
         let slack_string = format!(r#"v0:{}:{{"type":"event_callback"}}"#, now.as_secs());
         let github_body = br#"{"action":"completed"}"#;
         let under_hub = |b: &[u8]| with(vec![("x-hub-signature-256", hub(b))]);
+        // A Linear body serde_json cannot read (a lone surrogate escape) is still Linear's, whatever its timestamp.
+        let odd_linear = format!(
+            r#"{{"title":"\ud83d","webhookTimestamp":{}}}"#,
+            ms - 600_000
+        );
+        assert!(serde_json::from_slice::<serde_json::Value>(odd_linear.as_bytes()).is_err());
+        assert!(!accepted(
+            None,
+            secret,
+            odd_linear.as_bytes(),
+            &under_hub(odd_linear.as_bytes()),
+            now
+        ));
         // No provider: the old Linear delivery and Slack's signed string are refused under GitHub's header; a plain
         // GitHub delivery and a fresh one still pass.
         assert!(!accepted(

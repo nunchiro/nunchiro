@@ -128,6 +128,51 @@ fn a_coordinator_is_due_at_its_turn_budget_and_never_without_one() {
     let _ = fs::remove_dir_all(proj);
 }
 
+/// `until`, and on a timeout the sessions and what the fake agents received last, so a slow pass under load says
+/// where it stood.
+fn until_logged(
+    reg: &std::sync::Mutex<crate::sessions::Sessions>,
+    log: &Path,
+    what: &str,
+    done: impl Fn() -> bool,
+) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !done() {
+        if std::time::Instant::now() >= end {
+            let logged = fs::read_to_string(log).unwrap_or_default();
+            let tail: String = logged
+                .chars()
+                .rev()
+                .take(3000)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let sessions = match reg.lock().map(|mut s| s.handle(crate::api::Request::List)) {
+                Ok(Ok(crate::api::Reply::Snapshot { sessions, .. })) => sessions
+                    .iter()
+                    .map(|s| {
+                        let a = &s.attention;
+                        let queued: Vec<String> = s
+                            .send_queue
+                            .iter()
+                            .map(|q| format!("{} ({:.40})", q.status, q.content))
+                            .collect();
+                        format!(
+                            "{} {} {:?} working={} waiting={} turns={} queued={queued:?} waits={:?}",
+                            s.id, s.label, s.state, a.working, a.waiting, a.completion_seq, s.send_waits
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => String::new(),
+            };
+            panic!("{what}\n-- sessions --\n{sessions}\n-- agent log (tail) --\n{tail}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Runs `how` on its own thread, writes `note` once the old session got its ask (`asked` in its log), lets that turn
 /// end, and returns what the turnover did.
 fn turn_over(
@@ -140,7 +185,7 @@ fn turn_over(
 ) -> Result<Option<Opened>, String> {
     std::thread::scope(|s| {
         let run = s.spawn(|| turnover::run(reg, proj, how, std::time::Duration::from_secs(30)));
-        until("the old session got the ask", || {
+        until_logged(reg, log, "the old session got the ask", || {
             fs::read_to_string(log).unwrap_or_default().contains(asked)
         });
         let file = proj.join(turnover::NOTE);
@@ -364,7 +409,9 @@ fn plain_session(
         .unwrap()
         .prompt_as_user(&id, "say:hello".into())
         .unwrap();
-    until("its first turn ended", || {
+    // The fake agents of this home share one log (`fake_lead`).
+    let log = reg.lock().unwrap().home().join("agent.log");
+    until_logged(reg, &log, &format!("{label}: its first turn ended"), || {
         reg.lock().unwrap().seat_idle(&id)
     });
     id
@@ -533,13 +580,47 @@ fn a_full_context_hands_the_coordinator_over_with_its_work() {
             Some(new.as_str()),
             "the worker moved"
         );
-        until("the fresh session got the note", || {
+        until_logged(&reg, &log, "the fresh session got the note", || {
             let logged = fs::read_to_string(&log).unwrap_or_default();
             logged.contains("takes over as the coordinator")
                 && logged.contains(&format!("{}: the 100 ms check is next", open.id))
         });
     });
     cleanup(reg, home, proj);
+}
+
+/// A seat's model and thinking level asked after its agent's handshake already ended (a fast agent answers before
+/// the start asks, as under load): applied at once, so its next prompt still goes instead of waiting for good.
+#[test]
+fn seat_wants_after_the_handshake_hold_no_prompt() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (_lead, log) = fake_lead(&home, &proj, "");
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    ticking(&reg, || {
+        let id = plain_session(&reg, &proj, "Fast agent");
+        let (model, effort, turns) = {
+            let mut sessions = reg.lock().unwrap();
+            let s = sessions.session_of(&id).unwrap();
+            (s.model, s.effort, s.attention.completion_seq)
+        };
+        assert!(model.is_some(), "the fake agent lists a model");
+        reg.lock().unwrap().seat_wants(&id, model, effort);
+        reg.lock()
+            .unwrap()
+            .prompt_as_user(&id, "say:again".into())
+            .unwrap();
+        until_logged(&reg, &log, "the prompt after the wants went", || {
+            reg.lock()
+                .unwrap()
+                .session_of(&id)
+                .is_ok_and(|s| s.attention.completion_seq > turns)
+        });
+    });
+    let _ = reg.lock().unwrap().stop();
+    drop(reg);
+    let _ = fs::remove_dir_all(home);
+    let _ = fs::remove_dir_all(proj);
 }
 
 /// The coordinator the user named (a session, no bot): a passed check starts a new session of the same agent with the
@@ -592,7 +673,7 @@ fn a_named_coordinator_session_hands_its_role_tasks_and_workers_over() {
         );
         let state = reg.lock().unwrap().session_of(&old).unwrap().state;
         assert_ne!(state, SessionState::Running, "the old session stopped");
-        until("the new session got the note", || {
+        until_logged(&reg, &log, "the new session got the note", || {
             let logged = fs::read_to_string(&log).unwrap_or_default();
             logged.contains("takes over as the coordinator")
                 && logged.contains(&format!("{}: the 100 ms check is next", open.id))

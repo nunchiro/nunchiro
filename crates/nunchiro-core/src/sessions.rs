@@ -474,31 +474,6 @@ pub(crate) const CLOSE_UNDO_MS: u64 = 10_000;
 /// Look v20 S1: an Outbox card's Undo after the core approved it.
 pub(crate) const OUTBOX_TOO_LATE: &str =
     "too late to undo: it was already approved, and the chief of staff is sending it";
-/// Milliseconds since the first call in this process: the monotonic elapsed time plus the largest lead the wall clock
-/// ever had over it. A Mac sleep stops `Instant` but not the wall clock, so it adds its length to the lead and ends the
-/// Undo window; the lead never shrinks, so a wall clock set back afterwards cannot run this clock backwards and widen
-/// the window. A core restart (clock back to 0) ends a pending close at `open`.
-// shortcut: a wall clock set forward ends a pending close early and stays in the lead (it only shortens the window);
-// upgrade only if users report lost Undos.
-pub(crate) fn close_clock() -> u64 {
-    static START: std::sync::OnceLock<(std::time::Instant, std::time::SystemTime)> =
-        std::sync::OnceLock::new();
-    let (mono, wall) =
-        START.get_or_init(|| (std::time::Instant::now(), std::time::SystemTime::now()));
-    static OFFSET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    clock_ms(
-        &OFFSET,
-        mono.elapsed().as_millis() as u64,
-        wall.elapsed().map_or(0, |d| d.as_millis() as u64),
-    )
-}
-/// The two elapsed times of `close_clock`, combined through the lead kept in `offset`; `wall` is 0 when the wall clock
-/// went back.
-fn clock_ms(offset: &std::sync::atomic::AtomicU64, mono: u64, wall: u64) -> u64 {
-    let lead = wall.saturating_sub(mono);
-    let kept = offset.fetch_max(lead, std::sync::atomic::Ordering::SeqCst);
-    mono + kept.max(lead)
-}
 /// A scrollback write waiting for `drain_scrollback`.
 enum Write {
     Save {
@@ -531,6 +506,25 @@ impl Sessions {
     /// does not count (the clock, a file) a window still sees within its `SNAPSHOT_FORCE`.
     pub(crate) fn revision(&self) -> u64 {
         self.revision.load(std::sync::atomic::Ordering::SeqCst) + self.queue.revision()
+    }
+    /// Ticket 1130 C-C3: the person's Enter in a lead's own seat is a prompt to the lead (no text kept).
+    fn lead_enter(&mut self, id: &str, text: &str) -> Result<(), String> {
+        if text.ends_with('\r') {
+            let meta = &self.entry(id)?.meta;
+            let (seat, project) = (meta.teammate.clone(), meta.project.clone());
+            if seat.is_some() && self.team_lead_of(id) == seat {
+                crate::events::owner_prompt(&project, id);
+            }
+        }
+        Ok(())
+    }
+    /// The owner's request as the window sends it: `handle`, and the project notes hear the user's composer send and
+    /// Ctrl+Enter once accepted (project_notes.rs `said`).
+    pub fn handle_heard(&mut self, request: Request) -> Response {
+        let said = crate::project_notes::said(&request);
+        let reply = self.handle(request);
+        crate::project_notes::heard_if(self, said, reply.is_ok());
+        reply
     }
     pub fn handle(&mut self, request: Request) -> Response {
         // Any request may change what the snapshot reads without a save (an Outbox yes, a draft brought home, a
@@ -839,6 +833,7 @@ impl Sessions {
                 text,
                 seen,
                 composer,
+                unheard: _,
             } => {
                 // v1a-10: Enter or a letter in Claude's open picker would save a default model.
                 if self.entry(&id)?.switch.is_some() && text != "\x1b" {
@@ -848,14 +843,7 @@ impl Sessions {
                 if self.walk_hold(&id) && text != "\x1b" {
                     return Err(MODE_BUSY.into());
                 }
-                // Ticket 1130 C-C3: the person's Enter in a lead's own seat is a prompt to the lead (no text kept).
-                if text.ends_with('\r') {
-                    let meta = &self.entry(&id)?.meta;
-                    let (seat, project) = (meta.teammate.clone(), meta.project.clone());
-                    if seat.is_some() && self.team_lead_of(&id) == seat {
-                        crate::events::owner_prompt(&project, &id);
-                    }
-                }
+                self.lead_enter(&id, &text)?;
                 if composer {
                     self.composer_live(&id)?;
                     if let Some(reply) = self.acp_composer(&id, &text)? {

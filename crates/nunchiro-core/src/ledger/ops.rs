@@ -205,6 +205,22 @@ pub(crate) fn serve(
         }
         _ => None,
     };
+    // Project notes and design first (project_notes.rs): decisions, the roadmap card, design questions, and the
+    // user's approval of a direction.
+    if matches!(
+        ask.operation.as_str(),
+        "decide" | "roadmap" | "design-ask" | "design-approve" | "just-do-it"
+    ) {
+        return crate::project_notes::op(
+            registry,
+            &home,
+            &who,
+            &ask.operation,
+            &ask.text,
+            ask.who.as_deref(),
+            &ask.accept,
+        );
+    }
     let changed: Vec<Task> = match ask.operation.as_str() {
         // Read only: no task is closed from here (`list` closes the merged ones of its own place).
         "list-all" => {
@@ -1261,24 +1277,7 @@ pub(crate) fn serve(
                 // It runs in each worktree at its reviewed commit, sandboxed, never as the owner (judge.rs); files
                 // that moved while it ran are no longer the ones the review and the judge saw.
                 if into_main && let Some(judge) = judge_of(&rules, &view.task.place) {
-                    let trees = view
-                        .task
-                        .worktrees
-                        .iter()
-                        .map(|w| {
-                            crate::process::git_read(
-                                w,
-                                &["rev-parse", "HEAD"],
-                                std::time::Duration::from_secs(10),
-                            )
-                            .map(|o| crate::judge::Tree {
-                                repo: w.clone(),
-                                commit: String::from_utf8_lossy(&o).trim().to_string(),
-                            })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let log = home.join("judge").join(format!("{}.log", view.task.id));
-                    crate::judge::run(&judge, &trees, &home, crate::judge::LIMIT, &log)?;
+                    judge_task(&home, &view.task, &judge)?;
                     if revision_of(&view.task).as_deref() != Some(revision.as_str()) {
                         return Err(format!(
                             "task {}'s files changed while the judge ran: nothing was merged; have them reviewed again",
@@ -1500,6 +1499,31 @@ pub(crate) fn under(file: &str, paths: &[String]) -> bool {
                 .strip_prefix(p)
                 .is_some_and(|rest| rest.starts_with('/'))
     })
+}
+
+/// The user's judge on `task`'s worktrees at their checked-out commits (judge.rs), its output in `judge/<task>.log`;
+/// a pass is a line of the project notes' progress.
+fn judge_task(home: &Path, task: &Task, judge: &str) -> Result<(), String> {
+    let trees = task
+        .worktrees
+        .iter()
+        .map(|w| {
+            crate::process::git_read(
+                w,
+                &["rev-parse", "HEAD"],
+                std::time::Duration::from_secs(10),
+            )
+            .map(|o| crate::judge::Tree {
+                repo: w.clone(),
+                commit: String::from_utf8_lossy(&o).trim().to_string(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let log = home.join("judge").join(format!("{}.log", task.id));
+    crate::judge::run(judge, &trees, home, crate::judge::LIMIT, &log)?;
+    let line = format!("Judge passed · {}", task.title);
+    crate::project_notes::progress(home, &task.place, &line, "core", false);
+    Ok(())
 }
 
 /// `task staff`: the seat the caller asked for, on the role's own agent.

@@ -24,6 +24,7 @@ use tauri_plugin_notification::NotificationExt;
 mod artifacts;
 mod browser; // v25-19
 mod cli_install; // ticket 262
+mod crash; // a panic or a window crash leaves a report in logs/
 #[cfg(all(debug_assertions, dev))]
 mod dev_load; // ticket 172
 mod fonts; // v1a-67
@@ -1600,6 +1601,15 @@ fn watch_core(app: AppHandle) {
     });
 }
 
+/// A release build serves only its embedded UI.
+fn refuse_web_override() {
+    #[cfg(not(all(debug_assertions, dev)))]
+    if std::env::var_os("NUNCHIRO_WEB").is_some() {
+        eprintln!("nunchiro: NUNCHIRO_WEB is refused: this build serves only its embedded UI");
+        std::process::exit(2);
+    }
+}
+
 fn main() {
     let login = std::env::args().any(|a| a == "--login");
     #[allow(unused_mut)]
@@ -1641,11 +1651,8 @@ fn main() {
             std::process::exit(2);
         }
     }
-    #[cfg(not(all(debug_assertions, dev)))]
-    if std::env::var_os("NUNCHIRO_WEB").is_some() {
-        eprintln!("nunchiro: NUNCHIRO_WEB is refused: this build serves only its embedded UI");
-        std::process::exit(2);
-    }
+    refuse_web_override();
+    crash::install();
     // Gate-app-boot-front: a gate run records each time it becomes the active app, from before its event loop runs.
     if gate_run()
         && let Ok(home) = home()
@@ -1706,6 +1713,7 @@ fn main() {
             artifacts::artifact_lib_cards,          // v2-10c
             artifacts::artifact_open_with,          // v2-10c
             notify,
+            crash::window_crash,
             notification_permission,     // ticket 305
             ask_notification_permission, // ticket 316
             clear_notifications,         // ticket 372

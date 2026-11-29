@@ -700,6 +700,7 @@ fn an_owner_request_stays_fast_while_one_session_floods() {
             id: flood.id.clone(),
             text: "go\n".into(),
             composer: false,
+            unheard: false,
             seen: vec![],
         },
     )

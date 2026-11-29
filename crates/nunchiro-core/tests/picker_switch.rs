@@ -302,6 +302,7 @@ fn picker_owner_keys_wait_while_the_picker_is_open() {
         id: s.id.clone(),
         text: "x".into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     };
     assert_eq!(core.request(text).unwrap_err(), "model switch in progress");
@@ -348,6 +349,7 @@ fn picker_refuses_text_in_claude_input_box() {
         id: s.id.clone(),
         text: "half typed".into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     })
     .unwrap();
@@ -639,6 +641,7 @@ fn picker_codex_refuses_a_draft_in_its_input_box() {
         id: s.id.clone(),
         text: "half a thought".into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     })
     .unwrap();
@@ -676,6 +679,7 @@ fn picker_codex_refuses_when_its_input_box_is_not_found() {
         id: s.id.clone(),
         text: "half a thought".into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     })
     .unwrap();
@@ -1196,6 +1200,7 @@ fn picker_ultracode_types_one_effort_command() {
         id: session.id.clone(),
         text: "draft".into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     })
     .unwrap();
@@ -1317,6 +1322,7 @@ fn picker_fast_waits_for_the_first_reply_then_resumes() {
         text: "hi".into(),
         seen: vec![],
         composer: false,
+        unheard: false,
     })
     .unwrap();
     core.wait("typed", || core.screen(&s.id).contains("❯ hi"));
@@ -1440,6 +1446,7 @@ fn picker_fast_works_on_a_resumed_session_and_keeps_its_launch() {
         text: "hi".into(),
         seen: vec![],
         composer: false,
+        unheard: false,
     })
     .unwrap();
     core.wait("typed", || core.screen(&s.id).contains("❯ hi"));

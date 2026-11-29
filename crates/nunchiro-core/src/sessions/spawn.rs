@@ -189,8 +189,7 @@ impl Sessions {
             }
             _ => None,
         };
-        let token = store::new_id()? + &store::new_id()?;
-        crate::logs::register(&token, "session"); // v2-13a
+        let token = session_token()?;
         cmd.env("NUNCHIRO_SESSION", id);
         cmd.env("NUNCHIRO_TOKEN", &token);
         // v1b-07
@@ -644,6 +643,7 @@ impl Sessions {
             draft_home: None,
             take_back: false,
             turnover: None,
+            design_first: false,
             ran_mode: None,
             mode_state: None, // CHAT-MODELIST
             // V2.5-30: a resumed run keeps the session that started the run it continues.
@@ -1155,4 +1155,11 @@ fn claude_own_hooks(
 
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// A new session's token, registered so the logs mask it (v2-13a).
+pub(super) fn session_token() -> Result<String, String> {
+    let token = store::new_id()? + &store::new_id()?;
+    crate::logs::register(&token, "session");
+    Ok(token)
 }

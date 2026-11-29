@@ -18,6 +18,13 @@ pub struct Grants {
     pub granted: Vec<PathBuf>,
     #[serde(default)]
     pub removed: Vec<PathBuf>,
+    /// The send commands the owner named in this conversation (`send_command::named`): their runs go through an
+    /// Outbox card.
+    #[serde(default)]
+    pub commands: Vec<PathBuf>,
+    /// The run's start folder, kept with its send commands: a program there or in a granted folder is refused.
+    #[serde(default)]
+    pub start: Option<PathBuf>,
 }
 
 /// The run's grant file, beside its `--settings` file in the core's home (the seat cannot write there unasked).
@@ -60,7 +67,7 @@ pub fn named(text: &str, user_home: &Path, core_home: &Path) -> Vec<PathBuf> {
 }
 
 /// The paths the owner typed in `text` (`~/` expanded), outside `>` quote lines and ``` blocks.
-fn typed_paths(text: &str, user_home: &Path) -> Vec<PathBuf> {
+pub(crate) fn typed_paths(text: &str, user_home: &Path) -> Vec<PathBuf> {
     let mut fenced = false;
     let mut out = vec![];
     for line in text.lines() {
@@ -95,7 +102,10 @@ pub fn to_create(text: &str, user_home: &Path, core_home: &Path, held: &[PathBuf
             .components()
             .take_while(|c| !c.as_os_str().to_string_lossy().contains(['<', '>']))
             .collect();
-        if std::fs::symlink_metadata(&cut).is_ok() || cut.to_string_lossy().chars().any(unsafe_char)
+        // A `-` name would be asked for when made anyway (`dashed`): no grant for it.
+        if std::fs::symlink_metadata(&cut).is_ok()
+            || dashed(&cut)
+            || cut.to_string_lossy().chars().any(unsafe_char)
         {
             continue;
         }
@@ -356,7 +366,7 @@ pub fn tool_rules() -> String {
 /// The words of one simple shell command, each with whether it holds an unquoted `*` or `?`; `None` for anything the
 /// shell would read as more than words: a pipe, `;`, `&`, a redirect, `$`, a backquote, a subshell, `~`, a brace, a
 /// line break or a comment. Single quotes keep anything; double quotes keep text with no `$`, backquote or `\`.
-fn words(line: &str) -> Option<Vec<(String, bool)>> {
+pub(crate) fn words(line: &str) -> Option<Vec<(String, bool)>> {
     let (mut out, mut word, mut chars) = (vec![], None::<(String, bool)>, line.chars());
     while let Some(c) = chars.next() {
         match c {
@@ -536,9 +546,6 @@ fn grep_args<'a>(args: &'a [(String, bool)], paths: &mut Vec<&'a (String, bool)>
                 // -m only stops early: a count.
                 Some(("max-count", n)) => {
                     n.parse::<u64>().ok()?;
-                }
-                None if long == "max-count" => {
-                    it.next()?.0.parse::<u64>().ok()?;
                 }
                 None if long == "regexp" => {
                     if it.next()?.1 {
@@ -796,6 +803,7 @@ mod tests {
         Grants {
             granted: vec![inside.to_path_buf()],
             removed: vec![inside.join("inbox")],
+            ..Default::default()
         }
     }
 
@@ -967,6 +975,7 @@ mod tests {
         let grants = Grants {
             granted: vec![inside.clone()],
             removed: vec![],
+            ..Default::default()
         };
         let allow = |tool: &str, input: Value, g: &Grants| {
             matches!(decide(tool, &input, None, g), Some(Verdict::Allow(_)))
@@ -1048,6 +1057,7 @@ mod tests {
         let gone = Grants {
             granted: vec![],
             removed: vec![inside.clone()],
+            ..Default::default()
         };
         for tool in ["Read", "Write", "Edit"] {
             assert!(
@@ -1126,6 +1136,7 @@ mod tests {
         let grants = Grants {
             granted: vec![inside.clone()],
             removed: vec![],
+            ..Default::default()
         };
         let (i, o) = (inside.display().to_string(), outside.display().to_string());
         let run = |line: &str, cwd: &Path, g: &Grants| {
@@ -1145,7 +1156,6 @@ mod tests {
             format!("grep -m3 Subject {i}/inbox/a.eml"),
             format!("grep -im 2 -H Subject {i}/inbox/a.eml"),
             format!("grep --max-count=2 Subject {i}/inbox/a.eml"),
-            format!("grep --max-count 2 -e Subject {i}/inbox/a.eml"),
             format!("grep --ignore-case --regexp=x --count {i}/inbox/a.eml"),
             format!("cat -n {i}/inbox/a.eml"),
             format!("head -c 100 {i}/inbox/a.eml"),
@@ -1197,6 +1207,8 @@ mod tests {
             format!("grep --recursive Subject {i}/inbox"),
             format!("grep -rS x {i}/inbox"),
             format!("grep -m x Subject {i}/inbox/a.eml"),
+            // ugrep takes --max-count=N only: with a space it is refused, so it asks here too.
+            format!("grep --max-count 2 -e Subject {i}/inbox/a.eml"),
             format!("grep --max-count=-1 Subject {i}/inbox/a.eml"),
             format!("grep -A2 Subject {i}/inbox/a.eml"),
             format!("grep --include=x Subject {i}/inbox/a.eml"),
@@ -1284,6 +1296,7 @@ mod tests {
         let gone = Grants {
             granted: vec![],
             removed: vec![inside.clone()],
+            ..Default::default()
         };
         assert!(!run(&format!("cat {i}/inbox/a.eml"), &root, &gone));
         assert!(!run("ls", &inside, &gone));
@@ -1291,6 +1304,7 @@ mod tests {
         let nested = Grants {
             granted: vec![inside.clone()],
             removed: vec![inside.join("inbox")],
+            ..Default::default()
         };
         assert!(!run(&format!("cat {i}/inbox/a.eml"), &root, &nested));
         assert!(!run(&format!("grep -rl Subject {i}"), &root, &nested));
@@ -1332,6 +1346,7 @@ mod tests {
         let grants = Grants {
             granted: vec![root.join("run")],
             removed: vec![],
+            ..Default::default()
         };
         let r = root.join("run").display().to_string();
         let ask = |tool: &str, input: Value| {
@@ -1392,9 +1407,12 @@ mod tests {
         let h = home.display();
         assert!(to_create(&format!("make {h}/Fresh"), &home, &core, &docs).is_empty());
         assert!(to_create(&format!("make {r}/.hidden/x"), &home, &core, &held).is_empty());
+        // A name starting with `-` would be asked for anyway when made: no grant.
+        assert!(to_create(&format!("make {r}/-new/<x>"), &home, &core, &held).is_empty());
         let grants = Grants {
             granted: vec![run.join("inbox"), run.join("labels")],
             removed: vec![],
+            ..Default::default()
         };
         let allowed = |line: String| {
             matches!(

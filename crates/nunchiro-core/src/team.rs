@@ -265,8 +265,7 @@ pub enum Op {
     NotesRead {
         projects: Vec<PathBuf>,
     },
-    /// Project notes: `what` is `undo` (the start line's Undo), `on` (the place menu's Turn on), `approve` (the
-    /// direction) or `just-do-it` (design first off), for the place.
+    /// Project notes, for the place: `undo`, `on` (Turn on), `approve` (the direction) or `just-do-it`.
     Notes {
         what: String,
         project: PathBuf,
@@ -642,7 +641,7 @@ impl Team {
                     Some(_) => rules,
                     None => rules,
                 };
-                // The project notes' paths (never their content), once the place has them.
+                // The project notes, once the place has them: their paths and whose each decision is.
                 match crate::project_notes::paths_line(home, p, false) {
                     Some(notes) => format!("{rules} {notes}"),
                     None => rules,
@@ -1274,14 +1273,8 @@ pub(crate) fn open_seat(
             return Ok(None);
         }
         if let Some(task) = task {
-            // Design first (project_notes.rs): a lead's task waits as a new seat's start does, the lead's own place
-            // counted as well as the seat's. A schedule's is the user's and goes.
             if let Opener::Lead(caller) = &opener {
-                let mine = sessions.session_place(&caller.id).ok();
-                crate::project_notes::hold_start(
-                    &home,
-                    &[mine.into_iter().collect(), vec![session.project.clone()]].concat(),
-                )?;
+                crate::project_notes::hold_for(sessions, &caller.id, &session.project)?;
             }
             // A scheduled task to an open seat: marked first, as a new seat is (below).
             if let Opener::Schedule(schedule, _) = &opener {
@@ -1982,22 +1975,7 @@ pub fn window(
             fresh_lead(registry, &id, how, HANDOVER_WAIT).map(Opened::reply)
         }
         Op::TeamTurnover { session, how } => turnover::window(registry, &session, how),
-        Op::NotesRead { projects } => {
-            let places: Vec<PathBuf> = projects
-                .iter()
-                .filter_map(|p| fs::canonicalize(p).ok())
-                .collect();
-            Ok(Reply::ProjectNotes {
-                notes: places
-                    .iter()
-                    .filter_map(|p| crate::project_notes::view(home, p))
-                    .collect(),
-                off: places
-                    .into_iter()
-                    .filter(|p| crate::project_notes::is_off(home, p))
-                    .collect(),
-            })
-        }
+        Op::NotesRead { projects } => Ok(crate::project_notes::read_many(home, &projects)),
         Op::Notes { what, project } => {
             crate::project_notes::window(registry, home, &what, &project)
         }

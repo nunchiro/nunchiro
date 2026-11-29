@@ -476,31 +476,6 @@ pub(crate) const CLOSE_UNDO_MS: u64 = 10_000;
 /// Look v20 S1: an Outbox card's Undo after the core approved it.
 pub(crate) const OUTBOX_TOO_LATE: &str =
     "too late to undo: it was already approved, and the chief of staff is sending it";
-/// Milliseconds since the first call in this process: the monotonic elapsed time plus the largest lead the wall clock
-/// ever had over it. A Mac sleep stops `Instant` but not the wall clock, so it adds its length to the lead and ends the
-/// Undo window; the lead never shrinks, so a wall clock set back afterwards cannot run this clock backwards and widen
-/// the window. A core restart (clock back to 0) ends a pending close at `open`.
-// shortcut: a wall clock set forward ends a pending close early and stays in the lead (it only shortens the window);
-// upgrade only if users report lost Undos.
-pub(crate) fn close_clock() -> u64 {
-    static START: std::sync::OnceLock<(std::time::Instant, std::time::SystemTime)> =
-        std::sync::OnceLock::new();
-    let (mono, wall) =
-        START.get_or_init(|| (std::time::Instant::now(), std::time::SystemTime::now()));
-    static OFFSET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    clock_ms(
-        &OFFSET,
-        mono.elapsed().as_millis() as u64,
-        wall.elapsed().map_or(0, |d| d.as_millis() as u64),
-    )
-}
-/// The two elapsed times of `close_clock`, combined through the lead kept in `offset`; `wall` is 0 when the wall clock
-/// went back.
-fn clock_ms(offset: &std::sync::atomic::AtomicU64, mono: u64, wall: u64) -> u64 {
-    let lead = wall.saturating_sub(mono);
-    let kept = offset.fetch_max(lead, std::sync::atomic::Ordering::SeqCst);
-    mono + kept.max(lead)
-}
 /// A scrollback write waiting for `drain_scrollback`.
 enum Write {
     Save {
@@ -535,25 +510,10 @@ impl Sessions {
         self.revision.load(std::sync::atomic::Ordering::SeqCst) + self.queue.revision()
     }
     pub fn handle(&mut self, request: Request) -> Response {
-        // Project notes (project_notes.rs): the user's composer send and Ctrl+Enter are heard (a decision's source, "design
-        // it with me first"), once accepted. An agent's send never reaches here (`handle_agent` answers it).
-        let said = match &request {
-            Request::SendText {
-                id,
-                text,
-                composer: true,
-                unheard: false,
-                ..
-            }
-            | Request::SteerNow { id, text, .. } => Some((id.clone(), text.clone())),
-            _ => None,
-        };
+        // Project notes: the user's composer send and Ctrl+Enter, heard once accepted (project_notes.rs `said`).
+        let said = crate::project_notes::said(&request);
         let reply = self.handle_request(request);
-        if reply.is_ok()
-            && let Some((id, text)) = said
-        {
-            crate::project_notes::heard(self, &id, &text);
-        }
+        crate::project_notes::heard_if(self, said, reply.is_ok());
         reply
     }
     fn handle_request(&mut self, request: Request) -> Response {

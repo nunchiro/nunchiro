@@ -68,12 +68,7 @@ impl Sessions {
     ) -> Result<Launch, String> {
         if let Some(caller) = caller {
             // Design first (project_notes.rs): no seat of the place starts until the user approves a direction.
-            // The caller's own place counts whatever project the start names.
-            let mine = self.session_place(&caller.id).ok();
-            crate::project_notes::hold_start(
-                &self.home,
-                &[mine.into_iter().collect(), vec![start.project.clone()]].concat(),
-            )?;
+            crate::project_notes::hold_for(self, &caller.id, &start.project)?;
             let own = self.caller_account(caller, remote);
             match &start.account {
                 Some(label)

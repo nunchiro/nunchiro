@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
 mod ops;
 pub(crate) use ops::under;
-pub(crate) use ops::{RULES_USER_ONLY, Who};
 mod staff;
 pub(crate) use ops::*;
 use staff::known_account;

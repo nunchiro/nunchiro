@@ -1,5 +1,30 @@
 //! Ending sessions: close's checks, leave, stop, and dropping old Closed rows and their files.
 use super::*;
+/// Milliseconds since the first call in this process: the monotonic elapsed time plus the largest lead the wall clock
+/// ever had over it. A Mac sleep stops `Instant` but not the wall clock, so it adds its length to the lead and ends the
+/// Undo window; the lead never shrinks, so a wall clock set back afterwards cannot run this clock backwards and widen
+/// the window. A core restart (clock back to 0) ends a pending close at `open`.
+// shortcut: a wall clock set forward ends a pending close early and stays in the lead (it only shortens the window);
+// upgrade only if users report lost Undos.
+pub(crate) fn close_clock() -> u64 {
+    static START: std::sync::OnceLock<(std::time::Instant, std::time::SystemTime)> =
+        std::sync::OnceLock::new();
+    let (mono, wall) =
+        START.get_or_init(|| (std::time::Instant::now(), std::time::SystemTime::now()));
+    static OFFSET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    clock_ms(
+        &OFFSET,
+        mono.elapsed().as_millis() as u64,
+        wall.elapsed().map_or(0, |d| d.as_millis() as u64),
+    )
+}
+/// The two elapsed times of `close_clock`, combined through the lead kept in `offset`; `wall` is 0 when the wall clock
+/// went back.
+pub(super) fn clock_ms(offset: &std::sync::atomic::AtomicU64, mono: u64, wall: u64) -> u64 {
+    let lead = wall.saturating_sub(mono);
+    let kept = offset.fetch_max(lead, std::sync::atomic::Ordering::SeqCst);
+    mono + kept.max(lead)
+}
 impl Sessions {
     /// Ticket 1113: a current local lead reaches only its own place, including Home. Nothing a lead
     /// says about a target counts as no-work evidence; only this registry's untouched startup state does.

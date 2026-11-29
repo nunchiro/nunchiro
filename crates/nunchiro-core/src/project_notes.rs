@@ -874,6 +874,30 @@ pub(crate) fn hold_start(home: &Path, places: &[PathBuf]) -> Result<(), String> 
     Ok(())
 }
 
+/// `hold_start` for a session caller (a seat's start, or a lead's task to an open seat; a schedule's task is the
+/// user's and goes): its own place counts whatever project the start or task names.
+pub(crate) fn hold_for(
+    sessions: &crate::sessions::Sessions,
+    caller: &str,
+    project: &Path,
+) -> Result<(), String> {
+    let mine = sessions.session_place(caller).ok();
+    hold_start(
+        sessions.home(),
+        &[mine.into_iter().collect(), vec![project.to_path_buf()]].concat(),
+    )
+}
+/// The window's read of `projects`' notes: those that have them, and those the user turned off.
+pub(crate) fn read_many(home: &Path, projects: &[PathBuf]) -> crate::api::Reply {
+    let places: Vec<PathBuf> = projects
+        .iter()
+        .filter_map(|p| fs::canonicalize(p).ok())
+        .collect();
+    crate::api::Reply::ProjectNotes {
+        notes: places.iter().filter_map(|p| view(home, p)).collect(),
+        off: places.into_iter().filter(|p| is_off(home, p)).collect(),
+    }
+}
 /// What the user typed in the window's composer, by session, newest last (in memory only): a decision's source.
 static HEARD: Mutex<BTreeMap<String, std::collections::VecDeque<String>>> =
     Mutex::new(BTreeMap::new());
@@ -915,6 +939,32 @@ fn own_stretches(text: &str) -> Vec<String> {
     out
 }
 
+/// The user's own words in a request: a composer `send_text` (not a fork's, marked `unheard`) or Ctrl+Enter's
+/// `steer_now`. An agent's send never comes this way (`handle_agent` answers it), nor a room line or the core's prompt.
+pub(crate) fn said(request: &crate::api::Request) -> Option<(String, String)> {
+    use crate::api::Request;
+    match request {
+        Request::SendText {
+            id,
+            text,
+            composer: true,
+            unheard: false,
+            ..
+        }
+        | Request::SteerNow { id, text, .. } => Some((id.clone(), text.clone())),
+        _ => None,
+    }
+}
+/// `heard` of what `said` found, once the core accepted the request.
+pub(crate) fn heard_if(
+    sessions: &crate::sessions::Sessions,
+    said: Option<(String, String)>,
+    accepted: bool,
+) {
+    if accepted && let Some((id, text)) = said {
+        heard(sessions, &id, &text);
+    }
+}
 /// The user's message to a session from the window's composer (a `send_text` with `composer`, or Ctrl+Enter's
 /// `steer_now`), once the core accepted it: kept as the user's words, and a coordinator told "design it with me
 /// first" turns its place's design-first mode on and starts its notes. Nothing else is heard: not an agent's send, a

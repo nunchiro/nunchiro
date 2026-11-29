@@ -299,10 +299,10 @@ fn run() -> Result<(), String> {
     if args.first().map(String::as_str) == Some("outbox") {
         return outbox::run(&home, &args[1..]);
     }
-    // Ticket 990 slice i: the user's roles; a lead proposes one on a card.
+    // Ticket 990 slice i: the user's roles (m5 F2: a lead's proposal of a new one is retired).
     if args.first().map(String::as_str) == Some("role") {
-        let usage = "usage: nunchiro role list | propose \"<name>\" --job \"<what it does>\" --why \"<what you counted>\" [--kind claude|codex] [--model M] [--reviews]";
-        let mut request = Request::Role {
+        let usage = "usage: nunchiro role list";
+        let request = Request::Role {
             operation: args.get(1).cloned().unwrap_or_default(),
             role: None,
             name: None,
@@ -310,52 +310,10 @@ fn run() -> Result<(), String> {
         };
         match args.get(1).map(String::as_str) {
             Some("list") if args.len() == 2 => {}
-            Some("propose") => {
-                let name = args.get(2).ok_or(usage)?.clone();
-                let (mut job, mut why, mut kind, mut model, mut writes) =
-                    (String::new(), None, AgentKind::Claude, None, true);
-                let mut words = args[3..].iter();
-                while let Some(word) = words.next() {
-                    let mut value = || words.next().cloned().ok_or(usage);
-                    match word.as_str() {
-                        "--job" => job = value()?,
-                        "--why" => why = Some(value()?),
-                        "--model" => model = Some(value()?),
-                        "--reviews" => writes = false,
-                        "--kind" => {
-                            kind = match value()?.as_str() {
-                                "claude" => AgentKind::Claude,
-                                "codex" => AgentKind::Codex,
-                                _ => return Err(usage.into()),
-                            }
-                        }
-                        _ => return Err(usage.into()),
-                    }
-                }
-                request = Request::Role {
-                    operation: "propose".into(),
-                    role: Some(nunchiro_core::roles::Role {
-                        name,
-                        job,
-                        kind,
-                        model,
-                        effort: None,
-                        writes,
-                    }),
-                    name: None,
-                    why,
-                };
-            }
             _ => return Err(usage.into()),
         }
-        let proposed = args.get(1).map(String::as_str) == Some("propose");
         ensure_core(&home)?;
         match call(&home, request)? {
-            Reply::Roles { .. } if proposed => {
-                println!(
-                    "The user is asked on a card. End your turn; the answer arrives as a room message."
-                )
-            }
             Reply::Roles { roles } => {
                 for r in roles {
                     let does = if r.writes {

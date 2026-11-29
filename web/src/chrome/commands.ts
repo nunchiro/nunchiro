@@ -41,6 +41,7 @@ import { isRoomTab, roomOfTab } from '../room/room';
 import { closeTeamTab } from '../lead/team';
 import { closeSchedTab, NEW_SCHEDULE, openSchedules, SCHED_TAB } from '../schedule/schedules';
 import { closeHistTab, HIST_TAB, openHistory } from '../history/history';
+import { closeDigestTab, DIGEST_TAB } from '../digest/digest';
 import { BROWSER_TAB, closeBrowserTab as closeCentreBrowser, openBrowserTab } from '../pane/browser/view/centreTab'; // ticket 997 L1
 import { agentOff } from '../settings/agents/newDefaults';
 import { openDiff } from '../diff/Diff';
@@ -228,7 +229,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     { id: 'session.next', title: t('settings.keys.cmd.next'), run: () => cycle(1) },
     { id: 'session.prev', title: t('settings.keys.cmd.prev'), run: () => cycle(-1) },
     { id: 'tab.rename', title: t('settings.keys.cmd.rename'), enabled: !!current, run: () => current && setRenaming({ id: current.id, error: '' }) }, // v1a-41
-    { id: 'tab.close', title: t('settings.keys.cmd.close'), enabled: !!active || !!overlay, run: () => (overlay ? setOverlay(null) : isRoomTab(active) ? closeRoomTab(roomOfTab(active)!) : active === SCHED_TAB ? closeSchedTab() : active === HIST_TAB ? closeHistTab() : active === BROWSER_TAB ? closeCentreBrowser() : active && closeTab(active)) }, // v25f: with a modal open, ⌘W closes the modal, never the tab hidden behind it // needs 171: acts on the right-clicked tab (the menu makes it active first), else the active one
+    { id: 'tab.close', title: t('settings.keys.cmd.close'), enabled: !!active || !!overlay, run: () => (overlay ? setOverlay(null) : isRoomTab(active) ? closeRoomTab(roomOfTab(active)!) : active === SCHED_TAB ? closeSchedTab() : active === HIST_TAB ? closeHistTab() : active === DIGEST_TAB ? closeDigestTab() : active === BROWSER_TAB ? closeCentreBrowser() : active && closeTab(active)) }, // v25f: with a modal open, ⌘W closes the modal, never the tab hidden behind it // needs 171: acts on the right-clicked tab (the menu makes it active first), else the active one
     // Absent (not greyed) with one tab. One Undo restores them all.
     ...(tabs.length > 1 ? [{ id: 'tab.close.others', title: t('settings.keys.cmd.closeOthers'), run: () => active && closeTabs(tabs.filter((id) => id !== active)) }] : []),
     // v25-tab-menu-close (ticket 215 B20): the right-clicked tab is the active one when these run. Greyed (not absent) when nothing would close.

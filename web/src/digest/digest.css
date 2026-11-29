@@ -1,0 +1,119 @@
+/* Lead structure m5 F3: the Digest page (mockup docs/design/lead-structure-m5, F3 frame 1). Read once; never the
+   needs-you colour. */
+.dgv {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sp-12) var(--sp-16);
+  background: var(--panel);
+  font-size: var(--fs-13);
+  line-height: 1.4;
+}
+.dg-h {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+.dg-h h2 {
+  margin: 0;
+  font-size: var(--fs-15);
+}
+.dg-m,
+.dg-sec h3 small,
+.dg-foot,
+.dg-empty,
+.dg-at {
+  color: var(--muted);
+  font-size: var(--fs-12);
+  font-weight: 400;
+}
+.dg-sp {
+  flex: 1;
+}
+.dg-figs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-16);
+  color: var(--muted);
+}
+.dg-figs b {
+  color: var(--text);
+  font-size: var(--fs-16);
+}
+.dg-cards {
+  margin-left: auto;
+}
+.dg-sec h3 {
+  margin: var(--sp-8) 0 var(--sp-4);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.dg-line {
+  display: grid;
+  grid-template-columns: 3.2em auto 1fr auto;
+  align-items: baseline;
+  gap: var(--sp-8);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-6);
+}
+.dg-line:hover {
+  background: var(--hover);
+}
+.dg-line:not([data-wrong]) .dg-t {
+  grid-column: 2 / 4;
+}
+.dg-bad {
+  color: var(--bad-text);
+  font-weight: 700;
+}
+.dg-t {
+  min-width: 0;
+}
+.dg-acts {
+  display: flex;
+  gap: var(--sp-8);
+  white-space: nowrap;
+}
+.dg-a {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link-text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.dg-a:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.dg-brief {
+  margin: 0;
+  white-space: pre-wrap;
+}
+/* Settings > General > What comes to you: a kind that is always a card shows a lock instead of a switch. */
+.dg-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+/* Home's Digest row: read, it says how many lines are new; never the needs-you colour. */
+.dg-row-new {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+/* A task whose stall went to the Digest: red on its row, once the retry did not help. */
+.dg-task-wrong {
+  color: var(--bad-text);
+}

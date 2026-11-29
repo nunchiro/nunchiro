@@ -41,13 +41,14 @@ impl Sessions {
                     continue;
                 };
                 match last.result {
-                    Some(crate::schedule::Outcome::Failed) if crate::schedule::first_failure(&e.id) => {
+                    Some(crate::schedule::Outcome::Failed) if crate::schedule::retry_after(&id) => {
                         self.schedule_reruns.push(e.id.clone())
                     }
                     Some(crate::schedule::Outcome::Failed) => {
                         self.failed_run_card(&e.id, last.reason.as_deref().unwrap_or_default())
                     }
-                    Some(crate::schedule::Outcome::Finished) => crate::schedule::finished(&e.id),
+                    // Done: the mark is forgotten.
+                    Some(crate::schedule::Outcome::Finished) => _ = crate::schedule::retry_after(&id),
                     _ => {}
                 }
             }

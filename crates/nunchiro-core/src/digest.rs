@@ -210,3 +210,104 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
         brief: i.brief.filter(|b| b.at >= since),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn item(id: &str, text: &str, owner: serde_json::Value) -> Decision {
+        serde_json::from_value(json!({
+            "id": id, "session_id": "s", "scope": "owner", "kind": "owner", "text": text, "choices": [],
+            "sources": ["owner"], "observed_at": 50, "actionable": true, "reconciled": false,
+            "hook_event_id": null, "owner": owner,
+        }))
+        .unwrap()
+    }
+    fn inputs(owner: Vec<Decision>, modes: BTreeMap<String, String>) -> Inputs {
+        Inputs {
+            owner,
+            modes,
+            shows: "first".into(),
+            runs: vec![],
+            brief: None,
+        }
+    }
+    fn bot() -> Decision {
+        item(
+            "i-bot",
+            "make the bot Notes: release notes came back 3 times",
+            json!({"type":"bot","name":"Notes","job":"j","why":"w","from":"Dalsu","place":"/p"}),
+        )
+    }
+    fn session_close() -> Decision {
+        item(
+            "i-close",
+            "Close x · p: done",
+            json!({"type":"session_close","from":"","target":"t","label":"x","place":"/p","why":"done"}),
+        )
+    }
+
+    /// The page is the core's own: tasks and owner items make it, with no bot and no brief.
+    #[test]
+    fn the_digest_is_built_with_no_bot() {
+        let task: Task = serde_json::from_value(json!({
+            "id": "t1", "place": "/p", "title": "Keyboard map", "created": 1, "updated": 60,
+            "merge": {"revision": "r", "at": 40, "into": "settings-search"},
+            "closed": {"at": 41, "how": "merged"},
+            "review": {"revision": "r", "pass": true, "by": "s9", "name": "Reviewer", "at": 30},
+        }))
+        .unwrap();
+        let old: Task = serde_json::from_value(json!({
+            "id": "t2", "place": "/p", "title": "Old", "created": 1, "updated": 2,
+            "review": {"revision": "r", "pass": false, "by": "s9", "name": "Reviewer", "at": 5},
+        }))
+        .unwrap();
+        let d = build(&[task, old], inputs(vec![], modes(None)), 10);
+        assert_eq!(
+            d.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+            [
+                "Reviewer passed Keyboard map",
+                "Merged by your rules: Keyboard map into settings-search"
+            ]
+        );
+        assert_eq!((d.counts.merged, d.counts.reviews, d.counts.passed), (1, 1, 1));
+        assert!(d.brief.is_none());
+        assert_eq!(d.shows, "first");
+    }
+
+    /// A moved kind is a line, not a card; set back to Card by the user it is a card again. Kinds that cannot be
+    /// undone or go outside are always cards.
+    #[test]
+    fn a_moved_kind_is_a_line_until_the_user_sets_card() {
+        let d = build(&[], inputs(vec![bot(), session_close()], modes(None)), 0);
+        assert_eq!(d.lines.len(), 1);
+        assert_eq!(
+            (d.lines[0].group.as_str(), d.lines[0].item.as_deref(), d.lines[0].kind.as_deref()),
+            ("suggestions", Some("i-bot"), Some("bot"))
+        );
+        assert_eq!(d.cards, 1, "the session close stays a card");
+        let card = modes(Some(&json!({"suggestions": "card"})));
+        assert!(!in_digest(&bot(), &card) && in_digest(&bot(), &modes(None)));
+        let d = build(&[], inputs(vec![bot(), session_close()], card), 0);
+        assert!(d.lines.is_empty());
+        assert_eq!(d.cards, 2);
+        // A new schedule an agent proposes is always a card; only a failed run is a line (under Went wrong).
+        let add = item(
+            "i-add",
+            "add",
+            json!({"type":"schedule","change":"add","run":{"kind":"claude","project":"/p","label":"x"},
+                   "when":{"at":"09:00","daily":true},"place":"/p","line":"x"}),
+        );
+        let failed = item(
+            "i-failed",
+            "run the schedule again",
+            json!({"type":"schedule","change":"failed","id":"e1","run":{"kind":"claude","project":"/p","label":"x"},
+                   "when":{"at":"09:00","daily":true},"place":"/p","line":"x","reason":"no"}),
+        );
+        assert!(!in_digest(&add, &modes(None)));
+        let d = build(&[], inputs(vec![add, failed], modes(None)), 0);
+        assert_eq!((d.cards, d.lines.len(), d.counts.wrong), (1, 1, 1));
+        assert!(d.lines[0].wrong);
+    }
+}

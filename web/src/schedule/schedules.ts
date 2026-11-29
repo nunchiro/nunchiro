@@ -10,6 +10,7 @@ import { isLevel, LEVELS, ownLevel, type Level } from '../lead/level';
 import { isRoomTab } from '../room/room';
 import { BROWSER_TAB } from '../pane/browser/view/centreTab';
 import { HIST_TAB } from '../history/history';
+import { DIGEST_TAB } from '../digest/digest';
 import { defineSetting, useFeatureSetting, writeFeature } from '../settings/useFeatureSetting';
 import type { Decision } from '../types';
 
@@ -57,7 +58,7 @@ export const SCHED_TAB = 'schedules:';
 /** ⌘W on the Schedules tab: the widget goes back to the side, closed. */
 export const closeSchedTab = () => writeFeature(SCHED_AT, {});
 /** A tab that is a view of its own, with no session and no composer under it (the Room, Team and Schedules tabs). */
-export const isViewTab = (id: string | null) => isRoomTab(id) || id === SCHED_TAB || id === BROWSER_TAB || id === HIST_TAB; // ticket 997 L1: the browser tab too; ticket 1022: History
+export const isViewTab = (id: string | null) => isRoomTab(id) || id === SCHED_TAB || id === BROWSER_TAB || id === HIST_TAB || id === DIGEST_TAB; // ticket 997 L1: the browser tab too; ticket 1022: History; m5 F3: the Digest
 
 // An ask to show the widget (the bar icon, a failed run on Home, the Settings search), with the row to open in it.
 // The rails answer it (side or tab); the centre strip answers `showSchedTab` once the tab is drawn.

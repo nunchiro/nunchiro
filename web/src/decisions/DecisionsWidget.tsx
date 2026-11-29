@@ -21,6 +21,7 @@ import { GoalCard } from '../lead/GoalCard';
 import { OutboxCard } from '../lead/OutboxCard';
 import { ScheduleCard } from '../schedule/ScheduleCard';
 import { CapCard } from '../lead/CapCard';
+import { DigestCards } from '../digest/DigestView';
 import { PermissionSheet } from '../approval/PermissionSheet';
 
 /** A jump from a decision row: the session to show first, and a number that changes with each jump. */
@@ -296,6 +297,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const count = waitingCount(sessions, owner);
   return (
     <div ref={root} className="dw" data-widget-body="decisions">
+      {core && <DigestCards core={core} t={t} />}
       {count === 0 && !setups.length ? (
         <p className="dw-empty">{t('decisions.none')}</p>
       ) : (

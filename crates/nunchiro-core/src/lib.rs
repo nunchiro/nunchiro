@@ -12,8 +12,10 @@ mod agent_update; // ticket 358
 pub mod api;
 pub mod codex_reset; // needs 225
 mod dirfd; // ticket 452
+pub mod folder_grant; // the Assistant's folders, given in the owner's message
 pub mod home_lock; // ticket 1002 lane 1: the Home seat lock
 pub mod outward; // ticket 1130 S1: outward actions ask in every session
+pub mod send_command; // a send command the owner named runs only through its Outbox card
 pub(crate) mod session_context;
 pub mod usage; // v2-2c
 pub mod user_commands; // ticket-98
@@ -52,6 +54,7 @@ pub mod room; // ticket 571
 pub mod server;
 mod sessions;
 pub mod start_secrets; // ticket 457
+pub(crate) mod stop;
 mod store;
 /// The sessions.json versions this core writes (`nunchiro diagnose` reads the same ones).
 pub use store::{TOKEN_VERSION as STORE_TOKEN_VERSION, VERSION as STORE_VERSION};
@@ -94,9 +97,11 @@ pub mod tree;
 // ticket 276
 pub mod extensions;
 // v2-10c
+mod judge; // the user's judge, sandboxed, never with the owner's authority
 pub mod ledger; // ticket 990 slice g: the job ledger
 pub mod libs;
 pub mod notes; // ticket 990 slice h: accepted notes
+mod playbook; // the user's rules as a file in the project; an agent's edit waits for the user
 pub mod roles; // ticket 990 slice i: the user's roles
 // v2-5a
 pub mod firstrun;

@@ -25,6 +25,11 @@ declare module '../index' {
     "palette.list": true;
     "palette.placeholder": true;
     "palette.empty": true;
+    "palette.sessions.more": true;
+    "palette.scopes": true;
+    "palette.scope.commands": true;
+    "palette.scope.sessions": true;
+    "palette.scope.settings": true;
     "palette.unavailable": true;
     "palette.cardOnly": true;
     "palette.why.noProject": true;
@@ -148,6 +153,11 @@ export const en = {
   "palette.list": "Commands",
   "palette.placeholder": "Commands · sessions · settings",
   "palette.empty": "Nothing matched",
+  "palette.sessions.more": "Go to session… · {n}",
+  "palette.scopes": "Search in",
+  "palette.scope.commands": "commands",
+  "palette.scope.sessions": "sessions",
+  "palette.scope.settings": "settings",
   "palette.unavailable": "Not available here",
   "palette.cardOnly": "Works on a card: use the card menu on the Board",
   "palette.why.noProject": "Open a session in a project first",

@@ -236,6 +236,15 @@ impl Sessions {
     pub(crate) fn home(&self) -> &Path {
         &self.home
     }
+    /// The extra arguments session `id` was launched with (`None` when not known: restored from disk or a resume), for a
+    /// start that replaces it with no wider arguments (a coordinator's turnover).
+    pub(crate) fn launch_args(&self, id: &str) -> Option<Vec<String>> {
+        self.entries.get(id).and_then(|e| e.args.clone())
+    }
+    /// The Home seat mode in Settings, as the owner set it (the most a seat of it may get).
+    pub(crate) fn home_mode(&self) -> crate::home_lock::Mode {
+        crate::home_lock::mode(self.settings.features.get(crate::home_lock::MODE_KEY))
+    }
     /// True once the owner's Stop or an exit ran: nothing starts after it.
     pub(crate) fn stopped(&self) -> bool {
         self.left || self.halted
@@ -256,7 +265,11 @@ impl Sessions {
                     | queue::OwnerAsk::Stall { place, .. } // ticket 1004
                     | queue::OwnerAsk::Tidy { place, .. } // ticket 1005
                     | queue::OwnerAsk::Cap { place, .. } // ticket 1099
+                    | queue::OwnerAsk::Playbook { place, .. }
+                    | queue::OwnerAsk::GoalEnd { place, .. }
+                    | queue::OwnerAsk::Budget { place, .. }
                     | queue::OwnerAsk::Bot { place, .. }
+                    | queue::OwnerAsk::Trigger { place, .. }
                     | queue::OwnerAsk::SessionClose { place, .. }, // ticket 1113
                 ) => place.clone(),
                 _ => continue,
@@ -382,7 +395,12 @@ impl Sessions {
                 .is_some_and(|p| p.input_blocked());
         meta.completion_seq = meta.attention.completion_seq;
         // Ticket 286: a shell left after its agent quit has no agent footer and answers nothing.
-        let shell_left = self.entries.get(&meta.id).is_some_and(|e| e.agent_ended);
+        // Shown only once its card is judged (`card_judged`, at most `ENDED_MARK_WAIT`): before, a crash read as a
+        // finished turn (a done row, a "Just finished" line), then as failed.
+        let shell_left = self
+            .entries
+            .get(&meta.id)
+            .is_some_and(|e| e.agent_ended && e.card_due.is_none());
         meta.agent_ended = shell_left;
         let live = meta.state == SessionState::Running && !shell_left;
         // CHAT-PERMCHIP: read from the live screen, never stored. S9: read once per screen change, not per snapshot.
@@ -475,6 +493,7 @@ impl Sessions {
         let blocked = crate::delivery::blocked(&meta.pending);
         meta.draft_home = self.drafts_home.get(&meta.id).cloned(); // home.rs
         meta.take_back = live && self.taken_back_row(&meta.id).is_some(); // home.rs
+        meta.turnover = crate::team::turnover::shown(&self.home, &meta.id);
         // Type in terminal: the agent's box is on a current screen and nothing asks.
         meta.at_box = live
             && !blocked

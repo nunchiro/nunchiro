@@ -127,7 +127,7 @@ pub(crate) fn serve(
             Ok(())
         } else {
             Err(format!(
-                "only the lead of a place or the user may {what} a task"
+                "only the coordinator of a place or the user may {what} a task"
             ))
         }
     };
@@ -145,6 +145,16 @@ pub(crate) fn serve(
             .lead
             .as_ref()
             .is_some_and(|l| team.lead_of(None).is_some_and(|t| t.id == *l));
+    // A task's review is never its own leader's: the place's coordinator, the task's lead, or that lead's live seat.
+    let leads_it = |t: &Task, session: &str| -> Result<bool, String> {
+        let sessions = lock()?;
+        let coordinator = sessions.coordinator_key(&t.place);
+        let keys = [coordinator.as_deref(), t.lead.as_deref()];
+        Ok(keys
+            .into_iter()
+            .flatten()
+            .any(|k| k == session || sessions.seat_of(k).as_deref() == Some(session)))
+    };
     let named = |id: &Option<String>| -> Result<Task, String> {
         let id = id
             .as_deref()
@@ -302,7 +312,7 @@ pub(crate) fn serve(
         "ask-cap" => {
             let (Some(session), true) = (&who.session, who.decides) else {
                 return Err(
-                    "only the lead of a place asks the user to change its live seats".into(),
+                    "only the coordinator of a place asks the user to change its live seats".into(),
                 );
             };
             let place = who.place.clone().ok_or("no place for this session")?;
@@ -371,6 +381,13 @@ pub(crate) fn serve(
             });
         }
         "list" => {
+            // The invariant: an edit of playbook.toml made outside Settings waits for the user's card.
+            // A playbook problem never fails the list: it is logged.
+            if let Some(place) = who.place.as_deref()
+                && let Err(e) = lock()?.playbook_check(place)
+            {
+                eprintln!("playbook check for {} skipped: {e}", place.display());
+            }
             let mut tasks = ledger.list()?;
             // A task whose approved commit is in the project is closed here, not when its lead gets to say done
             // (real-app look 11-17: a merged task read "merge" for minutes while the lead worked on the next one).
@@ -392,7 +409,10 @@ pub(crate) fn serve(
                 .collect();
             return Ok(crate::api::Reply::Tasks {
                 tasks: views(registry, &home, tasks)?,
-                place: who.place.as_deref().map(|p| ledger.place(p)),
+                place: who.place.as_deref().map(|p| Place {
+                    judge_found: judge_default(p),
+                    ..ledger.place(p)
+                }),
             });
         }
         "show" => {
@@ -456,6 +476,382 @@ pub(crate) fn serve(
                 .brief(&task.id, seat, &ask.text, now)
                 .map(|text| crate::api::Reply::Text { text });
         }
+        // A goal run (mockup lead-structure-m1 F3). The coordinator drafts the direction; the user alone sets its judge
+        // and presses Start; the coordinator ends it with goal-done, which the core refuses while the judge fails.
+        "direction" => {
+            decides("direct")?;
+            let place = who.place.clone().ok_or("no place for this session")?;
+            let by = who.session.clone().unwrap_or_else(|| "user".into());
+            let head = head_of(&place);
+            // The commits since the user last accepted the checkout that are not exactly reviewed merges: the card
+            // lists them (its Start accepts them); under act, then report, the run's end refuses them.
+            let granted = granted_of(&ledger, &place)?;
+            let trusted = ledger.place(&place).trusted;
+            // Listed up to the HEAD the card shows, read once above.
+            let bad = match (&trusted, &head) {
+                // A history the listing cannot read is said on the card, never shown as nothing to accept.
+                (Some(t), Some(h)) => goal::unreviewed(&place, t, h, &granted)
+                    .unwrap_or_else(|e| vec![(String::new(), e)]),
+                _ => vec![],
+            };
+            let now_is = ledger.set_rule(&place, |p| {
+                // With no trusted point there is nothing to check a run from: under act, then report it waits on a
+                // card too, whose Start accepts the checkout as it is.
+                let mut rules = p.clone();
+                if trusted.is_none() || super::budget::day_out(p, now) {
+                    rules.unattended = "card".into();
+                }
+                let mut d = goal::draft(
+                    &rules,
+                    &by,
+                    &ask.text,
+                    &ask.accept,
+                    ask.due.as_deref(),
+                    now,
+                    &crate::usage::local_offset,
+                )?;
+                // Started at once (act, then report): it checks from the trusted point. A card shows the checkout as
+                // it is now, and its Start accepts it.
+                if d.started.is_some() {
+                    d.base = trusted.clone();
+                } else {
+                    d.shown = head.clone();
+                    d.untrusted = trusted.is_none();
+                    (d.unreviewed, d.unreviewed_count) = goal::listed(&bad);
+                }
+                p.direction = Some(d);
+                Ok(())
+            })?;
+            crate::events::tasks(&place);
+            let Some(d) = now_is.direction.as_ref() else {
+                unreachable!("set just above");
+            };
+            // A room line, so the window draws the card (or the report) now, and the log keeps it.
+            // One statement per lock: a guard held in the `if let` would deadlock the second.
+            let lead = lock()?.coordinator_key(&place);
+            if let Some(lead) = lead {
+                let body = format!(
+                    "{} drafted a goal run's direction: \"{}\".{}",
+                    who.name,
+                    d.goal,
+                    if d.report {
+                        " It started at once (act, then report)."
+                    } else {
+                        " It waits for the user's Start."
+                    }
+                );
+                lock()?.team_note(
+                    &place,
+                    &lead,
+                    who.session.as_deref(),
+                    body,
+                    crate::room::TeamNote {
+                        what: "direction".into(),
+                        worktree: None,
+                        name: None,
+                        branch: None,
+                        merged: None,
+                        seat: None,
+                    },
+                );
+            }
+            return Ok(crate::api::Reply::Text {
+                text: if d.report {
+                    "The goal run starts now: the user's rules say act, then report, so this direction is posted as your report. Staff and run it."
+                    .to_string()
+                } else if d.untrusted && now_is.unattended == "act" {
+                    "The direction waits on the user's card, though the rules say act, then report: the user has not accepted this checkout yet, so there is no point to check the run from. No seat starts before they press Start. End your turn now: their Start comes as a line in your room."
+                    .to_string()
+                } else {
+                    "The direction waits on the user's card; no seat starts before they press Start. End your turn now: their Start comes as a line in your room."
+                    .to_string()
+                },
+            });
+        }
+        // The user's way out of a run whose judge cannot pass, or a card they do not want: the direction goes.
+        "direction-drop" => {
+            if who.session.is_some() {
+                return Err("only the user sets a goal run's judge and starts it".into());
+            }
+            let place = who
+                .place
+                .as_deref()
+                .ok_or("name the project with --project")?;
+            let now_is = ledger.set_rule(place, |p| {
+                p.direction = None;
+                Ok(())
+            })?;
+            crate::events::tasks(place);
+            return Ok(crate::api::Reply::Tasks {
+                tasks: vec![],
+                place: Some(now_is),
+            });
+        }
+        // The user's Start of the draft they read (`id`: its `at`), with every field as the card showed it or the user
+        // left it (`text` goal, `accept` done lines, `due` stop time, `why` the judge as Settings writes it).
+        "direction-start" => {
+            if who.session.is_some() {
+                return Err("only the user sets a goal run's judge and starts it".into());
+            }
+            let place = who
+                .place
+                .as_deref()
+                .ok_or("name the project with --project")?;
+            let at: u64 = ask
+                .id
+                .as_deref()
+                .and_then(|i| i.parse().ok())
+                .ok_or("name the direction you read (its id, `task list --json` shows it)")?;
+            let head = start_head(registry, &ledger, place, now)?;
+            let now_is = ledger.set_rule(place, |p| {
+                let d = p
+                    .direction
+                    .as_ref()
+                    .filter(|d| d.waits())
+                    .ok_or("no direction waits here")?;
+                let rules = p.clone();
+                let resolve = |j: &str| {
+                    let mut probe = rules.clone();
+                    rule(&mut probe, "judge", j, None)?;
+                    Ok(judge_of(&probe, place))
+                };
+                // The window sends every field (`all`); the user's shell starts the draft as `task list` showed it.
+                let (goal, done, stop, judge) = if ask.all {
+                    (
+                        ask.text.clone(),
+                        ask.accept.clone(),
+                        ask.due.clone().unwrap_or_default(),
+                        ask.why.clone().unwrap_or("default".into()),
+                    )
+                } else {
+                    (
+                        d.goal.clone(),
+                        d.done.clone(),
+                        d.stop.clone().unwrap_or_default(),
+                        d.judge.clone().unwrap_or("default".into()),
+                    )
+                };
+                let seen = goal::Seen {
+                    at,
+                    goal: &goal,
+                    done: &done,
+                    stop: &stop,
+                    judge: &judge,
+                };
+                if d.shown.is_none() {
+                    return Err(
+                        "the checkout could not be read when this card was drafted; draft again"
+                            .into(),
+                    );
+                }
+                if head != d.shown {
+                    return Err("the checkout moved since this card; draft again".into());
+                }
+                let mut started = goal::start(d, &seen, resolve, now, &crate::usage::local_offset)?;
+                // Start accepts the checkout the card showed: the trusted point moves there.
+                started.base = head.clone();
+                p.trusted = head.clone();
+                p.direction = Some(started);
+                Ok(())
+            })?;
+            crate::events::tasks(place);
+            // The registry lock is taken twice, one statement each: a guard held in the `if let` would deadlock.
+            let lead = lock()?.coordinator_key(place);
+            if let (Some(lead), Some(d)) = (lead, &now_is.direction) {
+                let judge = run_judge_of(&now_is, place);
+                lock()?.team_note(
+                    place,
+                    &lead,
+                    None,
+                    format!(
+                        "The user pressed Start. {}",
+                        goal::sentence(d, judge.as_deref())
+                    ),
+                    crate::room::TeamNote {
+                        what: "goal-start".into(),
+                        worktree: None,
+                        name: None,
+                        branch: None,
+                        merged: None,
+                        seat: None,
+                    },
+                );
+            }
+            return Ok(crate::api::Reply::Tasks {
+                tasks: vec![],
+                place: Some(now_is),
+            });
+        }
+        "goal-done" => {
+            decides("end the goal run of")?;
+            let place = who.place.clone().ok_or("no place for this session")?;
+            let rules = ledger.place(&place);
+            if !rules.direction.as_ref().is_some_and(goal::Direction::runs) {
+                return Err("no goal run is under way here".into());
+            }
+            // The judge kept with the run at its Start runs in the project's checkout, where the run's work has merged,
+            // at its committed HEAD (judge.rs: sandboxed, never as the owner, refused if the checkout is dirty or the
+            // run changes it). The end binds to the run read here.
+            let d = rules
+                .direction
+                .clone()
+                .ok_or("no goal run is under way here")?;
+            // No judge: the coordinator's word alone ends nothing; the user ends the run on a card (or ends it here).
+            let Some(judge) = run_judge_of(&rules, &place) else {
+                if let Some(session) = &who.session {
+                    lock()?.ask_goal_end(session, &place, &d)?;
+                    return Ok(crate::api::Reply::Text {
+                        text: "No judge is set for this run, so the user ends it: a card asks them now. End your turn; their answer comes as a line in your room.".into(),
+                    });
+                }
+                ledger.set_rule(&place, |p| {
+                    let now_d = p
+                        .direction
+                        .as_ref()
+                        .ok_or("the run changed while the judge ran: nothing was ended")?;
+                    p.direction = Some(goal::end(now_d, d.at, d.started, None, now)?);
+                    Ok(())
+                })?;
+                crate::events::tasks(&place);
+                return Ok(crate::api::Reply::Text {
+                    text: "The goal run ended without a judge.".into(),
+                });
+            };
+            // What the judge measures is only reviewed work: every commit since the run's start, up to the one the judge
+            // runs on (read once here; the judge refuses a checkout that is not exactly it), brings in reviewed work.
+            let head = crate::process::git_read(
+                &place,
+                &["rev-parse", "HEAD"],
+                std::time::Duration::from_secs(10),
+            )?;
+            let commit = String::from_utf8_lossy(&head).trim().to_string();
+            let granted = granted_of(&ledger, &place)?;
+            goal::reviewed(
+                &place,
+                d.base.as_deref(),
+                &commit,
+                &granted,
+                rules.unattended == "act",
+            )?;
+            let judged = {
+                let name = place.file_name().unwrap_or_default().to_string_lossy();
+                let log = home.join("judge").join(format!("goal-{name}.log"));
+                let tree = crate::judge::Tree {
+                    repo: place.clone(),
+                    commit: commit.clone(),
+                };
+                crate::judge::run(&judge, &[tree], &home, crate::judge::LIMIT, &log)?;
+                Some(commit)
+            };
+            ledger.set_rule(&place, |p| {
+                let now_d = p
+                    .direction
+                    .as_ref()
+                    .ok_or("the run changed while the judge ran: nothing was ended")?;
+                p.direction = Some(goal::end(now_d, d.at, d.started, judged.clone(), now)?);
+                Ok(())
+            })?;
+            crate::events::tasks(&place);
+            return Ok(crate::api::Reply::Text {
+                text: format!(
+                    "The goal run is done: the judge passed on {}. Report it to the user in a few lines.",
+                    judged
+                        .as_deref()
+                        .map(|c| &c[..c.len().min(12)])
+                        .unwrap_or_default()
+                ),
+            });
+        }
+        // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
+        // changes them, so a session's request is refused before anything is read.
+        op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended"
+        | "small-fixes" | "turn-budget" | "run-budget" | "day-budget" | "playbook-file") => {
+            if who.session.is_some() {
+                return Err(RULES_USER_ONLY.into());
+            }
+            let place = who
+                .place
+                .as_deref()
+                .ok_or("name the project with --project")?;
+            // "Open as file": the file is written from the rules in force when it is not there yet.
+            if op == "playbook-file" {
+                let now_is = ledger.place(place);
+                if !crate::playbook::path(place).exists() {
+                    crate::playbook::written(place, &now_is);
+                }
+                return Ok(crate::api::Reply::Text {
+                    text: crate::playbook::path(place).display().to_string(),
+                });
+            }
+            let text = ask.text.trim();
+            // The coordinator: a session of this place, or none. The live seat of the place's lead bot is no stored
+            // session: the lead bot coordinates when none is named, so its seat clears the choice.
+            let coordinator = if op == "coordinator" {
+                let sessions = lock()?;
+                let team = crate::team::Team::open(&home);
+                let lead = team.lead_of(team.place(place).as_deref()).map(|t| t.id);
+                match text {
+                    "" => None,
+                    id if lead.is_some_and(|l| sessions.seat_of(&l).as_deref() == Some(id)) => None,
+                    id if sessions.session_place(id)? == place => Some(id.to_string()),
+                    _ => return Err("that session works in another project".into()),
+                }
+            } else {
+                None
+            };
+            // A place's first coordinator: the user accepts the checkout as it is, and a goal run's end checks the commits
+            // after it. Later, only a card's Start (after it listed the commits) moves the point.
+            let head = (op == "coordinator").then(|| head_of(place)).flatten();
+            let now_is = ledger.set_rule(place, |p| {
+                if op == "coordinator" {
+                    p.coordinator_gone = None;
+                    p.trusted = p.trusted.take().or(head.clone());
+                }
+                rule(p, op, text, coordinator)
+            })?;
+            crate::events::tasks(place);
+            let lead = lock()?.coordinator_key(place);
+            // Naming a coordinator gives it every open task of the place, however the role got here (a move, an
+            // Undo, a pass through none, a closed session).
+            if op == "coordinator"
+                && let Some(to) = lead.as_deref()
+            {
+                ledger.rekey(place, to)?;
+            }
+            if let Some(lead) = lead {
+                let name = place.file_name().unwrap_or_default().to_string_lossy();
+                let body = if op == "coordinator" {
+                    coordinator_line(&name, &now_is, place)
+                } else {
+                    format!(
+                        "The user changed a rule here. {}",
+                        rule_sentences(&now_is, place)
+                    )
+                };
+                lock()?.team_note(
+                    place,
+                    &lead,
+                    None,
+                    body,
+                    crate::room::TeamNote {
+                        what: op.into(),
+                        worktree: None,
+                        name: None,
+                        branch: None,
+                        merged: None,
+                        seat: None,
+                    },
+                );
+            }
+            // The coordinator is no rule of the file: naming one leaves the project's files alone.
+            if op != "coordinator" {
+                crate::playbook::written(place, &now_is);
+            }
+            return Ok(crate::api::Reply::Tasks {
+                tasks: vec![],
+                place: Some(now_is),
+            });
+        }
         // Slice i: the user's choices for this place (`text`): `way` solo|team|strict, `grant` ask|edits. The
         // place's lead hears a new way in the room.
         op @ ("way" | "grant" | "auto" | "cap" | "account" | "merge-ask") => {
@@ -516,7 +912,7 @@ pub(crate) fn serve(
                     if now_is.ask_merge {
                         "The user wants a merge card again before task work merges here: `nunchiro task ask-merge <id>` asks them.".to_string()
                     } else {
-                        "The user lets reviewed task work merge into your working branch here without a card: `nunchiro task ask-merge <id>` then tells you to merge it. Never into the default branch: that still takes the user's card.".to_string()
+                        "The user lets reviewed task work merge into your working branch here without a card: `nunchiro task ask-merge <id>` then tells you to merge it. The default branch follows the user's \"Into main: ask me\" rule.".to_string()
                     }
                 } else if op == "account" {
                     match &now_is.account {
@@ -546,6 +942,7 @@ pub(crate) fn serve(
                     },
                 );
             }
+            crate::playbook::written(place, &now_is);
             return Ok(crate::api::Reply::Tasks {
                 tasks: vec![],
                 place: Some(now_is),
@@ -624,8 +1021,14 @@ pub(crate) fn serve(
         "assign" => {
             decides("staff")?;
             let task = named(&ask.id)?;
+            goal::seat_gate(&ledger.place(&task.place), now)?;
             let session = ask.session.as_deref().ok_or("requires a session id")?;
             let (label, cwd) = lock()?.seat_place(session, &task.place)?;
+            if !crate::roles::of(&home, &label).1 && leads_it(&task, session)? {
+                return Err(format!(
+                    "session {session} is the place's coordinator or the task's lead: its review would be its own; another session reviews it"
+                ));
+            }
             // A writer started by hand and assigned waits with its task as a staffed one does.
             if crate::roles::of(&home, &label).1 {
                 let waits = blockers(&task, &ledger.list()?);
@@ -683,6 +1086,10 @@ pub(crate) fn serve(
                     session.clone()
                 }
             };
+            let lead = who.session.is_some() && leads_it(&task, &by)?;
+            if lead {
+                return Err("this session is the place's coordinator or the task's lead: its review would be its own; another session reviews it".into());
+            }
             // Read now, with no lock: the review speaks for exactly these files.
             let revision = revision_of(&task).ok_or(
                 "the task's files cannot be read as one revision now: no review can bind to them",
@@ -696,6 +1103,8 @@ pub(crate) fn serve(
                     by,
                     name: who.name.clone(),
                     at: now,
+                    // Recorded as it was at the pass (a leader's own pass is refused above).
+                    lead,
                 },
             )?]
         }
@@ -750,7 +1159,49 @@ pub(crate) fn serve(
                 return Err("this task uses no worktree: there is nothing to merge (close it with `task done`)".into());
             }
             // Never a card for files no review saw: the state is read now, from the files as they are.
-            let view = views(registry, &home, vec![task])?.remove(0);
+            let mut view = views(registry, &home, vec![task])?.remove(0);
+            // A no-card yes is said again only while the user's rules still give that route here (the checkout may be on
+            // another branch now): otherwise it goes, and the rules in force decide afresh.
+            if let Some(MergeOk {
+                into: Some(into),
+                pr,
+                ..
+            }) = &view.task.merge
+            {
+                let rules = ledger.place(&view.task.place);
+                let stored = if *pr {
+                    Route::PullRequest(into.clone())
+                } else {
+                    Route::Merge(into.clone())
+                };
+                let now = merge_route(
+                    &rules,
+                    checkout_branch(&view.task.place),
+                    has_remote(&view.task.place),
+                );
+                if now != stored {
+                    ledger.merge_no(&view.task.id, crate::queue::now_ms())?;
+                    view = views(registry, &home, vec![named(&ask.id)?])?.remove(0);
+                }
+            }
+            // The user's required review paths, whatever the way: work that touches one merges only after a passed
+            // review of these very files, on every route.
+            let required = ledger.place(&view.task.place).review_paths;
+            if !matches!(view.state.as_str(), "approved" | "merge")
+                && let Some(file) = touched(&view.task, &required).into_iter().next()
+            {
+                return Err(format!(
+                    "task {} touches {file}, under a required review path: a Reviewer must pass these files first, whatever the way",
+                    view.task.id
+                ));
+            }
+            // A passed review counts only when its reviewer did not lead the task when it passed (as recorded then).
+            if view.task.review.as_ref().is_some_and(|r| r.pass && r.lead) {
+                return Err(format!(
+                    "task {}'s review was by the place's coordinator or the task's lead: its review would be its own; another session reviews it",
+                    view.task.id
+                ));
+            }
             if !matches!(view.state.as_str(), "approved" | "merge") {
                 let why = if view.stale {
                     ", the files changed after the review"
@@ -764,6 +1215,23 @@ pub(crate) fn serve(
                 ));
             }
             if view.state == "merge" {
+                // A no-card yes of the user's rules says its route again (the pull request one included).
+                if let Some(MergeOk {
+                    into: Some(into),
+                    pr,
+                    revision,
+                    ..
+                }) = &view.task.merge
+                {
+                    let route = if *pr {
+                        Route::PullRequest(into.clone())
+                    } else {
+                        Route::Merge(into.clone())
+                    };
+                    if let Some(line) = route.line(&view.task.id, &view.task.title, revision) {
+                        return Ok(crate::api::Reply::Text { text: line });
+                    }
+                }
                 return Err(format!(
                     "the user already said yes to merging task {} at these files: merge it now",
                     view.task.id
@@ -783,16 +1251,68 @@ pub(crate) fn serve(
                     view.task.id
                 ));
             }
-            // Owner direction: reviewed task work merges into the lead's working branch with no card, unless the user
-            // asks for one here. The default branch always takes the card.
-            if !ledger.place(&view.task.place).ask_merge
-                && let Some(branch) = working_branch(&view.task.place)
-            {
-                ledger.merge_ok(&view.task.id, &revision, now)?;
-                crate::events::tasks(&view.task.place);
-                return Ok(crate::api::Reply::Text {
-                    text: merged_line(&view.task.id, &view.task.title, &revision, &branch),
-                });
+            // The user's two merge rules: "Task work: ask me" for the coordinator's working branch, "Into main: ask
+            // me" for the default branch. With no card the review above still had to pass.
+            // The review passed above, whatever the way: so every required review path is reviewed too.
+            let rules = ledger.place(&view.task.place);
+            let branch = checkout_branch(&view.task.place);
+            let into_main = branch.as_ref().is_some_and(|(_, main)| *main);
+            let route = merge_route(&rules, branch, has_remote(&view.task.place));
+            if let Some(line) = route.line(&view.task.id, &view.task.title, &revision) {
+                // Into main with no card: the core runs the user's judge on the reviewed files first.
+                // It runs in each worktree at its reviewed commit, sandboxed, never as the owner (judge.rs); files
+                // that moved while it ran are no longer the ones the review and the judge saw.
+                if into_main && let Some(judge) = judge_of(&rules, &view.task.place) {
+                    let trees = view
+                        .task
+                        .worktrees
+                        .iter()
+                        .map(|w| {
+                            crate::process::git_read(
+                                w,
+                                &["rev-parse", "HEAD"],
+                                std::time::Duration::from_secs(10),
+                            )
+                            .map(|o| crate::judge::Tree {
+                                repo: w.clone(),
+                                commit: String::from_utf8_lossy(&o).trim().to_string(),
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let log = home.join("judge").join(format!("{}.log", view.task.id));
+                    crate::judge::run(&judge, &trees, &home, crate::judge::LIMIT, &log)?;
+                    if revision_of(&view.task).as_deref() != Some(revision.as_str()) {
+                        return Err(format!(
+                            "task {}'s files changed while the judge ran: nothing was merged; have them reviewed again",
+                            view.task.id
+                        ));
+                    }
+                }
+                // The judge may have run for minutes: the rules and the checkout are read again, and only the route they
+                // still give is stored. Changed to the card, the card is raised below; changed to another route, the
+                // coordinator asks again.
+                let rules_now = ledger.place(&view.task.place);
+                let route_now = merge_route(
+                    &rules_now,
+                    checkout_branch(&view.task.place),
+                    has_remote(&view.task.place),
+                );
+                if route_now == route {
+                    let (into, pr) = match &route {
+                        Route::Merge(b) => (b.clone(), false),
+                        Route::PullRequest(b) => (b.clone(), true),
+                        Route::Card => unreachable!("a card has no line"),
+                    };
+                    ledger.merge_granted(&view.task.id, &revision, &into, pr, &rules_now, now)?;
+                    crate::events::tasks(&view.task.place);
+                    return Ok(crate::api::Reply::Text { text: line });
+                }
+                if route_now != Route::Card {
+                    return Err(format!(
+                        "the user's rules or the checkout changed while the judge ran: nothing was merged; ask to merge task {} again",
+                        view.task.id
+                    ));
+                }
             }
             let session = who.session.clone().unwrap_or_default();
             lock()?.ask_merge(&session, &view.task, &revision)?;
@@ -848,9 +1368,49 @@ fn cap(word: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The project checkout's branch a lead may merge reviewed task work into with no card: a named branch that is not the
-/// default one (origin's, or `main`/`master`). None for the default branch, a detached HEAD or an unreadable checkout.
-pub(super) fn working_branch(project: &Path) -> Option<String> {
+/// The checkout's HEAD a Start binds to. A Start on a day that used its budget would stop at once: the day's card
+/// comes first, and the Start is refused.
+fn start_head(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    ledger: &Ledger,
+    place: &Path,
+    now: u64,
+) -> Result<Option<String>, String> {
+    if !super::budget::day_out(&ledger.place(place), now) {
+        return Ok(head_of(place));
+    }
+    registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?
+        .budget_day_card(place);
+    Err(super::budget::DAY_OUT_START.into())
+}
+
+/// Every commit a yes let merge in `place` (each task keeps its own).
+fn granted_of(ledger: &Ledger, place: &Path) -> Result<Vec<String>, String> {
+    Ok(ledger
+        .list()?
+        .into_iter()
+        .filter(|t| t.place == place)
+        .flat_map(|t| t.granted)
+        .collect())
+}
+
+/// The project checkout's HEAD commit; `None` when it has none or does not read.
+fn head_of(project: &Path) -> Option<String> {
+    crate::process::git_read(
+        project,
+        &["rev-parse", "HEAD"],
+        std::time::Duration::from_secs(10),
+    )
+    .ok()
+    .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+    .filter(|c| !c.is_empty())
+}
+
+/// The project checkout's branch, and whether it is the default one (origin's, or `main`/`master`). None for a
+/// detached HEAD or an unreadable checkout.
+pub(super) fn checkout_branch(project: &Path) -> Option<(String, bool)> {
     let read = |args: &[&str]| {
         crate::process::git_read(project, args, std::time::Duration::from_secs(10))
             .ok()
@@ -858,15 +1418,274 @@ pub(super) fn working_branch(project: &Path) -> Option<String> {
     };
     let branch = read(&["symbolic-ref", "--quiet", "--short", "HEAD"]).filter(|b| !b.is_empty())?;
     let default = crate::auto_pull::origin_default(project).ok();
-    (!["main", "master"].contains(&branch.as_str()) && default.as_deref() != Some(branch.as_str()))
-        .then_some(branch)
+    let main = ["main", "master"].contains(&branch.as_str())
+        || default.as_deref() == Some(branch.as_str());
+    Some((branch, main))
 }
 
-/// What the lead is told when its reviewed task work needs no card.
-pub(super) fn merged_line(task: &str, title: &str, revision: &str, branch: &str) -> String {
+/// The project checkout's branch a coordinator may merge reviewed task work into: a named branch that is not the
+/// default one.
+#[cfg(test)]
+pub(super) fn working_branch(project: &Path) -> Option<String> {
+    checkout_branch(project)
+        .filter(|(_, main)| !main)
+        .map(|(b, _)| b)
+}
+
+/// Whether the project has a remote: then its default branch changes only through a pull request.
+// shortcut: any remote counts as "main changes only through pull requests"; read the host's branch rules (gh) to tell
+// a direct-push repository apart when one asks for it.
+pub(super) fn has_remote(project: &Path) -> bool {
+    crate::process::git_read(project, &["remote"], std::time::Duration::from_secs(10))
+        .is_ok_and(|o| !o.trim_ascii().is_empty())
+}
+
+/// Where reviewed task work goes, by the user's rules.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Route {
+    /// The user's card first.
+    Card,
+    /// Merged locally into this branch, with no card.
+    Merge(String),
+    /// Into this default branch through a pull request and its green checks, with no card; never a direct push.
+    PullRequest(String),
+}
+
+/// The route for a checkout on `branch` (`(name, default)`, `None` when unreadable): the working branch follows "Task
+/// work: ask me", the default branch "Into main: ask me". A repository with a remote changes its default branch only
+/// through a pull request.
+pub(super) fn merge_route(p: &Place, branch: Option<(String, bool)>, remote: bool) -> Route {
+    match branch {
+        Some((b, false)) if !p.ask_merge => Route::Merge(b),
+        Some((b, true)) if !p.ask_main && remote => Route::PullRequest(b),
+        Some((b, true)) if !p.ask_main => Route::Merge(b),
+        _ => Route::Card,
+    }
+}
+
+impl Route {
+    /// What the coordinator is told when no card is needed; `None` for the card.
+    pub(super) fn line(&self, task: &str, title: &str, revision: &str) -> Option<String> {
+        Some(match self {
+            Route::Card => return None,
+            Route::Merge(branch) => format!(
+                "No card needed: the user's rules here let reviewed task work merge into {branch}. Merge task {task} \
+                 ({title}) now into {branch}, exactly the reviewed commit as a merge commit (`git merge --no-ff {revision}`), with the message \
+                 \"Merge task {task}: {title}\"."
+            ),
+            Route::PullRequest(branch) => format!(
+                "No card needed: the user's rules here let reviewed work go into {branch}, through a pull request. Open a \
+                 pull request of exactly the reviewed commit {revision} into {branch}, titled \"{title}\", and merge it \
+                 only once its required checks are green. Never push to {branch} directly."
+            ),
+        })
+    }
+}
+
+/// The task's changed files (each worktree since where it left the project's checkout) that fall under `paths`.
+pub(super) fn touched(task: &Task, paths: &[String]) -> Vec<String> {
+    if paths.is_empty() {
+        return vec![];
+    }
+    let read = |dir: &Path, args: &[&str]| {
+        crate::process::git_read(dir, args, std::time::Duration::from_secs(10))
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o).into_owned())
+    };
+    let Some(base) = read(&task.place, &["rev-parse", "HEAD"]).map(|b| b.trim().to_string()) else {
+        return vec![];
+    };
+    task.worktrees
+        .iter()
+        .filter_map(|w| read(w, &["diff", "--name-only", &format!("{base}...HEAD")]))
+        .flat_map(|out| out.lines().map(String::from).collect::<Vec<_>>())
+        .filter(|f| under(f, paths))
+        .collect()
+}
+
+/// Whether `file` (repo-relative) is one of `paths` or inside one.
+pub(crate) fn under(file: &str, paths: &[String]) -> bool {
+    paths.iter().any(|p| {
+        let p = p.trim_end_matches('/');
+        file == p
+            || file
+                .strip_prefix(p)
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+/// The room line a session gets when the user names it the coordinator: its place, the rules and where to start. The
+/// turn budget joins it with the turnover that acts on it.
+pub(crate) fn coordinator_line(name: &str, p: &Place, project: &Path) -> String {
+    let budget = crate::team::turnover::budget_line(Some(p.turn_budget).filter(|b| *b > 0))
+        .map(|l| format!(" {l}"))
+        .unwrap_or_default();
     format!(
-        "No card needed: this project merges reviewed task work into your working branch. Merge task {task} ({title}) \
-         now into {branch}, exactly the reviewed commit (`git merge {revision}`), with the message \"Merge task {task}: \
-         {title}\". Never into the default branch: it changes only through a pull request."
+        "The user made this session the coordinator of {name}. {}{budget} Run `nunchiro task list` first.",
+        rule_sentences(p, project)
     )
+}
+
+/// The one refusal of every rule a session asks to change: the invariant.
+pub(crate) const RULES_USER_ONLY: &str = "only the user changes this place's rules (Settings > Team > How this place works); an agent cannot change them";
+
+/// One rule of `p` from the user's words, checked. `coordinator` is the session `ops` already checked for that op.
+pub(crate) fn rule(
+    p: &mut Place,
+    op: &str,
+    text: &str,
+    coordinator: Option<String>,
+) -> Result<(), String> {
+    let on_off = |what: &str| match text {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!("{what} is on or off")),
+    };
+    match op {
+        "main-ask" => p.ask_main = on_off("asking before merging into main")?,
+        "small-fixes" => p.small_fixes = on_off("small fixes")?,
+        "coordinator" => p.coordinator = coordinator,
+        // `default`: the project's test command again; an empty judge is none.
+        "judge" => {
+            p.judge = match text {
+                "default" => None,
+                t if t.chars().count() > JUDGE_MAX || t.contains('\n') => {
+                    return Err(format!(
+                        "a judge is one command line of at most {JUDGE_MAX} characters"
+                    ));
+                }
+                t => Some(t.to_string()),
+            }
+        }
+        "review-paths" => {
+            let paths: Vec<String> = text
+                .lines()
+                .map(|l| l.trim().trim_start_matches("./").to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
+            if paths.len() > REVIEW_PATHS_MAX
+                || paths
+                    .iter()
+                    .any(|l| l.len() > 200 || l.starts_with('/') || l.split('/').any(|c| c == ".."))
+            {
+                return Err(format!(
+                    "required review paths are at most {REVIEW_PATHS_MAX} paths inside the project"
+                ));
+            }
+            p.review_paths = paths;
+        }
+        "unattended" => {
+            if !["card", "act"].contains(&text) {
+                return Err("before an unattended run: card or act".into());
+            }
+            p.unattended = text.into();
+        }
+        "turn-budget" => {
+            let b = if text == "none" {
+                0
+            } else {
+                text.parse().unwrap_or(1)
+            };
+            if !TURN_BUDGETS.contains(&b) {
+                return Err("the coordinator turn budget is 100, 150, 300 or none".into());
+            }
+            p.turn_budget = b;
+        }
+        "run-budget" | "day-budget" => {
+            let share = super::budget::choice(op, text)?;
+            if op == "run-budget" {
+                p.run_budget = share;
+            } else {
+                p.day_budget = share;
+            }
+            // A budget raised or turned off lifts its stop at once.
+            super::budget::resettle(p, crate::queue::now_ms());
+        }
+        _ => return Err("unknown rule".into()),
+    }
+    Ok(())
+}
+const JUDGE_MAX: usize = 300;
+const REVIEW_PATHS_MAX: usize = 20;
+
+/// The judge of the place's goal run: the one the user set on its card, else the place's.
+pub(crate) fn run_judge_of(p: &Place, project: &Path) -> Option<String> {
+    match p.direction.as_ref().and_then(|d| d.judge.as_ref()) {
+        Some(j) => Some(j.clone()).filter(|j| !j.trim().is_empty()),
+        None => judge_of(p, project),
+    }
+}
+
+/// The judge a place uses: the user's, else the project's test command; `None` when there is none.
+pub(crate) fn judge_of(p: &Place, project: &Path) -> Option<String> {
+    match &p.judge {
+        Some(j) => Some(j.clone()).filter(|j| !j.trim().is_empty()),
+        None => judge_default(project),
+    }
+}
+
+/// The project's test command, read from the files a project has: Cargo, then a `test` script of package.json (run
+/// with pnpm when it has a pnpm lock, else npm). Both: one after the other.
+pub(crate) fn judge_default(project: &Path) -> Option<String> {
+    let node = std::fs::read_to_string(project.join("package.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .filter(|v| v["scripts"]["test"].is_string())
+        .map(|_| {
+            if project.join("pnpm-lock.yaml").exists() {
+                "pnpm test"
+            } else {
+                "npm test"
+            }
+        });
+    let cargo = project.join("Cargo.toml").exists().then_some("cargo test");
+    let both: Vec<&str> = node.into_iter().chain(cargo).collect();
+    (!both.is_empty()).then(|| both.join(" && "))
+}
+
+/// The rule sentences a coordinator is told: the switchboard's values in words (its brief and its room line when the
+/// user changes one). No method: how to plan and split the work is the coordinator's own.
+pub(crate) fn rule_sentences(p: &Place, project: &Path) -> String {
+    let mut out = vec![if p.ask_main {
+        "Merging into main asks the user (`nunchiro task ask-merge <id>` raises the card)."
+            .to_string()
+    } else {
+        "Merging into main needs no card: the review must pass, and a repository with a remote goes through a pull request and its green checks, never a direct push.".to_string()
+    }];
+    out.push(if p.ask_merge {
+        "Merging task work into your working branch asks the user.".into()
+    } else {
+        "Reviewed task work merges into your working branch without a card.".into()
+    });
+    out.push(if p.small_fixes {
+        "Small fixes: you may make them yourself on your own branch.".into()
+    } else {
+        "Small fixes go to a task like any other work.".into()
+    });
+    out.push(match judge_of(p, project) {
+        Some(j) => {
+            format!("The judge is `{j}`: work is done only when it passes. You cannot change it.")
+        }
+        None => "There is no judge command here.".into(),
+    });
+    if !p.review_paths.is_empty() {
+        out.push(format!(
+            "A Reviewer must pass every change under {}.",
+            p.review_paths.join(", ")
+        ));
+    }
+    if let Some(d) = p.direction.as_ref().filter(|d| d.runs()) {
+        out.push(goal::sentence(d, run_judge_of(p, project).as_deref()));
+    }
+    let share = |n: u8| match n {
+        0 => "no limit".to_string(),
+        n => format!("{n}% of each account's week"),
+    };
+    out.push(format!(
+        "Budget: a goal run may use {}, this project a day {}; the user gets a card at 80%, and the run stops at 100%.",
+        share(p.run_budget),
+        share(p.day_budget)
+    ));
+    out.push("Only the user changes these rules, your permissions or the judge, and only the user approves for the user.".into());
+    out.join(" ")
 }

@@ -7,10 +7,12 @@ appended to LOG as received, so a test reads the answers the core gave. `load` d
 `fsask` asks for a file and a terminal before answering `session/new`; `child-writes` leaves a child that keeps sending
 updates on the shared stdout and exits after its first prompt. Ticket 358: `nomodels` reports no model option;
 `set-fails` answers session/set_config_option with an error; `many:N` adds N long model ids after the two short ones.
+`held`: a prompt that names handoff.md (not a takeover) holds its turn until a file LOG.go exists, then removes it and ends the turn
+(the test writes the note meanwhile, as a coordinator would in that turn).
 Ticket 1130: while a file LOG.noload exists, `session/load` answers an error (a resume whose load fails).
 The test message ("Reply with the one word: ready.") answers "ready" unless `try-silent`, `try-empty`, `try-error` or
 `try-ask` or `try-flood` (never reads again) says otherwise (see on_prompt); `try-huge-error` answers `initialize` with a
-900 KB error that starts with an escape sequence.
+900 KB error that starts with an escape sequence; `slow-open` answers `session/new` after a second.
 A prompt's first text block picks the behaviour:
   later          end the turn, then ask permission with no prompt in flight
   elicit         ask a URL elicitation, end the turn once it is answered
@@ -133,6 +135,13 @@ def on_prompt(message):
             permission(session, say)
         else:
             say()
+    elif "held" in MODES and "handoff.md" in text and "You take over" not in text and "takes over as the coordinator" not in text:
+        def release():
+            while not os.path.exists(LOG + ".go"):
+                time.sleep(0.01)
+            os.remove(LOG + ".go")
+            end_turn()
+        threading.Thread(target=release, daemon=True).start()
     elif "child-writes" in MODES:
         update_json = json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": session, "update": {"sessionUpdate": "tool_call", "toolCallId": "c", "title": "child"}}})
@@ -355,6 +364,9 @@ for line in sys.stdin:
                 lambda m: None)
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "fake-%d" % os.getpid(), "configOptions": CONFIG}})
     elif method == "session/new":
+        if "slow-open" in MODES:
+            # An agent that takes a second to open its session, as one does on a loaded machine.
+            time.sleep(1)
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "fake-%d" % os.getpid(), "configOptions": CONFIG}})
     elif method == "session/load" and os.path.exists(LOG + ".noload"):
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "session not found"}})

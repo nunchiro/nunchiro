@@ -1,3 +1,4 @@
+use super::wait::REPLY_WAIT;
 use super::*;
 
 /// Q9 en-a-J5-1: a connection thread that panics leaves no count behind, so a stop's wait still ends.
@@ -180,4 +181,39 @@ fn reply_is_read_after_the_core_hung_up() {
     .read_line(&mut line)
     .unwrap();
     assert_eq!(line, "{\"ok\":true}\n");
+}
+
+/// The second guard on the judge (judge.rs): a process inside a judge run is never the owner. A child of this process
+/// listed as a judge run connects; the owner check refuses it, while the same check outside any run lets the owner by.
+#[test]
+fn a_call_from_inside_a_judge_run_is_never_the_owner() {
+    // A short folder: a socket path has a small limit.
+    let dir = std::path::PathBuf::from("/tmp")
+        .join(format!("njg-{}", &crate::store::new_id().unwrap()[..8]));
+    fs::create_dir_all(&dir).unwrap();
+    let sock = dir.join("s.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let sessions = Mutex::new(Sessions::open(&dir.join("home")).unwrap());
+    let connect = format!(
+        "import socket,time; s=socket.socket(socket.AF_UNIX); s.connect({:?}); time.sleep(5)",
+        sock.to_string_lossy()
+    );
+    let mut child = std::process::Command::new("python3")
+        .args(["-c", &connect])
+        .spawn()
+        .unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    let peer = crate::peer::of(&stream);
+    assert_eq!(
+        inside_token(&peer, &sessions),
+        Ok(None),
+        "outside a run: the owner"
+    );
+    crate::judge::hold(child.id(), true);
+    let refused = inside_token(&peer, &sessions);
+    crate::judge::hold(child.id(), false);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(refused.is_err(), "{refused:?}");
+    let _ = fs::remove_dir_all(dir);
 }

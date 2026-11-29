@@ -907,6 +907,29 @@ fn a_worker_whose_shell_ends_before_the_card_is_finished() {
     assert_eq!(core.entries[&id].meta.state, SessionState::Closed);
     end(core, launch);
 }
+/// An agent that quit is shown as ended only with its card judged: until then the window would read a crash as a
+/// finished turn (a done row, a "Just finished" line) for up to `ENDED_MARK_WAIT`, then as failed.
+#[test]
+fn an_ended_agent_is_shown_ended_only_with_its_card() {
+    let (_, _, mut core, launch, id) =
+        wrapper_session_with("wrapshown", "/bin/sh", "/bin/sh", 3, true);
+    core.entries.get_mut(&id).unwrap().meta.kind = AgentKind::Claude;
+    core.refresh().unwrap();
+    assert!(core.entries[&id].agent_ended);
+    // The card still waits for the agent's last output (held here: the snapshot would judge it).
+    let entry = core.entries.get_mut(&id).unwrap();
+    entry.meta.problem = None;
+    entry.card_due = Some((
+        std::time::Instant::now() + std::time::Duration::from_secs(60),
+        Some(3),
+    ));
+    let shown = core.snapshot_session(&core.entries[&id].meta);
+    assert!(!shown.agent_ended && shown.problem.is_none(), "{shown:?}");
+    assert!(card_judged(core.entries.get_mut(&id).unwrap(), true));
+    let shown = core.snapshot_session(&core.entries[&id].meta);
+    assert!(shown.agent_ended && shown.problem.is_some(), "{shown:?}");
+    end(core, launch);
+}
 /// Ticket 512 r2: a Ctrl-C during the drain kills its `dd`, `wc` and `date` (the wrapper's INT trap does not
 /// reach its children); their empty output prints no test error onto the shell's screen, under sh and dash.
 #[test]
@@ -7660,7 +7683,13 @@ fn cancel_own_queue_uses_shared_retire() {
             assert!(!body.contains(step), "{name} repeats {step}");
         }
     }
-    assert_eq!(source.matches(concat!("fn ", "retire_send(")).count(), 1);
+    // The one definition lives beside the other send steps.
+    let send = include_str!("send.rs");
+    assert_eq!(
+        source.matches(concat!("fn ", "retire_send(")).count()
+            + send.matches(concat!("fn ", "retire_send(")).count(),
+        1
+    );
 }
 // Ticket 300 twin: an exit cancels the queued rows in queue order and drops their widget hashes; a row still
 // attempting stays with its hash; a row `mark_send` cancels is logged the same way.
@@ -8063,6 +8092,35 @@ fn flag_strings(home: &Path, s: &Settings, kind: AgentKind) -> Vec<String> {
         .into_iter()
         .map(|o| o.into_string().unwrap())
         .collect()
+}
+
+/// A plugin's approved skill reaches a Claude start, and never a locked Home seat (its hooks-free lock keeps the
+/// shipped skill alone).
+#[test]
+fn a_plugin_skill_reaches_an_unlocked_claude_start_only() {
+    let home = scratch("plugin-skill-lock");
+    crate::plugins::skills::test_plugin(
+        &home,
+        "---\nname: review\ndescription: Review a change.\n---\nRead the diff.\n",
+        true,
+    );
+    let s = ext_settings(None);
+    let dirs = |locked: bool| {
+        extension_flags(&home, &s, AgentKind::Claude, locked, Path::new("/p"))
+            .unwrap()
+            .into_iter()
+            .map(|o| o.into_string().unwrap())
+            .filter(|f| f.contains("/plugin-skills/sk-"))
+            .count()
+    };
+    assert_eq!(dirs(false), 1);
+    assert_eq!(dirs(true), 0);
+    let codex = extension_flags(&home, &s, AgentKind::Codex, false, Path::new("/p")).unwrap();
+    assert!(
+        !codex
+            .iter()
+            .any(|f| f.to_string_lossy().contains("plugin-skills"))
+    );
 }
 
 #[test]
@@ -8566,15 +8624,14 @@ fn snapshot_lists_sessions_in_start_order() {
     fake_agents();
     let home = scratch("start-order");
     let mut core = Sessions::open(&home).unwrap();
-    let started: Vec<String> = (0..6)
-        .map(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(3)); // the order's clock counts milliseconds
-            cat_as(&mut core, &home, AgentKind::Shell)
-        })
-        .collect();
-    let mut by_id = started.clone();
-    by_id.sort();
-    assert_ne!(started, by_id, "six random ids in id order: run again");
+    // Random ids can come out in id order (1 in 720 for six); start more until they do not, so the order checked
+    // below can only come from the start times.
+    let mut started: Vec<String> = Vec::new();
+    while started.len() < 6 || started.windows(2).all(|w| w[0] <= w[1]) {
+        assert!(started.len() < 20, "twenty random ids in id order");
+        std::thread::sleep(std::time::Duration::from_millis(3)); // the order's clock counts milliseconds
+        started.push(cat_as(&mut core, &home, AgentKind::Shell));
+    }
     assert_eq!(listed(&mut core, Request::Snapshot), started);
     assert_eq!(listed(&mut core, Request::List), started);
     // Stored with the queue: another core on the same home lists the same order.
@@ -10097,6 +10154,64 @@ pub(super) fn fake_agents() {
             (path("claude"), path("codex"))
         });
 }
+/// A coordinator's turnover starts the fresh Claude session through the window's Start in exactly the permission
+/// mode the old one ran with, and with its launch arguments (none here), never wider.
+#[test]
+fn a_turnover_starts_claude_in_the_old_sessions_mode() {
+    fake_agents();
+    let home = scratch("turnover-claude-mode");
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    let old = {
+        let mut core = reg.lock().unwrap();
+        let id = cat_as(&mut core, &home, AgentKind::Claude);
+        let e = core.entries.get_mut(&id).unwrap();
+        e.meta.ran_mode = Some("accept edits".into());
+        e.args = Some(vec![]);
+        id
+    };
+    let place = reg.lock().unwrap().session_place(&old).unwrap();
+    crate::ledger::Ledger::open(&home)
+        .set_rule(&place, |p| {
+            p.coordinator = Some(old.clone());
+            Ok(())
+        })
+        .unwrap();
+    let opened = std::thread::scope(|s| {
+        let run = s.spawn(|| {
+            crate::team::turnover::run(
+                &reg,
+                &place,
+                crate::team::turnover::How::Now,
+                std::time::Duration::from_secs(2),
+            )
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let note = place.join(crate::team::turnover::NOTE);
+        fs::create_dir_all(note.parent().unwrap()).unwrap();
+        fs::write(&note, "nothing open\n").unwrap();
+        run.join().unwrap()
+    })
+    .unwrap()
+    .expect("took over");
+    {
+        let core = reg.lock().unwrap();
+        let new = &core.entries[&opened.session.id];
+        assert_eq!(new.meta.kind, AgentKind::Claude);
+        assert_eq!(new.meta.ran_mode.as_deref(), Some("accept edits"));
+        assert!(
+            new.permission
+                .windows(2)
+                .any(|w| w == ["--permission-mode", "acceptEdits"]),
+            "{:?}",
+            new.permission
+        );
+        assert_eq!(new.args.as_deref(), Some(&[][..]), "no wider arguments");
+    }
+    let _ = reg.lock().unwrap().handle(Request::Stop);
+    drop(reg);
+    crate::team::turnover::forget(&home);
+    let _ = fs::remove_dir_all(home);
+}
 /// Ticket 39: a registry with one running session to hand off from: a `/bin/cat` shell relabelled Claude.
 fn handoff_core(name: &str) -> (std::sync::Mutex<Sessions>, PathBuf, String) {
     fake_agents();
@@ -10548,10 +10663,12 @@ fn approved_arguments_reach_owner_starts_only() {
 
 // Ticket 1002 lane 1: the Home seat lock's tests (kept apart: this file passed the publish scan's 1 MiB line).
 mod advance_start_tests; // ticket 1081 part B security round
+mod budget_tests; // a goal run's and a day's budget
 mod gap_tests; // the gap rule
 mod home_lock_tests;
 mod home_tests; // text left in the terminal comes home
 mod lock_followups_tests; // S-m1, Q9 en-b-J7-2, ticket 1002
+mod memory_tests; // a bot's memory marks
 // Ticket 39: a core that starts stopping after the first decision (set by the hook) refuses the hand-off under
 // the lock, before it starts a target or writes any text, both when the target would be reused and when it
 // would start. (The check before the first decision: `http_handoff_refused_while_stopping`.)
@@ -10801,7 +10918,7 @@ fn merge_yes_while_the_lead_is_down_reaches_its_resumed_seat() {
     assert!(
         sent.iter().any(
             |c| c.starts_with("The user said yes: merge task t1 (Tax in cents)")
-                && c.contains("`git merge abcdef0123`")
+                && c.contains("`git merge --no-ff abcdef0123`")
         ),
         "{sent:?}"
     );
@@ -12108,4 +12225,110 @@ fn the_closed_row_bound_spares_held_and_loading_rows() {
     assert_eq!(closed(&core), CLOSED_KEEP);
     core.stop().unwrap();
     fs::remove_dir_all(home).unwrap();
+}
+
+/// Any session can coordinate: the session the user names decides for its place (it makes, staffs and merges tasks) and
+/// the sessions it starts are its team. A place's lead bot coordinates while the user names no session (places from
+/// before the setting keep working), and a bot made the lead later takes the role back.
+#[test]
+fn the_users_coordinator_decides_and_an_old_lead_still_does() {
+    let (mut core, launches, [coordinator, worker, _, other]) = family("coordinator");
+    let place = fs::canonicalize(&core.home).unwrap();
+    let team = crate::team::Team::open(&core.home);
+    let mate = |name: &str| crate::team::Teammate {
+        id: String::new(),
+        name: name.into(),
+        job: "Leads.".into(),
+        kind: AgentKind::Claude,
+        model: None,
+        effort: None,
+        project: Some(place.clone()),
+        lead: true,
+        level: None,
+        level_max: None,
+        next_level: None,
+        agent: None,
+    };
+    let lead = team.save(None, mate("Ori")).unwrap()[0].id.clone();
+    core.entries.get_mut(&other.id).unwrap().meta.teammate = Some(lead.clone());
+    let decides = |core: &Sessions, c: &crate::grants::Caller| {
+        core.task_caller(Some(c), None).unwrap().decides
+    };
+    // Before the user names a coordinator: the lead bot's seat decides, as it did before the setting.
+    assert!(decides(&core, &other));
+    assert!(!decides(&core, &coordinator));
+    assert_eq!(core.coordinator_key(&place), Some(lead.clone()));
+    // The user names a plain session: it decides, its started sessions are its team, the lead bot's seat no longer decides.
+    let ledger = crate::ledger::Ledger::open(&core.home);
+    ledger
+        .set_rule(&place, |p| {
+            p.coordinator = Some(coordinator.id.clone());
+            Ok(())
+        })
+        .unwrap();
+    assert!(decides(&core, &coordinator));
+    assert!(!decides(&core, &other));
+    assert!(!decides(&core, &worker));
+    let who = core.task_caller(Some(&worker), None).unwrap();
+    assert_eq!(who.lead.as_deref(), Some(coordinator.id.as_str()));
+    assert_eq!(who.place.as_deref(), Some(place.as_path()));
+    assert_eq!(core.seat_of(&coordinator.id), Some(coordinator.id.clone()));
+    assert_eq!(core.coordinator_key(&place), Some(coordinator.id.clone()));
+    assert!(
+        core.lead_may_open(&other, "Ori")
+            .unwrap_err()
+            .contains("only the coordinator")
+    );
+    // The user's own request names the coordinator as the place's lead.
+    let owner = core.task_caller(None, Some(&place)).unwrap();
+    assert_eq!(owner.lead.as_deref(), Some(coordinator.id.as_str()));
+    // A bot made the lead now takes the role back.
+    team.save(None, mate("Nia")).unwrap();
+    assert_eq!(ledger.coordinator(&place), None);
+    assert!(!decides(&core, &coordinator));
+    end_family(core, launches);
+}
+
+/// A goal run's stop time, with an injected clock: before it nothing happens; once it comes the run is marked stopped,
+/// once, the coordinator hears to wrap up and report, and no new seat may start for it (`past_stop`, which `task staff`
+/// reads). The seats at work are left alone.
+#[test]
+fn a_goal_run_stops_at_its_stop_time() {
+    let (mut core, launches, [coordinator, _, _, _]) = family("goal-stop");
+    let place = fs::canonicalize(&core.home).unwrap();
+    let ledger = crate::ledger::Ledger::open(&core.home);
+    let utc = |_: i64| 0;
+    // One minute before 09:00 UTC, a run that stops at 09:00 starts at once (act, then report).
+    let day = 20_000u64 * 86_400_000;
+    let now = day + (8 * 60 + 59) * 60_000;
+    ledger
+        .set_rule(&place, |p| {
+            p.unattended = "act".into();
+            p.coordinator = Some(coordinator.id.clone());
+            p.direction = Some(crate::ledger::goal::draft(
+                p,
+                &coordinator.id,
+                "Docs pass",
+                &[],
+                Some("09:00"),
+                now,
+                &utc,
+            )?);
+            Ok(())
+        })
+        .unwrap();
+    let d = || ledger.place(&place).direction.unwrap();
+    core.goal_stops(now + 30_000);
+    assert!(d().stopped.is_none() && !d().past_stop(now + 30_000));
+    core.goal_stops(now + 61_000);
+    assert_eq!(d().stopped, Some(now + 61_000));
+    assert!(d().past_stop(now + 61_000), "no new seat for it");
+    core.goal_stops(now + 120_000);
+    assert_eq!(d().stopped, Some(now + 61_000), "marked once");
+    let lines = crate::room::Log::open(&core.home, &place)
+        .find(|m| m.body.contains("stop time 09:00 has come"))
+        .unwrap();
+    assert_eq!(lines.len(), 1, "one line to the coordinator");
+    assert!(lines[0].body.contains("write the report"));
+    end_family(core, launches);
 }

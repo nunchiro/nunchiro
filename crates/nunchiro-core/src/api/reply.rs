@@ -250,6 +250,10 @@ pub enum Reply {
     Text {
         text: String,
     },
+    /// `folder_offer`: the folders on their way in for this message (none when it named none the seat may have).
+    FolderOffered {
+        folders: Vec<std::path::PathBuf>,
+    },
     Delivery {
         send: crate::delivery::Send,
     },
@@ -522,6 +526,12 @@ pub enum Reply {
         /// The id of the bot this request made (`bot_new`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<String>,
+        /// Each place's coordinator session, where the user named one (`Place.coordinator`).
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        coordinators: std::collections::BTreeMap<PathBuf, String>,
+        /// Each place whose coordinator session closed (its name), until the user names another.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        gone: std::collections::BTreeMap<PathBuf, String>,
     },
     /// Ticket 1168: a bot's SOUL file as it is now. `first`: its first chat, while that lasts.
     BotSoul {
@@ -529,6 +539,20 @@ pub enum Reply {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         first: Option<crate::team::First>,
+    },
+    /// `nunchiro memory search`: the past conversations' lines that hold the words, newest first, and how many matched.
+    MemoryHits {
+        hits: Vec<crate::chat::recall::Hit>,
+        total: usize,
+    },
+    /// The Memory group's Search past conversations line (`team::Op::MemorySearch`).
+    MemorySearch {
+        status: crate::chat::recall::Status,
+    },
+    /// A bot's memory as its Memory tab draws it (`team::Op::BotMemory`).
+    BotMemory {
+        id: String,
+        view: crate::team::MemoryView,
     },
     /// Ticket 990 slice i: the user's roles.
     Roles {

@@ -30,6 +30,7 @@ mod no_transcript {
             teammate: None,
             resumed_from: vec![],
             owned_from: vec![],
+            folders: vec![],
             level: None,
             side_split: None,
             machine: None,
@@ -71,6 +72,7 @@ mod no_transcript {
             at_box: false,
             draft_home: None,
             take_back: false,
+            turnover: None,
             ran_mode: None,
             mode_state: None, // CHAT-MODELIST
             parent: None,

@@ -537,6 +537,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             teammate: None,
             resumed_from: vec![],
             owned_from: vec![],
+            folders: vec![],
             level: None,
             side_split: None,
             machine: None, // v1a-06: existing fixture is local.
@@ -578,6 +579,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             at_box: false,
             draft_home: None,
             take_back: false,
+            turnover: None,
             ran_mode: None,
             mode_state: None, // CHAT-MODELIST
             parent: None,

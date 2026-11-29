@@ -308,6 +308,7 @@ fn verdict(t: &Task, rev: &str, pass: bool) -> Task {
             by: "r1".into(),
             name: "Reviewer · tax".into(),
             at: NOW,
+            lead: false,
         }),
         ..t.clone()
     }
@@ -763,4 +764,82 @@ fn a_landing_frees_its_waiter_once_however_long_the_chain() {
         "\"n147\" was dropped. \"n148\" waited for it: stop waiting (nunchiro task after t148 --none) or drop it."
     );
     let _ = std::fs::remove_dir_all(home);
+}
+
+/// A required review path holds whatever the way: a Build-only (solo) task whose files touch one gets its Reviewer
+/// from the core, as the merge is refused without a review. One that touches none is left to its lead, as before.
+#[test]
+fn a_task_on_a_required_review_path_gets_a_reviewer_in_any_way() {
+    let paths = vec!["crates/core/src/ledger".to_string()];
+    let touches = || vec!["crates/core/src/ledger/ops.rs".to_string()];
+    let elsewhere = || vec!["docs/readme.md".to_string()];
+    assert_eq!(review_way("solo", &paths, touches), "team");
+    assert_eq!(review_way("solo", &paths, elsewhere), "solo");
+    assert_eq!(review_way("solo", &[], touches), "solo");
+    assert_eq!(review_way("strict", &paths, elsewhere), "strict");
+    let (acts, _) = review(
+        &built(),
+        review_way("solo", &paths, touches),
+        "c1",
+        Facts::default(),
+        true,
+    );
+    assert_eq!(
+        acts,
+        [Act::Staff {
+            name: "Reviewer · tax".into(),
+            rev: "c1".into()
+        }]
+    );
+}
+
+/// The files a task's worktree changed since it forked from the place's checkout: committed and not yet committed.
+#[test]
+fn touched_lists_the_files_a_task_changed_since_its_fork() {
+    let place = home("touched");
+    let git = |dir: &Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&place, &["init", "-q", "-b", "main"]);
+    std::fs::write(place.join("a.txt"), "a").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "a"]);
+    let w = place.join("w");
+    git(
+        &place,
+        &["worktree", "add", "-q", "-b", "t1", w.to_str().unwrap()],
+    );
+    std::fs::create_dir_all(w.join("crates/core/src/ledger")).unwrap();
+    std::fs::write(w.join("crates/core/src/ledger/ops.rs"), "x").unwrap();
+    git(&w, &["add", "."]);
+    git(&w, &["commit", "-qm", "ops"]);
+    std::fs::write(w.join("a.txt"), "b").unwrap();
+    // The place's own checkout moves on: its new commit is no change of the task.
+    std::fs::write(place.join("main.txt"), "m").unwrap();
+    git(&place, &["add", "main.txt"]);
+    git(&place, &["commit", "-qm", "m"]);
+    let mut t = built();
+    t.place = place.clone();
+    t.worktrees = vec![w];
+    let mut files = touched(&t);
+    files.sort();
+    assert_eq!(files, ["a.txt", "crates/core/src/ledger/ops.rs"]);
+    let _ = std::fs::remove_dir_all(place);
 }

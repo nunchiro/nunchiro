@@ -1,13 +1,377 @@
 //! Team seats: a teammate's seat session, its lead, and the cards and notes a lead's work raises.
 use super::*;
+/// Clears its flag when dropped: a "one at a time" flag of a thread stays right however the thread ends.
+pub(crate) struct ClearOnDrop(pub &'static std::sync::atomic::AtomicBool);
+impl Drop for ClearOnDrop {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+/// The asker of the playbook card: the user's own rules file, no session.
+pub(crate) const PLAYBOOK_ASKER: &str = "user";
 impl Sessions {
     /// Ticket 990: the live session that is this teammate's seat, by the id the core stored on it when it opened the
     /// seat (a renamed tab is still the seat; a tab that only shares the name is not).
+    /// A lead key's live seat: a teammate's seat, or the session itself when the key is a coordinator session's id
+    /// (`coordinator_key`).
     pub(crate) fn seat_of(&self, teammate: &str) -> Option<String> {
         self.entries
             .values()
             .find(|e| e.agent_live() && e.meta.teammate.as_deref() == Some(teammate))
+            .or_else(|| self.entries.get(teammate).filter(|e| e.agent_live()))
             .map(|e| e.meta.id.clone())
+    }
+    /// The lead key of a place: the session the user made its coordinator, else its lead bot's id. Tasks, room lines
+    /// and the core's nudges go to this key's seat (`seat_of`).
+    pub(crate) fn coordinator_key(&self, place: &Path) -> Option<String> {
+        crate::ledger::Ledger::open(&self.home)
+            .coordinator(place)
+            .or_else(|| {
+                let team = crate::team::Team::open(&self.home);
+                team.lead_of(team.place(place).as_deref()).map(|t| t.id)
+            })
+    }
+    /// A session's close of a place's coordinator is refused: the coordinator is the user's choice, and its close would
+    /// clear it. The user's own close still does.
+    pub(crate) fn not_the_coordinator(&self, id: &str) -> Result<(), String> {
+        match crate::ledger::Ledger::open(&self.home).coordinated_by(id) {
+            Some(place) => Err(format!(
+                "that session coordinates {}: only the user closes it",
+                place.file_name().unwrap_or_default().to_string_lossy()
+            )),
+            None => Ok(()),
+        }
+    }
+    /// A coordinator session closed: its place falls back to its lead bot (or none), its open tasks follow, and the
+    /// window says no session coordinates there now.
+    pub(crate) fn coordinator_left(&mut self, id: &str) {
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let Some(place) = ledger.coordinated_by(id) else {
+            return;
+        };
+        let name = self
+            .entries
+            .get(id)
+            .map(|e| e.meta.label.clone())
+            .unwrap_or_default();
+        let done = ledger.set_rule(&place, |p| {
+            p.coordinator = None;
+            p.coordinator_gone = Some(if name.is_empty() {
+                id[..id.len().min(6)].to_string()
+            } else {
+                name
+            });
+            Ok(())
+        });
+        if let Err(e) = done {
+            eprintln!(
+                "coordinator of {} not cleared after its close: {e}",
+                place.display()
+            );
+            return;
+        }
+        if let Some(to) = self.coordinator_key(&place)
+            && let Err(e) = ledger.rekey(&place, &to)
+        {
+            eprintln!(
+                "open tasks of {} not given to its lead: {e}",
+                place.display()
+            );
+        }
+        crate::events::tasks(&place);
+    }
+    /// Codex's weekly share lives in its own records, read when the window reads usage. With the window closed, a
+    /// live Codex agent still counts against the budgets: the core reads the limits itself every few minutes, off the
+    /// registry lock and on its own thread (one at a time).
+    pub(crate) fn usage_tick(registry: &std::sync::Arc<std::sync::Mutex<Sessions>>, home: &Path) {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        const EVERY_MS: u64 = 5 * 60_000;
+        let now = queue::now_ms();
+        if now.saturating_sub(LAST.load(Ordering::Relaxed)) < EVERY_MS {
+            return;
+        }
+        let codex = registry.lock().is_ok_and(|s| {
+            s.entries
+                .values()
+                .any(|e| e.agent_live() && e.meta.kind == AgentKind::Codex)
+        });
+        if !codex || BUSY.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        LAST.store(now, Ordering::Relaxed);
+        let (registry, home) = (registry.clone(), home.to_path_buf());
+        let spawned = std::thread::Builder::new()
+            .name("budget-usage".into())
+            .spawn(move || {
+                // Cleared however the thread ends, a panic included, so a later tick reads again.
+                let _busy = ClearOnDrop(&BUSY);
+                let reply = crate::usage::reply(&home, true);
+                crate::account_near::after_usage(&registry, &home, &reply, now as i64 / 1000);
+            });
+        if spawned.is_err() {
+            BUSY.store(false, Ordering::SeqCst);
+        }
+    }
+    /// The day's budget card for `place` as its tally stands (a Start on a spent day shows it first), even when the user
+    /// said Stop at the limit on it earlier.
+    pub(crate) fn budget_day_card(&mut self, place: &Path) {
+        let p = self.ledger_place(place);
+        let Some(day) = p.day else {
+            return;
+        };
+        let name = |k: &str| k.replacen(':', " · ", 1);
+        let card = queue::OwnerAsk::Budget {
+            place: place.to_path_buf(),
+            scope: "day".into(),
+            key: day.date,
+            limit: p.day_budget.saturating_add(day.tally.extra),
+            used: day.tally.used(),
+            lines: day.tally.lines(p.day_budget, &name),
+        };
+        if let Err(e) = self.queue.ask_owner(PLAYBOOK_ASKER, card) {
+            eprintln!("budget card for {} not raised: {e}", place.display());
+        }
+    }
+    /// A schedule's new teammate seat: approved by the user, but it spends, so a stopped run's or a spent day's gate
+    /// (`ledger::budget::agent_gate`) holds for it too.
+    pub(crate) fn scheduled_launch(
+        &self,
+        project: Option<&Path>,
+        start: &StartSession,
+    ) -> Result<Launch, String> {
+        let place = project.map(|p| self.ledger_place(p)).unwrap_or_default();
+        crate::ledger::budget::agent_gate(&place, queue::now_ms())?;
+        self.launch_as(None, start.clone(), false)
+    }
+    /// The user's rules for a project as the ledger keeps them (the defaults when it keeps none).
+    pub(crate) fn ledger_place(&self, project: &Path) -> crate::ledger::Place {
+        crate::ledger::Ledger::open(&self.home).place(project)
+    }
+    /// The accounts each place's live agents run on (`<agent>:<id>`), and the names a budget card shows for them.
+    fn budget_places(
+        &self,
+        ledger: &crate::ledger::Ledger,
+    ) -> BTreeMap<PathBuf, (Vec<String>, BTreeMap<String, String>)> {
+        // The accounts each place's live agents run on, and the names the card shows for them. A session counts for the
+        // place whose coordinator (a session, or the place's lead bot) started it, through the parents the core
+        // records, wherever it runs; one no coordinator started counts for its own project.
+        let mut lead_place: BTreeMap<String, PathBuf> = ledger
+            .coordinator_map()
+            .into_iter()
+            .map(|(place, id)| (id, place))
+            .collect();
+        for t in crate::team::Team::open(&self.home)
+            .list()
+            .unwrap_or_default()
+        {
+            if let (true, Some(project)) = (t.lead, t.project) {
+                lead_place.entry(t.id).or_insert(project);
+            }
+        }
+        let mut places: BTreeMap<PathBuf, (Vec<String>, BTreeMap<String, String>)> =
+            BTreeMap::new();
+        for e in self.entries.values().filter(|e| e.agent_live()) {
+            let kind = match e.meta.kind {
+                AgentKind::Claude => "claude",
+                AgentKind::Codex => "codex",
+                _ => continue,
+            };
+            let id = e
+                .meta
+                .config_dir
+                .as_ref()
+                .and_then(|d| d.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or(crate::accounts::OWN);
+            let key = format!("{kind}:{id}");
+            let place = self
+                .team_lead_of(&e.meta.id)
+                .and_then(|lead| lead_place.get(&lead).cloned())
+                .unwrap_or_else(|| {
+                    fs::canonicalize(&e.meta.project).unwrap_or_else(|_| e.meta.project.clone())
+                });
+            let shown = format!(
+                "{} · {}",
+                if kind == "claude" { "Claude" } else { "Codex" },
+                e.meta
+                    .account
+                    .clone()
+                    .unwrap_or_else(|| crate::accounts::OWN_LABEL.into())
+            );
+            let (keys, names) = places.entry(place).or_default();
+            if !keys.contains(&key) {
+                keys.push(key.clone());
+            }
+            names.insert(key, shown);
+        }
+        places
+    }
+    /// What a budget step found: the card at 80% (and again at 100% unless the user said Stop at the limit), and the
+    /// coordinator's one room line at 100%.
+    fn budget_said(&mut self, place: &Path, found: &[crate::ledger::budget::Found]) {
+        use crate::ledger::budget::{Scope, Step};
+        let place = place.to_path_buf();
+        // The day's stop says it once, for a run under way too.
+        let day_out = found
+            .iter()
+            .any(|f| f.scope == Scope::Day && f.step == Step::Out);
+        for f in found {
+            let scope = if f.scope == Scope::Run { "run" } else { "day" };
+            if f.step == Step::Quiet {
+                continue;
+            }
+            // The card comes at 80%, and again (updated) at 100% unless the user said Stop at the limit on it.
+            if f.step == Step::Near || !f.declined {
+                let card = queue::OwnerAsk::Budget {
+                    place: place.clone(),
+                    scope: scope.into(),
+                    key: f.key,
+                    limit: f.limit,
+                    used: f.used,
+                    lines: f.lines.clone(),
+                };
+                if let Err(e) = self.queue.ask_owner(PLAYBOOK_ASKER, card) {
+                    eprintln!("budget card for {} not raised: {e}", place.display());
+                }
+            }
+            if f.step != Step::Out || (f.scope == Scope::Run && day_out) {
+                continue;
+            }
+            let line = if f.scope == Scope::Run {
+                format!(
+                    "The goal run used its budget ({} of {}% of an account's week): no new seat starts for it. Wrap up: let the seats finish their turn, finish or park the open tasks, write the handoff note and the report.",
+                    f.used, f.limit
+                )
+            } else {
+                format!(
+                    "This project used its daily budget ({} of {}% of an account's week): no new seat an agent starts here today, and a goal run under way stops. Wrap up: let the seats finish their turn, write the handoff note and the report.",
+                    f.used, f.limit
+                )
+            };
+            if let Some(lead) = self.coordinator_key(&place) {
+                self.team_note(
+                    &place,
+                    &lead,
+                    None,
+                    line,
+                    crate::room::TeamNote {
+                        what: format!("budget-out-{scope}"),
+                        worktree: None,
+                        name: None,
+                        branch: None,
+                        merged: None,
+                        seat: None,
+                    },
+                );
+            }
+        }
+    }
+    /// New weekly records for `agent`'s accounts (`weekly`, by account id; ticket 1126's rule reads the same ones): each
+    /// place the ledger keeps, with live seats on these accounts, takes them against its goal run's budget and today's
+    /// (`ledger::budget`). At 80% the user gets one card; at 100% the run stops as at its stop time (no new seat, the
+    /// coordinator wraps up and reports). An account in use with no record is said on the card and stops nothing.
+    pub(crate) fn budget_check(
+        &mut self,
+        agent: crate::accounts::Agent,
+        weekly: &std::collections::BTreeMap<String, crate::usage::Limit>,
+        now: i64,
+    ) {
+        use crate::ledger::budget::Week;
+        let name = crate::accounts::agent_name(agent);
+        let week: std::collections::BTreeMap<String, Week> = weekly
+            .iter()
+            .filter(|(_, l)| l.resets_at > now)
+            .map(|(id, l)| {
+                let used = 100 - l.left_pct.min(100);
+                (
+                    format!("{name}:{id}"),
+                    Week {
+                        used,
+                        resets_at: l.resets_at,
+                    },
+                )
+            })
+            .collect();
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let places = self.budget_places(&ledger);
+        let today = (now + crate::usage::local_offset(now)).div_euclid(86_400);
+        let now_ms = (now as u64).saturating_mul(1000);
+        for (place, (keys, names)) in places {
+            let shown = |k: &str| names.get(k).cloned().unwrap_or_else(|| k.to_string());
+            let found = match ledger.budget_step(&place, &keys, &week, today, now_ms, &shown) {
+                Ok(f) => f,
+                Err(e) => {
+                    eprintln!("budget of {} not read: {e}", place.display());
+                    continue;
+                }
+            };
+            self.budget_said(&place, &found);
+            if !found.is_empty() {
+                crate::events::tasks(&place);
+            }
+        }
+    }
+    /// A goal run's stop time came (`now`): the coordinator hears it in its room (wrap up, finish or park the open
+    /// tasks, report) and the window draws the card again as the stopped run's report. Running seats go on.
+    /// The ledger is read only when its file changed or the next stop time is due (one stat a tick otherwise).
+    pub(crate) fn goal_stops(&mut self, now: u64) {
+        static NEXT: std::sync::Mutex<Option<(std::time::SystemTime, Option<u64>)>> =
+            std::sync::Mutex::new(None);
+        static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let stamp = fs::metadata(self.home.join("ledger.json"))
+            .and_then(|m| m.modified())
+            .ok();
+        let Ok(mut next) = NEXT.lock() else { return };
+        if let (Some(stamp), Some((seen, due))) = (stamp, *next)
+            && seen == stamp
+            && due.is_none_or(|t| now < t)
+        {
+            return;
+        }
+        let stopped = match ledger.stop_goal_runs(now) {
+            Ok(s) => s,
+            Err(e) => {
+                // One line a minute at most.
+                if now.saturating_sub(SAID.swap(now, std::sync::atomic::Ordering::Relaxed))
+                    >= 60_000
+                {
+                    eprintln!("goal run stop times not read: {e}");
+                }
+                return;
+            }
+        };
+        *next = fs::metadata(self.home.join("ledger.json"))
+            .and_then(|m| m.modified())
+            .ok()
+            .map(|stamp| (stamp, ledger.next_goal_stop()));
+        drop(next);
+        for (place, d) in stopped {
+            if let Some(lead) = self.coordinator_key(&place) {
+                self.team_note(
+                    &place,
+                    &lead,
+                    None,
+                    crate::ledger::goal::stop_line(&d),
+                    crate::room::TeamNote {
+                        what: "goal-stopped".into(),
+                        worktree: None,
+                        name: d.stop.clone(),
+                        branch: None,
+                        merged: None,
+                        seat: None,
+                    },
+                );
+            }
+            crate::events::tasks(&place);
+        }
+    }
+    /// The project a session works in, as the ledger keys a place.
+    pub(crate) fn session_place(&self, id: &str) -> Result<PathBuf, String> {
+        let project = &self.entries.get(id).ok_or("unknown session")?.meta.project;
+        Ok(fs::canonicalize(project).unwrap_or_else(|_| project.clone()))
     }
     /// Ticket 992: the level of the teammate's newest seat when only its run ended (see `seat_to_resume`).
     pub(crate) fn last_seat_level(&self, teammate: &str) -> Option<crate::team::Level> {
@@ -143,20 +507,38 @@ impl Sessions {
         caller: &crate::grants::Caller,
         name: &str,
     ) -> Result<String, String> {
-        let all = crate::team::Team::open(&self.home).list()?;
+        let team = crate::team::Team::open(&self.home);
+        let all = team.list()?;
+        let ledger = crate::ledger::Ledger::open(&self.home);
         let seat = self
             .entries
             .get(&caller.id)
             .filter(|e| e.agent_live())
             .and_then(|e| e.meta.teammate.as_deref());
-        let lead = all
-            .iter()
-            .find(|t| t.lead && Some(t.id.as_str()) == seat)
-            .ok_or("only the lead of a place opens its teammates")?;
+        // The coordinator the user named, or the place's lead bot's seat when the user named none.
+        let place = match ledger.coordinated_by(&caller.id) {
+            Some(p) if self.entries.get(&caller.id).is_some_and(|e| e.agent_live()) => {
+                Some(team.place(&p))
+            }
+            _ => all
+                .iter()
+                .find(|t| t.lead && Some(t.id.as_str()) == seat)
+                .filter(|t| {
+                    ledger
+                        .coordinator(t.project.as_deref().unwrap_or(&team.home()))
+                        .is_none()
+                })
+                .map(|t| t.project.clone()),
+        }
+        .ok_or("only the coordinator of a place opens its teammates")?;
+        // A goal run's gate holds for a teammate's seat too.
+        if let Some(p) = &place {
+            crate::ledger::goal::seat_gate(&ledger.place(p), queue::now_ms())?;
+        }
         all.iter()
             .find(|t| {
-                t.id != lead.id
-                    && t.project == lead.project
+                Some(t.id.as_str()) != seat
+                    && t.project == place
                     && t.name.to_lowercase() == name.trim().to_lowercase()
             })
             .map(|t| t.id.clone())
@@ -164,6 +546,7 @@ impl Sessions {
     }
     /// Ticket 990: the lead (teammate id) a session works for: itself when it is a lead's seat, else the first lead's
     /// seat up its parent chain. A worktree such a session makes joins that lead's team.
+    /// A session the user made a place's coordinator is its own lead key, and the sessions it started are its team.
     pub(crate) fn team_lead_of(&self, id: &str) -> Option<String> {
         let leads: Vec<String> = crate::team::Team::open(&self.home)
             .list()
@@ -172,8 +555,12 @@ impl Sessions {
             .filter(|t| t.lead)
             .map(|t| t.id)
             .collect();
+        let coordinators = crate::ledger::Ledger::open(&self.home).coordinators();
         let mut meta = &self.entries.get(id)?.meta;
         for _ in 0..32 {
+            if coordinators.contains(&meta.id) {
+                return Some(meta.id.clone());
+            }
             if let Some(t) = meta.teammate.as_ref().filter(|t| leads.contains(t)) {
                 return Some(t.clone());
             }
@@ -411,6 +798,7 @@ impl Sessions {
         busy: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) {
         use std::sync::atomic::Ordering::SeqCst;
+        Self::usage_tick(registry, home); // the budgets' Codex share with the window closed, every few minutes
         let waits = registry.lock().is_ok_and(|s| !s.check_ins.is_empty());
         if !waits || busy.swap(true, SeqCst) {
             return;
@@ -530,6 +918,23 @@ impl Sessions {
         )?;
         Ok(Reply::Ack)
     }
+    /// A goal run with no judge: the coordinator's done becomes the user's card; only its yes ends the run.
+    pub(crate) fn ask_goal_end(
+        &mut self,
+        session: &str,
+        place: &Path,
+        d: &crate::ledger::goal::Direction,
+    ) -> Result<String, String> {
+        self.queue.ask_owner(
+            session,
+            queue::OwnerAsk::GoalEnd {
+                place: place.to_path_buf(),
+                goal: d.goal.clone(),
+                at: d.at,
+                started: d.started,
+            },
+        )
+    }
     /// Ticket 1099 panel 4: a lead's ask to change its place's live seats, as a card for the owner.
     pub(crate) fn ask_cap(
         &mut self,
@@ -548,6 +953,50 @@ impl Sessions {
                 why,
             },
         )
+    }
+    /// The place's playbook.toml as it is on disk against the rules in force: an edit made outside Settings raises (or
+    /// replaces) its card; a file that says the rules in force again takes the card away.
+    pub(crate) fn playbook_check(&mut self, place: &Path) -> Result<(), String> {
+        let current = crate::ledger::Ledger::open(&self.home).place(place);
+        let mine = |i: &queue::Decision| matches!(&i.owner, Some(queue::OwnerAsk::Playbook { place: p, .. }) if p == place);
+        // The file is read once: the card shows, keeps and applies the same bytes.
+        let Some(edit) = crate::playbook::edited(place, &current) else {
+            if self.queue.owner_items().iter().any(&mine) {
+                self.queue.answer_owner(mine)?;
+            }
+            return Ok(());
+        };
+        let (changes, full, cut, unreadable) = match &edit.next {
+            Ok(next) => {
+                let (line, cut) = crate::playbook::changes(&current, next);
+                (
+                    line,
+                    crate::playbook::change_list(&current, next),
+                    cut,
+                    false,
+                )
+            }
+            Err(e) => (
+                crate::playbook::bounded(vec![e.clone()]),
+                vec![e.clone()],
+                false,
+                true,
+            ),
+        };
+        // Addressed to the user, not a session: it needs no live seat.
+        self.queue.ask_owner(
+            PLAYBOOK_ASKER,
+            queue::OwnerAsk::Playbook {
+                place: place.to_path_buf(),
+                text: edit.text,
+                hash: edit.hash,
+                unreadable,
+                changes,
+                full,
+                cut,
+            },
+        )?;
+        Ok(())
     }
     /// Home view change 4: the Home lead's goal for a project's lead, as a card for the owner.
     pub(crate) fn ask_goal(
@@ -581,10 +1030,7 @@ impl Sessions {
                 .map(fs::canonicalize)
                 .transpose()
                 .map_err(|e| e.to_string())?;
-            let lead = place
-                .as_ref()
-                .and_then(|p| team.lead_of(team.place(p).as_deref()))
-                .map(|t| t.id);
+            let lead = place.as_deref().and_then(|p| self.coordinator_key(p));
             return Ok(crate::ledger::Who {
                 place,
                 lead,
@@ -595,19 +1041,25 @@ impl Sessions {
         };
         let meta = &self.entries.get(&caller.id).ok_or("unknown session")?.meta;
         let lead = self.team_lead_of(&caller.id);
+        let ledger = crate::ledger::Ledger::open(&self.home);
         let place = match &lead {
-            Some(lead) => team
-                .list()?
-                .into_iter()
-                .find(|t| t.id == *lead)
-                .map(|t| t.project.unwrap_or_else(|| team.home())),
+            Some(lead) => match team.list()?.into_iter().find(|t| t.id == *lead) {
+                Some(t) => Some(t.project.unwrap_or_else(|| team.home())),
+                None => ledger.coordinated_by(lead),
+            },
             None => self.room_project(&caller.id),
-        };
-        Ok(crate::ledger::Who {
-            place: Some(place.ok_or("no place for this session")?),
-            decides: lead
+        }
+        .ok_or("no place for this session")?;
+        // The coordinator decides: the session the user named, else the place's lead bot's seat when none is named.
+        let decides = match ledger.coordinator(&place) {
+            Some(c) => c == caller.id && self.seat_of(&c).is_some(),
+            None => lead
                 .as_ref()
                 .is_some_and(|l| self.seat_of(l).as_deref() == Some(caller.id.as_str())),
+        };
+        Ok(crate::ledger::Who {
+            place: Some(place),
+            decides,
             lead,
             session: Some(caller.id.clone()),
             name: meta.label.clone(),
@@ -771,6 +1223,21 @@ impl Sessions {
     /// conversation never heard it, because their wake lines went to the closed session that had started them). A
     /// teammate's new seat takes over the running sessions its earlier seats started, and the seats of its tasks:
     /// their parent is this seat from now, so wake lines, unaddressed room messages and the room's project follow.
+    /// A coordinator's turnover (team/turnover.rs): the live sessions `from` started work for `to` now, so their wake
+    /// lines and the team view follow the role.
+    pub(crate) fn hand_workers(&mut self, from: &str, to: &str) {
+        let workers: Vec<String> = self
+            .entries
+            .values()
+            .filter(|e| e.agent_live() && e.meta.parent.as_deref() == Some(from))
+            .map(|e| e.meta.id.clone())
+            .collect();
+        for child in workers {
+            if let Err(e) = self.seat_parent(&child, to) {
+                eprintln!("worker {child} not handed to {to}: {e}");
+            }
+        }
+    }
     fn adopt_workers(&mut self, seat: &str, teammate: &str) {
         let ledger = crate::ledger::Ledger::open(&self.home)
             .list()

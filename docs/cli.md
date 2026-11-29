@@ -275,13 +275,14 @@ verb's usage and exits 0; it starts nothing and sends nothing.
 ### `nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
-and sessions a core brings back are never held; a reading that fails allows the start). `--anyway` starts it all the
+and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the
 same; only the owner can, never a session, also with `--machine` (the other Mac reads its own pressure). The owner's
 starts from the window (a new tab, Settings > Team Open, a goal, a bot hand-over, a new conversation, a handoff to
 another agent, a widget action, a schedule's Run now) are held at critical pressure only. Starts nobody watches hold
 from warning: a due schedule (its run reads "held", not failed, with the reason), the auto-started Reviewer (planned
 again on a later pass), a lead's `team open`, and a session's start from another Mac. Each hold writes one line to the
-core's log.
+core's log. A session's held start waits and goes by itself, but only the start is kept: the seat starts with no first
+prompt (a `task staff --prompt` included), and the session's line names the seat's id to send it one.
 Starts a session labeled `<name>`; a name that starts with `-` is refused with a usage error (`agent start --help` prints the usage and starts nothing). (`--agent acp:<name>` in place of `--kind` starts an ACP agent). Same options and reply as `session start`, in any project, from inside a session
 too. The reply carries a `receipt` (24 hex characters, made up when `--receipt` is not given). A receipt is 1-128
 printable ASCII characters without spaces; any other value (an empty one too) is refused with `start_receipt_invalid`.
@@ -631,7 +632,8 @@ comes.
 ### `nunchiro mcp`
 A stdio MCP (Model Context Protocol) server, one JSON-RPC message per line. Its tools are the CLI verbs: `agent_start`,
 `agent_prompt`, `agent_send`, `agent_wait`, `agent_read`, `agent_get`, `agent_list`, `agent_stop` (`session close`),
-`worktree_create`, `worktree_list`, `room_send`, `room_ask`, `room_reply`, `room_check`, `room_thread_read`. Each call
+`worktree_create`, `worktree_list`, `room_send`, `room_ask`, `room_reply`, `room_check`, `room_thread_read`,
+`memory_add`, `memory_forget`, `memory_read`, `memory_search` (with `--json`). Each call
 runs on its own thread, so a long wait holds up no other request, and runs this binary with the CLI's arguments and the server's environment (`NUNCHIRO_HOME`, `NUNCHIRO_TOKEN`), so results
 and refusals are the CLI's. A result's `structuredContent` is `{"result": ...}` with the CLI's JSON output (text output
 as `{"text": ...}`); exit 2, such as an ask that timed out, is `{"needs_answer": true, "message": ...}` and not an
@@ -745,6 +747,35 @@ entry. The card binds the call by its hash (`approval::outward_call_hash`: the f
 canonical JSON): staging the same call again keeps the card, a changed byte is a card of its own. "New recipient"
 marks an address whose domain the user never said yes to. At most 20 cards wait at once.
 
+`nunchiro outbox stage --command '<program> <files>' [--source ...]` stages a command instead, for a send whose only
+route is a local tool (a script the user names). The line is plain words with one space between (letters, digits and
+`._/-+,:@%=`: no quotes, globs, `~`, `$`, redirects or separators): the program and every file by full path, and
+flags (`--name`, `--name=value`, a two-character `-x`). No bare word and no word starting with `=` (a launcher's bare
+words, and zsh's `=name`, would run code the card does not bind). Each file is at most 32 KB (checked before it is
+read) and UTF-8 text, the program too (a binary program is refused: the card could not show it; call one from a short
+script). The card shows the line and the whole text of every file it names; a file that reads as a message is the
+draft, read as a mail, and its To, Cc, Bcc, From, Reply-To, Subject and other headers are on the card's rows with the
+addresses in the line's recipient flags (`--to=`, `--cc=`, `--bcc=`, `--from=`, `--reply-to=`); a flag value that names a file
+from the seat's folder is refused unless the file is bound by its full path. Its hash covers the line and every file's content as read at staging.
+What the card cannot show is not staged: a program or file that is a symbolic link (except a program linked from
+/opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin, shown with the file it runs), a program in the seat's start
+folder, its artifact folder or a granted folder, a short flag with an attached value, a flag's list that is not plain
+addresses, a flag that names a path other than `--name=/full/path/to/a/file`, two files that read as messages, a
+draft that does not read cleanly (headers from its first line, each `Name: value`, with To and Subject), one with a
+Resent-To, Resent-Cc, Resent-Bcc, Envelope-To, X-Envelope-To, Apparently-To, Delivered-To or X-Original-To header, or one over 8000 characters. Only the files on
+this line are shown and checked; files and configuration the program opens by itself (`~/.mailrc`, `~/.msmtprc`, a
+script it sources) are not, so name only a program whose configuration the seat cannot write. After the yes the seat
+runs exactly that line once; its hook reads the files again, so a file changed after the yes makes another call,
+which asks like any shell command, as does a call that asks to run outside Claude's sandbox. A send command the user
+named (in a message typed to the Home seat, or in Settings as `home.send_commands`) runs only as its spent card: run
+without one, in any spelling (`env`, `sh -c`, the bare name), or outside Claude's sandbox, it is refused with the line to stage (staging itself names the
+program and goes through); a script that
+calls it gets Claude's own permission prompt. In Full access, shell included the hook stays out. A command card has
+no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing. A `nunchiro` line the lock
+lets through (or asks about) runs the CLI Nunchiro ships whatever PATH the shell has: the hook hands Claude the line
+with that CLI's full path as its first word. It runs unasked only when that CLI is also the first `nunchiro` on the
+seat's PATH and no folder the seat can write, and no relative or empty entry, is on that PATH; otherwise it asks.
+
 The user answers in the Nunchiro window only (an answer over the core's socket is refused). Send has a 10 second
 Undo. Not undone, the card is approved, in the core's memory only: the core tells the Home lead's seat to make exactly
 that call, and lets it through once within 10 minutes, for the session that staged it (the seat's hook asks the core,
@@ -753,6 +784,66 @@ refused. Open in Mail (or Calendar) instead opens a new message (or an .ics even
 the user to send or save. Discard is No; a card left unanswered for 24 hours, and an approval not spent in 10
 minutes, count as No. Each outcome is one line in Home's room; `nunchiro task digest` counts the waiting cards
 ("Outbox: N waiting").
+
+### `nunchiro memory add|forget|read`
+`nunchiro memory add "<one fact>" [--topic <name>] [--user] [--from-user]`, `nunchiro memory forget "<words of the
+line>"`, `nunchiro memory read [<topic>]`. A bot's seat only (its own memory; any other session, a token and the
+user's own shell are refused). A bot's memory is `team/<bot>/MEMORY.md`, an index of one fact per line with its date
+and source (`- 2026-11-27 Never send a mail without an Outbox card. (from: you)`), topic files in
+`team/<bot>/memory/<topic>.md` that an index line points to, and the shared `team/USER.md`. Every brief quotes USER.md
+and the newest index lines (at most 200 lines and 32 KB; the last one names how many older lines it left out).
+
+`add` keeps one line of up to 400 characters; the core adds today's date and the source: `you` with `--from-user`,
+otherwise `a conversation`. A line that looks like a secret is refused. `--topic mail-rules` writes the line to that
+topic file and, once, an index line that points to it; `--user` writes to USER.md. An add waits as a proposal for the
+user's look, with the source `mail`, `web` or `a tool`, once the seat's conversation read outside content: a mail
+connector, a web fetch or search, another MCP server's tool (Nunchiro's own server, `nunchiro`, excepted), or a shell
+`curl`, `wget`, `gh`, `git clone|pull|fetch` or `nunchiro browser`; or heard from a session that did (a room message it
+read, `agent send|prompt|keys`, an answer to its dialog), or read one (`agent read|get`); or continues a run that did, a
+fresh Lead taking over from one included. A seat whose tool calls the core cannot see (an ACP agent, Codex, a seat
+started without hooks, or with hooks turned off) only proposes, and a marked seat cannot `forget`. A line that reads like an instruction is not kept at all
+(only its first words are counted for the user). `forget` deletes the one line that holds the words (its exact text wins
+over a part) from the index, every saved copy (lines of an old-format file too), the topic files, USER.md and the
+waiting proposals; words that match several lines are refused with the lines, and a forget a crash cut short finishes
+on the next one. `read` prints the index and the topic files, or one topic file.
+
+The core keeps its own records in `$NUNCHIRO_HOME/memory-state/` (out of the memory folder): a hash of every line it
+wrote, the outside-read marks and the proposals. A line it did not write reads as `(from: unknown)` whatever it claims,
+on the Memory tab and in the brief. A Claude seat's settings deny edits to the memory files, that folder and the
+SOUL.md of a bot whose first chat is over. Known limit: this stops a seat's file tools, not its shell; a seat in full
+mode runs as the same user and can rewrite the records, as it can `sessions.json`. `--from-user` is the seat's own
+claim.
+
+An index from before this format is rewritten once into it, newest first, each line a fact from a conversation dated by
+the file (a line that starts with a date keeps it); the old file is kept as a saved copy for good. The user's own
+changes keep the version before them as a saved copy, kept 30 days, which Undo puts back.
+
+### `nunchiro memory search`
+`nunchiro memory search "<words>" [--json]`: the lines of past conversations that hold the words (ASCII case-insensitive,
+1 to 256 bytes), newest first, at most 20, with how many matched. Any agent session may ask, and the user's own shell;
+a token is refused. Before each search the core brings its index up to date: the user's and the agents' words of every
+Claude Code, Codex and ACP conversation the registry lists, secrets masked as the log redaction masks them, one file per
+conversation in `$NUNCHIRO_HOME/memory-search/`. A transcript is read from where the last refresh stopped (its path, file,
+size, time and first bytes say whether it only grew; any other change reads it again from the start); a conversation the registry no longer lists leaves the index. A hit from a conversation
+that read outside content (or that the core cannot see, as above) marks the asking session as reading it would, so a
+proposal stays a proposal. `--json` prints `{"type":"memory_hits","hits":[{"session","label","kind","at","role","text"}],
+"total"}`; the chat shows that reply as a hit card.
+
+It is on unless the Bots view's Memory group turns "Search past conversations" off (`team.memory.search`); off deletes
+the folder (also at core start, when it is off) and refuses a search. A memory line's `forget`, from the seat or the
+Memory tab, also deletes every index line that holds its text (any case), after the index is brought up to date (the
+conversation that just said it), and keeps those lines out when their transcript is read again: only their hashes are
+kept, in `$NUNCHIRO_HOME/memory-state/search-forgotten.json`, which turning search off does not delete. While search is
+off, a forget reads the listed transcripts for those lines instead. The forgotten text itself is not kept, so a later
+conversation line that repeats it is a new line and is indexed again: forget it again to remove it. The index part runs
+after the registry's lock is dropped and before the memory line is deleted, with the hashes saved before any index
+line goes: a forget that fails there deletes nothing from memory, and the same forget runs again. A Claude seat's settings deny reads and edits of the folder, so the search, which
+passes the mark on, is the way in.
+
+Known limits: the agents' own transcripts (for example under `~/.claude` and `~/.codex`) stay theirs; Nunchiro never
+changes or deletes them, so a forgotten line can still be in those files. The deny rules stop a Claude seat's file
+tools, not its shell: a seat in full mode can `cat` the index through Bash. Codex and ACP seats get no deny rules, as
+with their own raw transcripts.
 
 ### `nunchiro task loops [--json]`
 Ticket 1003: open loops, the user's promises and what the user waits for. The core keeps them as rows in
@@ -862,12 +953,97 @@ account. An unknown label is refused with the list. A lead is refused and asks t
 its room. With it set, a session of that place may start sessions on that account as on its own.
 
 ### `nunchiro task merge-ask on|off`
-`nunchiro task merge-ask on|off --project DIR` (off by default) is the owner's choice of a merge card before task work
-merges into the lead's working branch. Off, `nunchiro task ask-merge <id>` on approved, committed work raises no card
-while the project's checkout is on a named branch that is not the default one (origin's, `main` or `master`): it tells
-the lead to merge exactly the reviewed commit there. On the default branch or a detached HEAD the card always asks. On
-(Settings > Team, "Ask me before merging task work"), every merge takes the card. A lead is refused; the lead hears
-the change in its room.
+`nunchiro task merge-ask on|off --project DIR` (off by default) is the owner's "Task work: ask me": a merge card before
+task work merges into the coordinator's working branch. Off, `nunchiro task ask-merge <id>` on approved, committed work
+raises no card while the project's checkout is on a named branch that is not the default one (origin's, `main` or
+`master`): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
+refused; the coordinator hears the change in its room. Changing this rule or "Into main: ask me" clears every no-card
+yes the old rules gave on the place's open tasks (a yes on a card stays), and a stored no-card yes is said again only
+while the rules in force still give that route (the checkout may be on another branch since).
+
+### `nunchiro task main-ask on|off | coordinator <session id>|""`
+### The place's rules (Settings > Team > How this place works)
+`nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
+a session asking any of them is refused. Settings writes them to `.nunchiro/playbook.toml` in the project; an edit made
+to that file outside Settings changes nothing until the owner says Apply on its Decisions card (Keep my rules writes the
+file back). `.nunchiro/playbook.toml` is the only file of the project a clean check (the automatic pull, a
+judge's tree) leaves aside.
+- `main-ask on|off` (on): "Into main: ask me". On, every merge into the default branch takes the owner's card. Off, the
+  review must still have passed and the core runs the judge first, in each of the task's worktrees (with their installed
+  dependencies), which must be exactly the reviewed commit with no uncommitted change before and after the run, and
+  which must not hold the core's home or a credential store. Its sandbox writes only in that worktree, the temp folders
+  and the build caches' data folders (`~/.cargo/registry`, `~/.cargo/git`, `~/.gradle/caches`, `~/.m2/repository`,
+  `~/.npm`, `~/Library/pnpm/store`, `~/Library/Caches`, and `CARGO_TARGET_DIR` outside the home's dot folders) and reads
+  neither the core's home, any `core.token`, nor the credential stores; a denied write is named in the
+  refusal. It runs in a session of its own, never with the owner's authority (a call from it, or from any process it
+  started, is refused), and every process it started is killed when it ends. A failing or timed-out judge, or files
+  that changed while it ran, refuse the merge; the core keeps the last 64 KB of its output in its `judge/<task>.log`. Then a repository with any remote goes into
+  the default branch through a pull request and its green checks, never a direct push; one with no remote merges
+  locally. Any remote counts as "changes only through pull requests": the core does not read the host's branch rules.
+- `coordinator <session id>` or `""`: the session that coordinates the place (`""`: none; the place's lead bot then
+  coordinates, as it did before the setting). A session cannot close the coordinator (`nunchiro session close`),
+  itself included: only the owner's close of that session clears the choice.
+- `judge "<command>"`, `""` (none) or `default` (the project's test command: `cargo test`, and `pnpm test` or `npm test`
+  for a package.json with a test script).
+- `review-paths "<path>"` (one per line, inside the project; none by default): `task ask-merge` refuses work that
+  touches one until a Reviewer passed those files, whatever the way of working.
+- `small-fixes on|off` (on).
+- `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
+  card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
+- `turn-budget 100|150|300|none` (150) is stored now and used from the next update (the coordinator turnover).
+- `run-budget 10|25|50|none` (25) and `day-budget 20|40|none` (40): how much of each account's week one goal run, and
+  everything in this project in one local day, may use. They count the weekly share each account reports (Claude's
+  status line; Codex's own records, read when the window reads usage and every few minutes while a Codex agent runs),
+  for every session the place's coordinator or its seats started, wherever it runs. A week counts as new only when its
+  reset moved on by more than an hour or the share dropped. At 80% of either the owner gets one card (once per run,
+  once per place and day): Add 10% for this run (or today), or Stop at the limit. At 100% of the run's budget the goal
+  run stops as at its stop time; at 100% of the day's, no new seat an agent starts in the place today (a goal run under
+  way stops, and the owner's own starts still work; a Start shows the day's card first). Every way a seat starts is
+  gated: `task staff` and `task assign`, a teammate's open (a schedule's too), any start or resume in the place or by
+  its coordinator, and a scheduled run (its run says the budget stopped it). A coordinator turnover still starts the
+  new coordinator on a spent day, and a shell is never gated. The coordinator hears it once, the card comes again with
+  what was used (unless the owner said Stop at the limit), and a budget the owner raises or turns off, or the card's
+  10%, lets the run go on. An account that
+  reports no weekly share (an API-key account, or none reported yet) is shown as "usage unknown" on the card and never
+  stops anything. The share is the account's whole week, so other projects on the same account count too. A session
+  is refused.
+
+### `nunchiro task direction "<goal>"`
+### `nunchiro task direction-start <id>`
+### `nunchiro task goal-done`
+`nunchiro task direction "<goal>" [--accept "<what done means>"]... [--due HH:MM]` (the coordinator) drafts a goal run's
+direction. While it waits for the owner's Start, and once its stop time came, no seat starts for the run (`task staff`,
+`task assign`, a teammate's open and the core's own Reviewers alike). Only the owner starts it, from the card (with its
+edited goal, done lines, stop time and judge) or with `nunchiro task direction-start <id> --project DIR` as `task list
+--json` shows it; a direction the coordinator drafted again since is refused. The judge is resolved and kept with the
+run at its Start.
+
+Every commit on the checkout's first-parent line must be reviewed work, whenever it was made: its tree is a plain
+merge of its first parent with a task commit a yes let merge (a `--no-ff` merge, a squash merge or a fast-forward to
+it). The coordinator's own small fixes go on a branch and merge like task work. The place keeps the commit the owner
+last accepted: naming the coordinator accepts the checkout as it is, and so does a goal run's Start. The card lists the
+commits since then that are not reviewed work ("N commits since you last looked were not reviewed"); Start accepts
+them, and is refused once the checkout moved after the card was drafted ("draft again"). `nunchiro task goal-done`
+(the coordinator) ends the run: the core first checks every commit since the accepted one (under act, then report,
+commits that were there before the run count too), refuses and names the first that is not reviewed work (the owner
+can then end the run with `task direction-drop`, or accept them by starting the next run from its card), runs the judge
+on the project's committed checkout (as for a merge into main), refuses while it fails, and keeps the commit it passed
+on. With no judge, `goal-done` raises the owner's card, and only the owner's yes ends the run. The owner drops a
+direction with `nunchiro task direction-drop --project DIR`; a run under way, stopped or not, is never replaced by a
+new draft before that.
+
+A place with no such commit yet (one only its lead bot coordinated) has nothing to check from: a run waits on a card
+there even under act, then report, and its Start accepts the checkout as it is.
+
+The judge writes only in its tree (never `.git`), the temp folders, `CARGO_TARGET_DIR` and the download caches tools
+check by hash (cargo's registry cache and index and git db, npm's cache). A build that writes Gradle's or Maven's
+cache, the pnpm store or `~/Library/Caches` fails under it, on purpose: those hold code that runs later outside the
+sandbox. Point such a judge command at a cache inside the tree instead.
+
+The end is only as strong as the reviews behind those yeses. With "Task work: ask me" off (`task merge-ask off`), or
+"Into main: ask me" off for a checkout on the default branch, the yes comes from the owner's rules once an agent's
+reviewer seat passed the work, so a goal run's end rests on agent reviews; turn them on to approve each merge
+yourself.
 
 ### `nunchiro task cap 2|4|6|8`
 `nunchiro task cap 2|4|6|8 --project DIR` (ticket 1081 part B, 4 by default) is the owner's choice of how many live seats
@@ -1169,7 +1345,7 @@ See [api.md](api.md) for the socket, the callers and an example client.
 ## Plugins
 
 A plugin is one folder, `$NUNCHIRO_HOME/plugins/<id>/`, that adds panels, commands and settings; see
-[plugins.md](plugins.md). It is off and not approved after it is made or copied in, and runs nothing until both
+[plugins.md](plugins.md), the guide to writing one. It is off and not approved after it is made or copied in, and runs nothing until both
 change. `new` and `check` touch only the folder, so they work inside an agent session; the others are the owner's.
 
 ### `nunchiro plugin new <id> [--with panel,command,setting,gate]`
@@ -1213,14 +1389,25 @@ all match (an older version moves to `plugins/.removed/`). It is off and not app
 A trigger starts an agent run when something outside calls it; see [triggers.md](triggers.md). Only the owner adds,
 pauses and removes one; the owner or a token of the `trigger` scope fires one.
 
-### `nunchiro trigger add <name> --on cli|webhook|github --kind claude|codex --project <dir> --task <text> [--repo <owner/name> --event checks_failed|changes_requested|labeled] [--issue-label <l>] [--any-author] [--label <name>] [--model <m>] [--effort <e>] [--auto]`
+### `nunchiro trigger add <name> --on cli|webhook|github [--provider github|slack|linear|plain] --kind claude|codex --project <dir> --task <text> [--repo <owner/name> --event checks_failed|changes_requested|labeled|mentioned] [--issue-label <l>] [--any-author] [--label <name>] [--model <m>] [--effort <e>] [--auto]`
 Owner only. Adds a trigger that starts this run. `--on webhook` reads the shared secret from stdin (one line, at
-least 16 characters). `--on github` reads `--repo` with your `gh` for `--event` (`labeled` takes `--issue-label`); pull request events
-watch your own pull requests unless `--any-author`.
+least 16 characters); `--provider` pins whose signature its address takes (GitHub's, Slack's, Linear's or the plain
+`X-Nunchiro-Secret`) and refuses every other provider's header. `--on github` reads `--repo` with your `gh` for `--event` (`labeled` takes `--issue-label`); pull request events
+watch your own pull requests unless `--any-author`. A `mentioned` trigger always asks first.
 Without `--auto` a fire leaves a card in Decisions and starts on Start.
+
+### `nunchiro trigger propose <name> --on cli|github [--repo <owner/name> --event checks_failed|changes_requested|labeled] [--issue-label <l>] [--any-author] [--kind claude|codex] --task <text>`
+A project's lead, from its session: asks the user on a card for a trigger in its project. Nothing is stored until
+the user's yes, which adds it asking first. A webhook trigger is not proposed: its secret and provider are the
+user's.
+
+### `nunchiro trigger provider <name> github|slack|linear|plain`
+Owner only. Pins a webhook trigger made without `--provider` to one provider; then its address takes only that
+provider's signature.
 
 ### `nunchiro trigger list [--json]`
 Owner only. Name, how it is fired, ask or auto, on or off, project, and the last fire (its session or why not).
+A webhook trigger with no provider ends its line with "provider not set" and the command that sets it.
 
 ### `nunchiro trigger fire <name> [--data @<file>|-]`
 Fires a `cli` trigger; the data reaches the session after the task as quoted data (4 KB at most). The owner, or a

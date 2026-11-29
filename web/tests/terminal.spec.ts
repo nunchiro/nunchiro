@@ -49,10 +49,11 @@ test('without a core connection input is refused visibly, not dropped silently',
   // (often under load) the terminals rightly unmount as exited, so there is no badge to see.
   core.proc.kill('SIGKILL');
   await expect(app.getByRole('status').filter({ hasText: 'Disconnected' })).toBeVisible();
-  for (const s of [a, b]) await expect(app.locator(`.term[data-session="${s.id}"] .offline`)).toHaveText(/Input paused/);
+  // beta's tab was never shown, so it has no view yet; it shows the same badge once it is shown below.
+  await expect(app.locator(`.term[data-session="${a.id}"] .offline`)).toHaveText(/Input paused/);
   await expect(app.locator('.cbox textarea')).toBeDisabled();
   await app.getByRole('tab', { name: /beta/ }).click();
-  await expect(app.locator(`.term[data-session="${b.id}"] .offline`)).toBeVisible();
+  await expect(app.locator(`.term[data-session="${b.id}"] .offline`)).toHaveText(/Input paused/);
   await showComposer(app);
   await expect(app.locator('.cbox textarea')).toBeDisabled();
 });

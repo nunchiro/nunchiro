@@ -675,6 +675,19 @@ fn value_span(text: &[u8], mut j: usize, header: bool) -> Option<(usize, usize)>
         return None;
     }
     j = skip(j + 1, false);
+    // `KEY=` at a line's end: its value is the next line's first word.
+    if !header {
+        // A shell's `\` line continuation too.
+        let eol = match &text[j.min(text.len())..] {
+            [b'\r', b'\n', ..] | [b'\\', b'\n', ..] => 2,
+            [b'\\', b'\r', b'\n', ..] => 3,
+            [b'\n', ..] => 1,
+            _ => 0,
+        };
+        if eol > 0 {
+            j = skip(j + eol, false);
+        }
+    }
     let quote = text.get(j).copied().filter(|&b| b == b'"' || b == b'\'');
     if quote.is_some() {
         j += 1;
@@ -741,6 +754,61 @@ fn escape_len(text: &[u8]) -> usize {
         None => 1,
     }
 }
+/// Each PEM, OpenSSH or PGP private key block, `-----BEGIN … PRIVATE KEY…-----` to its END line (or the text's end
+/// when it is cut off), as one marker; a block cut off at its start (an END line with no BEGIN) from its first
+/// unbroken line.
+pub(crate) fn private_keys(text: &str) -> String {
+    const BEGIN: &str = "-----BEGIN ";
+    let text = &headless_key(text);
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find(BEGIN) {
+        let head_end = rest[at..].find('\n').map_or(rest.len(), |n| at + n);
+        if !rest[at..head_end].contains("PRIVATE KEY") {
+            out.push_str(&rest[..head_end]);
+            rest = &rest[head_end..];
+            continue;
+        }
+        out.push_str(&rest[..at]);
+        out.push_str("[redacted:private-key]");
+        rest = match rest[head_end..].find("-----END ") {
+            Some(e) => {
+                let end = head_end + e;
+                let close = rest[end + 9..]
+                    .find("-----")
+                    .map_or(rest.len(), |c| end + 9 + c + 5);
+                &rest[close..]
+            }
+            None => "",
+        };
+    }
+    out.push_str(rest);
+    out
+}
+/// The first private key END line with no BEGIN before it: from the unbroken lines above it (no space in them) to its
+/// end, one marker.
+fn headless_key(text: &str) -> String {
+    let Some(end) = text.find("-----END ") else {
+        return text.into();
+    };
+    let line_end = text[end..].find('\n').map_or(text.len(), |n| end + n);
+    if text[..end].contains("-----BEGIN ") || !text[end..line_end].contains("PRIVATE KEY") {
+        return text.into();
+    }
+    let mut start = end;
+    for line in text[..end].split_inclusive('\n').rev() {
+        let body = line.trim_end_matches(['\n', '\r']);
+        if body.is_empty() || body.contains(char::is_whitespace) {
+            break;
+        }
+        start -= line.len();
+    }
+    format!(
+        "{}[redacted:private-key]{}",
+        &text[..start],
+        &text[line_end..]
+    )
+}
 fn shape(word: &[u8]) -> Option<&'static str> {
     let tail =
         |prefix: &[u8], min: usize| word.starts_with(prefix) && word.len() >= prefix.len() + min;
@@ -759,6 +827,10 @@ fn shape(word: &[u8]) -> Option<&'static str> {
         .any(|p| tail(*p, 10))
     {
         Some("slack")
+    } else if [b"sk_live_", b"rk_live_"].iter().any(|p| tail(*p, 16)) {
+        Some("stripe")
+    } else if tail(b"AIza", 30) {
+        Some("google")
     } else if (word.starts_with(b"AKIA") || word.starts_with(b"ASIA"))
         && word.len() >= 20
         && word[4..20]
@@ -792,6 +864,33 @@ fn word_cut(text: &[u8], max: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stripe_google_and_a_value_on_the_next_line() {
+        let none = BTreeMap::new();
+        let r = |s: &str| String::from_utf8(redact_with(s.as_bytes(), &none)).unwrap();
+        // Built at run time, as the host's secret scanning reads the source.
+        let live = |p: &str, rest: &str| format!("{p}_{}_{rest}", "live");
+        assert_eq!(
+            r(&live("sk", "51Habcdefghijklmnop x")),
+            "[redacted:stripe] x"
+        );
+        assert_eq!(r(&live("rk", "51Habcdefghijklmnop")), "[redacted:stripe]");
+        assert_eq!(r("sk_live_short"), "sk_live_short");
+        assert_eq!(
+            r("AIzaSyA1234567890abcdefghijklmnopqrstu"),
+            "[redacted:google]"
+        );
+        assert_eq!(
+            r("GITHUB_TOKEN=\n  hunter2value done"),
+            "GITHUB_TOKEN=\n  [redacted:secret] done"
+        );
+        assert_eq!(r("password=\r\nhunter2"), "password=\r\n[redacted:secret]");
+        assert_eq!(
+            r("export GITHUB_TOKEN=\\\n  hunter2value done"),
+            "export GITHUB_TOKEN=\\\n  [redacted:secret] done"
+        );
+    }
 
     #[test]
     fn shapes_and_cuts() {

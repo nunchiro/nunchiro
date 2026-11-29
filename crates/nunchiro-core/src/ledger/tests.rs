@@ -326,6 +326,7 @@ fn a_review_holds_for_one_revision_only() {
                 by: "s2".into(),
                 name: "review-tax".into(),
                 at: 5,
+                lead: false,
             },
         )
         .unwrap();
@@ -497,6 +498,49 @@ fn worktrees_come_and_go() {
     assert!(l.list().unwrap().iter().any(|x| x.id == d.id));
 }
 
+/// Changing "Task work: ask me" or "Into main: ask me" clears a no-card yes the old rules gave; the user's own yes on a
+/// card stays.
+#[test]
+fn a_merge_rule_change_clears_the_no_card_yes_only() {
+    let home = home("mergerules");
+    let place = home.join("p");
+    let l = Ledger::open(&home);
+    let (a, _) = l.make(&place, Some("lead"), "a", &[], false, 1).unwrap();
+    let (b, _) = l.make(&place, Some("lead"), "b", &[], false, 1).unwrap();
+    l.merge_granted(&a.id, "abc", "main", false, &l.place(&place), 2)
+        .unwrap();
+    l.merge_ok(&b.id, "def", 2).unwrap();
+    let merge = |id: &str| {
+        l.list()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap()
+            .merge
+    };
+    l.set_ask_merge(&place, false).unwrap();
+    assert!(merge(&a.id).is_some(), "no change, nothing cleared");
+    l.set_ask_merge(&place, true).unwrap();
+    assert!(merge(&a.id).is_none(), "the rules' yes went");
+    assert!(merge(&b.id).is_some(), "the user's card yes stays");
+    // Read before a change of the rules, a yes is not stored after it.
+    let before = l.place(&place);
+    l.set_ask_merge(&place, false).unwrap();
+    let e = l
+        .merge_granted(&a.id, "abc", "main", false, &before, 3)
+        .unwrap_err();
+    assert!(e.contains("merge rules changed"), "{e}");
+    assert!(merge(&a.id).is_none());
+    l.merge_granted(&a.id, "abc", "main", false, &l.place(&place), 3)
+        .unwrap();
+    l.set_rule(&place, |p| {
+        p.ask_main = !p.ask_main;
+        Ok(())
+    })
+    .unwrap();
+    assert!(merge(&a.id).is_none());
+}
+
 #[test]
 fn a_task_is_in_the_project_once_its_approved_commit_is() {
     let home = home("inproject");
@@ -524,6 +568,7 @@ fn a_task_is_in_the_project_once_its_approved_commit_is() {
         name: "review-tax".into(),
         note: String::new(),
         at: 2,
+        lead: false,
     };
     let t = l.review(&t.id, review(&at)).unwrap();
     assert!(!in_project(&t), "no yes from the user yet");
@@ -537,6 +582,98 @@ fn a_task_is_in_the_project_once_its_approved_commit_is() {
     // An edit after the yes: the files are no longer the approved ones.
     std::fs::write(wt.join("b.txt"), "three\n").unwrap();
     assert!(!in_project(&t));
+}
+
+/// A goal run's end reads only reviewed merges since its start: a yes keeps the commit it let merge (a no takes it
+/// back), a plain or squash merge of it or a fast-forward to it passes, and a commit by hand, an edited merge or an edited
+/// squash is named.
+#[test]
+fn a_goal_run_ends_only_on_merges_a_yes_let_in() {
+    let home = home("goalreviewed");
+    let place = home.join("p");
+    std::fs::create_dir_all(&place).unwrap();
+    git(&place, &["init", "-q", "-b", "main"]);
+    std::fs::write(place.join("a.txt"), "one\n").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "one"]);
+    let head = |dir: &Path| {
+        let o = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    let base = head(&place);
+    let wt = home.join("wt");
+    git(
+        &place,
+        &["worktree", "add", "-q", "-b", "lane", wt.to_str().unwrap()],
+    );
+    std::fs::write(wt.join("b.txt"), "two\n").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-qm", "two"]);
+    let l = Ledger::open(&home);
+    let t = l.worktree_made(&place, "lead", &wt, "tax", 1).unwrap();
+    let at = revision_of(&t).unwrap();
+    let granted = || -> Vec<String> {
+        l.list()
+            .unwrap()
+            .into_iter()
+            .flat_map(|t| t.granted)
+            .collect()
+    };
+    l.merge_ok(&t.id, &at, 3).unwrap();
+    l.merge_no(&t.id, 4).unwrap();
+    assert!(granted().is_empty(), "a no takes the yes back");
+    l.merge_granted(&t.id, &at, "main", false, &l.place(&place), 5)
+        .unwrap();
+    assert_eq!(granted(), std::slice::from_ref(&at));
+    git(&place, &["merge", "-q", "--no-ff", "--no-edit", "lane"]);
+    goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap();
+    assert!(
+        goal::reviewed(&place, None, "HEAD", &granted(), false).is_err(),
+        "no start commit kept"
+    );
+    // A commit by hand on top is named.
+    std::fs::write(place.join("c.txt"), "by hand\n").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "by hand"]);
+    // Read up to a recorded commit, the listing leaves out what came after it.
+    let merged = head(&place);
+    let before = goal::unreviewed(&place, &base, &format!("{merged}~1"), &granted()).unwrap();
+    assert!(before.is_empty(), "{before:?}");
+    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap_err();
+    assert!(
+        e.contains("by hand") && e.contains("The user can end it (`nunchiro task direction-drop`)"),
+        "{e}"
+    );
+    // A merge of the granted commit that changes more than the merge would is not reviewed work either.
+    git(&place, &["reset", "-q", "--hard", "HEAD~2"]);
+    git(&place, &["merge", "-q", "--no-ff", "--no-commit", "lane"]);
+    std::fs::write(place.join("a.txt"), "edited in the merge\n").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "evil merge"]);
+    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap_err();
+    assert!(e.contains("evil merge"), "{e}");
+    // A squash merge of the granted commit (as a pull request host makes) is the same reviewed work; a fast-forward to
+    // it too.
+    git(&place, &["reset", "-q", "--hard", &base]);
+    git(&place, &["merge", "-q", "--squash", "lane"]);
+    git(&place, &["commit", "-qm", "squashed"]);
+    goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap();
+    git(&place, &["reset", "-q", "--hard", &base]);
+    git(&place, &["merge", "-q", "--ff-only", "lane"]);
+    goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap();
+    // A squash that changed one more line is not.
+    git(&place, &["reset", "-q", "--hard", &base]);
+    git(&place, &["merge", "-q", "--squash", "lane"]);
+    std::fs::write(place.join("b.txt"), "two\nand one more\n").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "squashed and edited"]);
+    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap_err();
+    assert!(e.contains("squashed and edited"), "{e}");
 }
 
 /// Ticket 1095: a task with no package prints what it printed before the package existed, in \`show\` and \`list\`.
@@ -567,9 +704,11 @@ fn a_task_with_no_package_prints_as_before() {
             by: "s2".into(),
             name: "Reviewer · tax".into(),
             at: 2,
+            lead: false,
         }),
         learned: vec![],
         merge: None,
+        granted: vec![],
         closed: None,
         stall: None,
         advance: Advance::default(),
@@ -801,10 +940,11 @@ fn an_automatic_blocker_that_goes_leaves_its_waiter_asking() {
     let _ = std::fs::remove_dir_all(home);
 }
 
-/// Owner direction: reviewed task work merges into the lead's working branch with no merge card, unless the place asks
-/// ("Ask me before merging task work", off by default). Never into the default branch: its card stays.
+/// The user's merge rules: reviewed task work merges into the coordinator's working branch with no card unless "Task
+/// work: ask me" is on (off by default); into the default branch only after the user's card unless "Into main: ask me"
+/// is off (on by default), and then a repository with a remote goes through a pull request, never a direct push.
 #[test]
-fn task_work_merges_without_a_card_only_into_a_working_branch() {
+fn task_work_merges_by_the_users_two_merge_rules() {
     let home = home("merge-working");
     let repo = home.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -850,17 +990,123 @@ fn task_work_merges_without_a_card_only_into_a_working_branch() {
     assert_eq!(ops::working_branch(&repo), None, "origin's default");
     git(&["checkout", "-q", "lead-work"]);
     assert_eq!(ops::working_branch(&repo).as_deref(), Some("lead-work"));
-    // The setting: off by default, the user's alone.
+    // The settings: task work asks off and main asks on by default, the user's alone.
     let l = Ledger::open(&home);
     assert!(!l.place(&repo).ask_merge);
+    assert!(l.place(&repo).ask_main);
     assert!(l.set_ask_merge(&repo, true).unwrap().ask_merge);
     assert!(l.place(&repo).ask_merge);
-    let line = ops::merged_line("t1", "tax", "0123456789abcdef", "lead-work");
+    use ops::Route;
+    let work = || Some(("lead-work".to_string(), false));
+    let main = || Some(("main".to_string(), true));
+    let rules = |ask_merge: bool, ask_main: bool| Place {
+        ask_merge,
+        ask_main,
+        ..Place::default()
+    };
+    // The working branch follows "Task work: ask me" only.
+    assert_eq!(
+        ops::merge_route(&rules(false, true), work(), true),
+        Route::Merge("lead-work".into())
+    );
+    assert_eq!(
+        ops::merge_route(&rules(true, false), work(), true),
+        Route::Card
+    );
+    // Main asks while "Into main: ask me" is on, whatever the task-work rule.
+    assert_eq!(
+        ops::merge_route(&rules(false, true), main(), false),
+        Route::Card
+    );
+    assert_eq!(
+        ops::merge_route(&rules(false, true), main(), true),
+        Route::Card
+    );
+    // Off: a repository with a remote goes through a pull request; one with none merges locally.
+    assert_eq!(
+        ops::merge_route(&rules(true, false), main(), true),
+        Route::PullRequest("main".into())
+    );
+    assert_eq!(
+        ops::merge_route(&rules(true, false), main(), false),
+        Route::Merge("main".into())
+    );
+    // An unreadable or detached checkout always asks.
+    assert_eq!(
+        ops::merge_route(&rules(false, false), None, true),
+        Route::Card
+    );
+    // The checkout as git reads it: on the working branch, then on main.
+    assert_eq!(ops::checkout_branch(&repo), work());
+    git(&["checkout", "-q", "main"]);
+    assert_eq!(ops::checkout_branch(&repo), main());
+    let line = Route::Merge("lead-work".into())
+        .line("t1", "tax", "0123456789abcdef")
+        .unwrap();
     assert!(
-        line.contains("git merge 0123456789abcdef")
+        line.contains("git merge --no-ff 0123456789abcdef")
             && line.contains("lead-work")
             && line.contains("Merge task t1: tax"),
         "{line}"
     );
+    let line = Route::PullRequest("main".into())
+        .line("t1", "tax", "0123456789abcdef")
+        .unwrap();
+    assert!(
+        line.contains("pull request") && line.contains("Never push to main directly"),
+        "{line}"
+    );
+    assert_eq!(Route::Card.line("t1", "tax", "0123"), None);
     let _ = std::fs::remove_dir_all(home);
+}
+
+/// A place whose judge is none runs nothing; the default judge is the project's own test command.
+#[test]
+fn the_judge_of_a_place() {
+    let home = home("judge-of");
+    let tree = home.join("tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    let none = Place {
+        judge: Some(String::new()),
+        ..Place::default()
+    };
+    assert_eq!(ops::judge_of(&none, &tree), None);
+    assert_eq!(ops::judge_of(&Place::default(), &tree), None);
+    std::fs::write(tree.join("Cargo.toml"), "").unwrap();
+    assert_eq!(
+        ops::judge_of(&Place::default(), &tree).as_deref(),
+        Some("cargo test")
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// Required review paths match a listed file or anything inside a listed folder, never a sibling with the same prefix.
+#[test]
+fn a_required_review_path_matches_its_files() {
+    let paths = vec!["src/auth".to_string(), "Cargo.toml".to_string()];
+    assert!(ops::under("src/auth/login.rs", &paths));
+    assert!(ops::under("src/auth", &paths));
+    assert!(ops::under("Cargo.toml", &paths));
+    assert!(!ops::under("src/authz.rs", &paths));
+    assert!(!ops::under("web/Cargo.toml", &paths));
+    let slash = vec!["src/".to_string()];
+    assert!(ops::under("src/a.rs", &slash));
+}
+
+/// The "you are the coordinator" line names the place, the rules and the turn budget the turnover enforces (none: no
+/// sentence).
+#[test]
+fn the_coordinator_line_says_the_turn_budget_and_nothing_without_one() {
+    let line = ops::coordinator_line("nunchiro", &Place::default(), Path::new("/p"));
+    assert!(
+        line.contains("coordinator of nunchiro")
+            && line.contains("Your turn budget is 150 turns; then a fresh session takes over with a checked handoff."),
+        "{line}"
+    );
+    let none = Place {
+        turn_budget: 0,
+        ..Place::default()
+    };
+    let line = ops::coordinator_line("nunchiro", &none, Path::new("/p"));
+    assert!(!line.contains("turn budget"), "{line}");
 }

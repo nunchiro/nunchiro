@@ -9,6 +9,10 @@ on:
   pull_request_target:
     branches: [main]
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+  # The merge queue needs every required check on its merge commit. The pull request already passed this guard (with
+  # ci-reviewed when it touched the gate) before it could enter the queue, so the queue run only reports that.
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -19,7 +23,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Merge queue run
+        if: github.event_name == 'merge_group'
+        run: echo "checked on the pull request before it entered the queue"
       - name: Changes to the gate need the ci-reviewed label
+        if: github.event_name == 'pull_request_target'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -28,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
-          gate=$(printf '%s\n' "$files" | grep -E '^(\.github/|scripts/(raw-literal-ratchet|file-size-ratchet|raw-literals)\.sh$)' || true)
+          gate=$(printf '%s\n' "$files" | grep -E '^(\.github/|scripts/(raw-literal-ratchet|file-size-ratchet|raw-literals)\.sh$|scripts/fn-sizes\.py$)' || true)
           if [ -z "$gate" ]; then echo "no gate files changed"; exit 0; fi
           echo "gate files changed:"; printf '  %s\n' $gate
           if printf '%s' "$LABELS" | grep -q '"ci-reviewed"'; then echo "ci-reviewed label set"; exit 0; fi

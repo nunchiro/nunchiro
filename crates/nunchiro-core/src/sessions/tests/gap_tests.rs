@@ -466,8 +466,7 @@ fn the_window_sees_the_box_the_tick_read_from_the_last_output() {
     use std::sync::{Arc, Mutex, atomic::AtomicBool};
     use std::time::Duration;
     // A started agent (its first box seen and saved), then a turn: streamed lines, the box again in one last write.
-    // The stream outlasts a second, so its tick saves the activity mark and the box's tick (well within a second) saves
-    // nothing: only the screen read marks what changed.
+    // The box's tick saves nothing: only the screen read marks what changed.
     let body = "cat burst; : > boxed; while [ ! -f turn ]; do sleep 0.01; done\n\
                 printf '\\033[2J\\033[H'; j=0; while [ $j -lt 60 ]; do printf 'working %s\\r\\n' $j; sleep 0.02; j=$((j+1)); done\n\
                 : > streamed; while [ ! -f go ]; do sleep 0.01; done; cat burst\n";
@@ -532,6 +531,13 @@ fn the_window_sees_the_box_the_tick_read_from_the_last_output() {
         let saves = r.saves.load(std::sync::atomic::Ordering::SeqCst);
         (saves, r.queue.revision())
     };
+    // The box's output is activity, and activity is written down at most every 10 s (`ACTIVITY_CHECKPOINT_MS`): marked
+    // here, its checkpoint is never the box's tick's own save. Under load the tick came over 10 s after the last
+    // checkpoint and saved it (the queue's revision 1 -> 2), which no screen read caused.
+    {
+        let mut r = registry.lock().unwrap();
+        r.queue.activity(&id, crate::queue::now_ms()).unwrap();
+    }
     let before = saved(&registry.lock().unwrap());
     registry.lock().unwrap().tick().unwrap();
     let after = saved(&registry.lock().unwrap());

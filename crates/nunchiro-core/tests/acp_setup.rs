@@ -1720,6 +1720,18 @@ fn acp_try_no_answer_fails_at_the_cap_and_ends_the_agent() {
     assert_eq!(check_folders(&core), 0);
 }
 
+/// The cap a test shortens is the answer's, counted from the message: an agent slow to open its session (a loaded
+/// machine) still gets the message and fails as "no answer", never "did not answer session/new within 0 seconds".
+#[test]
+fn acp_try_slow_open_still_sends_and_fails_as_no_answer() {
+    let core = Core::with_env("try-slow", &[("NUNCHIRO_ACP_TRY_CAP_MS", "800")]);
+    approved_fake(&core, "fake", &["try-silent", "slow-open"]);
+    let turn = try_turn(&core, "fake");
+    assert_eq!(turn["sent"], true, "{turn}");
+    assert_eq!(turn["failure"], "no_answer", "{turn}");
+    assert_eq!(turn["error"], "No answer in 1 second.", "{turn}");
+}
+
 #[test]
 fn acp_try_empty_answer_and_error_result_fail() {
     let core = Core::new("try-empty", "");

@@ -289,17 +289,30 @@ fn a_failed_import_leaves_nothing_and_an_oversized_entry_is_refused() {
     );
     let home = dir.join("home");
     assert!(import(&home, &file).is_err());
-    assert!(!home.exists(), "nothing is left of a failed import");
+    // The core's lock file stays: removing it after the lock is let go could race a starting core.
+    let names = |d: &Path| {
+        let mut n: Vec<_> = fs::read_dir(d)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        n.sort();
+        n
+    };
+    assert_eq!(
+        names(&home),
+        ["core.lock"],
+        "nothing else is left of a failed import"
+    );
     let kept = dir.join("kept");
     fs::create_dir(&kept).unwrap();
     fs::write(kept.join("mine.txt"), "the user's").unwrap();
     assert!(import(&kept, &file).is_err());
-    let left: Vec<_> = fs::read_dir(&kept)
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name())
-        .collect();
-    assert_eq!(left, ["mine.txt"], "only what was there before stays");
+    assert_eq!(
+        names(&kept),
+        ["core.lock", "mine.txt"],
+        "only what was there before stays"
+    );
     let good = crafted(
         &dir,
         json!({"sessions.json": json!({"version": 2, "sessions": [session_row(&dir)]}).to_string()}),

@@ -330,7 +330,6 @@ fn land(
 ) -> Result<usize, String> {
     note(home.to_path_buf(), made);
     store::private_dir(home)?;
-    note(home.join("core.lock"), made);
     let _lock = lock(home)?;
     for name in FILES.iter().chain(DIRS.iter()) {
         if home.join(name).symlink_metadata().is_ok() {

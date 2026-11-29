@@ -498,7 +498,6 @@ pub(crate) fn serve(
                 // With no trusted point there is nothing to check a run from: under act, then report it waits on a
                 // card too, whose Start accepts the checkout as it is.
                 let mut rules = p.clone();
-                // On a day that used its budget it waits too: the user decides on the day's card first.
                 if trusted.is_none() || super::budget::day_out(p, now) {
                     rules.unattended = "card".into();
                 }
@@ -603,12 +602,7 @@ pub(crate) fn serve(
                 .as_deref()
                 .and_then(|i| i.parse().ok())
                 .ok_or("name the direction you read (its id, `task list --json` shows it)")?;
-            // A Start on a day that used its budget would stop at once: the day's card comes first.
-            if super::budget::day_out(&ledger.place(place), now) {
-                lock()?.budget_day_card(place);
-                return Err(super::budget::DAY_OUT_START.into());
-            }
-            let head = head_of(place);
+            let head = start_head(registry, &ledger, place, now)?;
             let now_is = ledger.set_rule(place, |p| {
                 let d = p
                     .direction
@@ -1372,6 +1366,24 @@ fn cap(word: &str) -> String {
     c.next()
         .map(|f| f.to_uppercase().chain(c).collect())
         .unwrap_or_default()
+}
+
+/// The checkout's HEAD a Start binds to. A Start on a day that used its budget would stop at once: the day's card
+/// comes first, and the Start is refused.
+fn start_head(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    ledger: &Ledger,
+    place: &Path,
+    now: u64,
+) -> Result<Option<String>, String> {
+    if !super::budget::day_out(&ledger.place(place), now) {
+        return Ok(head_of(place));
+    }
+    registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?
+        .budget_day_card(place);
+    Err(super::budget::DAY_OUT_START.into())
 }
 
 /// Every commit a yes let merge in `place` (each task keeps its own).

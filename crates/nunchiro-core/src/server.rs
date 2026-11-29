@@ -417,7 +417,6 @@ fn serve_locked(home: &Path) -> Result<(), String> {
             // registry lock and off this loop, as the scrollback above. One judge thread at a time; what waits for
             // it is one check-in per task.
             Sessions::start_judge(&sessions, home, &judging);
-            Sessions::usage_tick(&sessions, home); // Codex's weekly share with the window closed (budgets)
             last_tick = std::time::Instant::now();
         }
         match listener.accept() {

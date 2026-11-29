@@ -2619,6 +2619,10 @@
           "format": "int64",
           "type": "integer"
         },
+        "declined": {
+          "description": "The user said Stop at the limit on its card: no card again for it.",
+          "type": "boolean"
+        },
         "extra": {
           "description": "Points the user's yes on the card added.",
           "format": "uint8",
@@ -2626,8 +2630,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "halted": {
+          "description": "A run's tally: the run is stopped by a budget (its own, or the day's), until a budget is raised.",
+          "type": "boolean"
+        },
         "out": {
-          "description": "It reached 100%: the run stopped.",
+          "description": "It is at 100% of the share in force (`settle`).",
           "type": "boolean"
         },
         "unknown": {
@@ -17204,6 +17212,10 @@
           "description": "The 80% card was raised (once).",
           "type": "boolean"
         },
+        "declined": {
+          "description": "The user said Stop at the limit on its card: no card again for it.",
+          "type": "boolean"
+        },
         "extra": {
           "description": "Points the user's yes on the card added.",
           "format": "uint8",
@@ -17211,8 +17223,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "halted": {
+          "description": "A run's tally: the run is stopped by a budget (its own, or the day's), until a budget is raised.",
+          "type": "boolean"
+        },
         "out": {
-          "description": "It reached 100%: the run stopped.",
+          "description": "It is at 100% of the share in force (`settle`).",
           "type": "boolean"
         },
         "unknown": {

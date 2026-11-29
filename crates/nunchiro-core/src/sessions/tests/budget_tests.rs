@@ -276,3 +276,25 @@ fn a_session_the_coordinator_started_counts_wherever_it_runs() {
     assert!(day.tally.accounts.contains_key("codex:work"), "{day:?}");
     fs::remove_dir_all(home).unwrap();
 }
+
+/// The budget card is kept through a core restart (its kind is one the queue reads).
+#[test]
+fn a_budget_card_survives_a_reopen() {
+    let home = fs::canonicalize(scratch("budget-reopen")).unwrap();
+    let card = queue::OwnerAsk::Budget {
+        place: "/p".into(),
+        scope: "run".into(),
+        key: 5,
+        limit: 25,
+        used: 20,
+        lines: vec!["Claude · Your own: 20 of 25% of its week".into()],
+    };
+    queue::Queue::open(&home)
+        .unwrap()
+        .ask_owner("s1", card.clone())
+        .unwrap();
+    let items = queue::Queue::open(&home).unwrap().owner_items();
+    assert_eq!(items.len(), 1, "a core restart dropped the budget card");
+    assert_eq!(items[0].owner, Some(card));
+    fs::remove_dir_all(home).unwrap();
+}

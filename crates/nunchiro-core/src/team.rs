@@ -1333,12 +1333,7 @@ pub(crate) fn open_seat(
                     .launch_as(None, start.clone(), false)?
                     .owner_start()
             }
-            Opener::Schedule(..) => {
-                // Approved by the user, but it spends: a stopped run's or a spent day's gate holds for it too.
-                let p = mate.project.as_deref().map(|p| sessions.ledger_place(p));
-                crate::ledger::budget::agent_gate(&p.unwrap_or_default(), crate::queue::now_ms())?;
-                sessions.launch_as(None, start.clone(), false)?
-            }
+            Opener::Schedule(..) => sessions.scheduled_launch(mate.project.as_deref(), &start)?,
             Opener::Lead(caller) => sessions.launch_as(Some(caller), start.clone(), false)?,
         }
     };

@@ -71,6 +71,8 @@ jobs:
           python3 -B "$f" HEAD^
       # The checkout's own ratchet rules, by their self-tests (a moved function keeps its cap; the counter's parse).
       - run: python3 -B .github/scripts/ratchets.py --self-test && python3 -B scripts/fn-sizes.py --self-test
+      # Code taken from other projects is listed in docs/reuse-ledger.md (a header the ledger lacks, a gone path: fail).
+      - run: sh scripts/check-reuse-ledger.sh --self-test && sh scripts/check-reuse-ledger.sh
       - run: rustup toolchain install # the version and components in rust-toolchain.toml
       - run: cargo fmt --all --check
       - name: sh -n scripts/scenario/*.sh

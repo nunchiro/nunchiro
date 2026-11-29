@@ -136,7 +136,7 @@ fn exchange(
 const PAYLOAD_MAX: u64 = 16 << 20;
 pub fn home_lock(home: &Path, args: &[String]) -> ! {
     use nunchiro_core::home_lock::{
-        ASK_SHELL, Decision, NO_CARD, NO_MCP_FLAG, decide_locked, hook_output, named, spend,
+        ASK_SHELL, Decision, Mode, NO_CARD, NO_MCP_FLAG, decide_locked, hook_output, named, spend,
     };
     let mode = match args {
         [flag, mode, ..] if flag == "--mode" => named(mode),
@@ -176,6 +176,61 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
         println!("{out}");
         std::process::exit(0);
     }
+    use nunchiro_core::send_command;
+    // The folders this seat can write: its start folder (never the shell's current one), its artifact folders and its
+    // grants. A command card is read and bound against them, at staging and here.
+    let folders = send_command::seat_folders(home, grants.start.as_deref(), &grants.granted);
+    let bind = |input: &serde_json::Value| {
+        nunchiro_core::home_lock::bound(&tool, input, cwd.as_deref(), &folders).and_then(|call| {
+            env::var("NUNCHIRO_TOKEN")
+                .map_err(|e| e.to_string())
+                .and_then(|token| spend(&home.join("core.sock"), &token, &tool, &call))
+        })
+    };
+    // A send command the owner named (or set in Settings) runs only as its spent Outbox card: run directly, in any
+    // spelling, it is refused with the way to stage it. Full access, shell included runs every shell command unasked,
+    // so the hook stays out there (that mode's page says the card is not enforced).
+    let command = input.get("command").and_then(serde_json::Value::as_str);
+    // Staging a card (`nunchiro outbox stage --command '<program> ...'`) names the program and sends nothing: it goes
+    // on to the lock's own rule, which lets it through.
+    if let Some(command) = command.filter(|c| {
+        tool == "Bash" && mode != Mode::FullShell && !nunchiro_core::home_lock::stage_line(c)
+    }) {
+        let commands: Vec<std::path::PathBuf> = grants
+            .commands
+            .iter()
+            .cloned()
+            .chain(send_command::configured(home))
+            .collect();
+        let named = send_command::sent_by(command, &commands)
+            .or_else(|| send_command::other_spelling(command, &commands));
+        if let Some(program) = named {
+            // As the general command card (`home_lock::decide`): a run outside Claude's sandbox never spends a card.
+            let unsandboxed = input
+                .get("dangerouslyDisableSandbox")
+                .is_some_and(|v| v != &serde_json::Value::Bool(false));
+            let out = match if unsandboxed {
+                Err("a send command never runs outside Claude's sandbox".to_string())
+            } else {
+                bind(&input)
+            } {
+                Ok(_card) => hook_output(
+                    "allow",
+                    "Home seat: the owner said yes to this exact send on its Outbox card",
+                ),
+                Err(e) => hook_output(
+                    "deny",
+                    &format!(
+                        "Home seat: {} sends only through an Outbox card. Stage it: nunchiro outbox stage --command '{} <full path to each file>' --source \"<what it answers>\", every word a full path or a flag; after the user's yes, run exactly that line once. ({e})",
+                        program.display(),
+                        program.display()
+                    ),
+                ),
+            };
+            println!("{out}");
+            std::process::exit(0);
+        }
+    }
     let out = match decide_locked(&tool, &input, mode, home, no_mcp) {
         Decision::Mode => None,
         Decision::Allow(why) => Some(hook_output("allow", why)),
@@ -183,11 +238,7 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
         Decision::Deny(why) => Some(hook_output("deny", why)),
         Decision::Spend => Some(
             // A command card's line is hashed with its files as they are now (`outbox::bound`).
-            match nunchiro_core::home_lock::bound(&tool, &input).and_then(|call| {
-                env::var("NUNCHIRO_TOKEN")
-                    .map_err(|e| e.to_string())
-                    .and_then(|token| spend(&home.join("core.sock"), &token, &tool, &call))
-            }) {
+            match bind(&input) {
                 Ok(_card) => hook_output(
                     "allow",
                     "Home seat: the owner said yes to this exact call on its Outbox card",

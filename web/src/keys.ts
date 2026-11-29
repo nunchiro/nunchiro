@@ -207,6 +207,7 @@ export const AREA: Record<string, Area> = {
   'session.open-editor': SESSIONS, // ticket 375: the tree row menu's Open session in editor
   'session.settle': SESSIONS, // Q7 point 4
   'session.coordinate': SESSIONS, // lead structure F1
+  'session.handover': SESSIONS, // coordinator turnover by hand (lead/Turnover.tsx)
   'session.give-bot': SESSIONS,
   'waiting.next': SESSIONS,
   'zone.zoom': PANES,

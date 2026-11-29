@@ -1,0 +1,3 @@
+{
+ "not forgotten: the search index of past conversations failed ({}); forget it again": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes"
+}

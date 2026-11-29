@@ -982,6 +982,21 @@ impl Sessions {
     /// conversation never heard it, because their wake lines went to the closed session that had started them). A
     /// teammate's new seat takes over the running sessions its earlier seats started, and the seats of its tasks:
     /// their parent is this seat from now, so wake lines, unaddressed room messages and the room's project follow.
+    /// A coordinator's turnover (team/turnover.rs): the live sessions `from` started work for `to` now, so their wake
+    /// lines and the team view follow the role.
+    pub(crate) fn hand_workers(&mut self, from: &str, to: &str) {
+        let workers: Vec<String> = self
+            .entries
+            .values()
+            .filter(|e| e.agent_live() && e.meta.parent.as_deref() == Some(from))
+            .map(|e| e.meta.id.clone())
+            .collect();
+        for child in workers {
+            if let Err(e) = self.seat_parent(&child, to) {
+                eprintln!("worker {child} not handed to {to}: {e}");
+            }
+        }
+    }
     fn adopt_workers(&mut self, seat: &str, teammate: &str) {
         let ledger = crate::ledger::Ledger::open(&self.home)
             .list()

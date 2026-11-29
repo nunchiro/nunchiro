@@ -533,6 +533,14 @@ pub(crate) fn output_watched(
         Some(spawned),
     )
 }
+/// `output_watched` with the command's own stdin and no input (an account probe's, which the core's exit ends).
+pub(crate) fn output_tracked(
+    command: Command,
+    timeout: Duration,
+    spawned: &dyn Fn(Option<u32>),
+) -> Result<Output, String> {
+    run_capped(command, timeout, OUTPUT_CAP, false, None, Some(spawned))
+}
 /// `run_capped`'s failure before its output loop: the error, read first; the watcher lets go of the PID (as on every
 /// other path) before the reap frees it for reuse; then the group is ended and reaped.
 fn gave_up(child: &mut std::process::Child, forget: &dyn Fn()) -> String {

@@ -547,6 +547,8 @@ fn serve_locked(home: &Path) -> Result<(), String> {
     while !keep_awake.is_finished() && std::time::Instant::now() < deadline {
         thread::sleep(Duration::from_millis(5));
     }
+    // A status command still running (a hung one) would outlive the core in its own process group.
+    crate::accounts::stop_probes();
     fs::remove_file(sock).map_err(|e| e.to_string())?;
     Ok(())
 }

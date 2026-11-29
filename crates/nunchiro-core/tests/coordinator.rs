@@ -487,12 +487,12 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
     // A second ask after the no-card yes says the same route again, for the same commit.
     let again = merge();
     assert_eq!(again["Ok"]["text"], yes["Ok"]["text"], "{again}");
-    // A task's review is never its own leader's. A pass stored as the coordinator's counts for no merge.
+    // A task's review is never its own leader's. A pass recorded as by its leader counts for no merge.
     let file = home.join("ledger.json");
     let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     for t in stored["tasks"].as_array_mut().unwrap() {
         if t["id"] == "t1" {
-            t["review"]["by"] = json!(coord);
+            t["review"]["lead"] = json!(true);
         }
     }
     fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
@@ -830,6 +830,28 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
             .is_some_and(|e| e.contains("review it again")),
         "{stale}"
     );
+    // A commit while the card waits: Start is refused (the card showed another checkout).
+    fs::write(proj.join("notes.txt"), "a fix by hand\n").unwrap();
+    git(&proj, &["add", "notes.txt"]);
+    git(&proj, &["commit", "-q", "-m", "fix while the card waits"]);
+    let moved = user(card(at));
+    assert!(
+        moved["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("the checkout moved since this card")),
+        "{moved}"
+    );
+    // Drafted again, the card lists it as not reviewed; the user's Start accepts it.
+    assert!(task(&token, json!({"operation":"direction","text":"Settings search ships","accept":["every row findable"],"due":"07:00"}))["Ok"].is_object());
+    let d = place()["direction"].clone();
+    assert_eq!(d["unreviewed_count"], json!(1), "{d}");
+    assert!(
+        d["unreviewed"][0]
+            .as_str()
+            .is_some_and(|l| l.ends_with("fix while the card waits")),
+        "{d}"
+    );
+    let at = d["at"].as_u64().unwrap();
     // With the goal edited on the card; the judge it showed is kept with the run.
     let s = user(card(at));
     assert!(s["Ok"]["place"]["direction"]["started"].is_u64(), "{s}");
@@ -877,7 +899,7 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
             .as_str()
             .is_some_and(|e| e.contains("done by hand")
                 && e.contains("not exactly a merge of reviewed task work")
-                && e.contains("only the user can end it")),
+                && e.contains("The user can end it (`nunchiro task direction-drop`)")),
         "{by_hand}"
     );
     assert!(place()["direction"]["ended"].is_null());
@@ -927,8 +949,12 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
         "{ended}"
     );
 
-    // Act, then report: the draft starts at once and is its report.
+    // Act, then report: the draft starts at once and is its report. It checks from the commit the user last accepted,
+    // so a commit by hand made before the draft is refused at the end too, and named.
     assert!(user(json!({"operation":"unattended","text":"act"}))["Ok"].is_object());
+    fs::write(proj.join("notes.txt"), "another fix by hand\n").unwrap();
+    git(&proj, &["add", "notes.txt"]);
+    git(&proj, &["commit", "-q", "-m", "fix before the act run"]);
     let act = task(&token, json!({"operation":"direction","text":"Docs pass"}));
     assert!(
         act["Ok"]["text"]
@@ -938,6 +964,14 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     );
     let d = place()["direction"].clone();
     assert!(d["started"].is_u64() && d["report"] == json!(true), "{d}");
+    let early = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        early["Err"].as_str().is_some_and(
+            |e| e.contains("fix before the act run") && e.contains("task direction-drop")
+        ),
+        "{early}"
+    );
+    assert!(place()["direction"]["ended"].is_null());
     // Its stop time comes (the core's own tick reads the ledger as it changes): no new seat, and no re-draft over it.
     let file = home.join("ledger.json");
     let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();

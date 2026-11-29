@@ -28,16 +28,14 @@ const LOG_KEEP: usize = 64 * 1024;
 
 /// Where a judge may write besides its worktree: the temp folders (`$TMPDIR` too) and `/dev`.
 const WRITABLE: [&str; 4] = ["/tmp", "/private/tmp", "/private/var/folders", "/dev"];
-/// And the build caches' data folders, under the user's home: never a tool's binaries, its env or config files, nor a
-/// toolchain (those run later, outside the sandbox).
-const CACHES: [&str; 7] = [
-    ".cargo/registry",
-    ".cargo/git",
-    ".gradle/caches",
-    ".m2/repository",
-    ".npm",
-    "Library/pnpm/store",
-    "Library/Caches",
+/// And the download caches whose content the tools check by hash, under the user's home. Never a folder that holds code
+/// run later outside the sandbox: cargo's unpacked crates (`registry/src`) and git checkouts, the pnpm store, Maven's
+/// and Gradle's caches, Homebrew's, a tool's binaries, env or config files, nor a toolchain.
+const CACHES: [&str; 4] = [
+    ".cargo/registry/cache",
+    ".cargo/registry/index",
+    ".cargo/git/db",
+    ".npm/_cacache",
 ];
 /// Files no judge reads, wherever they are: every Nunchiro home's owner token (any copy of a home included).
 const SECRET_NAMES: [&str; 1] = ["core.token"];
@@ -260,11 +258,11 @@ fn profile(home: &Path, user: &Path, tree: &Path) -> Result<String, String> {
         .join(" ");
     let mut s =
         format!("(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* {allow})\n");
-    // What the judge measures stays as reviewed: never the tree's git data (its hooks, its config), nor the crate sources
-    // cargo builds from (the registry's downloads and index stay writable).
-    for dir in [tree.join(".git"), canon(user).join(".cargo/registry/src")] {
-        s.push_str(&format!("(deny file-write* (subpath {}))\n", quoted(&dir)?));
-    }
+    // What the judge measures stays as reviewed: never the tree's git data (its hooks, its config).
+    s.push_str(&format!(
+        "(deny file-write* (subpath {}))\n",
+        quoted(&tree.join(".git"))?
+    ));
     for dir in secrets(home, user) {
         s.push_str(&format!(
             "(deny file-read* file-write* (require-all (subpath {}) (require-not (subpath {}))))\n",
@@ -552,7 +550,7 @@ mod tests {
                 &crate::store::new_id().unwrap()[..8]
             ));
         fs::create_dir_all(dir.join("Library/LaunchAgents")).unwrap();
-        fs::create_dir_all(dir.join(".cargo/registry")).unwrap();
+        fs::create_dir_all(dir.join(".cargo/registry/cache")).unwrap();
         fs::canonicalize(dir).unwrap()
     }
 
@@ -682,12 +680,12 @@ mod tests {
             &crate::store::new_id().unwrap()[..8]
         ));
         let ok = format!(
-            "touch inside && rm inside && touch '{}' && touch '{}/.cargo/registry/built'",
+            "touch inside && rm inside && touch '{}' && touch '{}/.cargo/registry/cache/built'",
             tmp.display(),
             user.display()
         );
         run_as(&ok, &trees, &home, &user, limit, &log).unwrap();
-        assert!(tmp.exists() && user.join(".cargo/registry/built").exists());
+        assert!(tmp.exists() && user.join(".cargo/registry/cache/built").exists());
         // A login file, a launch agent, and the tool files that run later (cargo's env and config, a cargo binary).
         for target in [
             ".zshenv",
@@ -718,11 +716,20 @@ mod tests {
                     .contains("the sandbox denied writing")
             );
         }
-        // The tree's git data (a hook that would run later) and the crate sources cargo builds from are never written.
-        fs::create_dir_all(user.join(".cargo/registry/src")).unwrap();
+        // The tree's git data (a hook that would run later) and the caches that hold code run later outside the sandbox
+        // (cargo's unpacked crates and git checkouts, the pnpm store) are never written.
+        for dir in [
+            ".cargo/registry/src",
+            ".cargo/git/checkouts",
+            "Library/pnpm/store",
+        ] {
+            fs::create_dir_all(user.join(dir)).unwrap();
+        }
         for target in [
             trees[0].repo.join(".git/hooks/x"),
             user.join(".cargo/registry/src/x.rs"),
+            user.join(".cargo/git/checkouts/x.rs"),
+            user.join("Library/pnpm/store/x.js"),
         ] {
             let e = run_as(
                 &format!("echo bad > '{}'", target.display()),

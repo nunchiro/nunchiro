@@ -483,6 +483,16 @@ pub(crate) fn serve(
             let place = who.place.clone().ok_or("no place for this session")?;
             let by = who.session.clone().unwrap_or_else(|| "user".into());
             let head = head_of(&place);
+            // The commits since the user last accepted the checkout that are not exactly reviewed merges: the card
+            // lists them (its Start accepts them); under act, then report, the run's end refuses them.
+            let granted = granted_of(&ledger, &place)?;
+            let trusted = ledger.place(&place).trusted;
+            let bad = match &trusted {
+                // A history the listing cannot read is said on the card, never shown as nothing to accept.
+                Some(t) => goal::unreviewed(&place, t, &granted)
+                    .unwrap_or_else(|e| vec![(String::new(), e)]),
+                None => vec![],
+            };
             let now_is = ledger.set_rule(&place, |p| {
                 let mut d = goal::draft(
                     p,
@@ -493,9 +503,13 @@ pub(crate) fn serve(
                     now,
                     &crate::usage::local_offset,
                 )?;
-                // Started at once (act, then report): it starts on the checkout as it is now.
+                // Started at once (act, then report): it checks from the trusted point. A card shows the checkout as
+                // it is now, and its Start accepts it.
                 if d.started.is_some() {
-                    d.base = head;
+                    d.base = trusted.clone();
+                } else {
+                    d.shown = head.clone();
+                    (d.unreviewed, d.unreviewed_count) = goal::listed(&bad);
                 }
                 p.direction = Some(d);
                 Ok(())
@@ -613,8 +627,13 @@ pub(crate) fn serve(
                     stop: &stop,
                     judge: &judge,
                 };
+                if d.shown.is_some() && head != d.shown {
+                    return Err("the checkout moved since this card; draft again".into());
+                }
                 let mut started = goal::start(d, &seen, resolve, now, &crate::usage::local_offset)?;
-                started.base = head;
+                // Start accepts the checkout the card showed: the trusted point moves there.
+                started.base = head.clone();
+                p.trusted = head.clone();
                 p.direction = Some(started);
                 Ok(())
             })?;
@@ -683,12 +702,7 @@ pub(crate) fn serve(
             };
             // What the judge measures is only reviewed work: every commit since the run started is a merge of a
             // reviewed task's commit that a yes let merge.
-            let granted: Vec<String> = ledger
-                .list()?
-                .into_iter()
-                .filter(|t| t.place == place)
-                .flat_map(|t| t.granted)
-                .collect();
+            let granted = granted_of(&ledger, &place)?;
             goal::reviewed(&place, d.base.as_deref(), &granted)?;
             let judged = {
                 let name = place.file_name().unwrap_or_default().to_string_lossy();
@@ -762,9 +776,12 @@ pub(crate) fn serve(
             } else {
                 None
             };
+            // Naming the coordinator, the user accepts the checkout as it is: a goal run's end checks the commits after it.
+            let head = (op == "coordinator").then(|| head_of(place)).flatten();
             let now_is = ledger.set_rule(place, |p| {
                 if op == "coordinator" {
                     p.coordinator_gone = None;
+                    p.trusted = head.clone().or(p.trusted.take());
                 }
                 rule(p, op, text, coordinator)
             })?;
@@ -1061,6 +1078,8 @@ pub(crate) fn serve(
                     by,
                     name: who.name.clone(),
                     at: now,
+                    // Recorded as it was at the pass: a leader's own pass is refused above, so a stored one is not.
+                    lead: false,
                 },
             )?]
         }
@@ -1127,14 +1146,8 @@ pub(crate) fn serve(
                     view.task.id
                 ));
             }
-            // A passed review counts only when its reviewer does not lead the task (as the merge reads it now).
-            if let Some(r) = view
-                .task
-                .review
-                .as_ref()
-                .filter(|r| r.pass && r.by != "user")
-                && leads_it(&view.task, &r.by)?
-            {
+            // A passed review counts only when its reviewer did not lead the task when it passed (as recorded then).
+            if view.task.review.as_ref().is_some_and(|r| r.pass && r.lead) {
                 return Err(format!(
                     "task {}'s review was by the place's coordinator or the task's lead: its review would be its own; another session reviews it",
                     view.task.id
@@ -1287,6 +1300,16 @@ fn cap(word: &str) -> String {
     c.next()
         .map(|f| f.to_uppercase().chain(c).collect())
         .unwrap_or_default()
+}
+
+/// Every commit a yes let merge in `place` (each task keeps its own).
+fn granted_of(ledger: &Ledger, place: &Path) -> Result<Vec<String>, String> {
+    Ok(ledger
+        .list()?
+        .into_iter()
+        .filter(|t| t.place == place)
+        .flat_map(|t| t.granted)
+        .collect())
 }
 
 /// The project checkout's HEAD commit; `None` when it has none or does not read.

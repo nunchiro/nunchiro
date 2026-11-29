@@ -326,6 +326,7 @@ fn a_review_holds_for_one_revision_only() {
                 by: "s2".into(),
                 name: "review-tax".into(),
                 at: 5,
+                lead: false,
             },
         )
         .unwrap();
@@ -524,6 +525,7 @@ fn a_task_is_in_the_project_once_its_approved_commit_is() {
         name: "review-tax".into(),
         note: String::new(),
         at: 2,
+        lead: false,
     };
     let t = l.review(&t.id, review(&at)).unwrap();
     assert!(!in_project(&t), "no yes from the user yet");
@@ -596,7 +598,7 @@ fn a_goal_run_ends_only_on_merges_a_yes_let_in() {
     git(&place, &["commit", "-qm", "by hand"]);
     let e = goal::reviewed(&place, Some(&base), &granted()).unwrap_err();
     assert!(
-        e.contains("by hand") && e.contains("only the user can end it"),
+        e.contains("by hand") && e.contains("The user can end it (`nunchiro task direction-drop`)"),
         "{e}"
     );
     // A merge of the granted commit that changes more than the merge would is not reviewed work either.
@@ -654,6 +656,7 @@ fn a_task_with_no_package_prints_as_before() {
             by: "s2".into(),
             name: "Reviewer · tax".into(),
             at: 2,
+            lead: false,
         }),
         learned: vec![],
         merge: None,

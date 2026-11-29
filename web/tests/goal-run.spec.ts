@@ -1,6 +1,7 @@
 // Lead structure stage 2 (mockup docs/design/lead-structure-m1 F3): the goal-run chip over the coordinator's composer
 // (fixed signals, no model), "Just do it" sends as it is and hides the chip for that session, "Set a judge" sends the
 // core's direction step; the Direction card waits for the user's Start (Edit inline, ⌘↩), and "Act, then report" posts it.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -155,6 +156,22 @@ test('direction_card: the draft waits; Edit opens the fields inline; Start (⌘�
   await app.evaluate(() => window.dispatchEvent(new Event('focus')));
   const stopped = app.locator('[data-direction="stopped"] .dir-card');
   await expect(stopped).toContainText(/Stopped at \d\d:\d\d/);
+});
+
+test('direction_card_unreviewed: the card lists the commits since the coordinator was named that were not reviewed; Start accepts them', async ({ app, core }) => {
+  const { project } = await scene(app, core);
+  fs.writeFileSync(path.join(project, 'notes.txt'), 'by hand\n');
+  const git = (...args: string[]) => execFileSync('git', ['-C', project, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]);
+  git('add', 'notes.txt');
+  git('commit', '-qm', 'a fix by hand');
+  user(core, project, { operation: 'direction', text: 'Docs pass' });
+  const card = app.locator('[data-direction="waits"] .dir-card');
+  const listed = card.locator('[data-unreviewed="1"]');
+  await expect(listed).toContainText('not reviewed: 1');
+  await expect(listed.locator('li code')).toHaveText(/^[0-9a-f]{12} a fix by hand$/);
+  await card.getByRole('button', { name: /^Start/ }).click();
+  await expect.poll(() => place(core, project).direction?.started).toBeGreaterThan(0);
+  expect(place(core, project).trusted).toBe(place(core, project).direction?.base);
 });
 
 test('goal_end_card: with no judge the coordinator\'s done is the user\'s card; Not now keeps the run, End the run ends it', async ({ app, core }) => {

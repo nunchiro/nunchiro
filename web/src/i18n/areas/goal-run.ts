@@ -36,6 +36,10 @@ declare module '../index' {
     'goal.card.whyAct': true;
     'goal.card.edit': true;
     'goal.card.start': true;
+    'goal.card.unreviewedTitle': true;
+    'goal.card.unreviewed': true;
+    'goal.card.unreviewedMore': true;
+    'goal.card.moved': true;
     'goal.end.title': true;
     'goal.end.line': true;
     'goal.end.yes': true;
@@ -78,6 +82,10 @@ export const en = {
   'goal.card.whyAct': "Posted because \"Before an unattended run\" is Act, then report.",
   'goal.card.edit': "Edit",
   'goal.card.start': "Start",
+  'goal.card.unreviewedTitle': "Not reviewed",
+  'goal.card.unreviewed': "Commits since you last looked that were not reviewed: {n}. Start accepts them.",
+  'goal.card.unreviewedMore': "and {n} more",
+  'goal.card.moved': "The checkout moved since this card. Ask the coordinator to draft it again.",
   'goal.end.title': "End the goal run?",
   'goal.end.line': "The coordinator says the run is done. No judge is set for it, so it ends only on your word.",
   'goal.end.yes': "End the run",

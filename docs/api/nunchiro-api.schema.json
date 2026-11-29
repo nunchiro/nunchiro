@@ -2827,7 +2827,7 @@
           "type": "integer"
         },
         "base": {
-          "description": "The project checkout's HEAD when the run started: its end judges only reviewed task merges on top of it\n(`reviewed`), so nothing the run's agents commit by hand changes what the judge measures.",
+          "description": "The place's trusted point (`Place.trusted`) the run checks from: its end judges only reviewed task merges on top\nof it (`reviewed`), so nothing the run's agents commit by hand changes what the judge measures.",
           "type": [
             "string",
             "null"
@@ -2874,6 +2874,13 @@
           "description": "Started with no card (\"Act, then report\"): the card is the run's report.",
           "type": "boolean"
         },
+        "shown": {
+          "description": "The checkout's HEAD the card showed when it was drafted: Start accepts the checkout up to it, and is refused once\nthe checkout moved.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "started": {
           "description": "The user's Start (or the draft itself under \"Act, then report\"); absent: the card waits.",
           "format": "uint64",
@@ -2907,6 +2914,18 @@
             "integer",
             "null"
           ]
+        },
+        "unreviewed": {
+          "description": "The commits since the trusted point that are not exactly reviewed merges, as the card lists them (short commit\nand subject, at most `LISTED`), and how many there are in all.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unreviewed_count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [
@@ -6475,6 +6494,13 @@
         "small_fixes": {
           "description": "The coordinator makes small fixes itself, on its own branch (on by default).",
           "type": "boolean"
+        },
+        "trusted": {
+          "description": "The checkout commit the user last accepted (naming the coordinator, a goal run's Start): a run's end checks every\ncommit after it (`goal::reviewed`). Only the user's requests move it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "turn_budget": {
           "description": "Coordinator turns before a fresh session takes over with a checked handoff, one of `TURN_BUDGETS`; 0 is none.\nRead through `Ledger::coordinator_turn_budget`.",
@@ -15140,6 +15166,10 @@
         "by": {
           "description": "The reviewing seat's session, or `user`.",
           "type": "string"
+        },
+        "lead": {
+          "description": "Its reviewer was the place's coordinator or the task's lead when it passed: it counts for no merge.",
+          "type": "boolean"
         },
         "name": {
           "type": "string"

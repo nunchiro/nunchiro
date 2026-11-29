@@ -941,13 +941,26 @@ direction. While it waits for the owner's Start, and once its stop time came, no
 `task assign`, a teammate's open and the core's own Reviewers alike). Only the owner starts it, from the card (with its
 edited goal, done lines, stop time and judge) or with `nunchiro task direction-start <id> --project DIR` as `task list
 --json` shows it; a direction the coordinator drafted again since is refused. The judge is resolved and kept with the
-run at its Start, with the checkout's HEAD. `nunchiro task goal-done` (the coordinator) ends the run: the core first
-checks that every commit on HEAD's first-parent line since the start brings in exactly a reviewed task commit a yes
-let merge: its tree is a plain merge of its first parent with that commit (a `--no-ff` merge, a squash merge or a
-fast-forward to it; a commit by hand or an edited merge is refused and named, and only the owner can end the run then), runs that judge on the project's committed checkout (as for a merge into main), refuses while it fails, and
-keeps the commit it passed on. With no judge, `goal-done` raises the owner's card, and only the owner's yes ends the
-run. The owner drops a direction with `nunchiro task direction-drop --project DIR`; a run
-under way, stopped or not, is never replaced by a new draft before that.
+run at its Start.
+
+Every commit on the checkout's first-parent line must be reviewed work, whenever it was made: its tree is a plain
+merge of its first parent with a task commit a yes let merge (a `--no-ff` merge, a squash merge or a fast-forward to
+it). The coordinator's own small fixes go on a branch and merge like task work. The place keeps the commit the owner
+last accepted: naming the coordinator accepts the checkout as it is, and so does a goal run's Start. The card lists the
+commits since then that are not reviewed work ("N commits since you last looked were not reviewed"); Start accepts
+them, and is refused once the checkout moved after the card was drafted ("draft again"). `nunchiro task goal-done`
+(the coordinator) ends the run: the core first checks every commit since the accepted one (under act, then report,
+commits that were there before the run count too), refuses and names the first that is not reviewed work (the owner
+can then end the run with `task direction-drop`, or accept them by starting the next run from its card), runs the judge
+on the project's committed checkout (as for a merge into main), refuses while it fails, and keeps the commit it passed
+on. With no judge, `goal-done` raises the owner's card, and only the owner's yes ends the run. The owner drops a
+direction with `nunchiro task direction-drop --project DIR`; a run under way, stopped or not, is never replaced by a
+new draft before that.
+
+The end is only as strong as the reviews behind those yeses. With "Task work: ask me" off (`task merge-ask off`), or
+"Into main: ask me" off for a checkout on the default branch, the yes comes from the owner's rules once an agent's
+reviewer seat passed the work, so a goal run's end rests on agent reviews; turn them on to approve each merge
+yourself.
 
 ### `nunchiro task cap 2|4|6|8`
 `nunchiro task cap 2|4|6|8 --project DIR` (ticket 1081 part B, 4 by default) is the owner's choice of how many live seats

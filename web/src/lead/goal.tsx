@@ -92,7 +92,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
   const d = place?.direction;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<boolean | 'redrafted'>(false);
+  const [failed, setFailed] = useState<boolean | 'redrafted' | 'moved'>(false);
   const [fields, setFields] = useState({ goal: '', done: '', judge: '', stop: '' });
   const [hidden, setHidden] = useState<number | null>(null); // a report the user closed (its `at`)
   const box = useRef<HTMLDivElement>(null);
@@ -108,7 +108,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
       await core.request({ op: 'task', operation: 'direction-start', project: session.project, id: String(d.at), all: true, text: f.goal, accept: f.done.split('\n').map((x) => x.trim()).filter(Boolean), due: f.stop, why: f.judge });
       setEditing(false);
     } catch (e) {
-      setFailed(String(e).includes('changed the direction') ? 'redrafted' : true);
+      setFailed(String(e).includes('changed the direction') ? 'redrafted' : String(e).includes('checkout moved since this card') ? 'moved' : true);
     } finally {
       setBusy(false);
     }
@@ -184,9 +184,26 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
           <dd>{editing ? <span>{budget} <input aria-label={t('goal.card.stopAt')} className="dir-stop" placeholder="07:00" value={fields.stop} maxLength={5} onChange={(e) => setFields({ ...fields, stop: e.target.value })} /></span> : budget}</dd>
           <dt>{t('goal.card.asks')}</dt>
           <dd>{place && asksOf(t, place)}</dd>
+          {waits && !!d.unreviewed_count && (
+            <>
+              {/* Commits since the user last accepted the checkout that are not exactly reviewed merges: Start accepts them. */}
+              <dt>{t('goal.card.unreviewedTitle')}</dt>
+              <dd data-unreviewed={d.unreviewed_count}>
+                {t('goal.card.unreviewed', { n: d.unreviewed_count })}
+                <ul>
+                  {(d.unreviewed ?? []).map((x) => (
+                    <li key={x}>
+                      <code>{x}</code>
+                    </li>
+                  ))}
+                  {d.unreviewed_count > (d.unreviewed ?? []).length && <li>{t('goal.card.unreviewedMore', { n: d.unreviewed_count - (d.unreviewed ?? []).length })}</li>}
+                </ul>
+              </dd>
+            </>
+          )}
         </dl>
         <div className="dir-foot">
-          <span className="dim">{late ? t('goal.card.late', { at: d.stop ?? '' }) : failed === 'redrafted' ? t('goal.card.redrafted') : failed ? t('lead.way.failed') : kind === 'stopped' ? t('goal.card.whyStopped') : t(waits ? 'goal.card.why' : 'goal.card.whyAct')}</span>
+          <span className="dim">{late ? t('goal.card.late', { at: d.stop ?? '' }) : failed === 'redrafted' ? t('goal.card.redrafted') : failed === 'moved' ? t('goal.card.moved') : failed ? t('lead.way.failed') : kind === 'stopped' ? t('goal.card.whyStopped') : t(waits ? 'goal.card.why' : 'goal.card.whyAct')}</span>
           {waits ? (
             <>
               {!editing && (

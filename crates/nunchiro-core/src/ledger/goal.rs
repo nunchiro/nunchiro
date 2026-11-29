@@ -44,11 +44,28 @@ pub struct Direction {
     /// The commit the judge passed on when the run ended (absent: no judge, or not ended).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judged: Option<String>,
-    /// The project checkout's HEAD when the run started: its end judges only reviewed task merges on top of it
-    /// (`reviewed`), so nothing the run's agents commit by hand changes what the judge measures.
+    /// The place's trusted point (`Place.trusted`) the run checks from: its end judges only reviewed task merges on top
+    /// of it (`reviewed`), so nothing the run's agents commit by hand changes what the judge measures.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// The checkout's HEAD the card showed when it was drafted: Start accepts the checkout up to it, and is refused once
+    /// the checkout moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<String>,
+    /// The commits since the trusted point that are not exactly reviewed merges, as the card lists them (short commit
+    /// and subject, at most `LISTED`), and how many there are in all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreviewed: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unreviewed_count: usize,
 }
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// The most unreviewed commits a Direction card names.
+pub const LISTED: usize = 5;
 
 impl Direction {
     /// Drafted, not started: no seat starts.
@@ -155,6 +172,9 @@ pub fn draft(
         stopped: None,
         judged: None,
         base: None,
+        shown: None,
+        unreviewed: vec![],
+        unreviewed_count: 0,
     })
 }
 
@@ -224,40 +244,36 @@ pub fn end(
 /// The most commits a run's end reads on the checkout's first-parent line; more is refused (the user ends the run).
 const REVIEWED_MAX: usize = 500;
 
-/// Every commit on `place`'s first-parent line since the run's `base` brings in exactly reviewed work: its tree is the
-/// tree a plain merge (`git merge-tree`) of its first parent with a commit a yes let merge (`granted`) makes. That holds
-/// for a `--no-ff` merge, a squash merge (as a pull request host makes) and a fast-forward to that commit; a commit by
-/// hand, an edited merge or an edited squash, a rewritten history are refused and the first one named, before the judge
-/// runs: the judge then measures only reviewed work.
-pub fn reviewed(
+/// The commits on `place`'s first-parent line since `base` that do not bring in exactly reviewed work, oldest first,
+/// with their subjects. A commit brings in reviewed work when its tree is the tree a plain merge (`git merge-tree`) of
+/// its first parent with a commit a yes let merge (`granted`) makes: a `--no-ff` merge, a squash merge (as a pull
+/// request host makes) and a fast-forward to that commit. A commit by hand, an edited merge or an edited squash is
+/// listed; a history that no longer holds `base`, or more than `REVIEWED_MAX` commits, is an error.
+pub fn unreviewed(
     place: &std::path::Path,
-    base: Option<&str>,
+    base: &str,
     granted: &[String],
-) -> Result<(), String> {
+) -> Result<Vec<(String, String)>, String> {
     let git = |args: &[&str]| {
         crate::process::git_read(place, args, std::time::Duration::from_secs(10))
             .map(|o| String::from_utf8_lossy(&o).trim().to_string())
     };
-    let out = |what: String| {
-        format!("{what}: the judge did not run and the run goes on; only the user can end it now")
-    };
-    let base = base.ok_or_else(|| out("this run kept no commit it started on".into()))?;
     git(&["merge-base", "--is-ancestor", base, "HEAD"]).map_err(|_| {
-        out(format!(
-            "the checkout no longer holds the commit the run started on ({})",
+        format!(
+            "the checkout no longer holds the commit the user last accepted ({})",
             short(base)
-        ))
+        )
     })?;
     let range = format!("{base}..HEAD");
     let max = format!("--max-count={}", REVIEWED_MAX + 1);
     let list = git(&["rev-list", "--first-parent", "--parents", &max, &range])?;
     let lines: Vec<&str> = list.lines().filter(|l| !l.is_empty()).collect();
     if lines.len() > REVIEWED_MAX {
-        return Err(out(format!(
-            "more than {REVIEWED_MAX} commits came since the run started"
-        )));
+        return Err(format!(
+            "more than {REVIEWED_MAX} commits came since the commit the user last accepted"
+        ));
     }
-    // Oldest first: the refusal names the first commit that brings in anything else.
+    let mut out = vec![];
     for line in lines.iter().rev() {
         let ids: Vec<&str> = line.split(' ').collect();
         let tree = git(&["rev-parse", &format!("{}^{{tree}}", ids[0])]).ok();
@@ -271,14 +287,50 @@ pub fn reviewed(
             });
         if !merged {
             let subject = git(&["log", "-1", "--format=%s", ids[0]]).unwrap_or_default();
-            return Err(out(format!(
-                "commit {} (\"{}\") came on the checkout since the run started and is not exactly a merge of reviewed task work the user's rules or yes let merge",
-                short(ids[0]),
-                super::line(&subject, 80)
-            )));
+            out.push((ids[0].to_string(), super::line(&subject, 80)));
         }
     }
-    Ok(())
+    Ok(out)
+}
+
+/// A goal run's end: nothing but reviewed work since the run's `base` (`unreviewed`), checked before the judge runs,
+/// so the judge measures only reviewed work. The refusal names the first other commit.
+pub fn reviewed(
+    place: &std::path::Path,
+    base: Option<&str>,
+    granted: &[String],
+) -> Result<(), String> {
+    let out = |what: String| {
+        format!(
+            "{what}: the judge did not run and the run goes on. The user can end it (`nunchiro task direction-drop`), or accept these commits by starting the next run from its Direction card"
+        )
+    };
+    let base =
+        base.ok_or_else(|| out("this place has no checkout commit the user accepted yet".into()))?;
+    let bad = unreviewed(place, base, granted).map_err(out)?;
+    match bad.first() {
+        None => Ok(()),
+        Some((commit, subject)) => Err(out(format!(
+            "commit {} (\"{subject}\"){} came on the checkout since the user last accepted it and is not exactly a merge of reviewed task work the user's rules or yes let merge",
+            short(commit),
+            if bad.len() > 1 {
+                format!(" and {} more", bad.len() - 1)
+            } else {
+                String::new()
+            }
+        ))),
+    }
+}
+
+/// The card's lines for `unreviewed` commits: at most `LISTED`, with the count of all.
+pub fn listed(bad: &[(String, String)]) -> (Vec<String>, usize) {
+    (
+        bad.iter()
+            .take(LISTED)
+            .map(|(c, s)| format!("{} {s}", short(c)).trim().to_string())
+            .collect(),
+        bad.len(),
+    )
 }
 
 fn short(commit: &str) -> &str {

@@ -384,6 +384,9 @@ pub struct Review {
     pub by: String,
     pub name: String,
     pub at: u64,
+    /// Its reviewer was the place's coordinator or the task's lead when it passed: it counts for no merge.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -457,6 +460,10 @@ pub struct Place {
     /// with "Act, then report"), ended when the judge passes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<crate::ledger::goal::Direction>,
+    /// The checkout commit the user last accepted (naming the coordinator, a goal run's Start): a run's end checks every
+    /// commit after it (`goal::reviewed`). Only the user's requests move it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted: Option<String>,
     /// The project's own test command (`judge_default`), for Settings' Judge row. Reply only: never stored or read.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub judge_found: Option<String>,
@@ -509,6 +516,7 @@ impl Default for Place {
             small_fixes: true,
             turn_budget: TURN_BUDGET,
             direction: None,
+            trusted: None,
             judge_found: None,
         }
     }

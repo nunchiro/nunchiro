@@ -638,14 +638,7 @@ impl Team {
         let first = first.filter(|f| task.is_none() && !f.wrote);
         // A project lead's rules are the user's switchboard, in words (`ledger::rule_sentences`).
         let rules = match (&mate.project, self.dir.parent()) {
-            (Some(p), Some(home)) if mate.lead => {
-                let rules = turnover::rules_with_budget(&crate::ledger::Ledger::open(home), p);
-                // The project notes, once the place has them: their paths and whose each decision is.
-                match crate::project_notes::paths_line(home, p, false) {
-                    Some(notes) => format!("{rules} {notes}"),
-                    None => rules,
-                }
-            }
+            (Some(p), Some(home)) if mate.lead => crate::project_notes::lead_rules(home, p),
             _ => String::new(),
         };
         let prompt = brief_text(

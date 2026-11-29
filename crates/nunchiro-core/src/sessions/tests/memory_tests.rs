@@ -174,6 +174,9 @@ fn a_claude_seat_may_not_edit_the_memory_files_or_a_settled_soul() {
         format!("Edit(/{h}/memory-search/**)"),
         format!("Read(/{h}/memory-search/**)"),
         format!("Read(/{h}/[mM][eE][mM][oO][rR][yY]-[sS][eE][aA][rR][cC][hH]/**)"),
+        // The approved plugin skills copy the core builds for new Claude sessions.
+        format!("Edit(/{h}/plugin-skills/**)"),
+        format!("Edit(/{h}/[pP][lL][uU][gG][iI][nN]-[sS][kK][iI][lL][lL][sS]/**)"),
         // A bot with no first chat: its SOUL is the owner's to edit, on the Bots page.
         format!("Edit(/{h}/team/{bot}/SOUL.md)"),
     ] {

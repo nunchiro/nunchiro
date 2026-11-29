@@ -497,6 +497,39 @@ fn worktrees_come_and_go() {
     assert!(l.list().unwrap().iter().any(|x| x.id == d.id));
 }
 
+/// Changing "Task work: ask me" or "Into main: ask me" clears a no-card yes the old rules gave; the user's own yes on a
+/// card stays.
+#[test]
+fn a_merge_rule_change_clears_the_no_card_yes_only() {
+    let home = home("mergerules");
+    let place = home.join("p");
+    let l = Ledger::open(&home);
+    let (a, _) = l.make(&place, Some("lead"), "a", &[], false, 1).unwrap();
+    let (b, _) = l.make(&place, Some("lead"), "b", &[], false, 1).unwrap();
+    l.merge_granted(&a.id, "abc", "main", false, 2).unwrap();
+    l.merge_ok(&b.id, "def", 2).unwrap();
+    let merge = |id: &str| {
+        l.list()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap()
+            .merge
+    };
+    l.set_ask_merge(&place, false).unwrap();
+    assert!(merge(&a.id).is_some(), "no change, nothing cleared");
+    l.set_ask_merge(&place, true).unwrap();
+    assert!(merge(&a.id).is_none(), "the rules' yes went");
+    assert!(merge(&b.id).is_some(), "the user's card yes stays");
+    l.merge_granted(&a.id, "abc", "main", false, 3).unwrap();
+    l.set_rule(&place, |p| {
+        p.ask_main = !p.ask_main;
+        Ok(())
+    })
+    .unwrap();
+    assert!(merge(&a.id).is_none());
+}
+
 #[test]
 fn a_task_is_in_the_project_once_its_approved_commit_is() {
     let home = home("inproject");

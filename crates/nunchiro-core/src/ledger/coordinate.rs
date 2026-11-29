@@ -11,8 +11,10 @@ impl Ledger {
         rule: impl FnOnce(&mut Place) -> Result<(), String>,
     ) -> Result<Place, String> {
         self.change(|s| {
-            let mut p = s.places.get(place).cloned().unwrap_or_default();
+            let was = s.places.get(place).cloned().unwrap_or_default();
+            let mut p = was.clone();
             rule(&mut p)?;
+            merge_rules_changed(s, place, &was, &p);
             s.places.insert(place.to_path_buf(), p.clone());
             Ok((p, true))
         })
@@ -110,5 +112,22 @@ impl Ledger {
                     .collect()
             })
             .unwrap_or_default()
+    }
+}
+
+/// "Task work: ask me" or "Into main: ask me" changed: a no-card yes the old rules gave (`MergeOk.into`) goes from the
+/// place's open tasks, so the next ask follows the rules in force. A yes the user gave on a card stays.
+pub(super) fn merge_rules_changed(s: &mut Stored, place: &Path, was: &Place, now: &Place) {
+    if was.ask_main == now.ask_main && was.ask_merge == now.ask_merge {
+        return;
+    }
+    for t in s
+        .tasks
+        .iter_mut()
+        .filter(|t| t.place == place && t.closed.is_none())
+    {
+        if t.merge.as_ref().is_some_and(|m| m.into.is_some()) {
+            t.merge = None;
+        }
     }
 }

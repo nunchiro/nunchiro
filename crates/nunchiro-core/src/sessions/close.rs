@@ -27,6 +27,7 @@ impl Sessions {
         let room = who.place.ok_or("no place for this session")?;
         let from = who.name;
         if self.empty_session(id, now) {
+            self.not_the_coordinator(id)?;
             self.close(id, false, false)?;
             let body = format!(
                 "Closed empty session {label} ({id}) · {}: {why}",

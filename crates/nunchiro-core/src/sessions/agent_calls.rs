@@ -804,7 +804,10 @@ impl Sessions {
                 return self.outbox_spend(caller, tool, args_hash);
             }
             // V2-1b: a session caller's close never ends an agent its holder no longer answers for.
-            Request::Close { id } => return self.close(id, false, false),
+            Request::Close { id } => {
+                self.not_the_coordinator(id)?;
+                return self.close(id, false, false);
+            }
             Request::SessionTidy { id, why } => {
                 return self.tidy_session(caller, id, why, queue::now_ms());
             }

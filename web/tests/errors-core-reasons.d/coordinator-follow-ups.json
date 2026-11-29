@@ -1,0 +1,3 @@
+{
+ "that session coordinates {}: only the user closes it": "agent: only a session's own `nunchiro session close` (with or without --why) gets it; the window closes as the user, which clears the coordinator"
+}

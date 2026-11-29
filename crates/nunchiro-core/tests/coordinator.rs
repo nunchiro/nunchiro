@@ -487,6 +487,27 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
     // A second ask after the no-card yes says the same route again, for the same commit.
     let again = merge();
     assert_eq!(again["Ok"]["text"], yes["Ok"]["text"], "{again}");
+    // A stored route is said again only while the user's rules still give it: one stored for another branch is not.
+    let file = home.join("ledger.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    for t in stored["tasks"].as_array_mut().unwrap() {
+        if t["id"] == "t1" {
+            t["merge"]["into"] = json!("elsewhere");
+        }
+    }
+    fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+    let rechecked = merge();
+    let line = rechecked["Ok"]["text"].as_str().unwrap_or_default();
+    assert!(
+        line.contains("into main") && !line.contains("elsewhere"),
+        "{rechecked}"
+    );
+    // Changing "Into main: ask me" clears the no-card yes: the next ask raises the user's card.
+    user("main-ask", "on");
+    let listed = task(owner, json!({"operation":"list","project":proj}));
+    assert!(listed["Ok"]["tasks"][0]["merge"].is_null(), "{listed}");
+    let carded = merge();
+    assert!(carded["Ok"]["tasks"].is_array(), "{carded}");
     raw(&home, owner, json!({"op":"close","id":coord}));
     core.stop();
     let _ = fs::remove_dir_all(&home);
@@ -603,7 +624,19 @@ fn the_open_tasks_follow_the_coordinator_and_a_closed_one_steps_down() {
         asked["Ok"]["tasks"].is_array(),
         "beta's merge raises the card: {asked}"
     );
-    // Beta closes: no session coordinates, the place says whose it was, and the window's team list carries it.
+    // A session cannot close the coordinator, itself included: that would clear the user's choice. It stays.
+    let by_session = raw(&home, &beta_token, json!({"op":"close","id":beta}));
+    assert!(
+        by_session["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("only the user closes it")),
+        "{by_session}"
+    );
+    assert_eq!(
+        task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"]["coordinator"],
+        json!(beta)
+    );
+    // The user closes Beta: no session coordinates, the place says whose it was, and the window's team list carries it.
     raw(&home, owner, json!({"op":"close","id":beta}));
     let mut p = Value::Null;
     wait("the closed coordinator did not step down", || {

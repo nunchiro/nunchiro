@@ -71,7 +71,12 @@ fn sandbox_kill_reaches_children_forked_during_the_kill() {
     for _ in 0..10 {
         let _ = fs::remove_file(&pids);
         let start = Instant::now();
-        assert!(sandbox::run(&p, &proof).is_err());
+        let began = std::time::SystemTime::now();
+        // The timeout, not "could not stop the run": a run the kill could not end is the failure looked for here.
+        assert_eq!(
+            sandbox::run(&p, &proof).unwrap_err(),
+            "sandbox timeout or output cap exceeded"
+        );
         let elapsed = start.elapsed();
         let recorded: Vec<i32> = fs::read_to_string(&pids)
             .unwrap_or_default()
@@ -85,7 +90,8 @@ fn sandbox_kill_reaches_children_forked_during_the_kill() {
             std::thread::sleep(Duration::from_millis(50));
             alive.retain(|&p| running(p));
         }
-        for &pid in &alive {
+        // Only a process this run started: a recorded pid the system gave to another process since is left alone.
+        for &pid in alive.iter().filter(|&&p| started_since(p, began)) {
             unsafe { libc::kill(pid, libc::SIGKILL) };
         }
         assert!(alive.is_empty(), "children outlived the run: {alive:?}");
@@ -94,6 +100,18 @@ fn sandbox_kill_reaches_children_forked_during_the_kill() {
             "a forked child held the output open for {elapsed:?}"
         );
     }
+}
+
+/// Whether `pid` started at or after `since` (to the second, as the kernel records it).
+fn started_since(pid: i32, since: std::time::SystemTime) -> bool {
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let got =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    let since = since
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    got == size && info.pbi_start_tvsec >= since
 }
 
 /// Whether `pid` is a process that has not ended: a zombie (ended, not yet reaped) is not.

@@ -9901,6 +9901,17 @@
             },
             "type": {
               "const": "memory_tidy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "parts",
+            "stats"
+          ],
+          "type": "object"
+        },
+        {
           "description": "`nunchiro memory search`: the past conversations' lines that hold the words, newest first, and how many matched.",
           "properties": {
             "hits": {
@@ -9921,8 +9932,6 @@
           },
           "required": [
             "type",
-            "parts",
-            "stats"
             "hits",
             "total"
           ],
@@ -17075,6 +17084,28 @@
       "description": "The night tidies of the last days, for the Memory group's numbers.",
       "properties": {
         "off": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "runs",
+        "tokens",
+        "off"
+      ],
+      "type": "object"
+    },
     "Status": {
       "description": "The Memory group's line: on, how many conversations, how big, when.",
       "properties": {
@@ -17088,12 +17119,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "runs": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "tokens": {
         "on": {
           "type": "boolean"
         },
@@ -17105,9 +17130,6 @@
         }
       },
       "required": [
-        "runs",
-        "tokens",
-        "off"
         "on",
         "conversations",
         "bytes",

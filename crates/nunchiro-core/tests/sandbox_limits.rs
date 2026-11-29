@@ -54,6 +54,9 @@ impl Drop for Home {
 // One group SIGKILL can miss a child whose fork is in flight (addendum 07:32: a child outlived its run once; a probe
 // outside the sandbox left survivors in 8 of 30 kills). The parent forks across the timeout so the kill lands inside
 // the loop; every child records its own pid first, so a survivor is seen even if its parent died before fork returned.
+// A child sleeps 30 s, so a survivor stays plainly alive and one holding the output would keep the run for 30 s; the run
+// must end within a few seconds. A killed child is dead once it is a zombie (as the run's own kill loop counts it): its
+// new parent may reap it late on a loaded machine, where `kill(pid, 0)` still answers for it.
 #[test]
 fn sandbox_kill_reaches_children_forked_during_the_kill() {
     let h = Home::new();
@@ -61,31 +64,64 @@ fn sandbox_kill_reaches_children_forked_during_the_kill() {
     // Warm the once-per-process self-check so the clock below measures only the kill.
     sandbox::run(&p, &h.proof("echo warm\n")).unwrap();
     let proof = h.proof(
-        "/usr/bin/perl -e 'for (1..100) { my $p = fork(); defined $p or last; if ($p == 0) { open(my $f, \">>\", \"$ENV{NUNCHIRO_CACHE}/pids\"); print $f \"$$\\n\"; close $f; sleep 3; exit 0 } select(undef,undef,undef,0.001) } sleep 3'\n",
+        "/usr/bin/perl -e 'for (1..100) { my $p = fork(); defined $p or last; if ($p == 0) { open(my $f, \">>\", \"$ENV{NUNCHIRO_CACHE}/pids\"); print $f \"$$\\n\"; close $f; sleep 30; exit 0 } select(undef,undef,undef,0.001) } sleep 30'\n",
     );
     p.timeout = Duration::from_millis(50);
     let pids = p.cache.join("pids");
     for _ in 0..10 {
         let _ = fs::remove_file(&pids);
         let start = Instant::now();
-        assert!(sandbox::run(&p, &proof).is_err());
+        let began = std::time::SystemTime::now();
+        // The timeout, not "could not stop the run": a run the kill could not end is the failure looked for here.
+        assert_eq!(
+            sandbox::run(&p, &proof).unwrap_err(),
+            "sandbox timeout or output cap exceeded"
+        );
         let elapsed = start.elapsed();
-        std::thread::sleep(Duration::from_millis(50));
-        let alive: Vec<i32> = fs::read_to_string(&pids)
+        let recorded: Vec<i32> = fs::read_to_string(&pids)
             .unwrap_or_default()
             .lines()
             .filter_map(|l| l.parse().ok())
-            .filter(|&pid| unsafe { libc::kill(pid, 0) } == 0)
             .collect();
-        for &pid in &alive {
+        // A child the kill reached is gone within moments, even on a loaded machine; a survivor sleeps on for 30 s.
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut alive: Vec<i32> = recorded.iter().copied().filter(|&p| running(p)).collect();
+        while !alive.is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+            alive.retain(|&p| running(p));
+        }
+        // Only a process this run started: a recorded pid the system gave to another process since is left alone.
+        for &pid in alive.iter().filter(|&&p| started_since(p, began)) {
             unsafe { libc::kill(pid, libc::SIGKILL) };
         }
         assert!(alive.is_empty(), "children outlived the run: {alive:?}");
         assert!(
-            elapsed < Duration::from_secs(1),
+            elapsed < Duration::from_secs(3),
             "a forked child held the output open for {elapsed:?}"
         );
     }
+}
+
+/// Whether `pid` started at or after `since` (to the second, as the kernel records it).
+fn started_since(pid: i32, since: std::time::SystemTime) -> bool {
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let got =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    let since = since
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    got == size && info.pbi_start_tvsec >= since
+}
+
+/// Whether `pid` is a process that has not ended: a zombie (ended, not yet reaped) is not.
+fn running(pid: i32) -> bool {
+    const SZOMB: u32 = 5;
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let got =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    got == size && info.pbi_status != SZOMB
 }
 
 fn run(p: &Profile, proof: &approval::Proof) -> String {

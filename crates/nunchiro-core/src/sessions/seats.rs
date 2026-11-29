@@ -1,5 +1,12 @@
 //! Team seats: a teammate's seat session, its lead, and the cards and notes a lead's work raises.
 use super::*;
+/// Clears its flag when dropped: a "one at a time" flag of a thread stays right however the thread ends.
+pub(crate) struct ClearOnDrop(pub &'static std::sync::atomic::AtomicBool);
+impl Drop for ClearOnDrop {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 /// The asker of the playbook card: the user's own rules file, no session.
 pub(crate) const PLAYBOOK_ASKER: &str = "user";
 impl Sessions {
@@ -7,6 +14,68 @@ impl Sessions {
     /// seat (a renamed tab is still the seat; a tab that only shares the name is not).
     /// A lead key's live seat: a teammate's seat, or the session itself when the key is a coordinator session's id
     /// (`coordinator_key`).
+    /// Mockup m5 F4: a one-writer refusal is said in the place's room too ("Refused by Nunchiro"), so the user sees
+    /// it where the coordinator's work shows, not only in the agent's own tool output.
+    pub(crate) fn writer_refused(&mut self, place: &Path, why: &str) {
+        let key = format!("{}\n{why}", place.display());
+        if !crate::ledger::writer_refusal(why) || !crate::ledger::refusal_due(&key, queue::now_ms())
+        {
+            return;
+        }
+        let lead = self.coordinator_key(place).unwrap_or_default();
+        let name: String = why
+            .trim_start_matches("Refused: ")
+            .chars()
+            .take(300)
+            .collect();
+        let note = crate::room::TeamNote {
+            what: "refused".into(),
+            worktree: None,
+            name: Some(name),
+            branch: None,
+            merged: None,
+            seat: None,
+        };
+        self.team_note(
+            place,
+            &lead,
+            None,
+            format!("Refused by Nunchiro. {why}"),
+            note,
+        );
+    }
+    /// Whether `id`, assigned to `task` under `label`, is a read-only seat: the flag its start recorded when it already
+    /// sits there; else its launch (`launched_read_only`), or the core's staffing of a Codex role with the args it
+    /// started with (`ledger::take_staffed`). Never by its name alone.
+    pub(crate) fn seat_read_only(
+        &self,
+        task: &crate::ledger::Task,
+        id: &str,
+        label: &str,
+        now: u64,
+    ) -> bool {
+        if let Some(seat) = task.seats.iter().find(|s| s.session == id) {
+            return !seat.writes;
+        }
+        let Some(e) = self.entries.get(id) else {
+            return false;
+        };
+        let reviews = !crate::roles::of(&self.home, label).1;
+        self.launched_read_only(id)
+            || reviews
+                && e.args.as_deref().is_some_and(|args| {
+                    crate::ledger::take_staffed(&task.id, label, e.meta.kind, args, now)
+                })
+    }
+    /// Whether this session's launch held it to reading (`roles::launched_read_only`); a launch the core no longer
+    /// knows (a restored or resumed run) counts as one that writes.
+    pub(crate) fn launched_read_only(&self, id: &str) -> bool {
+        self.entries.get(id).is_some_and(|e| {
+            e.args
+                .as_deref()
+                .is_some_and(|args| crate::roles::launched_read_only(e.meta.kind, args))
+        })
+    }
     pub(crate) fn seat_of(&self, teammate: &str) -> Option<String> {
         self.entries
             .values()
@@ -98,9 +167,10 @@ impl Sessions {
         let spawned = std::thread::Builder::new()
             .name("budget-usage".into())
             .spawn(move || {
+                // Cleared however the thread ends, a panic included, so a later tick reads again.
+                let _busy = ClearOnDrop(&BUSY);
                 let reply = crate::usage::reply(&home, true);
                 crate::account_near::after_usage(&registry, &home, &reply, now as i64 / 1000);
-                BUSY.store(false, Ordering::SeqCst);
             });
         if spawned.is_err() {
             BUSY.store(false, Ordering::SeqCst);
@@ -924,25 +994,6 @@ impl Sessions {
                 goal: d.goal.clone(),
                 at: d.at,
                 started: d.started,
-            },
-        )
-    }
-    /// Ticket 1099 panel 4: a lead's ask to change its place's live seats, as a card for the owner.
-    pub(crate) fn ask_cap(
-        &mut self,
-        session: &str,
-        place: PathBuf,
-        was: u32,
-        cap: u32,
-        why: String,
-    ) -> Result<String, String> {
-        self.queue.ask_owner(
-            session,
-            queue::OwnerAsk::Cap {
-                place,
-                was,
-                cap,
-                why,
             },
         )
     }

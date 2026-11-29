@@ -1531,21 +1531,28 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
     wait_state(&home, since, &row.id, "working");
     call(&home, Request::Close { id: row.id.clone() }).unwrap();
     // Lead structure m5 F3: that failed run is tried again once, by itself; only a retry's failure is the user's.
-    wait("a session closed in its turn is not a failed run tried again", || {
-        let e = entry(&home, &ok.id);
-        e.last
-            .as_ref()
-            .is_some_and(|l| l.session.as_deref() != Some(row.id.as_str()))
-            && e.earlier.first().is_some_and(|l| {
-                l.result == Some(Outcome::Failed) && l.session.as_deref() == Some(row.id.as_str())
-            })
-    });
+    wait(
+        "a session closed in its turn is not a failed run tried again",
+        || {
+            let e = entry(&home, &ok.id);
+            e.last
+                .as_ref()
+                .is_some_and(|l| l.session.as_deref() != Some(row.id.as_str()))
+                && e.earlier.first().is_some_and(|l| {
+                    l.result == Some(Outcome::Failed)
+                        && l.session.as_deref() == Some(row.id.as_str())
+                })
+        },
+    );
 
     // The removed teammate: both runs failed with the reason, in words the list can show, and were tried once more
     // (a due run that cannot start is retried at once).
     for id in [&daily_gone.id, &once_gone.id] {
         let e = entry(&home, id);
-        assert_eq!(e.earlier.first().and_then(|l| l.result), Some(Outcome::Failed));
+        assert_eq!(
+            e.earlier.first().and_then(|l| l.result),
+            Some(Outcome::Failed)
+        );
         let last = e.last.unwrap();
         assert_eq!(
             (last.session, last.result, last.reason.as_deref()),
@@ -1586,7 +1593,11 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
             .unwrap_or_else(|| panic!("{id} not in {digest}"))
             .clone()
     };
-    assert_eq!(failed.len(), 2, "the retried run is no failed run: {digest}");
+    assert_eq!(
+        failed.len(),
+        2,
+        "the retried run is no failed run: {digest}"
+    );
     assert_eq!(
         of(&daily_gone.id),
         json!({"schedule":daily_gone.id,"line":"Lister · Every day 9:00 PM: x task","reason":"Lister is no longer a teammate","at":of(&daily_gone.id)["at"]})

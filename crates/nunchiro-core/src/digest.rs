@@ -141,10 +141,22 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
         {
             counts.merged += 1;
             let done = t.closed.as_ref().is_some_and(|c| c.how == "merged");
-            let what = if done { "Merged by your rules" } else { "Cleared to merge by your rules" };
-            lines.push(line(m.at, "merged", format!("{what}: {} into {into}", t.title)));
+            let what = if done {
+                "Merged by your rules"
+            } else {
+                "Cleared to merge by your rules"
+            };
+            lines.push(line(
+                m.at,
+                "merged",
+                format!("{what}: {} into {into}", t.title),
+            ));
         }
-        if let Some(r) = t.review.as_ref().filter(|r| r.at >= since && r.by != "user") {
+        if let Some(r) = t
+            .review
+            .as_ref()
+            .filter(|r| r.at >= since && r.by != "user")
+        {
             counts.reviews += 1;
             counts.passed += usize::from(r.pass);
             let text = if r.pass {
@@ -176,7 +188,9 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
             continue;
         };
         let (place, task, kind) = match d.owner.as_ref() {
-            Some(OwnerAsk::Stall { place, task, .. }) => (Some(place.clone()), Some(task.clone()), "stall"),
+            Some(OwnerAsk::Stall { place, task, .. }) => {
+                (Some(place.clone()), Some(task.clone()), "stall")
+            }
             Some(OwnerAsk::Schedule { place, .. }) => (Some(place.clone()), None, "schedule"),
             Some(OwnerAsk::Tidy { place, .. }) => (Some(place.clone()), None, "tidy"),
             Some(OwnerAsk::Bot { place, .. }) => (Some(place.clone()), None, "bot"),
@@ -271,7 +285,10 @@ mod tests {
                 "Merged by your rules: Keyboard map into settings-search"
             ]
         );
-        assert_eq!((d.counts.merged, d.counts.reviews, d.counts.passed), (1, 1, 1));
+        assert_eq!(
+            (d.counts.merged, d.counts.reviews, d.counts.passed),
+            (1, 1, 1)
+        );
         assert!(d.brief.is_none());
         assert_eq!(d.shows, "first");
     }
@@ -283,7 +300,11 @@ mod tests {
         let d = build(&[], inputs(vec![bot(), session_close()], modes(None)), 0);
         assert_eq!(d.lines.len(), 1);
         assert_eq!(
-            (d.lines[0].group.as_str(), d.lines[0].item.as_deref(), d.lines[0].kind.as_deref()),
+            (
+                d.lines[0].group.as_str(),
+                d.lines[0].item.as_deref(),
+                d.lines[0].kind.as_deref()
+            ),
             ("suggestions", Some("i-bot"), Some("bot"))
         );
         assert_eq!(d.cards, 1, "the session close stays a card");

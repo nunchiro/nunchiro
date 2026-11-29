@@ -37,7 +37,11 @@ impl Sessions {
             // Lead structure m5 F3: its first failure is run again once (the next tick, as the owner's Run now); only
             // the retry's failure is the owner's.
             for e in self.schedules.list().unwrap_or_default() {
-                let Some(last) = e.last.as_ref().filter(|l| l.session.as_deref() == Some(id.as_str())) else {
+                let Some(last) = e
+                    .last
+                    .as_ref()
+                    .filter(|l| l.session.as_deref() == Some(id.as_str()))
+                else {
                     continue;
                 };
                 match last.result {
@@ -48,7 +52,9 @@ impl Sessions {
                         self.failed_run_card(&e.id, last.reason.as_deref().unwrap_or_default())
                     }
                     // Done: the mark is forgotten.
-                    Some(crate::schedule::Outcome::Finished) => _ = crate::schedule::retry_after(&id),
+                    Some(crate::schedule::Outcome::Finished) => {
+                        _ = crate::schedule::retry_after(&id)
+                    }
                     _ => {}
                 }
             }

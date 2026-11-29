@@ -771,7 +771,10 @@ named (in a message typed to the Home seat, or in Settings as `home.send_command
 without one, in any spelling (`env`, `sh -c`, the bare name), or outside Claude's sandbox, it is refused with the line to stage (staging itself names the
 program and goes through); a script that
 calls it gets Claude's own permission prompt. In Full access, shell included the hook stays out. A command card has
-no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing.
+no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing. A `nunchiro` line the lock
+lets through (or asks about) runs the CLI Nunchiro ships whatever PATH the shell has: the hook hands Claude the line
+with that CLI's full path as its first word. It runs unasked only when that CLI is also the first `nunchiro` on the
+seat's PATH and no folder the seat can write, and no relative or empty entry, is on that PATH; otherwise it asks.
 
 The user answers in the Nunchiro window only (an answer over the core's socket is refused). Send has a 10 second
 Undo. Not undone, the card is approved, in the core's memory only: the core tells the Home lead's seat to make exactly
@@ -876,8 +879,14 @@ seats in it. `nunchiro task assign <id> <session>` seats a session on a task tha
 ### `nunchiro task staff`
 `nunchiro task staff <id> <role> [--path <worktree>] [--prompt "<first words>"] [--level light|standard|deep] [--effort <effort>] [--account <label>]` starts a seat of one of the user's
 roles on the task: a session named "<Role> · <task>" in the task's worktree (or the project, for a task with none),
-with the role's agent and model. One live writer per worktree: a second one is refused. A role that does not write
-starts without the edit tools; where the project lets seats edit without asking, a writer starts in accept-edits.
+with the role's agent and model. One live writer per task, in any of its worktrees: a second one is refused (no
+switch; reviewers and scouts are not limited), and so is any seat past the place's safety limit of 16 live task seats. A role that does not write
+starts read-only: Claude without its edit tools; a Codex one counts as read-only because the core staffed it from that
+role. Only Claude's edit tools are removed: that a reviewer does not write through a shell (Claude's, or a Codex's) is
+its brief's instruction, which the core cannot enforce. Any other seat writes, whatever its name says: a hand-started
+`Reviewer · x` is a writer. A resumed writer is refused while its task has another
+live writer, and a resumed reviewer stays read-only (the core puts its read-only arguments back). Where the project
+lets seats edit without asking, a writer starts in accept-edits.
 The seat's first prompt from the lead opens with the role, the task, its conditions and the notes it reads.
 The seat opens at a level as a teammate's seat does (ticket 993): `standard` when no `--level` is given, and the
 level picks the model and effort from Settings > Levels (`deep` for a hard task, `light` for routine work). A role
@@ -936,7 +945,7 @@ changed tracked file), no review exists for that revision and no Reviewer of the
 Reviewer seat through the same path as `task staff` (the level floor of its Builder; the prompt is review.md filled in,
 both blocks at strict), once per revision. It starts it as the lead's own `task staff` would: on the lead's account,
 under the same start check, with the lead's seat as its parent; it checks again, right before the start, that the task
-is open, auto-advance on, the way team or strict, the lead running and the cap free, and starts nothing otherwise. It
+is open, auto-advance on, the way team or strict, the lead running and the place under its safety limit, and starts nothing otherwise. It
 closes that Reviewer once its verdict is recorded and its turn ended; a failed start is tried again, at most 3 times
 per revision, then the user is asked on a card. A review that asks for changes is forwarded to the Builder as one line
 (the Reviewer sends the full findings with `agent send`), at most 3 rounds; a fourth "changes" asks the user on a card.
@@ -997,8 +1006,10 @@ judge's tree) leaves aside.
   run stops as at its stop time; at 100% of the day's, no new seat an agent starts in the place today (a goal run under
   way stops, and the owner's own starts still work; a Start shows the day's card first). Every way a seat starts is
   gated: `task staff` and `task assign`, a teammate's open (a schedule's too), any start or resume in the place or by
-  its coordinator. The coordinator hears it once, the card comes again with what was used (unless the owner said Stop
-  at the limit), and a budget the owner raises or turns off, or the card's 10%, lets the run go on. An account that
+  its coordinator, and a scheduled run (its run says the budget stopped it). A coordinator turnover still starts the
+  new coordinator on a spent day, and a shell is never gated. The coordinator hears it once, the card comes again with
+  what was used (unless the owner said Stop at the limit), and a budget the owner raises or turns off, or the card's
+  10%, lets the run go on. An account that
   reports no weekly share (an API-key account, or none reported yet) is shown as "usage unknown" on the card and never
   stops anything. The share is the account's whole week, so other projects on the same account count too. A session
   is refused.
@@ -1039,18 +1050,6 @@ The end is only as strong as the reviews behind those yeses. With "Task work: as
 "Into main: ask me" off for a checkout on the default branch, the yes comes from the owner's rules once an agent's
 reviewer seat passed the work, so a goal run's end rests on agent reviews; turn them on to approve each merge
 yourself.
-
-### `nunchiro task cap 2|4|6|8`
-`nunchiro task cap 2|4|6|8 --project DIR` (ticket 1081 part B, 4 by default) is the owner's choice of how many live seats
-the place may have before the core stops starting Reviewers. Every live seat of the place counts: each task's seats
-(closed tasks too), the leads', and an idle Reviewer until it is closed. At the cap the review waits ("1 review waits
-for a free seat" in the Team view) and starts when a seat closes. The lead's own `task staff` is counted, never held back.
-
-### `nunchiro task ask-cap 2|4|6|8`
-`nunchiro task ask-cap 2|4|6|8 --why "<what you saw>"` (ticket 1099) is how a place's lead asks for another cap: the
-user gets a "Change live seats" card in Decisions, and only their yes sets the cap, as `task cap` does. A new ask
-replaces the place's card not yet answered; an ask for the cap the place already has is refused. A lead's own
-`task cap` stays refused. The answer arrives as a room message.
 
 ### `nunchiro note list`
 The notes this session reads: about the user, its role's, and its project's (the owner's shell: every note). Notes

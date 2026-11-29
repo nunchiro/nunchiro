@@ -801,10 +801,11 @@ fn an_automatic_blocker_that_goes_leaves_its_waiter_asking() {
     let _ = std::fs::remove_dir_all(home);
 }
 
-/// Owner direction: reviewed task work merges into the lead's working branch with no merge card, unless the place asks
-/// ("Ask me before merging task work", off by default). Never into the default branch: its card stays.
+/// The user's merge rules: reviewed task work merges into the coordinator's working branch with no card unless "Task
+/// work: ask me" is on (off by default); into the default branch only after the user's card unless "Into main: ask me"
+/// is off (on by default), and then a repository with a remote goes through a pull request, never a direct push.
 #[test]
-fn task_work_merges_without_a_card_only_into_a_working_branch() {
+fn task_work_merges_by_the_users_two_merge_rules() {
     let home = home("merge-working");
     let repo = home.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -850,17 +851,115 @@ fn task_work_merges_without_a_card_only_into_a_working_branch() {
     assert_eq!(ops::working_branch(&repo), None, "origin's default");
     git(&["checkout", "-q", "lead-work"]);
     assert_eq!(ops::working_branch(&repo).as_deref(), Some("lead-work"));
-    // The setting: off by default, the user's alone.
+    // The settings: task work asks off and main asks on by default, the user's alone.
     let l = Ledger::open(&home);
     assert!(!l.place(&repo).ask_merge);
+    assert!(l.place(&repo).ask_main);
     assert!(l.set_ask_merge(&repo, true).unwrap().ask_merge);
     assert!(l.place(&repo).ask_merge);
-    let line = ops::merged_line("t1", "tax", "0123456789abcdef", "lead-work");
+    use ops::Route;
+    let work = || Some(("lead-work".to_string(), false));
+    let main = || Some(("main".to_string(), true));
+    let rules = |ask_merge: bool, ask_main: bool| Place {
+        ask_merge,
+        ask_main,
+        ..Place::default()
+    };
+    // The working branch follows "Task work: ask me" only.
+    assert_eq!(
+        ops::merge_route(&rules(false, true), work(), true),
+        Route::Merge("lead-work".into())
+    );
+    assert_eq!(
+        ops::merge_route(&rules(true, false), work(), true),
+        Route::Card
+    );
+    // Main asks while "Into main: ask me" is on, whatever the task-work rule.
+    assert_eq!(
+        ops::merge_route(&rules(false, true), main(), false),
+        Route::Card
+    );
+    assert_eq!(
+        ops::merge_route(&rules(false, true), main(), true),
+        Route::Card
+    );
+    // Off: a repository with a remote goes through a pull request; one with none merges locally.
+    assert_eq!(
+        ops::merge_route(&rules(true, false), main(), true),
+        Route::PullRequest("main".into())
+    );
+    assert_eq!(
+        ops::merge_route(&rules(true, false), main(), false),
+        Route::Merge("main".into())
+    );
+    // An unreadable or detached checkout always asks.
+    assert_eq!(
+        ops::merge_route(&rules(false, false), None, true),
+        Route::Card
+    );
+    // The checkout as git reads it: on the working branch, then on main.
+    assert_eq!(ops::checkout_branch(&repo), work());
+    git(&["checkout", "-q", "main"]);
+    assert_eq!(ops::checkout_branch(&repo), main());
+    let line = Route::Merge("lead-work".into())
+        .line("t1", "tax", "0123456789abcdef")
+        .unwrap();
     assert!(
         line.contains("git merge 0123456789abcdef")
             && line.contains("lead-work")
             && line.contains("Merge task t1: tax"),
         "{line}"
     );
+    let line = Route::PullRequest("main".into())
+        .line("t1", "tax", "0123456789abcdef")
+        .unwrap();
+    assert!(
+        line.contains("pull request") && line.contains("Never push to main directly"),
+        "{line}"
+    );
+    assert_eq!(Route::Card.line("t1", "tax", "0123"), None);
     let _ = std::fs::remove_dir_all(home);
+}
+
+/// A place whose judge is none runs nothing; the default judge is the project's own test command.
+#[test]
+fn the_judge_of_a_place() {
+    let home = home("judge-of");
+    let tree = home.join("tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    let none = Place {
+        judge: Some(String::new()),
+        ..Place::default()
+    };
+    assert_eq!(ops::judge_of(&none, &tree), None);
+    assert_eq!(ops::judge_of(&Place::default(), &tree), None);
+    std::fs::write(tree.join("Cargo.toml"), "").unwrap();
+    assert_eq!(
+        ops::judge_of(&Place::default(), &tree).as_deref(),
+        Some("cargo test")
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// Required review paths match a listed file or anything inside a listed folder, never a sibling with the same prefix.
+#[test]
+fn a_required_review_path_matches_its_files() {
+    let paths = vec!["src/auth".to_string(), "Cargo.toml".to_string()];
+    assert!(ops::under("src/auth/login.rs", &paths));
+    assert!(ops::under("src/auth", &paths));
+    assert!(ops::under("Cargo.toml", &paths));
+    assert!(!ops::under("src/authz.rs", &paths));
+    assert!(!ops::under("web/Cargo.toml", &paths));
+    let slash = vec!["src/".to_string()];
+    assert!(ops::under("src/a.rs", &slash));
+}
+
+/// The "you are the coordinator" line names the place and the rules, and no turn budget yet (nothing acts on it here).
+#[test]
+fn the_coordinator_line_says_no_turn_budget_yet() {
+    let line = ops::coordinator_line("nunchiro", &Place::default(), Path::new("/p"));
+    assert!(
+        line.contains("coordinator of nunchiro") && !line.contains("turn budget"),
+        "{line}"
+    );
 }

@@ -1,13 +1,71 @@
 //! Team seats: a teammate's seat session, its lead, and the cards and notes a lead's work raises.
 use super::*;
+/// The asker of the playbook card: the user's own rules file, no session.
+pub(crate) const PLAYBOOK_ASKER: &str = "user";
 impl Sessions {
     /// Ticket 990: the live session that is this teammate's seat, by the id the core stored on it when it opened the
     /// seat (a renamed tab is still the seat; a tab that only shares the name is not).
+    /// A lead key's live seat: a teammate's seat, or the session itself when the key is a coordinator session's id
+    /// (`coordinator_key`).
     pub(crate) fn seat_of(&self, teammate: &str) -> Option<String> {
         self.entries
             .values()
             .find(|e| e.agent_live() && e.meta.teammate.as_deref() == Some(teammate))
+            .or_else(|| self.entries.get(teammate).filter(|e| e.agent_live()))
             .map(|e| e.meta.id.clone())
+    }
+    /// The lead key of a place: the session the user made its coordinator, else its lead bot's id. Tasks, room lines
+    /// and the core's nudges go to this key's seat (`seat_of`).
+    pub(crate) fn coordinator_key(&self, place: &Path) -> Option<String> {
+        crate::ledger::Ledger::open(&self.home)
+            .coordinator(place)
+            .or_else(|| {
+                let team = crate::team::Team::open(&self.home);
+                team.lead_of(team.place(place).as_deref()).map(|t| t.id)
+            })
+    }
+    /// A coordinator session closed: its place falls back to its lead bot (or none), its open tasks follow, and the
+    /// window says no session coordinates there now.
+    pub(crate) fn coordinator_left(&mut self, id: &str) {
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let Some(place) = ledger.coordinated_by(id) else {
+            return;
+        };
+        let name = self
+            .entries
+            .get(id)
+            .map(|e| e.meta.label.clone())
+            .unwrap_or_default();
+        let done = ledger.set_rule(&place, |p| {
+            p.coordinator = None;
+            p.coordinator_gone = Some(if name.is_empty() {
+                id[..id.len().min(6)].to_string()
+            } else {
+                name
+            });
+            Ok(())
+        });
+        if let Err(e) = done {
+            eprintln!(
+                "coordinator of {} not cleared after its close: {e}",
+                place.display()
+            );
+            return;
+        }
+        if let Some(to) = self.coordinator_key(&place)
+            && let Err(e) = ledger.rekey(&place, &to)
+        {
+            eprintln!(
+                "open tasks of {} not given to its lead: {e}",
+                place.display()
+            );
+        }
+        crate::events::tasks(&place);
+    }
+    /// The project a session works in, as the ledger keys a place.
+    pub(crate) fn session_place(&self, id: &str) -> Result<PathBuf, String> {
+        let project = &self.entries.get(id).ok_or("unknown session")?.meta.project;
+        Ok(fs::canonicalize(project).unwrap_or_else(|_| project.clone()))
     }
     /// Ticket 992: the level of the teammate's newest seat when only its run ended (see `seat_to_resume`).
     pub(crate) fn last_seat_level(&self, teammate: &str) -> Option<crate::team::Level> {
@@ -143,20 +201,34 @@ impl Sessions {
         caller: &crate::grants::Caller,
         name: &str,
     ) -> Result<String, String> {
-        let all = crate::team::Team::open(&self.home).list()?;
+        let team = crate::team::Team::open(&self.home);
+        let all = team.list()?;
+        let ledger = crate::ledger::Ledger::open(&self.home);
         let seat = self
             .entries
             .get(&caller.id)
             .filter(|e| e.agent_live())
             .and_then(|e| e.meta.teammate.as_deref());
-        let lead = all
-            .iter()
-            .find(|t| t.lead && Some(t.id.as_str()) == seat)
-            .ok_or("only the lead of a place opens its teammates")?;
+        // The coordinator the user named, or the place's lead bot's seat when the user named none.
+        let place = match ledger.coordinated_by(&caller.id) {
+            Some(p) if self.entries.get(&caller.id).is_some_and(|e| e.agent_live()) => {
+                Some(team.place(&p))
+            }
+            _ => all
+                .iter()
+                .find(|t| t.lead && Some(t.id.as_str()) == seat)
+                .filter(|t| {
+                    ledger
+                        .coordinator(t.project.as_deref().unwrap_or(&team.home()))
+                        .is_none()
+                })
+                .map(|t| t.project.clone()),
+        }
+        .ok_or("only the coordinator of a place opens its teammates")?;
         all.iter()
             .find(|t| {
-                t.id != lead.id
-                    && t.project == lead.project
+                Some(t.id.as_str()) != seat
+                    && t.project == place
                     && t.name.to_lowercase() == name.trim().to_lowercase()
             })
             .map(|t| t.id.clone())
@@ -164,6 +236,7 @@ impl Sessions {
     }
     /// Ticket 990: the lead (teammate id) a session works for: itself when it is a lead's seat, else the first lead's
     /// seat up its parent chain. A worktree such a session makes joins that lead's team.
+    /// A session the user made a place's coordinator is its own lead key, and the sessions it started are its team.
     pub(crate) fn team_lead_of(&self, id: &str) -> Option<String> {
         let leads: Vec<String> = crate::team::Team::open(&self.home)
             .list()
@@ -172,8 +245,12 @@ impl Sessions {
             .filter(|t| t.lead)
             .map(|t| t.id)
             .collect();
+        let coordinators = crate::ledger::Ledger::open(&self.home).coordinators();
         let mut meta = &self.entries.get(id)?.meta;
         for _ in 0..32 {
+            if coordinators.contains(&meta.id) {
+                return Some(meta.id.clone());
+            }
             if let Some(t) = meta.teammate.as_ref().filter(|t| leads.contains(t)) {
                 return Some(t.clone());
             }
@@ -549,6 +626,50 @@ impl Sessions {
             },
         )
     }
+    /// The place's playbook.toml as it is on disk against the rules in force: an edit made outside Settings raises (or
+    /// replaces) its card; a file that says the rules in force again takes the card away.
+    pub(crate) fn playbook_check(&mut self, place: &Path) -> Result<(), String> {
+        let current = crate::ledger::Ledger::open(&self.home).place(place);
+        let mine = |i: &queue::Decision| matches!(&i.owner, Some(queue::OwnerAsk::Playbook { place: p, .. }) if p == place);
+        // The file is read once: the card shows, keeps and applies the same bytes.
+        let Some(edit) = crate::playbook::edited(place, &current) else {
+            if self.queue.owner_items().iter().any(&mine) {
+                self.queue.answer_owner(mine)?;
+            }
+            return Ok(());
+        };
+        let (changes, full, cut, unreadable) = match &edit.next {
+            Ok(next) => {
+                let (line, cut) = crate::playbook::changes(&current, next);
+                (
+                    line,
+                    crate::playbook::change_list(&current, next),
+                    cut,
+                    false,
+                )
+            }
+            Err(e) => (
+                crate::playbook::bounded(vec![e.clone()]),
+                vec![e.clone()],
+                false,
+                true,
+            ),
+        };
+        // Addressed to the user, not a session: it needs no live seat.
+        self.queue.ask_owner(
+            PLAYBOOK_ASKER,
+            queue::OwnerAsk::Playbook {
+                place: place.to_path_buf(),
+                text: edit.text,
+                hash: edit.hash,
+                unreadable,
+                changes,
+                full,
+                cut,
+            },
+        )?;
+        Ok(())
+    }
     /// Home view change 4: the Home lead's goal for a project's lead, as a card for the owner.
     pub(crate) fn ask_goal(
         &mut self,
@@ -581,10 +702,7 @@ impl Sessions {
                 .map(fs::canonicalize)
                 .transpose()
                 .map_err(|e| e.to_string())?;
-            let lead = place
-                .as_ref()
-                .and_then(|p| team.lead_of(team.place(p).as_deref()))
-                .map(|t| t.id);
+            let lead = place.as_deref().and_then(|p| self.coordinator_key(p));
             return Ok(crate::ledger::Who {
                 place,
                 lead,
@@ -595,19 +713,25 @@ impl Sessions {
         };
         let meta = &self.entries.get(&caller.id).ok_or("unknown session")?.meta;
         let lead = self.team_lead_of(&caller.id);
+        let ledger = crate::ledger::Ledger::open(&self.home);
         let place = match &lead {
-            Some(lead) => team
-                .list()?
-                .into_iter()
-                .find(|t| t.id == *lead)
-                .map(|t| t.project.unwrap_or_else(|| team.home())),
+            Some(lead) => match team.list()?.into_iter().find(|t| t.id == *lead) {
+                Some(t) => Some(t.project.unwrap_or_else(|| team.home())),
+                None => ledger.coordinated_by(lead),
+            },
             None => self.room_project(&caller.id),
-        };
-        Ok(crate::ledger::Who {
-            place: Some(place.ok_or("no place for this session")?),
-            decides: lead
+        }
+        .ok_or("no place for this session")?;
+        // The coordinator decides: the session the user named, else the place's lead bot's seat when none is named.
+        let decides = match ledger.coordinator(&place) {
+            Some(c) => c == caller.id && self.seat_of(&c).is_some(),
+            None => lead
                 .as_ref()
                 .is_some_and(|l| self.seat_of(l).as_deref() == Some(caller.id.as_str())),
+        };
+        Ok(crate::ledger::Who {
+            place: Some(place),
+            decides,
             lead,
             session: Some(caller.id.clone()),
             name: meta.label.clone(),

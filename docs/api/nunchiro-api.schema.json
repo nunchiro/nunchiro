@@ -5049,6 +5049,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "into": {
+          "description": "A yes the user's rules gave with no card: the branch it is for (absent: the user's own yes on a card).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pr": {
+          "description": "With `into`: that branch changes only through a pull request.",
+          "type": "boolean"
+        },
         "revision": {
           "type": "string"
         }
@@ -5985,6 +5996,50 @@
           "type": "object"
         },
         {
+          "description": "The place's playbook.toml changed outside Settings (`playbook::edited`). The old rules hold until the yes, which\nsets the rules of `text` (the file as the card read it). `changes` says what it changes, or why it does not\nread; a no writes the file back from the rules in force.",
+          "properties": {
+            "changes": {
+              "type": "string"
+            },
+            "cut": {
+              "description": "`changes` hides or cuts some of `full`: the window offers Apply only after \"Review all changes\".",
+              "type": "boolean"
+            },
+            "full": {
+              "description": "Every change, full values (`changes` is the card's bounded line of them).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "hash": {
+              "default": "",
+              "description": "`playbook::hash` of `text`: the yes applies these bytes only while the file still holds them.",
+              "type": "string"
+            },
+            "place": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "playbook",
+              "type": "string"
+            },
+            "unreadable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "place",
+            "text",
+            "changes"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A bot (`from`) offers a new bot for work it saw come back (`why`). Nothing is made before the yes, which makes\nthe bot in the offering bot's `place` (`team::Team::make`).",
           "properties": {
             "from": {
@@ -6285,8 +6340,12 @@
             "null"
           ]
         },
+        "ask_main": {
+          "description": "The user's \"Into main: ask me\" (`task main-ask on|off`), on by default: every merge into the default branch\nwaits for the user's card. Off: it merges after the review passes, through a pull request where the repository\nhas a remote, never by a direct push (`ops::merge_route`).",
+          "type": "boolean"
+        },
         "ask_merge": {
-          "description": "The user's \"Ask me before merging task work\" (`task merge-ask on|off`). Off (the default): a lead merges reviewed\ntask work into its working branch with no merge card (`ops::working_branch`); the default branch always asks.",
+          "description": "The user's \"Task work: ask me\" (`task merge-ask on|off`). Off (the default): the coordinator merges reviewed\ntask work into its working branch with no merge card (`ops::merge_route`).",
           "type": "boolean"
         },
         "auto": {
@@ -6299,8 +6358,50 @@
           "minimum": 0,
           "type": "integer"
         },
+        "coordinator": {
+          "description": "The session that coordinates this place (`task coordinator <session>`), the user's choice alone. Absent: the\nplace's lead bot, when it has one, coordinates (places from before the setting read so).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "coordinator_gone": {
+          "description": "The name of the coordinator session that closed, until the user names another (the window says so).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "judge": {
+          "description": "The judge: the command a goal run must pass. Absent: the project's test command (`judge_default`); empty: none.\nAgents cannot change it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "review_paths": {
+          "description": "Paths (prefixes, relative to the project) where a Reviewer must pass every change, whatever the way.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "seats": {
           "description": "What a seat that writes may do without asking: `ask` (every edit and command asks the user) or `edits` (it\nedits files in its worktree without asking; commands still ask).",
+          "type": "string"
+        },
+        "small_fixes": {
+          "description": "The coordinator makes small fixes itself, on its own branch (on by default).",
+          "type": "boolean"
+        },
+        "turn_budget": {
+          "description": "Coordinator turns before a fresh session takes over with a checked handoff, one of `TURN_BUDGETS`; 0 is none.\nRead through `Ledger::coordinator_turn_budget`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unattended": {
+          "description": "Before an unattended run: `card` (the coordinator shows a direction card first, the default) or `act` (act,\nthen report). Stored here; the goal run reads it.",
           "type": "string"
         },
         "way": {
@@ -9265,6 +9366,20 @@
                 "$ref": "#/$defs/Bot"
               },
               "type": "array"
+            },
+            "coordinators": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Each place's coordinator session, where the user named one (`Place.coordinator`).",
+              "type": "object"
+            },
+            "gone": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Each place whose coordinator session closed (its name), until the user names another.",
+              "type": "object"
             },
             "home": {
               "description": "The folder every Home teammate works in.",

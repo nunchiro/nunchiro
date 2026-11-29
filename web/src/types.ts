@@ -48,6 +48,8 @@ export type OwnerAsk =
   | { type: 'goal'; place: string; lead: string; from: string; text: string }
   | { type: 'session_close'; from?: string; target: string; label: string; place: string; why: string } // ticket 1113
   | { type: 'cap'; place: string; was: number; cap: number; why: string } // ticket 1099 panel 4
+  // A goal run with no judge: the coordinator said done; only the user's yes ends the run.
+  | { type: 'goal_end'; place: string; goal: string; at: number; started?: number }
   // Lead structure stage 1: the place's playbook.toml changed outside Settings; the old rules hold until the yes.
   // `full`: every change, full values; `cut`: `changes` hides or cuts some, so Apply waits for Review all changes.
   | { type: 'playbook'; place: string; text: string; hash?: string; changes: string; full?: string[]; cut?: boolean; unreadable?: boolean }
@@ -193,6 +195,8 @@ export interface Session {
   teammate?: string;
   /** Look 1117 v10 N10-S2-3: the ids of the runs a resumed run continues (their rows are gone; the room still names them). */
   resumed_from?: string[];
+  /** The folders the owner gave the Assistant's run in a window message (read and write for this conversation). */
+  folders?: string[];
   /** Ticket 992: the level the seat was started at; absent on a seat with a custom model and on any other session. */
   level?: 'light' | 'standard' | 'deep';
   /** Look 1117 v13 Home S3-5: an ended local session whose folder is no longer on disk (api.rs `folder_gone`). */

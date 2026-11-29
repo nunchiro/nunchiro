@@ -19,8 +19,8 @@ pub(super) fn reply_wait(request: &Request) -> Duration {
         Request::Start { .. } | Request::TeamOpen { .. } | Request::SwitchModel { .. } => {
             START_REPLY_WAIT
         }
-        // A merge into main with no card waits for the user's judge (`judge::LIMIT`).
-        Request::Task { operation, .. } if operation == "merge" => {
+        // A merge into main with no card, and a goal run's end, wait for the user's judge (`judge::LIMIT`).
+        Request::Task { operation, .. } if operation == "merge" || operation == "goal-done" => {
             crate::judge::LIMIT + Duration::from_secs(150)
         }
         _ => REPLY_WAIT,

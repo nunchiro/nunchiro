@@ -2859,6 +2859,126 @@
       ],
       "type": "object"
     },
+    "Direction": {
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "base": {
+          "description": "The place's trusted point (`Place.trusted`) the run checks from: its end judges only reviewed task merges on top\nof it (`reviewed`), so nothing the run's agents commit by hand changes what the judge measures.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "by": {
+          "description": "The session that drafted it.",
+          "type": "string"
+        },
+        "done": {
+          "description": "What done means, one line each.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ended": {
+          "description": "The judge passed and the coordinator said done.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "goal": {
+          "type": "string"
+        },
+        "judge": {
+          "description": "The run's judge as the user set it on the card; absent: the place's judge (`ops::judge_of`); empty: none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "judged": {
+          "description": "The commit the judge passed on when the run ended (absent: no judge, or not ended).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "report": {
+          "description": "Started with no card (\"Act, then report\"): the card is the run's report.",
+          "type": "boolean"
+        },
+        "shown": {
+          "description": "The checkout's HEAD the card showed when it was drafted: Start accepts the checkout up to it, and is refused once\nthe checkout moved.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started": {
+          "description": "The user's Start (or the draft itself under \"Act, then report\"); absent: the card waits.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stop": {
+          "description": "When the run stops, `HH:MM` local time.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stop_at": {
+          "description": "When `stop` comes (ms), set at the start: the first such local time after it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stopped": {
+          "description": "The core reached `stop_at` with the run not ended: no new seats; the coordinator wraps up and reports.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "unreviewed": {
+          "description": "The commits since the trusted point that are not exactly reviewed merges, as the card lists them (short commit\nand subject, at most `LISTED`), and how many there are in all.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unreviewed_count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "untrusted": {
+          "description": "The place had no trusted point when it was drafted: there is nothing to list from, and Start accepts the\ncheckout as it is (a run under act, then report waits on this card instead).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "goal",
+        "by",
+        "at"
+      ],
+      "type": "object"
+    },
     "Draft": {
       "description": "What the Create PR form starts with (`pr_draft`). All text is git's or the repository's: the window draws it as text.",
       "properties": {
@@ -4173,6 +4293,13 @@
             "string",
             "null"
           ]
+        },
+        "granted": {
+          "description": "Every commit a yes let merge, kept after the yes went: a goal run ends only on merges of these (`goal::reviewed`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "id": {
           "type": "string"
@@ -6131,6 +6258,41 @@
           "type": "object"
         },
         {
+          "description": "A goal run with no judge: the coordinator said done, and only the user's yes ends the run it read (`at`,\n`started`). A no leaves the run going.",
+          "properties": {
+            "at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "goal": {
+              "type": "string"
+            },
+            "place": {
+              "type": "string"
+            },
+            "started": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "goal_end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "place",
+            "goal",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
           "description": "A bot (`from`) offers a new bot for work it saw come back (`why`). Nothing is made before the yes, which makes\nthe bot in the offering bot's `place` (`team::Team::make`).",
           "properties": {
             "from": {
@@ -6532,6 +6694,17 @@
             "null"
           ]
         },
+        "direction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Direction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The goal run's direction (`goal.rs`): drafted by the coordinator, started by the user's Start alone (or at once\nwith \"Act, then report\"), ended when the judge passes."
+        },
         "judge": {
           "description": "The judge: the command a goal run must pass. Absent: the project's test command (`judge_default`); empty: none.\nAgents cannot change it.",
           "type": [
@@ -6553,6 +6726,13 @@
         "small_fixes": {
           "description": "The coordinator makes small fixes itself, on its own branch (on by default).",
           "type": "boolean"
+        },
+        "trusted": {
+          "description": "The checkout commit the user last accepted (naming the coordinator, a goal run's Start): a run's end checks every\ncommit after it (`goal::reviewed`). Only the user's requests move it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "turn_budget": {
           "description": "Coordinator turns before a fresh session takes over with a checked handoff, one of `TURN_BUDGETS`; 0 is none.\nRead through `Ledger::coordinator_turn_budget`.",
@@ -8351,6 +8531,26 @@
           "required": [
             "type",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`folder_offer`: the folders on their way in for this message (none when it named none the seat may have).",
+          "properties": {
+            "folders": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "folder_offered",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "folders"
           ],
           "type": "object"
         },
@@ -11670,6 +11870,50 @@
           ],
           "type": "object",
           "x-stability": "stable"
+        },
+        {
+          "description": "The window's composer, before it sends a message: only the words the owner typed in it (no pasted text, handoff\ncontext or image path). The folders they name become the Assistant's for this run (`folder_grant`; window only);\nthe window holds its message until they are in.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "folder_offer",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "text"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The window's Remove on the Assistant's folder line: the run's grant to `folder` ends (window only).",
+          "properties": {
+            "folder": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "folder_remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "folder"
+          ],
+          "type": "object",
+          "x-stability": "window"
         },
         {
           "description": "v25-sendkeys: the composer's Ctrl+Enter. Claude Code's send-now breaks the running turn (Esc, through Stop's\ngate) and this text then goes in where the ordinary send would put it: at once when the agent is idle, after\nthe broken turn unwinds when it was working. Nothing is written twice: a kind with no turn to interrupt, or an\nEsc that fails, refuses with the reason and leaves the queue as it was.",
@@ -15387,6 +15631,10 @@
           "description": "The reviewing seat's session, or `user`.",
           "type": "string"
         },
+        "lead": {
+          "description": "Its reviewer was the place's coordinator or the task's lead when it passed: it counts for no merge.",
+          "type": "boolean"
+        },
         "name": {
           "type": "string"
         },
@@ -15970,6 +16218,13 @@
         },
         "folder_gone": {
           "type": "boolean"
+        },
+        "folders": {
+          "description": "The folders the owner gave this run of the Assistant's seat by naming them in a window message (canonical;\n`folder_grant`): read and write for this conversation, each shown with a Remove action. A new run has none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "holder_status": {
           "anyOf": [

@@ -435,6 +435,52 @@ impl Sessions {
                 }
                 return Ok(Reply::Ack);
             }
+            // A goal run with no judge: the yes ends exactly the run the card read; a no leaves it going. The
+            // coordinator hears the answer.
+            if let Some(queue::OwnerAsk::GoalEnd {
+                place, at, started, ..
+            }) = &item.owner
+            {
+                let yes = match &answer {
+                    queue::Answer::AllowOnce => true,
+                    queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
+                    _ => return Err("a goal end card takes allow_once or deny".into()),
+                };
+                self.queue.answer_owner(|i| i.id == id)?;
+                if yes {
+                    crate::ledger::Ledger::open(&self.home).set_rule(place, |p| {
+                        let d = p
+                            .direction
+                            .as_ref()
+                            .ok_or("the run changed while the judge ran: nothing was ended")?;
+                        p.direction = Some(crate::ledger::goal::end(d, *at, *started, None, now)?);
+                        Ok(())
+                    })?;
+                    crate::events::tasks(place);
+                }
+                if let Some(lead) = self.coordinator_key(place) {
+                    let body = if yes {
+                        "The user ended the goal run (it had no judge). Report it to the user in a few lines."
+                    } else {
+                        "The user did not end the goal run: it goes on."
+                    };
+                    self.team_note(
+                        place,
+                        &lead,
+                        None,
+                        body.into(),
+                        crate::room::TeamNote {
+                            what: if yes { "goal_end_yes" } else { "goal_end_no" }.into(),
+                            worktree: None,
+                            name: None,
+                            branch: None,
+                            merged: None,
+                            seat: None,
+                        },
+                    );
+                }
+                return Ok(Reply::Ack);
+            }
             // Ticket 1099 panel 4: the live-seat card. The yes writes the cap as Settings > Team does (`Ledger::set_cap`);
             // a yes that cannot be written keeps the card, as the role card's. The lead hears the answer.
             if let Some(queue::OwnerAsk::Cap { place, cap, .. }) = &item.owner {
@@ -1172,8 +1218,8 @@ pub(crate) const GOAL_NEXT: &str = "This goal is also posted as a message in thi
 pub(super) fn merge_yes_line(task: &str, title: &str, revision: &str) -> String {
     let short: String = revision.chars().take(7).collect();
     format!(
-        "The user said yes: merge task {task} ({title}) as reviewed at {short}. Merge exactly that commit (`git merge \
-         {revision}`), not the branch as it is now, and name the task in the merge's message (\"Merge task {task}: \
+        "The user said yes: merge task {task} ({title}) as reviewed at {short}. Merge exactly that commit as a merge commit (`git merge \
+         --no-ff {revision}`), not the branch as it is now, and name the task in the merge's message (\"Merge task {task}: \
          {title}\") instead of git's default; if anything changed since, have it reviewed and ask again."
     )
 }

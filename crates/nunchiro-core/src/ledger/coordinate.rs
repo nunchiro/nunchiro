@@ -11,8 +11,10 @@ impl Ledger {
         rule: impl FnOnce(&mut Place) -> Result<(), String>,
     ) -> Result<Place, String> {
         self.change(|s| {
-            let mut p = s.places.get(place).cloned().unwrap_or_default();
+            let was = s.places.get(place).cloned().unwrap_or_default();
+            let mut p = was.clone();
             rule(&mut p)?;
+            merge_rules_changed(s, place, &was, &p);
             s.places.insert(place.to_path_buf(), p.clone());
             Ok((p, true))
         })
@@ -55,21 +57,77 @@ impl Ledger {
         Some(self.place(place).turn_budget).filter(|b| *b > 0)
     }
 
-    /// The no-card yes of the user's rules: valid for exactly this commit and this branch (and its route).
-    pub fn merge_granted(
-        &self,
-        id: &str,
-        revision: &str,
-        into: &str,
-        pr: bool,
-        now: u64,
-    ) -> Result<Task, String> {
+    /// The user's yes to merging the files at `revision`.
+    pub fn merge_ok(&self, id: &str, revision: &str, now: u64) -> Result<Task, String> {
         self.change(|s| {
             let t = s
                 .tasks
                 .iter_mut()
                 .find(|t| t.id == id && t.closed.is_none())
                 .ok_or_else(|| format!("no open task {id}"))?;
+            grant(t, revision);
+            t.merge = Some(MergeOk {
+                revision: revision.into(),
+                at: now,
+                into: None,
+                pr: false,
+            });
+            t.updated = now;
+            Ok((t.clone(), true))
+        })
+    }
+
+    /// The user's no: any yes left from an earlier answer goes, its commits too. A task the ledger does not hold open
+    /// has none.
+    pub fn merge_no(&self, id: &str, now: u64) -> Result<(), String> {
+        self.change(|s| {
+            match s
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == id && t.closed.is_none() && t.merge.is_some())
+            {
+                Some(t) => {
+                    if let Some(no) = t.merge.take() {
+                        t.granted
+                            .retain(|c| !no.revision.split_whitespace().any(|r| r == c));
+                    }
+                    t.updated = now;
+                    Ok(((), true))
+                }
+                None => Ok(((), false)),
+            }
+        })
+    }
+
+    /// The no-card yes of the user's rules: valid for exactly this commit and this branch (and its route). `given` is
+    /// the place's rules the route was read from: when its merge rules changed since, nothing is stored (checked under
+    /// the ledger's own lock, so a change that lands just before is never missed).
+    pub fn merge_granted(
+        &self,
+        id: &str,
+        revision: &str,
+        into: &str,
+        pr: bool,
+        given: &Place,
+        now: u64,
+    ) -> Result<Task, String> {
+        self.change(|s| {
+            let place = s
+                .tasks
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.place.clone())
+                .unwrap_or_default();
+            let rules = s.places.get(&place).cloned().unwrap_or_default();
+            if (rules.ask_main, rules.ask_merge) != (given.ask_main, given.ask_merge) {
+                return Err("the user's merge rules changed while this was decided: nothing was merged; ask again".into());
+            }
+            let t = s
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == id && t.closed.is_none())
+                .ok_or_else(|| format!("no open task {id}"))?;
+            grant(t, revision);
             t.merge = Some(MergeOk {
                 revision: revision.into(),
                 at: now,
@@ -110,5 +168,31 @@ impl Ledger {
                     .collect()
             })
             .unwrap_or_default()
+    }
+}
+
+/// "Task work: ask me" or "Into main: ask me" changed: a no-card yes the old rules gave (`MergeOk.into`) goes from the
+/// place's open tasks, so the next ask follows the rules in force. A yes the user gave on a card stays.
+pub(super) fn merge_rules_changed(s: &mut Stored, place: &Path, was: &Place, now: &Place) {
+    if was.ask_main == now.ask_main && was.ask_merge == now.ask_merge {
+        return;
+    }
+    for t in s
+        .tasks
+        .iter_mut()
+        .filter(|t| t.place == place && t.closed.is_none())
+    {
+        if t.merge.as_ref().is_some_and(|m| m.into.is_some()) {
+            t.merge = None;
+        }
+    }
+}
+
+/// A yes lets the commits of `revision` (one per worktree) merge: they are kept as the task's, once each.
+fn grant(t: &mut Task, revision: &str) {
+    for c in revision.split_whitespace() {
+        if !t.granted.iter().any(|g| g == c) {
+            t.granted.push(c.to_string());
+        }
     }
 }

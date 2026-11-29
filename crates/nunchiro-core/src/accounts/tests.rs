@@ -740,3 +740,69 @@ fn label_refuses_format_characters() {
         assert!(check_label(good).is_ok(), "{good:?}");
     }
 }
+
+// The Reviewer's family pick reads "Your own" as the last check said, and never waits for a check: an unchecked row
+// starts one off its thread and reads unknown now; with real probes off (tests, scenarios) it reads signed out and
+// nothing starts.
+#[test]
+fn the_core_s_own_pick_never_waits_for_a_sign_in_check() {
+    let started = std::cell::Cell::new(0);
+    let slow = || {
+        started.set(started.get() + 1);
+        // What `check_own_soon` does: the check runs on its own thread, however long it takes.
+        std::thread::spawn(|| std::thread::sleep(Duration::from_secs(3)));
+    };
+    let t = std::time::Instant::now();
+    assert_eq!(
+        own_or_soon(None, true, slow),
+        SignedIn::Unknown,
+        "never checked: being checked"
+    );
+    assert_eq!(
+        own_or_soon(Some(SignedIn::Unknown), true, slow),
+        SignedIn::Unknown
+    );
+    assert!(
+        t.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        t.elapsed()
+    );
+    assert_eq!(started.get(), 2);
+    assert_eq!(own_or_soon(Some(SignedIn::Yes), true, slow), SignedIn::Yes);
+    assert_eq!(own_or_soon(Some(SignedIn::No), true, slow), SignedIn::No);
+    assert_eq!(
+        own_or_soon(None, false, slow),
+        SignedIn::No,
+        "probes off: fail closed"
+    );
+    assert_eq!(
+        started.get(),
+        2,
+        "no check when the last one knew or probes are off"
+    );
+    assert!(
+        !probes_on(Path::new("/")),
+        "a test never probes the real agents"
+    );
+}
+
+// The core's own check (for the Reviewer's family) keeps its own record: the window's "Your own" check never reads
+// the core's answer, so what the Accounts page and onboarding show is checked as before.
+#[test]
+fn the_core_s_own_checks_never_answer_the_window() {
+    let before = own_checked(Agent::Codex).map(|e| e.state);
+    CORE_CHECKS.lock().unwrap()[Agent::Codex as usize] = Some(SignedIn::Yes);
+    if !matches!(before, Some(SignedIn::Yes | SignedIn::No)) {
+        assert_eq!(
+            own_state_now(Path::new("/"), Agent::Codex),
+            SignedIn::Yes,
+            "the pick reads the core's answer"
+        );
+    }
+    assert_eq!(
+        own_checked(Agent::Codex).map(|e| e.state),
+        before,
+        "the window's record is untouched"
+    );
+    CORE_CHECKS.lock().unwrap()[Agent::Codex as usize] = None;
+}

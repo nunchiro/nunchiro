@@ -1086,7 +1086,8 @@ pub(crate) fn serve(
             let (label, cwd) = lock()?.seat_place(session, &task.place)?;
             // A seat is read-only only when its launch is, or when the core staffed it from a role that does not write:
             // never by its name alone. One already seated keeps the flag its start recorded.
-            let read_only = lock()?.seat_read_only(&task, session, &label, now);
+            let read_only =
+                lock()?.seat_read_only(&task, session, &label, now, who.session.as_deref());
             let writes = crate::roles::of(&home, &label).1 || !read_only;
             if !writes && leads_it(&task, session)? {
                 return Err(format!(
@@ -1371,7 +1372,13 @@ pub(crate) fn serve(
         // itself, so every start check holds; the seat is recorded there by its name.
         "staff" => {
             decides("staff")?;
-            return staff_asked(registry, &home, &named(&ask.id)?, &ask);
+            return staff_asked(
+                registry,
+                &home,
+                &named(&ask.id)?,
+                &ask,
+                who.session.as_deref(),
+            );
         }
         how @ ("done" | "drop") => {
             decides("close")?;
@@ -1581,6 +1588,7 @@ fn staff_asked(
     home: &Path,
     task: &Task,
     ask: &Ask,
+    by: Option<&str>,
 ) -> crate::api::Response {
     staff_plan(
         registry,
@@ -1592,6 +1600,7 @@ fn staff_asked(
         ask.effort.clone(),
         ask.account.clone(),
         None,
+        by,
     )
 }
 

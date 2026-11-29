@@ -7,11 +7,14 @@ import type { ChatEvent } from '../src/chat/feed';
 import { buildRows, viewRows } from '../src/chat/model';
 import { stamp } from '../src/room/room';
 import { makeT } from './i18n-tables';
+import { restoreDocument, stubLang } from './stub-document';
 
 let cursor = 0;
 const say = (text: string, role: 'user' | 'assistant' = 'user'): ChatEvent => ({ schema_version: 1, cursor: ++cursor, data: { kind: 'message', role, text } });
 const W = (n: number) => `worker w${n} ended a turn (no report yet)`;
 const shape = (events: ChatEvent[]) => buildRows(events).map((r) => (r.kind === 'wakes' ? `wakes:${r.n}` : r.kind === 'user' ? `user:${r.text}` : r.kind));
+
+test.afterEach(restoreDocument);
 
 test('1072: a run of wake lines is one row, a joined message counts its lines, any other row breaks the run', () => {
   expect(shape([say(W(1)), say(W(2)), say('worker w3 done; report says: "STATUS: done"')])).toEqual(['wakes:3']);
@@ -34,7 +37,7 @@ test('1072: wake lines glued before the owner words draw the summary row and his
 });
 
 test('1072: a room row time is HH:MM today, Yesterday HH:MM the day before, then the date and time', () => {
-  (globalThis as { document?: unknown }).document = { documentElement: { lang: 'en' } }; // the time helpers read the window's language
+  stubLang(); // the time helpers read the window's language
   const t = makeT('en', 'en');
   const now = new Date(2026, 10, 23, 15, 0).getTime();
   const at = (d: number, h: number, m: number) => new Date(2026, 10, d, h, m).getTime();

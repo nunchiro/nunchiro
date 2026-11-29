@@ -97,9 +97,11 @@ pub struct Task {
     pub released: Vec<String>,
     pub created: u64,
     pub updated: u64,
-    /// Reviews that asked for changes, counted as each lands; and what the task touched (`team::track::kind_of`).
+    /// Reviews that asked for changes and the sessions that gave them (`record::fixed`); what it touched (`kind_of`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub fixes: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
 }
@@ -367,8 +369,7 @@ pub struct Seat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<PathBuf>,
     pub at: u64,
-    /// The bot (a teammate id) and model family the core knew the session as when it sat (`seated_as`): what a track
-    /// record counts (`team::track`), never the seat's own word.
+    /// The bot and model family the core knew the session as when it sat (`seated_as`), never the seat's own word.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -859,6 +860,7 @@ impl Ledger {
                 created: now,
                 updated: now,
                 fixes: 0,
+                fixers: vec![],
                 kind: None,
             };
             s.next += 1;
@@ -1114,8 +1116,12 @@ impl Ledger {
         // Slice i: the seat's name says its role ("Reviewer · tax"), by the user's roles.
         let (role, writes) = crate::roles::of(self.file.parent().unwrap_or(Path::new("")), name);
         self.change(|s| {
-            // A session sits on one task.
-            for t in s.tasks.iter_mut().filter(|t| t.id != id) {
+            // A session sits on one open task; a closed task keeps its seats (its record: `team::track`).
+            for t in s
+                .tasks
+                .iter_mut()
+                .filter(|t| t.id != id && t.closed.is_none())
+            {
                 t.seats.retain(|s| s.session != session);
             }
             let t = s
@@ -1242,7 +1248,7 @@ impl Ledger {
                 .ok_or_else(|| format!("no open task {id}"))?;
             t.updated = review.at;
             t.merge = None; // the yes was for the earlier review's files
-            t.fixes += u32::from(!review.pass);
+            record::fixed(t, &review);
             t.kind = kind.clone().or(t.kind.take());
             t.review = Some(Review {
                 note: note(&review.note),

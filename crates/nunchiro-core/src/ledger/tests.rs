@@ -720,6 +720,7 @@ fn a_task_with_no_package_prints_as_before() {
         created: 1,
         updated: 2,
         fixes: 0,
+        fixers: vec![],
         kind: None,
     };
     let v = view(task, &|_| SeatNow::default(), vec![], "r");
@@ -1113,4 +1114,38 @@ fn the_coordinator_line_says_the_turn_budget_and_nothing_without_one() {
     };
     let line = ops::coordinator_line("nunchiro", &none, Path::new("/p"));
     assert!(!line.contains("turn budget"), "{line}");
+}
+
+/// A writer never reviews its own task: a reviewer seat that is the same bot as a writer seat is refused.
+#[test]
+fn a_bot_never_reviews_its_own_task() {
+    let seat = |session: &str, writes: bool, bot: Option<&str>| Seat {
+        session: session.into(),
+        name: session.into(),
+        role: if writes { "builder" } else { "reviewer" }.into(),
+        writes,
+        briefed: false,
+        worktree: None,
+        at: 1,
+        bot: bot.map(Into::into),
+        family: None,
+    };
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-ownwork-{}",
+        crate::store::new_id().unwrap()
+    ));
+    std::fs::create_dir_all(&home).unwrap();
+    let (mut t, _) = Ledger::open(&home)
+        .make(&home, None, "own", &[], false, 1)
+        .unwrap();
+    t.seats = vec![
+        seat("b", true, Some("mina")),
+        seat("r1", false, Some("mina")),
+        seat("r2", false, Some("ori")),
+    ];
+    assert!(super::record::own_work(&t, &t.seats[1]));
+    assert!(!super::record::own_work(&t, &t.seats[2]));
+    // A seat from before bots were recorded carries none: it is no bot's work.
+    assert!(!super::record::own_work(&t, &seat("r3", false, None)));
+    let _ = std::fs::remove_dir_all(home);
 }

@@ -54,18 +54,18 @@ test('bots_track_record (m5 F2): rows and the page say since when and how the wo
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   await expect(view).toBeVisible();
   // The rows: since when and how much, never the job sentence.
-  await expect(view.locator('[data-bot="bot-dalsu"] [data-bot-since]')).toContainText('23 tasks in 2 projects');
+  await expect(view.locator('[data-bot="bot-dalsu"] [data-bot-since]')).toContainText('23 recent tasks in 2 projects');
   await expect(view.locator('[data-bot="bot-bom"] [data-bot-since]')).toHaveText('No task with you yet');
   await expect(view).not.toContainText(JOB);
   await expect(view).not.toContainText('Writes release notes from what landed.');
   // The page: the head says since when and which families it ran on; the card counts by kind and family.
   await view.locator('[data-bot="bot-dalsu"]').click();
   const page = app.locator('[data-bot-page="bot-dalsu"]');
-  await expect(page.locator('.bot-head [data-bot-since]')).toContainText('23 tasks in 2 projects');
+  await expect(page.locator('.bot-head [data-bot-since]')).toContainText('23 recent tasks in 2 projects');
   await expect(page.locator('.bot-head')).toContainText('ran on Claude 19 times, on Codex 4');
   await expect(page.locator('.bot-head')).not.toContainText(JOB);
   const card = page.locator('[data-bot-track]');
-  await expect(card).toContainText('counted by Nunchiro from the task list');
+  await expect(card).toContainText('counted by Nunchiro from the recent task list');
   await expect(card.locator('[data-track-row="UI:claude"]')).toContainText('10 of 11');
   await expect(card.locator('[data-track-row="UI:claude"]')).toContainText('91%');
   await expect(card.locator('[data-track-row="UI:claude"] [data-small]')).toHaveCount(0);

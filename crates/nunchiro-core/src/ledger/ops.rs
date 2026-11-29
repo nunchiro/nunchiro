@@ -1075,10 +1075,10 @@ pub(crate) fn serve(
                 None => "user".to_string(),
                 Some(session) => {
                     let seat = task.seats.iter().find(|s| s.session == *session);
-                    if seat.is_none_or(|s| s.writes) {
+                    if seat.is_none_or(|s| s.writes || super::record::own_work(&task, s)) {
                         return Err(format!(
-                            "only a reviewer seat of task {} reviews it (a session started in its worktree with a \
-                             name that starts with `review`)",
+                            "only a reviewer seat of task {} that is not the bot that wrote it reviews it (a session \
+                             started in its worktree with a name that starts with `review`)",
                             task.id
                         ));
                     }

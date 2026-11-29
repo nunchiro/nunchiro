@@ -192,44 +192,6 @@ impl Sessions {
                 }
                 return Ok(Reply::Ack);
             }
-            // Ticket 990 slice i: the role card. A yes adds the role to the user's roles; the lead hears the answer.
-            if let Some(queue::OwnerAsk::Role { role, place, .. }) = &item.owner {
-                let yes = match &answer {
-                    queue::Answer::AllowOnce => true,
-                    queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
-                    _ => return Err("a role card takes allow_once or deny".into()),
-                };
-                if yes {
-                    crate::roles::Roles::open(&self.home).save(role.clone())?;
-                }
-                self.queue.answer_owner(|i| i.id == id)?;
-                let team = crate::team::Team::open(&self.home);
-                if let Some(lead) = team.lead_of(team.place(place).as_deref()) {
-                    let body = if yes {
-                        format!(
-                            "The user added the role {}: staff it with `nunchiro task staff <task> \"{}\"`.",
-                            role.name, role.name
-                        )
-                    } else {
-                        format!("The user said not now to the role {}.", role.name)
-                    };
-                    self.team_note(
-                        place,
-                        &lead.id,
-                        None,
-                        body,
-                        crate::room::TeamNote {
-                            what: if yes { "role_yes" } else { "role_no" }.into(),
-                            worktree: None,
-                            name: Some(role.name.clone()),
-                            branch: None,
-                            merged: None,
-                            seat: None,
-                        },
-                    );
-                }
-                return Ok(Reply::Ack);
-            }
             // Ticket 1113: the owner uses the same close path as their own command. A failed close keeps the card.
             if let Some(queue::OwnerAsk::SessionClose {
                 target,

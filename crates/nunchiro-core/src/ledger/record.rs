@@ -1,6 +1,6 @@
 //! What a task's track record (`team::track`) reads off the ledger that the core alone writes: the bot and model family
 //! of each seat, as the core knew its session, and what the task touched.
-use super::Ledger;
+use super::{Ledger, Review, SEATS_KEPT, Seat, Task};
 
 impl Ledger {
     /// What open or closed task `id` touched now (`team::track::kind_of`), when its worktrees can be read.
@@ -32,4 +32,20 @@ impl Ledger {
             Ok(((), changed))
         })
     }
+}
+
+/// A review landed on `task`: one that asked for changes is a fix round, and its reviewer is kept as one who asked.
+pub(super) fn fixed(task: &mut Task, review: &Review) {
+    if review.pass {
+        return;
+    }
+    task.fixes += 1;
+    if !task.fixers.contains(&review.by) && task.fixers.len() < SEATS_KEPT {
+        task.fixers.push(review.by.clone());
+    }
+}
+
+/// `seat` is a bot reviewing its own work: a writer seat of `task` is the same bot.
+pub(super) fn own_work(task: &Task, seat: &Seat) -> bool {
+    seat.bot.is_some() && task.seats.iter().any(|w| w.writes && w.bot == seat.bot)
 }

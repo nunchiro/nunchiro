@@ -33,7 +33,7 @@ pub struct Row {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Record {
-    /// When it first sat on a task (ms).
+    /// When the bot was made (ms): its folder's creation time (`of_bots`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
     /// Tasks it built that closed, and the places they were in.
@@ -94,24 +94,15 @@ pub fn of(tasks: &[Task], bot: &str) -> Record {
     let mut r = Record::default();
     let mut rows: BTreeMap<(String, String), Row> = BTreeMap::new();
     let mut places = BTreeSet::new();
-    let mine = |t: &Task, writes: bool| {
+    let mine = |t: &Task| {
         t.seats
             .iter()
-            .find(|s| s.writes == writes && s.bot.as_deref() == Some(bot))
+            .find(|s| s.writes && s.bot.as_deref() == Some(bot))
             .cloned()
     };
     for t in tasks {
-        if let Some(at) = t
-            .seats
-            .iter()
-            .filter(|s| s.bot.as_deref() == Some(bot))
-            .map(|s| s.at)
-            .min()
-        {
-            r.since = Some(r.since.map_or(at, |s| s.min(at)));
-        }
         let how = t.closed.as_ref().map(|c| c.how.as_str());
-        if let Some(seat) = mine(t, true)
+        if let Some(seat) = mine(t)
             && let Some(how @ ("merged" | "done" | "dropped")) = how
         {
             let family = seat.family.unwrap_or_else(|| "unknown".into());
@@ -134,9 +125,19 @@ pub fn of(tasks: &[Task], bot: &str) -> Record {
             *r.families.entry(family).or_default() += 1;
             places.insert(t.place.clone());
         }
-        if mine(t, false).is_some() && t.review.is_some() {
+        // A review counts for the seat that gave it: the last verdict's, or one that asked for changes.
+        let fixed = |s: &crate::ledger::Seat| t.fixers.contains(&s.session);
+        let gave = |s: &&crate::ledger::Seat| {
+            t.review.as_ref().is_some_and(|v| v.by == s.session) || fixed(s)
+        };
+        if let Some(seat) = t
+            .seats
+            .iter()
+            .filter(|s| !s.writes && s.bot.as_deref() == Some(bot))
+            .find(gave)
+        {
             r.reviews += 1;
-            r.found += u32::from(t.fixes > 0);
+            r.found += u32::from(fixed(seat));
         }
     }
     r.places = places.len() as u32;
@@ -201,12 +202,24 @@ pub(super) fn listed(
 }
 
 /// Every bot's record, for the window's team list.
+/// The counts cover the tasks the ledger keeps (the recent ones); `since` is when each bot was made.
 pub(super) fn of_bots(home: &std::path::Path, bots: &[super::Bot]) -> BTreeMap<String, Record> {
     let tasks = crate::ledger::Ledger::open(home).list().unwrap_or_default();
-    all(
+    let made = |id: &str| {
+        let at = std::fs::metadata(home.join("team").join(id))
+            .ok()?
+            .created()
+            .ok()?;
+        Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
+    };
+    let mut records = all(
         &tasks,
         &bots.iter().map(|b| b.id.clone()).collect::<Vec<_>>(),
-    )
+    );
+    for (id, r) in records.iter_mut() {
+        r.since = made(id);
+    }
+    records
 }
 
 /// The team list as the window gets it: the roster, the bots with their track records, and each place's coordinator.

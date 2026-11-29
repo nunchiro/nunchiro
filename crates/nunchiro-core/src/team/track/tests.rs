@@ -159,3 +159,67 @@ fn an_agent_cannot_write_the_record() {
     assert_eq!(of(&l.list().unwrap(), "mina"), Record::default());
     let _ = std::fs::remove_dir_all(home);
 }
+
+/// A bot's session used again on a later task keeps its earlier task in the record: a closed task keeps its seats.
+#[test]
+fn a_reused_session_keeps_its_earlier_tasks() {
+    let home = home("reuse");
+    let l = Ledger::open(&home);
+    let place = home.join("proj");
+    for n in 1..=2 {
+        let (t, _) = l
+            .make(&place, Some("lead"), &format!("task {n}"), &[], false, n)
+            .unwrap();
+        l.seat_on(&t.id, "same", "Builder", None, n, &|_| false)
+            .unwrap();
+        l.seated_as("same", Some("mina"), "claude").unwrap();
+        l.close(&t.id, "merged", n).unwrap();
+    }
+    assert_eq!(of(&l.list().unwrap(), "mina").tasks, 2);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// A review counts for the seat that gave it: the last verdict's, or one that asked for changes. A seat of the bot
+/// that gave no verdict counts nothing, and "found" is the bot's own verdict asking for changes, not another's.
+#[test]
+fn a_review_counts_for_the_seat_that_gave_it() {
+    let home = home("reviews");
+    let l = Ledger::open(&home);
+    let place = home.join("proj");
+    let review = |by: &str, pass| Review {
+        revision: "x".into(),
+        pass,
+        note: String::new(),
+        by: by.into(),
+        name: "Reviewer".into(),
+        at: 1,
+        lead: false,
+    };
+    // (who sends it back, who passes it) per task; "ori" sits on every task as a reviewer.
+    for (n, fix, pass) in [
+        (1, None, "other"),
+        (2, Some("ori"), "other"),
+        (3, Some("other"), "ori"),
+    ] {
+        let (t, _) = l
+            .make(&place, Some("lead"), &format!("task {n}"), &[], false, n)
+            .unwrap();
+        l.seat_on(&t.id, &format!("b{n}"), "Builder", None, n, &|_| false)
+            .unwrap();
+        for who in ["ori", "other"] {
+            let s = format!("{who}{n}");
+            l.seat_on(&t.id, &s, "Reviewer", None, n, &|_| false)
+                .unwrap();
+            l.seated_as(&s, Some(who), "codex").unwrap();
+        }
+        if let Some(who) = fix {
+            l.review(&t.id, review(&format!("{who}{n}"), false))
+                .unwrap();
+        }
+        l.review(&t.id, review(&format!("{pass}{n}"), true))
+            .unwrap();
+    }
+    let r = of(&l.list().unwrap(), "ori");
+    assert_eq!((r.reviews, r.found), (2, 1), "{r:?}");
+    let _ = std::fs::remove_dir_all(home);
+}

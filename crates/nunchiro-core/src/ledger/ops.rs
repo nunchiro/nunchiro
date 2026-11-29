@@ -769,7 +769,7 @@ pub(crate) fn serve(
         }
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
-        op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended"
+        op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended" | "heavy"
         | "small-fixes" | "reviewer-family" | "turn-budget" | "run-budget" | "day-budget"
         | "playbook-file") => {
             if who.session.is_some() {
@@ -1037,7 +1037,8 @@ pub(crate) fn serve(
             let (label, cwd) = lock()?.seat_place(session, &task.place)?;
             // A seat is read-only only when its launch is, or when the core staffed it from a role that does not write:
             // never by its name alone. One already seated keeps the flag its start recorded.
-            let read_only = lock()?.seat_read_only(&task, session, &label, now);
+            let read_only =
+                lock()?.seat_read_only(&task, session, &label, now, who.session.as_deref());
             let writes = crate::roles::of(&home, &label).1 || !read_only;
             if !writes && leads_it(&task, session)? {
                 return Err(format!(
@@ -1322,7 +1323,13 @@ pub(crate) fn serve(
         // itself, so every start check holds; the seat is recorded there by its name.
         "staff" => {
             decides("staff")?;
-            return staff_asked(registry, &home, &named(&ask.id)?, &ask);
+            return staff_asked(
+                registry,
+                &home,
+                &named(&ask.id)?,
+                &ask,
+                who.session.as_deref(),
+            );
         }
         how @ ("done" | "drop") => {
             decides("close")?;
@@ -1532,6 +1539,7 @@ fn staff_asked(
     home: &Path,
     task: &Task,
     ask: &Ask,
+    by: Option<&str>,
 ) -> crate::api::Response {
     staff_plan(
         registry,
@@ -1543,6 +1551,7 @@ fn staff_asked(
         ask.effort.clone(),
         ask.account.clone(),
         None,
+        by,
     )
 }
 
@@ -1592,6 +1601,13 @@ pub(crate) fn rule(
     match op {
         "main-ask" => p.ask_main = on_off("asking before merging into main")?,
         "small-fixes" => p.small_fixes = on_off("small fixes")?,
+        "heavy" => {
+            p.one_heavy = match text {
+                "one" => true,
+                "auto" => false,
+                _ => return Err("heavy work on this Mac is auto or one".into()),
+            }
+        }
         "reviewer-family" => p.reviewer_family = on_off("a reviewer from another model family")?,
         "coordinator" => p.coordinator = coordinator,
         // `default`: the project's test command again; an empty judge is none.

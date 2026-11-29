@@ -404,6 +404,7 @@ fn planned(
         None,
         account.map(String::from),
         None,
+        None,
     )? {
         Reply::Staff { session, .. } => Ok(session.account),
         _ => Err("no plan".into()),
@@ -1367,7 +1368,7 @@ fn the_core_reviewer_runs_on_another_family() {
         Some((
             AgentKind::Claude,
             AgentKind::Claude,
-            "Same family: only Claude is signed in".into()
+            "Same family: Codex is not signed in".into()
         ))
     );
     let id = "0".repeat(8) + "-0000-4000-8000-0000000000c1";
@@ -1404,6 +1405,7 @@ fn the_core_reviewer_runs_on_another_family() {
         None,
         None,
         Some(kind),
+        None,
     )
     .unwrap()
     {
@@ -1448,7 +1450,7 @@ fn the_reviewer_family_follows_the_latest_writers_stored_agent() {
         Some((
             AgentKind::Codex,
             AgentKind::Codex,
-            "Same family: only Codex is signed in (the latest of 2 writers, Builder · b)".into()
+            "Same family: Claude is not signed in (the latest of 2 writers, Builder · b)".into()
         ))
     );
 }
@@ -1469,7 +1471,9 @@ fn the_other_family_reviewer_is_read_only_beside_a_live_writer() {
         })
         .unwrap();
     let plan = |role: &str, kind| {
-        crate::ledger::staff_plan(&registry, &home, &task, role, None, None, None, None, kind)
+        crate::ledger::staff_plan(
+            &registry, &home, &task, role, None, None, None, None, kind, None,
+        )
     };
     let refused = plan("Builder", None).unwrap_err();
     assert!(refused.contains("One writer per task"), "{refused}");
@@ -1483,7 +1487,8 @@ fn the_other_family_reviewer_is_read_only_beside_a_live_writer() {
             &session.label,
             AgentKind::Codex,
             &session.args,
-            crate::queue::now_ms()
+            crate::queue::now_ms(),
+            None
         ),
         "the Codex Reviewer is noted as read-only by its role: {session:?}"
     );

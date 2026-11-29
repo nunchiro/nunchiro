@@ -41,6 +41,7 @@ mod folders; // the Assistant's folders, given in the owner's message
 mod handoff;
 mod home;
 mod launch;
+mod mac; // the Mac's line for heavy work
 mod machines;
 mod memory;
 use send::retire_send;
@@ -1206,20 +1207,10 @@ impl Sessions {
             }
             // Ticket 1036: the status line's `rate_limits` (hook.rs `statusline`), kept for the session's account only;
             // not an event of the session's state, so the queue never sees it.
-            Request::Hook { id, event, payload } if event == "StatusLine" => {
-                let entry = self.entry(&id)?;
-                if entry.meta.kind == AgentKind::Claude {
-                    let now = queue::now_ms() as i64 / 1000;
-                    let dir = entry.meta.config_dir.clone();
-                    // Ticket 1126: the moment a weekly share changes, so the card shows without waiting for a start.
-                    if crate::usage::observe_status(&self.home, dir.as_deref(), &payload["rate_limits"], now) {
-                        let (home, weekly) = (self.home.clone(), crate::account_near::claude_weekly(&self.home));
-                        crate::account_near::check(self, &home, crate::accounts::Agent::Claude, &weekly, now);
-                    }
-                    crate::session_context::observe(&id, &payload["context_window"]); // ticket 1048
-                }
-                Ok(Reply::Ack)
-            }
+            Request::Hook { id, event, payload } if event == "StatusLine" => self.status_line(&id, &payload),
+            // The Mac's line for heavy work (`nunchiro hook mac`, sessions/mac.rs).
+            Request::Hook { id, event, payload } if event.starts_with("Mac") => self.mac_hook(&id, &event, &payload),
+            Request::MacRunNow { id } => Ok(self.mac_run_now(&id)),
             Request::Hook { id, event, payload } => {
                 let entry = self.entry(&id)?;
                 if !entry.agent_live() {

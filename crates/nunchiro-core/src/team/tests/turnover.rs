@@ -151,7 +151,18 @@ fn until_logged(
             let sessions = match reg.lock().map(|mut s| s.handle(crate::api::Request::List)) {
                 Ok(Ok(crate::api::Reply::Snapshot { sessions, .. })) => sessions
                     .iter()
-                    .map(|s| format!("{} {} {:?}", s.id, s.label, s.state))
+                    .map(|s| {
+                        let a = &s.attention;
+                        let queued: Vec<String> = s
+                            .send_queue
+                            .iter()
+                            .map(|q| format!("{} ({:.40})", q.status, q.content))
+                            .collect();
+                        format!(
+                            "{} {} {:?} working={} waiting={} turns={} queued={queued:?} waits={:?}",
+                            s.id, s.label, s.state, a.working, a.waiting, a.completion_seq, s.send_waits
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join("\n"),
                 _ => String::new(),
@@ -398,7 +409,9 @@ fn plain_session(
         .unwrap()
         .prompt_as_user(&id, "say:hello".into())
         .unwrap();
-    until("its first turn ended", || {
+    // The fake agents of this home share one log (`fake_lead`).
+    let log = reg.lock().unwrap().home().join("agent.log");
+    until_logged(reg, &log, &format!("{label}: its first turn ended"), || {
         reg.lock().unwrap().seat_idle(&id)
     });
     id
@@ -444,6 +457,40 @@ fn cleanup(reg: std::sync::Mutex<crate::sessions::Sessions>, home: PathBuf, proj
     let _ = reg.lock().unwrap().stop();
     drop(reg);
     turnover::forget(&home);
+    let _ = fs::remove_dir_all(home);
+    let _ = fs::remove_dir_all(proj);
+}
+
+/// A seat's model and thinking level asked after its agent's handshake already ended (a fast agent answers before
+/// the start asks, as under load): applied at once, so its next prompt still goes instead of waiting for good.
+#[test]
+fn seat_wants_after_the_handshake_hold_no_prompt() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let (_lead, log) = fake_lead(&home, &proj, "");
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    ticking(&reg, || {
+        let id = plain_session(&reg, &proj, "Fast agent");
+        let (model, effort, turns) = {
+            let mut sessions = reg.lock().unwrap();
+            let s = sessions.session_of(&id).unwrap();
+            (s.model, s.effort, s.attention.completion_seq)
+        };
+        assert!(model.is_some(), "the fake agent lists a model");
+        reg.lock().unwrap().seat_wants(&id, model, effort);
+        reg.lock()
+            .unwrap()
+            .prompt_as_user(&id, "say:again".into())
+            .unwrap();
+        until_logged(&reg, &log, "the prompt after the wants went", || {
+            reg.lock()
+                .unwrap()
+                .session_of(&id)
+                .is_ok_and(|s| s.attention.completion_seq > turns)
+        });
+    });
+    let _ = reg.lock().unwrap().stop();
+    drop(reg);
     let _ = fs::remove_dir_all(home);
     let _ = fs::remove_dir_all(proj);
 }

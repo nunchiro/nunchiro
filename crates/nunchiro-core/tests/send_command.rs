@@ -225,9 +225,13 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
             .unwrap_or_default()
     };
     // The seat's real lock hook, as Claude runs it for a Bash call.
-    let hook_with = |mode: &str, command: &str, extra: Value| {
+    // The seat's shell finds the CLI the core ships on its PATH, as a real seat does.
+    let cli_dir = home::cli::path().parent().unwrap().to_path_buf();
+    let seat_path = format!("{}:/usr/bin:/bin", cli_dir.display());
+    let hook_in = |mode: &str, command: &str, extra: Value, path: &str| {
         let mut cmd = std::process::Command::new(home::cli::path());
         cmd.args(["hook", "home-lock", "--mode", mode])
+            .env("PATH", path)
             .env("NUNCHIRO_HOME", &home)
             .env("NUNCHIRO_SESSION", &seat.id)
             .env("NUNCHIRO_TOKEN", &token)
@@ -261,6 +265,8 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
             })
             .unwrap_or_else(|| "mode".into())
     };
+    let hook_with =
+        |mode: &str, command: &str, extra: Value| hook_in(mode, command, extra, &seat_path);
     let hook = |mode: &str, command: &str| hook_with(mode, command, json!({}));
     let line = format!("{} {}", send.display(), draft.display());
     // Not named yet: a plain shell command, which asks as before; no card.
@@ -290,6 +296,19 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
         ),
         "allow"
     );
+    // A `nunchiro` the seat put first on PATH is not the CLI: its stage line, or any `nunchiro` line, asks.
+    let planted = work.join("planted");
+    fs::create_dir_all(&planted).unwrap();
+    fs::write(planted.join("nunchiro"), "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(planted.join("nunchiro"), fs::Permissions::from_mode(0o755)).unwrap();
+    let first = format!("{}:{seat_path}", planted.display());
+    for c in [
+        format!("nunchiro outbox stage --command '{line}' --source \"Jordan's mail\""),
+        "nunchiro task list".to_string(),
+    ] {
+        assert_eq!(hook_in("ask", &c, json!({}), &first), "ask", "{c}");
+        assert_eq!(hook_in("full-access", &c, json!({}), &first), "ask", "{c}");
+    }
     // The seat stages the line (`nunchiro outbox stage --command`): the card shows the program, the draft whole and
     // its recipients.
     let staged = raw(

@@ -180,6 +180,15 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
     // The folders this seat can write: its start folder (never the shell's current one), its artifact folders and its
     // grants. A command card is read and bound against them, at staging and here.
     let folders = send_command::seat_folders(home, grants.start.as_deref(), &grants.granted);
+    // A `nunchiro` line runs unasked only when its `nunchiro` is this CLI, not one the seat put first on PATH.
+    let own = |c: &str| {
+        nunchiro_core::home_lock::own_cli(
+            c,
+            env::var_os("PATH").as_deref(),
+            &env::current_exe().unwrap_or_default(),
+            &folders,
+        )
+    };
     let bind = |input: &serde_json::Value| {
         nunchiro_core::home_lock::bound(&tool, input, cwd.as_deref(), &folders).and_then(|call| {
             env::var("NUNCHIRO_TOKEN")
@@ -194,7 +203,9 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
     // Staging a card (`nunchiro outbox stage --command '<program> ...'`) names the program and sends nothing: it goes
     // on to the lock's own rule, which lets it through.
     if let Some(command) = command.filter(|c| {
-        tool == "Bash" && mode != Mode::FullShell && !nunchiro_core::home_lock::stage_line(c)
+        tool == "Bash"
+            && mode != Mode::FullShell
+            && !(nunchiro_core::home_lock::stage_line(c) && own(c))
     }) {
         let commands: Vec<std::path::PathBuf> = grants
             .commands
@@ -230,6 +241,22 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
             println!("{out}");
             std::process::exit(0);
         }
+    }
+    if let Some(c) = command.filter(|c| {
+        tool == "Bash"
+            && mode != Mode::FullShell
+            && nunchiro_core::home_lock::nunchiro_line(c)
+            && !own(c)
+    }) {
+        let out = hook_output(
+            "ask",
+            &format!(
+                "Home seat: the `nunchiro` in `{}` is not the Nunchiro CLI (another comes first on PATH, or PATH holds a folder this conversation can write), so it asks",
+                c.split(' ').take(3).collect::<Vec<_>>().join(" ")
+            ),
+        );
+        println!("{out}");
+        std::process::exit(0);
     }
     let out = match decide_locked(&tool, &input, mode, home, no_mcp) {
         Decision::Mode => None,

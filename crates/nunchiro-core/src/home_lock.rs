@@ -305,6 +305,38 @@ pub fn nunchiro_line(command: &str) -> bool {
         ])
 }
 
+/// The bare `nunchiro` that `command` starts with is the CLI the core ships (`exe`, the hook's own binary): the first
+/// `nunchiro` on `path` (the PATH the seat's shell gets) is that file, and no folder the seat can write (`folders`: its
+/// start, artifact and granted folders) is on that PATH, where it could put a `nunchiro` of its own first.
+/// shortcut: the shell may add to PATH from the user's own startup files, which the hook does not read; upgrade to
+/// the absolute path in every brief line if a seat is seen changing them.
+pub fn own_cli(
+    command: &str,
+    path: Option<&std::ffi::OsStr>,
+    exe: &Path,
+    folders: &[std::path::PathBuf],
+) -> bool {
+    if command.trim_start().split(' ').next() != Some("nunchiro") {
+        return false;
+    }
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let dirs: Vec<_> = path
+        .map(|p| std::env::split_paths(p).collect())
+        .unwrap_or_default();
+    let writable = |d: &Path| {
+        let d = real(d).unwrap_or_else(|| d.to_path_buf());
+        folders
+            .iter()
+            .any(|f| d.starts_with(real(f).as_deref().unwrap_or(f)))
+    };
+    !dirs.iter().any(|d| writable(d))
+        && dirs
+            .iter()
+            .map(|d| d.join("nunchiro"))
+            .find(|f| f.is_file())
+            .is_some_and(|f| real(&f).is_some() && real(&f) == real(exe))
+}
+
 /// One plain-ASCII `nunchiro outbox stage` line (`nunchiro_line`'s checks). It sends nothing, so the hook lets it
 /// through before a named send command's check: its `--command` line names the program, as it must.
 pub fn stage_line(command: &str) -> bool {
@@ -812,5 +844,37 @@ mod tests {
             ]),
         );
         assert_eq!(got, s(&["claude_ai_Claude_Docs", "memo", "own", "rea"]));
+    }
+
+    // A bare `nunchiro` runs unasked only when it is the CLI the core ships: first on PATH, with no folder the seat can
+    // write on PATH.
+    #[test]
+    fn a_nunchiro_line_must_reach_the_shipped_cli() {
+        let root = std::env::temp_dir().join(format!("nunchiro-owncli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (ship, plant, granted) = (root.join("ship"), root.join("plant"), root.join("granted"));
+        for d in [&ship, &plant, &granted] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("nunchiro"), "#!/bin/sh\n").unwrap();
+        }
+        let exe = ship.join("nunchiro");
+        let path = |dirs: &[&std::path::Path]| std::env::join_paths(dirs).unwrap();
+        let ok = |p: &std::ffi::OsStr, folders: &[std::path::PathBuf]| {
+            own_cli("nunchiro task list", Some(p), &exe, folders)
+        };
+        assert!(ok(&path(&[&ship]), &[]));
+        assert!(!ok(&path(&[&plant, &ship]), &[]), "another nunchiro first");
+        assert!(
+            !ok(&path(&[&ship, &granted]), &[granted.clone()]),
+            "a writable folder on PATH"
+        );
+        assert!(!ok(&path(&[&root]), &[]), "no nunchiro at all");
+        assert!(!own_cli(
+            "/x/nunchiro task list",
+            Some(&path(&[&ship])),
+            &exe,
+            &[]
+        ));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

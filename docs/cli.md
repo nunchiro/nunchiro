@@ -221,7 +221,7 @@ as resumable (or exited when it has no conversation).
 Writes an export into a fresh home (`NUNCHIRO_HOME` set to a new folder): it refuses a home that already holds any of the
 carried files, any path an export does not carry, and a home a core runs on, and holds the core's lock while the files
 land. Every file is cleaned again as an export cleans it (a hand-made file is never trusted), each file is held
-to the export's size limit, and a failed import removes every path it made. Schedules are signed again with the new home's key and come in switched off; sign in to your accounts again.
+to the export's size limit, and a failed import removes every path it made but the core's lock file. Schedules are signed again with the new home's key and come in switched off; sign in to your accounts again.
 Imported bot memory lines read as `from: unknown`, since this core did not write them. Past conversations of `claude`
 and `codex` come in through first-run Import instead.
 

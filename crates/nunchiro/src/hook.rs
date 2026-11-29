@@ -134,6 +134,65 @@ fn exchange(
 /// exits 2 and a failed run blocks (`onFailure`), so Claude refuses the call; a core that is down or says no refuses it.
 /// The largest tool call the lock reads (a Write of a big file included); a larger one is refused, never judged in part.
 const PAYLOAD_MAX: u64 = 16 << 20;
+/// A `nunchiro` line runs unasked only when its `nunchiro` is this CLI, not one the seat put first on PATH
+/// (`home_lock::own_cli`, against the seat's writable `folders`).
+fn own_cli(command: &str, folders: &[std::path::PathBuf]) -> bool {
+    nunchiro_core::home_lock::own_cli(
+        command,
+        env::var_os("PATH").as_deref(),
+        &env::current_exe().unwrap_or_default(),
+        folders,
+    )
+}
+
+/// A `nunchiro` line whose `nunchiro` is not this CLI asks, and says why (Full access, shell included asks nothing).
+fn ask_if_foreign_nunchiro(
+    tool: &str,
+    mode: nunchiro_core::home_lock::Mode,
+    input: &serde_json::Value,
+    folders: &[std::path::PathBuf],
+) {
+    let command = input.get("command").and_then(serde_json::Value::as_str);
+    let Some(c) = command.filter(|c| {
+        tool == "Bash"
+            && mode != nunchiro_core::home_lock::Mode::FullShell
+            && nunchiro_core::home_lock::nunchiro_line(c)
+            && !own_cli(c, folders)
+    }) else {
+        return;
+    };
+    let out = nunchiro_core::home_lock::hook_output(
+        "ask",
+        &format!(
+            "Home seat: the `nunchiro` in `{}` is not the Nunchiro CLI (another comes first on PATH, or PATH holds a folder this conversation can write), so it asks",
+            c.split(' ')
+                .take(3)
+                .collect::<Vec<_>>()
+                .join(" ")
+                .escape_default()
+        ),
+    );
+    println!("{}", pinned(out, tool, input));
+    std::process::exit(0);
+}
+
+/// A `nunchiro` line the hook allows or asks about runs the CLI the core ships, by its full path, whatever PATH the
+/// shell has: the answer hands Claude the call with that first word (`updatedInput`, which replaces the whole input).
+fn pinned(mut out: serde_json::Value, tool: &str, input: &serde_json::Value) -> serde_json::Value {
+    let decided = out["hookSpecificOutput"]["permissionDecision"].as_str();
+    let line = input
+        .get("command")
+        .and_then(serde_json::Value::as_str)
+        .filter(|_| tool == "Bash" && matches!(decided, Some("allow" | "ask")))
+        .and_then(|c| nunchiro_core::home_lock::pin_cli(c, &env::current_exe().ok()?));
+    if let Some(line) = line {
+        let mut updated = input.clone();
+        updated["command"] = line.into();
+        out["hookSpecificOutput"]["updatedInput"] = updated;
+    }
+    out
+}
+
 pub fn home_lock(home: &Path, args: &[String]) -> ! {
     use nunchiro_core::home_lock::{
         ASK_SHELL, Decision, Mode, NO_CARD, NO_MCP_FLAG, decide_locked, hook_output, named, spend,
@@ -180,15 +239,6 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
     // The folders this seat can write: its start folder (never the shell's current one), its artifact folders and its
     // grants. A command card is read and bound against them, at staging and here.
     let folders = send_command::seat_folders(home, grants.start.as_deref(), &grants.granted);
-    // A `nunchiro` line runs unasked only when its `nunchiro` is this CLI, not one the seat put first on PATH.
-    let own = |c: &str| {
-        nunchiro_core::home_lock::own_cli(
-            c,
-            env::var_os("PATH").as_deref(),
-            &env::current_exe().unwrap_or_default(),
-            &folders,
-        )
-    };
     let bind = |input: &serde_json::Value| {
         nunchiro_core::home_lock::bound(&tool, input, cwd.as_deref(), &folders).and_then(|call| {
             env::var("NUNCHIRO_TOKEN")
@@ -201,35 +251,13 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
     // so the hook stays out there (that mode's page says the card is not enforced).
     let command = input.get("command").and_then(serde_json::Value::as_str);
     // A `nunchiro` line whose `nunchiro` is not this CLI asks, before anything else reads it as a stage line.
-    if let Some(c) = command.filter(|c| {
-        tool == "Bash"
-            && mode != Mode::FullShell
-            && nunchiro_core::home_lock::nunchiro_line(c)
-            && !own(c)
-    }) {
-        let out = hook_output(
-            "ask",
-            &format!(
-                "Home seat: the `nunchiro` in `{}` is not the Nunchiro CLI (another comes first on PATH, or PATH holds a folder this conversation can write), so it asks",
-                c.split(' ').take(3).collect::<Vec<_>>().join(" ")
-            ),
-        );
-        println!("{out}");
-        std::process::exit(0);
-    }
+    ask_if_foreign_nunchiro(&tool, mode, &input, &folders);
     // Staging a card (`nunchiro outbox stage --command '<program> ...'`) names the program and sends nothing: it goes
     // on to the lock's own rule, which lets it through.
     if let Some(command) = command.filter(|c| {
-        tool == "Bash"
-            && mode != Mode::FullShell
-            && !(nunchiro_core::home_lock::stage_line(c) && own(c))
+        tool == "Bash" && mode != Mode::FullShell && !nunchiro_core::home_lock::stage_line(c)
     }) {
-        let commands: Vec<std::path::PathBuf> = grants
-            .commands
-            .iter()
-            .cloned()
-            .chain(send_command::configured(home))
-            .collect();
+        let commands = [grants.commands.clone(), send_command::configured(home)].concat();
         let named = send_command::sent_by(command, &commands)
             .or_else(|| send_command::other_spelling(command, &commands));
         if let Some(program) = named {
@@ -283,7 +311,7 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
         ),
     };
     if let Some(out) = out {
-        println!("{out}");
+        println!("{}", pinned(out, &tool, &input));
     }
     std::process::exit(0);
 }

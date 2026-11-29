@@ -771,9 +771,10 @@ named (in a message typed to the Home seat, or in Settings as `home.send_command
 without one, in any spelling (`env`, `sh -c`, the bare name), or outside Claude's sandbox, it is refused with the line to stage (staging itself names the
 program and goes through); a script that
 calls it gets Claude's own permission prompt. In Full access, shell included the hook stays out. A command card has
-no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing. A `nunchiro` line runs
-unasked only when its `nunchiro` is the CLI Nunchiro ships: the first one on the seat's PATH, with no folder the seat
-can write on that PATH; otherwise it asks.
+no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing. A `nunchiro` line the lock
+lets through (or asks about) runs the CLI Nunchiro ships whatever PATH the shell has: the hook hands Claude the line
+with that CLI's full path as its first word. It runs unasked only when that CLI is also the first `nunchiro` on the
+seat's PATH and no folder the seat can write, and no relative or empty entry, is on that PATH; otherwise it asks.
 
 The user answers in the Nunchiro window only (an answer over the core's socket is refused). Send has a 10 second
 Undo. Not undone, the card is approved, in the core's memory only: the core tells the Home lead's seat to make exactly

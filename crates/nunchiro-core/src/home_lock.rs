@@ -323,7 +323,11 @@ pub fn own_cli(
     let dirs: Vec<_> = path
         .map(|p| std::env::split_paths(p).collect())
         .unwrap_or_default();
+    // A relative or empty entry is read from the shell's folder at the time, which the seat can move into: writable.
     let writable = |d: &Path| {
+        if !d.is_absolute() {
+            return true;
+        }
         let d = real(d).unwrap_or_else(|| d.to_path_buf());
         folders
             .iter()
@@ -333,8 +337,22 @@ pub fn own_cli(
         && dirs
             .iter()
             .map(|d| d.join("nunchiro"))
-            .find(|f| f.is_file())
+            .find(|f| {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::metadata(f)
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
             .is_some_and(|f| real(&f).is_some() && real(&f) == real(exe))
+}
+
+/// `command`, a `nunchiro` line (`nunchiro_line`), with its first word replaced by the CLI the core ships (`exe`, by
+/// its full path, shell-quoted): whatever PATH the seat's shell has, the shipped CLI runs. The hook hands it back to
+/// Claude as the call's input (`updatedInput`). None for any other line.
+pub fn pin_cli(command: &str, exe: &Path) -> Option<String> {
+    let rest = command.trim_start().strip_prefix("nunchiro")?;
+    let exe = std::fs::canonicalize(exe).ok()?;
+    let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', r"'\''"));
+    nunchiro_line(command).then(|| format!("{quoted}{rest}"))
 }
 
 /// One plain-ASCII `nunchiro outbox stage` line (`nunchiro_line`'s checks). It sends nothing, so the hook lets it
@@ -854,8 +872,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let (ship, plant, granted) = (root.join("ship"), root.join("plant"), root.join("granted"));
         for d in [&ship, &plant, &granted] {
+            use std::os::unix::fs::PermissionsExt;
             std::fs::create_dir_all(d).unwrap();
             std::fs::write(d.join("nunchiro"), "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(d.join("nunchiro"), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
         }
         let exe = ship.join("nunchiro");
         let path = |dirs: &[&std::path::Path]| std::env::join_paths(dirs).unwrap();
@@ -875,6 +896,27 @@ mod tests {
             &exe,
             &[]
         ));
+        // A file named nunchiro that cannot run is passed over, as the shell passes it.
+        let noexec = root.join("noexec");
+        std::fs::create_dir_all(&noexec).unwrap();
+        std::fs::write(noexec.join("nunchiro"), "x").unwrap();
+        assert!(
+            ok(&path(&[&noexec, &ship]), &[]),
+            "a file that cannot run is skipped"
+        );
+        // A relative or empty entry is read from wherever the shell is: as good as writable.
+        let rel = std::ffi::OsString::from(format!("bin:{}", ship.display()));
+        assert!(!ok(&rel, &[]), "a relative entry");
+        let empty = std::ffi::OsString::from(format!(":{}", ship.display()));
+        assert!(!ok(&empty, &[]), "an empty entry");
+        // The pinned line names the shipped CLI by its full path, quoted; any other line is not pinned.
+        let real = std::fs::canonicalize(&exe).unwrap();
+        assert_eq!(
+            pin_cli("nunchiro task list", &exe).as_deref(),
+            Some(format!("'{}' task list", real.display()).as_str())
+        );
+        assert_eq!(pin_cli("ls -la", &exe), None);
+        assert_eq!(pin_cli("nunchiro task list; rm -rf x", &exe), None);
         let _ = std::fs::remove_dir_all(root);
     }
 }

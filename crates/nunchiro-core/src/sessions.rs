@@ -859,6 +859,20 @@ impl Sessions {
                 }
                 if composer {
                     self.composer_live(&id)?;
+                    // An ACP agent has no terminal to type into: the composer's words go as one prompt through the ACP send
+                    // path (`send` -> `write_send` -> `acp_send`), as the user's `agent_prompt` does, busy queue and all; the
+                    // composer's Enter after them is taken as sent (`held_enter`, the SendKeys arm). Words only: anything
+                    // else keeps the refusal below.
+                    let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+                    let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
+                    if self.entry(&id)?.acp.is_some() && !words.trim().is_empty() {
+                        let reply = self.send("user", &id, words.clone(), vec![], true)?;
+                        if !plain.ends_with('\r') {
+                            self.held_enter.insert(id.clone());
+                        }
+                        self.told(&id, &words); // ticket 990, as AgentPrompt
+                        return Ok(reply);
+                    }
                     // Look 11-17 v5 item 1 (rule b): typed into a start question, the text's Enter answers it ("No,
                     // exit" ends Claude). Held as the first prompt is held, and delivered once the input box is back.
                     // Look 1117 v13 N13-S2-3: so is a send while any request waits, seen or not: held, never typed.

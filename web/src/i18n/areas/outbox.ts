@@ -36,6 +36,11 @@ declare module '../index' {
     'outbox.field.calendarId': true;
     'outbox.field.location': true;
     'outbox.field.replyThreadId': true;
+    'outbox.field.from': true;
+    'outbox.field.replyTo': true;
+    'outbox.field.headers': true;
+    'outbox.card.draftFile': true;
+    'outbox.card.program': true;
     'lead.note.outbox_yes': true;
     'lead.note.outbox_no': true;
     'lead.note.outbox_hand': true;
@@ -80,6 +85,11 @@ export const en = {
   'outbox.field.calendarId': "Calendar",
   'outbox.field.location': "Place",
   'outbox.field.replyThreadId': "In thread",
+  'outbox.field.from': "From",
+  'outbox.field.replyTo': "Reply-To",
+  'outbox.field.headers': "Other headers",
+  'outbox.card.draftFile': "Draft it sends: {path}",
+  'outbox.card.program': "Program: {path}, which runs {target}",
   'lead.note.outbox_yes': "You approved the draft for {name}",
   'lead.note.outbox_no': "You discarded the draft for {name}",
   'lead.note.outbox_hand': "You opened the draft for {name} to send it yourself",

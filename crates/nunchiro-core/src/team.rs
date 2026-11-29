@@ -1412,8 +1412,11 @@ pub(crate) fn open_seat(
     }
     // As the window's start-then-prompt: the core holds the text until the agent takes input. A resumed seat was
     // briefed in its conversation already: it gets the task alone, as an open seat does.
+    // The brief, or a resumed conversation's changed Home seat mode as one line, with the mode kept once handed over.
+    let brief = start.resume.is_none().then_some(prompt);
+    team.tell_mode(&mut sessions, &session.id, &mate.id, mode, brief)?;
     match (&start.resume, task) {
-        (None, _) => sessions.prompt_as_user(&session.id, prompt)?,
+        (None, _) => {}
         (Some(_), Some(task)) => sessions.prompt_as_user(&session.id, task_note(task))?,
         (Some(_), None) => {}
     }
@@ -1969,6 +1972,7 @@ pub fn window(
 }
 
 mod bots;
+mod briefed;
 mod chief;
 mod memory;
 mod quote;

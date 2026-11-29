@@ -66,6 +66,20 @@ impl Sessions {
         }
         let had = meta.folders.clone();
         let named = folder_grant::named(text, &self.settings.user_home, &self.home);
+        // A program the owner names is a send command for this run: its runs go through an Outbox card.
+        let commands = crate::send_command::named(text, &self.settings.user_home);
+        if !commands.is_empty() {
+            let mut grants = folder_grant::load(&self.home, id);
+            grants.start = Some(std::fs::canonicalize(&meta.cwd).unwrap_or(meta.cwd.clone()));
+            for c in commands {
+                if !grants.commands.contains(&c) {
+                    grants.commands.push(c);
+                }
+            }
+            if let Err(e) = folder_grant::save(&self.home, id, &grants) {
+                eprintln!("session {id}: send command: {e}");
+            }
+        }
         // A folder the owner removed in this run is still one of Claude's working folders: naming it again gives it
         // back at once, with no `/add-dir` (Claude would not ask again).
         let mut grants = folder_grant::load(&self.home, id);

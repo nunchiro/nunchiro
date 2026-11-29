@@ -17,7 +17,10 @@ mod coordinate;
 pub mod goal;
 mod ops;
 pub(crate) use ops::under;
-mod staff;
+mod defaults;
+mod staff; // a place's defaults and their serde helpers
+pub use defaults::{SAFETY_LIMIT, TURN_BUDGETS};
+use defaults::{budget_default, card, is_budget_default, is_card, is_on, on};
 mod writers; // one writer per task and the hidden safety limit
 pub(crate) use ops::*;
 use staff::known_account;
@@ -467,6 +470,12 @@ pub struct Place {
     /// Read through `Ledger::coordinator_turn_budget`.
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
     pub turn_budget: u32,
+    /// Percent of its context at which a coordinator hands over the same way (`turnover::CONTEXT_HANDOVERS`; 0 off).
+    #[serde(
+        default = "crate::team::turnover::context_default",
+        skip_serializing_if = "crate::team::turnover::is_context_default"
+    )]
+    pub context_handover: u32,
     /// A goal run's budget: percent of each account's week (`budget::RUN_BUDGETS`; 0 none). The user's alone.
     #[serde(
         default = "budget::run_default",
@@ -493,58 +502,6 @@ pub struct Place {
     /// The project's own test command (`judge_default`), for Settings' Judge row. Reply only: never stored or read.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub judge_found: Option<String>,
-}
-/// The choices of `Place.turn_budget` (0: no budget), and its default.
-pub const TURN_BUDGETS: [u32; 4] = [100, 150, 300, 0];
-const TURN_BUDGET: u32 = 150;
-fn budget_default() -> u32 {
-    TURN_BUDGET
-}
-fn is_budget_default(b: &u32) -> bool {
-    *b == TURN_BUDGET
-}
-fn card() -> String {
-    "card".into()
-}
-fn is_card(u: &String) -> bool {
-    u == "card"
-}
-/// The hidden safety limit: the live seats of one place (its tasks' seats and leads) past which no seat opens, the
-/// lead's nor the core's. A stop against runaway loops, not a speed setting: no user setting, no agent op. How much
-/// runs at once comes from one writer per task (`writer_free`).
-pub const SAFETY_LIMIT: usize = 16;
-fn on() -> bool {
-    true
-}
-fn is_on(auto: &bool) -> bool {
-    *auto
-}
-impl Default for Place {
-    fn default() -> Self {
-        Self {
-            way: "team".into(),
-            seats: "ask".into(),
-            auto: true,
-            account: None,
-            ask_merge: false,
-            ask_main: true,
-            coordinator: None,
-            coordinator_gone: None,
-            judge: None,
-            review_paths: vec![],
-            unattended: card(),
-            small_fixes: true,
-            one_heavy: false,
-            reviewer_family: true,
-            turn_budget: TURN_BUDGET,
-            run_budget: budget::run_default(),
-            day_budget: budget::day_default(),
-            day: None,
-            direction: None,
-            trusted: None,
-            judge_found: None,
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize)]

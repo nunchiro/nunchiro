@@ -1021,6 +1021,10 @@ and `progress.md`) are the only files of the project a clean check (the automati
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
   card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
 - `turn-budget 100|150|300|none` (150) is stored now and used from the next update (the coordinator turnover).
+- `context-handover 70|80|90|none` (80): once the coordinator has used that share of its context (as Claude Code and
+  Codex report it), between turns, with no merge card waiting in the place, Nunchiro says so in the room and runs the
+  same turnover: it asks for the handoff note, checks it, and a fresh session takes over with the tasks and workers.
+  At most once in four hours per place.
 - `run-budget 10|25|50|none` (25) and `day-budget 20|40|none` (40): how much of each account's week one goal run, and
   everything in this project in one local day, may use. They count the weekly share each account reports (Claude's
   status line; Codex's own records, read when the window reads usage and every few minutes while a Codex agent runs),

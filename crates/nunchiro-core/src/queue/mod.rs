@@ -245,6 +245,17 @@ pub enum OwnerAsk {
         cap: u32,
         why: String,
     },
+    /// A project's lead proposes a trigger (`line` says it). Nothing is added before the yes, which adds it, asking
+    /// first, in the lead's `place`.
+    Trigger {
+        name: String,
+        on: crate::schedule::triggers::Source,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        github: Option<crate::schedule::triggers::Github>,
+        run: crate::schedule::Run,
+        line: String,
+        place: PathBuf,
+    },
     /// The place's playbook.toml changed outside Settings (`playbook::edited`). The old rules hold until the yes, which
     /// sets the rules of `text` (the file as the card read it). `changes` says what it changes, or why it does not
     /// read; a no writes the file back from the rules in force.
@@ -263,6 +274,15 @@ pub enum OwnerAsk {
         cut: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         unreadable: bool,
+    },
+    /// A goal run with no judge: the coordinator said done, and only the user's yes ends the run it read (`at`,
+    /// `started`). A no leaves the run going.
+    GoalEnd {
+        place: PathBuf,
+        goal: String,
+        at: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started: Option<u64>,
     },
     /// A bot (`from`) offers a new bot for work it saw come back (`why`). Nothing is made before the yes, which makes
     /// the bot in the offering bot's `place` (`team::Team::make`).
@@ -293,7 +313,9 @@ const OWNER_KINDS: &[&str] = &[
     "session_close", // ticket 1113
     "cap",           // ticket 1099
     "bot",
+    "trigger",
     "playbook",
+    "goal_end",
 ];
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -2274,6 +2296,17 @@ impl Queue {
             ) => teammate == m && file == f,
             // Ticket 1099: one card per place; a newer ask replaces the one not yet answered.
             (Some(OwnerAsk::Cap { place, .. }), OwnerAsk::Cap { place: p, .. }) => place == p,
+            // One end card per place's run.
+            (Some(OwnerAsk::GoalEnd { place, .. }), OwnerAsk::GoalEnd { place: p, .. }) => {
+                place == p
+            }
+            // One proposal per trigger name and place; a reworded one replaces it.
+            (
+                Some(OwnerAsk::Trigger { name, place, .. }),
+                OwnerAsk::Trigger {
+                    name: n, place: p, ..
+                },
+            ) => place == p && name == n,
             // One playbook card per place: a newer edit replaces the one not yet answered.
             (Some(OwnerAsk::Playbook { place, .. }), OwnerAsk::Playbook { place: p, .. }) => {
                 place == p
@@ -2416,6 +2449,7 @@ impl Queue {
                 from,
                 ..
             } => format!("{from} offers a new bot, {name} ({job}): {why}"),
+            OwnerAsk::Trigger { line, .. } => format!("add the trigger: {line}"),
             OwnerAsk::Playbook {
                 place,
                 changes,
@@ -2433,6 +2467,10 @@ impl Queue {
                     )
                 }
             }
+            OwnerAsk::GoalEnd { place, goal, .. } => format!(
+                "The coordinator says the goal run of {} is done (\"{goal}\"). No judge is set for it: end the run?",
+                place.file_name().unwrap_or_default().to_string_lossy()
+            ),
             OwnerAsk::Tidy { name, file, .. } => format!(
                 "{name}'s {file} is over the 6 KB its brief quotes, so the rest does not reach {name}: let {name} tidy it?"
             ),
@@ -3476,6 +3514,25 @@ mod owner_tests {
             level: crate::approval::Level::Read,
             hash: hash.into(),
         }
+    }
+
+    #[test]
+    fn a_goal_end_card_survives_a_reopen() {
+        let home = home("goal-end");
+        let card = OwnerAsk::GoalEnd {
+            place: "/p".into(),
+            goal: "Docs pass".into(),
+            at: 5,
+            started: Some(6),
+        };
+        Queue::open(&home)
+            .unwrap()
+            .ask_owner("s1", card.clone())
+            .unwrap();
+        let items = Queue::open(&home).unwrap().owner_items();
+        assert_eq!(items.len(), 1, "a core restart dropped the goal end card");
+        assert_eq!(items[0].owner, Some(card));
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

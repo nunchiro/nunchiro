@@ -16,11 +16,12 @@ docs=${CLI_DOCS:-$root/docs/cli.md}
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 
-# Reads command phrases on stdin ("session list|read --json ..."); prints one command per line.
+# Reads command phrases on stdin ("session list|read --json ..."); prints one command per line. A word in
+# "(" starts the description, so a command with no arguments ends there.
 words='
 { gsub(/`/, ""); n = split($0, w, " "); out = ""
   for (i = 1; i <= n; i++) {
-    if (w[i] ~ /^[\[<A-Z.]/ || (i > 1 && w[i] ~ /^-/)) break
+    if (w[i] ~ /^[\[<A-Z.(]/ || (i > 1 && w[i] ~ /^-/)) break
     out = out (out == "" ? "" : " ") w[i]
     if (i == 1 && w[i] ~ /^-/) break
   }

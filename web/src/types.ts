@@ -41,11 +41,15 @@ export type OwnerAsk =
   | { type: 'merge'; task: string; title: string; place: string; revision: string; learned?: Lesson[] }
   // Ticket 990 slice i: a lead proposes a new role for the user's roles; `place` is where it was proposed.
   | { type: 'bot'; name: string; job: string; why: string; from: string; place: string }
+  /** A project lead's proposed trigger (the core's `OwnerAsk::Trigger`): only the yes adds it, asking first. */
+  | { type: 'trigger'; name: string; on: 'cli' | 'github'; github?: { repo: string; event: string; label?: string }; run: { kind: string; project: string; label: string; task?: string }; line: string; place: string }
   | { type: 'role'; role: { name: string; job: string; kind: string; model?: string; effort?: string; writes: boolean }; why: string; place: string }
   // Home view change 4: the Home lead (`from`) asks to give the lead (teammate id) of `place` a goal; Send or Not now.
   | { type: 'goal'; place: string; lead: string; from: string; text: string }
   | { type: 'session_close'; from?: string; target: string; label: string; place: string; why: string } // ticket 1113
   | { type: 'cap'; place: string; was: number; cap: number; why: string } // ticket 1099 panel 4
+  // A goal run with no judge: the coordinator said done; only the user's yes ends the run.
+  | { type: 'goal_end'; place: string; goal: string; at: number; started?: number }
   // Lead structure stage 1: the place's playbook.toml changed outside Settings; the old rules hold until the yes.
   // `full`: every change, full values; `cut`: `changes` hides or cuts some, so Apply waits for Review all changes.
   | { type: 'playbook'; place: string; text: string; hash?: string; changes: string; full?: string[]; cut?: boolean; unreadable?: boolean }

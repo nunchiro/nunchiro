@@ -20,6 +20,22 @@ impl Team {
             eprintln!("team: the briefed mode was not kept: {e}");
         }
     }
+    /// Hands seat `session` its brief (`brief`), or on a resume (`None`) the changed mode's send rule
+    /// (`resume_note`), and keeps `mode` once it was handed over.
+    pub(crate) fn tell_mode(
+        &self,
+        sessions: &mut crate::sessions::Sessions,
+        session: &str,
+        id: &str,
+        mode: crate::home_lock::Mode,
+        brief: Option<String>,
+    ) -> Result<(), String> {
+        if let Some(text) = brief.or_else(|| self.resume_note(id, mode)) {
+            sessions.prompt_as_user(session, text)?;
+            self.briefed(id, mode);
+        }
+        Ok(())
+    }
     /// On a resume: a resumed conversation keeps the brief it read, so when the Home seat mode changed since then, the
     /// current mode's send rule as one line; the caller keeps that mode (`briefed`) once the line was delivered. Only
     /// the Home lead's Claude brief has the rule.

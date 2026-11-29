@@ -276,6 +276,12 @@ pub enum Op {
         #[serde(default)]
         undo: bool,
     },
+    /// A bot's memory as its Memory tab shows it, after the owner's `change` (`memory::Change`).
+    BotMemory {
+        id: String,
+        #[serde(default)]
+        change: Option<memory::Change>,
+    },
     /// A new bot in one step (`bots::first`): a name and one sentence. The rest has a default the owner may change:
     /// Claude on its newest model, in Home, a free face, no seat. `seat`: the seat its template asks for.
     BotNew {
@@ -896,21 +902,10 @@ fn brief_text(
              - A question for the user is never a line in your chat: ask it with your question tool, so it is a card that waits for them."
                 .to_string()
         };
-        // The Outbox card is the user's yes; in "Full access, shell included" a shell command runs with no card, so a
-        // send command keeps the chat ask there.
-        let send = briefed::send_rule(shell_unasked);
         // Ticket 1002 lane 4: the chief of staff's mail and calendar duties, for a Claude Home lead only (the seat
         // lock that backs them is Claude-only in v1).
-        let tools = crate::folder_grant::tool_rules();
         let duties = if t.project.is_none() && t.kind == AgentKind::Claude {
-            format!(
-                "\n- You are the user's chief of staff for mail and calendar, read only. Triage the inbox: what needs the user, what can wait. For each mail that needs a reply, stage one reply draft with `nunchiro outbox stage`, one card per mail. Give the day's calendar, its overlaps and what to prepare for each meeting; a new or moved event is an Outbox card too. A reminder is a schedule proposal (`nunchiro schedule propose`). Work for a project goes to its lead only as a goal card (`nunchiro task goal`).\n\
-             - A folder the user names in a message is yours to read and write for this conversation. Use one simple command at a time with full paths (no loops, pipes or chains). {tools}\n\
-             - Every outward action goes through `nunchiro outbox stage`. {send} When the user asked only for a draft, stop at the draft. A send happens only after the user's yes, and only as the exact staged call (Gmail send_message, calendar create_event). Never reply or forward yourself.\n\
-             - When the user's way to send is a command (a script they name), stage that command line instead: `nunchiro outbox stage --command '<program> <file>' --source \"<what it answers>\"`, every word a full path to a file (the program, then the files it uses; put recipients and text in a file, never as bare words); after the yes, run exactly that line once. If you have neither mail tools nor such a command, say so, and never use another route (a shell command without its card, another app, another agent).\n\
-             - Every number in a brief (needs you, failed runs, outbox, open loops) comes only from `nunchiro task digest` and `nunchiro schedule list`, run now.\n\
-             - The user's promises and what the user waits for are open loops, kept by Nunchiro and not in your memory file: `nunchiro task loops` lists them, and a brief gives their counts (overdue, waiting) and names the overdue ones. When the user promises something or starts waiting for someone, ask to keep it: `nunchiro task promise|waiting \"<what>\" --who \"<name>\" [--due YYYY-MM-DD]`. When you find that one is done (a reply came), ask to close it: `nunchiro task loop-close <id> \"<why>\"`. Both are the user's cards; nothing is kept or closed before their yes."
-            )
+            chief::duties(shell_unasked)
         } else {
             String::new()
         };
@@ -1416,18 +1411,11 @@ pub(crate) fn open_seat(
     }
     // As the window's start-then-prompt: the core holds the text until the agent takes input. A resumed seat was
     // briefed in its conversation already: it gets the task alone, as an open seat does.
-    // A resumed conversation keeps its old brief: a changed Home seat mode's send rule goes in first, as one line.
-    if start.resume.is_some()
-        && let Some(line) = team.resume_note(&mate.id, mode)
-    {
-        sessions.prompt_as_user(&session.id, line)?;
-        team.briefed(&mate.id, mode);
-    }
+    // The brief, or a resumed conversation's changed Home seat mode as one line, with the mode kept once handed over.
+    let brief = start.resume.is_none().then_some(prompt);
+    team.tell_mode(&mut sessions, &session.id, &mate.id, mode, brief)?;
     match (&start.resume, task) {
-        (None, _) => {
-            sessions.prompt_as_user(&session.id, prompt)?;
-            team.briefed(&mate.id, mode);
-        }
+        (None, _) => {}
         (Some(_), Some(task)) => sessions.prompt_as_user(&session.id, task_note(task))?,
         (Some(_), None) => {}
     }
@@ -1881,6 +1869,21 @@ pub fn window(
             id,
             text,
         }),
+        Op::BotMemory { id, change } => {
+            let settings = registry
+                .lock()
+                .map_err(|_| "session registry unavailable".to_string())?
+                .feature::<memory::Settings>(memory::MEMORY_KEY)
+                .unwrap_or_default();
+            team.list()?
+                .iter()
+                .find(|t| t.id == id)
+                .ok_or_else(|| format!("no bot {id}"))?;
+            let view = team
+                .bot_memory(&id)?
+                .view(&team.soul(&id), change, &settings)?;
+            Ok(Reply::BotMemory { id, view })
+        }
         Op::BotNew {
             name,
             job,
@@ -1979,12 +1982,14 @@ pub fn window(
 
 mod bots;
 mod briefed;
+mod chief;
 mod memory;
 pub(crate) use bots::offered;
 pub use bots::{Bot, Face, First, ModelRule, Seat, V1, face_of};
+pub(crate) use memory::check_settings as check_memory_settings;
 pub use memory::{
-    Added, Fact, KEEP_DAYS, Memory, NotKept, Proposal, SavedCopy, Source, mark_outside, outside,
-    outside_of,
+    Added, Change, Fact, KEEP_DAYS, MEMORY_KEY, Memory, NotKept, Proposal, SavedCopy,
+    Settings as MemorySettings, Source, View as MemoryView, mark_outside, outside, outside_of,
 };
 
 #[cfg(test)]

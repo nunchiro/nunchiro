@@ -1203,15 +1203,15 @@ impl Sessions {
             // The run starts a session off the registry lock (`schedule::run_now`; server.rs, http/mod.rs).
             Request::ScheduleRunNow { .. } => Err("run now runs off the registry lock".into()),
             // A proposal is a lead's ask for the owner's card; the owner needs none.
-            Request::SchedulePropose { .. } | Request::ScheduleChange { .. } => Err(
-                "a schedule is proposed from a lead's session; the user adds and changes one in the Schedules widget"
-                    .into(),
-            ),
+            Request::SchedulePropose { .. } | Request::ScheduleChange { .. } => {
+                schedules::schedule_from_a_lead()
+            }
             Request::BotMemory { .. } => Err(memory::OWNER.into()),
             // An offer is a bot's ask for the owner's card; the owner needs none.
             Request::BotOffer { .. } => {
                 Err("a bot is offered from a bot's session; the user makes one in the Bots view".into())
             }
+            Request::TriggerPropose { .. } => schedules::trigger_from_a_lead(),
             // Ticket 1002 lane 2: the user writes their own mail; a card is the Home lead's ask, spent by its seat.
             Request::OutboxStage { .. } | Request::OutboxSpend { .. } => {
                 Err("an Outbox card is staged and sent from the Home lead's session".into())
@@ -1455,6 +1455,7 @@ impl Sessions {
         self.finish_close(close_clock()); // V2-6d
         self.expire_outbox(queue::now_ms()); // ticket 1002 lane 2
         self.loops_overdue(queue::now_ms()); // ticket 1003
+        self.goal_stops(queue::now_ms()); // a goal run's stop time
         // w10 item 12: a start question the core answers is read again each second, output or not.
         // N12-S2-3: so is a box shown after an interrupt, until it has stayed long enough to end the turn.
         for entry in self.entries.values_mut() {
@@ -1758,9 +1759,8 @@ impl Sessions {
 const CLOSED_VIEWS: usize = 16;
 use crate::agent_permission::{ALLOW_SKIP, START_IN_SKIP};
 #[cfg(test)]
-mod tests; // 2026-11-20: moved out for the 1 MiB publish scan
-
-#[cfg(test)]
 mod test_hooks;
+#[cfg(test)]
+mod tests; // 2026-11-20: moved out for the 1 MiB publish scan
 #[cfg(test)]
 use test_hooks::*;

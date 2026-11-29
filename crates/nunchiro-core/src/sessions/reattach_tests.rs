@@ -163,6 +163,7 @@ fn reattach_keeps_scrollback_and_writes() {
         id: session.id.clone(),
         text: "before\r".into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     })
     .unwrap();
@@ -187,6 +188,7 @@ fn reattach_keeps_scrollback_and_writes() {
         id: session.id.clone(),
         text: "after\r".into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     })
     .unwrap();

@@ -690,8 +690,9 @@ export class CoreClient {
     };
   }
 
-  sendText(id: string, text: string, seen: string[] = [], composer = false) {
-    return this.request({ op: 'send_text', id, text, ...(composer ? { composer, seen } : {}) });
+  /** `unheard`: a fork send (a handoff preview before the user's words), which the project notes do not count as the user's. */
+  sendText(id: string, text: string, seen: string[] = [], composer = false, unheard = false) {
+    return this.request({ op: 'send_text', id, text, ...(composer ? { composer, seen } : {}), ...(unheard ? { unheard } : {}) });
   }
   /** `seen`: the pending item ids the window has drawn for this session; core refuses a bare Esc past any other (ticket 115).
    *  `composer`: this Enter submits text the window just sent; gated the same way (ticket 123). */

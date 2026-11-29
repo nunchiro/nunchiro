@@ -981,8 +981,8 @@ while the rules in force still give that route (the checkout may be on another b
 `nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
 a session asking any of them is refused. Settings writes them to `.nunchiro/playbook.toml` in the project; an edit made
 to that file outside Settings changes nothing until the owner says Apply on its Decisions card (Keep my rules writes the
-file back). `.nunchiro/playbook.toml` is the only file of the project a clean check (the automatic pull, a
-judge's tree) leaves aside.
+file back). `.nunchiro/playbook.toml` and the project notes (exactly `.nunchiro/notes/decisions.md`, `roadmap.md`
+and `progress.md`) are the only files of the project a clean check (the automatic pull, a judge's tree) leaves aside.
 - `main-ask on|off` (on): "Into main: ask me". On, every merge into the default branch takes the owner's card. Off, the
   review must still have passed and the core runs the judge first, in each of the task's worktrees (with their installed
   dependencies), which must be exactly the reviewed commit with no uncommitted change before and after the run, and
@@ -1063,6 +1063,40 @@ The end is only as strong as the reviews behind those yeses. With "Task work: as
 "Into main: ask me" off for a checkout on the default branch, the yes comes from the owner's rules once an agent's
 reviewer seat passed the work, so a goal run's end rests on agent reviews; turn them on to approve each merge
 yourself.
+
+### `nunchiro task decide "<the decision>" --who "<the user's words>"`
+The coordinator adds one line to the project notes' decisions (`.nunchiro/notes/decisions.md`). `--who` quotes the
+user's own words as the user typed them to this session in the window's composer: a run of at least 6 whole words of
+one message (whitespace and case aside), never a short reply such as "ok" or "ship it", never lines the user quoted
+(`> `, the Quote button) and never a fork's handoff preview. The core refuses a decision it cannot find them for, and
+writes the source itself with the words quoted ("you, in <session>: “…”"); the decision's text is the coordinator's
+summary, and the tab and the brief show it beside the user's words. The user's own shell writes "you". The notes start
+at a place's first handover or when the user asks to design first; before that there is nowhere to write.
+
+The core's own record of every line it writes (date, words, source, quoted words, line hash) is kept in its home, one
+file per place; the Markdown files are an export of it. A line in `decisions.md` the record does not hold shows as
+"edited in the file", never as the user's, a recorded line whose words were changed shows as changed, and a recorded
+line no longer in the file shows as removed; the coordinator's brief says which is which. The core only ever adds a line at the end of a file; a file it cannot read,
+or one over 256 KiB, is left alone and the write is refused. The start line's Undo deletes the three files only while
+each still holds exactly what the core wrote, and only until the core writes to them again; after an Undo no handover
+starts them again until the place's menu says Turn on.
+
+### `nunchiro task roadmap "1. <milestone> · <status>"`
+The coordinator proposes the roadmap, one `N. Title · status` a line. It goes to the user on a card in Decisions;
+Write it puts it in `.nunchiro/notes/roadmap.md`, unless the file changed since Nunchiro last wrote it (or cannot be
+read, or is over 256 KiB): then nothing is written and the card says why. The user's own shell writes it at once.
+
+### `nunchiro task design-ask "<one question>" --accept "<option>"...`
+While the user designs first (the user's own "design it with me first", "design this with me first" or "let's design
+it first" to the coordinator in the window, not negated and not in quotes or code), no session of the place starts,
+whichever coordinator session asks, and no task a lead hands to an open seat goes in; the mode is the place's, so a
+turnover keeps it. The
+coordinator asks one question at a time, with one to four options, on a card in its chat. The answer goes to the
+decisions ("your card") and back to the coordinator; Tell me more goes to the coordinator only.
+
+### `nunchiro task design-approve | just-do-it --project DIR`
+The user's alone: approve the direction (a decision is written) or drop design first. Sessions of the place may start
+again, and the coordinator hears it. The window's design-first line has the same two buttons.
 
 ### `nunchiro note list`
 The notes this session reads: about the user, its role's, and its project's (the owner's shell: every note). Notes

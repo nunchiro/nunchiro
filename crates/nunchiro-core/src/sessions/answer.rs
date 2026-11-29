@@ -2,6 +2,9 @@
 use super::*;
 impl Sessions {
     pub(super) fn answer(&mut self, id: &str, answer: queue::Answer, confirmed: bool) -> Response {
+        if let Some(reply) = crate::project_notes::answer_card(self, id, &answer) {
+            return reply;
+        }
         if let Some(reply) = self.night_tidy_answer(id, &answer)? {
             return Ok(reply);
         }

@@ -67,6 +67,8 @@ impl Sessions {
         remote: bool,
     ) -> Result<Launch, String> {
         if let Some(caller) = caller {
+            // Design first (project_notes.rs): no seat of the place starts until the user approves a direction.
+            crate::project_notes::hold_for(self, &caller.id, &start.project)?;
             let own = self.caller_account(caller, remote);
             match &start.account {
                 Some(label)

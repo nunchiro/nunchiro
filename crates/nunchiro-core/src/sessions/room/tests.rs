@@ -123,6 +123,7 @@ fn key(f: &mut Fix, id: &str, text: &str) {
             text: text.into(),
             seen: vec![],
             composer: false,
+            unheard: false,
         })
         .unwrap();
 }

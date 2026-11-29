@@ -1680,7 +1680,7 @@ fn connection(
                 })
             }
             (Some(caller), None) => sessions.handle_agent(caller, env.request), // v1a-23
-            (None, None) => sessions.handle(env.request),
+            (None, None) => sessions.handle_heard(env.request),
         };
         if let Some(event) = hook_event.filter(|_| reply.is_ok()) {
             let wait = sessions.queue.begin_hook(&event, crate::queue::now_ms());

@@ -1245,7 +1245,7 @@ pub(crate) fn open_seat(
                     .launch_as(None, start.clone(), false)?
                     .owner_start()
             }
-            Opener::Schedule(..) => sessions.launch_as(None, start.clone(), false)?,
+            Opener::Schedule(..) => sessions.scheduled_launch(mate.project.as_deref(), &start)?,
             Opener::Lead(caller) => sessions.launch_as(Some(caller), start.clone(), false)?,
         }
     };

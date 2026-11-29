@@ -46,12 +46,13 @@ pub struct Roles {
 }
 
 /// The launch args that hold a seat of `kind` to reading; `task staff` adds them to a role that does not write. Only
-/// a seat launched with them counts as read-only (`launched_read_only`), whatever its name says.
+/// a seat launched with them counts as read-only (`launched_read_only`), whatever its name says. Codex has none: its
+/// read-only sandbox also blocks the core's socket (measured with `codex sandbox` on codex-cli 0.161.0), so a Codex
+/// seat could not report; it counts as a writer and waits for the task's writer to end.
 /// shortcut: Claude's shell can still write; upgrade to a read-only sandbox profile when seats must be held to it.
 pub fn read_only_args(kind: AgentKind) -> Vec<String> {
     match kind {
         AgentKind::Claude => vec!["--disallowedTools".into(), CLAUDE_EDIT_TOOLS.into()],
-        AgentKind::Codex => vec!["--sandbox".into(), "read-only".into()],
         _ => vec![],
     }
 }
@@ -66,7 +67,6 @@ pub fn launched_read_only(kind: AgentKind, args: &[String]) -> bool {
                     .split(',')
                     .all(|t| w[1].split([',', ' ']).any(|x| x.trim() == t))
         }),
-        AgentKind::Codex => crate::codex_sandbox::flag_read_only(args),
         _ => false,
     }
 }
@@ -174,7 +174,17 @@ impl Roles {
             }
             _ => role,
         };
-        stored.roles.into_iter().map(current).map(checked).collect()
+        let mut all: Vec<Role> = stored
+            .roles
+            .into_iter()
+            .map(current)
+            .map(checked)
+            .collect::<Result<_, _>>()?;
+        // A file from before the Scout lists it too (read here, nothing written): a refusal that names one works for all.
+        if !all.iter().any(|r| r.name.eq_ignore_ascii_case("scout")) {
+            all.extend(defaults().into_iter().filter(|r| r.name == "Scout"));
+        }
+        Ok(all)
     }
 
     pub fn get(&self, name: &str) -> Option<Role> {
@@ -204,11 +214,11 @@ impl Roles {
         Ok(all)
     }
 
-    /// Removes a role. Builder and Reviewer stay: the default way of working needs both (a Scout may go).
+    /// Removes a role. Builder, Reviewer and Scout stay: the default way of working needs them.
     pub fn remove(&self, name: &str) -> Result<Vec<Role>, String> {
         let name = name.trim().to_lowercase();
-        if ["builder", "reviewer"].contains(&name.as_str()) {
-            return Err("Builder and Reviewer stay; change their model instead".into());
+        if ["builder", "reviewer", "scout"].contains(&name.as_str()) {
+            return Err("Builder, Reviewer and Scout stay; change their model instead".into());
         }
         let _one = CHANGE.lock().map_err(|_| "roles unavailable".to_string())?;
         let mut all = self.list()?;
@@ -406,6 +416,21 @@ mod tests {
         assert!(roles.remove("reviewer").is_err());
         assert_eq!(roles.remove("FRONTEND REVIEWER").unwrap().len(), 3);
         assert!(roles.get("frontend reviewer").is_none());
+    }
+
+    /// A roles.json from before the Scout lists it too, read-time only: the file is not written.
+    #[test]
+    fn a_file_from_before_the_scout_lists_it() {
+        let home = home("scout");
+        let old = serde_json::json!({"version": 1, "roles": &defaults()[..2]}).to_string();
+        std::fs::write(home.join("roles.json"), &old).unwrap();
+        let roles = Roles::open(&home);
+        assert_eq!(roles.get("scout").map(|r| r.writes), Some(false));
+        assert_eq!(
+            std::fs::read_to_string(home.join("roles.json")).unwrap(),
+            old
+        );
+        assert!(roles.remove("scout").is_err());
     }
 
     /// Q9 pin-J24-1: a stored role whose model a newer build retired still lists, gets and saves.

@@ -17,6 +17,22 @@ pub(crate) fn one_writer(t: &Task, live: &dyn Fn(&str) -> bool) -> Result<(), St
     }
 }
 
+/// The room's "Refused by Nunchiro" line at most once a minute for the same refusal in the same place (a coordinator
+/// or the core's own pass may try the same start every few seconds).
+pub(crate) fn refusal_due(key: &str, now: u64) -> bool {
+    use std::collections::BTreeMap;
+    static SAID: std::sync::Mutex<BTreeMap<String, u64>> = std::sync::Mutex::new(BTreeMap::new());
+    let Ok(mut said) = SAID.lock() else {
+        return true;
+    };
+    said.retain(|_, at| now.saturating_sub(*at) < 60_000);
+    if said.contains_key(key) {
+        return false;
+    }
+    said.insert(key.to_string(), now);
+    true
+}
+
 /// A one-writer refusal (`one_writer`), however it reached the caller.
 pub(crate) fn writer_refusal(e: &str) -> bool {
     e.contains(ONE_WRITER)
@@ -48,13 +64,19 @@ pub(crate) fn under_limit(
 
 impl Ledger {
     /// One writer per task across a resume: refused when a run in `prior` holds a writing seat on an open task that has
-    /// another live writer (the resumed run would take that seat back, `reseat`).
-    pub fn resume_free(&self, prior: &[String], live: &dyn Fn(&str) -> bool) -> Result<(), String> {
+    /// another live writer (the resumed run would take that seat back, `reseat`). A resume whose own launch is not
+    /// read-only (`read_only` false) writes whatever its seat was: every seat of `prior` counts as a writer then.
+    pub fn resume_free(
+        &self,
+        prior: &[String],
+        live: &dyn Fn(&str) -> bool,
+        read_only: bool,
+    ) -> Result<(), String> {
         let other = |s: &str| !prior.iter().any(|p| p == s) && live(s);
         for t in self.list()?.iter().filter(|t| t.closed.is_none()) {
             if t.seats
                 .iter()
-                .any(|s| s.writes && prior.contains(&s.session))
+                .any(|s| (s.writes || !read_only) && prior.contains(&s.session))
             {
                 one_writer(t, &other)?;
             }

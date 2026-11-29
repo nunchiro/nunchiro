@@ -19,7 +19,7 @@ mod staff;
 mod writers; // one writer per task and the hidden safety limit
 pub(crate) use ops::*;
 use staff::known_account;
-pub(crate) use writers::{at_limit, one_writer, under_limit, writer_refusal};
+pub(crate) use writers::{at_limit, one_writer, refusal_due, under_limit, writer_refusal};
 mod lines;
 pub use lines::lines;
 pub use staff::seat_up;
@@ -1140,7 +1140,8 @@ impl Ledger {
     }
 
     /// A resumed run has a new session id: the seat follows it.
-    pub fn reseat(&self, prior: &[String], next: &str) -> Result<(), String> {
+    /// The resumed run `next` takes the seats of `prior`; a resume not launched read-only makes its seat a writer.
+    pub fn reseat(&self, prior: &[String], next: &str, read_only: bool) -> Result<(), String> {
         if prior.is_empty()
             || self
                 .list()?
@@ -1153,6 +1154,7 @@ impl Ledger {
             for seat in s.tasks.iter_mut().flat_map(|t| t.seats.iter_mut()) {
                 if prior.contains(&seat.session) {
                     seat.session = next.into();
+                    seat.writes |= !read_only;
                 }
             }
             for told in s.tasks.iter_mut().flat_map(|t| t.told.iter_mut()) {

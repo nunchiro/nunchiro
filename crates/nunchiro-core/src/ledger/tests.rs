@@ -200,7 +200,7 @@ fn one_writer_per_worktree_and_the_seat_follows_a_resume() {
         .unwrap();
     assert_eq!(t.seats.len(), 2);
     // The builder's run is resumed under a new id: still the one writer, now under that id.
-    l.reseat(&["s1".into()], "s9").unwrap();
+    l.reseat(&["s1".into()], "s9", false).unwrap();
     assert!(l.writer_free(&wt, |s| s == "s9").is_err());
     // After one Codex look: a full task forgets its oldest ended seat, never a running one.
     for n in 0..SEATS_KEPT {
@@ -256,6 +256,11 @@ fn one_writer_per_task_across_its_worktrees() {
     // The writer ended: the next one may start.
     l.writer_free(&w2, |_| false).unwrap();
     l.seat(&w2, "s4", "Builder 3", 5, &|s| s == "s4").unwrap();
+    // The room's refusal line is said at most once a minute for the same refusal.
+    assert!(refusal_due("p\nsame refusal", 1_000));
+    assert!(!refusal_due("p\nsame refusal", 30_000));
+    assert!(refusal_due("p\nanother refusal", 30_000));
+    assert!(refusal_due("p\nsame refusal", 70_000));
     // A task with no worktree is under the same rule.
     let (bare, _) = l.make(&place, Some("lead"), "docs", &[], false, 6).unwrap();
     l.seat_on(&bare.id, "b1", "Builder · docs", None, 6, &|_| true)
@@ -274,11 +279,14 @@ fn one_writer_per_task_across_its_worktrees() {
 fn a_seat_is_read_only_by_its_launch_and_a_resume_keeps_one_writer() {
     use crate::api::AgentKind;
     use crate::roles::{launched_read_only, read_only_args};
-    for kind in [AgentKind::Claude, AgentKind::Codex] {
-        assert!(launched_read_only(kind, &read_only_args(kind)));
-        assert!(!launched_read_only(kind, &[]));
-    }
     assert!(launched_read_only(
+        AgentKind::Claude,
+        &read_only_args(AgentKind::Claude)
+    ));
+    assert!(!launched_read_only(AgentKind::Claude, &[]));
+    // Codex's read-only sandbox blocks the core's socket: a Codex seat is never read-only, whatever it asks.
+    assert!(read_only_args(AgentKind::Codex).is_empty());
+    assert!(!launched_read_only(
         AgentKind::Codex,
         &["-s".into(), "read-only".into()]
     ));
@@ -304,14 +312,31 @@ fn a_seat_is_read_only_by_its_launch_and_a_resume_keeps_one_writer() {
     // b1 ended and b2 writes now: b1's resume is refused; with b2 ended it may take its seat back.
     l.seat_as(&t.id, "b2", "Builder", None, 4, &|s| s == "r2", false)
         .unwrap();
-    let no = l.resume_free(&["b1".into()], &|s| s == "b2").unwrap_err();
+    let no = l
+        .resume_free(&["b1".into()], &|s| s == "b2", false)
+        .unwrap_err();
     assert!(
         no.contains("b2") && no.contains("One writer per task"),
         "{no}"
     );
-    l.resume_free(&["b1".into()], &|_| false).unwrap();
-    // A reviewer's resume is never refused.
-    l.resume_free(&["r2".into()], &|_| true).unwrap();
+    l.resume_free(&["b1".into()], &|_| false, false).unwrap();
+    // A reviewer's resume launched read-only is never refused.
+    l.resume_free(&["r2".into()], &|_| true, true).unwrap();
+    // Resumed with no read-only launch (the window's Resume passes no args), the reviewer writes: refused while b2
+    // writes, and once b2 ended its seat comes back as a writer.
+    assert!(
+        l.resume_free(&["r2".into()], &|s| s == "b2", false)
+            .is_err()
+    );
+    l.resume_free(&["r2".into()], &|_| false, false).unwrap();
+    l.reseat(&["r2".into()], "r3", false).unwrap();
+    let t = l
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|x| x.id == t.id)
+        .unwrap();
+    assert!(t.seats.iter().any(|s| s.session == "r3" && s.writes));
 }
 
 /// Lead structure m5 F4: the old "live seats" setting reads and limits nothing; only the hidden safety limit stops a

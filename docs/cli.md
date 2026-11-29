@@ -865,7 +865,7 @@ seats in it. `nunchiro task assign <id> <session>` seats a session on a task tha
 roles on the task: a session named "<Role> · <task>" in the task's worktree (or the project, for a task with none),
 with the role's agent and model. One live writer per task, in any of its worktrees: a second one is refused (no
 switch; reviewers and scouts are not limited), and so is any seat past the place's safety limit of 16 live task seats. A role that does not write
-starts read-only (Claude without its edit tools, Codex in its read-only sandbox), and only a seat launched so counts as
+starts read-only (Claude without its edit tools; a Codex seat always counts as a writer, since its read-only sandbox also blocks the core), and only a seat launched so counts as
 read-only, whatever its name says; a resumed writer is refused while its task has another live writer; where the project lets seats edit without asking, a writer starts in accept-edits.
 The seat's first prompt from the lead opens with the role, the task, its conditions and the notes it reads.
 The seat opens at a level as a teammate's seat does (ticket 993): `standard` when no `--level` is given, and the

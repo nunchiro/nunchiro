@@ -10,7 +10,9 @@ impl Sessions {
     /// Mockup m5 F4: a one-writer refusal is said in the place's room too ("Refused by Nunchiro"), so the user sees
     /// it where the coordinator's work shows, not only in the agent's own tool output.
     pub(crate) fn writer_refused(&mut self, place: &Path, why: &str) {
-        if !crate::ledger::writer_refusal(why) {
+        let key = format!("{}\n{why}", place.display());
+        if !crate::ledger::writer_refusal(why) || !crate::ledger::refusal_due(&key, queue::now_ms())
+        {
             return;
         }
         let lead = self.coordinator_key(place).unwrap_or_default();

@@ -905,8 +905,9 @@ pub(crate) fn pass(
                     note(home, &task.place, &lead, act, None);
                 }
                 Err(e) => {
-                    // The safety limit reached since the plan (a lost race): a later pass plans it again, no try.
-                    let e = match crate::ledger::at_limit(&e) {
+                    // The safety limit reached since the plan (a lost race), or a Codex Reviewer (never read-only)
+                    // waiting for the task's writer to end: a later pass plans it again, no try.
+                    let e = match crate::ledger::at_limit(&e) || crate::ledger::writer_refusal(&e) {
                         true => format!("skipped: {e}"),
                         false => e,
                     };

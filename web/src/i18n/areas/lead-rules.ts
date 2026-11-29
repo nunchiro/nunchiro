@@ -30,6 +30,8 @@ declare module '../index' {
     'lead.rules.alwaysOff': true;
     'lead.rules.writers': true;
     'lead.rules.atOnce': true;
+    'lead.rules.seatsGone': true;
+    'lead.rules.seatsGoneText': true;
     'lead.note.refused': true;
     'lead.rules.writersNote': true;
     'lead.rules.writersOn': true;
@@ -95,6 +97,8 @@ export const en = {
   'lead.rules.alwaysOff': 'Cannot be turned off',
   'lead.rules.writers': 'Writers',
   'lead.rules.atOnce': 'Running at once',
+  'lead.rules.seatsGone': '“Live seats” is gone.',
+  'lead.rules.seatsGoneText': 'There is no number of seats to set. How much runs at once comes from one writer per task.',
   'lead.note.refused': 'Refused by Nunchiro. {name}',
   'lead.rules.writersNote': 'One per task. A second writing seat on the same task is refused. Scouts and reviewers only read, and are not limited.',
   'lead.rules.writersOn': 'Enforced by Nunchiro',

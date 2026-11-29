@@ -325,6 +325,17 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         .as_str()
         .unwrap_or_else(|| panic!("{side_writer}"))
         .to_string();
+    let side_task = tasks(&task(&lead, json!({"operation":"list"})))
+        .into_iter()
+        .find(|t| {
+            t["worktrees"]
+                .as_array()
+                .is_some_and(|w| w.iter().any(|w| w == side.as_str()))
+        })
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let joined = task(&lead, json!({"operation":"attach","id":"t1","path":side}));
     assert!(
         joined["Err"]
@@ -1134,17 +1145,18 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     ))
     .remove(0);
     assert_eq!(t["state"], "done");
-    // The tasks this test made for the one-writer checks (the side worktree's and Docs pages) go too.
-    for t in tasks(&task(owner, json!({"operation":"list","project":proj}))) {
-        let id = t["id"].as_str().unwrap();
-        assert!(task(owner, json!({"operation":"drop","id":id,"project":proj}))["Err"].is_null());
+    // The two tasks this test made for the one-writer checks (the side worktree's and Docs pages) go too.
+    for id in [&side_task, &docs] {
+        let dropped = task(owner, json!({"operation":"drop","id":id,"project":proj}));
+        assert!(dropped["Err"].is_null(), "{dropped}");
     }
     assert!(tasks(&task(owner, json!({"operation":"list","project":proj}))).is_empty());
-    // The closed ones stay listed with `all` (t1, done, and the ones dropped above).
+    // The closed ones stay listed with `all`: t1, done, and the two dropped above.
     let all = tasks(&task(
         owner,
         json!({"operation":"list","project":proj,"all":true}),
     ));
+    assert_eq!(all.len(), 3, "{all:?}");
     assert!(
         all.iter().any(|t| t["id"] == "t1" && t["state"] == "done"),
         "{all:?}"

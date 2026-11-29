@@ -83,10 +83,14 @@ impl Sessions {
         }) {
             return Err("conversation is already running".into());
         }
-        // One writer per task: a resumed writer takes its seat back, so not while the task has another live writer.
-        let free = crate::ledger::Ledger::open(&self.home).resume_free(&prior_ids, &|s| {
-            self.entries.get(s).is_some_and(|e| e.agent_live())
-        });
+        // One writer per task: a resumed writer takes its seat back, so not while the task has another live writer. A
+        // resume is read-only only when its own launch is (the window's Resume passes no args: it writes).
+        let read_only = crate::roles::launched_read_only(start.kind, &start.args);
+        let free = crate::ledger::Ledger::open(&self.home).resume_free(
+            &prior_ids,
+            &|s| self.entries.get(s).is_some_and(|e| e.agent_live()),
+            read_only,
+        );
         if let Err(e) = free {
             self.writer_refused(project, &e);
             return Err(e);
@@ -670,7 +674,7 @@ impl Sessions {
             },
         };
         // Ticket 990 slice g: a seat is its session; the resumed run takes the seat of the run it continues.
-        if let Err(e) = crate::ledger::Ledger::open(&self.home).reseat(&prior_ids, id) {
+        if let Err(e) = crate::ledger::Ledger::open(&self.home).reseat(&prior_ids, id, read_only) {
             eprintln!("ledger seat not moved: {e}");
         }
         // The resumed run keeps the outside-read mark of the runs it continues, whatever row ids are later dropped.

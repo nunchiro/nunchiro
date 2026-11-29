@@ -186,6 +186,9 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
           </span>
         }
       />
+      <p className="place-quiet" data-seats-gone>
+        <b>{t('lead.rules.seatsGone')}</b> {t('lead.rules.seatsGoneText')}
+      </p>
       {/* The hidden safety limit (ledger.rs SAFETY_LIMIT): read only, under Advanced, never a speed setting. */}
       <details className="place-adv">
         <summary>{t('lead.rules.advanced')}</summary>

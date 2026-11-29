@@ -348,7 +348,7 @@
  "a role needs a short name without `·`": "cli: only `nunchiro task|note|role ...` typed by a lead or a seat (or a CLI flag) sends this; the window's requests do not",
  "a role needs what it does, in a line or two": "cli: only `nunchiro task|note|role ...` typed by a lead or a seat (or a CLI flag) sends this; the window's requests do not",
  "a role runs Claude or Codex": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
- "Builder and Reviewer stay; change their model instead": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
+ "Builder, Reviewer and Scout stay; change their model instead": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
  "no role {}": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
  "a role to save": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
  "name the role": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",

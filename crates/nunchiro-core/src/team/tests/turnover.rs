@@ -580,7 +580,12 @@ fn a_failed_card_comes_back_after_a_restart() {
 fn the_brief_says_the_turn_budget_and_nothing_without_one() {
     let (home, proj) = (home(), self::home());
     let (id, _log) = fake_lead(&home, &proj, "");
-    let brief = || Team::open(&home).brief_seat(&id, None).unwrap().2;
+    let brief = || {
+        Team::open(&home)
+            .brief_seat(&id, None, crate::home_lock::Mode::Ask)
+            .unwrap()
+            .2
+    };
     assert_eq!(
         brief()
             .matches("Your turn budget is 150 turns; then a fresh session takes over with a checked handoff.")

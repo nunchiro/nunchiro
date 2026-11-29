@@ -76,7 +76,13 @@ export function rank(commands: Command[], query: string, recent: string[] = [], 
 
 // V2.5-56 (ticket 215 B12): the list shows three groups, each under a header, in this order; `rank` orders the rows inside one.
 const GROUPS = ['sessions', 'commands', 'settings'] as const;
-const groupOf = (c: Command) => (c.id.startsWith('session.open.') ? 'sessions' : c.id.startsWith('settings.') ? 'settings' : 'commands');
+const groupOf = (c: Command) => (c.id.startsWith('session.open.') || c.id === MORE ? 'sessions' : c.id.startsWith('settings.') ? 'settings' : 'commands');
+/** A first character that scopes the search to one group; a chip under the input types it. */
+const SCOPES = { '>': 'commands', '@': 'sessions', '#': 'settings' } as const;
+type Prefix = keyof typeof SCOPES;
+/** With no query the Sessions group shows this many recent sessions, then the row that opens the session scope. */
+const RECENT = 3;
+const MORE = 'palette.sessions.more';
 
 export function Palette({ commands, recent, bindings, onClose, t }: { commands: Command[]; recent?: string[]; bindings: Bindings; onClose: () => void; t: T }) {
   const [q, setQ] = useState('');
@@ -88,8 +94,15 @@ export function Palette({ commands, recent, bindings, onClose, t }: { commands: 
   const back = useRef<Element | null>(document.activeElement);
   // Ticket 492: a command shows its title in the window's language; the English title and id stay searchable.
   const shown = (c: Command) => commandTitle(t, c.id, c.title);
-  const ranked = rank(commands.filter((c) => !MENU_ONLY.has(c.id)), q, recent, shown, (c) => commandWords(t, c.id), (c) => pageWord(t, c.id));
-  const list = GROUPS.flatMap((g) => ranked.filter((c) => groupOf(c) === g)); // a header is no row: Up, Down and `sel` count rows only
+  const scope = SCOPES[q[0] as Prefix] as (typeof SCOPES)[Prefix] | undefined;
+  const query = scope ? q.slice(1) : q;
+  const pool = commands.filter((c) => !MENU_ONLY.has(c.id) && (!scope || groupOf(c) === scope));
+  const ranked = rank(pool, query, recent, shown, (c) => commandWords(t, c.id), (c) => pageWord(t, c.id));
+  const all = ranked.filter((c) => groupOf(c) === 'sessions');
+  // The first view keeps room for commands: a few recent sessions, the rest one row away (the `@` scope).
+  const sessions = !q.trim() && all.length > RECENT ? [...all.slice(0, RECENT), { id: MORE, title: t('palette.sessions.more', { n: all.length }), name: '', run: () => {} }] : all;
+  const list = GROUPS.flatMap((g) => (g === 'sessions' ? sessions : ranked.filter((c) => groupOf(c) === g))); // a header is no row: Up, Down and `sel` count rows only
+  const enter = (prefix: Prefix) => (setQ(prefix + query), setSel(0), setSaid(''), input.current?.focus());
   useEffect(() => {
     input.current?.focus();
     const prev = back.current;
@@ -117,6 +130,7 @@ export function Palette({ commands, recent, bindings, onClose, t }: { commands: 
   const run = (c?: Command) => {
     if (c?.enabled === false) return setSaid(why(c));
     if (!c) return;
+    if (c.id === MORE) return enter('@');
     pageFocus(false);
     onClose();
     // After the palette unmounts and focus returns, so commands that move focus win.
@@ -146,6 +160,13 @@ export function Palette({ commands, recent, bindings, onClose, t }: { commands: 
           else if (e.key === 'Enter') (e.preventDefault(), run(list[sel]));
         }}
       />
+      <div className="pscopes" role="group" aria-label={t('palette.scopes')}>
+        {(Object.keys(SCOPES) as Prefix[]).map((p) => (
+          <button key={p} type="button" className="pscope" aria-pressed={scope === SCOPES[p]} onClick={() => enter(p)}>
+            {p} {t(`palette.scope.${SCOPES[p]}`)}
+          </button>
+        ))}
+      </div>
       <p role="status" className="psaid">
         {said}
       </p>
@@ -163,6 +184,7 @@ export function Palette({ commands, recent, bindings, onClose, t }: { commands: 
               aria-selected={i === sel}
               aria-disabled={c.enabled === false}
               data-command={c.id}
+              className={c.id === MORE ? 'pmore' : undefined}
               onMouseEnter={() => setSel(i)}
               onClick={() => run(c)}
               style={c.enabled === false ? { opacity: 0.5 } : undefined}

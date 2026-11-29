@@ -1267,6 +1267,30 @@ button:disabled {
   font-family: 'SF Mono', Menlo, monospace;
   font-size: var(--fs-11);
 }
+/* The scope chips under the input: each types its prefix (> commands, @ sessions, # settings). */
+.palette .pscopes {
+  display: flex;
+  gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-8) 0;
+}
+.palette .pscope {
+  padding: 0 var(--sp-8);
+  border: 0;
+  border-radius: var(--r-4);
+  background: var(--hover);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  line-height: 20px;
+  cursor: pointer;
+}
+.palette .pscope[aria-pressed='true'] {
+  background: var(--select-bg);
+  color: var(--select-text);
+}
+/* "Go to session… · N" lines up with the session names after their dots (8 px dot + 8 px gap). */
+.palette li.pmore {
+  padding-left: calc(var(--sp-8) * 3);
+}
 /* end fid-66 */
 .prefix-armed {
   position: fixed;

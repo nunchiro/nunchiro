@@ -364,10 +364,16 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
     let owner = fs::read_to_string(home.join("core.token")).unwrap();
     let owner = owner.trim();
     let start = |token: &str, project: &Path, label: &str| {
+        // A reviewer is read-only by its launch, as `task staff` starts one (one writer per task).
+        let args = if label.starts_with("review-") {
+            json!(["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"])
+        } else {
+            json!([])
+        };
         let started = raw(
             &home,
             token,
-            json!({"op":"start","session":{"account":null,"kind":"claude","project":project,"worktree":false,"label":label,"args":[],"model":null,"effort":null,"resume":null}}),
+            json!({"op":"start","session":{"account":null,"kind":"claude","project":project,"worktree":false,"label":label,"args":args,"model":null,"effort":null,"resume":null}}),
         );
         let id = started["Ok"]["session"]["id"]
             .as_str()
@@ -585,10 +591,16 @@ fn the_open_tasks_follow_the_coordinator_and_a_closed_one_steps_down() {
     let owner = fs::read_to_string(home.join("core.token")).unwrap();
     let owner = owner.trim();
     let start = |token: &str, project: &Path, label: &str| {
+        // A reviewer is read-only by its launch, as `task staff` starts one (one writer per task).
+        let args = if label.starts_with("review-") {
+            json!(["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"])
+        } else {
+            json!([])
+        };
         let started = raw(
             &home,
             token,
-            json!({"op":"start","session":{"account":null,"kind":"claude","project":project,"worktree":false,"label":label,"args":[],"model":null,"effort":null,"resume":null}}),
+            json!({"op":"start","session":{"account":null,"kind":"claude","project":project,"worktree":false,"label":label,"args":args,"model":null,"effort":null,"resume":null}}),
         );
         let id = started["Ok"]["session"]["id"]
             .as_str()

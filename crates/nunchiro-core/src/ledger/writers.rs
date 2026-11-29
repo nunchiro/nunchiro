@@ -52,7 +52,10 @@ impl Ledger {
     pub fn resume_free(&self, prior: &[String], live: &dyn Fn(&str) -> bool) -> Result<(), String> {
         let other = |s: &str| !prior.iter().any(|p| p == s) && live(s);
         for t in self.list()?.iter().filter(|t| t.closed.is_none()) {
-            if t.seats.iter().any(|s| s.writes && prior.contains(&s.session)) {
+            if t.seats
+                .iter()
+                .any(|s| s.writes && prior.contains(&s.session))
+            {
                 one_writer(t, &other)?;
             }
         }

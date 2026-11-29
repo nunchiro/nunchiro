@@ -627,7 +627,7 @@ impl Sessions {
         if let Some((task, cwd)) = &in_task {
             let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
             if crate::roles::of(&self.home, &launch.start.label).1 || !read_only {
-                let free = ledger.writer_free(cwd, &live);
+                let free = ledger.writer_free(cwd, live);
                 if let Err(e) = free {
                     let place = task.place.clone();
                     self.writer_refused(&place, &e);

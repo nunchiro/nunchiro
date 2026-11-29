@@ -15545,7 +15545,7 @@
           "type": "string"
         },
         "writes": {
-          "description": "Whether its seats change files. One live writer per worktree.",
+          "description": "Whether its seats change files. One live writer per task; a seat that does not write starts read-only\n(`read_only_args`).",
           "type": "boolean"
         }
       },

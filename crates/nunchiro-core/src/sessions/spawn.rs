@@ -88,7 +88,7 @@ impl Sessions {
             self.entries.get(s).is_some_and(|e| e.agent_live())
         });
         if let Err(e) = free {
-            self.writer_refused(&project, &e);
+            self.writer_refused(project, &e);
             return Err(e);
         }
         // v1b-07: the artifact folder; a resumed conversation keeps the one of the run it continues.

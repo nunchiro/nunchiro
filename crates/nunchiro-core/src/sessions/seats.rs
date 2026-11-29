@@ -14,7 +14,11 @@ impl Sessions {
             return;
         }
         let lead = self.coordinator_key(place).unwrap_or_default();
-        let name: String = why.trim_start_matches("Refused: ").chars().take(300).collect();
+        let name: String = why
+            .trim_start_matches("Refused: ")
+            .chars()
+            .take(300)
+            .collect();
         let note = crate::room::TeamNote {
             what: "refused".into(),
             worktree: None,
@@ -23,7 +27,13 @@ impl Sessions {
             merged: None,
             seat: None,
         };
-        self.team_note(place, &lead, None, format!("Refused by Nunchiro. {why}"), note);
+        self.team_note(
+            place,
+            &lead,
+            None,
+            format!("Refused by Nunchiro. {why}"),
+            note,
+        );
     }
     /// Whether this session's launch held it to reading (`roles::launched_read_only`); a launch the core no longer
     /// knows (a restored or resumed run) counts as one that writes.

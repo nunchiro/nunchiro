@@ -275,7 +275,11 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         )
     };
     let start = |label: &str| {
-        let args = if label.starts_with("review") { read_only.clone() } else { json!([]) };
+        let args = if label.starts_with("review") {
+            read_only.clone()
+        } else {
+            json!([])
+        };
         start_with(label, &args)
     };
     let builder = start("lane-tax");
@@ -323,7 +327,9 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         .to_string();
     let joined = task(&lead, json!({"operation":"attach","id":"t1","path":side}));
     assert!(
-        joined["Err"].as_str().is_some_and(|e| e.contains("One writer per task")),
+        joined["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("One writer per task")),
         "{joined}"
     );
     let closed = raw(&home, owner, json!({"op":"close","id":side_writer}));
@@ -614,9 +620,14 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     let place = task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"].clone();
     assert!(place.is_object() && place.get("cap").is_none(), "{place}");
     // One writer per task: t1's builder runs, so a writing role is staffed on a task of its own (no worktree) below.
-    let refused = task(&lead, json!({"operation":"staff","id":"t1","text":"builder"}));
+    let refused = task(
+        &lead,
+        json!({"operation":"staff","id":"t1","text":"builder"}),
+    );
     assert!(
-        refused["Err"].as_str().is_some_and(|e| e.contains("One writer per task")),
+        refused["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("One writer per task")),
         "{refused}"
     );
     let docs = tasks(&task(&lead, json!({"operation":"new","text":"Docs pages"})))[0]["id"]
@@ -1123,13 +1134,19 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     ))
     .remove(0);
     assert_eq!(t["state"], "done");
+    // The tasks this test made for the one-writer checks (the side worktree's and Docs pages) go too.
+    for t in tasks(&task(owner, json!({"operation":"list","project":proj}))) {
+        let id = t["id"].as_str().unwrap();
+        assert!(task(owner, json!({"operation":"drop","id":id,"project":proj}))["Err"].is_null());
+    }
     assert!(tasks(&task(owner, json!({"operation":"list","project":proj}))).is_empty());
-    assert_eq!(
-        tasks(&task(
-            owner,
-            json!({"operation":"list","project":proj,"all":true})
-        ))
-        .len(),
-        1
+    // The closed ones stay listed with `all` (t1, done, and the ones dropped above).
+    let all = tasks(&task(
+        owner,
+        json!({"operation":"list","project":proj,"all":true}),
+    ));
+    assert!(
+        all.iter().any(|t| t["id"] == "t1" && t["state"] == "done"),
+        "{all:?}"
     );
 }

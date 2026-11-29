@@ -340,7 +340,7 @@ mod tests {
                 .iter()
                 .map(|r| (r.name.as_str(), r.writes))
                 .collect::<Vec<_>>(),
-            [("Builder", true), ("Reviewer", false)]
+            [("Builder", true), ("Reviewer", false), ("Scout", false)]
         );
         assert!(!home.join("roles.json").exists(), "a read writes nothing");
         // A seat's name says its role; an unknown word before the dot, or the guide's old names, fall back.

@@ -69,31 +69,35 @@ pub(crate) fn dispatch(
                 registry,
                 caller,
                 Ask {
-                operation,
-                id,
-                text,
-                accept,
-                project,
-                path,
-                session,
-                cites,
-                all,
-                level,
-                who,
-                due,
-                effort,
-                package,
-                why,
-                account,
-                after,
-            },
-        );
+                    operation,
+                    id,
+                    text,
+                    accept,
+                    project,
+                    path,
+                    session,
+                    cites,
+                    all,
+                    level,
+                    who,
+                    due,
+                    effort,
+                    package,
+                    why,
+                    account,
+                    after,
+                },
+            );
             if let (Err(e), Some(id)) = (&r, named)
                 && writer_refusal(e)
                 && let Ok(mut sessions) = registry.lock()
             {
                 let home = sessions.home().to_path_buf();
-                if let Some(t) = Ledger::open(&home).list().ok().and_then(|all| all.into_iter().find(|t| t.id == id)) {
+                if let Some(t) = Ledger::open(&home)
+                    .list()
+                    .ok()
+                    .and_then(|all| all.into_iter().find(|t| t.id == id))
+                {
                     sessions.writer_refused(&t.place, e);
                 }
             }

@@ -13,6 +13,8 @@ from pathlib import Path
 
 LIMIT = 100
 FN = re.compile(r"\bfn\s+([A-Za-z_]\w*)")
+RAW = re.compile(r'b?r(#*)"')
+CHAR = re.compile(r"'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'")
 
 
 def code(src):
@@ -32,9 +34,9 @@ def code(src):
                 elif src.startswith("*/", j): depth -= 1; j += 2
                 else: j += 1
             out.append(re.sub(r"[^\n]", " ", src[i:j])); i = j
-        elif (m := re.match(r'b?r(#*)"', src[i:i + 300])) and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
+        elif c in "br" and (m := RAW.match(src, i)) and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
             close = '"' + m.group(1)
-            j = src.find(close, i + m.end())
+            j = src.find(close, m.end())
             j = n if j < 0 else j + len(close)
             out.append(re.sub(r"[^\n]", " ", src[i:j])); i = j
         elif c == '"' or (c == "b" and src.startswith('b"', i) and (i == 0 or not src[i - 1].isalnum())):
@@ -43,8 +45,8 @@ def code(src):
                 j += 2 if src[j] == "\\" else 1
             j += 1
             out.append(re.sub(r"[^\n]", " ", src[i:j])); i = j
-        elif c == "'" and (m := re.match(r"'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'", src[i:i + 16])):
-            out.append(" " * m.end()); i += m.end()
+        elif c == "'" and (m := CHAR.match(src, i)):
+            out.append(" " * (m.end() - i)); i = m.end()
         else:
             out.append(c); i += 1
     return "".join(out)

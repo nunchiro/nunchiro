@@ -103,10 +103,10 @@ def self_test():
     src = (f'fn a() {{\n{body}\n    // only a comment\n\n    let s = "}} fn b() {{";\n    let r = r#"{{"#;\n    let c = \'{{\';\n}}\n'
            "fn decl();\n#[cfg(test)]\nmod tests {\n    fn t() {\n        x();\n    }\n}\n")
     got = dict(functions(src))
-    assert got == {"a": 8}, got
+    assert got == {"a": 8}, got  # 3 lets + string + raw + char lines + the two brace lines; comment, blank, test fn out
     long = "\n".join("    x();" for _ in range(3))
     got = dict(functions(f"// like #[cfg(test)] items\nfn arr(x: [u8; 4]) -> [u8; 4] {{\n{long}\n}}\n#[cfg(test)]\nfn t() {{\n{long}\n}}\n"))
-    assert got == {"arr": 5}, got  # a ; in the signature is no declaration; a #[cfg(test)] in a comment hides nothing  # 3 lets + string + raw + char lines + the two brace lines; comment, blank, test fn out
+    assert got == {"arr": 5}, got  # a ; in the signature is no declaration; a #[cfg(test)] in a comment hides nothing
 
 
 def main():

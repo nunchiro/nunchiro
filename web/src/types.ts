@@ -50,6 +50,8 @@ export type OwnerAsk =
   | { type: 'cap'; place: string; was: number; cap: number; why: string } // ticket 1099 panel 4
   // A goal run with no judge: the coordinator said done; only the user's yes ends the run.
   | { type: 'goal_end'; place: string; goal: string; at: number; started?: number }
+  // A goal run's or a day's budget at 80% (ledger/budget.rs): the yes adds 10 points, the no stops at the limit.
+  | { type: 'budget'; place: string; scope: 'run' | 'day'; key: number; limit: number; used: number; lines: string[] }
   // Lead structure stage 1: the place's playbook.toml changed outside Settings; the old rules hold until the yes.
   // `full`: every change, full values; `cut`: `changes` hides or cuts some, so Apply waits for Review all changes.
   | { type: 'playbook'; place: string; text: string; hash?: string; changes: string; full?: string[]; cut?: boolean; unreadable?: boolean }
@@ -211,7 +213,18 @@ export interface Session {
   draft_home?: { words: string; at: number };
   /** Another sender's message sits in the agent's box waiting for its Enter (api.rs `take_back`): ⌘Z takes it back. */
   take_back?: boolean;
+  /** The coordinator's turnover this session shows (team/turnover.rs `Turnover`, snapshot only). */
+  turnover?: Turnover;
 }
+/** team/turnover.rs `Turnover`: the old session was asked for its handoff note, its check failed, or (on the new session)
+ *  it took over. Times in ms. */
+export type Turnover =
+  | { state: 'asking'; turn: number; asked: number }
+  | { state: 'held'; turn: number; asked: number }
+  | { state: 'start_failed'; turn: number; asked: number; at: number; reason: string; anyway: boolean }
+  | { state: 'past'; turn: number; budget: number }
+  | { state: 'failed'; turn: number; asked: number; at: number; written: number | null; missing: string[]; note: string }
+  | { state: 'took_over'; turn: number; anyway: boolean; note: string };
 /** One row of a session's send queue or log (delivery.rs `Send`). `sender` is `user`, a session id, `core` or `widget:<name>`. */
 export type SendRow = { id: string; sender: string; at: number; content: string; status: string; submit?: boolean; settle?: string | null; replaced?: { plugin: string; original: string } };
 /** The session's folder was under no git repository when it started (the core's `start_commit`), or is gone from disk
@@ -286,6 +299,8 @@ export function status(s: Session): Status {
   // v1a-08: a stale flag is a queue item too, but it reads as stale, not waiting; a background note (N12-S2-4) as working.
   // Look v33 S3-3: orange is "your turn" only; an ended or failed agent waits for nothing (the core sends no items for it).
   if (s.pending.some((d) => d.kind !== 'stale' && d.kind !== 'background') || (s.attention.waiting && agentState(s) === 'running')) return 'waiting';
+  // A failed handoff check waits for the user's pick (lead/Turnover.tsx): the row reads "needs you".
+  if (s.turnover?.state === 'failed' && agentState(s) === 'running') return 'waiting';
   if (s.limit) return 'limited'; // ticket 372: the core sends it for a live session while its screen shows the limit
   if (s.state === 'failed' || s.attention.failed || s.problem || blockedInput(s)) return 'failed'; // V2-5b: a card is a failure
   if (agentState(s) !== 'running') return 'done';

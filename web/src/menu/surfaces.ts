@@ -11,7 +11,7 @@ export const SURFACES: Record<string, string[]> = {
   // V2.5-55 (needs 178 B1): a main-folder session's row: the `tree` items with the inline rename (not the tab's) and Copy path.
   treerow: ['session.new', 'session.coordinate', 'session.give-bot', 'session.stop', 'session.restart', 'session.close', 'session.settle', 'session.rename', 'session.copy-path', 'session.open-editor', 'focus.terminal', 'diff.open', 'worktree.tidy'],
   // Lead structure F1: the session header's ⋯ menu.
-  head: ['tab.rename', 'session.coordinate', 'session.give-bot', 'session.stop'],
+  head: ['tab.rename', 'session.coordinate', 'session.give-bot', 'session.handover', 'session.stop'],
   tab: ['session.new', 'session.stop', 'session.restart', 'session.close', 'tab.close', 'tab.close.others', 'tab.close.right', 'tab.close.all', 'tab.reopen', 'tab.rename', 'tab.move.left', 'tab.move.right', 'tab.split.right', 'tab.split.down', 'terminal.find'],
   // needs 171: a file or Settings tab has no session commands.
   tabx: ['tab.close', 'tab.close.others', 'tab.close.right', 'tab.close.all', 'tab.reopen', 'tab.move.left', 'tab.move.right'],

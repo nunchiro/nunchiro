@@ -254,6 +254,13 @@ pub enum Op {
         #[serde(default)]
         anyway: bool,
     },
+    /// The coordinator's turnover (`turnover::run`): `how` "now" is the ⋯ menu's Hand over now; "finish" and "anyway"
+    /// answer a failed handoff check's card.
+    TeamTurnover {
+        /// The coordinator session the card or the menu is on.
+        session: String,
+        how: turnover::How,
+    },
     /// Ticket 992 rule 6: the user picked a level on a seat's row. The running seat does not change; the level is
     /// kept for the teammate's next task (`None` takes the pick back). The window then offers the lesson as a note
     /// through the note path (`note keep`), so the place's lead reads it in its next brief.
@@ -623,7 +630,7 @@ impl Team {
         // A project lead's rules are the user's switchboard, in words (`ledger::rule_sentences`).
         let rules = match (&mate.project, self.dir.parent()) {
             (Some(p), Some(home)) if mate.lead => {
-                crate::ledger::rule_sentences(&crate::ledger::Ledger::open(home).place(p), p)
+                turnover::rules_with_budget(&crate::ledger::Ledger::open(home), p)
             }
             _ => String::new(),
         };
@@ -701,120 +708,6 @@ impl Team {
             },
         }
     }
-}
-
-/// Ticket 1005: `text` with what the log redaction masks (`logs::mask`: known tokens, key-shaped words, values of
-/// secret keys) and, per word, a secret variable's value (`NAME=value`, `start_secrets::is_secret`) and a URL that
-/// carries a password (`start_secrets::has_url_password`); and how many it masked. Masked text masks to itself.
-pub(crate) fn mask_secrets(text: &str) -> (String, usize) {
-    const MARK: &str = "[redacted:";
-    let logged = String::from_utf8_lossy(&crate::logs::mask(
-        crate::logs::private_keys(text).as_bytes(),
-    ))
-    .into_owned();
-    // A secret name with `=` at a line's end: its value is the next word.
-    let mut next_is_value = false;
-    let out: String = logged
-        .split_inclusive(char::is_whitespace)
-        .map(|word| {
-            let body = word.trim_end();
-            let rest = &word[body.len()..];
-            if body.is_empty() {
-                return word.to_string();
-            }
-            if std::mem::take(&mut next_is_value) && !body.starts_with(MARK) {
-                return format!("{MARK}secret]{rest}");
-            }
-            match body.split_once('=') {
-                // `KEY=` or `KEY=\` (a shell's line continuation): the value is the next word.
-                Some((name, "" | "\\")) if crate::start_secrets::is_secret(name) => {
-                    next_is_value = true;
-                    word.to_string()
-                }
-                Some((name, value))
-                    if crate::start_secrets::is_secret(name) && !value.starts_with(MARK) =>
-                {
-                    format!("{name}={MARK}secret]{rest}")
-                }
-                _ if crate::start_secrets::has_url_password(body) => format!("{MARK}url]{rest}"),
-                _ => word.to_string(),
-            }
-        })
-        .collect();
-    let masked = out
-        .matches(MARK)
-        .count()
-        .saturating_sub(text.matches(MARK).count());
-    (out, masked)
-}
-
-/// Ticket 1005: what `check_memory` found, said where the owner sees it: one line in the teammate's room with how many
-/// secrets were masked (never one of them), and one tidy card per file past the quote limit (`ask_owner` keeps the one
-/// already waiting).
-pub(crate) fn memory_found(
-    sessions: &mut crate::sessions::Sessions,
-    mate: &Teammate,
-    place: &Path,
-    check: &MemoryCheck,
-) {
-    if check.masked > 0 {
-        let n = check.masked;
-        let s = if n == 1 { "" } else { "s" };
-        sessions.team_note(
-            place,
-            &mate.id,
-            None,
-            format!(
-                "Nunchiro masked {n} secret{s} in {}'s memory before its brief; the files now say [redacted] there.",
-                mate.name
-            ),
-            crate::room::TeamNote {
-                what: "memory_masked".into(),
-                worktree: None,
-                name: Some(mate.name.clone()),
-                branch: None,
-                merged: None,
-                seat: None,
-            },
-        );
-    }
-    for file in &check.over {
-        let ask = crate::queue::OwnerAsk::Tidy {
-            teammate: mate.id.clone(),
-            name: mate.name.clone(),
-            file: (*file).into(),
-            place: place.to_path_buf(),
-        };
-        if let Err(e) = sessions.queue.ask_owner(&mate.id, ask) {
-            eprintln!("teammate {}: tidy card not raised: {e}", mate.name);
-        }
-    }
-}
-
-/// A file's text for a brief: missing or unreadable reads as empty, a long one is cut at a character boundary, with
-/// `cut` as the line where it is cut.
-fn quote_cut(path: &Path, cut: &str) -> String {
-    let text = store::read_regular(path)
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
-    quote_text(text, MEMORY_QUOTE_MAX, cut)
-}
-
-/// A text for a brief, cut at `max` bytes at a character boundary, `cut` the line where it is cut.
-fn quote_text(mut text: String, max: usize, cut: &str) -> String {
-    // Q9 ja-J6-1: a CR (CRLF file), ESC or form feed would make the brief's send fail (`delivery::check_text`).
-    text.retain(|c| !c.is_control() || matches!(c, '\n' | '\t'));
-    // Ticket 1005: masked here too, so no brief quotes a secret whoever asked for it (`check_memory` writes it back).
-    let text = mask_secrets(&text).0;
-    if text.len() <= max {
-        return text.trim().to_string();
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n{cut}", text[..end].trim())
 }
 
 /// Ticket 994: a teammate's agent is Claude, Codex, or an ACP agent named as `agents.toml` names it (whether it may
@@ -1006,7 +899,8 @@ pub(crate) enum Opener<'a> {
     WindowAnyway,
     /// Ticket 1096: the window's "New Lead conversation": a new session, never the old conversation resumed.
     /// Ticket 1130 B-L3 round 2: with the session that started the old seat (a worker's Lead), which the new seat keeps.
-    Fresh(Option<String>),
+    /// The second field: a turnover's takeover text (`turnover::run`: the check's outcome and the quoted note).
+    Fresh(Option<String>, Option<&'a str>),
     /// Ticket 1130 B-L3: the window's Undo of a new conversation: this ended seat's conversation is continued, in
     /// place of the seat the new conversation opened (the second id), which must still be the teammate's seat.
     Undo(&'a str, &'a str),
@@ -1025,7 +919,7 @@ impl Opener<'_> {
             Opener::Window => Some((Who::Window, "team seat")),
             Opener::Schedule(_, who) => Some((*who, "schedule")),
             Opener::Lead(_) => Some((Who::Session, "team open")),
-            Opener::Fresh(_) | Opener::Undo(..) | Opener::WindowAnyway => None,
+            Opener::Fresh(..) | Opener::Undo(..) | Opener::WindowAnyway => None,
         }
     }
 }
@@ -1150,7 +1044,9 @@ pub(crate) fn open_seat(
     let (mate, project, prompt, first_over) = team.brief_seat(id, task, mode)?;
     let prompt = match opener {
         // Ticket 1130 B-L3: only a lead takes over a handover; another teammate's new conversation gets its brief alone.
-        Opener::Fresh(_) if hands_over(&mate) => format!("{prompt}\n\n{TAKEOVER}"),
+        // A turnover's checked note goes to any bot that coordinates, a lead or not.
+        Opener::Fresh(_, Some(section)) => format!("{prompt}\n\n{section}"),
+        Opener::Fresh(..) if hands_over(&mate) => format!("{prompt}\n\n{TAKEOVER}"),
         _ => prompt,
     };
     memory_found(&mut *lock()?, &mate, &project, &memory);
@@ -1246,7 +1142,7 @@ pub(crate) fn open_seat(
         // schedule's row shows this line.
         if !matches!(
             opener,
-            Opener::Window | Opener::WindowAnyway | Opener::Fresh(_) | Opener::Undo(..)
+            Opener::Window | Opener::WindowAnyway | Opener::Fresh(..) | Opener::Undo(..)
         ) && session.home_mode.as_deref() == Some("full-access-shell")
         {
             return Err(format!(
@@ -1284,12 +1180,12 @@ pub(crate) fn open_seat(
         Opener::Window => Some(crate::plugins::Asker::Owner),
         Opener::Schedule(..) => Some(crate::plugins::Asker::Schedule),
         Opener::Lead(_) => Some(crate::plugins::Asker::Agent),
-        Opener::Fresh(_) | Opener::Undo(..) | Opener::WindowAnyway => None,
+        Opener::Fresh(..) | Opener::Undo(..) | Opener::WindowAnyway => None,
     };
 
     let undo = matches!(opener, Opener::Undo(..));
     let mut parent = match &opener {
-        Opener::Fresh(parent) => parent.clone(),
+        Opener::Fresh(parent, _) => parent.clone(),
         _ => None,
     };
     let launch = {
@@ -1326,7 +1222,7 @@ pub(crate) fn open_seat(
         let resumes = match &opener {
             Opener::Window | Opener::WindowAnyway => task.is_none(),
             Opener::Schedule(..) => mate.lead,
-            Opener::Lead(_) | Opener::Fresh(_) | Opener::Undo(..) => false,
+            Opener::Lead(_) | Opener::Fresh(..) | Opener::Undo(..) => false,
         };
         if resumes {
             start.resume = sessions.seat_to_resume(&mate.id, &start, level, None);
@@ -1344,10 +1240,12 @@ pub(crate) fn open_seat(
             });
         }
         match &opener {
-            Opener::Window | Opener::WindowAnyway | Opener::Fresh(_) | Opener::Undo(..) => sessions
-                .launch_as(None, start.clone(), false)?
-                .owner_start(),
-            Opener::Schedule(..) => sessions.launch_as(None, start.clone(), false)?,
+            Opener::Window | Opener::WindowAnyway | Opener::Fresh(..) | Opener::Undo(..) => {
+                sessions
+                    .launch_as(None, start.clone(), false)?
+                    .owner_start()
+            }
+            Opener::Schedule(..) => sessions.scheduled_launch(mate.project.as_deref(), &start)?,
             Opener::Lead(caller) => sessions.launch_as(Some(caller), start.clone(), false)?,
         }
     };
@@ -1427,8 +1325,11 @@ pub(crate) fn open_seat(
     }
     // As the window's start-then-prompt: the core holds the text until the agent takes input. A resumed seat was
     // briefed in its conversation already: it gets the task alone, as an open seat does.
+    // The brief, or a resumed conversation's changed Home seat mode as one line, with the mode kept once handed over.
+    let brief = start.resume.is_none().then_some(prompt);
+    team.tell_mode(&mut sessions, &session.id, &mate.id, mode, brief)?;
     match (&start.resume, task) {
-        (None, _) => sessions.prompt_as_user(&session.id, prompt)?,
+        (None, _) => {}
         (Some(_), Some(task)) => sessions.prompt_as_user(&session.id, task_note(task))?,
         (Some(_), None) => {}
     }
@@ -1449,110 +1350,6 @@ pub(crate) fn open_seat(
         started: true,
         why,
     })
-}
-
-/// A lead's held `team open`, kept to go by itself; the sentence it answers. The seat opens as the lead's worker with
-/// its brief (the task with it), and the lead gets one line when it opens or does not.
-fn hold_lead_open(
-    sessions: &mut crate::sessions::Sessions,
-    caller: &crate::grants::Caller,
-    mate: &Teammate,
-    asked: Option<Level>,
-    kind: AgentKind,
-) -> String {
-    let lead = sessions
-        .session_of(&caller.id)
-        .map(|s| s.label)
-        .unwrap_or_default();
-    let agent = format!("{} ({})", mate.name, crate::pressure::kind_name(kind));
-    let project = mate
-        .project
-        .as_deref()
-        .map(crate::pressure::place_name)
-        .unwrap_or_else(|| "Home".into());
-    let key = format!("lead:{}:{}", caller.id, mate.id);
-    let (caller, id, name) = (caller.clone(), mate.id.clone(), mate.name.clone());
-    let go: crate::pressure::Go = Box::new(move |registry, _, done| {
-        use crate::pressure::Done;
-        let result = match done {
-            Done::Released | Done::Anyway => {
-                open_seat(registry, &id, None, asked, Opener::Lead(&caller)).map(|o| o.session.id)
-            }
-            Done::Cancelled | Done::Dropped => Err(String::new()),
-        };
-        let line = crate::pressure::asker_line(&name, done, &result);
-        if let Ok(mut sessions) = registry.lock()
-            && let Err(e) = sessions.memory_line(&caller.id, line)
-        {
-            eprintln!("memory pressure: the waiting seat's line was not sent: {e}");
-        }
-        result
-    });
-    crate::pressure::hold(
-        key,
-        agent,
-        project,
-        crate::pressure::Asker::Session(lead),
-        2,
-        go,
-    );
-    crate::pressure::waiting_lead(&mate.name)
-}
-
-/// Ticket 1096: how a fresh Lead conversation treats a running old seat.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Fresh {
-    /// The old seat gets one handover prompt and is closed once that turn ends (never mid-turn).
-    Handover,
-    /// The owner's own click after a handover ran out of time: the old seat is closed now, even mid-turn.
-    Close,
-    /// Ticket 1130 B-L3 (owner 11-25, option A): one press on "New conversation", for any teammate. A running turn
-    /// (or a question it waits at) is stopped at once, as `Close`; a Lead between turns hands over first, as
-    /// `Handover`. A teammate that leads nothing has no handover: its seat is closed and the new one opens.
-    /// Round 6: refused for a seat with no conversation id (its agent could not continue the conversation).
-    Now,
-}
-
-/// Only a project's lead hands its unfinished work to its next conversation (workers and worktrees live in its
-/// head). The Home lead's record is the core's own (task ledger, open loops, Outbox cards, its memory file), so its new
-/// conversation starts clean: a handover turn there carried the last task's answers on and asked the owner to allow its
-/// file write and room send (bot-task trial).
-fn hands_over(mate: &Teammate) -> bool {
-    mate.lead && mate.project.is_some()
-}
-
-/// Ticket 1096: how long a running Lead has for its handover turn. The report is one file write and one room send
-/// (well under a minute); five minutes also covers a turn that was already running when the prompt came. Longer would
-/// leave the owner with no Lead and no answer.
-pub(crate) const HANDOVER_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
-pub(crate) const HANDOVER: &str = "The user is starting a fresh Lead conversation for this project; this conversation \
-     is closed when this turn ends. Start no new work. In this turn only: write what is unfinished (open tasks, workers \
-     still running, questions waiting for the user, decisions not yet recorded) into .scratch/lead/handoff.md, \
-     then send the same summary to the room for the new Lead: `nunchiro agent send --thread lead-handover \"<summary>\"`.";
-const TAKEOVER: &str = "## You take over\n\
-     You are a fresh Lead conversation that takes over from an earlier one. When .scratch/lead/handoff.md exists, \
-     read it first and take over from it. The earlier Lead's last report, if it sent one, is in the room: \
-     `nunchiro agent thread read lead-handover`.";
-/// The leads with a fresh open on its way: a second press while the first waits would send a second handover prompt.
-static HANDING: std::sync::Mutex<std::collections::BTreeSet<String>> =
-    std::sync::Mutex::new(std::collections::BTreeSet::new());
-/// Old seats that took a handover prompt the core could no longer withdraw when the time ran out (it was typed in): a
-/// later press sends none again, and closes the seat once that turn ends (review round 1 of ticket 1096).
-static HANDED_OVER: std::sync::Mutex<std::collections::BTreeSet<String>> =
-    std::sync::Mutex::new(std::collections::BTreeSet::new());
-/// The ends of the time-limit line; the window reads which one it got (web/src/lead/LeaderDialog.tsx `LATE`).
-pub(crate) const LATE_WITHDRAWN: &str = "the handover message was withdrawn";
-pub(crate) const LATE_HANDED: &str =
-    "it already has the handover message and stops after its current turn";
-/// Takes the lead off `HANDING` however its fresh open ends.
-struct Handing(String);
-impl Drop for Handing {
-    fn drop(&mut self) {
-        if let Ok(mut on) = HANDING.lock() {
-            on.remove(&self.0);
-        }
-    }
 }
 
 /// Ticket 1096: a new conversation as the lead's seat. A live old seat hands over first (`Fresh::Handover`): it
@@ -1699,7 +1496,7 @@ pub(crate) fn fresh_lead(
             }
         }
     }
-    let opened = open_seat(registry, id, None, level, Opener::Fresh(parent))?;
+    let opened = open_seat(registry, id, None, level, Opener::Fresh(parent, None))?;
     // The new Lead reads the old one's handoff: it takes over the old seat's outside-read mark.
     if let Some(old) = old_seat
         && let Some(source) = lock()?.read_outside(&old)
@@ -1711,71 +1508,6 @@ pub(crate) fn fresh_lead(
         );
     }
     Ok(opened)
-}
-
-/// Ticket 1130 B-L3 round 4: the refusals of an Undo. Each one says that nothing was lost.
-const UNDO_STALE: &str = "this seat changed since the new conversation opened, so nothing was undone; both conversations are in History";
-fn undo_kept(e: String) -> String {
-    format!("{e}; nothing was deleted, and both conversations are in History")
-}
-
-/// Ticket 1130 B-L3: Undo of "New conversation" (the window offers it for 10 seconds). `old`, an ended seat of this
-/// teammate, is continued as its seat in place of `seat`, the one the new conversation opened.
-/// Round 4, after three looks: an Undo never deletes a row and never waits. The new conversation is closed as any
-/// seat and stays in History, also when nothing went into it. `open_seat` prepares the resume off the lock and then,
-/// in one lock, checks that `seat` is still the teammate's seat, starts the old conversation and ends `seat`. An Undo
-/// that cannot start changes nothing. An ACP agent loads the conversation after its start: a load that fails leaves a
-/// failed run, with both conversations still in History (`Sessions::acp_loading`). Not while a handover waits.
-pub(crate) fn undo_fresh(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    id: &str,
-    old: &str,
-    seat: &str,
-) -> Result<Opened, String> {
-    let unavailable = "session registry unavailable";
-    if !HANDING.lock().map_err(|_| unavailable)?.insert(id.into()) {
-        return Err("a new conversation is already being opened".into());
-    }
-    let _one = Handing(id.into());
-    // Round 5: while this runs, the Closed-row bound leaves the old conversation's row alone (another close could
-    // push it out between the steps below); once the resume started, an ACP one is held by `acp_loading`.
-    struct Held<'a>(&'a std::sync::Mutex<crate::sessions::Sessions>, &'a str);
-    impl Drop for Held<'_> {
-        fn drop(&mut self) {
-            if let Ok(mut sessions) = self.0.lock() {
-                sessions.hold_row(self.1, false);
-            }
-        }
-    }
-    let level = {
-        let mut sessions = registry.lock().map_err(|_| unavailable)?;
-        let level = sessions.session_of(old)?.level;
-        sessions.hold_row(old, true);
-        level
-    };
-    let _held = Held(registry, old);
-    open_seat(registry, id, None, level, Opener::Undo(old, seat))
-}
-
-/// Home view change 4: each goal the user sent reaches its lead: the seat is opened when it is not running (as the
-/// window's Open, off the registry lock) and takes the goal as its next prompt. A seat that cannot open keeps the goal
-/// in its room only, said in the core's log.
-pub(crate) fn wake_goals(registry: &std::sync::Mutex<crate::sessions::Sessions>) {
-    let wakes = match registry.lock() {
-        Ok(mut sessions) => std::mem::take(&mut sessions.goal_wakes),
-        Err(_) => return,
-    };
-    for (lead, prompt) in wakes {
-        let sent = open_seat(registry, &lead, None, None, Opener::Window).and_then(|opened| {
-            registry
-                .lock()
-                .map_err(|_| "session registry unavailable".to_string())?
-                .prompt_as_user(&opened.session.id, prompt)
-        });
-        if let Err(e) = sent {
-            eprintln!("goal for lead {lead} not delivered: {e}");
-        }
-    }
 }
 
 /// The window's team ops.
@@ -1968,6 +1700,7 @@ pub fn window(
             }
             fresh_lead(registry, &id, how, HANDOVER_WAIT).map(Opened::reply)
         }
+        Op::TeamTurnover { session, how } => turnover::window(registry, &session, how),
         Op::TeamBrief { id } => {
             team.brief(&id, None)
                 .map(|(teammate, project, prompt)| Reply::TeamBrief {
@@ -1981,8 +1714,17 @@ pub fn window(
 }
 
 mod bots;
+mod briefed;
+mod handover;
+pub use handover::Fresh;
+pub(crate) use handover::*;
+mod secrets;
+pub(crate) use secrets::*;
 mod chief;
 mod memory;
+mod quote;
+use quote::{quote, quote_cut, quote_text};
+pub mod turnover;
 pub(crate) use bots::offered;
 pub use bots::{Bot, Face, First, ModelRule, Seat, V1, face_of};
 pub(crate) use memory::check_settings as check_memory_settings;

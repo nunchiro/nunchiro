@@ -53,6 +53,9 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^the coordinator changed the direction; review it again/, 'goal.card.redrafted'],
   // The goal run's Start when the checkout moved after the card was drafted.
   [/^the checkout moved since this card; draft again/, 'goal.card.moved'],
+  // A budget card answered after its run or day ended, or after the run stopped at its limit.
+  [/^this budget card is for a (run|day) that is over/, 'budget.card.over'],
+  [/^this project used its daily budget today/, 'budget.card.gone'],
   [/^the checkout could not be read when this card was drafted; draft again/, 'goal.card.unread'],
   [/core disconnected|core is stopping/i, 'settings.err.core'],
   // The core's own wording only: SSH and agent output also says "timed out" or "Permission denied (publickey)".
@@ -227,6 +230,11 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^the old conversation cannot be continued here; it is still in History$/, 'lead.newConvNoUndo'],
   // Round 6, team.rs fresh_lead: no one-press new conversation on a seat whose conversation could not be continued.
   [/^this agent cannot continue an old conversation, so a new one would lose this one$/, 'lead.newConvNoContinue'],
+  // team/turnover.rs: the coordinator's old session ended while its handoff ran, or it has none to hand over.
+  [/^(?<name>.+)'s session ended before (?:its note was checked|the fresh one started)$/, 'turnover.err.ended'],
+  [/^(?<name>.+) has no open session$/, 'turnover.err.noSession'],
+  [/^[\s\S]+; the handover stopped$/, 'turnover.err.stopped'],
+  [/^the fresh session did not start(?:: [\s\S]+)?$/, 'turnover.err.notStarted'],
   // Round 4, team.rs UNDO_STALE and undo_kept: an Undo that was refused or could not start changed and deleted nothing.
   [/^this seat changed since the new conversation opened, so nothing was undone; both conversations are in History$/, 'lead.newConvUndoStale'],
   [/^(?<error>[\s\S]+); nothing was deleted, and both conversations are in History$/, 'lead.newConvUndoKept'],

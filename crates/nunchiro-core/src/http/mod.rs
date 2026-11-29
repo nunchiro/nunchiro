@@ -45,6 +45,7 @@ mod widget_kinds; // v1b-28
 pub use widget_kinds::WIDGET_KINDS;
 // Ticket 1162: two parts with their own job moved out; each child says its own in one `//!` line.
 mod answer;
+pub(crate) use answer::start_like_window;
 mod jobs;
 use answer::answer;
 use jobs::*;

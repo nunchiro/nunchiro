@@ -227,7 +227,7 @@ export class Core {
     fs.appendFileSync(file, line('user', 'hello') + line('assistant', [{ type: 'text', text: 'Hi.' }]));
   }
   /** An agent hook event through the core's socket, as Claude's own hooks send it (`UserPromptSubmit` starts a turn). */
-  hook(id: string, event: 'UserPromptSubmit' | 'Stop', payload: object = {}) {
+  hook(id: string, event: 'UserPromptSubmit' | 'Stop' | 'StatusLine', payload: object = {}) {
     const reply = JSON.parse(execFileSync(process.execPath, ['-e', HOOK, this.home, id, event, JSON.stringify(payload)], { encoding: 'utf8', timeout: 10_000 }));
     if (!reply.Ok) throw new Error(`hook refused: ${JSON.stringify(reply)}`);
   }

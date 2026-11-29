@@ -10154,6 +10154,64 @@ pub(super) fn fake_agents() {
             (path("claude"), path("codex"))
         });
 }
+/// A coordinator's turnover starts the fresh Claude session through the window's Start in exactly the permission
+/// mode the old one ran with, and with its launch arguments (none here), never wider.
+#[test]
+fn a_turnover_starts_claude_in_the_old_sessions_mode() {
+    fake_agents();
+    let home = scratch("turnover-claude-mode");
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    let old = {
+        let mut core = reg.lock().unwrap();
+        let id = cat_as(&mut core, &home, AgentKind::Claude);
+        let e = core.entries.get_mut(&id).unwrap();
+        e.meta.ran_mode = Some("accept edits".into());
+        e.args = Some(vec![]);
+        id
+    };
+    let place = reg.lock().unwrap().session_place(&old).unwrap();
+    crate::ledger::Ledger::open(&home)
+        .set_rule(&place, |p| {
+            p.coordinator = Some(old.clone());
+            Ok(())
+        })
+        .unwrap();
+    let opened = std::thread::scope(|s| {
+        let run = s.spawn(|| {
+            crate::team::turnover::run(
+                &reg,
+                &place,
+                crate::team::turnover::How::Now,
+                std::time::Duration::from_secs(2),
+            )
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let note = place.join(crate::team::turnover::NOTE);
+        fs::create_dir_all(note.parent().unwrap()).unwrap();
+        fs::write(&note, "nothing open\n").unwrap();
+        run.join().unwrap()
+    })
+    .unwrap()
+    .expect("took over");
+    {
+        let core = reg.lock().unwrap();
+        let new = &core.entries[&opened.session.id];
+        assert_eq!(new.meta.kind, AgentKind::Claude);
+        assert_eq!(new.meta.ran_mode.as_deref(), Some("accept edits"));
+        assert!(
+            new.permission
+                .windows(2)
+                .any(|w| w == ["--permission-mode", "acceptEdits"]),
+            "{:?}",
+            new.permission
+        );
+        assert_eq!(new.args.as_deref(), Some(&[][..]), "no wider arguments");
+    }
+    let _ = reg.lock().unwrap().handle(Request::Stop);
+    drop(reg);
+    crate::team::turnover::forget(&home);
+    let _ = fs::remove_dir_all(home);
+}
 /// Ticket 39: a registry with one running session to hand off from: a `/bin/cat` shell relabelled Claude.
 fn handoff_core(name: &str) -> (std::sync::Mutex<Sessions>, PathBuf, String) {
     fake_agents();
@@ -10605,6 +10663,7 @@ fn approved_arguments_reach_owner_starts_only() {
 
 // Ticket 1002 lane 1: the Home seat lock's tests (kept apart: this file passed the publish scan's 1 MiB line).
 mod advance_start_tests; // ticket 1081 part B security round
+mod budget_tests; // a goal run's and a day's budget
 mod gap_tests; // the gap rule
 mod home_lock_tests;
 mod home_tests; // text left in the terminal comes home

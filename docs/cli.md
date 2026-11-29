@@ -749,16 +749,29 @@ marks an address whose domain the user never said yes to. At most 20 cards wait 
 
 `nunchiro outbox stage --command '<program> <files>' [--source ...]` stages a command instead, for a send whose only
 route is a local tool (a script the user names). The line is plain words with one space between (letters, digits and
-`._/-+,:@%=`: no quotes, globs, `~`, `$`, redirects or separators), and every word is a full path to a regular file:
-the program, then the files it uses. No bare word and no word starting with `=` (a launcher's bare words, and zsh's
-`=name`, would run code the card does not bind), so put recipients and text in a file. Each file is at most 32 KB
-(checked before it is read) and UTF-8 text, the program too (a binary program is refused: the card could not show
-it). The card shows the text of every file the line names, and its hash covers the line and every file's content as
-read at staging. Only the files on this line are shown and checked; files the program opens by itself are not.
-After the yes the seat runs exactly that line once; its hook reads the files again, so a file changed after the yes
-makes another call, which asks like any shell command, as does a call that asks to run outside Claude's sandbox. A
-command card has no Open by hand. Staging (`nunchiro outbox stage`)
-runs without asking in every mode: a card sends nothing.
+`._/-+,:@%=`: no quotes, globs, `~`, `$`, redirects or separators): the program and every file by full path, and
+flags (`--name`, `--name=value`, a two-character `-x`). No bare word and no word starting with `=` (a launcher's bare
+words, and zsh's `=name`, would run code the card does not bind). Each file is at most 32 KB (checked before it is
+read) and UTF-8 text, the program too (a binary program is refused: the card could not show it; call one from a short
+script). The card shows the line and the whole text of every file it names; a file that reads as a message is the
+draft, read as a mail, and its To, Cc, Bcc, From, Reply-To, Subject and other headers are on the card's rows with the
+addresses in the line's recipient flags (`--to=`, `--cc=`, `--bcc=`, `--from=`, `--reply-to=`); a flag value that names a file
+from the seat's folder is refused unless the file is bound by its full path. Its hash covers the line and every file's content as read at staging.
+What the card cannot show is not staged: a program or file that is a symbolic link (except a program linked from
+/opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin, shown with the file it runs), a program in the seat's start
+folder, its artifact folder or a granted folder, a short flag with an attached value, a flag's list that is not plain
+addresses, a flag that names a path other than `--name=/full/path/to/a/file`, two files that read as messages, a
+draft that does not read cleanly (headers from its first line, each `Name: value`, with To and Subject), one with a
+Resent-To, Resent-Cc, Resent-Bcc, Envelope-To, X-Envelope-To, Apparently-To, Delivered-To or X-Original-To header, or one over 8000 characters. Only the files on
+this line are shown and checked; files and configuration the program opens by itself (`~/.mailrc`, `~/.msmtprc`, a
+script it sources) are not, so name only a program whose configuration the seat cannot write. After the yes the seat
+runs exactly that line once; its hook reads the files again, so a file changed after the yes makes another call,
+which asks like any shell command, as does a call that asks to run outside Claude's sandbox. A send command the user
+named (in a message typed to the Home seat, or in Settings as `home.send_commands`) runs only as its spent card: run
+without one, in any spelling (`env`, `sh -c`, the bare name), or outside Claude's sandbox, it is refused with the line to stage (staging itself names the
+program and goes through); a script that
+calls it gets Claude's own permission prompt. In Full access, shell included the hook stays out. A command card has
+no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing.
 
 The user answers in the Nunchiro window only (an answer over the core's socket is refused). Send has a 10 second
 Undo. Not undone, the card is approved, in the core's memory only: the core tells the Home lead's seat to make exactly
@@ -975,6 +988,20 @@ judge's tree) leaves aside.
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
   card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
 - `turn-budget 100|150|300|none` (150) is stored now and used from the next update (the coordinator turnover).
+- `run-budget 10|25|50|none` (25) and `day-budget 20|40|none` (40): how much of each account's week one goal run, and
+  everything in this project in one local day, may use. They count the weekly share each account reports (Claude's
+  status line; Codex's own records, read when the window reads usage and every few minutes while a Codex agent runs),
+  for every session the place's coordinator or its seats started, wherever it runs. A week counts as new only when its
+  reset moved on by more than an hour or the share dropped. At 80% of either the owner gets one card (once per run,
+  once per place and day): Add 10% for this run (or today), or Stop at the limit. At 100% of the run's budget the goal
+  run stops as at its stop time; at 100% of the day's, no new seat an agent starts in the place today (a goal run under
+  way stops, and the owner's own starts still work; a Start shows the day's card first). Every way a seat starts is
+  gated: `task staff` and `task assign`, a teammate's open (a schedule's too), any start or resume in the place or by
+  its coordinator. The coordinator hears it once, the card comes again with what was used (unless the owner said Stop
+  at the limit), and a budget the owner raises or turns off, or the card's 10%, lets the run go on. An account that
+  reports no weekly share (an API-key account, or none reported yet) is shown as "usage unknown" on the card and never
+  stops anything. The share is the account's whole week, so other projects on the same account count too. A session
+  is refused.
 
 ### `nunchiro task direction "<goal>"`
 ### `nunchiro task direction-start <id>`

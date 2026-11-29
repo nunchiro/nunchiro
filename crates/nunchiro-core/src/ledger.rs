@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 mod coordinate;
 pub mod goal;
 mod ops;
+pub(crate) use ops::under;
 mod staff;
 mod writers; // one writer per task and the hidden safety limit
 pub(crate) use ops::*;

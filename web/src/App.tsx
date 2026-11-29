@@ -108,6 +108,7 @@ import { buildCommands } from './chrome/commands'; // needs 183
 export { emitQueueFocus } from './decisions/useDecisionJump';
 import './pane/browser/view/browser-view.css'; // ticket 379: the startup failure uses its failed-load surface
 import { useCacheTrack } from './tree/CacheTimer'; // ticket 257
+import './palette.css'; // the palette's scope chips and session row
 import './pr/pr.css'; // V2.5-8: the PR view dialog (PrChip.tsx is loaded by node tests, so the sheet loads here)
 
 // Ticket 379: the shell's boot when it could not reach or replace the core. `failed` exists only on that boot. Ticket 425:

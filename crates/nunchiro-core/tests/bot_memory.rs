@@ -65,6 +65,65 @@ fn token_of(home: &Path, id: &str) -> String {
     });
     token
 }
+/// The seat's transcript holding `lines`, told to the core as Claude's SessionStart hook tells it.
+fn transcript(home: &Path, s: &Session, lines: &[Value]) {
+    let encoded: String = s
+        .cwd
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let dir = home.join("claude-home/projects").join(encoded);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{}.jsonl", s.agent_session_id.as_ref().unwrap()));
+    let body: String = lines.iter().map(|l| l.to_string() + "\n").collect();
+    fs::write(&path, body).unwrap();
+    call(
+        home,
+        Request::Hook {
+            id: s.id.clone(),
+            event: "SessionStart".into(),
+            payload: json!({"session_id":s.agent_session_id,"transcript_path":path}),
+        },
+    )
+    .unwrap();
+}
+/// One request from the window (the Memory tab), as the app sends it over its socket.
+fn window(home: &Path, request: Value) -> Value {
+    use tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
+    let info: Value = serde_json::to_value(call(home, Request::WindowAuth).unwrap()).unwrap();
+    let port = info["port"].as_u64().unwrap() as u16;
+    let mut req = format!("ws://127.0.0.1:{port}/ws")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("Origin", HeaderValue::from_static("tauri://localhost"));
+    req.headers_mut().insert(
+        "Sec-WebSocket-Protocol",
+        HeaderValue::from_str(&format!(
+            "nunchiro.v1, nunchiro.token.{}",
+            info["token"].as_str().unwrap()
+        ))
+        .unwrap(),
+    );
+    let stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let (mut ws, _) = tungstenite::client(req, stream).unwrap();
+    ws.send(Message::Text(
+        json!({"id": 7, "request": request}).to_string().into(),
+    ))
+    .unwrap();
+    loop {
+        if let Message::Text(t) = ws.read().unwrap() {
+            let v: Value = serde_json::from_str(&t).unwrap();
+            if v["id"] == 7 {
+                return v["response"].clone();
+            }
+        }
+    }
+}
 /// `nunchiro memory ...` as the seat runs it: its token in the environment.
 fn cli(home: &Path, token: Option<&str>, args: &[&str]) -> (bool, String) {
     let mut cmd = Command::new(home::cli::path());
@@ -189,15 +248,70 @@ fn a_seat_writes_its_memory_and_outside_content_makes_a_proposal() {
         "{said}"
     );
 
-    // An unmarked seat forgets a line everywhere.
+    // An unmarked seat forgets a line everywhere, the search index of past conversations included: the conversation
+    // that just said it is indexed first, and the line stays out after search is turned off and on.
     let (ok, said) = cli(&home, Some(&token), &["add", "Lunch is at noon."]);
     assert!(ok, "{said}");
+    transcript(
+        &home,
+        &seat,
+        &[
+            json!({"type":"user","timestamp":"2026-11-27T12:00:00Z",
+            "message":{"role":"user","content":"Remember: lunch is at noon. Weekly review is on Friday."}}),
+            json!({"type":"user","timestamp":"2026-11-27T12:01:00Z",
+            "message":{"role":"user","content":"Weekly review is on Friday. Bring notes."}}),
+            json!({"type":"user","timestamp":"2026-11-27T12:02:00Z",
+            "message":{"role":"user","content":"The weekly sync moved to Monday."}}),
+        ],
+    );
+    // The search index's part fails (its hash file cannot be written): nothing is forgotten, and the same forget
+    // runs again once the cause is gone.
+    let hashes = home.join("memory-state/search-forgotten.json");
+    fs::create_dir_all(&hashes).unwrap();
+    let (ok, said) = cli(&home, Some(&token), &["forget", "lunch"]);
+    assert!(!ok && said.contains("forget it again"), "{said}");
+    assert!(
+        fs::read_to_string(memory.index())
+            .unwrap()
+            .contains("Lunch"),
+        "the memory line stays for the rerun"
+    );
+    fs::remove_dir(&hashes).unwrap();
     let (ok, said) = cli(&home, Some(&token), &["forget", "lunch"]);
     assert!(ok && said.contains("Forgotten"), "{said}");
     assert!(
         !fs::read_to_string(memory.index())
             .unwrap()
             .contains("Lunch")
+    );
+    let found = |words: &str| {
+        let (ok, said) = cli(&home, Some(&token), &["search", words, "--json"]);
+        assert!(ok, "{said}");
+        serde_json::from_str::<Value>(said.trim()).unwrap()["total"].clone()
+    };
+    assert_eq!(found("lunch"), 0);
+    for search in [false, true] {
+        let features = [(
+            "team.memory".to_string(),
+            json!({"keep_days": 30, "search": search}),
+        )];
+        match call(
+            &home,
+            Request::QuitSettings {
+                patch: LifetimePatch {
+                    features: Some(features.into()),
+                    ..Default::default()
+                },
+            },
+        ) {
+            Ok(Reply::QuitSettings { .. }) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        found("lunch"),
+        0,
+        "off and on brings no forgotten line back"
     );
 
     // The user's own shell (no seat) and the owner's socket are no bot.
@@ -250,5 +364,20 @@ fn a_seat_writes_its_memory_and_outside_content_makes_a_proposal() {
             .unwrap()
             .contains("Weekly")
     );
+
+    // The user forgets it on the Memory tab, by a word only that line holds: the search index loses every line that
+    // holds the whole memory line, never every line that holds the word.
+    let reply = window(
+        &home,
+        json!({"op":"bot_memory","id":bom.id,"change":{"do":"forget","text":"weekly"}}),
+    );
+    assert!(reply["Ok"].is_object(), "{reply}");
+    assert!(
+        !fs::read_to_string(memory.index())
+            .unwrap()
+            .contains("Weekly")
+    );
+    assert_eq!(found("bring notes"), 0);
+    assert_eq!(found("weekly sync"), 1, "a line with the word alone stays");
     let _ = fs::remove_dir_all(&home);
 }

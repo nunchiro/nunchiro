@@ -12,7 +12,8 @@ import { basename } from '../tree';
 import { agentState, type Session } from '../types';
 import { push as pushUndo, run as runUndo, useUndo, type Entry } from '../undo/store';
 import { askLeader } from './LeaderDialog';
-import { leadOf, refreshTeam, seatOf, type Team } from './lead';
+import { askCore, leadOf, refreshTeam, seatOf, type Team } from './lead';
+import { rawError } from '../errors';
 import { openPlace } from './place';
 import { setPlace } from './tasks';
 
@@ -80,6 +81,21 @@ export function coordinatorCommands(core: CoreClient, team: Team, sessions: Sess
       whyFor: ({ session }) => note(of(session)),
       noteFor: ({ session }) => note(of(session)),
       run: () => current && able(current) && void coordinate(core, team, current, t, say),
+    },
+    // Coordinator turnover by hand: the same ask and handoff check as at the turn budget (team/turnover.rs).
+    {
+      id: 'session.handover',
+      title: t('turnover.handNow'),
+      enabled: !!current && coordinates(team, sessions, current),
+      enabledFor: ({ session }) => {
+        const s = of(session);
+        return !!s && coordinates(team, sessions, s);
+      },
+      noteFor: () => t('turnover.handNote'),
+      run: (id) => {
+        const s = of(id) ?? current;
+        if (s) void askCore({ op: 'team_turnover', session: s.id, how: 'now' }).catch((e) => say(rawError(e)));
+      },
     },
     {
       id: 'session.give-bot',

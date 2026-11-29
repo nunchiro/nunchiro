@@ -296,6 +296,10 @@ pub struct Session {
         skip_deserializing
     )]
     pub take_back: bool,
+    /// The coordinator's turnover this session shows (team/turnover.rs): asked, a failed handoff check, or took over.
+    /// Set per snapshot, never saved.
+    #[serde(default, skip_serializing_if = "Option::is_none", skip_deserializing)]
+    pub turnover: Option<crate::team::turnover::Turnover>,
     /// Look 11-17 N2: the last permission mode Claude's footer showed while the session ran (stored, unlike
     /// `permission_mode`), so a resume starts in the mode the session ran with. Ticket 991 (B6 chip): for Codex, the
     /// stored choice the owner's start applied (none when the arguments stated the permission, and on older rows).

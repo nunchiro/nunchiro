@@ -498,6 +498,49 @@ fn worktrees_come_and_go() {
     assert!(l.list().unwrap().iter().any(|x| x.id == d.id));
 }
 
+/// Changing "Task work: ask me" or "Into main: ask me" clears a no-card yes the old rules gave; the user's own yes on a
+/// card stays.
+#[test]
+fn a_merge_rule_change_clears_the_no_card_yes_only() {
+    let home = home("mergerules");
+    let place = home.join("p");
+    let l = Ledger::open(&home);
+    let (a, _) = l.make(&place, Some("lead"), "a", &[], false, 1).unwrap();
+    let (b, _) = l.make(&place, Some("lead"), "b", &[], false, 1).unwrap();
+    l.merge_granted(&a.id, "abc", "main", false, &l.place(&place), 2)
+        .unwrap();
+    l.merge_ok(&b.id, "def", 2).unwrap();
+    let merge = |id: &str| {
+        l.list()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap()
+            .merge
+    };
+    l.set_ask_merge(&place, false).unwrap();
+    assert!(merge(&a.id).is_some(), "no change, nothing cleared");
+    l.set_ask_merge(&place, true).unwrap();
+    assert!(merge(&a.id).is_none(), "the rules' yes went");
+    assert!(merge(&b.id).is_some(), "the user's card yes stays");
+    // Read before a change of the rules, a yes is not stored after it.
+    let before = l.place(&place);
+    l.set_ask_merge(&place, false).unwrap();
+    let e = l
+        .merge_granted(&a.id, "abc", "main", false, &before, 3)
+        .unwrap_err();
+    assert!(e.contains("merge rules changed"), "{e}");
+    assert!(merge(&a.id).is_none());
+    l.merge_granted(&a.id, "abc", "main", false, &l.place(&place), 3)
+        .unwrap();
+    l.set_rule(&place, |p| {
+        p.ask_main = !p.ask_main;
+        Ok(())
+    })
+    .unwrap();
+    assert!(merge(&a.id).is_none());
+}
+
 #[test]
 fn a_task_is_in_the_project_once_its_approved_commit_is() {
     let home = home("inproject");
@@ -584,12 +627,13 @@ fn a_goal_run_ends_only_on_merges_a_yes_let_in() {
     l.merge_ok(&t.id, &at, 3).unwrap();
     l.merge_no(&t.id, 4).unwrap();
     assert!(granted().is_empty(), "a no takes the yes back");
-    l.merge_granted(&t.id, &at, "main", false, 5).unwrap();
+    l.merge_granted(&t.id, &at, "main", false, &l.place(&place), 5)
+        .unwrap();
     assert_eq!(granted(), std::slice::from_ref(&at));
     git(&place, &["merge", "-q", "--no-ff", "--no-edit", "lane"]);
-    goal::reviewed(&place, Some(&base), "HEAD", &granted()).unwrap();
+    goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap();
     assert!(
-        goal::reviewed(&place, None, "HEAD", &granted()).is_err(),
+        goal::reviewed(&place, None, "HEAD", &granted(), false).is_err(),
         "no start commit kept"
     );
     // A commit by hand on top is named.
@@ -600,7 +644,7 @@ fn a_goal_run_ends_only_on_merges_a_yes_let_in() {
     let merged = head(&place);
     let before = goal::unreviewed(&place, &base, &format!("{merged}~1"), &granted()).unwrap();
     assert!(before.is_empty(), "{before:?}");
-    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted()).unwrap_err();
+    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap_err();
     assert!(
         e.contains("by hand") && e.contains("The user can end it (`nunchiro task direction-drop`)"),
         "{e}"
@@ -611,24 +655,24 @@ fn a_goal_run_ends_only_on_merges_a_yes_let_in() {
     std::fs::write(place.join("a.txt"), "edited in the merge\n").unwrap();
     git(&place, &["add", "."]);
     git(&place, &["commit", "-qm", "evil merge"]);
-    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted()).unwrap_err();
+    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap_err();
     assert!(e.contains("evil merge"), "{e}");
     // A squash merge of the granted commit (as a pull request host makes) is the same reviewed work; a fast-forward to
     // it too.
     git(&place, &["reset", "-q", "--hard", &base]);
     git(&place, &["merge", "-q", "--squash", "lane"]);
     git(&place, &["commit", "-qm", "squashed"]);
-    goal::reviewed(&place, Some(&base), "HEAD", &granted()).unwrap();
+    goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap();
     git(&place, &["reset", "-q", "--hard", &base]);
     git(&place, &["merge", "-q", "--ff-only", "lane"]);
-    goal::reviewed(&place, Some(&base), "HEAD", &granted()).unwrap();
+    goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap();
     // A squash that changed one more line is not.
     git(&place, &["reset", "-q", "--hard", &base]);
     git(&place, &["merge", "-q", "--squash", "lane"]);
     std::fs::write(place.join("b.txt"), "two\nand one more\n").unwrap();
     git(&place, &["add", "."]);
     git(&place, &["commit", "-qm", "squashed and edited"]);
-    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted()).unwrap_err();
+    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap_err();
     assert!(e.contains("squashed and edited"), "{e}");
 }
 
@@ -1049,12 +1093,20 @@ fn a_required_review_path_matches_its_files() {
     assert!(ops::under("src/a.rs", &slash));
 }
 
-/// The "you are the coordinator" line names the place and the rules, and no turn budget yet (nothing acts on it here).
+/// The "you are the coordinator" line names the place, the rules and the turn budget the turnover enforces (none: no
+/// sentence).
 #[test]
-fn the_coordinator_line_says_no_turn_budget_yet() {
+fn the_coordinator_line_says_the_turn_budget_and_nothing_without_one() {
     let line = ops::coordinator_line("nunchiro", &Place::default(), Path::new("/p"));
     assert!(
-        line.contains("coordinator of nunchiro") && !line.contains("turn budget"),
+        line.contains("coordinator of nunchiro")
+            && line.contains("Your turn budget is 150 turns; then a fresh session takes over with a checked handoff."),
         "{line}"
     );
+    let none = Place {
+        turn_budget: 0,
+        ..Place::default()
+    };
+    let line = ops::coordinator_line("nunchiro", &none, Path::new("/p"));
+    assert!(!line.contains("turn budget"), "{line}");
 }

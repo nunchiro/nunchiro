@@ -726,7 +726,13 @@ pub(crate) fn serve(
             )?;
             let commit = String::from_utf8_lossy(&head).trim().to_string();
             let granted = granted_of(&ledger, &place)?;
-            goal::reviewed(&place, d.base.as_deref(), &commit, &granted)?;
+            goal::reviewed(
+                &place,
+                d.base.as_deref(),
+                &commit,
+                &granted,
+                rules.unattended == "act",
+            )?;
             let judged = {
                 let name = place.file_name().unwrap_or_default().to_string_lossy();
                 let log = home.join("judge").join(format!("goal-{name}.log"));
@@ -1153,7 +1159,31 @@ pub(crate) fn serve(
                 return Err("this task uses no worktree: there is nothing to merge (close it with `task done`)".into());
             }
             // Never a card for files no review saw: the state is read now, from the files as they are.
-            let view = views(registry, &home, vec![task])?.remove(0);
+            let mut view = views(registry, &home, vec![task])?.remove(0);
+            // A no-card yes is said again only while the user's rules still give that route here (the checkout may be on
+            // another branch now): otherwise it goes, and the rules in force decide afresh.
+            if let Some(MergeOk {
+                into: Some(into),
+                pr,
+                ..
+            }) = &view.task.merge
+            {
+                let rules = ledger.place(&view.task.place);
+                let stored = if *pr {
+                    Route::PullRequest(into.clone())
+                } else {
+                    Route::Merge(into.clone())
+                };
+                let now = merge_route(
+                    &rules,
+                    checkout_branch(&view.task.place),
+                    has_remote(&view.task.place),
+                );
+                if now != stored {
+                    ledger.merge_no(&view.task.id, crate::queue::now_ms())?;
+                    view = views(registry, &home, vec![named(&ask.id)?])?.remove(0);
+                }
+            }
             // The user's required review paths, whatever the way: work that touches one merges only after a passed
             // review of these very files, on every route.
             let required = ledger.place(&view.task.place).review_paths;
@@ -1258,14 +1288,31 @@ pub(crate) fn serve(
                         ));
                     }
                 }
-                let (into, pr) = match &route {
-                    Route::Merge(b) => (b.clone(), false),
-                    Route::PullRequest(b) => (b.clone(), true),
-                    Route::Card => unreachable!("a card has no line"),
-                };
-                ledger.merge_granted(&view.task.id, &revision, &into, pr, now)?;
-                crate::events::tasks(&view.task.place);
-                return Ok(crate::api::Reply::Text { text: line });
+                // The judge may have run for minutes: the rules and the checkout are read again, and only the route they
+                // still give is stored. Changed to the card, the card is raised below; changed to another route, the
+                // coordinator asks again.
+                let rules_now = ledger.place(&view.task.place);
+                let route_now = merge_route(
+                    &rules_now,
+                    checkout_branch(&view.task.place),
+                    has_remote(&view.task.place),
+                );
+                if route_now == route {
+                    let (into, pr) = match &route {
+                        Route::Merge(b) => (b.clone(), false),
+                        Route::PullRequest(b) => (b.clone(), true),
+                        Route::Card => unreachable!("a card has no line"),
+                    };
+                    ledger.merge_granted(&view.task.id, &revision, &into, pr, &rules_now, now)?;
+                    crate::events::tasks(&view.task.place);
+                    return Ok(crate::api::Reply::Text { text: line });
+                }
+                if route_now != Route::Card {
+                    return Err(format!(
+                        "the user's rules or the checkout changed while the judge ran: nothing was merged; ask to merge task {} again",
+                        view.task.id
+                    ));
+                }
             }
             let session = who.session.clone().unwrap_or_default();
             lock()?.ask_merge(&session, &view.task, &revision)?;
@@ -1439,7 +1486,7 @@ pub(super) fn touched(task: &Task, paths: &[String]) -> Vec<String> {
 }
 
 /// Whether `file` (repo-relative) is one of `paths` or inside one.
-pub(super) fn under(file: &str, paths: &[String]) -> bool {
+pub(crate) fn under(file: &str, paths: &[String]) -> bool {
     paths.iter().any(|p| {
         let p = p.trim_end_matches('/');
         file == p
@@ -1452,8 +1499,11 @@ pub(super) fn under(file: &str, paths: &[String]) -> bool {
 /// The room line a session gets when the user names it the coordinator: its place, the rules and where to start. The
 /// turn budget joins it with the turnover that acts on it.
 pub(crate) fn coordinator_line(name: &str, p: &Place, project: &Path) -> String {
+    let budget = crate::team::turnover::budget_line(Some(p.turn_budget).filter(|b| *b > 0))
+        .map(|l| format!(" {l}"))
+        .unwrap_or_default();
     format!(
-        "The user made this session the coordinator of {name}. {} Run `nunchiro task list` first.",
+        "The user made this session the coordinator of {name}. {}{budget} Run `nunchiro task list` first.",
         rule_sentences(p, project)
     )
 }

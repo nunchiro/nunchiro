@@ -2984,6 +2984,20 @@
           "minimum": 0,
           "type": "integer"
         },
+        "detail": {
+          "description": "The muted detail after the text (\"review passed\", the review's first words).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entry": {
+          "description": "A failed run's schedule, for its Pause.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "group": {
           "type": "string"
         },
@@ -2994,7 +3008,7 @@
           ]
         },
         "kind": {
-          "description": "The owner item's kind (`stall`, `schedule`, `tidy`, `loop`, `bot`, `role`), for the line's press.",
+          "description": "The owner item's kind (`stall`, `schedule`, `tidy`, `loop`, `loop_overdue`, `bot`, `role`), for the line's press.",
           "type": [
             "string",
             "null"

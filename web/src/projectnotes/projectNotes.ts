@@ -52,6 +52,12 @@ export function useProjectNotes(projects: string[]) {
 }
 export const useNotesNow = () => useSyncExternalStore(sub, () => notes);
 export const useNotesOff = () => useSyncExternalStore(sub, () => off);
+/** The shell's link to the notes: it hands them the owner cards (design first's card shows in the coordinator's chat)
+ *  and gets back the places whose notes are off (the place menu's Turn on follows them). */
+export function useNotesBridge(ownerList: import('../types').Decision[]) {
+  useEffect(() => setOwnerItems(ownerList), [ownerList]);
+  return useNotesOff();
+}
 
 /** The centre tab's id (as the Schedules tab: in no project's tab list). */
 export const NOTES_TAB = 'notes:';

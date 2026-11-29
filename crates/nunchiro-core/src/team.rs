@@ -282,10 +282,8 @@ pub enum Op {
         #[serde(default)]
         change: Option<memory::Change>,
     },
-    /// Night tidy's card: each bot's waiting part and the Memory group's numbers. `apply`, by bot id: its checked
-    /// lines are kept (`Memory::apply_tidy`) and the card that names only applied bots goes.
+    /// Night tidy's card: each bot's waiting part and the numbers; `apply` (none: a read) keeps each bot's checked lines.
     MemoryTidy {
-        #[serde(default)]
         apply: Option<std::collections::BTreeMap<String, memory::tidy::Checked>>,
     },
     /// A new bot in one step (`bots::first`): a name and one sentence. The rest has a default the owner may change:
@@ -1989,15 +1987,14 @@ mod chief;
 mod memory;
 pub(crate) use bots::offered;
 pub use bots::{Bot, Face, First, ModelRule, Seat, V1, face_of};
-pub(crate) use memory::check_settings as check_memory_settings;
 #[cfg(test)]
 pub(crate) use memory::tidy::night as memory_night;
-pub(crate) use memory::tidy::spawn as tidy_spawn;
-pub use memory::tidy::{Part as TidyPart, Stats as TidyStats};
 pub use memory::{
     Added, Change, Fact, KEEP_DAYS, MEMORY_KEY, Memory, NotKept, Proposal, SavedCopy,
     Settings as MemorySettings, Source, View as MemoryView, mark_outside, outside, outside_of,
+    tidy::{Part as TidyPart, Stats as TidyStats},
 };
+pub(crate) use memory::{check_settings as check_memory_settings, tidy::spawn as tidy_spawn};
 
 #[cfg(test)]
 mod tests;

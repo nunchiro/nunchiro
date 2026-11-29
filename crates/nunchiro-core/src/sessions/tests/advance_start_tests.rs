@@ -1464,7 +1464,8 @@ fn the_other_family_reviewer_is_read_only_beside_a_live_writer() {
             &session.label,
             AgentKind::Codex,
             &session.args,
-            crate::queue::now_ms()
+            crate::queue::now_ms(),
+            None
         ),
         "the Codex Reviewer is noted as read-only by its role: {session:?}"
     );

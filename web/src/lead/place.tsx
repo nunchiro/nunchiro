@@ -130,7 +130,10 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
               <option value="default">{place?.judge_found ?? t('lead.rules.none')}</option>
               {place?.judge_found && <option value="none">{t('lead.rules.none')}</option>}
               {judge === 'custom' && <option value="custom">{place?.judge}</option>}
-              <option value="type">{t('lead.rules.custom')}</option>
+              {/* An action, not a value: it opens the field (the reset walk changes values only). */}
+              <option value="type" data-action>
+                {t('lead.rules.custom')}
+              </option>
             </Select>
           )
         }
@@ -276,8 +279,9 @@ function JudgeField({ t, start, done }: { t: T; start: string; done: (text: stri
       maxLength={300}
       value={text}
       onChange={(e) => setText(e.target.value.replace(/\n/g, ' '))}
-      onBlur={() => done(text)}
-      onKeyDown={(e) => (e.key === 'Enter' ? done(text) : e.key === 'Escape' && (e.stopPropagation(), done(null)))}
+      // Leaving the field as it opened (Custom… picked, nothing typed) changes nothing, as Esc: it is no new judge.
+      onBlur={() => done(text.trim() === start.trim() ? null : text)}
+      onKeyDown={(e) => (e.key === 'Enter' ? done(text.trim() === start.trim() ? null : text) : e.key === 'Escape' && (e.stopPropagation(), done(null)))}
     />
   );
 }

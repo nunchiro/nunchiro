@@ -6794,6 +6794,12 @@
           "description": "Ticket 1081: the core nudges stalled seats, raises their card and wakes the lead (advance.rs). Off: it does nothing.\nLeft out while on, so a place reads as before the setting (tests/ledger.rs).",
           "type": "boolean"
         },
+        "context_handover": {
+          "description": "Percent of its context at which a coordinator hands over the same way (`turnover::CONTEXT_HANDOVERS`; 0 off).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "coordinator": {
           "description": "The session that coordinates this place (`task coordinator <session>`), the user's choice alone. Absent: the\nplace's lead bot, when it has one, coordinates (places from before the setting read so).",
           "type": [

@@ -3,7 +3,7 @@ use super::*;
 
 /// The choices of `Place.turn_budget` (0: no budget), and its default.
 pub const TURN_BUDGETS: [u32; 4] = [100, 150, 300, 0];
-pub(super) const TURN_BUDGET: u32 = 150;
+const TURN_BUDGET: u32 = 150;
 pub(super) fn budget_default() -> u32 {
     TURN_BUDGET
 }

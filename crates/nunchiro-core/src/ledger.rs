@@ -20,7 +20,7 @@ pub(crate) use ops::under;
 mod defaults;
 mod staff; // a place's defaults and their serde helpers
 pub use defaults::{SAFETY_LIMIT, TURN_BUDGETS};
-use defaults::{TURN_BUDGET, budget_default, card, is_budget_default, is_card, is_on, on};
+use defaults::{budget_default, card, is_budget_default, is_card, is_on, on};
 mod writers; // one writer per task and the hidden safety limit
 pub(crate) use ops::*;
 use staff::known_account;

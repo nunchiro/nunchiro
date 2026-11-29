@@ -614,6 +614,8 @@
  "task {}'s review was by the place's coordinator or the task's lead: its review would be its own; another session reviews it": "agent: only a coordinator's `nunchiro task assign|pass|merge` gets it; the window starts no seat and sends no review or merge",
  "more than {} commits came since the commit the user last accepted": "agent: only a coordinator's `nunchiro task goal-done` and its direction draft read it; the window's Start reads the draft the core already made",
  "a goal end card takes allow_once or deny": "guard: the goal end card's buttons send only allow_once or deny (lead/CapCard.tsx), so it does not trip",
+ "the plugin-skills folder is a link or a file": "internal: a Claude start's plugin skills copy (plugins/skills.rs), written to the core log; the start goes on without them",
+ "the skills copy could not be put in place": "internal: a Claude start's plugin skills copy (plugins/skills.rs), written to the core log; the start goes on without them",
  "a mention trigger asks first: anyone can mention you": "guard: a request-shape check of Add trigger; the window's form sends only Ask me first for a mention trigger",
  "not a memory request": "agent: only a bot's seat sends `nunchiro memory` (its own memory); no window request reads or changes memory yet",
  "memory belongs to a bot: only a bot's seat reads or writes it": "agent: only a bot's seat sends `nunchiro memory` (its own memory); no window request reads or changes memory yet",

@@ -557,6 +557,14 @@ impl Sessions {
         }
         Ok(())
     }
+    /// A start takes a staffing note (`take_staffed`) only from a session this core holds, the one that planned it: a
+    /// caller the core does not hold (the user, an outside token, a session relayed from another Mac) never takes one.
+    pub(super) fn start_takes_note(&self, task: &str, launch: &Launch, caller: &str) -> bool {
+        let (label, kind, args) = (&launch.start.label, launch.start.kind, &launch.start.args);
+        self.entries.contains_key(caller)
+            && !crate::roles::of(&self.home, label).1
+            && crate::ledger::take_staffed(task, label, kind, args, queue::now_ms(), Some(caller))
+    }
     /// An agent start in a task's worktree (`in_task`), whoever's side starts it: one writer per task and the hidden
     /// safety limit. A seat is read-only only when its launch is (`roles::read_only_args`), or when the core staffed it
     /// from a role that does not write (`take_staffed`): never by its name alone. Whether it is read-only.
@@ -565,14 +573,11 @@ impl Sessions {
         ledger: &crate::ledger::Ledger,
         launch: &Launch,
         in_task: Option<&(crate::ledger::Task, PathBuf)>,
+        caller: &str,
     ) -> Result<bool, String> {
         let label = &launch.start.label;
         let read_only = crate::roles::launched_read_only(launch.start.kind, &launch.start.args)
-            || in_task.is_some_and(|(t, _)| {
-                let (kind, args) = (launch.start.kind, &launch.start.args);
-                !crate::roles::of(&self.home, label).1
-                    && crate::ledger::take_staffed(&t.id, label, kind, args, queue::now_ms())
-            });
+            || in_task.is_some_and(|(t, _)| self.start_takes_note(&t.id, launch, caller));
         let Some((task, cwd)) = in_task else {
             return Ok(read_only);
         };
@@ -662,7 +667,7 @@ impl Sessions {
                 crate::ledger::budget::agent_gate(&ledger.place(&place), queue::now_ms())?;
             }
         }
-        let read_only = self.task_start_gate(&ledger, launch, in_task.as_ref())?;
+        let read_only = self.task_start_gate(&ledger, launch, in_task.as_ref(), &caller.id)?;
         // Codex security look P2: the line is the audit of the start, so it is written first and a refused write
         // (a full room) refuses the start.
         if let Some(account) = &lead_line {
@@ -676,7 +681,12 @@ impl Sessions {
                 ledger.seat_as(&t.id, &child.id, label, Some(cwd), now, &live, read_only)
             });
             match seated {
-                Some(Ok(task)) => crate::events::tasks(&task.place),
+                Some(Ok(task)) => {
+                    if let Err(e) = ledger.seat_kind(&child.id, child.kind) {
+                        eprintln!("ledger seat agent not recorded: {e}");
+                    }
+                    crate::events::tasks(&task.place)
+                }
                 None => {}
                 Some(Err(e)) => eprintln!("ledger seat not recorded: {e}"),
             }

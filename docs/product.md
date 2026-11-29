@@ -25,7 +25,7 @@ for everything waiting on you, a lead with a team, standing bots, handoff to a n
 
 | Peer | What it is | Where Nunchiro differs |
 |---|---|---|
-| Orca | Electron workspace, richest design tools | Much lighter (Orca 1,091 MB measured, docs/research/landscape.md; Nunchiro idle 282 MiB); one approval queue across agent kinds; asks before outward actions for every agent |
+| Orca | Electron workspace, richest design tools | Much lighter (Orca 1,091 MB measured, docs/research/landscape.md; Nunchiro 344 MiB with 20 shell sessions, docs/measure/results-2026-11-26.json, a floor with no agent session); one approval queue across agent kinds; asks before outward actions for every agent |
 | T3 Code | Electron + Node, orchestrator, ACP registry | Native core and real terminals; T3 defaults to full access with no outward gate (packages/contracts/src/providerPolicy.ts:32) |
 | herdr | Rust TUI multiplexer | A GUI with chat, files, diff and cards per session, not only panes |
 | Claude Desktop | Anthropic's chat app with a Code tab | Used alongside it, not instead: Claude Desktop for conversation and planning, Nunchiro to run and watch many coding agents of several kinds in one window |
@@ -40,11 +40,15 @@ for everything waiting on you, a lead with a team, standing bots, handoff to a n
 
 ## Measured so far
 
-From the official scorecard (docs/measure/scorecard.html, main a04c8ec8f, 2026-11-26):
+From the scorecard run of 2026-11-26 on commit c5cd98879 (Mac16,10, 5 repeats, medians;
+docs/measure/results-2026-11-26.json, scored in docs/measure/scorecard.html under rubric v2):
 
-- Warm launch 0.47 s, cold launch 1.15 s, core start 0.19 s, send to agent 4.1 ms (p15 Speed 98).
-- Idle memory 282 MiB, idle CPU 2.5 % (p14).
-- Outward approval covers Claude, Codex and ACP sessions (p25 SE3 pass).
-- Peer tasks in docs/measure/tasks.json: first-use and usability step counts against the best peer (p13, p04).
+- Restored launch (20 sessions and a 5,000-event conversation) 0.524 s, cold launch 1.14 s, core start 0.079 s
+  (p15 Speed 69). The same day, launch to a window measured 1.05 s for Orca and 1.39 s for T3 Code (docs/measure/parts.json
+  notes); that is a floor for the peers, who restored nothing.
+- Growth per session: memory -0.42 MiB, sessions.json 1.27 KiB, snapshot 0.68 KiB (p14).
+- Idle memory 283 MiB and idle CPU 0.96 % with 5 shell sessions: a floor only, since the rubric asks for 5 real agent
+  sessions, which this run did not measure.
 
-Not yet measured: missed questions per day and agent wait time, which would show the "nothing missed" claim directly.
+Not yet measured: idle cost with real agent sessions, the peer tasks timed in the running apps, missed questions per
+day and agent wait time, which would show the "nothing missed" claim directly.

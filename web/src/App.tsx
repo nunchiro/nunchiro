@@ -1,4 +1,5 @@
 // Window shell (spec Window (v1a), R8 final): left icon bar | left sidebar | centre | right icon bar.
+import { useNotesBridge } from './projectnotes/projectNotes';
 import { lineError, OwnWords, rawError, type Note } from './errors';
 import { PermissionSheet } from './approval/PermissionSheet';
 import { usePluginCommands, withPluginKeys } from './plugins/commands';
@@ -22,7 +23,6 @@ import { QuickOpen } from './files/QuickOpen';
 import { useRegistry } from './features/registry';
 import { Tooltip } from './Tooltip'; // v1a-65
 import { ContextMenu } from './menu/ContextMenu'; // V2-6a
-import { useTheme } from './themes/apply';
 import { MigrationToast } from './settings/migration/MigrationToast'; // needs 150
 import { CoreKept } from './chrome/CoreKept'; // F24
 import { CloseNotice, QuitDialog } from './settings/lifetime/QuitDialog';
@@ -105,59 +105,13 @@ import { ComposerWidget, insertQuote } from './chat/ComposerWidget'; // needs 18
 import { CentreView, place } from './chrome/CentreView'; // needs 183
 import { StatusBar } from './chrome/StatusBar'; // needs 183
 import { buildCommands } from './chrome/commands'; // needs 183
+import { BootStandIn, standIn } from './chrome/BootStandIn';
+import { useTheme } from './themes/apply';
 export { emitQueueFocus } from './decisions/useDecisionJump';
 import './pane/browser/view/browser-view.css'; // ticket 379: the startup failure uses its failed-load surface
 import { useCacheTrack } from './tree/CacheTimer'; // ticket 257
 import './palette.css'; // the palette's scope chips and session row
 import './pr/pr.css'; // V2.5-8: the PR view dialog (PrChip.tsx is loaded by node tests, so the sheet loads here)
-
-// Ticket 379: the shell's boot when it could not reach or replace the core. `failed` exists only on that boot. Ticket 425:
-// `waiting` only on the one saying the core is still starting, no attempt having failed yet. Ticket 430: `failed` is a
-// failure kind (main.rs `Failed`); the window shows only that kind's fixed message, never a raw reason.
-type StandIn = { failed?: string; waiting?: boolean };
-const FAIL_NOTE = {
-  start: 'shell.boot.fail.start',
-  cli: 'shell.boot.fail.cli',
-  refused: 'shell.boot.fail.refused',
-  timeout: 'shell.boot.fail.timeout',
-} as const;
-// Anything else (an older shell's raw reason) gets the generic start message.
-const failNote = (kind: string) => (Object.hasOwn(FAIL_NOTE, kind) ? FAIL_NOTE[kind as keyof typeof FAIL_NOTE] : FAIL_NOTE.start);
-const standIn = (boot?: Boot) => {
-  const b = boot as (Boot & StandIn) | undefined;
-  return b?.failed || b?.waiting ? { failed: b.failed, waiting: !!b.waiting } : null;
-};
-
-// The Browser pane's failed-load surface. A swap can outlast the shell's patience, so a boot arriving later replaces this.
-// Ticket 425: while the core is only slow to start it says so, as a status: no "Can't load", no alert.
-function BootStandIn({ first }: { first: StandIn }) {
-  const { settings, t } = useAppSettings();
-  useTheme(settings);
-  const [shown, setShown] = useState(first);
-  useEffect(() => {
-    const heard = () => {
-      const next = standIn(window.__NUNCHIRO__);
-      if (next) setShown(next);
-      else location.reload();
-    };
-    window.addEventListener('nunchiro:boot', heard);
-    return () => window.removeEventListener('nunchiro:boot', heard);
-  }, []);
-  const failed = shown.failed;
-  return (
-    <div className="bview">
-      <div className="bfail" role={failed ? 'alert' : 'status'} data-state={failed ? 'failed' : 'waiting'}>
-        <div className="bfail-title">{failed ? t('browserPane.fail.other') : t('shell.boot.starting')}</div>
-        <div className="bfail-note">{t(failed ? failNote(failed) : 'shell.boot.startingNote')}</div>
-        <div className="bfail-acts">
-          <button type="button" className="btn" onClick={() => location.reload()}>
-            {t('browserPane.retry')}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 export function App({ core, boot }: { core: CoreClient; boot: Boot }) {
   const first = standIn(boot);
@@ -539,10 +493,11 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   // Ticket 570 and 377 (F4): while the modifiers of a jump key are held for 200 ms, the tabs and tree rows show ⌘1-9 and the project rows ⌃1-9 (the real bindings).
   useHeldKeys(bindings);
   const registryVersion = useRegistry(); // ticket 170: a page registered later adds its palette entries
+  const notesOff = useNotesBridge(ownerList); // project notes: the owner cards they show, and the places whose notes are off
   const commands: Command[] = useMemo(
     () => buildCommands({ ordered, board, ownerList, current, t, openSideChat, setPalette, setQuickOpen, setOverlay, overlay, open, openStarted, setActive, setSettings, setHints, toSink, setArmed, setHelpNow, setCopyId, active, editing, setZoom, focusedZone, paneApi, sessions, stop, cycle, setRenaming, closeTab, tabs: pj.visible, selectProject, selected: pj.selected, closeTabs, reopen, canReopen, shift, jump, back, lastTab, lastNext, onAction, setQuit, sideChats, setTermComposer, setComposerHidden, composer, steerNow, backgroundSend, openCmd, otherBar, removeIcon, stepSidebarW, resume, bars, paneSession, paneState, foldKey, toggleBoard, setSearchFocus, setSessionsAsk, core, setPaneNote, fold, toggleSide, foldOf, arrange, update, finish, setMessage,  splitRef, setSettingsFocus, pt, wt, projectList, team, notify }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ordered, board, ownerList, tabs, pj.visible, pj.selected, projectPaths, canReopen, active, open, onAction, editing, layout, finish, runOp, store, current /* v1b-03 */, bars /* v1a-48 */, fold.folded.join('\n') /* v1a-60 */, diff, pt.tree, pt.menuProject, pt.edit, pt.setAsk, pt.setPicking, wt.list, wt.selected, sideChats, t, registryVersion /* ticket 170 */, overlay /* v25f */, team /* ticket 990 */],
+    [notesOff, ordered, board, ownerList, tabs, pj.visible, pj.selected, projectPaths, canReopen, active, open, onAction, editing, layout, finish, runOp, store, current /* v1b-03 */, bars /* v1a-48 */, fold.folded.join('\n') /* v1a-60 */, diff, pt.tree, pt.menuProject, pt.edit, pt.setAsk, pt.setPicking, wt.list, wt.selected, sideChats, t, registryVersion /* ticket 170 */, overlay /* v25f */, team /* ticket 990 */],
   );
   const plugins = usePluginCommands({ core, t, open: palette, current, composer, note: setPaneNote });
   const pluginCommands = plugins.commands;

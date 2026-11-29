@@ -261,6 +261,15 @@ pub enum Op {
         session: String,
         how: turnover::How,
     },
+    /// Project notes (project_notes.rs): the notes of those of `projects` that have them, for the tree row and the tab.
+    NotesRead {
+        projects: Vec<PathBuf>,
+    },
+    /// Project notes, for the place: `undo`, `on` (Turn on), `approve` (the direction) or `just-do-it`.
+    Notes {
+        what: String,
+        project: PathBuf,
+    },
     /// Ticket 992 rule 6: the user picked a level on a seat's row. The running seat does not change; the level is
     /// kept for the teammate's next task (`None` takes the pick back). The window then offers the lesson as a note
     /// through the note path (`note keep`), so the place's lead reads it in its next brief.
@@ -633,9 +642,7 @@ impl Team {
         let first = first.filter(|f| task.is_none() && !f.wrote);
         // A project lead's rules are the user's switchboard, in words (`ledger::rule_sentences`).
         let rules = match (&mate.project, self.dir.parent()) {
-            (Some(p), Some(home)) if mate.lead => {
-                turnover::rules_with_budget(&crate::ledger::Ledger::open(home), p)
-            }
+            (Some(p), Some(home)) if mate.lead => crate::project_notes::lead_rules(home, p),
             _ => String::new(),
         };
         let prompt = brief_text(
@@ -804,8 +811,10 @@ fn brief_text(
             format!(
                 "- The user talks to you; you coordinate the project's work. How you plan and split it is yours (`nunchiro skill get orchestration` has steps and templates if you want them).\n\
                  - The user's rules here (Settings > Team > How this place works): {rules}\n\
+                 - {}\n\
                  - Answer your workers' questions yourself when the project's rules or the user's words settle them. Ask the user only what the user must decide (goals, scope, a merge).\n\
-                 - Keep one board card per part (`nunchiro board`), so the user sees who works and who waits."
+                 - Keep one board card per part (`nunchiro board`), so the user sees who works and who waits.",
+                guide::ONE_WRITER
             )
         } else {
             "- The user talks to you; you run the Home assistants. Pass each request to the assistant whose job covers it, collect what they report, and give the user one short answer.\n\
@@ -1020,6 +1029,22 @@ pub(crate) fn check_workers(value: &serde_json::Value) -> Result<(), String> {
         .map_err(|e| format!("{WORKERS_KEY}: {e}"))
 }
 
+/// Ticket 1002 lane 1 (Fable review R5): a seat the owner left open in "Full access, shell included" takes no work it
+/// did not open itself: a brief read with nobody present never runs where the shell asks nothing. The schedule's row
+/// shows this line.
+fn shell_refuses(opener: &Opener, session: &crate::api::Session, name: &str) -> Result<(), String> {
+    if !matches!(
+        opener,
+        Opener::Window | Opener::WindowAnyway | Opener::Fresh(..) | Opener::Undo(..)
+    ) && session.home_mode.as_deref() == Some("full-access-shell")
+    {
+        return Err(format!(
+            "{} is open in Full access, shell included; the scheduled or lead task did not run (close the seat or pick another mode)",
+            name
+        ));
+    }
+    Ok(())
+}
 /// Ticket 990: one seat, one session. An open seat is returned as it is (with `task`, the task alone is sent to it);
 /// else a session starts in the teammate's folder with its agent, model and name, is marked as its seat, and gets
 /// the brief as its first prompt. The teammate is read as it is now, outside the registry lock.
@@ -1141,23 +1166,14 @@ pub(crate) fn open_seat(
         {
             return Ok(None);
         }
-        // Ticket 1002 lane 1 (Fable review R5): a seat the owner left open in "Full access, shell included" takes no
-        // work it did not open itself: a brief read with nobody present never runs where the shell asks nothing. The
-        // schedule's row shows this line.
-        if !matches!(
-            opener,
-            Opener::Window | Opener::WindowAnyway | Opener::Fresh(..) | Opener::Undo(..)
-        ) && session.home_mode.as_deref() == Some("full-access-shell")
-        {
-            return Err(format!(
-                "{} is open in Full access, shell included; the scheduled or lead task did not run (close the seat or pick another mode)",
-                mate.name
-            ));
-        }
+        shell_refuses(&opener, &session, &mate.name)?;
         if replace && session.level != level && sessions.seat_idle(seat) {
             return Ok(None);
         }
         if let Some(task) = task {
+            if let Opener::Lead(caller) = &opener {
+                crate::project_notes::hold_for(sessions, &caller.id, &session.project)?;
+            }
             // A scheduled task to an open seat: marked first, as a new seat is (below).
             if let Opener::Schedule(schedule, _) = &opener {
                 sessions.scheduled_run(seat, schedule);
@@ -1514,6 +1530,22 @@ pub(crate) fn fresh_lead(
     Ok(opened)
 }
 
+/// The team as the window lists it: its teammates (`made`: the one just made), bots, home and coordinators.
+fn team_listed(
+    team: &Team,
+    home: &Path,
+    teammates: Vec<Teammate>,
+    made: Option<String>,
+) -> Result<Reply, String> {
+    Ok(Reply::Team {
+        teammates,
+        bots: team.bots()?,
+        home: team.home(),
+        made,
+        coordinators: crate::ledger::Ledger::open(home).coordinator_map(),
+        gone: crate::ledger::Ledger::open(home).coordinators_gone(),
+    })
+}
 /// The window's team ops.
 pub fn window(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
@@ -1521,16 +1553,7 @@ pub fn window(
     op: Op,
 ) -> Result<Reply, String> {
     let team = Team::open(home);
-    let listed_with = |teammates: Vec<Teammate>, made: Option<String>| {
-        Ok(Reply::Team {
-            teammates,
-            bots: team.bots()?,
-            home: team.home(),
-            made,
-            coordinators: crate::ledger::Ledger::open(home).coordinator_map(),
-            gone: crate::ledger::Ledger::open(home).coordinators_gone(),
-        })
-    };
+    let listed_with = |teammates, made| team_listed(&team, home, teammates, made);
     let listed = |teammates: Vec<Teammate>| listed_with(teammates, None);
     match op {
         // Ticket 1130 C7: Quick setup on a Mac with no agent history starts the first session in this folder, before any
@@ -1705,6 +1728,10 @@ pub fn window(
             fresh_lead(registry, &id, how, HANDOVER_WAIT).map(Opened::reply)
         }
         Op::TeamTurnover { session, how } => turnover::window(registry, &session, how),
+        Op::NotesRead { projects } => Ok(crate::project_notes::read_many(home, &projects)),
+        Op::Notes { what, project } => {
+            crate::project_notes::window(registry, home, &what, &project)
+        }
         Op::TeamBrief { id } => {
             team.brief(&id, None)
                 .map(|(teammate, project, prompt)| Reply::TeamBrief {
@@ -1725,6 +1752,7 @@ pub(crate) use handover::*;
 mod secrets;
 pub(crate) use secrets::*;
 mod chief;
+pub(crate) mod guide;
 mod memory;
 mod quote;
 use quote::{quote, quote_cut, quote_text};

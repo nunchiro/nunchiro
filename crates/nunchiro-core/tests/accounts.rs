@@ -1193,6 +1193,7 @@ fn end(core: &Core, id: &str) {
                 id: id.into(),
                 text: text.into(),
                 composer: false,
+                unheard: false,
                 seen: vec![],
             },
         );

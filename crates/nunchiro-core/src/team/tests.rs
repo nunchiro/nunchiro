@@ -285,18 +285,26 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
         "Small fixes: you may make them yourself on your own branch.",
         "Merging into main asks the user",
         "Only the user changes these rules",
+        "One writer per task.",
+        "the parts are independent, each part has its own tests, the parts touch different files, and no part needs another's result",
+        "Read-only scouts, reviewers and verifiers may run in parallel freely.",
+        "runs on another model family than the task's writer",
+        "a writer never reviews its own task",
     ] {
         assert!(main.contains(part), "{part} missing in:\n{main}");
     }
     // A rule the user changes is the brief's next sentence.
     crate::ledger::Ledger::open(&home)
         .set_rule(&project, |p| {
-            crate::ledger::rule(p, "small-fixes", "off", None)
+            crate::ledger::rule(p, "small-fixes", "off", None)?;
+            crate::ledger::rule(p, "reviewer-family", "off", None)
         })
         .unwrap();
     let (_, _, main) = team.brief(&id("Main"), None).unwrap();
     assert!(
-        main.contains("Small fixes go to a task like any other work."),
+        main.contains("Small fixes go to a task like any other work.")
+            && main.contains("runs on the Reviewer role's own agent")
+            && !main.contains("another model family"),
         "{main}"
     );
     assert!(main.contains("No standing teammate yet"), "{main}");
@@ -2191,6 +2199,7 @@ fn window_ops_parse_and_agents_cannot_send_them() {
     assert!(serde_json::from_str::<crate::api::Request>(r#"{"op":"team_list"}"#).is_err());
 }
 
+mod notes;
 mod one_minute;
 mod turnover;
 

@@ -2414,6 +2414,7 @@ fn a_mode_walk_holds_every_other_input_until_it_ends() {
             text: "typed".into(),
             seen: vec![],
             composer: false,
+            unheard: false,
         })
         .unwrap_err();
     assert!(raw.contains("mode change in progress"), "{raw}");
@@ -2646,6 +2647,7 @@ fn the_hold_lifts_only_after_a_non_skip_mode_is_read() {
             text: "typed".into(),
             seen: vec![],
             composer: false,
+            unheard: false,
         })
         .unwrap_err();
     assert!(refused.contains("mode change in progress"), "{refused}");
@@ -3604,6 +3606,7 @@ fn seat_is_idle_only_after_a_turn_finished_since_its_last_input() {
                 text: text.into(),
                 seen: vec![],
                 composer: false,
+                unheard: false,
             })
             .unwrap();
     };
@@ -4547,6 +4550,7 @@ fn v5_b_a_composer_send_is_queued_behind_a_question_on_the_screen() {
             text: "\x1b[200~Say ready\x1b[201~".into(),
             seen: vec![],
             composer: true,
+            unheard: false,
         })
         .unwrap();
     composer_keys(&mut f, &["enter"], &[]).unwrap();
@@ -4564,6 +4568,7 @@ fn v5_b_a_composer_send_is_queued_behind_a_question_on_the_screen() {
         text: "x".repeat(65537),
         seen: vec![],
         composer: true,
+        unheard: false,
     });
     assert_eq!(big.unwrap_err(), "invalid send text");
     assert_eq!(f.core.entries[&f.id].meta.send_queue.len(), 1);
@@ -4833,6 +4838,7 @@ fn w14_a_question_survives_a_resize_the_agent_did_not_draw_after() {
             text: "\x1b[200~Say ready\x1b[201~".into(),
             seen: pending_ids(&f),
             composer: true,
+            unheard: false,
         })
         .unwrap();
     let seen = pending_ids(&f);
@@ -5285,6 +5291,7 @@ fn p3_the_send_after_an_interrupt_clears_the_restored_prompt_first() {
                 text: "pong".into(),
                 seen: vec![],
                 composer: true,
+                unheard: false,
             })
             .unwrap();
     };
@@ -5870,6 +5877,7 @@ fn t1094_his_own_enter_sends_the_dropped_copy_once() {
                 text: text.into(),
                 seen: vec![],
                 composer: false,
+                unheard: false,
             })
             .unwrap();
     };
@@ -5958,6 +5966,7 @@ fn t1094_a_proven_box_without_a_turn_goes_again() {
                 text: text.into(),
                 seen: vec![],
                 composer: false,
+                unheard: false,
             })
             .unwrap();
     };
@@ -6042,6 +6051,7 @@ fn t1094_his_enter_on_words_that_only_look_like_the_message() {
                 text: text.into(),
                 seen: vec![],
                 composer: false,
+                unheard: false,
             })
             .unwrap();
     };
@@ -6098,6 +6108,7 @@ fn t1094_typed_words_past_the_send_limit_prove_nothing() {
                 text: text.into(),
                 seen: vec![],
                 composer: false,
+                unheard: false,
             })
             .unwrap();
         sent += text.len();
@@ -6197,6 +6208,7 @@ fn t1094_the_window_enter_after_a_cleared_copy_takes_nothing() {
             text: "say hi now".into(),
             seen: seen.clone(),
             composer: true,
+            unheard: false,
         })
         .unwrap();
     f.core
@@ -6742,6 +6754,7 @@ fn screen_hook_never_changes_what_is_typed() {
                 id: f.id.clone(),
                 text: "z".into(),
                 composer: false,
+                unheard: false,
                 seen: vec![],
             })
             .unwrap();
@@ -10668,7 +10681,8 @@ mod gap_tests; // the gap rule
 mod home_lock_tests;
 mod home_tests; // text left in the terminal comes home
 mod lock_followups_tests; // S-m1, Q9 en-b-J7-2, ticket 1002
-mod memory_tests; // a bot's memory marks
+mod memory_tests;
+mod staff_note_tests; // a staffing note is taken only by its planner's own start // a bot's memory marks
 // Ticket 39: a core that starts stopping after the first decision (set by the hook) refuses the hand-off under
 // the lock, before it starts a target or writes any text, both when the target would be reused and when it
 // would start. (The check before the first decision: `http_handoff_refused_while_stopping`.)

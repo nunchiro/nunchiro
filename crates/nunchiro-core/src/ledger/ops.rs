@@ -205,6 +205,22 @@ pub(crate) fn serve(
         }
         _ => None,
     };
+    // Project notes and design first (project_notes.rs): decisions, the roadmap card, design questions, and the
+    // user's approval of a direction.
+    if matches!(
+        ask.operation.as_str(),
+        "decide" | "roadmap" | "design-ask" | "design-approve" | "just-do-it"
+    ) {
+        return crate::project_notes::op(
+            registry,
+            &home,
+            &who,
+            &ask.operation,
+            &ask.text,
+            ask.who.as_deref(),
+            &ask.accept,
+        );
+    }
     let changed: Vec<Task> = match ask.operation.as_str() {
         // Read only: no task is closed from here (`list` closes the merged ones of its own place).
         "list-all" => {
@@ -754,7 +770,8 @@ pub(crate) fn serve(
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
         op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended"
-        | "small-fixes" | "turn-budget" | "run-budget" | "day-budget" | "playbook-file") => {
+        | "small-fixes" | "reviewer-family" | "turn-budget" | "run-budget" | "day-budget"
+        | "playbook-file") => {
             if who.session.is_some() {
                 return Err(RULES_USER_ONLY.into());
             }
@@ -1020,7 +1037,8 @@ pub(crate) fn serve(
             let (label, cwd) = lock()?.seat_place(session, &task.place)?;
             // A seat is read-only only when its launch is, or when the core staffed it from a role that does not write:
             // never by its name alone. One already seated keeps the flag its start recorded.
-            let read_only = lock()?.seat_read_only(&task, session, &label, now);
+            let read_only =
+                lock()?.seat_read_only(&task, session, &label, now, who.session.as_deref());
             let writes = crate::roles::of(&home, &label).1 || !read_only;
             if !writes && leads_it(&task, session)? {
                 return Err(format!(
@@ -1057,7 +1075,7 @@ pub(crate) fn serve(
             if let Some(level) = ask.level {
                 lock()?.role_seat_level(session, level)?;
             }
-            vec![seated]
+            vec![kept_kind(&ledger, &mut *lock()?, session, seated)?]
         }
         verdict @ ("pass" | "changes") => {
             // The task is named, or it is the one the calling seat sits on.
@@ -1260,24 +1278,7 @@ pub(crate) fn serve(
                 // It runs in each worktree at its reviewed commit, sandboxed, never as the owner (judge.rs); files
                 // that moved while it ran are no longer the ones the review and the judge saw.
                 if into_main && let Some(judge) = judge_of(&rules, &view.task.place) {
-                    let trees = view
-                        .task
-                        .worktrees
-                        .iter()
-                        .map(|w| {
-                            crate::process::git_read(
-                                w,
-                                &["rev-parse", "HEAD"],
-                                std::time::Duration::from_secs(10),
-                            )
-                            .map(|o| crate::judge::Tree {
-                                repo: w.clone(),
-                                commit: String::from_utf8_lossy(&o).trim().to_string(),
-                            })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let log = home.join("judge").join(format!("{}.log", view.task.id));
-                    crate::judge::run(&judge, &trees, &home, crate::judge::LIMIT, &log)?;
+                    judge_task(&home, &view.task, &judge)?;
                     if revision_of(&view.task).as_deref() != Some(revision.as_str()) {
                         return Err(format!(
                             "task {}'s files changed while the judge ran: nothing was merged; have them reviewed again",
@@ -1322,16 +1323,12 @@ pub(crate) fn serve(
         // itself, so every start check holds; the seat is recorded there by its name.
         "staff" => {
             decides("staff")?;
-            let task = named(&ask.id)?;
-            return staff_plan(
+            return staff_asked(
                 registry,
                 &home,
-                &task,
-                &ask.text,
-                ask.path.clone(),
-                ask.level,
-                ask.effort.clone(),
-                ask.account.clone(),
+                &named(&ask.id)?,
+                &ask,
+                who.session.as_deref(),
             );
         }
         how @ ("done" | "drop") => {
@@ -1511,6 +1508,69 @@ pub(crate) fn under(file: &str, paths: &[String]) -> bool {
     })
 }
 
+/// The user's judge on `task`'s worktrees at their checked-out commits (judge.rs), its output in `judge/<task>.log`;
+/// a pass is a line of the project notes' progress.
+fn judge_task(home: &Path, task: &Task, judge: &str) -> Result<(), String> {
+    let trees = task
+        .worktrees
+        .iter()
+        .map(|w| {
+            crate::process::git_read(
+                w,
+                &["rev-parse", "HEAD"],
+                std::time::Duration::from_secs(10),
+            )
+            .map(|o| crate::judge::Tree {
+                repo: w.clone(),
+                commit: String::from_utf8_lossy(&o).trim().to_string(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let log = home.join("judge").join(format!("{}.log", task.id));
+    crate::judge::run(judge, &trees, home, crate::judge::LIMIT, &log)?;
+    let line = format!("Judge passed · {}", task.title);
+    crate::project_notes::progress(home, &task.place, &line, "core", false);
+    Ok(())
+}
+
+/// `task staff`: the seat the caller asked for, on the role's own agent.
+fn staff_asked(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    task: &Task,
+    ask: &Ask,
+    by: Option<&str>,
+) -> crate::api::Response {
+    staff_plan(
+        registry,
+        home,
+        task,
+        &ask.text,
+        ask.path.clone(),
+        ask.level,
+        ask.effort.clone(),
+        ask.account.clone(),
+        None,
+        by,
+    )
+}
+
+/// The agent the seated session started as, kept on its seat (`Ledger::seat_kind`) and in the task returned.
+fn kept_kind(
+    ledger: &Ledger,
+    sessions: &mut crate::sessions::Sessions,
+    session: &str,
+    mut seated: Task,
+) -> Result<Task, String> {
+    if let Ok(kind) = sessions.session_of(session).map(|s| s.kind) {
+        ledger.seat_kind(session, kind)?;
+        for s in seated.seats.iter_mut().filter(|s| s.session == session) {
+            s.kind = Some(kind);
+        }
+    }
+    Ok(seated)
+}
+
 /// The room line a session gets when the user names it the coordinator: its place, the rules and where to start. The
 /// turn budget joins it with the turnover that acts on it.
 pub(crate) fn coordinator_line(name: &str, p: &Place, project: &Path) -> String {
@@ -1541,6 +1601,7 @@ pub(crate) fn rule(
     match op {
         "main-ask" => p.ask_main = on_off("asking before merging into main")?,
         "small-fixes" => p.small_fixes = on_off("small fixes")?,
+        "reviewer-family" => p.reviewer_family = on_off("a reviewer from another model family")?,
         "coordinator" => p.coordinator = coordinator,
         // `default`: the project's test command again; an empty judge is none.
         "judge" => {
@@ -1659,6 +1720,7 @@ pub(crate) fn rule_sentences(p: &Place, project: &Path) -> String {
     } else {
         "Small fixes go to a task like any other work.".into()
     });
+    out.push(crate::team::guide::reviewer_family(p.reviewer_family).into());
     out.push(match judge_of(p, project) {
         Some(j) => {
             format!("The judge is `{j}`: work is done only when it passes. You cannot change it.")

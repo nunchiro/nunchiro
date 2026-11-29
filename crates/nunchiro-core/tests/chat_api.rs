@@ -73,6 +73,7 @@ mod no_transcript {
             draft_home: None,
             take_back: false,
             turnover: None,
+            design_first: false,
             ran_mode: None,
             mode_state: None, // CHAT-MODELIST
             parent: None,

@@ -7,6 +7,7 @@ import { ErrorLine } from '../errors';
 import type { T } from '../i18n';
 import type { Session } from '../types';
 import { askCore } from './lead';
+import { notesAct } from '../projectnotes/projectNotes';
 import './turnover.css';
 
 /** The mockup's stroke icons (16-unit), as the tree's own inline icons are drawn. */
@@ -30,6 +31,8 @@ function Note({ t, note }: { t: T; note: string }) {
 /** On the session that took over: one quiet line at the top of its chat. */
 export function TurnoverLine({ t, session }: { t: T; session: Session }) {
   const [open, setOpen] = useState(false);
+  const [undone, setUndone] = useState(false);
+  const [error, setError] = useState<unknown>(null);
   const to = session.turnover;
   if (to?.state !== 'took_over') return null;
   return (
@@ -44,6 +47,18 @@ export function TurnoverLine({ t, session }: { t: T; session: Session }) {
         </span>
       </div>
       {open && <Note t={t} note={to.note} />}
+      {/* The place's first handover started its project notes: said once, with Undo (deletes the files). */}
+      {to.notes_started && !undone && (
+        <div className="to-quiet" role="note" data-notes-started>
+          <span className="in">
+            <span>{t('pnotes.started')}</span>
+            <button type="button" className="to-link" onClick={() => notesAct('undo', session.project).then(() => setUndone(true), setError)}>
+              {t('mw.undo')}
+            </button>
+          </span>
+        </div>
+      )}
+      <ErrorLine t={t} error={error} />
     </div>
   );
 }

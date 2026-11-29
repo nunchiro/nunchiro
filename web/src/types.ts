@@ -54,6 +54,9 @@ export type OwnerAsk =
   // Lead structure stage 1: the place's playbook.toml changed outside Settings; the old rules hold until the yes.
   // `full`: every change, full values; `cut`: `changes` hides or cuts some, so Apply waits for Review all changes.
   | { type: 'playbook'; place: string; text: string; hash?: string; changes: string; full?: string[]; cut?: boolean; unreadable?: boolean }
+  // Project notes: the coordinator's roadmap (Write it or Not now), and design first's one question at a time.
+  | { type: 'roadmap'; place: string; text: string }
+  | { type: 'design'; place: string; question: string; options: string[] }
   // Ticket 1004: the core's own card for a stalled task (two check-ins of its seats with nothing moved, or the same
   // error three times). `seat` is the name of the seat that checked in last (`session_id` its session); deny dismisses.
   | { type: 'stall'; task: string; title: string; place: string; seat: string; error?: string }
@@ -216,6 +219,8 @@ export interface Session {
   take_back?: boolean;
   /** The coordinator's turnover this session shows (team/turnover.rs `Turnover`, snapshot only). */
   turnover?: Turnover;
+  /** Design first (project_notes.rs): this coordinator heard "design it with me first"; no seat starts until the user approves. */
+  design_first?: boolean;
 }
 /** team/turnover.rs `Turnover`: the old session was asked for its handoff note, its check failed, or (on the new session)
  *  it took over. Times in ms. */
@@ -225,7 +230,7 @@ export type Turnover =
   | { state: 'start_failed'; turn: number; asked: number; at: number; reason: string; anyway: boolean }
   | { state: 'past'; turn: number; budget: number }
   | { state: 'failed'; turn: number; asked: number; at: number; written: number | null; missing: string[]; note: string }
-  | { state: 'took_over'; turn: number; anyway: boolean; note: string };
+  | { state: 'took_over'; turn: number; anyway: boolean; note: string; notes_started?: boolean };
 /** One row of a session's send queue or log (delivery.rs `Send`). `sender` is `user`, a session id, `core` or `widget:<name>`. */
 export type SendRow = { id: string; sender: string; at: number; content: string; status: string; submit?: boolean; settle?: string | null; replaced?: { plugin: string; original: string } };
 /** The session's folder was under no git repository when it started (the core's `start_commit`), or is gone from disk

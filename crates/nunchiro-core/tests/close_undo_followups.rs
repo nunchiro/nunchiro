@@ -109,6 +109,7 @@ fn resume_during_pending_close_refused() {
             id: id.clone(),
             text: "x".into(),
             composer: false,
+            unheard: false,
             seen: vec![],
         },
         Request::Label {
@@ -202,6 +203,7 @@ fn resume_during_window_then_undo_no_duplicate_session_id() {
                 id: id.clone(),
                 text: "exit\r".into(),
                 composer: false,
+                unheard: false,
                 seen: vec![],
             },
         );

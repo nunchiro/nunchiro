@@ -291,6 +291,14 @@ struct Runs {
     subjects: BTreeMap<i32, String>,
 }
 type Live = Mutex<Runs>;
+/// A run that ended: its group leaves the live list and its record on disk goes.
+fn forget(live: &mut Runs, pgid: i32, record: Option<&Path>) {
+    live.groups.remove(&pgid);
+    live.subjects.remove(&pgid);
+    if let Some(record) = record {
+        let _ = fs::remove_file(record);
+    }
+}
 fn live() -> &'static Live {
     static LIVE: OnceLock<Live> = OnceLock::new();
     LIVE.get_or_init(Default::default)
@@ -369,6 +377,26 @@ fn kill_group(pgid: i32, limit: Duration) -> bool {
         }
         thread::sleep(Duration::from_millis(1));
     }
+}
+/// Kills the run's group until it is empty, and then until its output pipes reach their end. A pipe ends only once no
+/// process holds it, so that end shows every holder is gone: a member a scan missed (its fork still in flight, so the
+/// kernel did not list it yet) holds them open until it ends, and the group is scanned and killed again until both
+/// readers end. One more scan then kills a member that never held them. False when the group or something holding the
+/// pipes outlives 2 s each.
+fn stop_group<A, B>(pgid: i32, out: &thread::JoinHandle<A>, err: &thread::JoinHandle<B>) -> bool {
+    let limit = Duration::from_secs(2);
+    if !kill_group(pgid, limit) {
+        return false;
+    }
+    let start = Instant::now();
+    while !(out.is_finished() && err.is_finished()) {
+        if start.elapsed() > limit {
+            return false;
+        }
+        kill_group(pgid, Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(5));
+    }
+    kill_group(pgid, Duration::from_millis(100))
 }
 /// F24: the run groups the core at `home` started and has not finished.
 pub fn running(home: &Path) -> usize {
@@ -560,20 +588,18 @@ fn execute(
     unsafe {
         libc::kill(-(pid as i32), libc::SIGKILL);
     }
-    let result = child.wait().map_err(|e| e.to_string());
     // v1b-21: one group kill misses a child whose fork is in flight; kill until the group is empty. Under the live
-    // lock, so `stop_all` never signals a group id the kernel has already given to another process.
-    {
+    // lock, so `stop_all` never signals a group id the kernel has already given to another process; the leader is
+    // reaped only after (the wait above leaves it a zombie), so its pid, the group's id, cannot be given out meanwhile.
+    let emptied = {
         let mut live = live().lock().unwrap_or_else(|e| e.into_inner());
-        let emptied = kill_group(pid as i32, Duration::from_secs(2));
-        live.groups.remove(&(pid as i32));
-        live.subjects.remove(&(pid as i32));
-        if let Some(record) = &record {
-            let _ = fs::remove_file(record);
-        }
-        if !emptied {
-            return Err("sandbox could not stop the run".into());
-        }
+        let emptied = stop_group(pid as i32, &stdout, &stderr);
+        forget(&mut live, pid as i32, record.as_deref());
+        emptied
+    };
+    let result = child.wait().map_err(|e| e.to_string());
+    if !emptied {
+        return Err("sandbox could not stop the run".into());
     }
     let bytes = stdout.join().map_err(|_| "stdout reader failed")?;
     let errors = stderr.join().map_err(|_| "stderr reader failed")?;

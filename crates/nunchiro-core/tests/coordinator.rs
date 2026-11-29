@@ -137,6 +137,7 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
         ("review-paths", "src"),
         ("unattended", "act"),
         ("small-fixes", "off"),
+        ("reviewer-family", "off"),
         ("turn-budget", "none"),
         ("run-budget", "50"),
         ("day-budget", "none"),
@@ -188,15 +189,23 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
             .is_some_and(|e| e.contains("10, 25 or 50")),
         "{wrong}"
     );
+    // "Reviewer from another model family" is on by default, and the user's off is kept and written.
+    assert_eq!(place()["reviewer_family"], Value::Null, "on by default");
+    assert_eq!(
+        user("reviewer-family", "off")["Ok"]["place"]["reviewer_family"],
+        json!(false)
+    );
     let file = proj.join(".nunchiro/playbook.toml");
     let text = fs::read_to_string(&file).unwrap();
     assert!(
         text.contains("into_main_ask = false")
             && text.contains("coordinator_turn_budget = 300")
             && text.contains("goal_run_budget = 10")
-            && text.contains("daily_budget = 0"),
+            && text.contains("daily_budget = 0")
+            && text.contains("reviewer_other_family = false"),
         "{text}"
     );
+    user("reviewer-family", "on");
     // An edit made on disk (as any agent with file access can): the old rules hold, a card asks the user.
     let cards = || {
         raw(&home, owner, json!({"op":"snapshot"}))["Ok"]["owner_decisions"]

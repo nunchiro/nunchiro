@@ -754,7 +754,8 @@ pub(crate) fn serve(
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
         op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended"
-        | "small-fixes" | "turn-budget" | "run-budget" | "day-budget" | "playbook-file") => {
+        | "small-fixes" | "reviewer-family" | "turn-budget" | "run-budget" | "day-budget"
+        | "playbook-file") => {
             if who.session.is_some() {
                 return Err(RULES_USER_ONLY.into());
             }
@@ -1050,7 +1051,7 @@ pub(crate) fn serve(
             )?;
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
             lock()?.seated(session, ask.level)?;
-            vec![seated]
+            vec![kept_kind(&ledger, &mut *lock()?, session, seated)?]
         }
         verdict @ ("pass" | "changes") => {
             // The task is named, or it is the one the calling seat sits on.
@@ -1316,17 +1317,7 @@ pub(crate) fn serve(
         // itself, so every start check holds; the seat is recorded there by its name.
         "staff" => {
             decides("staff")?;
-            let task = named(&ask.id)?;
-            return staff_plan(
-                registry,
-                &home,
-                &task,
-                &ask.text,
-                ask.path.clone(),
-                ask.level,
-                ask.effort.clone(),
-                ask.account.clone(),
-            );
+            return staff_asked(registry, &home, &named(&ask.id)?, &ask);
         }
         how @ ("done" | "drop") => {
             decides("close")?;
@@ -1512,6 +1503,42 @@ pub(crate) fn under(file: &str, paths: &[String]) -> bool {
     })
 }
 
+/// `task staff`: the seat the caller asked for, on the role's own agent.
+fn staff_asked(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    task: &Task,
+    ask: &Ask,
+) -> crate::api::Response {
+    staff_plan(
+        registry,
+        home,
+        task,
+        &ask.text,
+        ask.path.clone(),
+        ask.level,
+        ask.effort.clone(),
+        ask.account.clone(),
+        None,
+    )
+}
+
+/// The agent the seated session started as, kept on its seat (`Ledger::seat_kind`) and in the task returned.
+fn kept_kind(
+    ledger: &Ledger,
+    sessions: &mut crate::sessions::Sessions,
+    session: &str,
+    mut seated: Task,
+) -> Result<Task, String> {
+    if let Ok(kind) = sessions.session_of(session).map(|s| s.kind) {
+        ledger.seat_kind(session, kind)?;
+        for s in seated.seats.iter_mut().filter(|s| s.session == session) {
+            s.kind = Some(kind);
+        }
+    }
+    Ok(seated)
+}
+
 /// The room line a session gets when the user names it the coordinator: its place, the rules and where to start. The
 /// turn budget joins it with the turnover that acts on it.
 pub(crate) fn coordinator_line(name: &str, p: &Place, project: &Path) -> String {
@@ -1542,6 +1569,7 @@ pub(crate) fn rule(
     match op {
         "main-ask" => p.ask_main = on_off("asking before merging into main")?,
         "small-fixes" => p.small_fixes = on_off("small fixes")?,
+        "reviewer-family" => p.reviewer_family = on_off("a reviewer from another model family")?,
         "coordinator" => p.coordinator = coordinator,
         // `default`: the project's test command again; an empty judge is none.
         "judge" => {
@@ -1660,6 +1688,7 @@ pub(crate) fn rule_sentences(p: &Place, project: &Path) -> String {
     } else {
         "Small fixes go to a task like any other work.".into()
     });
+    out.push(crate::team::guide::reviewer_family(p.reviewer_family).into());
     out.push(match judge_of(p, project) {
         Some(j) => {
             format!("The judge is `{j}`: work is done only when it passes. You cannot change it.")

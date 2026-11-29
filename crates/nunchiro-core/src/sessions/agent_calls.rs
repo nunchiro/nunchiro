@@ -557,6 +557,29 @@ impl Sessions {
         }
         Ok(())
     }
+    /// A child started in a task's worktree takes its seat on that task, with the bot and model family the core knows
+    /// it as (`team::track`), in one write; none when no task uses the folder.
+    fn seat_child(
+        &self,
+        ledger: &crate::ledger::Ledger,
+        cwd: &Path,
+        child: &Session,
+        read_only: bool,
+    ) -> Option<Result<crate::ledger::Task, String>> {
+        let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+        let t = ledger.of_worktree(cwd)?;
+        let (now, label, known) = (queue::now_ms(), &child.label, self.seat_bot(&child.id));
+        Some(ledger.seat_as(
+            &t.id,
+            &child.id,
+            label,
+            Some(cwd),
+            now,
+            &live,
+            read_only,
+            known,
+        ))
+    }
     /// An agent start in a task's worktree (`in_task`), whoever's side starts it: one writer per task and the hidden
     /// safety limit. A seat is read-only only when its launch is (`roles::read_only_args`), or when the core staffed it
     /// from a role that does not write (`take_staffed`): never by its name alone. Whether it is read-only.
@@ -670,22 +693,14 @@ impl Sessions {
         }
         let mut child = self.start(launch)?;
         if let Some(cwd) = &seat_in {
-            let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
-            let seated = ledger.of_worktree(cwd).map(|t| {
-                let (now, label) = (queue::now_ms(), &child.label);
-                ledger.seat_as(
-                    &t.id,
-                    &child.id,
-                    label,
-                    Some(cwd),
-                    now,
-                    &live,
-                    read_only,
-                    self.seat_bot(&child.id),
-                )
-            });
+            let seated = self.seat_child(&ledger, cwd, &child, read_only);
             match seated {
-                Some(Ok(task)) => crate::events::tasks(&task.place),
+                Some(Ok(task)) => {
+                    if let Err(e) = ledger.seat_kind(&child.id, child.kind) {
+                        eprintln!("ledger seat agent not recorded: {e}");
+                    }
+                    crate::events::tasks(&task.place)
+                }
                 None => {}
                 Some(Err(e)) => eprintln!("ledger seat not recorded: {e}"),
             }

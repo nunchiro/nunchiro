@@ -164,7 +164,7 @@ fn an_off_unapproved_or_changed_plugin_decides_nothing() {
     plugin(&c.home, "session.start.before", REFUSE, "refuse", false);
     assert!(!stderr(&start(&c.home, None, false)).contains("stopped this start"));
     // Not approved: no check process ran at all (a run makes its cache folder).
-    assert!(!c.home.join("plugins/guard/cache").exists());
+    assert!(!c.home.join("cache/plugins/guard").exists());
     ok(&c.home, &["plugin", "allow", "guard"]);
     assert!(stderr(&start(&c.home, None, false)).contains("stopped this start"));
     // A plugin with a check asks again after any change, its script alone included: it decides nothing until then.
@@ -265,7 +265,7 @@ fn a_check_replaces_what_an_agent_sends_but_never_the_owners_words() {
     ok(&c.home, &["session", "send-text", &to, "owner words"]);
     wait(&to, "owner words");
     assert!(
-        !c.home.join("plugins/guard/cache").exists(),
+        !c.home.join("cache/plugins/guard").exists(),
         "a check ran for the owner's words"
     );
     // An agent's send (from inside its session): replaced before it is delivered.

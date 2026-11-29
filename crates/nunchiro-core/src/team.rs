@@ -289,6 +289,10 @@ pub enum Op {
         #[serde(default)]
         change: Option<memory::Change>,
     },
+    /// Night tidy's card: each bot's waiting part and the numbers; `apply` (none: a read) keeps each bot's checked lines.
+    MemoryTidy {
+        apply: Option<std::collections::BTreeMap<String, memory::tidy::Checked>>,
+    },
     /// The Memory group's Search past conversations line: the index brought up to date first while it is on.
     MemorySearch {},
     /// A new bot in one step (`bots::first`): a name and one sentence. The rest has a default the owner may change:
@@ -799,8 +803,10 @@ fn brief_text(
             format!(
                 "- The user talks to you; you coordinate the project's work. How you plan and split it is yours (`nunchiro skill get orchestration` has steps and templates if you want them).\n\
                  - The user's rules here (Settings > Team > How this place works): {rules}\n\
+                 - {}\n\
                  - Answer your workers' questions yourself when the project's rules or the user's words settle them. Ask the user only what the user must decide (goals, scope, a merge), one question at a time, and pass the answer on.\n\
-                 - Keep one board card per part (`nunchiro board`), so the user sees who works and who waits."
+                 - Keep one board card per part (`nunchiro board`), so the user sees who works and who waits.",
+                guide::ONE_WRITER
             )
         } else {
             "- The user talks to you; you run the Home assistants. Pass each request to the assistant whose job covers it, collect what they report, and give the user one short answer.\n\
@@ -1605,7 +1611,7 @@ pub fn window(
             text,
         }),
         Op::BotMemory { id, change } => memory::window_bot(registry, home, &team, id, change),
-        Op::MemorySearch {} => memory::window_search(registry, home),
+        o @ (Op::MemorySearch {} | Op::MemoryTidy { .. }) => memory::ops(registry, home, &team, o),
         Op::BotNew {
             name,
             job,
@@ -1711,6 +1717,7 @@ pub(crate) use handover::*;
 mod secrets;
 pub(crate) use secrets::*;
 mod chief;
+pub(crate) mod guide;
 mod memory;
 mod quote;
 pub mod track;
@@ -1718,11 +1725,14 @@ use quote::{quote, quote_cut, quote_text};
 pub mod turnover;
 pub(crate) use bots::offered;
 pub use bots::{Bot, Face, First, ModelRule, Seat, V1, face_of};
-pub(crate) use memory::check_settings as check_memory_settings;
+#[cfg(test)]
+pub(crate) use memory::tidy::night as memory_night;
 pub use memory::{
     Added, Change, Fact, KEEP_DAYS, MEMORY_KEY, Memory, NotKept, Proposal, SavedCopy,
     Settings as MemorySettings, Source, View as MemoryView, mark_outside, outside, outside_of,
+    tidy::{Part as TidyPart, Stats as TidyStats},
 };
+pub(crate) use memory::{check_settings as check_memory_settings, tidy::spawn as tidy_spawn};
 
 #[cfg(test)]
 mod tests;

@@ -873,6 +873,7 @@ fn a_task_with_no_package_prints_as_before() {
             at: 1,
             bot: None,
             family: None,
+            kind: None,
         }],
         told: vec![],
         review: Some(Review {

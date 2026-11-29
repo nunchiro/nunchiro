@@ -228,6 +228,9 @@ pub enum OwnerAsk {
         file: String,
         place: PathBuf,
     },
+    /// Night tidy (team/memory/tidy.rs): the bots whose tidy or proposals wait for the owner's look, in the Chief's
+    /// chat (each bot's own without a Chief). The lines are read with `memory_tidy`; Apply goes through it too.
+    NightTidy { bots: Vec<String>, place: PathBuf },
     /// Ticket 1113: an owner-only request to close one foreign session.
     SessionClose {
         #[serde(default)]
@@ -407,6 +410,7 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
             from,
             ..
         } => format!("{from} offers a new bot, {name} ({job}): {why}"),
+        OwnerAsk::NightTidy { bots, .. } => night_tidy_text(bots.len()),
         OwnerAsk::Trigger { line, .. } => format!("add the trigger: {line}"),
         OwnerAsk::Playbook {
             place,
@@ -469,6 +473,7 @@ const OWNER_KINDS: &[&str] = &[
     "tidy",          // ticket 1005
     "session_close", // ticket 1113
     "bot",
+    "night_tidy", // bot memory night tidy
     "trigger",
     "playbook",
     "goal_end",
@@ -840,6 +845,13 @@ pub const HELD_STOP_MS: u64 = 60_000;
 const REPLAY_PROMPT_STALE_MS: u64 = 5 * 60_000;
 /// The most session states `queue.json` keeps (`validate`).
 const MAX_SESSIONS: usize = 4096;
+/// A night tidy card's line (team/memory/tidy.rs): `n` bots wait for the owner's look.
+fn night_tidy_text(n: usize) -> String {
+    format!(
+        "Night tidy for {n} bot{} is ready for a look.",
+        if n == 1 { "" } else { "s" }
+    )
+}
 impl Queue {
     pub fn open(home: &Path) -> Result<Self, String> {
         Self::open_owned(home, |_| true)

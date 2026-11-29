@@ -191,6 +191,19 @@ fn post(port: u16, name: &str, headers: &[(&str, &str)], body: &[u8]) -> String 
     out.lines().next().unwrap_or_default().to_string()
 }
 
+/// The address's first answer line, asked again while the address closes a request unanswered: on a loaded machine a
+/// request can pass its 10 s read before the core gets to it, and an empty answer tells nothing.
+fn answered(ask: impl Fn() -> String) -> String {
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let line = ask();
+        if !line.is_empty() || Instant::now() > until {
+            return line;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 #[test]
 fn a_cli_trigger_starts_the_owners_run_with_the_payload_as_data() {
     let c = core("tgc");
@@ -1216,20 +1229,26 @@ fn a_signature_never_crosses_providers_at_the_address() {
     let fresh_linear = format!(r#"{{"action":"create","webhookTimestamp":{ms}}}"#);
     let slack_string = format!(r#"v0:{}:{{"type":"event_callback"}}"#, now.as_secs());
     let hub = |name: &str, body: &str| {
-        post(
-            c.port,
-            name,
-            &[(
-                "X-Hub-Signature-256",
-                &nunchiro_sig(secret, body.as_bytes()),
-            )],
-            body.as_bytes(),
-        )
+        answered(|| {
+            post(
+                c.port,
+                name,
+                &[(
+                    "X-Hub-Signature-256",
+                    &nunchiro_sig(secret, body.as_bytes()),
+                )],
+                body.as_bytes(),
+            )
+        })
     };
-    assert!(hub("loose", &old_linear).contains("401"));
-    assert!(hub("loose", &slack_string).contains("401"));
-    assert!(hub("lin", &fresh_linear).contains("401"));
-    assert!(hub("sl", &slack_string).contains("401"));
+    let r = hub("loose", &old_linear);
+    assert!(r.contains("401"), "{r}");
+    let r = hub("loose", &slack_string);
+    assert!(r.contains("401"), "{r}");
+    let r = hub("lin", &fresh_linear);
+    assert!(r.contains("401"), "{r}");
+    let r = hub("sl", &slack_string);
+    assert!(r.contains("401"), "{r}");
     assert!(started(&c).is_empty());
     let list = ok(&c.home, &["trigger", "list"]);
     let line = |name: &str| {
@@ -1248,7 +1267,8 @@ fn a_signature_never_crosses_providers_at_the_address() {
     // Set, it takes only Linear's header.
     ok(&c.home, &["trigger", "provider", "loose", "linear"]);
     assert!(!line_of(&c, "loose").contains("provider not set"));
-    assert!(hub("loose", &fresh_linear).contains("401"));
+    let r = hub("loose", &fresh_linear);
+    assert!(r.contains("401"), "{r}");
     let sig = nunchiro_sig(secret, fresh_linear.as_bytes());
     assert!(
         post(

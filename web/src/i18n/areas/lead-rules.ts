@@ -23,6 +23,8 @@ declare module '../index' {
     'lead.rules.actNote': true;
     'lead.rules.small': true;
     'lead.rules.smallNote': true;
+    'lead.rules.family': true;
+    'lead.rules.familyNote': true;
     'lead.rules.turns': true;
     'lead.rules.runBudget': true;
     'lead.rules.runBudgetNote': true;
@@ -95,6 +97,8 @@ export const en = {
   'lead.rules.actNote': 'The coordinator starts at once and reports what it did.',
   'lead.rules.small': 'Small fixes',
   'lead.rules.smallNote': 'The coordinator makes small fixes itself, on its own branch.',
+  'lead.rules.family': 'Reviewer from another model family',
+  'lead.rules.familyNote': 'The Reviewer runs on Codex when Claude wrote the task, or on Claude when Codex did. With only one signed in, a fresh session of it reviews.',
   'lead.rules.turns': 'Coordinator turn budget',
   'lead.rules.runBudget': 'Goal run budget',
   'lead.rules.runBudgetNote': 'The share of your week one goal run may use, for each account. A card comes at 80%; at 100% the run stops cleanly.',

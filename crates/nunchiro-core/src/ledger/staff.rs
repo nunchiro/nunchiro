@@ -14,6 +14,7 @@ pub(crate) fn staff_plan(
     asked_level: Option<crate::team::Level>,
     asked_effort: Option<String>,
     asked_account: Option<String>,
+    asked_kind: Option<crate::api::AgentKind>,
 ) -> crate::api::Response {
     // Every seat for a goal run's work passes the run's gate: none while its direction waits, none after its stop
     // (the user's `task staff` and the core's own Reviewers alike).
@@ -30,7 +31,7 @@ pub(crate) fn staff_plan(
     if task.closed.is_some() {
         return Err(format!("task {} is closed", task.id));
     }
-    let role = crate::roles::Roles::open(home).get(role).ok_or_else(|| {
+    let mut role = crate::roles::Roles::open(home).get(role).ok_or_else(|| {
         let have = crate::roles::Roles::open(home)
             .list()
             .unwrap_or_default()
@@ -43,6 +44,12 @@ pub(crate) fn staff_plan(
             role.trim()
         )
     })?;
+    // Another agent for this seat (the core's Reviewer of another family): the role's own model is that of its agent.
+    if let Some(kind) = asked_kind.filter(|k| *k != role.kind) {
+        role.kind = kind;
+        role.model = None;
+        role.effort = None;
+    }
     // A seat that writes waits with its task; one that plans may start. The start in a worktree checks it again
     // (`writer_free`), under the registry lock.
     if role.writes {
@@ -51,20 +58,7 @@ pub(crate) fn staff_plan(
             return Err(not_started(task, &waits));
         }
     }
-    let folder = match (&path, task.worktrees.as_slice()) {
-        (Some(path), all) => {
-            let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
-            if !all.contains(&path) {
-                return Err("that folder is no worktree of this task".into());
-            }
-            Some(path)
-        }
-        (None, [one]) => Some(one.clone()),
-        (None, []) => None,
-        (None, _) => {
-            return Err("this task uses several worktrees: name one with --path".into());
-        }
-    };
+    let folder = folder_of(task, path)?;
     seat_gates(registry, &ledger, task, &role)?;
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does (`team::open_seat`): standard
     // when none is asked, the level table gives model and effort. A role with its own model keeps it (it
@@ -176,6 +170,124 @@ pub(crate) fn staff_plan(
         level,
         why,
     })
+}
+
+/// The worktree a seat of `task` starts in: the named one (a worktree of the task), its only one, or none.
+fn folder_of(task: &Task, path: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
+    Ok(match (&path, task.worktrees.as_slice()) {
+        (Some(path), all) => {
+            let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+            if !all.contains(&path) {
+                return Err("that folder is no worktree of this task".into());
+            }
+            Some(path)
+        }
+        (None, [one]) => Some(one.clone()),
+        (None, []) => None,
+        (None, _) => {
+            return Err("this task uses several worktrees: name one with --path".into());
+        }
+    })
+}
+
+impl Ledger {
+    /// The agent `session` started as, on its seats: the core's Reviewer reads the writer's family from it.
+    pub fn seat_kind(&self, session: &str, kind: crate::api::AgentKind) -> Result<(), String> {
+        self.change(|s| {
+            let mut changed = false;
+            for seat in s.tasks.iter_mut().flat_map(|t| t.seats.iter_mut()) {
+                if seat.session == session && seat.kind != Some(kind) {
+                    seat.kind = Some(kind);
+                    changed = true;
+                }
+            }
+            Ok(((), changed))
+        })
+    }
+}
+
+/// The Reviewer the core starts for `task` when the place's "Reviewer from another model family" is on: its agent (a
+/// family other than the task's writer's, Claude or Codex, that is signed in, else the writer's own), the writer's
+/// family for a fallback when that start fails, and why. The writer is the latest writing seat, by the agent it
+/// started as (`Seat::kind`, else the live session's). `None` when the switch is off.
+pub(crate) fn reviewer_kind(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    task: &Task,
+) -> Option<(crate::api::AgentKind, crate::api::AgentKind, String)> {
+    use crate::api::AgentKind;
+    if !Ledger::open(home).place(&task.place).reviewer_family {
+        return None;
+    }
+    let writers: Vec<&Seat> = task.seats.iter().filter(|s| s.writes).collect();
+    let latest = writers.iter().max_by_key(|s| s.at);
+    let writer = latest.and_then(|s| {
+        s.kind.or_else(|| {
+            let mut sessions = registry.lock().ok()?;
+            sessions.session_of(&s.session).ok().map(|s| s.kind)
+        })
+    });
+    // shortcut: "signed in" is the owner's picked account for that agent or a "Your own" row whose last check said
+    // yes; a core that checked nothing yet reviews in the writer's family. Probe the accounts when that is too strict.
+    let ready = |agent: crate::accounts::Agent| {
+        crate::accounts::default_label(home, agent).is_some()
+            || crate::accounts::own_signed_in(agent)
+    };
+    let writer = writer.unwrap_or(AgentKind::Claude);
+    let (kind, mut why) = family_pick(writer, &ready);
+    if writers.len() > 1
+        && let Some(s) = latest
+    {
+        why.push_str(&format!(
+            " (the latest of {} writers, {})",
+            writers.len(),
+            s.name
+        ));
+    }
+    let same = match writer {
+        AgentKind::Codex => AgentKind::Codex,
+        _ => AgentKind::Claude,
+    };
+    Some((kind, same, why))
+}
+
+/// The Reviewer's agent for a task written on `writer`: the first family of Claude and Codex that is not the writer's
+/// and is `ready`, else the writer's own (an ACP writer's: Claude), with the reason in one line.
+pub(crate) fn family_pick(
+    writer: crate::api::AgentKind,
+    ready: &dyn Fn(crate::accounts::Agent) -> bool,
+) -> (crate::api::AgentKind, String) {
+    use crate::accounts::{Agent, agent_of};
+    use crate::api::AgentKind;
+    let of = |a: Agent| match a {
+        Agent::Claude => AgentKind::Claude,
+        Agent::Codex => AgentKind::Codex,
+    };
+    let name = |a: Agent| match a {
+        Agent::Claude => "Claude",
+        Agent::Codex => "Codex",
+    };
+    let mine = agent_of(writer);
+    let written = mine.map_or("an ACP agent", name);
+    match [Agent::Claude, Agent::Codex]
+        .into_iter()
+        .find(|a| Some(*a) != mine && ready(*a))
+    {
+        Some(other) => (
+            of(other),
+            format!(
+                "Other family: written on {written}, reviewed on {}",
+                name(other)
+            ),
+        ),
+        None => {
+            let same = mine.unwrap_or(Agent::Claude);
+            (
+                of(same),
+                format!("Same family: only {} is signed in", name(same)),
+            )
+        }
+    }
 }
 
 /// Before anything starts: one writer per task (the user's own `task staff` starts with no lead check, and a seat on a
@@ -334,4 +446,38 @@ pub fn seat_up(
         })?;
     }
     Ok((task, session, why))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::family_pick;
+    use crate::accounts::Agent;
+    use crate::api::AgentKind::{Acp, Claude, Codex};
+
+    /// The Reviewer runs on a signed-in family other than the writer's; with only the writer's family signed in, a
+    /// fresh session of that family reviews and the reason says so.
+    #[test]
+    fn a_reviewer_runs_on_another_family_when_one_is_signed_in() {
+        let both = |_: Agent| true;
+        let claude_only = |a: Agent| a == Agent::Claude;
+        let codex_only = |a: Agent| a == Agent::Codex;
+        let none = |_: Agent| false;
+        assert_eq!(
+            family_pick(Claude, &both),
+            (
+                Codex,
+                "Other family: written on Claude, reviewed on Codex".into()
+            )
+        );
+        assert_eq!(family_pick(Codex, &both).0, Claude);
+        assert_eq!(family_pick(Acp, &codex_only).0, Codex);
+        assert_eq!(
+            family_pick(Claude, &claude_only),
+            (Claude, "Same family: only Claude is signed in".into())
+        );
+        assert_eq!(
+            family_pick(Codex, &none),
+            (Codex, "Same family: only Codex is signed in".into())
+        );
+    }
 }

@@ -191,7 +191,11 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
     // spelling, it is refused with the way to stage it. Full access, shell included runs every shell command unasked,
     // so the hook stays out there (that mode's page says the card is not enforced).
     let command = input.get("command").and_then(serde_json::Value::as_str);
-    if let Some(command) = command.filter(|_| tool == "Bash" && mode != Mode::FullShell) {
+    // Staging a card (`nunchiro outbox stage --command '<program> ...'`) names the program and sends nothing: it goes
+    // on to the lock's own rule, which lets it through.
+    if let Some(command) = command.filter(|c| {
+        tool == "Bash" && mode != Mode::FullShell && !nunchiro_core::home_lock::stage_line(c)
+    }) {
         let commands: Vec<std::path::PathBuf> = grants
             .commands
             .iter()
@@ -201,7 +205,15 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
         let named = send_command::sent_by(command, &commands)
             .or_else(|| send_command::other_spelling(command, &commands));
         if let Some(program) = named {
-            let out = match bind(&input) {
+            // As the general command card (`home_lock::decide`): a run outside Claude's sandbox never spends a card.
+            let unsandboxed = input
+                .get("dangerouslyDisableSandbox")
+                .is_some_and(|v| v != &serde_json::Value::Bool(false));
+            let out = match if unsandboxed {
+                Err("a send command never runs outside Claude's sandbox".to_string())
+            } else {
+                bind(&input)
+            } {
                 Ok(_card) => hook_output(
                     "allow",
                     "Home seat: the owner said yes to this exact send on its Outbox card",

@@ -225,7 +225,7 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
             .unwrap_or_default()
     };
     // The seat's real lock hook, as Claude runs it for a Bash call.
-    let hook = |mode: &str, command: &str| {
+    let hook_with = |mode: &str, command: &str, extra: Value| {
         let mut cmd = std::process::Command::new(home::cli::path());
         cmd.args(["hook", "home-lock", "--mode", mode])
             .env("NUNCHIRO_HOME", &home)
@@ -240,9 +240,14 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
             .take()
             .unwrap()
             .write_all(
-                json!({"tool_name": "Bash", "tool_input": {"command": command, "description": "Send the reply"}})
-                    .to_string()
-                    .as_bytes(),
+                {
+                    let mut input = json!({"command": command, "description": "Send the reply"});
+                    for (k, v) in extra.as_object().into_iter().flatten() {
+                        input[k] = v.clone();
+                    }
+                    json!({"tool_name": "Bash", "tool_input": input}).to_string()
+                }
+                .as_bytes(),
             )
             .unwrap();
         let out = child.wait_with_output().unwrap();
@@ -256,6 +261,7 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
             })
             .unwrap_or_else(|| "mode".into())
     };
+    let hook = |mode: &str, command: &str| hook_with(mode, command, json!({}));
     let line = format!("{} {}", send.display(), draft.display());
     // Not named yet: a plain shell command, which asks as before; no card.
     assert_eq!(hook("ask", &line), "ask");
@@ -275,6 +281,14 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
     assert_eq!(
         hook("ask", &format!("send-mail {}", draft.display())),
         "deny"
+    );
+    // The stage line names the program too, as it must: the seat's hook lets it through (it sends nothing).
+    assert_eq!(
+        hook(
+            "ask",
+            &format!("nunchiro outbox stage --command '{line}' --source \"Jordan's mail\"")
+        ),
+        "allow"
     );
     // The seat stages the line (`nunchiro outbox stage --command`): the card shows the program, the draft whole and
     // its recipients.
@@ -325,6 +339,11 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
     .unwrap();
     assert_eq!(hook("ask", &line), "deny");
     fs::write(&draft, &before).unwrap();
+    // A run outside Claude's sandbox never spends the card: refused, and the card stays approved.
+    assert_eq!(
+        hook_with("ask", &line, json!({"dangerouslyDisableSandbox": true})),
+        "deny"
+    );
     // Exactly that command on exactly that draft runs once; a replay is refused.
     assert_eq!(hook("ask", &line), "allow");
     assert_eq!(hook("ask", &line), "deny");

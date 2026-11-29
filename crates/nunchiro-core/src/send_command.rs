@@ -139,15 +139,19 @@ fn address_list(v: &str) -> Option<Vec<String>> {
         .collect()
 }
 
-/// The card's recipient row a flag's addresses go in, by the flag's name (`--bcc=` in Bcc; any other name in To).
-fn row_of(flag: &str) -> &'static str {
-    match flag.trim_start_matches('-').to_ascii_lowercase().as_str() {
-        "cc" => "cc",
-        "bcc" => "bcc",
-        "from" => "from",
-        "reply-to" | "replyto" => "replyTo",
-        _ => "to",
-    }
+/// The card's recipient row a flag's addresses go in, by the flag's name; only these flags carry recipients (any other
+/// flag's value is judged as a value, so `--attach=x@partner.pdf` is no recipient).
+fn row_of(flag: &str) -> Option<&'static str> {
+    Some(
+        match flag.trim_start_matches('-').to_ascii_lowercase().as_str() {
+            "to" => "to",
+            "cc" => "cc",
+            "bcc" => "bcc",
+            "from" => "from",
+            "reply-to" | "replyto" => "replyTo",
+            _ => return None,
+        },
+    )
 }
 
 /// A flag's value that names a path (a `/`, a file extension outside an address, or a path that exists from `cwd`).
@@ -241,11 +245,22 @@ fn call_in(
                     "{w}: a short flag takes no attached value; write --name=value"
                 ));
             }
-            // Addresses in a flag are recipients: they go in the card's rows, as the draft's do.
+            // A value that names a file from the shell's folder is that file, unseen unless bound by its full path.
+            if let Some((_, v)) = w.split_once('=')
+                && !Path::new(v).is_absolute()
+                && cwd
+                    .is_some_and(|d| !v.is_empty() && std::fs::symlink_metadata(d.join(v)).is_ok())
+            {
+                return Err(format!(
+                    "{w}: a flag's path must be --name=/full/path/to/a/file"
+                ));
+            }
+            // Addresses in a recipient flag are recipients: they go in the card's rows, as the draft's do.
             if let Some((name, v)) = w.split_once('=')
+                && let Some(row) = row_of(name)
                 && let Some(list) = address_list(v)
             {
-                recipients.push((row_of(name), list));
+                recipients.push((row, list));
                 continue;
             }
             if w.split_once('=').is_some_and(|(_, v)| v.contains(',')) {
@@ -360,12 +375,15 @@ fn parse(text: &str) -> Option<Result<Value, String>> {
             }
         }
         // Headers that pick recipients besides To, Cc and Bcc: a mail program may send to them, unseen as recipients.
-        const ROUTING: [&str; 5] = [
+        const ROUTING: [&str; 8] = [
             "resent-to",
             "resent-cc",
             "resent-bcc",
             "envelope-to",
             "x-envelope-to",
+            "apparently-to",
+            "delivered-to",
+            "x-original-to",
         ];
         if let Some((k, _)) = lines
             .iter()
@@ -859,6 +877,9 @@ mod tests {
             "RESENT-BCC",
             "Envelope-To",
             "X-Envelope-To",
+            "Apparently-To",
+            "delivered-to",
+            "X-Original-To",
         ] {
             std::fs::write(
                 &draft,
@@ -916,6 +937,36 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("a folder this conversation can write"), "{e}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // Only a recipient flag (--to, --cc, --bcc, --from, --reply-to) carries recipients; another flag's address-like value
+    // is judged as a value (`--attach=x@partner.pdf` is a file, not a recipient), and a value that names a file from the
+    // shell's folder is refused whatever the flag.
+    #[test]
+    fn only_recipient_flags_carry_addresses() {
+        let root = scratch("recflags");
+        let send = program_at(&root);
+        let drafts = root.join("drafts");
+        let draft = drafts.join("r.eml");
+        std::fs::write(&draft, "To: a@example.com\nSubject: Hi\n\nBody\n").unwrap();
+        let (s, d) = (send.display(), draft.display());
+        for flag in ["--attach=x@partner.pdf", "--note=a@b.com"] {
+            assert!(
+                call(&format!("{s} {flag} {d}"), Some(&drafts), &[]).is_err(),
+                "{flag}"
+            );
+        }
+        let c = call(&format!("{s} --to=x@partner.pdf {d}"), Some(&drafts), &[]).unwrap();
+        assert_eq!(c["to"], json!(["a@example.com", "x@partner.pdf"]));
+        // The same name as a file in the shell's folder is that file: refused, unless bound by its full path.
+        std::fs::write(drafts.join("x@partner.pdf"), "%PDF").unwrap();
+        for flag in ["--to=x@partner.pdf", "--attach=x@partner.pdf"] {
+            assert!(
+                call(&format!("{s} {flag} {d}"), Some(&drafts), &[]).is_err(),
+                "{flag}"
+            );
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 }

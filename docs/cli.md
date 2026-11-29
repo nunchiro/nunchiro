@@ -755,19 +755,21 @@ words, and zsh's `=name`, would run code the card does not bind). Each file is a
 read) and UTF-8 text, the program too (a binary program is refused: the card could not show it; call one from a short
 script). The card shows the line and the whole text of every file it names; a file that reads as a message is the
 draft, read as a mail, and its To, Cc, Bcc, From, Reply-To, Subject and other headers are on the card's rows with the
-addresses in the line's flags (`--bcc=a@x`). Its hash covers the line and every file's content as read at staging.
+addresses in the line's recipient flags (`--to=`, `--cc=`, `--bcc=`, `--from=`, `--reply-to=`); a flag value that names a file
+from the seat's folder is refused unless the file is bound by its full path. Its hash covers the line and every file's content as read at staging.
 What the card cannot show is not staged: a program or file that is a symbolic link (except a program linked from
 /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin, shown with the file it runs), a program in the seat's start
 folder, its artifact folder or a granted folder, a short flag with an attached value, a flag's list that is not plain
 addresses, a flag that names a path other than `--name=/full/path/to/a/file`, two files that read as messages, a
 draft that does not read cleanly (headers from its first line, each `Name: value`, with To and Subject), one with a
-Resent-To, Resent-Cc, Resent-Bcc, Envelope-To or X-Envelope-To header, or one over 8000 characters. Only the files on
+Resent-To, Resent-Cc, Resent-Bcc, Envelope-To, X-Envelope-To, Apparently-To, Delivered-To or X-Original-To header, or one over 8000 characters. Only the files on
 this line are shown and checked; files and configuration the program opens by itself (`~/.mailrc`, `~/.msmtprc`, a
 script it sources) are not, so name only a program whose configuration the seat cannot write. After the yes the seat
 runs exactly that line once; its hook reads the files again, so a file changed after the yes makes another call,
 which asks like any shell command, as does a call that asks to run outside Claude's sandbox. A send command the user
 named (in a message typed to the Home seat, or in Settings as `home.send_commands`) runs only as its spent card: run
-without one, in any spelling (`env`, `sh -c`, the bare name), it is refused with the line to stage; a script that
+without one, in any spelling (`env`, `sh -c`, the bare name), or outside Claude's sandbox, it is refused with the line to stage (staging itself names the
+program and goes through); a script that
 calls it gets Claude's own permission prompt. In Full access, shell included the hook stays out. A command card has
 no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing.
 

@@ -1847,6 +1847,10 @@
 .tree .row.wt2 .tm:not(.sw, .cache) {
   flex-shrink: 1000000000000;
 }
+/* Lead structure F1: beside the coordinator's flag the time stays whole and the name gives way. */
+.tree .row.wt2:has(> .coord-flag) .tm:not(.sw, .cache) {
+  flex-shrink: 0;
+}
 .tree .row.wt2 > .lvl-mark {
   flex-shrink: 100000000;
 }

@@ -68,3 +68,19 @@
 .cmenu [role='menuitem'][data-danger]:not([data-current]) {
   color: var(--bad-text);
 }
+
+/* Lead structure F1: an item that says what it will do here has that line under its title, in the menu's quiet text. */
+.cmenu [role='menuitem']:has(.mnote) {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: var(--menu-row);
+  padding: var(--sp-4) var(--sp-8);
+  row-gap: 2px;
+}
+.cmenu .mnote {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 1.35;
+  white-space: normal;
+}

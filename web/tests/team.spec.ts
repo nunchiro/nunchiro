@@ -390,6 +390,7 @@ test('team_empty_state (993 rule 7)', async ({ app, core }) => {
   await openWindow(app);
   const body = await openTeam(app);
   await expect(body.getByRole('status')).toHaveText('No teammates yet. Add one for a job you hand over often.');
-  await expect(body.getByRole('button', { name: /add/i })).toHaveText(['Add teammate']);
+  // How this place works (the switchboard) has its own Add path; the teammates' empty state has one Add.
+  await expect(body.getByRole('button', { name: /add/i }).filter({ hasNotText: 'Add path' })).toHaveText(['Add teammate']);
   await expect(app.locator('.spage .phd p')).toHaveText('Saved agents with a name, a job and a memory of their own.');
 });

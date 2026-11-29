@@ -10,7 +10,7 @@ updates on the shared stdout and exits after its first prompt. Ticket 358: `nomo
 Ticket 1130: while a file LOG.noload exists, `session/load` answers an error (a resume whose load fails).
 The test message ("Reply with the one word: ready.") answers "ready" unless `try-silent`, `try-empty`, `try-error` or
 `try-ask` or `try-flood` (never reads again) says otherwise (see on_prompt); `try-huge-error` answers `initialize` with a
-900 KB error that starts with an escape sequence.
+900 KB error that starts with an escape sequence; `slow-open` answers `session/new` after a second.
 A prompt's first text block picks the behaviour:
   later          end the turn, then ask permission with no prompt in flight
   elicit         ask a URL elicitation, end the turn once it is answered
@@ -355,6 +355,9 @@ for line in sys.stdin:
                 lambda m: None)
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "fake-%d" % os.getpid(), "configOptions": CONFIG}})
     elif method == "session/new":
+        if "slow-open" in MODES:
+            # An agent that takes a second to open its session, as one does on a loaded machine.
+            time.sleep(1)
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "fake-%d" % os.getpid(), "configOptions": CONFIG}})
     elif method == "session/load" and os.path.exists(LOG + ".noload"):
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "session not found"}})

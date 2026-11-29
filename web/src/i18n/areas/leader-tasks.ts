@@ -140,13 +140,13 @@ export const en = {
   'lead.seats.editsShort': 'Edit files',
   'lead.place.title': 'How this place works',
   'lead.place.project': 'Project',
-  'lead.place.quiet': 'Only you change these. A lead can ask for a different seat count; its card comes to Decisions.',
+  'lead.place.quiet': 'Only you change these. Saved in .nunchiro/playbook.toml; an edit an agent makes there comes to Decisions first.',
   // The approved mockup's sentences (cohesion-1099 panel 1).
   'lead.place.seatsAsk': 'Seats ask you before each edit and command.',
   'lead.place.seatsEdits': 'Seats edit files without asking. Commands still ask you.',
   'lead.place.autoNote': 'A stalled seat gets one nudge; if it stays stalled, you get asked.',
-  'lead.mergeAsk.group': 'Ask me before merging task work',
-  'lead.mergeAsk.note': 'Off: the lead merges reviewed task work into its working branch and you get its final result. The main branch always asks.',
+  'lead.mergeAsk.group': 'Task work: ask me',
+  'lead.mergeAsk.note': "Into the coordinator's working branch. Off: reviewed work merges without a card.",
   // Ticket 1120: English only until ticket 1035's pass.
   'lead.account.group': 'Seats run on',
   'lead.account.note': "The account a Builder or Reviewer seat here starts on. A lead can use it as its own.",

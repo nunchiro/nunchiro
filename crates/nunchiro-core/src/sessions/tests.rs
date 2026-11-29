@@ -8094,6 +8094,35 @@ fn flag_strings(home: &Path, s: &Settings, kind: AgentKind) -> Vec<String> {
         .collect()
 }
 
+/// A plugin's approved skill reaches a Claude start, and never a locked Home seat (its hooks-free lock keeps the
+/// shipped skill alone).
+#[test]
+fn a_plugin_skill_reaches_an_unlocked_claude_start_only() {
+    let home = scratch("plugin-skill-lock");
+    crate::plugins::skills::test_plugin(
+        &home,
+        "---\nname: review\ndescription: Review a change.\n---\nRead the diff.\n",
+        true,
+    );
+    let s = ext_settings(None);
+    let dirs = |locked: bool| {
+        extension_flags(&home, &s, AgentKind::Claude, locked, Path::new("/p"))
+            .unwrap()
+            .into_iter()
+            .map(|o| o.into_string().unwrap())
+            .filter(|f| f.contains("/plugin-skills/sk-"))
+            .count()
+    };
+    assert_eq!(dirs(false), 1);
+    assert_eq!(dirs(true), 0);
+    let codex = extension_flags(&home, &s, AgentKind::Codex, false, Path::new("/p")).unwrap();
+    assert!(
+        !codex
+            .iter()
+            .any(|f| f.to_string_lossy().contains("plugin-skills"))
+    );
+}
+
 #[test]
 fn default_and_custom_skill_toggle_reaches_next_session_launch() {
     let home = scratch("ext-toggle");
@@ -8595,15 +8624,14 @@ fn snapshot_lists_sessions_in_start_order() {
     fake_agents();
     let home = scratch("start-order");
     let mut core = Sessions::open(&home).unwrap();
-    let started: Vec<String> = (0..6)
-        .map(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(3)); // the order's clock counts milliseconds
-            cat_as(&mut core, &home, AgentKind::Shell)
-        })
-        .collect();
-    let mut by_id = started.clone();
-    by_id.sort();
-    assert_ne!(started, by_id, "six random ids in id order: run again");
+    // Random ids can come out in id order (1 in 720 for six); start more until they do not, so the order checked
+    // below can only come from the start times.
+    let mut started: Vec<String> = Vec::new();
+    while started.len() < 6 || started.windows(2).all(|w| w[0] <= w[1]) {
+        assert!(started.len() < 20, "twenty random ids in id order");
+        std::thread::sleep(std::time::Duration::from_millis(3)); // the order's clock counts milliseconds
+        started.push(cat_as(&mut core, &home, AgentKind::Shell));
+    }
     assert_eq!(listed(&mut core, Request::Snapshot), started);
     assert_eq!(listed(&mut core, Request::List), started);
     // Stored with the queue: another core on the same home lists the same order.

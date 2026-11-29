@@ -12,6 +12,8 @@ use package::Packages;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
+mod coordinate;
+pub mod goal;
 mod ops;
 mod staff;
 pub(crate) use ops::*;
@@ -69,6 +71,9 @@ pub struct Task {
     /// Slice h: the user's yes to the merge, for the files at this revision only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge: Option<MergeOk>,
+    /// Every commit a yes let merge, kept after the yes went: a goal run ends only on merges of these (`goal::reviewed`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
     /// Ticket 1004: what its seats' check-ins found; absent until the first one.
@@ -332,6 +337,12 @@ fn check_after(
 pub struct MergeOk {
     pub revision: String,
     pub at: u64,
+    /// A yes the user's rules gave with no card: the branch it is for (absent: the user's own yes on a card).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub into: Option<String>,
+    /// With `into`: that branch changes only through a pull request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pr: bool,
 }
 
 /// One session of a role on this task. Never reused: a second builder after the first ended is a second seat.
@@ -373,6 +384,9 @@ pub struct Review {
     pub by: String,
     pub name: String,
     pub at: u64,
+    /// Its reviewer was the place's coordinator or the task's lead when it passed: it counts for no merge.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,10 +422,66 @@ pub struct Place {
     /// Absent: the lead's own account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
-    /// The user's "Ask me before merging task work" (`task merge-ask on|off`). Off (the default): a lead merges reviewed
-    /// task work into its working branch with no merge card (`ops::working_branch`); the default branch always asks.
+    /// The user's "Task work: ask me" (`task merge-ask on|off`). Off (the default): the coordinator merges reviewed
+    /// task work into its working branch with no merge card (`ops::merge_route`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ask_merge: bool,
+    /// The user's "Into main: ask me" (`task main-ask on|off`), on by default: every merge into the default branch
+    /// waits for the user's card. Off: it merges after the review passes, through a pull request where the repository
+    /// has a remote, never by a direct push (`ops::merge_route`).
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub ask_main: bool,
+    /// The session that coordinates this place (`task coordinator <session>`), the user's choice alone. Absent: the
+    /// place's lead bot, when it has one, coordinates (places from before the setting read so).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator: Option<String>,
+    /// The name of the coordinator session that closed, until the user names another (the window says so).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_gone: Option<String>,
+    /// The judge: the command a goal run must pass. Absent: the project's test command (`judge_default`); empty: none.
+    /// Agents cannot change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge: Option<String>,
+    /// Paths (prefixes, relative to the project) where a Reviewer must pass every change, whatever the way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_paths: Vec<String>,
+    /// Before an unattended run: `card` (the coordinator shows a direction card first, the default) or `act` (act,
+    /// then report). Stored here; the goal run reads it.
+    #[serde(default = "card", skip_serializing_if = "is_card")]
+    pub unattended: String,
+    /// The coordinator makes small fixes itself, on its own branch (on by default).
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub small_fixes: bool,
+    /// Coordinator turns before a fresh session takes over with a checked handoff, one of `TURN_BUDGETS`; 0 is none.
+    /// Read through `Ledger::coordinator_turn_budget`.
+    #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
+    pub turn_budget: u32,
+    /// The goal run's direction (`goal.rs`): drafted by the coordinator, started by the user's Start alone (or at once
+    /// with "Act, then report"), ended when the judge passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<crate::ledger::goal::Direction>,
+    /// The checkout commit the user last accepted (naming the coordinator, a goal run's Start): a run's end checks every
+    /// commit after it (`goal::reviewed`). Only the user's requests move it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted: Option<String>,
+    /// The project's own test command (`judge_default`), for Settings' Judge row. Reply only: never stored or read.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub judge_found: Option<String>,
+}
+/// The choices of `Place.turn_budget` (0: no budget), and its default.
+pub const TURN_BUDGETS: [u32; 4] = [100, 150, 300, 0];
+const TURN_BUDGET: u32 = 150;
+fn budget_default() -> u32 {
+    TURN_BUDGET
+}
+fn is_budget_default(b: &u32) -> bool {
+    *b == TURN_BUDGET
+}
+fn card() -> String {
+    "card".into()
+}
+fn is_card(u: &String) -> bool {
+    u == "card"
 }
 /// The choices of `Place.cap`, and its default.
 pub const CAPS: [u32; 4] = [2, 4, 6, 8];
@@ -437,6 +507,17 @@ impl Default for Place {
             cap: CAP,
             account: None,
             ask_merge: false,
+            ask_main: true,
+            coordinator: None,
+            coordinator_gone: None,
+            judge: None,
+            review_paths: vec![],
+            unattended: card(),
+            small_fixes: true,
+            turn_budget: TURN_BUDGET,
+            direction: None,
+            trusted: None,
+            judge_found: None,
         }
     }
 }
@@ -681,10 +762,9 @@ impl Ledger {
 
     /// The user's "Ask me before merging task work" for a place.
     pub fn set_ask_merge(&self, place: &Path, on: bool) -> Result<Place, String> {
-        self.change(|s| {
-            let p = s.places.entry(place.to_path_buf()).or_default();
+        self.set_rule(place, |p| {
             p.ask_merge = on;
-            Ok((p.clone(), true))
+            Ok(())
         })
     }
 
@@ -756,6 +836,7 @@ impl Ledger {
                 review: None,
                 learned: vec![],
                 merge: None,
+                granted: vec![],
                 closed: None,
                 stall: None,
                 advance: Advance::default(),
@@ -1201,41 +1282,6 @@ impl Ledger {
             text.to_string()
         } else {
             format!("{block}\n{text}")
-        })
-    }
-
-    /// The user's yes to merging the files at `revision`.
-    pub fn merge_ok(&self, id: &str, revision: &str, now: u64) -> Result<Task, String> {
-        self.change(|s| {
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            t.merge = Some(MergeOk {
-                revision: revision.into(),
-                at: now,
-            });
-            t.updated = now;
-            Ok((t.clone(), true))
-        })
-    }
-
-    /// The user's no: any yes left from an earlier answer goes. A task the ledger does not hold open has none.
-    pub fn merge_no(&self, id: &str, now: u64) -> Result<(), String> {
-        self.change(|s| {
-            match s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none() && t.merge.is_some())
-            {
-                Some(t) => {
-                    t.merge = None;
-                    t.updated = now;
-                    Ok(((), true))
-                }
-                None => Ok(((), false)),
-            }
         })
     }
 

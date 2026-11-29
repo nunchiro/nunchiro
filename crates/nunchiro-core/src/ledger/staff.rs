@@ -15,6 +15,12 @@ pub(crate) fn staff_plan(
     asked_effort: Option<String>,
     asked_account: Option<String>,
 ) -> crate::api::Response {
+    // Every seat for a goal run's work passes the run's gate: none while its direction waits, none after its stop
+    // (the user's `task staff` and the core's own Reviewers alike).
+    super::goal::seat_gate(
+        &Ledger::open(home).place(&task.place),
+        crate::queue::now_ms(),
+    )?;
     let lock = || {
         registry
             .lock()

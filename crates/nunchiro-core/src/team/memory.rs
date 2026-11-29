@@ -94,13 +94,13 @@ impl Source {
 }
 
 /// One index line. `date` and `from` are absent on a line someone wrote by hand.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Fact {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Source>,
 }
 
@@ -211,7 +211,7 @@ struct Waiting {
 
 /// A saved version of the index from before a change. `kind`: `tidy`, `edit`, `undo`, or `before` (the file as it was
 /// before this format, kept for good).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct SavedCopy {
     pub id: String,
@@ -693,11 +693,23 @@ impl Memory {
     /// there, and the waiting proposals. `words`: the line's text, or words only one line holds. A forget a crash cut
     /// short finds what is left and finishes.
     pub fn forget(&self, words: &str) -> Result<String, String> {
+        let _one = write_lock()?;
+        let (text, files) = self.resolve_locked(words)?;
+        self.delete_line(&text, &files)
+    }
+
+    /// The one line `words` names (`forget`), without deleting it: the search index of past conversations is pruned
+    /// with it first, so a forget that fails there leaves the line for a rerun.
+    pub fn resolve(&self, words: &str) -> Result<String, String> {
+        let _one = write_lock()?;
+        self.resolve_locked(words).map(|(text, _)| text)
+    }
+
+    fn resolve_locked(&self, words: &str) -> Result<(String, Vec<PathBuf>), String> {
         let words = words.trim();
         if words.is_empty() {
             return Err("say which line: its text, or words only that line holds".into());
         }
-        let _one = write_lock()?;
         self.migrate()?;
         let files = self.kept_in();
         let mut all: BTreeSet<String> = files
@@ -735,7 +747,13 @@ impl Memory {
                 }
             }
         };
-        // The copies and topic files first, the index last: a rerun after a crash still finds the line.
+        Ok((text, files))
+    }
+
+    /// Deletes the resolved line. The copies and topic files first, the index last: a rerun after a crash still finds
+    /// the line. The search index of past conversations is the caller's, before this (`chat::recall::forget`).
+    fn delete_line(&self, text: &str, files: &[PathBuf]) -> Result<String, String> {
+        let text = text.to_string();
         for file in files.iter().rev() {
             let body = Self::read_text(file);
             let kept: Vec<&str> = body
@@ -1108,6 +1126,107 @@ pub fn outside_of(tool: &str, input: &serde_json::Value) -> Option<Source> {
     fetches.then_some(Source::Web)
 }
 
+/// The Bots view's Memory settings, for every bot (`MEMORY_KEY`). Fields a later build adds are read as their default
+/// by this one, so no field is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct Settings {
+    /// Days a saved copy is kept: 7, 30 or 90.
+    pub keep_days: u64,
+    /// Search past conversations (`chat::recall`); off deletes the index.
+    pub search: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            keep_days: KEEP_DAYS,
+            search: true,
+        }
+    }
+}
+pub const MEMORY_KEY: &str = "team.memory";
+/// A value the window may store under `MEMORY_KEY`.
+pub(crate) fn check_settings(value: &serde_json::Value) -> Result<(), String> {
+    let s: Settings =
+        serde_json::from_value(value.clone()).map_err(|e| format!("memory settings: {e}"))?;
+    if ![7, 30, 90].contains(&s.keep_days) {
+        return Err("saved copies are kept 7, 30 or 90 days".into());
+    }
+    Ok(())
+}
+
+/// A change the owner makes on a bot's Memory tab.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Change {
+    /// Delete one line everywhere (`Memory::forget`); `text` is the line's exact text.
+    Forget { text: String },
+    /// The whole index as the owner wrote it (`Memory::edit`).
+    Edit { text: String },
+    /// Put a saved copy back (`Memory::undo`).
+    Undo { copy: String },
+}
+
+/// A bot's memory as its Memory tab draws it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct View {
+    /// The index, newest first.
+    pub facts: Vec<Fact>,
+    /// The index file as text, for Edit (its heading and format line left out).
+    pub text: String,
+    /// How many index lines a brief quotes.
+    pub limit: usize,
+    pub soul_lines: usize,
+    pub user_lines: usize,
+    /// Topic files: name and lines.
+    pub topics: Vec<(String, usize)>,
+    pub copies: Vec<SavedCopy>,
+    /// Proposals that wait for the owner's look, and lines not kept.
+    pub proposals: usize,
+    pub not_kept: usize,
+    pub keep_days: u64,
+}
+
+impl Memory {
+    /// The Memory tab's view, after `change`.
+    pub fn view(
+        &self,
+        soul: &Path,
+        change: Option<Change>,
+        settings: &Settings,
+    ) -> Result<View, String> {
+        let now = crate::queue::now_ms();
+        match change {
+            Some(Change::Forget { text }) => self.forget(&text).map(drop)?,
+            Some(Change::Edit { text }) => self.edit(&text, now)?,
+            Some(Change::Undo { copy }) => self.undo(&copy, now)?,
+            None => {}
+        }
+        let facts = self.facts()?;
+        let lines = |p: &Path| {
+            Self::read_text(p)
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .count()
+        };
+        let (proposals, not_kept) = self.proposals();
+        Ok(View {
+            text: facts.iter().map(|f| f.line() + "\n").collect(),
+            facts,
+            limit: INDEX_LINES,
+            soul_lines: lines(soul),
+            user_lines: lines(&self.user),
+            topics: self.topics(),
+            copies: self.saved_copies(settings.keep_days, now),
+            proposals: proposals.len(),
+            not_kept: not_kept.len(),
+            keep_days: settings.keep_days,
+        })
+    }
+}
+
 /// The topic name a USER.md proposal carries.
 pub(crate) const USER_TOPIC: &str = "user";
 
@@ -1159,6 +1278,56 @@ pub(crate) fn instruction_like(text: &str) -> bool {
         "execute",
     ];
     SAYS.iter().any(|s| t.contains(s))
+}
+
+/// The Memory tab (`Op::BotMemory`): a bot's memory as the window shows it, after `change`. A forget takes the line the
+/// text names out of the search index first (the line, never the request's words), then out of memory; a failure on
+/// the way leaves the line for a rerun.
+pub(super) fn window_bot(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    team: &Team,
+    id: String,
+    change: Option<Change>,
+) -> Result<crate::api::Reply, String> {
+    let mut sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let settings: Settings = sessions.feature(MEMORY_KEY).unwrap_or_default();
+    let plan = crate::chat::recall::Plan::of(&mut sessions, home)?;
+    drop(sessions);
+    team.list()?
+        .iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| format!("no bot {id}"))?;
+    let memory = team.bot_memory(&id)?;
+    let change = match change {
+        Some(Change::Forget { text }) => {
+            let line = memory.resolve(&text)?;
+            plan.forget(home, &line)?;
+            Some(Change::Forget { text: line })
+        }
+        other => other,
+    };
+    let view = memory.view(&team.soul(&id), change, &settings)?;
+    Ok(crate::api::Reply::BotMemory { id, view })
+}
+/// The Memory group's Search past conversations line (`Op::MemorySearch`): the index brought up to date first while
+/// it is on.
+pub(super) fn window_search(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+) -> Result<crate::api::Reply, String> {
+    let mut sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let plan = crate::chat::recall::Plan::of(&mut sessions, home)?;
+    drop(sessions);
+    let on = plan.on;
+    plan.refresh(home)?;
+    Ok(crate::api::Reply::MemorySearch {
+        status: crate::chat::recall::status(home, on),
+    })
 }
 
 #[cfg(test)]

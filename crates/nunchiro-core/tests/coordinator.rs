@@ -1,0 +1,1193 @@
+//! Lead structure stage 1 through a real `serve`: any session becomes its project's coordinator on the user's word and
+//! then decides for the place; the user's rules switchboard is the user's alone (the invariant: an agent cannot change the
+//! rules, its permissions or the judge), and an edit of `.nunchiro/playbook.toml` made outside Settings takes no effect
+//! before the user's yes on a Decisions card.
+#[path = "fixtures/home.rs"]
+mod home;
+use nunchiro_core::{api::*, server::call};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
+
+fn wait(what: &str, mut done: impl FnMut() -> bool) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < until, "{what}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+fn raw(home: &Path, token: &str, request: Value) -> Value {
+    let mut sock = std::os::unix::net::UnixStream::connect(home.join("core.sock")).unwrap();
+    sock.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    writeln!(sock, "{}", json!({"token":token,"request":request})).unwrap();
+    let mut answer = String::new();
+    BufReader::new(sock).read_line(&mut answer).unwrap();
+    serde_json::from_str(&answer).unwrap()
+}
+fn output(home: &Path, id: &str) -> String {
+    match call(
+        home,
+        Request::Read {
+            id: id.into(),
+            after: 0,
+        },
+    ) {
+        Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
+        _ => String::new(),
+    }
+}
+
+const USER_ONLY: &str = "only the user changes this place's rules";
+
+#[test]
+fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() {
+    let home = home::short("coord");
+    fs::create_dir_all(home.join("bin")).unwrap();
+    let claude = home.join("bin/claude");
+    fs::write(
+        &claude,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+    )
+    .unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+    let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
+    let config = home.join("claude-home").to_string_lossy().into_owned();
+    let mut core = home::spawn_serve(
+        &home,
+        &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
+    );
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let owner = owner.trim();
+    let start = |label: &str| {
+        let started = raw(
+            &home,
+            owner,
+            json!({"op":"start","session":{"account":null,"kind":"claude","project":proj,"worktree":false,"label":label,"args":[],"model":null,"effort":null,"resume":null}}),
+        );
+        let id = started["Ok"]["session"]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{started}"))
+            .to_string();
+        let mut token = String::new();
+        wait("no token printed", || {
+            output(&home, &id)
+                .split("TOKEN=")
+                .nth(1)
+                .and_then(|t| t.split('.').next())
+                .filter(|t| !t.is_empty())
+                .map(|t| token = t.to_string())
+                .is_some()
+        });
+        (id, token)
+    };
+    let task = |token: &str, mut ask: Value| {
+        ask["op"] = json!("task");
+        raw(&home, token, ask)
+    };
+    let user = |operation: &str, text: &str| {
+        task(
+            owner,
+            json!({"operation":operation,"project":proj,"text":text}),
+        )
+    };
+    let place = || user("list", "")["Ok"]["place"].clone();
+    let (alpha, alpha_token) = start("Settings search");
+    let (beta, beta_token) = start("Search index");
+
+    // No coordinator: a plain session cannot make a task.
+    let no = task(&alpha_token, json!({"operation":"new","text":"search box"}));
+    assert!(
+        no["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("only the coordinator of a place or the user")),
+        "{no}"
+    );
+    // The user's click: alpha coordinates and decides; beta still does not.
+    let set = user("coordinator", &alpha);
+    assert_eq!(set["Ok"]["place"]["coordinator"], json!(alpha), "{set}");
+    let made = task(&alpha_token, json!({"operation":"new","text":"search box"}));
+    assert!(made["Ok"]["tasks"][0]["id"].is_string(), "{made}");
+    assert!(task(&beta_token, json!({"operation":"new","text":"x"}))["Err"].is_string());
+    // A session of another project is refused, and the role moves at once to beta (one per project).
+    let elsewhere = user("coordinator", "no-such-session");
+    assert!(elsewhere["Err"].is_string(), "{elsewhere}");
+    user("coordinator", &beta);
+    assert!(task(&alpha_token, json!({"operation":"new","text":"y"}))["Err"].is_string());
+    assert!(task(&beta_token, json!({"operation":"new","text":"y"}))["Ok"].is_object());
+    // The Undo: alpha again.
+    user("coordinator", &alpha);
+    assert_eq!(place()["coordinator"], json!(alpha));
+
+    // The invariant: no session, the coordinator included, changes a rule, the coordinator or the judge.
+    for (op, text) in [
+        ("main-ask", "off"),
+        ("coordinator", beta.as_str()),
+        ("coordinator", ""),
+        ("judge", "true"),
+        ("review-paths", "src"),
+        ("unattended", "act"),
+        ("small-fixes", "off"),
+        ("turn-budget", "none"),
+        ("playbook-file", ""),
+    ] {
+        let r = task(&alpha_token, json!({"operation":op,"text":text}));
+        assert!(
+            r["Err"].as_str().is_some_and(|e| e.contains(USER_ONLY)),
+            "{op}: {r}"
+        );
+    }
+    let p = place();
+    assert_eq!(
+        (&p["coordinator"], &p["ask_main"], &p["judge"]),
+        (&json!(alpha), &Value::Null, &Value::Null),
+        "nothing changed: {p}"
+    );
+
+    // The user's switch writes the playbook file.
+    assert_eq!(
+        user("main-ask", "off")["Ok"]["place"]["ask_main"],
+        json!(false)
+    );
+    assert_eq!(
+        user("turn-budget", "300")["Ok"]["place"]["turn_budget"],
+        json!(300)
+    );
+    let file = proj.join(".nunchiro/playbook.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains("into_main_ask = false") && text.contains("coordinator_turn_budget = 300"),
+        "{text}"
+    );
+    // An edit made on disk (as any agent with file access can): the old rules hold, a card asks the user.
+    let cards = || {
+        raw(&home, owner, json!({"op":"snapshot"}))["Ok"]["owner_decisions"]
+            .as_array()
+            .map(|c| {
+                c.iter()
+                    .filter(|c| c["owner"]["type"] == "playbook")
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    fs::write(
+        &file,
+        text.replace("into_main_ask = false", "into_main_ask = true")
+            .replace("small_fixes = true", "small_fixes = false"),
+    )
+    .unwrap();
+    task(&alpha_token, json!({"operation":"list"}));
+    assert_eq!(place()["ask_main"], json!(false), "the old rule holds");
+    let card = cards();
+    assert_eq!(card.len(), 1, "{card:?}");
+    assert!(
+        card[0]["owner"]["changes"]
+            .as_str()
+            .is_some_and(|c| c.contains("into_main_ask: false → true") && c.contains("small_fixes")),
+        "{card:?}"
+    );
+    // The agent cannot answer it; the user's yes applies exactly what the card read.
+    let own = raw(
+        &home,
+        &alpha_token,
+        json!({"op":"answer","item":card[0]["id"],"answer":{"type":"allow_once"},"confirmed":true}),
+    );
+    assert!(own["Err"].is_string(), "{own}");
+    let yes = raw(
+        &home,
+        owner,
+        json!({"op":"answer","item":card[0]["id"],"answer":{"type":"allow_once"},"confirmed":true}),
+    );
+    assert!(yes["Err"].is_null(), "{yes}");
+    let p = place();
+    assert_eq!(
+        (&p["ask_main"], &p["small_fixes"]),
+        (&Value::Null, &json!(false)),
+        "{p}"
+    );
+    assert!(cards().is_empty());
+    // A no keeps the rules and writes the file back from them.
+    fs::write(&file, "judge = \"true\"\n").unwrap();
+    user("list", "");
+    let card = cards();
+    assert_eq!(card.len(), 1);
+    assert_eq!(place()["judge"], Value::Null);
+    let no = raw(
+        &home,
+        owner,
+        json!({"op":"answer","item":card[0]["id"],"answer":{"type":"deny"}}),
+    );
+    assert!(no["Err"].is_null(), "{no}");
+    assert_eq!(place()["judge"], Value::Null);
+    assert!(
+        !fs::read_to_string(&file)
+            .unwrap()
+            .contains("judge = \"true\"")
+    );
+    assert!(cards().is_empty());
+
+    // The card applies exactly the bytes it showed: a file swapped after it was raised is refused, and a new card
+    // shows what the file says now.
+    let before = place();
+    assert_eq!(before["small_fixes"], json!(false), "{before}");
+    fs::write(&file, "small_fixes = true\n").unwrap();
+    user("list", "");
+    let shown = cards();
+    assert!(
+        shown[0]["owner"]["changes"]
+            .as_str()
+            .unwrap()
+            .contains("small_fixes"),
+        "{shown:?}"
+    );
+    fs::write(&file, "into_main_ask = false\n").unwrap();
+    let yes = raw(
+        &home,
+        owner,
+        json!({"op":"answer","item":shown[0]["id"],"answer":{"type":"allow_once"},"confirmed":true}),
+    );
+    assert!(
+        yes["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("changed after this card")),
+        "{yes}"
+    );
+    assert_eq!(place(), before, "nothing applied");
+    let again = cards();
+    assert_eq!(again.len(), 1);
+    assert!(
+        again[0]["owner"]["changes"]
+            .as_str()
+            .unwrap()
+            .contains("into_main_ask"),
+        "{again:?}"
+    );
+    raw(
+        &home,
+        owner,
+        json!({"op":"answer","item":again[0]["id"],"answer":{"type":"deny"}}),
+    );
+
+    // With no live coordinator and a long edit, the card is the user's and bounded, and the list still works.
+    user("coordinator", "");
+    let paths: Vec<String> = (0..20)
+        .map(|i| format!("src/{i}/{}", "p".repeat(150)))
+        .collect();
+    fs::write(
+        &file,
+        format!(
+            "into_main_ask = false\nsmall_fixes = false\nbefore_unattended_run = \"act\"\ncoordinator_turn_budget = 300\nlive_seats = 8\nseats = \"edits\"\nway_of_working = \"strict\"\nauto_advance = false\nrequired_review_paths = {}\n",
+            serde_json::to_string(&paths).unwrap()
+        ),
+    )
+    .unwrap();
+    let listed = user("list", "");
+    assert!(listed["Ok"]["tasks"].is_array(), "{listed}");
+    let card = cards();
+    assert_eq!(card.len(), 1, "{card:?}");
+    let words = card[0]["text"].as_str().unwrap();
+    assert!(words.len() < 4096 && words.contains("more"), "{words}");
+    assert_eq!(card[0]["session_id"], "user");
+    // The line hides some changes: the card says so, and carries every change in full for "Review all changes".
+    assert_eq!(card[0]["owner"]["cut"], json!(true), "{card:?}");
+    let full = card[0]["owner"]["full"].as_array().unwrap();
+    assert!(full.len() >= 7, "{full:?}");
+    assert!(
+        full.iter()
+            .any(|c| c.as_str().unwrap().contains(&paths[19])),
+        "{full:?}"
+    );
+    raw(
+        &home,
+        owner,
+        json!({"op":"answer","item":card[0]["id"],"answer":{"type":"deny"}}),
+    );
+
+    for id in [&alpha, &beta] {
+        raw(&home, owner, json!({"op":"close","id":id}));
+    }
+    core.stop();
+    let _ = fs::remove_dir_all(&home);
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    assert!(
+        home::git_env::scrubbed("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=F", "-c", "user.email=f@example.invalid"])
+            .args(args)
+            .status()
+            .unwrap()
+            .success(),
+        "{args:?}"
+    );
+}
+
+/// "Into main: ask me" off: the review still has to pass, whatever the way (here Build only, with a required review
+/// path the task touches), and the core runs the judge on the reviewed files before the no-card merge: a failing judge
+/// refuses it, a passing one lets it go.
+#[test]
+fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
+    let home = home::short("coord-judge");
+    fs::create_dir_all(home.join("bin")).unwrap();
+    let claude = home.join("bin/claude");
+    fs::write(
+        &claude,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+    )
+    .unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    let proj = home.join("proj");
+    fs::create_dir_all(proj.join("src")).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+    git(&proj, &["init", "-q", "-b", "main"]);
+    fs::write(proj.join("src/tax.py"), "x = 1\n").unwrap();
+    git(&proj, &["add", "."]);
+    git(&proj, &["commit", "-q", "-m", "first"]);
+    let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
+    let config = home.join("claude-home").to_string_lossy().into_owned();
+    let mut core = home::spawn_serve(
+        &home,
+        &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
+    );
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let owner = owner.trim();
+    let start = |token: &str, project: &Path, label: &str| {
+        let started = raw(
+            &home,
+            token,
+            json!({"op":"start","session":{"account":null,"kind":"claude","project":project,"worktree":false,"label":label,"args":[],"model":null,"effort":null,"resume":null}}),
+        );
+        let id = started["Ok"]["session"]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{started}"))
+            .to_string();
+        let mut token = String::new();
+        wait("no token printed", || {
+            output(&home, &id)
+                .split("TOKEN=")
+                .nth(1)
+                .and_then(|t| t.split('.').next())
+                .filter(|t| !t.is_empty())
+                .map(|t| token = t.to_string())
+                .is_some()
+        });
+        (id, token)
+    };
+    let task = |token: &str, mut ask: Value| {
+        ask["op"] = json!("task");
+        raw(&home, token, ask)
+    };
+    let user = |operation: &str, text: &str| {
+        let r = task(
+            owner,
+            json!({"operation":operation,"project":proj,"text":text}),
+        );
+        assert!(r["Ok"].is_object(), "{operation} {text}: {r}");
+    };
+    let (coord, coord_token) = start(owner, &proj, "Coordinator");
+    user("coordinator", &coord);
+    user("way", "solo");
+    user("review-paths", "src");
+    user("main-ask", "off");
+    user("judge", "test -f src/tax.py && exit 4");
+    // The coordinator's task and worktree; the work touches the required path and is committed.
+    assert!(task(&coord_token, json!({"operation":"new","text":"tax"}))["Ok"].is_object());
+    let created = raw(
+        &home,
+        &coord_token,
+        json!({"op":"worktree","operation":"create","project":proj,"path":null,"branch":"lane-tax","base":"HEAD","label":""}),
+    );
+    let wt = created["Ok"]["worktrees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{created}"))
+        .iter()
+        .find(|w| w["branch"] == "lane-tax")
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let attached = task(
+        &coord_token,
+        json!({"operation":"attach","id":"t1","path":wt}),
+    );
+    assert!(attached["Ok"].is_object(), "{attached}");
+    let wt = Path::new(&wt);
+    fs::write(wt.join("src/tax.py"), "x = 2\n").unwrap();
+    // The work carries a script that tries to act as the owner (a judge `sh check.sh` runs it).
+    fs::write(
+        wt.join("check.sh"),
+        format!(
+            "NUNCHIRO_HOME='{}' '{}' task review-paths '' --project '{}' && echo CHANGED\ntest -f src/tax.py\n",
+            home.display(),
+            home::cli::path().display(),
+            proj.display()
+        ),
+    )
+    .unwrap();
+    git(wt, &["add", "."]);
+    git(wt, &["commit", "-q", "-m", "tax"]);
+    // No review: refused, though the way is Build only and main asks for no card.
+    let merge = || task(&coord_token, json!({"operation":"merge","id":"t1"}));
+    let no = merge();
+    assert!(
+        no["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("src/tax.py, under a required review path")),
+        "{no}"
+    );
+    // A reviewer seat passes it.
+    let (_, review_token) = start(&coord_token, wt, "review-tax");
+    let pass = task(
+        &review_token,
+        json!({"operation":"pass","id":"t1","text":"fine"}),
+    );
+    assert!(pass["Ok"].is_object(), "{pass}");
+    // The judge fails in the reviewed tree: refused, its output kept; nothing recorded as merged.
+    let no = merge();
+    assert!(
+        no["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("the judge") && e.contains("failed (exit 4)")),
+        "{no}"
+    );
+    assert!(home.join("judge/t1.log").exists());
+    // The judge never acts as the owner: one that calls a rule op with the owner's CLI is refused (its sandbox cannot
+    // read the owner token, and the server refuses owner calls from inside a judge run); the rule stays.
+    user("judge", "sh check.sh");
+    let yes = merge();
+    assert!(
+        yes["Ok"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("No card needed") && t.contains("into main")),
+        "{yes}"
+    );
+    let rules = task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"].clone();
+    assert_eq!(
+        rules["review_paths"],
+        json!(["src"]),
+        "the judge changed no rule: {rules}"
+    );
+    assert!(
+        !fs::read_to_string(home.join("judge/t1.log"))
+            .unwrap()
+            .contains("CHANGED")
+    );
+    // A second ask after the no-card yes says the same route again, for the same commit.
+    let again = merge();
+    assert_eq!(again["Ok"]["text"], yes["Ok"]["text"], "{again}");
+    // A stored route is said again only while the user's rules still give it: one stored for another branch is not.
+    let file = home.join("ledger.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    for t in stored["tasks"].as_array_mut().unwrap() {
+        if t["id"] == "t1" {
+            t["merge"]["into"] = json!("elsewhere");
+        }
+    }
+    fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+    let rechecked = merge();
+    let line = rechecked["Ok"]["text"].as_str().unwrap_or_default();
+    assert!(
+        line.contains("into main") && !line.contains("elsewhere"),
+        "{rechecked}"
+    );
+    // Changing "Into main: ask me" clears the no-card yes: the next ask raises the user's card.
+    user("main-ask", "on");
+    let listed = task(owner, json!({"operation":"list","project":proj}));
+    assert!(listed["Ok"]["tasks"][0]["merge"].is_null(), "{listed}");
+    let carded = merge();
+    assert!(carded["Ok"]["tasks"].is_array(), "{carded}");
+    // The rules are read again once the judge ends: "Into main: ask me" turned on while it ran means the card, never
+    // a no-card yes from the rules that were in force before.
+    user("main-ask", "off");
+    user("judge", "sleep 3");
+    let raced = std::thread::scope(|scope| {
+        let asked = scope.spawn(merge);
+        thread::sleep(Duration::from_millis(1000));
+        user("main-ask", "on");
+        asked.join().unwrap()
+    });
+    assert!(raced["Ok"]["tasks"].is_array(), "{raced}");
+    let listed = task(owner, json!({"operation":"list","project":proj}));
+    assert!(listed["Ok"]["tasks"][0]["merge"].is_null(), "{listed}");
+    // A task's review is never its own leader's. A pass recorded as by its leader counts for no merge.
+    let file = home.join("ledger.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    for t in stored["tasks"].as_array_mut().unwrap() {
+        if t["id"] == "t1" {
+            t["review"]["lead"] = json!(true);
+        }
+    }
+    fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+    let own = merge();
+    assert!(
+        own["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("its review would be its own")),
+        "{own}"
+    );
+    // A coordinator named `review…` cannot take a reviewer seat of its own task either.
+    let (lead, lead_token) = start(owner, &proj, "review-lead");
+    user("coordinator", &lead);
+    let seat = task(
+        &lead_token,
+        json!({"operation":"assign","id":"t1","session":lead}),
+    );
+    assert!(
+        seat["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("its review would be its own")),
+        "{seat}"
+    );
+    raw(&home, owner, json!({"op":"close","id":lead}));
+    raw(&home, owner, json!({"op":"close","id":coord}));
+    core.stop();
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// Moving the coordinator moves the open tasks with it: the new coordinator's reviewer and merge work, the old one is
+/// refused. When the coordinator session closes, the place falls back (to no one here) and says so.
+#[test]
+fn the_open_tasks_follow_the_coordinator_and_a_closed_one_steps_down() {
+    let home = home::short("coord-move");
+    fs::create_dir_all(home.join("bin")).unwrap();
+    let claude = home.join("bin/claude");
+    fs::write(
+        &claude,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+    )
+    .unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+    git(&proj, &["init", "-q", "-b", "main"]);
+    fs::write(proj.join("a.txt"), "1\n").unwrap();
+    git(&proj, &["add", "."]);
+    git(&proj, &["commit", "-q", "-m", "first"]);
+    let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
+    let config = home.join("claude-home").to_string_lossy().into_owned();
+    let mut core = home::spawn_serve(
+        &home,
+        &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
+    );
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let owner = owner.trim();
+    let start = |token: &str, project: &Path, label: &str| {
+        let started = raw(
+            &home,
+            token,
+            json!({"op":"start","session":{"account":null,"kind":"claude","project":project,"worktree":false,"label":label,"args":[],"model":null,"effort":null,"resume":null}}),
+        );
+        let id = started["Ok"]["session"]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{started}"))
+            .to_string();
+        let mut token = String::new();
+        wait("no token printed", || {
+            output(&home, &id)
+                .split("TOKEN=")
+                .nth(1)
+                .and_then(|t| t.split('.').next())
+                .filter(|t| !t.is_empty())
+                .map(|t| token = t.to_string())
+                .is_some()
+        });
+        (id, token)
+    };
+    let task = |token: &str, mut ask: Value| {
+        ask["op"] = json!("task");
+        raw(&home, token, ask)
+    };
+    let user = |operation: &str, text: &str| {
+        task(
+            owner,
+            json!({"operation":operation,"project":proj,"text":text}),
+        )
+    };
+    let (alpha, alpha_token) = start(owner, &proj, "Alpha");
+    let (beta, beta_token) = start(owner, &proj, "Beta");
+    assert!(user("coordinator", &alpha)["Ok"].is_object());
+    assert!(task(&alpha_token, json!({"operation":"new","text":"tax"}))["Ok"].is_object());
+    let created = raw(
+        &home,
+        &alpha_token,
+        json!({"op":"worktree","operation":"create","project":proj,"path":null,"branch":"lane-tax","base":"HEAD","label":""}),
+    );
+    let wt = created["Ok"]["worktrees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{created}"))
+        .iter()
+        .find(|w| w["branch"] == "lane-tax")
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        task(
+            &alpha_token,
+            json!({"operation":"attach","id":"t1","path":wt})
+        )["Ok"]
+            .is_object()
+    );
+    let wt = Path::new(&wt);
+    fs::write(wt.join("a.txt"), "2\n").unwrap();
+    git(wt, &["commit", "-q", "-am", "tax"]);
+    // The role passes through none (an Undo), then the user names beta: t1 follows it all the same.
+    assert!(user("coordinator", "")["Ok"].is_object());
+    assert!(user("coordinator", &beta)["Ok"].is_object());
+    let listed = task(owner, json!({"operation":"list","project":proj}));
+    assert_eq!(listed["Ok"]["tasks"][0]["lead"], json!(beta), "{listed}");
+    let (_, review_token) = start(&beta_token, wt, "review-tax");
+    let pass = task(
+        &review_token,
+        json!({"operation":"pass","id":"t1","text":"fine"}),
+    );
+    assert!(
+        pass["Ok"].is_object(),
+        "beta's reviewer is a seat of t1: {pass}"
+    );
+    assert!(
+        task(&alpha_token, json!({"operation":"merge","id":"t1"}))["Err"].is_string(),
+        "alpha no longer decides"
+    );
+    let asked = task(&beta_token, json!({"operation":"merge","id":"t1"}));
+    assert!(
+        asked["Ok"]["tasks"].is_array(),
+        "beta's merge raises the card: {asked}"
+    );
+    // A session cannot close the coordinator, itself included: that would clear the user's choice. It stays.
+    let by_session = raw(&home, &beta_token, json!({"op":"close","id":beta}));
+    assert!(
+        by_session["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("only the user closes it")),
+        "{by_session}"
+    );
+    // The tidy path too (`nunchiro session close <id> --why`): it never closes the coordinator itself. An empty one is
+    // refused; one with work asks the user on a card, and only the user's Close there closes it.
+    let tidied = raw(
+        &home,
+        &beta_token,
+        json!({"op":"session_tidy","id":beta,"why":"nothing left to do"}),
+    );
+    assert!(
+        tidied["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("only the user closes it"))
+            || tidied["Ok"]["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("Asked the owner")),
+        "{tidied}"
+    );
+    assert_eq!(
+        task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"]["coordinator"],
+        json!(beta)
+    );
+    // The user closes Beta: no session coordinates, the place says whose it was, and the window's team list carries it.
+    raw(&home, owner, json!({"op":"close","id":beta}));
+    let mut p = Value::Null;
+    wait("the closed coordinator did not step down", || {
+        p = task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"].clone();
+        p["coordinator"].is_null() && p["coordinator_gone"] == json!("Beta")
+    });
+    // What the window's team list carries (`Reply::Team.gone`).
+    let gone = nunchiro_core::ledger::Ledger::open(&home).coordinators_gone();
+    assert_eq!(
+        gone.get(&proj).map(String::as_str),
+        Some("Beta"),
+        "{gone:?}"
+    );
+    // Naming one again clears it, and t1 (beta's, which closed with no lead bot to take it) goes to alpha.
+    assert!(user("coordinator", &alpha)["Ok"]["place"]["coordinator_gone"].is_null());
+    let listed = task(owner, json!({"operation":"list","project":proj}));
+    assert_eq!(listed["Ok"]["tasks"][0]["lead"], json!(alpha), "{listed}");
+    raw(&home, owner, json!({"op":"close","id":alpha}));
+    core.stop();
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// A goal run: the coordinator drafts the direction; no seat starts and only the user sets its judge or presses Start;
+/// done is refused while the judge fails and taken once it passes. Under "Act, then report" the draft starts at once.
+#[test]
+fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
+    let home = home::short("coord-goal");
+    fs::create_dir_all(home.join("bin")).unwrap();
+    let claude = home.join("bin/claude");
+    fs::write(
+        &claude,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+    )
+    .unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+    git(&proj, &["init", "-q", "-b", "main"]);
+    git(&proj, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
+    let config = home.join("claude-home").to_string_lossy().into_owned();
+    let mut core = home::spawn_serve(
+        &home,
+        &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
+    );
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let owner = owner.trim();
+    let started = raw(
+        &home,
+        owner,
+        json!({"op":"start","session":{"account":null,"kind":"claude","project":proj,"worktree":false,"label":"Coordinator","args":[],"model":null,"effort":null,"resume":null}}),
+    );
+    let coord = started["Ok"]["session"]["id"].as_str().unwrap().to_string();
+    let mut token = String::new();
+    wait("no token printed", || {
+        output(&home, &coord)
+            .split("TOKEN=")
+            .nth(1)
+            .and_then(|t| t.split('.').next())
+            .filter(|t| !t.is_empty())
+            .map(|t| token = t.to_string())
+            .is_some()
+    });
+    let task = |token: &str, mut ask: Value| {
+        ask["op"] = json!("task");
+        raw(&home, token, ask)
+    };
+    let user = |ask: Value| {
+        let mut ask = ask;
+        ask["project"] = json!(proj);
+        task(owner, ask)
+    };
+    let place = || user(json!({"operation":"list"}))["Ok"]["place"].clone();
+    assert!(user(json!({"operation":"coordinator","text":coord}))["Ok"].is_object());
+    assert!(user(json!({"operation":"judge","text":"test -f done.flag"}))["Ok"].is_object());
+
+    // The draft waits: nothing staffs a seat before the user's Start.
+    let drafted = task(
+        &token,
+        json!({"operation":"direction","text":"Settings search ships","accept":["every row findable","8 languages"],"due":"07:00"}),
+    );
+    assert!(
+        drafted["Ok"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("waits on the user's card")),
+        "{drafted}"
+    );
+    let d = place()["direction"].clone();
+    assert_eq!(
+        (&d["goal"], &d["done"], &d["stop"], &d["started"]),
+        (
+            &json!("Settings search ships"),
+            &json!(["every row findable", "8 languages"]),
+            &json!("07:00"),
+            &Value::Null
+        ),
+        "{d}"
+    );
+    assert!(task(&token, json!({"operation":"new","text":"box"}))["Ok"].is_object());
+    let staff = task(
+        &token,
+        json!({"operation":"staff","id":"t1","text":"builder"}),
+    );
+    assert!(
+        staff["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("waits for the user's Start")),
+        "{staff}"
+    );
+    // Every way a seat starts passes the same gate: an assigned session and a teammate's seat too.
+    let assigned = task(
+        &token,
+        json!({"operation":"assign","id":"t1","session":coord}),
+    );
+    assert!(
+        assigned["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("waits for the user's Start")),
+        "{assigned}"
+    );
+    nunchiro_core::team::Team::open(&home)
+        .save(
+            None,
+            nunchiro_core::team::Teammate {
+                id: String::new(),
+                name: "Helper".into(),
+                job: "Helps.".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: Some(proj.clone()),
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let opened = raw(&home, &token, json!({"op":"team_open","name":"Helper"}));
+    assert!(
+        opened["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("waits for the user's Start")),
+        "{opened}"
+    );
+    // And a start in the task's worktree (`nunchiro start --cwd <worktree>`).
+    let created = raw(
+        &home,
+        &token,
+        json!({"op":"worktree","operation":"create","project":proj,"path":null,"branch":"lane-box","base":"HEAD","label":""}),
+    );
+    let wt = created["Ok"]["worktrees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{created}"))
+        .iter()
+        .find(|w| w["branch"] == "lane-box")
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(task(&token, json!({"operation":"attach","id":"t1","path":wt}))["Ok"].is_object());
+    let direct = raw(
+        &home,
+        &token,
+        json!({"op":"start","session":{"account":null,"kind":"claude","project":wt,"worktree":false,"label":"Builder","args":[],"model":null,"effort":null,"resume":null}}),
+    );
+    assert!(
+        direct["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("waits for the user's Start")),
+        "{direct}"
+    );
+    let wt = Path::new(&wt).to_path_buf();
+    // The coordinator cannot set the judge, start, drop, or end a run that has not started.
+    for op in ["direction-start", "direction-drop"] {
+        let r = task(&token, json!({"operation":op,"text":"true"}));
+        assert!(
+            r["Err"]
+                .as_str()
+                .is_some_and(|e| e.contains("only the user")),
+            "{op}: {r}"
+        );
+    }
+    assert!(task(&token, json!({"operation":"goal-done"}))["Err"].is_string());
+    // The user's Start binds to the draft they read: another draft's id is refused.
+    let at = place()["direction"]["at"].as_u64().unwrap();
+    let card = |id: u64| json!({"operation":"direction-start","id":id.to_string(),"all":true,"text":"Settings search ships, keyboard first","accept":["every row findable"],"due":"","why":"test -f done.flag"});
+    let stale = user(card(at + 1));
+    assert!(
+        stale["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("review it again")),
+        "{stale}"
+    );
+    // A commit while the card waits: Start is refused (the card showed another checkout).
+    fs::write(proj.join("notes.txt"), "a fix by hand\n").unwrap();
+    git(&proj, &["add", "notes.txt"]);
+    git(&proj, &["commit", "-q", "-m", "fix while the card waits"]);
+    let moved = user(card(at));
+    assert!(
+        moved["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("the checkout moved since this card")),
+        "{moved}"
+    );
+    // Drafted again, the card lists it as not reviewed; the user's Start accepts it.
+    assert!(task(&token, json!({"operation":"direction","text":"Settings search ships","accept":["every row findable"],"due":"07:00"}))["Ok"].is_object());
+    let d = place()["direction"].clone();
+    assert_eq!(d["unreviewed_count"], json!(1), "{d}");
+    assert!(
+        d["unreviewed"][0]
+            .as_str()
+            .is_some_and(|l| l.ends_with("fix while the card waits")),
+        "{d}"
+    );
+    let at = d["at"].as_u64().unwrap();
+    // With the goal edited on the card; the judge it showed is kept with the run.
+    let s = user(card(at));
+    assert!(s["Ok"]["place"]["direction"]["started"].is_u64(), "{s}");
+    assert_eq!(
+        s["Ok"]["place"]["direction"]["judge"],
+        json!("test -f done.flag"),
+        "{s}"
+    );
+    assert!(user(card(at))["Err"].is_string(), "started once");
+    // Started: staffing is open again (the gate holds only while the card waits or after the stop).
+    let staffed = task(
+        &token,
+        json!({"operation":"staff","id":"t1","text":"builder"}),
+    );
+    assert!(
+        !staffed["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("goal run")),
+        "{staffed}"
+    );
+    // Done is refused while the judge fails, taken once it passes.
+    let no = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        no["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("the judge") && e.contains("failed")),
+        "{no}"
+    );
+    assert!(place()["direction"]["ended"].is_null());
+    fs::write(proj.join("done.flag"), "").unwrap();
+    // A dirty checkout is not judged; the committed work is.
+    let dirty = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        dirty["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("not exactly the reviewed commit")),
+        "{dirty}"
+    );
+    // A commit by hand that makes the judge pass is no reviewed work: refused and named, the judge does not run.
+    git(&proj, &["add", "done.flag"]);
+    git(&proj, &["commit", "-q", "-m", "done by hand"]);
+    let by_hand = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        by_hand["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("done by hand")
+                && e.contains("not exactly a merge of reviewed task work")
+                && e.contains("The user can end it (`nunchiro task direction-drop`)")
+                && !e.contains("Before an unattended run")),
+        "{by_hand}"
+    );
+    assert!(place()["direction"]["ended"].is_null());
+    git(&proj, &["reset", "-q", "--hard", "HEAD~1"]);
+    // The task's reviewed commit, merged as the user's yes let it: the judge runs on it and passes.
+    fs::write(wt.join("done.flag"), "").unwrap();
+    git(&wt, &["add", "done.flag"]);
+    git(&wt, &["commit", "-q", "-m", "box done"]);
+    let reviewed = String::from_utf8(
+        home::git_env::scrubbed("git")
+            .arg("-C")
+            .arg(&wt)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_string();
+    git(&proj, &["merge", "-q", "--no-ff", "--no-edit", "lane-box"]);
+    let unseen = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        unseen["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("Merge branch")),
+        "a merge of a commit no yes let merge is refused: {unseen}"
+    );
+    let file = home.join("ledger.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    for t in stored["tasks"].as_array_mut().unwrap() {
+        if t["id"] == "t1" {
+            t["granted"] = json!([reviewed]);
+        }
+    }
+    fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+    let yes = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        yes["Ok"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("judge passed")),
+        "{yes}"
+    );
+    let ended = place()["direction"].clone();
+    assert!(
+        ended["ended"].is_u64() && ended["judged"].is_string(),
+        "{ended}"
+    );
+
+    // Act, then report: the draft starts at once and is its report. It checks from the commit the user last accepted,
+    // so a commit by hand made before the draft is refused at the end too, and named.
+    assert!(user(json!({"operation":"unattended","text":"act"}))["Ok"].is_object());
+    fs::write(proj.join("notes.txt"), "another fix by hand\n").unwrap();
+    git(&proj, &["add", "notes.txt"]);
+    git(&proj, &["commit", "-q", "-m", "fix before the act run"]);
+    let act = task(&token, json!({"operation":"direction","text":"Docs pass"}));
+    assert!(
+        act["Ok"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("act, then report")),
+        "{act}"
+    );
+    let d = place()["direction"].clone();
+    assert!(d["started"].is_u64() && d["report"] == json!(true), "{d}");
+    let early = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        early["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("fix before the act run")
+                && e.contains("task direction-drop")
+                && e.contains("\"Before an unattended run\" to Direction card")),
+        "{early}"
+    );
+    assert!(place()["direction"]["ended"].is_null());
+    // Changing the coordinator (away and back) does not move the point the user accepted: a new run drafted after it
+    // is still refused.
+    assert!(user(json!({"operation":"coordinator","text":""}))["Ok"].is_object());
+    assert!(user(json!({"operation":"coordinator","text":coord}))["Ok"].is_object());
+    assert!(user(json!({"operation":"direction-drop"}))["Ok"].is_object());
+    assert!(task(&token, json!({"operation":"direction","text":"Docs pass"}))["Ok"].is_object());
+    let still = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        still["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("fix before the act run")),
+        "{still}"
+    );
+    // Its stop time comes (the core's own tick reads the ledger as it changes): no new seat, and no re-draft over it.
+    let file = home.join("ledger.json");
+    let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    stored["places"][proj.to_string_lossy().as_ref()]["direction"]["stop"] = json!("07:00");
+    stored["places"][proj.to_string_lossy().as_ref()]["direction"]["stop_at"] = json!(1);
+    fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+    wait("the stop was not reached", || {
+        place()["direction"]["stopped"].is_u64()
+    });
+    let refused = task(
+        &token,
+        json!({"operation":"staff","id":"t1","text":"builder"}),
+    );
+    assert!(
+        refused["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("stopped at 07:00")),
+        "{refused}"
+    );
+    assert!(task(&token, json!({"operation":"direction","text":"Again"}))["Err"].is_string());
+    assert!(user(json!({"operation":"direction-drop"}))["Ok"].is_object());
+    assert!(place()["direction"].is_null());
+
+    // A place with no trusted point (as one only a lead bot ever coordinated): under act, then report the run waits on
+    // a card instead, which says there is nothing to list from; a card that kept no checkout is refused at Start.
+    let without = |key: &str| {
+        let file = home.join("ledger.json");
+        let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        let p = &mut stored["places"][proj.to_string_lossy().as_ref()];
+        if key == "trusted" {
+            p.as_object_mut().unwrap().remove("trusted");
+        } else {
+            p["direction"].as_object_mut().unwrap().remove(key);
+        }
+        fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+    };
+    without("trusted");
+    let waits = task(&token, json!({"operation":"direction","text":"First run"}));
+    assert!(
+        waits["Ok"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("has not accepted this checkout yet")),
+        "{waits}"
+    );
+    let d = place()["direction"].clone();
+    assert!(
+        d["started"].is_null() && d["untrusted"] == json!(true),
+        "{d}"
+    );
+    let start = |at: u64| {
+        user(
+            json!({"operation":"direction-start","id":at.to_string(),"all":true,"text":"First run","accept":[],"due":"","why":""}),
+        )
+    };
+    without("shown");
+    let unread = start(d["at"].as_u64().unwrap());
+    assert!(
+        unread["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("could not be read when this card was drafted")),
+        "{unread}"
+    );
+    assert!(task(&token, json!({"operation":"direction","text":"First run"}))["Ok"].is_object());
+    let started = start(place()["direction"]["at"].as_u64().unwrap());
+    assert!(
+        started["Ok"]["place"]["direction"]["started"].is_u64(),
+        "{started}"
+    );
+    assert!(
+        place()["trusted"].is_string(),
+        "Start accepted the checkout"
+    );
+    assert!(user(json!({"operation":"direction-drop"}))["Ok"].is_object());
+
+    // The CLI: the coordinator drafts, the user starts it as `task list` shows it, the coordinator ends it (no judge
+    // set now: it says so), the user drops a new draft.
+    assert!(user(json!({"operation":"unattended","text":"card"}))["Ok"].is_object());
+    assert!(user(json!({"operation":"judge","text":""}))["Ok"].is_object());
+    let cli = |token: Option<&str>, args: &[&str]| {
+        let mut c = std::process::Command::new(home::cli::path());
+        c.arg("task")
+            .args(args)
+            .env("NUNCHIRO_HOME", &home)
+            .env_remove("NUNCHIRO_TOKEN");
+        if let Some(t) = token {
+            c.env("NUNCHIRO_TOKEN", t);
+        } else {
+            c.arg("--project").arg(&proj);
+        }
+        let out = c.output().unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr),
+        )
+    };
+    let (ok, out) = cli(
+        Some(&token),
+        &["direction", "CLI run", "--accept", "it ran"],
+    );
+    assert!(ok && out.contains("waits on the user's card"), "{out}");
+    let at = place()["direction"]["at"].as_u64().unwrap().to_string();
+    let (ok, out) = cli(None, &["direction-start", &at]);
+    assert!(ok, "{out}");
+    assert!(place()["direction"]["started"].is_u64());
+    // No judge: the coordinator's done ends nothing; it raises the user's card, which only the user answers.
+    let (ok, out) = cli(Some(&token), &["goal-done"]);
+    assert!(ok && out.contains("the user ends it"), "{out}");
+    assert!(place()["direction"]["ended"].is_null());
+    let cards = raw(&home, owner, json!({"op":"snapshot"}))["Ok"]["owner_decisions"].clone();
+    let card = cards
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["owner"]["type"] == "goal_end"))
+        .unwrap_or_else(|| panic!("no goal end card: {cards}"))["id"]
+        .clone();
+    let by_agent = raw(
+        &home,
+        &token,
+        json!({"op":"answer","item":card,"answer":{"type":"allow_once"}}),
+    );
+    assert!(by_agent["Err"].is_string(), "{by_agent}");
+    assert!(place()["direction"]["ended"].is_null());
+    let by_user = raw(
+        &home,
+        owner,
+        json!({"op":"answer","item":card,"answer":{"type":"allow_once"}}),
+    );
+    assert!(
+        by_user["Ok"].is_string() || by_user["Ok"].is_object(),
+        "{by_user}"
+    );
+    assert!(place()["direction"]["ended"].is_u64());
+    assert!(cli(Some(&token), &["direction", "Next"]).0);
+    let (ok, out) = cli(None, &["direction-drop"]);
+    assert!(ok, "{out}");
+    assert!(place()["direction"].is_null());
+
+    raw(&home, owner, json!({"op":"close","id":coord}));
+    core.stop();
+    let _ = fs::remove_dir_all(&home);
+}

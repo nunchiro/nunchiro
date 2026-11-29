@@ -1,4 +1,7 @@
 // Chat: the composer widget (split out of App.tsx, needs 183).
+import { DIRECTION_STEP, dismissGoalChip, GoalChip, goalSignal, useGoalChipOff } from '../lead/goal'; // lead structure F3
+import { coordinates } from '../lead/coordinator';
+import { useTasks } from '../lead/tasks';
 import { flushSync } from 'react-dom';
 import { PLAIN } from '../plainText';
 import { errorNote, notePlain, rawError, type Note } from '../errors';
@@ -39,6 +42,7 @@ import type { Decision } from '../types';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
 import { useEffect, useState } from 'react';
 import { composerOffer } from '../features/pasted-server';
+import './typed'; // the composer box's typed-only state (folder offers)
 import { restartKeeping } from '../features/restart-keeping';
 import { restartStart } from '../PermissionNeeded';
 import { escaped, joinWords } from '../settings/agents/words';
@@ -93,6 +97,8 @@ const dockHeight = (el: HTMLDivElement | null) => {
 };
 
 /** The composer of the focused session, or of a pinned one (`pin`). Its send path is useComposerSend's. */
+const boxOf = (from: HTMLElement) => from.closest('.composer')?.querySelector<HTMLTextAreaElement>('.cbox textarea:not(.hoff-edit)') ?? null;
+
 export function ComposerWidget({ first, pin, composerHidden, pinned, current, termComposer, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, owner }: Props) {
   if (composerHidden) return null;
   const target = pin ? pinned(pin) : current;
@@ -107,6 +113,15 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
   const refused = useRefused(target?.id);
   const queued = useQueue(target?.id);
   const team = useTeamNow();
+  // Lead structure F3: the goal-run chip over the coordinator's composer, on fixed signals in the words about to go.
+  const goalOff = useGoalChipOff(target?.id);
+  const coordHere = !!target && coordinates(team, sessions, target);
+  // The open tasks' titles count as names too; read only for the coordinator (no list is polled otherwise).
+  const goalTasks = useTasks(core, coordHere && target ? target.project : null, connected, sessions).tasks.filter((x) => !x.closed).map((x) => x.title);
+  const [goalHit, setGoalHit] = useState<string | null>(null); // the session whose words carry a goal run's signals now
+  const goalOn = !!target && !goalOff && coordHere && goalHit === target.id && !!drafts[target.id];
+  /** Set a judge only: the words go with the core's direction step. Enter and the send button send what was typed. */
+  const goalStep = (box: HTMLTextAreaElement) => goalOn && box.value.trim() && !box.value.includes(DIRECTION_STEP.trim()) && (box.value += DIRECTION_STEP);
   const homed = useHomed(target?.id); // words that came home from the terminal (draftHome.ts)
   // ⌘Z (nunchiroWrites.ts): the line a take-back leaves, by session.
   const [undone, setUndone] = useState<{ id: string; text: string } | null>(null);
@@ -299,6 +314,15 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
           })}
         </div>
       )}
+      {/* The Assistant's folders the owner gave in a message (folder_grant.rs): a quiet line each, with Remove. */}
+      {target?.folders?.map((folder) => (
+        <p key={folder} className="dc-hint folder-given" role="status" data-folder={folder}>
+          {t('composer.folder.given', { folder })}{' '}
+          <button type="button" className="mo-x" data-act="folder-remove" onClick={() => void core.request({ op: 'folder_remove', id: target.id, folder }).catch((e) => setPaneNote(errorNote(notePlain(t, e), e)))}>
+            {t('composer.folder.remove')}
+          </button>
+        </p>
+      ))}
       {/* Floats over the output's bottom edge: an arrival never resizes the composer or the terminal (answer-strip rule). */}
       {target && dockAsks.length + dockOut.length > 0 && (
         <div className="dock" ref={dockHeight}>
@@ -337,6 +361,22 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
             </button>
           </div>
           <small>{`${mcpAdded.kept ? `${t('composer.mcp.kept')} ` : ''}${t('composer.mcp.listed')}`}</small>
+        </div>
+      )}
+      {target && goalOn && (
+        <div className="goal-row">
+        <GoalChip
+          t={t}
+          onJudge={(from) => {
+            const box = boxOf(from);
+            if (box) (goalStep(box), void send(box, target));
+          }}
+          onJust={(from) => {
+            const box = boxOf(from);
+            dismissGoalChip(target.id);
+            if (box) void send(box, target);
+          }}
+        />
         </div>
       )}
       {/* v1b-05: paste and drop of images, and their chips */}
@@ -434,6 +474,7 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
             if (!target) return;
             if (givenBack[target.id]) setGivenBack(({ [target.id]: _, ...rest }) => rest); // typed over: it is the user's now
             const typed = !!el.value;
+            if (coordHere) setGoalHit(goalSignal(el.value, sessions.filter((s) => s.project === target.project && s.id !== target.id), goalTasks) ? target.id : null); // a new state only when the answer changes
             setDrafts((d) => (!!d[target.id] === typed ? d : { ...d, [target.id]: typed })); // same answer: no new object, no re-render per key
             setDraft(target.id, el.value);
           }}

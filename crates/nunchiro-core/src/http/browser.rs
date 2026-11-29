@@ -748,10 +748,12 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | SchedulePropose { .. }
         | ScheduleChange { .. }
         | BotOffer { .. } // a bot's seat only
+        | TriggerPropose { .. } // a lead's seat only
         | BotMemory { .. } // a bot's seat only
         | OutboxStage { .. } // ticket 1002
         | OutboxSpend { .. }
         | SessionTidy { .. } => false, // ticket 1113: local lead CLI only
+        FolderOffer { .. } | FolderRemove { .. } => false, // the app's window only
     }
 }
 

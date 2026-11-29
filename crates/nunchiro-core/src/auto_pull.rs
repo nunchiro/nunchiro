@@ -47,13 +47,32 @@ pub(crate) fn origin_default(project: &Path) -> Result<String, String> {
         .ok_or_else(|| "origin/HEAD is not on origin".into())
 }
 
+/// Whether `git status --porcelain` output shows a change, the place's own rules file (`.nunchiro/playbook.toml`,
+/// which Settings writes) aside.
+pub(crate) fn dirty(status: &str) -> bool {
+    // Porcelain v1 by column: two status letters, a space, the path. Never trimmed first: a first line's leading space
+    // is its first status letter.
+    status.lines().filter(|l| !l.is_empty()).any(|l| {
+        l.get(3..)
+            .is_none_or(|path| path != ".nunchiro/playbook.toml")
+    })
+}
+
+/// `dirty` of `dir`'s `git status`, read untrimmed.
+pub(crate) fn dirty_at(dir: &Path) -> Result<bool, String> {
+    crate::process::git_read(
+        dir,
+        &["status", "--porcelain", "--untracked-files=all"],
+        LOCAL,
+    )
+    .map(|o| dirty(&String::from_utf8_lossy(&o)))
+}
+
 /// Fast-forwards `project` when it qualifies. An Err (no origin, offline, a diverged branch) changes nothing; `pass` logs it.
 fn update(project: &Path) -> Result<(), String> {
     let head = ["symbolic-ref", "--quiet", "--short"];
     let branch = &origin_default(project)?;
-    if text(project, &[&head[..], &["HEAD"]].concat())? != *branch
-        || !text(project, &["status", "--porcelain"])?.is_empty()
-    {
+    if text(project, &[&head[..], &["HEAD"]].concat())? != *branch || dirty_at(project)? {
         return Ok(());
     }
     // The name comes from the remote and a ref may start with a dash: the full ref can never read as an option.
@@ -106,6 +125,56 @@ pub(crate) fn spawn(
 
 #[cfg(test)]
 mod tests {
+    /// The rules file Settings writes keeps a checkout clean for the pull; anything else, beside it or not, does not.
+    #[test]
+    fn the_playbook_alone_leaves_a_checkout_clean() {
+        assert!(!super::dirty(""));
+        assert!(!super::dirty("?? .nunchiro/playbook.toml\n"));
+        assert!(!super::dirty(" M .nunchiro/playbook.toml\n"));
+        assert!(super::dirty(
+            "?? .nunchiro/playbook.toml\n?? .nunchiro/other.toml\n"
+        ));
+        assert!(super::dirty(" M src/main.rs\n"));
+    }
+
+    /// Read from git, untrimmed: a tracked rules file changed on the first line is still the rules file alone; a
+    /// file whose path only ends the same way is a change.
+    #[test]
+    fn the_status_is_parsed_by_column() {
+        let dir = std::env::temp_dir().join(format!(
+            "nunchiro-dirty-{}",
+            crate::store::new_id().unwrap()
+        ));
+        std::fs::create_dir_all(dir.join(".nunchiro")).unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .current_dir(&dir)
+                    .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join(".nunchiro/playbook.toml"), "a = 1\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        std::fs::write(dir.join(".nunchiro/playbook.toml"), "a = 2\n").unwrap();
+        assert!(
+            !super::dirty_at(&dir).unwrap(),
+            "only the rules file changed"
+        );
+        std::fs::create_dir_all(dir.join("X.nunchiro")).unwrap();
+        std::fs::write(dir.join("X.nunchiro/playbook.toml"), "").unwrap();
+        assert!(
+            super::dirty_at(&dir).unwrap(),
+            "X.nunchiro/playbook.toml is another file"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     use super::*;
     use std::{fs, process::Command};
 

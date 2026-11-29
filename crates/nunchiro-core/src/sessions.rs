@@ -37,6 +37,7 @@ mod answer;
 mod close;
 mod codex_config;
 mod deliver;
+mod folders; // the Assistant's folders, given in the owner's message
 mod handoff;
 mod home;
 mod launch;
@@ -54,6 +55,7 @@ mod schedules;
 mod screen;
 mod seats;
 mod send;
+use send::typed_error;
 mod settings;
 mod spawn;
 mod start;
@@ -77,15 +79,6 @@ pub(crate) use spawn::*;
 pub(crate) use start::*;
 pub(crate) use worktrees::*;
 
-/// v25-sendkeys: a PTY write that failed after Claude's input was marked uncertain may have landed partway, so the
-/// window must not type it again; any other write failure is a plain refusal.
-fn typed_error(error: String, uncertain: bool) -> String {
-    if uncertain {
-        crate::delivery::UNCERTAIN.into()
-    } else {
-        error
-    }
-}
 /// The agents whose input box the core follows: keys or words typed there by hand mark it edited (`Input::edited`)
 /// until the owner's Enter, and a dropped prompt is never pasted behind them.
 fn hand_edits(kind: AgentKind) -> bool {
@@ -295,6 +288,8 @@ pub struct Sessions {
     room: room::State, // ticket 571
     // v1a-15: per session, the submit send whose pasted text is written and whose Enter a later tick writes.
     pending_enter: BTreeMap<String, PendingEnter>,
+    /// The Assistant's folders on their way in (`folders`), by run.
+    folder_grants: BTreeMap<String, folders::Granting>,
     /// Ticket 1137: per plain shell still waiting for a window's size, the file that ends the wait (`spawn`).
     size_waits: BTreeMap<String, PathBuf>,
     /// Look 11-17 v8 N1: per session, the last submit whose Enter the core wrote and has not seen taken (`verify_submits`).
@@ -693,6 +688,9 @@ impl Sessions {
                 Err("setup requests run off the registry lock".into()) // ticket 259: `worktree_setup::serve`
             }
             Request::AgentSend { id, text } => self.send("user", &id, text, vec![], false),
+            Request::FolderOffer { .. } | Request::FolderRemove { .. } => {
+                Err("folder access is given and removed in the Nunchiro window only".into())
+            }
             Request::AgentPrompt { id, text } => {
                 let reply = match self.send("user", &id, text.clone(), vec![], true) {
                     // The owner's words to a session that waits at a question in its terminal (a start question such
@@ -859,6 +857,9 @@ impl Sessions {
                 }
                 if composer {
                     self.composer_live(&id)?;
+                    if let Some(reply) = self.acp_composer(&id, &text)? {
+                        return Ok(reply); // an ACP agent has no terminal: one prompt (send.rs)
+                    }
                     // Look 11-17 v5 item 1 (rule b): typed into a start question, the text's Enter answers it ("No,
                     // exit" ends Claude). Held as the first prompt is held, and delivered once the input box is back.
                     // Look 1117 v13 N13-S2-3: so is a send while any request waits, seen or not: held, never typed.
@@ -1202,15 +1203,15 @@ impl Sessions {
             // The run starts a session off the registry lock (`schedule::run_now`; server.rs, http/mod.rs).
             Request::ScheduleRunNow { .. } => Err("run now runs off the registry lock".into()),
             // A proposal is a lead's ask for the owner's card; the owner needs none.
-            Request::SchedulePropose { .. } | Request::ScheduleChange { .. } => Err(
-                "a schedule is proposed from a lead's session; the user adds and changes one in the Schedules widget"
-                    .into(),
-            ),
+            Request::SchedulePropose { .. } | Request::ScheduleChange { .. } => {
+                schedules::schedule_from_a_lead()
+            }
             Request::BotMemory { .. } => Err(memory::OWNER.into()),
             // An offer is a bot's ask for the owner's card; the owner needs none.
             Request::BotOffer { .. } => {
                 Err("a bot is offered from a bot's session; the user makes one in the Bots view".into())
             }
+            Request::TriggerPropose { .. } => schedules::trigger_from_a_lead(),
             // Ticket 1002 lane 2: the user writes their own mail; a card is the Home lead's ask, spent by its seat.
             Request::OutboxStage { .. } | Request::OutboxSpend { .. } => {
                 Err("an Outbox card is staged and sent from the Home lead's session".into())
@@ -1454,6 +1455,7 @@ impl Sessions {
         self.finish_close(close_clock()); // V2-6d
         self.expire_outbox(queue::now_ms()); // ticket 1002 lane 2
         self.loops_overdue(queue::now_ms()); // ticket 1003
+        self.goal_stops(queue::now_ms()); // a goal run's stop time
         // w10 item 12: a start question the core answers is read again each second, output or not.
         // N12-S2-3: so is a box shown after an interrupt, until it has stayed long enough to end the turn.
         for entry in self.entries.values_mut() {
@@ -1537,6 +1539,7 @@ impl Sessions {
         self.room_notices(); // ticket 571
         self.advance_walks(); // CHAT-MODELIST
         self.advance_typed();
+        self.advance_grants();
         self.advance_switches() // v1a-10
     }
     /// `finish_send` without its save, for a caller that saves once after many rows (ticket 300).
@@ -1671,30 +1674,6 @@ impl Sessions {
             }
         }
     }
-    /// V2-6d: puts the pending row back as it was; refused once its window has passed.
-    fn close_undo(&mut self, id: &str, now: u64) -> Response {
-        self.finish_close(now);
-        // A conversation resumed meanwhile owns the id now: bringing this row back would give two rows one id.
-        if let Some(closing) = self.closing.as_ref().filter(|c| c.entry.meta.id == id)
-            && let Some(conversation) = closing.entry.meta.agent_session_id.as_ref()
-            && self
-                .entries
-                .values()
-                .any(|e| e.meta.agent_session_id.as_ref() == Some(conversation))
-        {
-            return Err("this session was resumed meanwhile; it can no longer be undone".into());
-        }
-        let Some(closing) = self.closing.take_if(|c| c.entry.meta.id == id) else {
-            return Err("this close can no longer be undone".into());
-        };
-        self.entries.insert(id.to_string(), closing.entry);
-        if let Err(e) = self.save() {
-            let entry = self.entries.remove(id).unwrap();
-            self.closing = Some(Closing { entry, ..closing });
-            return Err(e);
-        }
-        Ok(Reply::Ack)
-    }
     fn close_now(&mut self, id: &str, owner: bool) -> Response {
         self.close_unsaved(id, owner)?;
         self.save()?;
@@ -1780,9 +1759,8 @@ impl Sessions {
 const CLOSED_VIEWS: usize = 16;
 use crate::agent_permission::{ALLOW_SKIP, START_IN_SKIP};
 #[cfg(test)]
-mod tests; // 2026-11-20: moved out for the 1 MiB publish scan
-
-#[cfg(test)]
 mod test_hooks;
+#[cfg(test)]
+mod tests; // 2026-11-20: moved out for the 1 MiB publish scan
 #[cfg(test)]
 use test_hooks::*;

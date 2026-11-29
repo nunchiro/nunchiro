@@ -20,9 +20,13 @@ use std::{
     time::{Duration, Instant},
 };
 // Ticket 1162: two parts with their own job moved out; each child says its own in one `//!` line.
+mod peer;
 mod start_record;
+use peer::{peer_gone, started_ms};
+mod wait;
 mod worktree_op;
 use start_record::record_start;
+use wait::reply_wait;
 pub(crate) use worktree_op::{record_started_worktree, started_reply, worktree};
 const FRAME_BYTES: u64 = 512 * 1024;
 /// A stopping core's reply to a request it never ran, while it winds down for an `exit` (`serve restart`) or a signal:
@@ -58,25 +62,6 @@ pub fn call_by(home: &Path, request: Request, until: Option<Instant>) -> Respons
 }
 pub(crate) fn call_with_token(home: &Path, token: &str, request: Request) -> Response {
     call_with_token_by(home, token, request, None)
-}
-/// How long a caller waits for the core's reply.
-const REPLY_WAIT: Duration = Duration::from_secs(15);
-/// The same for a request that starts an agent, longer than the core's worst case for it, so a caller never gives up on
-/// a start the core then makes (a retry would make a second seat). A `--worktree` Codex start's own bounds add up to
-/// about 75 s: the base-branch reads (`start_worktree::READ`, 10 s each), `git worktree add` (`GIT_WORKTREE`, 10 s),
-/// `--version` (`VERSION_WAIT`, 3 s), the Codex start check (`outward::CODEX_ASK_DEADLINE`, 10 s) and the holder's
-/// hello (10 s), its folder's record (one `git worktree list`, 10 s). The window's requests go over its WebSocket.
-const START_REPLY_WAIT: Duration = Duration::from_secs(120);
-fn reply_wait(request: &Request) -> Duration {
-    match request {
-        Request::Remote { request, .. } | Request::StartAnyway { start: request } => {
-            reply_wait(request)
-        }
-        Request::Start { .. } | Request::TeamOpen { .. } | Request::SwitchModel { .. } => {
-            START_REPLY_WAIT
-        }
-        _ => REPLY_WAIT,
-    }
 }
 fn call_with_token_by(
     home: &Path,
@@ -720,9 +705,9 @@ pub(crate) fn remote_from_owner(
             | Request::SchedulePause { .. }
             | Request::SchedulePropose { .. }
             | Request::ScheduleChange { .. }
-            | Request::BotOffer { .. } | Request::BotMemory { .. } // a bot and its memory are this Mac's
-            | Request::OutboxStage { .. } // ticket 1002: the Outbox is this Mac's
-            | Request::OutboxSpend { .. }
+            | Request::BotOffer { .. } | Request::TriggerPropose { .. } // made on this Mac, by its owner's yes
+            | Request::BotMemory { .. } // a bot's memory is this Mac's
+            | Request::OutboxStage { .. } | Request::OutboxSpend { .. } // the Outbox is this Mac's
             | Request::LibsResolve { .. } // v2-10c
             | Request::LibsEntry { .. }
             | Request::TokenCreate { .. } // ticket 573: a token is for this core only
@@ -1046,6 +1031,18 @@ fn connection(
                 return Err("transcript identity changed during read".into());
             }
             return reply;
+        }
+        // Bot memory layer 3: searched off the lock; a hit from a marked conversation marks the reader.
+        if crate::chat::recall::asked(&env.request) {
+            let owner = token_equal(env.token.as_bytes(), token.as_bytes());
+            return crate::chat::recall::serve(
+                registry,
+                sessions,
+                owner,
+                &env.token,
+                &env.request,
+                home,
+            );
         }
         // Ticket 573 slice 2: a session's token (or the owner token from inside a session, swapped above) reads its own
         // project's events only.
@@ -1833,31 +1830,6 @@ fn connection(
     }
     written.map_err(|e| e.to_string())
 }
-/// V2.5-48: the hook bridge's start (`started_ms`, beside `token` and `request`); the core clamps it
-/// (`nudge::counted_from`).
-/// Whether the peer closed its end: a held hook's client the agent ended (its timeout, or the person's interrupt).
-fn peer_gone(fd: i32) -> bool {
-    let mut byte = 0u8;
-    // SAFETY: a one-byte, non-blocking peek on the descriptor this connection owns for the whole call.
-    let n = unsafe {
-        libc::recv(
-            fd,
-            (&mut byte as *mut u8).cast(),
-            1,
-            libc::MSG_PEEK | libc::MSG_DONTWAIT,
-        )
-    };
-    n == 0
-}
-fn started_ms(line: &str) -> Option<u64> {
-    #[derive(serde::Deserialize)]
-    struct Started {
-        started_ms: Option<u64>,
-    }
-    serde_json::from_str::<Started>(line)
-        .ok()
-        .and_then(|s| s.started_ms)
-}
 // v1a-13, v1a-23: for a peer inside a live session of this core, that session's token; `None` outside. A peer of
 // another uid, or one the check cannot place, is refused (fail closed).
 // Ticket 1023: the peer is the pid the kernel recorded at `connect`, placed by its ancestors and session id against
@@ -1882,6 +1854,7 @@ fn inside_token(
         .map_err(|_| "session registry unavailable")?
         .live_leaders()
         .map_err(refused)?;
+    crate::judge::outside(peer).map_err(refused)?;
     let pairs: Vec<(u32, u32)> = leaders.iter().map(|(l, (h, _))| (*l, *h)).collect();
     match crate::peer::containing(peer, &pairs) {
         Ok(None) => Ok(None),

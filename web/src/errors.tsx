@@ -47,6 +47,13 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^the pull request was created, but gh printed no link/, 'gitActions.err.noLink'],
   [/^Write with AI runs in Claude sessions only$/, 'gitActions.ai.claudeOnly'],
   [/^(?<agent>\S+) could not write it: (?<reason>[\s\S]+?)\.?$/, 'gitActions.ai.failed'],
+  // Lead structure: the playbook card's Apply when the file changed after the card was shown (a new card shows it).
+  [/^playbook\.toml changed after this card was shown/, 'lead.rules.cardChanged'],
+  // The goal run's Start when the coordinator drafted again while the card was open.
+  [/^the coordinator changed the direction; review it again/, 'goal.card.redrafted'],
+  // The goal run's Start when the checkout moved after the card was drafted.
+  [/^the checkout moved since this card; draft again/, 'goal.card.moved'],
+  [/^the checkout could not be read when this card was drafted; draft again/, 'goal.card.unread'],
   [/core disconnected|core is stopping/i, 'settings.err.core'],
   // The core's own wording only: SSH and agent output also says "timed out" or "Permission denied (publickey)".
   [/too many requests in flight/, 'settings.err.busy'],

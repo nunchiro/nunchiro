@@ -10859,7 +10859,7 @@ fn merge_yes_while_the_lead_is_down_reaches_its_resumed_seat() {
     assert!(
         sent.iter().any(
             |c| c.starts_with("The user said yes: merge task t1 (Tax in cents)")
-                && c.contains("`git merge abcdef0123`")
+                && c.contains("`git merge --no-ff abcdef0123`")
         ),
         "{sent:?}"
     );
@@ -12166,4 +12166,110 @@ fn the_closed_row_bound_spares_held_and_loading_rows() {
     assert_eq!(closed(&core), CLOSED_KEEP);
     core.stop().unwrap();
     fs::remove_dir_all(home).unwrap();
+}
+
+/// Any session can coordinate: the session the user names decides for its place (it makes, staffs and merges tasks) and
+/// the sessions it starts are its team. A place's lead bot coordinates while the user names no session (places from
+/// before the setting keep working), and a bot made the lead later takes the role back.
+#[test]
+fn the_users_coordinator_decides_and_an_old_lead_still_does() {
+    let (mut core, launches, [coordinator, worker, _, other]) = family("coordinator");
+    let place = fs::canonicalize(&core.home).unwrap();
+    let team = crate::team::Team::open(&core.home);
+    let mate = |name: &str| crate::team::Teammate {
+        id: String::new(),
+        name: name.into(),
+        job: "Leads.".into(),
+        kind: AgentKind::Claude,
+        model: None,
+        effort: None,
+        project: Some(place.clone()),
+        lead: true,
+        level: None,
+        level_max: None,
+        next_level: None,
+        agent: None,
+    };
+    let lead = team.save(None, mate("Ori")).unwrap()[0].id.clone();
+    core.entries.get_mut(&other.id).unwrap().meta.teammate = Some(lead.clone());
+    let decides = |core: &Sessions, c: &crate::grants::Caller| {
+        core.task_caller(Some(c), None).unwrap().decides
+    };
+    // Before the user names a coordinator: the lead bot's seat decides, as it did before the setting.
+    assert!(decides(&core, &other));
+    assert!(!decides(&core, &coordinator));
+    assert_eq!(core.coordinator_key(&place), Some(lead.clone()));
+    // The user names a plain session: it decides, its started sessions are its team, the lead bot's seat no longer decides.
+    let ledger = crate::ledger::Ledger::open(&core.home);
+    ledger
+        .set_rule(&place, |p| {
+            p.coordinator = Some(coordinator.id.clone());
+            Ok(())
+        })
+        .unwrap();
+    assert!(decides(&core, &coordinator));
+    assert!(!decides(&core, &other));
+    assert!(!decides(&core, &worker));
+    let who = core.task_caller(Some(&worker), None).unwrap();
+    assert_eq!(who.lead.as_deref(), Some(coordinator.id.as_str()));
+    assert_eq!(who.place.as_deref(), Some(place.as_path()));
+    assert_eq!(core.seat_of(&coordinator.id), Some(coordinator.id.clone()));
+    assert_eq!(core.coordinator_key(&place), Some(coordinator.id.clone()));
+    assert!(
+        core.lead_may_open(&other, "Ori")
+            .unwrap_err()
+            .contains("only the coordinator")
+    );
+    // The user's own request names the coordinator as the place's lead.
+    let owner = core.task_caller(None, Some(&place)).unwrap();
+    assert_eq!(owner.lead.as_deref(), Some(coordinator.id.as_str()));
+    // A bot made the lead now takes the role back.
+    team.save(None, mate("Nia")).unwrap();
+    assert_eq!(ledger.coordinator(&place), None);
+    assert!(!decides(&core, &coordinator));
+    end_family(core, launches);
+}
+
+/// A goal run's stop time, with an injected clock: before it nothing happens; once it comes the run is marked stopped,
+/// once, the coordinator hears to wrap up and report, and no new seat may start for it (`past_stop`, which `task staff`
+/// reads). The seats at work are left alone.
+#[test]
+fn a_goal_run_stops_at_its_stop_time() {
+    let (mut core, launches, [coordinator, _, _, _]) = family("goal-stop");
+    let place = fs::canonicalize(&core.home).unwrap();
+    let ledger = crate::ledger::Ledger::open(&core.home);
+    let utc = |_: i64| 0;
+    // One minute before 09:00 UTC, a run that stops at 09:00 starts at once (act, then report).
+    let day = 20_000u64 * 86_400_000;
+    let now = day + (8 * 60 + 59) * 60_000;
+    ledger
+        .set_rule(&place, |p| {
+            p.unattended = "act".into();
+            p.coordinator = Some(coordinator.id.clone());
+            p.direction = Some(crate::ledger::goal::draft(
+                p,
+                &coordinator.id,
+                "Docs pass",
+                &[],
+                Some("09:00"),
+                now,
+                &utc,
+            )?);
+            Ok(())
+        })
+        .unwrap();
+    let d = || ledger.place(&place).direction.unwrap();
+    core.goal_stops(now + 30_000);
+    assert!(d().stopped.is_none() && !d().past_stop(now + 30_000));
+    core.goal_stops(now + 61_000);
+    assert_eq!(d().stopped, Some(now + 61_000));
+    assert!(d().past_stop(now + 61_000), "no new seat for it");
+    core.goal_stops(now + 120_000);
+    assert_eq!(d().stopped, Some(now + 61_000), "marked once");
+    let lines = crate::room::Log::open(&core.home, &place)
+        .find(|m| m.body.contains("stop time 09:00 has come"))
+        .unwrap();
+    assert_eq!(lines.len(), 1, "one line to the coordinator");
+    assert!(lines[0].body.contains("write the report"));
+    end_family(core, launches);
 }

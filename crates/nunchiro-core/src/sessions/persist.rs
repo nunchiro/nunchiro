@@ -172,6 +172,12 @@ impl Sessions {
         if settings.history().is_none() {
             crate::scrollback::sweep(home, |_| false);
         }
+        // Search past conversations off: no index stays (an Off a crash cut short).
+        if !crate::chat::recall::on(settings.feature(crate::team::MEMORY_KEY).as_ref())
+            && let Err(e) = crate::chat::recall::clear(home)
+        {
+            eprintln!("search index not deleted: {e}");
+        }
         // v1b-40 r2: rows of a set-aside sessions.json keep their files; nothing is swept while one is kept.
         if store::kept_aside(home, "sessions.json") {
             eprintln!(
@@ -295,6 +301,7 @@ impl Sessions {
             delivery_inflight: BTreeMap::new(),
             wakes: BTreeMap::new(),
             room: room::State::default(),
+            folder_grants: BTreeMap::new(),
             pending_enter: BTreeMap::new(),                // v1a-15
             size_waits: BTreeMap::new(),                   // ticket 1137
             widget_hashes: BTreeMap::new(),                // v1b-20

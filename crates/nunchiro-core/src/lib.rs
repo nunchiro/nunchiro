@@ -12,6 +12,7 @@ mod agent_update; // ticket 358
 pub mod api;
 pub mod codex_reset; // needs 225
 mod dirfd; // ticket 452
+pub mod folder_grant; // the Assistant's folders, given in the owner's message
 pub mod home_lock; // ticket 1002 lane 1: the Home seat lock
 pub mod outward; // ticket 1130 S1: outward actions ask in every session
 pub(crate) mod session_context;
@@ -95,9 +96,11 @@ pub mod tree;
 // ticket 276
 pub mod extensions;
 // v2-10c
+mod judge; // the user's judge, sandboxed, never with the owner's authority
 pub mod ledger; // ticket 990 slice g: the job ledger
 pub mod libs;
 pub mod notes; // ticket 990 slice h: accepted notes
+mod playbook; // the user's rules as a file in the project; an agent's edit waits for the user
 pub mod roles; // ticket 990 slice i: the user's roles
 // v2-5a
 pub mod firstrun;

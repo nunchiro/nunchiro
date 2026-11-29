@@ -614,6 +614,10 @@ impl Sessions {
             .filter(|cwd| {
                 lead.is_some() && ledger.of_worktree(cwd).is_some_and(|t| t.lead == lead)
             });
+        // A goal run's gate holds for a start in a task's worktree too, as for `task staff`.
+        if let Some(task) = seat_in.as_deref().and_then(|cwd| ledger.of_worktree(cwd)) {
+            crate::ledger::goal::seat_gate(&ledger.place(&task.place), queue::now_ms())?;
+        }
         if let Some(cwd) = &seat_in
             && crate::roles::of(&self.home, &launch.start.label).1
         {
@@ -798,13 +802,17 @@ impl Sessions {
                 return self.schedule_change(caller, id, change);
             }
             Request::BotOffer { name, job, why } => return self.bot_offer(caller, name, job, why),
+            Request::TriggerPropose { .. } => return self.trigger_propose(caller, &request),
             Request::BotMemory { .. } => return self.memory_op(caller, &request),
             Request::OutboxStage { .. } => return self.outbox_stage(caller, &request), // ticket 1002
             Request::OutboxSpend { tool, args_hash } => {
                 return self.outbox_spend(caller, tool, args_hash);
             }
             // V2-1b: a session caller's close never ends an agent its holder no longer answers for.
-            Request::Close { id } => return self.close(id, false, false),
+            Request::Close { id } => {
+                self.not_the_coordinator(id)?;
+                return self.close(id, false, false);
+            }
             Request::SessionTidy { id, why } => {
                 return self.tidy_session(caller, id, why, queue::now_ms());
             }

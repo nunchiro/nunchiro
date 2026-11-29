@@ -276,6 +276,14 @@ pub enum Op {
         #[serde(default)]
         undo: bool,
     },
+    /// A bot's memory as its Memory tab shows it, after the owner's `change` (`memory::Change`).
+    BotMemory {
+        id: String,
+        #[serde(default)]
+        change: Option<memory::Change>,
+    },
+    /// The Memory group's Search past conversations line: the index brought up to date first while it is on.
+    MemorySearch {},
     /// A new bot in one step (`bots::first`): a name and one sentence. The rest has a default the owner may change:
     /// Claude on its newest model, in Home, a free face, no seat. `seat`: the seat its template asks for.
     BotNew {
@@ -480,6 +488,9 @@ impl Team {
                 all.push(next.clone());
             }
         }
+        // A bot made the lead now (the "Give it a bot…" path among them) coordinates its place: a session the user
+        // named the coordinator gives the role to it.
+        let new_lead = next.lead && !self.list()?.iter().any(|t| t.id == next.id && t.lead);
         // One lead per place: making this one the lead takes the role from the place's earlier lead.
         if next.lead {
             for t in all.iter_mut() {
@@ -490,6 +501,16 @@ impl Team {
         }
         self.ensure_files(&next)?;
         self.write_bots(&all, face.map(|face| (next.id.as_str(), face)))?;
+        if new_lead && let Some(home) = self.dir.parent() {
+            let place = next.project.clone().unwrap_or_else(|| self.home());
+            let ledger = crate::ledger::Ledger::open(home);
+            if ledger.coordinator(&place).is_some() {
+                ledger.set_rule(&place, |p| {
+                    p.coordinator = None;
+                    Ok(())
+                })?;
+            }
+        }
         Ok(all)
     }
 
@@ -570,15 +591,17 @@ impl Team {
         id: &str,
         task: Option<&str>,
     ) -> Result<(Teammate, PathBuf, String), String> {
-        self.brief_seat(id, task)
+        self.brief_seat(id, task, crate::home_lock::Mode::Ask)
             .map(|(mate, project, prompt, _)| (mate, project, prompt))
     }
     /// `brief`, and whether the bot's first chat was over when the brief was written (it had written its SOUL file):
     /// the open that sends this brief ends the first chat by that, not by a later look at the file (`open_seat`).
+    /// `mode`: the Home seat mode, which says whether a shell send can show a card.
     pub(crate) fn brief_seat(
         &self,
         id: &str,
         task: Option<&str>,
+        mode: crate::home_lock::Mode,
     ) -> Result<(Teammate, PathBuf, String, bool), String> {
         let all = self.list()?;
         let mate = all
@@ -597,6 +620,13 @@ impl Team {
         let first = self.first(&mate.id);
         let over = first.as_ref().is_some_and(|f| f.wrote);
         let first = first.filter(|f| task.is_none() && !f.wrote);
+        // A project lead's rules are the user's switchboard, in words (`ledger::rule_sentences`).
+        let rules = match (&mate.project, self.dir.parent()) {
+            (Some(p), Some(home)) if mate.lead => {
+                crate::ledger::rule_sentences(&crate::ledger::Ledger::open(home).place(p), p)
+            }
+            _ => String::new(),
+        };
         let prompt = brief_text(
             &mate,
             &self.memory(&mate.id),
@@ -608,7 +638,9 @@ impl Team {
                 "[cut here: the file is longer, over the 6 KB a brief quotes; read it for the rest, and tidy it when the user asks]",
             ),
             &others,
+            &rules,
             &brief_end(task, first.as_ref(), &self.soul(&mate.id)),
+            mode == crate::home_lock::Mode::FullShell,
         );
         // Ticket 990 slice h: the notes the user accepted that this teammate reads (about the user, its place's, and
         // its role's: the lead's, or its own name as a role).
@@ -676,17 +708,31 @@ impl Team {
 /// carries a password (`start_secrets::has_url_password`); and how many it masked. Masked text masks to itself.
 pub(crate) fn mask_secrets(text: &str) -> (String, usize) {
     const MARK: &str = "[redacted:";
-    let logged = String::from_utf8_lossy(&crate::logs::mask(text.as_bytes())).into_owned();
+    let logged = String::from_utf8_lossy(&crate::logs::mask(
+        crate::logs::private_keys(text).as_bytes(),
+    ))
+    .into_owned();
+    // A secret name with `=` at a line's end: its value is the next word.
+    let mut next_is_value = false;
     let out: String = logged
         .split_inclusive(char::is_whitespace)
         .map(|word| {
             let body = word.trim_end();
             let rest = &word[body.len()..];
+            if body.is_empty() {
+                return word.to_string();
+            }
+            if std::mem::take(&mut next_is_value) && !body.starts_with(MARK) {
+                return format!("{MARK}secret]{rest}");
+            }
             match body.split_once('=') {
+                // `KEY=` or `KEY=\` (a shell's line continuation): the value is the next word.
+                Some((name, "" | "\\")) if crate::start_secrets::is_secret(name) => {
+                    next_is_value = true;
+                    word.to_string()
+                }
                 Some((name, value))
-                    if crate::start_secrets::is_secret(name)
-                        && !value.is_empty()
-                        && !value.starts_with(MARK) =>
+                    if crate::start_secrets::is_secret(name) && !value.starts_with(MARK) =>
                 {
                     format!("{name}={MARK}secret]{rest}")
                 }
@@ -832,6 +878,7 @@ fn brief_end(task: Option<&str>, first: Option<&First>, soul: &Path) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // the brief's parts, each read by its caller
 fn brief_text(
     t: &Teammate,
     memory: &Path,
@@ -839,7 +886,9 @@ fn brief_text(
     mem: &str,
     user_facts: &str,
     others: &[&Teammate],
+    rules: &str,
     last: &str,
+    shell_unasked: bool,
 ) -> String {
     // Ticket 990: who leads and who is led. A lead reads its team with each one's job; the others read who leads.
     let lead = others.iter().find(|o| o.lead).map(|o| o.name.as_str());
@@ -855,26 +904,26 @@ fn brief_text(
                 .join("\n")
         };
         let work = if t.project.is_some() {
-            "- The user talks to you; you run the project's work. Split a task into parts that touch different files, make one worktree per part and start a worker in it (`nunchiro skill get orchestration` has the steps, the brief and report templates and the review prompt).\n\
-             - Do not edit files in the main checkout yourself: you plan, brief, review and merge. A one-line fix is still a worker's or the user's.\n\
-             - Answer your workers' questions yourself when the project's rules or the user's words settle them. Ask the user only what the user must decide (goals, scope, a merge), one question at a time, and pass the answer on.\n\
-             - Keep one board card per part (`nunchiro board`), so the user sees who works and who waits."
+            format!(
+                "- The user talks to you; you coordinate the project's work. How you plan and split it is yours (`nunchiro skill get orchestration` has steps and templates if you want them).\n\
+                 - The user's rules here (Settings > Team > How this place works): {rules}\n\
+                 - Answer your workers' questions yourself when the project's rules or the user's words settle them. Ask the user only what the user must decide (goals, scope, a merge), one question at a time, and pass the answer on.\n\
+                 - Keep one board card per part (`nunchiro board`), so the user sees who works and who waits."
+            )
         } else {
             "- The user talks to you; you run the Home assistants. Pass each request to the assistant whose job covers it, collect what they report, and give the user one short answer.\n\
              - Ask the user only what the user must decide, one question at a time, and pass the answer on.\n\
              - Do a small thing yourself when no assistant's job covers it.\n\
              - Which project needs the user, and every number you give: `nunchiro task digest` and `nunchiro task list --all-places`, run now. You read other projects; you change nothing there (a goal for a project's lead goes through the user's card: `nunchiro task goal`).\n\
              - A question for the user is never a line in your chat: ask it with your question tool, so it is a card that waits for them."
+                .to_string()
         };
         // Ticket 1002 lane 4: the chief of staff's mail and calendar duties, for a Claude Home lead only (the seat
         // lock that backs them is Claude-only in v1).
         let duties = if t.project.is_none() && t.kind == AgentKind::Claude {
-            "\n- You are the user's chief of staff for mail and calendar, read only. Triage the inbox: what needs the user, what can wait. For each mail that needs a reply, stage one reply draft with `nunchiro outbox stage`, one card per mail. Give the day's calendar, its overlaps and what to prepare for each meeting; a new or moved event is an Outbox card too. A reminder is a schedule proposal (`nunchiro schedule propose`). Work for a project goes to its lead only as a goal card (`nunchiro task goal`).\n\
-             - Every outward action goes through `nunchiro outbox stage`. A send happens only after the user's yes, and only as the exact staged call (Gmail send_message, calendar create_event). Never reply or forward yourself. When the user's way to send is a command (a script they name), stage that command line instead: `nunchiro outbox stage --command '<program> <file>' --source \"<what it answers>\"`, every word a full path to a file (the program, then the files it uses; put recipients and text in a file, never as bare words); after the yes, run exactly that line once. If you have neither mail tools nor such a command, say so, and never use another route (a shell command without its card, another app, another agent).\n\
-             - Every number in a brief (needs you, failed runs, outbox, open loops) comes only from `nunchiro task digest` and `nunchiro schedule list`, run now.\n\
-             - The user's promises and what the user waits for are open loops, kept by Nunchiro and not in your memory file: `nunchiro task loops` lists them, and a brief gives their counts (overdue, waiting) and names the overdue ones. When the user promises something or starts waiting for someone, ask to keep it: `nunchiro task promise|waiting \"<what>\" --who \"<name>\" [--due YYYY-MM-DD]`. When you find that one is done (a reply came), ask to close it: `nunchiro task loop-close <id> \"<why>\"`. Both are the user's cards; nothing is kept or closed before their yes."
+            chief::duties(shell_unasked)
         } else {
-            ""
+            String::new()
         };
         format!(
             "\n## You lead this place\n{work}{duties}\n\
@@ -1097,7 +1146,8 @@ pub(crate) fn open_seat(
     let team = Team::open(&home);
     // Ticket 1005: the memory is masked on disk before the brief quotes it; the room and a card say what was found.
     let memory = team.check_memory(id);
-    let (mate, project, prompt, first_over) = team.brief_seat(id, task)?;
+    let mode = lock()?.home_mode();
+    let (mate, project, prompt, first_over) = team.brief_seat(id, task, mode)?;
     let prompt = match opener {
         // Ticket 1130 B-L3: only a lead takes over a handover; another teammate's new conversation gets its brief alone.
         Opener::Fresh(_) if hands_over(&mate) => format!("{prompt}\n\n{TAKEOVER}"),
@@ -1327,7 +1377,7 @@ pub(crate) fn open_seat(
     if let Opener::Lead(caller) = &opener
         && sessions.lead_may_open(caller, &mate.name)? != mate.id
     {
-        return Err("only the lead of a place opens its teammates".into());
+        return Err("only the coordinator of a place opens its teammates".into());
     }
     // Still idle and at another level: the old seat ends, but only once the new one runs (a start can still fail
     // here: an approval taken back, an account, the spawn), and in this same lock.
@@ -1741,6 +1791,8 @@ pub fn window(
             bots: team.bots()?,
             home: team.home(),
             made,
+            coordinators: crate::ledger::Ledger::open(home).coordinator_map(),
+            gone: crate::ledger::Ledger::open(home).coordinators_gone(),
         })
     };
     let listed = |teammates: Vec<Teammate>| listed_with(teammates, None);
@@ -1830,6 +1882,8 @@ pub fn window(
             id,
             text,
         }),
+        Op::BotMemory { id, change } => memory::window_bot(registry, home, &team, id, change),
+        Op::MemorySearch {} => memory::window_search(registry, home),
         Op::BotNew {
             name,
             job,
@@ -1927,12 +1981,14 @@ pub fn window(
 }
 
 mod bots;
+mod chief;
 mod memory;
 pub(crate) use bots::offered;
 pub use bots::{Bot, Face, First, ModelRule, Seat, V1, face_of};
+pub(crate) use memory::check_settings as check_memory_settings;
 pub use memory::{
-    Added, Fact, KEEP_DAYS, Memory, NotKept, Proposal, SavedCopy, Source, mark_outside, outside,
-    outside_of,
+    Added, Change, Fact, KEEP_DAYS, MEMORY_KEY, Memory, NotKept, Proposal, SavedCopy,
+    Settings as MemorySettings, Source, View as MemoryView, mark_outside, outside, outside_of,
 };
 
 #[cfg(test)]

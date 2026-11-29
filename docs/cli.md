@@ -633,7 +633,7 @@ comes.
 A stdio MCP (Model Context Protocol) server, one JSON-RPC message per line. Its tools are the CLI verbs: `agent_start`,
 `agent_prompt`, `agent_send`, `agent_wait`, `agent_read`, `agent_get`, `agent_list`, `agent_stop` (`session close`),
 `worktree_create`, `worktree_list`, `room_send`, `room_ask`, `room_reply`, `room_check`, `room_thread_read`,
-`memory_add`, `memory_forget`, `memory_read`. Each call
+`memory_add`, `memory_forget`, `memory_read`, `memory_search` (with `--json`). Each call
 runs on its own thread, so a long wait holds up no other request, and runs this binary with the CLI's arguments and the server's environment (`NUNCHIRO_HOME`, `NUNCHIRO_TOKEN`), so results
 and refusals are the CLI's. A result's `structuredContent` is `{"result": ...}` with the CLI's JSON output (text output
 as `{"text": ...}`); exit 2, such as an ask that timed out, is `{"needs_answer": true, "message": ...}` and not an
@@ -802,6 +802,33 @@ An index from before this format is rewritten once into it, newest first, each l
 the file (a line that starts with a date keeps it); the old file is kept as a saved copy for good. The user's own
 changes keep the version before them as a saved copy, kept 30 days, which Undo puts back.
 
+### `nunchiro memory search`
+`nunchiro memory search "<words>" [--json]`: the lines of past conversations that hold the words (ASCII case-insensitive,
+1 to 256 bytes), newest first, at most 20, with how many matched. Any agent session may ask, and the user's own shell;
+a token is refused. Before each search the core brings its index up to date: the user's and the agents' words of every
+Claude Code, Codex and ACP conversation the registry lists, secrets masked as the log redaction masks them, one file per
+conversation in `$NUNCHIRO_HOME/memory-search/`. A transcript is read from where the last refresh stopped (its path, file,
+size, time and first bytes say whether it only grew; any other change reads it again from the start); a conversation the registry no longer lists leaves the index. A hit from a conversation
+that read outside content (or that the core cannot see, as above) marks the asking session as reading it would, so a
+proposal stays a proposal. `--json` prints `{"type":"memory_hits","hits":[{"session","label","kind","at","role","text"}],
+"total"}`; the chat shows that reply as a hit card.
+
+It is on unless the Bots view's Memory group turns "Search past conversations" off (`team.memory.search`); off deletes
+the folder (also at core start, when it is off) and refuses a search. A memory line's `forget`, from the seat or the
+Memory tab, also deletes every index line that holds its text (any case), after the index is brought up to date (the
+conversation that just said it), and keeps those lines out when their transcript is read again: only their hashes are
+kept, in `$NUNCHIRO_HOME/memory-state/search-forgotten.json`, which turning search off does not delete. While search is
+off, a forget reads the listed transcripts for those lines instead. The forgotten text itself is not kept, so a later
+conversation line that repeats it is a new line and is indexed again: forget it again to remove it. The index part runs
+after the registry's lock is dropped and before the memory line is deleted, with the hashes saved before any index
+line goes: a forget that fails there deletes nothing from memory, and the same forget runs again. A Claude seat's settings deny reads and edits of the folder, so the search, which
+passes the mark on, is the way in.
+
+Known limits: the agents' own transcripts (for example under `~/.claude` and `~/.codex`) stay theirs; Nunchiro never
+changes or deletes them, so a forgotten line can still be in those files. The deny rules stop a Claude seat's file
+tools, not its shell: a seat in full mode can `cat` the index through Bash. Codex and ACP seats get no deny rules, as
+with their own raw transcripts.
+
 ### `nunchiro task loops [--json]`
 Ticket 1003: open loops, the user's promises and what the user waits for. The core keeps them as rows in
 `$NUNCHIRO_HOME/loops.json` (kind `promise` or `waiting`, who, what, an optional due date, where it came from), not the
@@ -910,12 +937,81 @@ account. An unknown label is refused with the list. A lead is refused and asks t
 its room. With it set, a session of that place may start sessions on that account as on its own.
 
 ### `nunchiro task merge-ask on|off`
-`nunchiro task merge-ask on|off --project DIR` (off by default) is the owner's choice of a merge card before task work
-merges into the lead's working branch. Off, `nunchiro task ask-merge <id>` on approved, committed work raises no card
-while the project's checkout is on a named branch that is not the default one (origin's, `main` or `master`): it tells
-the lead to merge exactly the reviewed commit there. On the default branch or a detached HEAD the card always asks. On
-(Settings > Team, "Ask me before merging task work"), every merge takes the card. A lead is refused; the lead hears
-the change in its room.
+`nunchiro task merge-ask on|off --project DIR` (off by default) is the owner's "Task work: ask me": a merge card before
+task work merges into the coordinator's working branch. Off, `nunchiro task ask-merge <id>` on approved, committed work
+raises no card while the project's checkout is on a named branch that is not the default one (origin's, `main` or
+`master`): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
+refused; the coordinator hears the change in its room. Changing this rule or "Into main: ask me" clears every no-card
+yes the old rules gave on the place's open tasks (a yes on a card stays), and a stored no-card yes is said again only
+while the rules in force still give that route (the checkout may be on another branch since).
+
+### `nunchiro task main-ask on|off | coordinator <session id>|""`
+### The place's rules (Settings > Team > How this place works)
+`nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
+a session asking any of them is refused. Settings writes them to `.nunchiro/playbook.toml` in the project; an edit made
+to that file outside Settings changes nothing until the owner says Apply on its Decisions card (Keep my rules writes the
+file back). `.nunchiro/playbook.toml` is the only file of the project a clean check (the automatic pull, a
+judge's tree) leaves aside.
+- `main-ask on|off` (on): "Into main: ask me". On, every merge into the default branch takes the owner's card. Off, the
+  review must still have passed and the core runs the judge first, in each of the task's worktrees (with their installed
+  dependencies), which must be exactly the reviewed commit with no uncommitted change before and after the run, and
+  which must not hold the core's home or a credential store. Its sandbox writes only in that worktree, the temp folders
+  and the build caches' data folders (`~/.cargo/registry`, `~/.cargo/git`, `~/.gradle/caches`, `~/.m2/repository`,
+  `~/.npm`, `~/Library/pnpm/store`, `~/Library/Caches`, and `CARGO_TARGET_DIR` outside the home's dot folders) and reads
+  neither the core's home, any `core.token`, nor the credential stores; a denied write is named in the
+  refusal. It runs in a session of its own, never with the owner's authority (a call from it, or from any process it
+  started, is refused), and every process it started is killed when it ends. A failing or timed-out judge, or files
+  that changed while it ran, refuse the merge; the core keeps the last 64 KB of its output in its `judge/<task>.log`. Then a repository with any remote goes into
+  the default branch through a pull request and its green checks, never a direct push; one with no remote merges
+  locally. Any remote counts as "changes only through pull requests": the core does not read the host's branch rules.
+- `coordinator <session id>` or `""`: the session that coordinates the place (`""`: none; the place's lead bot then
+  coordinates, as it did before the setting). A session cannot close the coordinator (`nunchiro session close`),
+  itself included: only the owner's close of that session clears the choice.
+- `judge "<command>"`, `""` (none) or `default` (the project's test command: `cargo test`, and `pnpm test` or `npm test`
+  for a package.json with a test script).
+- `review-paths "<path>"` (one per line, inside the project; none by default): `task ask-merge` refuses work that
+  touches one until a Reviewer passed those files, whatever the way of working.
+- `small-fixes on|off` (on).
+- `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
+  card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
+- `turn-budget 100|150|300|none` (150) is stored now and used from the next update (the coordinator turnover).
+
+### `nunchiro task direction "<goal>"`
+### `nunchiro task direction-start <id>`
+### `nunchiro task goal-done`
+`nunchiro task direction "<goal>" [--accept "<what done means>"]... [--due HH:MM]` (the coordinator) drafts a goal run's
+direction. While it waits for the owner's Start, and once its stop time came, no seat starts for the run (`task staff`,
+`task assign`, a teammate's open and the core's own Reviewers alike). Only the owner starts it, from the card (with its
+edited goal, done lines, stop time and judge) or with `nunchiro task direction-start <id> --project DIR` as `task list
+--json` shows it; a direction the coordinator drafted again since is refused. The judge is resolved and kept with the
+run at its Start.
+
+Every commit on the checkout's first-parent line must be reviewed work, whenever it was made: its tree is a plain
+merge of its first parent with a task commit a yes let merge (a `--no-ff` merge, a squash merge or a fast-forward to
+it). The coordinator's own small fixes go on a branch and merge like task work. The place keeps the commit the owner
+last accepted: naming the coordinator accepts the checkout as it is, and so does a goal run's Start. The card lists the
+commits since then that are not reviewed work ("N commits since you last looked were not reviewed"); Start accepts
+them, and is refused once the checkout moved after the card was drafted ("draft again"). `nunchiro task goal-done`
+(the coordinator) ends the run: the core first checks every commit since the accepted one (under act, then report,
+commits that were there before the run count too), refuses and names the first that is not reviewed work (the owner
+can then end the run with `task direction-drop`, or accept them by starting the next run from its card), runs the judge
+on the project's committed checkout (as for a merge into main), refuses while it fails, and keeps the commit it passed
+on. With no judge, `goal-done` raises the owner's card, and only the owner's yes ends the run. The owner drops a
+direction with `nunchiro task direction-drop --project DIR`; a run under way, stopped or not, is never replaced by a
+new draft before that.
+
+A place with no such commit yet (one only its lead bot coordinated) has nothing to check from: a run waits on a card
+there even under act, then report, and its Start accepts the checkout as it is.
+
+The judge writes only in its tree (never `.git`), the temp folders, `CARGO_TARGET_DIR` and the download caches tools
+check by hash (cargo's registry cache and index and git db, npm's cache). A build that writes Gradle's or Maven's
+cache, the pnpm store or `~/Library/Caches` fails under it, on purpose: those hold code that runs later outside the
+sandbox. Point such a judge command at a cache inside the tree instead.
+
+The end is only as strong as the reviews behind those yeses. With "Task work: ask me" off (`task merge-ask off`), or
+"Into main: ask me" off for a checkout on the default branch, the yes comes from the owner's rules once an agent's
+reviewer seat passed the work, so a goal run's end rests on agent reviews; turn them on to approve each merge
+yourself.
 
 ### `nunchiro task cap 2|4|6|8`
 `nunchiro task cap 2|4|6|8 --project DIR` (ticket 1081 part B, 4 by default) is the owner's choice of how many live seats
@@ -1267,6 +1363,11 @@ least 16 characters); `--provider` pins whose signature its address takes (GitHu
 `X-Nunchiro-Secret`) and refuses every other provider's header. `--on github` reads `--repo` with your `gh` for `--event` (`labeled` takes `--issue-label`); pull request events
 watch your own pull requests unless `--any-author`. A `mentioned` trigger always asks first.
 Without `--auto` a fire leaves a card in Decisions and starts on Start.
+
+### `nunchiro trigger propose <name> --on cli|github [--repo <owner/name> --event checks_failed|changes_requested|labeled] [--issue-label <l>] [--any-author] [--kind claude|codex] --task <text>`
+A project's lead, from its session: asks the user on a card for a trigger in its project. Nothing is stored until
+the user's yes, which adds it asking first. A webhook trigger is not proposed: its secret and provider are the
+user's.
 
 ### `nunchiro trigger provider <name> github|slack|linear|plain`
 Owner only. Pins a webhook trigger made without `--provider` to one provider; then its address takes only that

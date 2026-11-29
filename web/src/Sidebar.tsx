@@ -38,7 +38,8 @@ const IDLE_MS = 5000;
 /** V2-9a: the context menu, the palette and the group dialogs are opened from the tree and ride on its freeze: moving into one is not leaving. */
 const overlay = (n: EventTarget | null) => n instanceof Element && !!n.closest('.cmenu, .palette');
 
-import { leadOf, leadSeatMate, useTeam } from './lead/lead'; // ticket 990
+import { leadOf, leadSeatMate, refreshTeam, useTeam } from './lead/lead'; // ticket 990
+import { coordinate, coordinates, mayCoordinate } from './lead/coordinator'; // lead structure F1
 import { focusTeam, useTeamAt } from './lead/team'; // ticket 1067
 import { useAcpNames } from './lead/level';
 import { askLeader } from './lead/LeaderDialog';
@@ -130,6 +131,10 @@ export function Tree(p: Props) {
   const listed = p.wt?.list;
   // Ticket 990 slice d: while a Home teammate exists, the Home folder's sessions sit in the Home group, not as a project.
   const team = useTeam(p.core as CoreClient, !!p.core);
+  // Lead structure F1: a coordinator session that closes steps down in the core; the team list is read again when the
+  // live sessions change, so the flag and the "no session coordinates" line follow.
+  const liveIds = p.sessions.filter((s) => s.state === 'running').map((s) => s.id).join(',');
+  useEffect(() => void (p.core && refreshTeam(p.core as CoreClient)), [liveIds, p.core]);
   useEffect(() => setKnown(p.sessions), [p.sessions]); // the chat names a delivered message's sender (queue/Knock.tsx)
   useAcpNames(p.core, p.sessions.some((s) => s.kind === 'acp' && !!s.level)); // ticket 994
   // A store that throws (private window, blocked site data) must not take the window down: the suggestion shows, off for this run only.
@@ -468,7 +473,7 @@ export function Tree(p: Props) {
     const selected = sessions.some((s) => s.id === p.current) || (!sessions.length && !!l && wt?.selected === l.path); // a row with a session shows the active session, not a focus selection
     const count = asks(lines[0]?.items ?? []).length; // N12-S2-4: a background note is no ask to count
     const pr = facts?.get(w.path)?.pr?.number;
-    const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} tag={tag} t={t} />;
+    const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} tag={tag} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
     const openIt = () => (sid ? p.onOpen(sid) : l && !l.missing && void wt?.open(l.path));
     // V2-CF4: the count rides on the row's right end. The row is a button, so the count is its sibling in the wrap.
     const kidsOn = kidsCount(sessions, w.name, true);
@@ -796,9 +801,33 @@ export function Tree(p: Props) {
                         onCleanUp={p.onCleanUp ? () => p.onCleanUp!(g.project) : p.wt ? () => p.wt!.setAsk({ kind: 'tidy', project: g.project }) : undefined}
                       />
                       {/* Owner 11-17: with two or more agents at work and no leader, one quiet line says a leader can run them; closed once, it never shows again. */}
-                      {!leadOff && g.project !== team.home && !leadOf(team, g.project) && all.filter((s) => s.kind !== 'shell' && !s.machine && agentState(s) === 'running').length >= 2 && (
+                      {/* Lead structure F1: the coordinator session closed; the place says so until the user names another. */}
+                      {g.project !== team.home && !leadOf(team, g.project) && !team.coordinators?.[g.project] && team.gone?.[g.project] && (
+                        <div className="lead-suggest" data-coordinator-gone data-hint-quiet>
+                          <span>{t('lead.coord.gone', { project: g.name })}</span>
+                          {p.core && (() => {
+                            const pick = mayCoordinate(team, p.sessions, all.find((s) => s.id === p.current) ?? null) ? all.find((s) => s.id === p.current)! : all.find((s) => mayCoordinate(team, p.sessions, s));
+                            return pick && (
+                              <button className="btn" title={sessionName(pick)} onClick={() => (p.onOpen(pick.id), void coordinate(p.core as CoreClient, team, pick, t, () => {}))}>
+                                {t('lead.coord.fromAny')}
+                              </button>
+                            );
+                          })()}
+                        </div>
+                      )}
+                      {/* Lead structure F1: a place with a coordinator (a session the user named, or a lead bot) needs no nudge; with
+                          none, it offers either way to get one. */}
+                      {!leadOff && g.project !== team.home && !leadOf(team, g.project) && !team.coordinators?.[g.project] && !team.gone?.[g.project] && all.filter((s) => s.kind !== 'shell' && !s.machine && agentState(s) === 'running').length >= 2 && (
                         <div className="lead-suggest" data-lead-suggest data-hint-quiet>
                           <span>{t('lead.suggest', { n: all.filter((s) => s.kind !== 'shell' && agentState(s) === 'running').length })}</span>
+                          {p.core && (() => {
+                            const pick = mayCoordinate(team, p.sessions, all.find((s) => s.id === p.current) ?? null) ? all.find((s) => s.id === p.current)! : all.find((s) => mayCoordinate(team, p.sessions, s));
+                            return pick && (
+                              <button className="btn" data-coordinate-from={pick.id} title={sessionName(pick)} onClick={() => (p.onOpen(pick.id), void coordinate(p.core as CoreClient, team, pick, t, () => {}))}>
+                                {t('lead.coord.from')}
+                              </button>
+                            );
+                          })()}
                           <button className="btn" onClick={() => askLeader(g.project)}>
                             {t('lead.suggestAdd')}
                           </button>

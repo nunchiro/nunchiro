@@ -340,6 +340,31 @@ export interface PrBranch {
   failed: PrFailed[];
 }
 /** V2.5-9: one row of the PR list (`Item`). */
+/** The PR dialog's Issues tab (pr/issues.rs `Issue`): an open issue of a repository the PR list shows. Outside text. */
+export interface IssueItem {
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  author: string;
+  updated_at: string;
+  labels: string[];
+  comments: number;
+}
+/** pr/issues.rs `IssueView`; `project`: the known project whose origin is this repository, for a session on it. */
+export interface IssueView {
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  state: string;
+  author: string;
+  body: string;
+  created_at: string;
+  labels: string[];
+  comments: { at: string; who: string; text: string }[];
+  project: string | null;
+}
 export interface PrItem {
   repo: string;
   number: number;
@@ -888,6 +913,13 @@ export class CoreClient {
   }
   prList() {
     return this.request({ op: 'pr_list' }) as Promise<{ prs: PrItem[]; hint: string | null }>;
+  }
+  // The Issues tab: the open issues of the same repositories, and one issue (read only; window only).
+  issueList() {
+    return this.request({ op: 'pr_list', issues: true }) as Promise<{ issues: IssueItem[]; hint: string | null }>;
+  }
+  issueView(url: string) {
+    return (this.request({ op: 'pr_view', url }) as Promise<{ issue: IssueView }>).then((r) => r.issue);
   }
   prMerge(url: string, method: 'merge' | 'squash' | 'rebase', head: string) {
     return this.request({ op: 'pr_merge', url, method, head });

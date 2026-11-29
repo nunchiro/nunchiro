@@ -45,13 +45,26 @@ const ghList = LIST.map((p) => ({
   checks: p.checks === 'pass' ? [{ status: 'COMPLETED', conclusion: 'SUCCESS', state: '' }] : p.checks === 'fail' ? [{ status: 'COMPLETED', conclusion: 'FAILURE', state: '' }] : [{ status: 'IN_PROGRESS', conclusion: '', state: '' }],
 }));
 
+export const ISSUE_URL = 'https://github.com/develku/nunchiro/issues/41';
+// gh issue list and view answer in the `--jq` shape too (pr/issues.rs).
+const ISSUES = [
+  { number: 41, title: 'Crash when the tree is empty', url: ISSUE_URL, author: 'amy', updatedAt: '2026-11-02T10:00:00Z', labels: ['bug'], comments: 1 },
+  { number: 40, title: 'Older issue', url: 'https://github.com/develku/nunchiro/issues/40', author: 'bob', updatedAt: '2026-11-01T10:00:00Z', labels: [], comments: 0 },
+];
+const ISSUE = {
+  number: 41, title: 'Crash when the tree is empty', url: ISSUE_URL, state: 'OPEN', author: 'amy', body: 'Steps <b>not html</b>',
+  createdAt: '2026-11-02T10:00:00Z', labels: ['bug'], comments: [{ at: '2026-11-02T11:00:00Z', who: 'bob', text: 'same here' }],
+};
+
 export function shim(home: string) {
   fs.writeFileSync(path.join(home, 'gh-view'), JSON.stringify(VIEW));
   fs.writeFileSync(path.join(home, 'gh-list'), JSON.stringify(ghList));
+  fs.writeFileSync(path.join(home, 'gh-issues'), JSON.stringify(ISSUES));
+  fs.writeFileSync(path.join(home, 'gh-issue'), JSON.stringify(ISSUE));
   fs.writeFileSync(
     path.join(home, 'bin/gh'),
-    `#!/bin/sh\nprintf '%s|' "$@" >> '${home}/gh-runs'\nprintf '\\n' >> '${home}/gh-runs'\ncase "$2" in\n  view) /bin/cat '${home}/gh-view' ;;\n  diff) printf '+added line\\n-removed line\\n' ;;\n  list) /bin/cat '${home}/gh-list' ;;\nesac\n`,
+    `#!/bin/sh\nprintf '%s|' "$@" >> '${home}/gh-runs'\nprintf '\\n' >> '${home}/gh-runs'\ncase "$1 $2" in\n  'issue view') /bin/cat '${home}/gh-issue' ;;\n  'issue list') /bin/cat '${home}/gh-issues' ;;\n  *' view') /bin/cat '${home}/gh-view' ;;\n  *' diff') printf '+added line\\n-removed line\\n' ;;\n  *' list') /bin/cat '${home}/gh-list' ;;\nesac\n`,
     { mode: 0o700 },
   );
-  return () => (fs.existsSync(path.join(home, 'gh-runs')) ? fs.readFileSync(path.join(home, 'gh-runs'), 'utf8').split('\n').filter((l) => l.startsWith('pr|')) : []);
+  return () => (fs.existsSync(path.join(home, 'gh-runs')) ? fs.readFileSync(path.join(home, 'gh-runs'), 'utf8').split('\n').filter((l) => l.startsWith('pr|') || l.startsWith('issue|')) : []);
 }

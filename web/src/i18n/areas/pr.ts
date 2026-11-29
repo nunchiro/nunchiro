@@ -4,6 +4,15 @@ declare module '../index' {
     'pr.dialog': true;
     'pr.tabThis': true;
     'pr.tabList': true;
+    'issues.tab': true;
+    'issues.openList': true;
+    'issues.empty': true;
+    'issues.comments': true;
+    'issues.commentsTitle': true;
+    'issues.by': true;
+    'issues.start': true;
+    'issues.noProject': true;
+    'issues.noWorktree': true;
     'pr.close': true;
     'pr.loading': true;
     'pr.off': true;
@@ -56,6 +65,15 @@ export const en = {
   'pr.dialog': 'Pull request',
   'pr.tabThis': 'This PR',
   'pr.tabList': 'PRs',
+  'issues.tab': 'Issues',
+  'issues.openList': 'Open the issue list',
+  'issues.empty': 'No open issues in repositories where your agents opened PRs, or that you watch.',
+  'issues.comments': 'comments: {n}',
+  'issues.commentsTitle': 'Comments',
+  'issues.by': 'Opened by {who} in {repo}',
+  'issues.start': 'Start a session on this issue',
+  'issues.noProject': 'No project here has {repo} as its origin, so a session cannot start from this issue.',
+  'issues.noWorktree': 'The worktree for this issue was not made.',
   'pr.close': 'Close',
   'pr.loading': 'Loading with the GitHub CLI (gh)…',
   'pr.off': 'The PR view uses the GitHub CLI (gh) on this Mac. Turn on live PR status to use it.',

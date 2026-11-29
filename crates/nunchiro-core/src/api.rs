@@ -704,8 +704,12 @@ pub enum Request {
     PrView {
         url: String,
     },
-    // V2.5-9: the open PRs of the repositories the core knows (agent-created or pinned); window only.
-    PrList,
+    // V2.5-9: the open PRs of the repositories the core knows (agent-created or pinned); window only. `issues`: their
+    // open issues instead (the dialog's Issues tab, `pr::issues`); a link to one of them is read by `PrView`.
+    PrList {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        issues: bool,
+    },
     // V2.5-9: merge through the user's gh after the window's confirm step, which sends the head commit it showed
     // (`gh pr merge --match-head-commit`); window only.
     PrMerge {

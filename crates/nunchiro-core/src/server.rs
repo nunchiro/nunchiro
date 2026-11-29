@@ -606,7 +606,7 @@ pub(crate) fn remote_from_owner(
             | Request::PrWatch { .. }
             | Request::PrFront { .. }
             | Request::PrView { .. } // V2.5-8/9
-            | Request::PrList
+            | Request::PrList { .. }
             | Request::PrMerge { .. }
             | Request::PrBranch { .. } // ticket 373
             | Request::GitPush { .. } // pushes from this Mac's folder

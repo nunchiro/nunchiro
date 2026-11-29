@@ -4123,6 +4123,137 @@
       ],
       "type": "object"
     },
+    "Issue": {
+      "description": "One row of the Issues tab.",
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "comments": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "title",
+        "url",
+        "author",
+        "updated_at",
+        "labels",
+        "comments"
+      ],
+      "type": "object"
+    },
+    "IssueComment": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "who": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "who",
+        "text"
+      ],
+      "type": "object"
+    },
+    "IssueView": {
+      "description": "One issue as the view shows it.",
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "body": {
+          "description": "Cut to 8,000 characters.",
+          "type": "string"
+        },
+        "comments": {
+          "description": "The last 20, oldest first, each cut to 1,000 characters.",
+          "items": {
+            "$ref": "#/$defs/IssueComment"
+          },
+          "type": "array"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "description": "A known project folder whose `origin` remote is this repository; `None` when none is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repo": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "title",
+        "url",
+        "state",
+        "author",
+        "body",
+        "created_at",
+        "labels",
+        "comments"
+      ],
+      "type": "object"
+    },
     "Job": {
       "properties": {
         "id": {
@@ -8605,6 +8736,47 @@
         },
         {
           "properties": {
+            "hint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "issues": {
+              "items": {
+                "$ref": "#/$defs/Issue"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "issue_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "issues"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "issue": {
+              "$ref": "#/$defs/IssueView"
+            },
+            "type": {
+              "const": "issue_view",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "issue"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "branch": {
               "type": "string"
             },
@@ -11393,6 +11565,9 @@
         },
         {
           "properties": {
+            "issues": {
+              "type": "boolean"
+            },
             "op": {
               "const": "pr_list",
               "type": "string"

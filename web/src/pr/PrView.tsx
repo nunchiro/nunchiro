@@ -11,11 +11,12 @@ import { byReadiness, tier } from './readiness';
 import { STRIP_CREDITS } from '../features/small-rows-values'; // ticket 270 G34
 import { buildFixBrokenChecksPrompt } from './fixPrompt'; // ticket 373
 import { ErrorLine, rawError } from '../errors';
+import { IssueDetail, IssueList } from './Issues';
 
 /** Ticket 373: the session the view was opened from; Fix with agent asks its agent. */
 export type PrFrom = { id: string; shell: boolean };
 
-type Core = Pick<CoreClient, 'prView' | 'prList' | 'prMerge' | 'prLive' | 'request'>;
+type Core = Pick<CoreClient, 'prView' | 'prList' | 'prMerge' | 'prLive' | 'request' | 'issueList' | 'issueView' | 'worktree'>;
 type Method = 'merge' | 'squash' | 'rebase';
 const METHODS: Method[] = ['squash', 'merge', 'rebase'];
 const OFF = 'off:';
@@ -272,8 +273,9 @@ function List({ core, onOpen, t }: { core: Core; onOpen: (url: string) => void; 
 
 /** The dialog: `url` is the chip's PR, already checked by `pullUrl`; with none it opens on the list (ticket 373).
  * `from` is the session it was opened from, for Fix with agent. */
-export function PrView({ url, from, onClose, core = CoreClient.main ?? undefined, t = tEn }: { url?: string; from?: PrFrom; onClose: () => void; core?: Core; t?: T }) {
-  const [tab, setTab] = useState<'this' | 'list'>(url ? 'this' : 'list');
+export function PrView({ url, from, onClose, core = CoreClient.main ?? undefined, t = tEn, first }: { url?: string; from?: PrFrom; onClose: () => void; core?: Core; t?: T; first?: 'issues' }) {
+  const [tab, setTab] = useState<'this' | 'list' | 'issues'>(first ?? (url ? 'this' : 'list'));
+  const [issue, setIssue] = useState<string | null>(null);
   const [shown, setShown] = useState(url);
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState('');
@@ -308,13 +310,22 @@ export function PrView({ url, from, onClose, core = CoreClient.main ?? undefined
             <button role="tab" aria-selected={tab === 'list'} onClick={() => setTab('list')}>
               {t('pr.tabList')}
             </button>
+            <button role="tab" aria-selected={tab === 'issues'} onClick={() => (setTab('issues'), setIssue(null))}>
+              {t('issues.tab')}
+            </button>
           </div>
           <button className="btn" aria-label={t('pr.close')} onClick={onClose}>
             ✕
           </button>
         </header>
         <div className="pr-body-scroll">
-          {tab === 'list' ? (
+          {tab === 'issues' ? (
+            issue ? (
+              <IssueDetail core={core} url={issue} onStarted={onClose} t={t} />
+            ) : (
+              <IssueList core={core} onOpen={setIssue} t={t} />
+            )
+          ) : tab === 'list' ? (
             <List core={core} onOpen={(u) => (setShown(u), setTab('this'))} t={t} />
           ) : error.startsWith(OFF) ? (
             <Off core={core} onOn={() => setN(n + 1)} t={t} />
@@ -333,10 +344,10 @@ export function PrView({ url, from, onClose, core = CoreClient.main ?? undefined
 }
 
 /** Ticket 373: the palette's "Open the PR list": the dialog on its list tab, with no PR and no session. */
-export function openPrList(t: T = tEn) {
+export function openPrList(t: T = tEn, first?: 'issues') {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   const close = () => (root.unmount(), host.remove());
-  root.render(<PrView t={t} onClose={close} />);
+  root.render(<PrView t={t} onClose={close} first={first} />);
 }

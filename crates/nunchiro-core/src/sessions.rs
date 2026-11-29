@@ -37,6 +37,7 @@ mod answer;
 mod close;
 mod codex_config;
 mod deliver;
+mod digest; // lead structure m5 F3: the Digest's inputs and switches
 mod folders; // the Assistant's folders, given in the owner's message
 mod handoff;
 mod home;
@@ -682,7 +683,6 @@ impl Sessions {
                 Err("extensions require unlocked transport dispatch".into()) // ticket 276
             }
             Request::ProblemFix { .. } => Err("problem fix requires unlocked transport dispatch".into()), // v2-5b
-
             Request::Worktree { .. } => Err("worktree requires off-lock preparation".into()),
             Request::SetupStatus { .. } | Request::SetupGrant { .. } => {
                 Err("setup requests run off the registry lock".into()) // ticket 259: `worktree_setup::serve`

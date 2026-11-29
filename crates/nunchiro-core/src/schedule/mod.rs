@@ -1054,12 +1054,19 @@ fn run_entry(
         }),
         reason,
     };
+    // Lead structure m5 F3: a due run that failed is tried again once, at once; only the retry's failure is the owner's
+    // (a digest line under Went wrong, or a card where the user set Schedules to Card). The owner's own Run now is not
+    // retried: they see its result.
+    let retry = !held
+        && result.is_err()
+        && who == crate::pressure::Who::Session
+        && first_failure(&entry.id);
     if let Ok(mut sessions) = lock(registry) {
         if let Some(session) = &last.session {
             sessions.scheduled_run(session, &entry.id);
         }
         // A held run is no failure: no card, its record says why.
-        let failed = last.reason.clone().filter(|_| !held);
+        let failed = last.reason.clone().filter(|_| !held && !retry);
         sessions.schedules.record(entry, last);
         // Look 11-17 v8 (Home S2-B): a failed run is the owner's card; a good one takes the card of an earlier
         // failure away (`schedules_changed`).
@@ -1068,7 +1075,29 @@ fn run_entry(
         }
         sessions.schedules_changed();
     }
+    if retry
+        && let Some(now) = lock(registry)
+            .ok()
+            .and_then(|s| s.schedules.list().ok())
+            .and_then(|all| all.into_iter().find(|e| e.id == entry.id))
+    {
+        return run_entry(registry, stopping, &now, crate::queue::now_ms(), who);
+    }
     result
+}
+
+/// Lead structure m5 F3: the schedules whose run failed once and were tried again, until a run finishes.
+/// shortcut: kept in memory, so a core restart allows one more retry; persist it with the run log if that matters.
+static RETRIED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The first failure of `id` since its last good run: true once (try again), then false (the owner's line or card).
+pub(crate) fn first_failure(id: &str) -> bool {
+    RETRIED.lock().is_ok_and(|mut r| r.insert(id.to_string()))
+}
+/// A run of `id` finished: its next failure is tried again.
+pub(crate) fn finished(id: &str) {
+    if let Ok(mut r) = RETRIED.lock() {
+        r.remove(id);
+    }
 }
 
 /// A due run held for low memory, kept to run by itself; dropped after the longest wait (or cancelled) it is a

@@ -600,6 +600,8 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "is_zero")]
         loop_cards: usize,
     },
+    /// Lead structure m5 F3: the daily Digest (`task daily`), built by the core from its own records.
+    Daily { digest: crate::digest::Daily },
     /// Ticket 1003: the open loops (`task loops`), oldest first, with their counts and the local date they were
     /// counted on.
     Loops {

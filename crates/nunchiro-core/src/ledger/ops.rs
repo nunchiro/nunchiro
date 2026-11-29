@@ -202,6 +202,27 @@ pub(crate) fn serve(
                 place: None,
             });
         }
+        // Lead structure m5 F3: the daily Digest (`text`: since when, ms), read by the user and the Home lead. Which
+        // kinds are lines and when it opens are the user's alone: a session is refused, so no agent moves a kind out
+        // of the cards.
+        "daily" | "digest-group" | "digest-shows" => {
+            if who.session.is_some() && ask.operation != "daily" {
+                return Err("only the user moves a kind between a card and the Digest, or sets when the Digest \
+                            shows (Settings > General > What comes to you)"
+                    .into());
+            }
+            if who.session.is_some() && !home_lead {
+                return Err("only the user and the Home lead read the Digest".into());
+            }
+            if ask.operation != "daily" {
+                lock()?.digest_set(&ask.operation, &ask.text)?;
+            }
+            let since = ask.text.trim().parse::<u64>().unwrap_or(0);
+            let inputs = lock()?.digest_inputs();
+            return Ok(crate::api::Reply::Daily {
+                digest: crate::digest::build(&ledger.list()?, inputs, since),
+            });
+        }
         // Home view change 1: the user's digest of every registered project. `text` is when the window was last
         // there (ms), for what changed since.
         // Look 1117 home S2-4: the Home lead reads it too (`nunchiro task digest`), to say which project needs the user.

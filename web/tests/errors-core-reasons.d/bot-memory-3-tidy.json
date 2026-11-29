@@ -1,0 +1,8 @@
+{
+ "a night tidy card is applied with its checked lines": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
+ "night tidy runs every night, every 3 nights or weekly": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
+ "night tidy runs on {}": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
+ "a bot's night tidy is on or off": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
+ "the answer held no lines": "internal: a night tidy run's own failure, written to the core log; no window request runs a tidy",
+ "no agent": "internal: a night tidy run's own failure, written to the core log; no window request runs a tidy"
+}

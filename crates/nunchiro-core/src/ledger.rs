@@ -27,7 +27,7 @@ pub(crate) use writers::{
 mod lines;
 pub use lines::lines;
 pub use staff::seat_up;
-pub(crate) use staff::staff_plan;
+pub(crate) use staff::{reviewer_kind, staff_plan};
 
 const FILE_MAX: u64 = 4 << 20;
 const OPEN_MAX: usize = 200;
@@ -366,6 +366,9 @@ pub struct Seat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<PathBuf>,
     pub at: u64,
+    /// The seat's agent when it started (`seat_kind`); absent on a seat recorded before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::api::AgentKind>,
 }
 
 /// What the user said to a seat directly, in the user's words (masked and cut by the caller).
@@ -454,6 +457,9 @@ pub struct Place {
     /// The coordinator makes small fixes itself, on its own branch (on by default).
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub small_fixes: bool,
+    /// A Reviewer the core starts runs on another model family than the task's writer (on by default).
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub reviewer_family: bool,
     /// Coordinator turns before a fresh session takes over with a checked handoff, one of `TURN_BUDGETS`; 0 is none.
     /// Read through `Ledger::coordinator_turn_budget`.
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
@@ -525,6 +531,7 @@ impl Default for Place {
             review_paths: vec![],
             unattended: card(),
             small_fixes: true,
+            reviewer_family: true,
             turn_budget: TURN_BUDGET,
             run_budget: budget::run_default(),
             day_budget: budget::day_default(),
@@ -1141,6 +1148,7 @@ impl Ledger {
                 briefed: false,
                 worktree: worktree.map(Into::into),
                 at: now,
+                kind: None,
             });
             t.updated = now;
             Ok((t.clone(), true))

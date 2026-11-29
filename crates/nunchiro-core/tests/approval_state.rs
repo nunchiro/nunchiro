@@ -120,16 +120,12 @@ fn any_change_flips_to_changed_and_no_proof() {
 }
 
 #[test]
-fn cache_folder_is_outside_the_hash_and_regrant_restores() {
+fn a_cache_folder_in_the_widget_is_content_the_hash_covers_and_regrant_restores() {
+    // A widget's cache lives in `<home>/cache/widgets/<name>`; a `cache/` in its folder is approved like any file.
     let h = Home::new();
     approval::grant(&h.0, "open-prs", Level::Read, &h.hash()).unwrap();
     fs::create_dir(h.widget().join("cache")).unwrap();
     fs::write(h.widget().join("cache/out.json"), "[]").unwrap();
-    assert_eq!(
-        approval::status(&h.0, "open-prs").unwrap().state,
-        State::Approved
-    );
-    fs::write(h.widget().join("open-prs.sh"), "changed").unwrap();
     assert_eq!(
         approval::status(&h.0, "open-prs").unwrap().state,
         State::Changed

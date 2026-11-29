@@ -8,7 +8,7 @@
 # and docs/i18n-terms.md (web tests), docs/reuse-ledger.md and licences (app check), PRIVACY.md (test_outbound_hosts.py),
 # docs/measure/ (measure tests). Two scenario tests read the safe files too, and both still hold on a skip:
 # test_export_links.py (every exported *.md) also runs in ci.yml's lint job, and test_export_public.py needs README.md
-# to exist, which a delete (exit 1 below) would break. check-reuse-ledger.sh scans root *.md but has no CI caller.
+# to exist, which a delete (exit 1 below) would break. check-reuse-ledger.sh scans root *.md and runs in the lint job too.
 # docs/design/design-book/ is safe as a folder: checked 2026-11-27 (git grep, include_str!, test_outbound_hosts walks only
 # crates, app, web/src, plugin; public-exclude drops docs/design/ from the export).
 # Add a file only after the same check.

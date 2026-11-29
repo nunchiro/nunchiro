@@ -1194,6 +1194,11 @@ pub(crate) fn set_aside(home: &Path, id: &str) -> Result<(), String> {
         .unwrap_or_default();
     fs::rename(&from, to).map_err(|e| e.to_string())?;
     crate::sandbox::stop_subjects(home, &part_name(id, ""));
+    // Its parts' caches go with it (an update starts clean, as when they sat in its folder).
+    let cache = home.join(crate::sandbox::CACHES).join("plugins").join(id);
+    if !crate::sandbox::linked(home, &cache) {
+        let _ = fs::remove_dir_all(cache);
+    }
     Ok(())
 }
 
@@ -1230,6 +1235,13 @@ pub fn trial(home: &Path, id: &str) -> Result<(Plugin, Vec<Tried>), String> {
                 .any(|f| f.path() == proof.manifest().entry)
                 .then(|| format!("web page {}", proof.manifest().entry))
                 .ok_or_else(|| format!("entry {} is missing", proof.manifest().entry)),
+            // No boundary (PATH is searched either way), but the sandbox's python3 is a stub that fails there.
+            Ok(proof) if script && proof.argv().first().is_some_and(|a| !a.contains('/')) => {
+                Err(format!(
+                    "program {:?} is a bare name; write its full path, as /bin/sh or /opt/homebrew/bin/{0} (the sandbox's {0} may be a stub that fails)",
+                    proof.argv()[0]
+                ))
+            }
             Ok(_) if !enabled => {
                 Ok("checked, not run: script widgets are off (Settings > Layout)".into())
             }
@@ -1699,7 +1711,7 @@ pub fn scaffold(home: &Path, id: &str, with: &[&str]) -> Result<PathBuf, String>
         toml.push_str("\n[[setting]]\nkey = \"greeting\"\nlabel = \"Greeting\"\ntype = \"text\"\ndefault = \"Hello\"\n");
     }
     if has("panel") {
-        toml.push_str("\n[[panel]]\nname = \"main\"\ntitle = \"Projects and agents\"\nkind = \"script\"\ncommand = [\"/bin/sh\", \"panel.sh\"]\ninterval_secs = 60\n");
+        toml.push_str("\n[[panel]]\nname = \"main\"\ntitle = \"Project files\"\nkind = \"script\"\ncommand = [\"/bin/sh\", \"panel.sh\"]\ninterval_secs = 60\n");
         files.push(("panel.sh", PANEL_SH, 0o700));
     }
     if has("command") {
@@ -1723,7 +1735,7 @@ pub fn scaffold(home: &Path, id: &str, with: &[&str]) -> Result<PathBuf, String>
     }
     Ok(folder)
 }
-const PANEL_SH: &str = "#!/bin/sh\n# A panel: runs in a sandbox once the plugin is approved and on. $NUNCHIRO_CONTEXT is a JSON file with\n# projects, sessions and this plugin's settings; $NUNCHIRO_PROJECT_DIR is the project, if any.\n# Print text, or JSON (an array of objects shows as a table).\ncd \"$NUNCHIRO_PROJECT_DIR\" 2>/dev/null || { echo \"no project\"; exit 0; }\n/bin/ls -1 | /usr/bin/head -20\n";
+const PANEL_SH: &str = "#!/bin/sh\n# A panel: runs in a sandbox once the plugin is approved and on. $NUNCHIRO_CONTEXT is a JSON file with\n# projects, sessions and this plugin's settings; $NUNCHIRO_PROJECT_DIR is the project, if any.\n# Print text, or JSON (an array of objects shows as a table).\n[ -n \"$NUNCHIRO_PROJECT_DIR\" ] && cd \"$NUNCHIRO_PROJECT_DIR\" 2>/dev/null || { echo \"no project\"; exit 0; }\n/bin/ls -1 | /usr/bin/head -20\n";
 const GATE_SH: &str = "#!/bin/sh\n# A check: runs before a new session starts. $NUNCHIRO_CONTEXT has event, asker (owner, agent, schedule, token),\n# start (kind, project, worktree, label) and settings. Print {\"allow\": true}, or {\"allow\": false, \"reason\": \"one line\"}.\nprintf '{\"allow\": true}\\n'\n";
 const COMMAND_SH: &str = "#!/bin/sh\n# A command: a row in the command palette; what it prints shows as a note (show = \"note\").\ngreeting=$(/usr/bin/sed -n 's/.*\"greeting\":\"\\([^\"]*\\)\".*/\\1/p' \"$NUNCHIRO_CONTEXT\")\necho \"${greeting:-Hello} from a plugin command.\"\n";
 

@@ -111,7 +111,7 @@ fn bad_manifests_are_refused_with_one_sentence() {
             "needs choices",
         ),
         (
-            "[[command]]\nname = \"a\"\ncommand = [\"a.sh\"]\n[[panel]]\nname = \"a\"\nkind = \"script\"\ncommand = [\"a.sh\"]\n",
+            "[[command]]\nname = \"a\"\ncommand = [\"/bin/sh\", \"a.sh\"]\n[[panel]]\nname = \"a\"\nkind = \"script\"\ncommand = [\"/bin/sh\", \"a.sh\"]\n",
             "two panels",
         ),
     ];
@@ -265,6 +265,25 @@ fn a_replacement_is_found_behind_a_task_header() {
     );
 }
 
+#[test]
+fn a_cache_folder_in_a_plugin_is_content_its_approval_covers() {
+    // Its parts' caches live in `<home>/cache/plugins/<id>/`; a `cache/` the author ships is hashed and runs as approved.
+    let h = home("cache");
+    let dir = scaffold(&h, "x", &["panel"]).unwrap();
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    fs::write(dir.join("cache/data.txt"), "one").unwrap();
+    let view = approval::status(&h, "plugin:x").unwrap();
+    approval::grant(&h, "plugin:x", approval::Level::Read, &view.hash).unwrap();
+    let proof = approval::check(&h, "plugin__x__main").unwrap();
+    assert!(proof.files().iter().any(|f| f.path() == "cache/data.txt"));
+    fs::write(dir.join("cache/data.txt"), "two").unwrap();
+    let now = approval::status(&h, "plugin:x").unwrap();
+    assert_ne!(now.hash, view.hash);
+    // No check and no new access: the change stays approved and the Plugins page says it changed.
+    assert!(now.updated);
+    fs::remove_dir_all(&h).unwrap();
+}
+
 const SKILL: &str = "---\nname: review\ndescription: Review a change before it is pushed.\n---\n\n# Review\n\nRead the diff and list what is missing.\n";
 /// Every file under `dir`, relative and sorted.
 fn tree(dir: &Path) -> Vec<String> {
@@ -389,6 +408,23 @@ fn an_approved_skill_reaches_claude_as_its_skill_md_alone() {
     // Off: the next start has none.
     turn_off(&h, "sk").unwrap();
     assert!(skills::claude_skill_flags(&h).is_empty());
+    fs::remove_dir_all(&h).unwrap();
+}
+
+#[test]
+fn a_bare_program_name_fails_plugin_check_but_never_stops_a_check_deciding() {
+    // The sandbox's PATH may find a stub (python3) that fails there: `plugin check` says to write a full path. It is
+    // no boundary, so the plugin still parses and its check, refusing on error, keeps deciding.
+    let h = home("bare");
+    let dir = scaffold(&h, "x", &[]).unwrap();
+    let toml = dir.join(MANIFEST);
+    let text = fs::read_to_string(&toml).unwrap();
+    fs::write(&toml, format!("{text}\n[[gate]]\nname = \"g\"\non = \"prompt.send.before\"\ncommand = [\"sh\", \"g.sh\"]\non_error = \"refuse\"\n")).unwrap();
+    fs::write(dir.join("g.sh"), "printf '{\"allow\": true}\\n'\n").unwrap();
+    assert!(read(&h, "x").is_ok());
+    let (_, tried) = trial(&h, "x").unwrap();
+    let err = tried[0].result.as_ref().unwrap_err();
+    assert!(err.contains("full path"), "{err}");
     fs::remove_dir_all(&h).unwrap();
 }
 

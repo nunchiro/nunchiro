@@ -79,5 +79,6 @@ test('memory_search_settings: the Memory group shows the index, and turning sear
   await expect(stats).toHaveCount(0);
   await expect.poll(() => fs.existsSync(index)).toBe(false);
   const features = JSON.parse(fs.readFileSync(path.join(chatCore.home, 'settings.json'), 'utf8')).features;
-  expect(features['team.memory']).toEqual({ keep_days: 30, search: false });
+  // The Memory group saves its whole setting: night tidy's fields at their defaults, and search off.
+  expect(features['team.memory']).toEqual({ keep_days: 30, tidy: true, every: 1, model: 'haiku', bots: {}, search: false });
 });

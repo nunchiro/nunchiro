@@ -40,7 +40,7 @@ impl Home {
     fn profile(&self) -> Profile {
         Profile::new(
             self.0.join("core-home"),
-            self.0.join("sources/demo/cache"),
+            self.0.join("cache/sources/demo"),
             self.0.join("fake-home"),
         )
     }
@@ -311,12 +311,18 @@ fn sandbox_sweep_kills_recorded_runs_and_removes_stale_run_dirs() {
         format!("{s}.{}", u + 1),
     )
     .unwrap();
-    let stale = h.0.join("widgets/w/cache/.runs/old/home");
+    // Their subjects exist, so these caches are no orphans.
+    for subject in ["widgets/w", "plugins/p", "sources/s"] {
+        fs::create_dir_all(h.0.join(subject)).unwrap();
+    }
+    let stale = h.0.join("cache/widgets/w/.runs/old/home");
+    let part = h.0.join("cache/plugins/p/part/.runs/old");
+    fs::create_dir_all(&part).unwrap();
     fs::create_dir_all(&stale).unwrap();
     let outside = h.0.join("outside");
     fs::create_dir_all(outside.join("keep")).unwrap();
-    fs::create_dir_all(h.0.join("sources/s/cache")).unwrap();
-    std::os::unix::fs::symlink(&outside, h.0.join("sources/s/cache/.runs")).unwrap();
+    fs::create_dir_all(h.0.join("cache/sources/s")).unwrap();
+    std::os::unix::fs::symlink(&outside, h.0.join("cache/sources/s/.runs")).unwrap();
 
     sandbox::sweep(&h.0);
 
@@ -328,11 +334,12 @@ fn sandbox_sweep_kills_recorded_runs_and_removes_stale_run_dirs() {
     assert!(survived, "a mismatched record killed an unrelated process");
     assert_eq!(fs::read_dir(&records).unwrap().count(), 0);
     assert_eq!(
-        fs::read_dir(h.0.join("widgets/w/cache/.runs"))
+        fs::read_dir(h.0.join("cache/widgets/w/.runs"))
             .unwrap()
             .count(),
         0
     );
+    assert!(!part.exists(), "a plugin part's stale run dir was kept");
     assert!(
         outside.join("keep").exists(),
         "sweep followed a symlinked .runs"
@@ -352,4 +359,129 @@ fn sandbox_run_after_stop_never_spawns() {
     assert!(!p.cache.join("marker").exists());
     sandbox::sweep(&p.home);
     assert_eq!(run(&p, &h.proof("echo again\n")), "again\n");
+}
+
+// Caches moved out of the approved folders to `<home>/cache`: the first open removes each old in-folder `cache/`
+// once (never through a link), and a `cache/` an author puts there later is content the hash covers, kept.
+#[test]
+fn sandbox_sweep_removes_old_in_folder_caches_once() {
+    let h = Home::new();
+    for old in [
+        "widgets/w/cache/out.json",
+        "sources/s/cache/runs",
+        "plugins/p/cache/part/x",
+    ] {
+        let f = h.0.join(old);
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(f, "old").unwrap();
+    }
+    let outside = h.0.join("outside");
+    fs::create_dir_all(outside.join("cache")).unwrap();
+    fs::write(outside.join("cache/keep"), "keep").unwrap();
+    std::os::unix::fs::symlink(&outside, h.0.join("widgets/linked")).unwrap();
+    sandbox::sweep(&h.0);
+    for gone in ["widgets/w/cache", "sources/s/cache", "plugins/p/cache"] {
+        assert!(!h.0.join(gone).exists(), "{gone} was kept");
+    }
+    assert!(h.0.join("widgets/w").is_dir());
+    assert!(outside.join("cache/keep").exists(), "sweep followed a link");
+    fs::create_dir_all(h.0.join("widgets/w/cache")).unwrap();
+    fs::write(h.0.join("widgets/w/cache/shipped"), "author").unwrap();
+    sandbox::sweep(&h.0);
+    assert!(
+        h.0.join("widgets/w/cache/shipped").exists(),
+        "a later cache/ was removed"
+    );
+}
+
+// The move never follows a link: a linked `<folder>/cache` goes as the link alone, a file named `cache` is the
+// folder's content and stays, and a linked `<home>/cache` stops the move (nothing removed, nothing written there).
+#[test]
+fn sandbox_sweep_moves_caches_without_following_links() {
+    let h = Home::new();
+    let outside = h.0.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("keep"), "keep").unwrap();
+    fs::create_dir_all(h.0.join("widgets/a")).unwrap();
+    std::os::unix::fs::symlink(&outside, h.0.join("widgets/a/cache")).unwrap();
+    fs::create_dir_all(h.0.join("widgets/b")).unwrap();
+    fs::write(h.0.join("widgets/b/cache"), "approved file").unwrap();
+    sandbox::sweep(&h.0);
+    assert!(
+        h.0.join("widgets/a/cache").symlink_metadata().is_err(),
+        "the link was kept"
+    );
+    assert!(outside.join("keep").exists(), "the move followed a link");
+    assert_eq!(
+        fs::read_to_string(h.0.join("widgets/b/cache")).unwrap(),
+        "approved file"
+    );
+
+    let h = Home::new();
+    let outside = h.0.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::create_dir_all(h.0.join("widgets/w/cache")).unwrap();
+    fs::write(h.0.join("widgets/w/cache/old"), "old").unwrap();
+    std::os::unix::fs::symlink(&outside, h.0.join("cache")).unwrap();
+    sandbox::sweep(&h.0);
+    assert!(h.0.join("widgets/w/cache/old").exists());
+    assert_eq!(
+        fs::read_dir(&outside).unwrap().count(),
+        0,
+        "written through the link"
+    );
+}
+
+// A removal that fails leaves the move to the next open; once all are gone it is marked done.
+#[test]
+fn sandbox_sweep_retries_a_move_that_failed() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Home::new();
+    let stuck = h.0.join("widgets/w/cache/stuck");
+    fs::create_dir_all(&stuck).unwrap();
+    fs::write(stuck.join("x"), "x").unwrap();
+    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o500)).unwrap();
+    sandbox::sweep(&h.0);
+    assert!(
+        !h.0.join("cache/.moved").exists(),
+        "marked done after a failed removal"
+    );
+    fs::set_permissions(&stuck, fs::Permissions::from_mode(0o700)).unwrap();
+    sandbox::sweep(&h.0);
+    assert!(!h.0.join("widgets/w/cache").exists());
+    assert!(h.0.join("cache/.moved").exists());
+}
+
+// A cache whose subject is gone is removed at open (never through a link), so a later subject of that name starts empty.
+#[test]
+fn sandbox_sweep_removes_orphan_caches() {
+    let h = Home::new();
+    for c in [
+        "cache/widgets/gone/x",
+        "cache/widgets/kept/x",
+        "cache/sources/gone/x",
+        "cache/plugins/gone/part/x",
+        "cache/plugins/kept/part/x",
+    ] {
+        let f = h.0.join(c);
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(f, "x").unwrap();
+    }
+    fs::create_dir_all(h.0.join("widgets/kept")).unwrap();
+    fs::create_dir_all(h.0.join("plugins/kept")).unwrap();
+    let outside = h.0.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("keep"), "keep").unwrap();
+    std::os::unix::fs::symlink(&outside, h.0.join("cache/widgets/linked")).unwrap();
+    sandbox::sweep(&h.0);
+    for gone in [
+        "cache/widgets/gone",
+        "cache/sources/gone",
+        "cache/plugins/gone",
+    ] {
+        assert!(!h.0.join(gone).exists(), "{gone} was kept");
+    }
+    assert!(h.0.join("cache/widgets/kept/x").exists());
+    assert!(h.0.join("cache/plugins/kept/part/x").exists());
+    assert!(outside.join("keep").exists(), "the sweep followed a link");
 }

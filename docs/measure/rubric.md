@@ -71,7 +71,7 @@ ourselves, is 521 MiB.
 | Snapshot reply per session (KiB) | 2 | 50 | v1, unchanged | run |
 | Seats lost per restart, 1 day (field) | 0 | 1 | 100: a peer loses none: Orca's daemon kept its 4 sessions while the app was closed and through four launches and quits of the app (peers.py 11-26). 0: one seat per restart, the UO4 fail line | owner-run: `scorecard.py record` (the core's record in `serve status --json`) |
 | Missed prompts per 1,000 delivered, 1 day (field) | 0 | 5 | 100: cmux never types into the terminal, so it has no dropped Enter (cmux docs/agent-messages.md:3). 0: own bar: at a few hundred prompts a day, 5 per 1,000 is a miss the person must fix every day, the UO2 fail line | owner-run: `scorecard.py record` (the core's record in `serve status --json`). Prompts are queued sends with their Enter (`agent prompt`, other senders' lines, queued composer sends): only those can be missed where the core can see it. The window's direct composer writes have no queue row and are in neither count |
-| Memory-pressure kills on this Mac while Nunchiro runs seats, 1 day (field) | 0 | 3 | 100: none; the Mac must stay responsive with seats running. 0: own bar: one kill every other day; a single low-memory kill froze the owner's 16 GB Mac on 2026-11-25 with five seats. Counted from the JetsamEvent reports in /Library/Logs/DiagnosticReports whose time falls while the core held at least one seat | owner-run, not yet scripted |
+| Memory-pressure kills per day on this Mac while Nunchiro runs seats, 1 day (field) | 0 | 0.43 | 100: none; the Mac must stay responsive with seats running. 0: own bar: 3 kills in 7 days (0.43 per day), one kill every other day, so one kill in the measured day scores 0; a single low-memory kill froze the owner's 16 GB Mac on 2026-11-25 with five seats. Counted from the JetsamEvent reports in /Library/Logs/DiagnosticReports whose time falls while the core held at least one seat | owner-run, not yet scripted |
 | Clean hours of a 24 h soak with 20 real sessions | 24 | 0 | own bar from scripts/measure/measurelib.py:397-409 (0 crashes, 0 stuck terminals, footprint at the end at most 1.25 x minute 2), run for 24 h instead of 10 min | owner-run, see p08 |
 | Install on a fresh folder (success of 5) | 5 of 5 | 0 of 5 | v1, unchanged | run |
 | Owner installs that landed, last 20 green main CI runs (%) | 100 | 0 | v1, unchanged | run |
@@ -681,7 +681,9 @@ Where v2 differs from the audit's proposal, and why:
 - Owner decision 2026-11-26 (stricter): p14 adds memory-pressure kills over 7 days and row ML1. The Mac staying responsive is the owner's second priority, and the idle figures alone scored a frozen Mac the same as a calm one.
 - Owner decision 2026-11-30: field figures use 1 day instead of 7. Reason: the owner uses the card as a development
   milestone, not a 7-day field study. Anchors unchanged; the figures are per day or per restart, so one day gives the
-  same unit with more noise. The first-pass review rate (it reads history that already exists) and the 7-day age
+  same unit with more noise. The memory-pressure kills figure was a count over 7 days (0-point 3); it is now kills per
+  day with the 0-point at the same rate, 3 per 7 days = 0.43 per day: converted, not loosened (a manual file dated
+  before this day holds a 7-day count, which the scorer divides by 7). The first-pass review rate (it reads history that already exists) and the 7-day age
   limit of a manual-file entry are unchanged.
 
 Not changed in v2 (the audit's lower-priority list, outside the approval of 2026-11-26): the weight of the default

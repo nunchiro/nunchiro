@@ -1044,21 +1044,20 @@ pub(crate) fn serve(
                 let sessions = lock()?;
                 ledger.writer_free(w, |s| s != session && sessions.seat_now(s).live)?;
             }
-            let running: std::collections::BTreeSet<String> = {
-                let sessions = lock()?;
-                task.seats
-                    .iter()
-                    .filter(|s| sessions.seat_now(&s.session).live)
-                    .map(|s| s.session.clone())
-                    .collect()
-            };
-            let seated =
-                ledger.seat_on(&task.id, session, &label, worktree.as_deref(), now, &|s| {
-                    running.contains(s)
-                })?;
-            // The bot and model family the core knows the session as (what the track record counts), and (look v9 B
-            // N-S3-6) the level `staff` opened the seat at, so its rows show the bars and what it runs.
-            lock()?.seated(&ledger, session, ask.level)?;
+            // The running seats, and the bot and model family the core knows the session as (what the track record
+            // counts), read in one lock and written with the seat in one step.
+            let (running, known) = super::record::seat_facts(&*lock()?, &task, session);
+            let seated = ledger.seat_with(
+                &task.id,
+                session,
+                &label,
+                worktree.as_deref(),
+                now,
+                &|s| running.contains(s),
+                known,
+            )?;
+            // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
+            lock()?.seated(session, ask.level)?;
             vec![seated]
         }
         verdict @ ("pass" | "changes") => {
@@ -1075,7 +1074,8 @@ pub(crate) fn serve(
                 None => "user".to_string(),
                 Some(session) => {
                     let seat = task.seats.iter().find(|s| s.session == *session);
-                    if seat.is_none_or(|s| s.writes || super::record::own_work(&task, s)) {
+                    if seat.is_none_or(|s| s.writes || super::record::own_work_now(&task, s, &lock))
+                    {
                         return Err(format!(
                             "only a reviewer seat of task {} that is not the bot that wrote it reviews it (a session \
                              started in its worktree with a name that starts with `review`)",

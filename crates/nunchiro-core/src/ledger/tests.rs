@@ -1143,9 +1143,13 @@ fn a_bot_never_reviews_its_own_task() {
         seat("r1", false, Some("mina")),
         seat("r2", false, Some("ori")),
     ];
-    assert!(super::record::own_work(&t, &t.seats[1]));
-    assert!(!super::record::own_work(&t, &t.seats[2]));
+    assert!(super::record::own_work(&t, &t.seats[1], &core));
+    assert!(!super::record::own_work(&t, &t.seats[2], &core));
     // A seat from before bots were recorded carries none: it is no bot's work.
-    assert!(!super::record::own_work(&t, &seat("r3", false, None)));
+    assert!(!super::record::own_work(
+        &t,
+        &seat("r3", false, None),
+        &core
+    ));
     let _ = std::fs::remove_dir_all(home);
 }

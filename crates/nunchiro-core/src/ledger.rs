@@ -16,7 +16,7 @@ pub mod budget;
 mod coordinate;
 pub mod goal;
 mod ops;
-mod record;
+pub(crate) mod record;
 pub(crate) use ops::under;
 mod staff;
 pub(crate) use ops::*;
@@ -1122,8 +1122,9 @@ impl Ledger {
             .map(Some)
     }
 
-    /// Records a seat on a named task (`worktree` absent: a task that uses none).
-    pub fn seat_on(
+    /// `seat_on`, with the bot and model family the core knows the session as (`Sessions::seat_bot`) in the same write.
+    #[allow(clippy::too_many_arguments)]
+    pub fn seat_with(
         &self,
         id: &str,
         session: &str,
@@ -1131,6 +1132,7 @@ impl Ledger {
         worktree: Option<&Path>,
         now: u64,
         live: &dyn Fn(&str) -> bool,
+        known: Option<(Option<String>, String)>,
     ) -> Result<Task, String> {
         // Slice i: the seat's name says its role ("Reviewer · tax"), by the user's roles.
         let (role, writes) = crate::roles::of(self.file.parent().unwrap_or(Path::new("")), name);
@@ -1169,8 +1171,8 @@ impl Ledger {
                 briefed: false,
                 worktree: worktree.map(Into::into),
                 at: now,
-                bot: None,
-                family: None,
+                bot: known.as_ref().and_then(|k| k.0.clone()),
+                family: known.map(|k| k.1),
             });
             t.updated = now;
             Ok((t.clone(), true))

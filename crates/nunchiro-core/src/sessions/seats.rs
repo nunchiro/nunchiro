@@ -689,21 +689,33 @@ impl Sessions {
         Ok(status(self).as_deref() != Some("canceled"))
     }
     /// Ticket 990 slice g: what the registry knows about a session now, for a task's state word.
-    /// A seat recorded on a ledger task: the bot and model family the core knows it as (`team::track`), and the level
-    /// `task staff` opened it at.
+    /// A seat recorded on a ledger task: the level `task staff` opened it at, when it named one.
     pub(crate) fn seated(
         &mut self,
-        ledger: &crate::ledger::Ledger,
         session: &str,
         level: Option<crate::team::Level>,
     ) -> Result<(), String> {
-        if let Some((bot, family)) = self.seat_bot(session) {
-            ledger.seated_as(session, bot.as_deref(), &family)?;
+        level.map_or(Ok(()), |level| self.role_seat_level(session, level))
+    }
+    /// `id` was started, at any depth, by one of `of`: a child a writer seat's session started. A chain longer than
+    /// 32 counts as started by them (fails closed); one whose starter left the registry ends there.
+    pub(crate) fn started_under(&self, id: &str, of: &[String]) -> bool {
+        let Some(mut meta) = self.entries.get(id).map(|e| &e.meta) else {
+            return false;
+        };
+        for _ in 0..32 {
+            let Some(parent) = meta.parent.as_ref() else {
+                return false;
+            };
+            if of.contains(parent) {
+                return true;
+            }
+            match self.entries.get(parent) {
+                Some(e) => meta = &e.meta,
+                None => return false,
+            }
         }
-        if let Some(level) = level {
-            self.role_seat_level(session, level)?;
-        }
-        Ok(())
+        true
     }
     /// The bot (a teammate id) and model family the core knows session `id` as, for its ledger seat (`team::track`).
     pub(crate) fn seat_bot(&self, id: &str) -> Option<(Option<String>, String)> {

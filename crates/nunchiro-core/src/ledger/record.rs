@@ -3,6 +3,20 @@
 use super::{Ledger, Review, SEATS_KEPT, Seat, Task};
 
 impl Ledger {
+    /// Records a seat on a named task (`worktree` absent: a task that uses none); its bot is recorded later
+    /// (`seated_as`), or with it (`seat_with`).
+    pub fn seat_on(
+        &self,
+        id: &str,
+        session: &str,
+        name: &str,
+        worktree: Option<&std::path::Path>,
+        now: u64,
+        live: &dyn Fn(&str) -> bool,
+    ) -> Result<Task, String> {
+        self.seat_with(id, session, name, worktree, now, live, None)
+    }
+
     /// The review of what the worktrees hold now. A later review replaces it.
     pub fn review(&self, id: &str, review: Review) -> Result<Task, String> {
         let kind = self.kind(id);
@@ -66,7 +80,42 @@ pub(super) fn fixed(task: &mut Task, review: &Review) {
     }
 }
 
-/// `seat` is a bot reviewing its own work: a writer seat of `task` is the same bot.
-pub(super) fn own_work(task: &Task, seat: &Seat) -> bool {
-    seat.bot.is_some() && task.seats.iter().any(|w| w.writes && w.bot == seat.bot)
+/// `seat` reviewing `task` would be its writer's own work: it is the same bot as a writer seat, or its session was
+/// started (at any depth) by a writer seat's session, as a builder's own `review…` child is.
+pub(crate) fn own_work(task: &Task, seat: &Seat, sessions: &crate::sessions::Sessions) -> bool {
+    let writers: Vec<String> = task
+        .seats
+        .iter()
+        .filter(|w| w.writes)
+        .map(|w| w.session.clone())
+        .collect();
+    (seat.bot.is_some() && task.seats.iter().any(|w| w.writes && w.bot == seat.bot))
+        || sessions.started_under(&seat.session, &writers)
+}
+
+/// `own_work`, with the registry locked for the check; a registry that cannot be read refuses (fails closed).
+pub(super) fn own_work_now<G: std::ops::Deref<Target = crate::sessions::Sessions>>(
+    task: &Task,
+    seat: &Seat,
+    lock: &dyn Fn() -> Result<G, String>,
+) -> bool {
+    lock().map_or(true, |sessions| own_work(task, seat, &sessions))
+}
+
+/// For a seat being recorded: the task's running seats, and the bot and model family the core knows `session` as.
+pub(super) fn seat_facts(
+    sessions: &crate::sessions::Sessions,
+    task: &Task,
+    session: &str,
+) -> (
+    std::collections::BTreeSet<String>,
+    Option<(Option<String>, String)>,
+) {
+    let running = task
+        .seats
+        .iter()
+        .filter(|s| sessions.seat_now(&s.session).live)
+        .map(|s| s.session.clone())
+        .collect();
+    (running, sessions.seat_bot(session))
 }

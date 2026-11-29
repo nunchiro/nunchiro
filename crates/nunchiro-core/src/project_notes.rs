@@ -1007,7 +1007,7 @@ pub(crate) fn heard(sessions: &crate::sessions::Sessions, id: &str, text: &str) 
 
 // ---- the operations ----------------------------------------------------------------------------------------------
 
-/// `nunchiro task decide|roadmap|design-ask|direction|just-do-it` and the window's notes ops.
+/// `nunchiro task decide|roadmap|design-ask|design-approve|just-do-it` and the window's notes ops.
 /// `decide "<decision>" --who "<the user's words>"`: the coordinator records a decision; the words must be at least 6
 /// whole words of one message the user sent to it (outside a quoted block), and the source is the core's ("you, in
 /// <its name>"), with the words quoted. `roadmap "<lines>"`: a card for the user. `design-ask "<question>" --accept

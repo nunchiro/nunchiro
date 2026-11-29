@@ -139,6 +139,7 @@ fn type_keys(home: &Path, id: &str, text: &str) -> Response {
             text: text.into(),
             seen: vec![],
             composer: false,
+            unheard: false,
         },
     )
 }
@@ -567,6 +568,7 @@ fn send_text(home: &Path, id: &str, text: &str, composer: bool) -> Response {
             text: text.into(),
             seen: vec![],
             composer,
+            unheard: false,
         },
     )
 }

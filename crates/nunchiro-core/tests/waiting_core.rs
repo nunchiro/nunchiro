@@ -663,6 +663,7 @@ fn vanished_prompt_cannot_receive_a_queued_answer() {
         id: s.id.clone(),
         text: "\n".into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     })
     .unwrap();
@@ -2125,6 +2126,7 @@ home::FAKE_INPUT_RAW),
         text: "stty size > size.log\r".into(),
         seen: vec![],
         composer: false,
+        unheard: false,
     })
     .unwrap();
     pty_size_seen_by_agent(&core, "30 100");
@@ -2526,6 +2528,7 @@ home::FAKE_INPUT_RAW),
         text: "y".into(),
         seen: vec![],
         composer: false,
+        unheard: false,
     })
     .unwrap();
     let end = Instant::now() + Duration::from_secs(2);

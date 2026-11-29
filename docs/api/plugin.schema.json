@@ -244,6 +244,19 @@
       ],
       "type": "string"
     },
+    "Skill": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The folder under `skills/` and the `name` in its SKILL.md.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "StatusItem": {
       "additionalProperties": false,
       "properties": {
@@ -269,7 +282,7 @@
       "type": "object"
     }
   },
-  "$id": "https://raw.githubusercontent.com/develku/nunchiro/main/docs/api/plugin.schema.json",
+  "$id": "https://raw.githubusercontent.com/nunchiro/nunchiro/main/docs/api/plugin.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "`plugin.toml`. Unknown keys refuse the whole file.",
@@ -330,6 +343,13 @@
       "description": "Values the user sets on the Plugins page; every run gets them as `settings`.",
       "items": {
         "$ref": "#/$defs/Setting"
+      },
+      "type": "array"
+    },
+    "skill": {
+      "description": "Skills for new Claude sessions: each names `skills/<name>/`, whose SKILL.md alone reaches them (`skills.rs`).",
+      "items": {
+        "$ref": "#/$defs/Skill"
       },
       "type": "array"
     },

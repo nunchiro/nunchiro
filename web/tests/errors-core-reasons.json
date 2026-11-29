@@ -584,6 +584,8 @@
  "{} has control or hidden characters": "agent: an Outbox card is staged only by the Home lead's seat (`nunchiro outbox stage`); the window's answer re-checks a card that already passed",
  "`{}` is not shown on an Outbox card (a command card takes `command`)": "agent: an Outbox card is staged only by the Home lead's seat (`nunchiro outbox stage`); the window's answer re-checks a card that already passed",
  "a command card has no Open by hand: Send runs it, Discard drops it": "guard: the window shows no Open by hand on a command card, so its answer never asks for it",
+ "the plugin-skills folder is a link or a file": "internal: a Claude start's plugin skills copy (plugins/skills.rs), written to the core log; the start goes on without them",
+ "the skills copy could not be put in place": "internal: a Claude start's plugin skills copy (plugins/skills.rs), written to the core log; the start goes on without them",
  "a mention trigger asks first: anyone can mention you": "guard: a request-shape check of Add trigger; the window's form sends only Ask me first for a mention trigger",
  "not a memory request": "agent: only a bot's seat sends `nunchiro memory` (its own memory); no window request reads or changes memory yet",
  "memory belongs to a bot: only a bot's seat reads or writes it": "agent: only a bot's seat sends `nunchiro memory` (its own memory); no window request reads or changes memory yet",

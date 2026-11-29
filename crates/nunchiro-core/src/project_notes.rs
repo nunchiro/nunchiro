@@ -1155,6 +1155,18 @@ fn decide_cited(
     decide(home, place, text, &format!("you, in {label}"), Some(&quote))
 }
 
+/// The sentence of a roadmap or design card (`queue::OwnerAsk`).
+pub(crate) fn card_text(ask: &crate::queue::OwnerAsk) -> String {
+    match ask {
+        crate::queue::OwnerAsk::Roadmap { place, .. } => format!(
+            "the coordinator proposes {}'s roadmap: write it to the project notes?",
+            place.file_name().unwrap_or_default().to_string_lossy()
+        ),
+        crate::queue::OwnerAsk::Design { question, .. } => question.clone(),
+        _ => String::new(),
+    }
+}
+
 /// The user's answer on a roadmap or design card (the window's, an owner item): the roadmap card writes the
 /// coordinator's roadmap on the yes; the design question's answer goes to the project's decisions ("your card") and
 /// to the coordinator, "Tell me more" (words) to the coordinator only. `None` for any other item.

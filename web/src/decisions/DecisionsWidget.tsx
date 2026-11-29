@@ -21,6 +21,7 @@ import { BotOfferCard } from '../bots/BotOfferCard';
 import { GoalCard } from '../lead/GoalCard';
 import { OutboxCard } from '../lead/OutboxCard';
 import { ScheduleCard } from '../schedule/ScheduleCard';
+import { BudgetCard } from '../lead/BudgetCard';
 import { CapCard } from '../lead/CapCard';
 import { PermissionSheet } from '../approval/PermissionSheet';
 
@@ -293,6 +294,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const outbox = owner.filter((d) => d.owner?.type === 'outward'); // ticket 1002 lane 2
   const loops = owner.filter((d) => d.owner?.type === 'loop'); // ticket 1003
   const caps = owner.filter((d) => d.owner?.type === 'cap' || d.owner?.type === 'session_close' || d.owner?.type === 'playbook' || d.owner?.type === 'goal_end'); // ticket 1099 panel 4; the playbook card
+  const budgets = owner.filter((d) => d.owner?.type === 'budget'); // a goal run's or a day's budget at 80%
   const setups = owner.filter((d) => d.owner?.type === 'setup');
   const count = waitingCount(sessions, owner);
   return (
@@ -336,6 +338,9 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           ))}
           {caps.map((d) => (
             <CapCard key={d.id} d={d} sessions={sessions} onAnswer={onAnswer} t={t} />
+          ))}
+          {budgets.map((d) => (
+            <BudgetCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
           ))}
           {resets.map((d) => (
             <ResetCard key={d.id} d={d} sessions={sessions} onAnswer={onAnswer} t={t} />

@@ -46,6 +46,18 @@ declare module '../index' {
     'goal.end.line': true;
     'goal.end.yes': true;
     'goal.end.onCard': true;
+    'budget.card.run': true;
+    'budget.card.day': true;
+    'budget.card.used': true;
+    'budget.card.noAnswerRun': true;
+    'budget.card.noAnswerDay': true;
+    'budget.card.addRun': true;
+    'budget.card.addDay': true;
+    'budget.card.stop': true;
+    'budget.card.onCard': true;
+    'budget.card.over': true;
+    'budget.card.gone': true;
+    'goal.card.whyBudget': true;
   }
 }
 
@@ -94,4 +106,16 @@ export const en = {
   'goal.end.line': "The coordinator says the run is done. No judge is set for it, so it ends only on your word.",
   'goal.end.yes': "End the run",
   'goal.end.onCard': "End the run on its card in Decisions.",
+  'budget.card.run': "Run budget nearly used",
+  'budget.card.day': "Daily budget nearly used",
+  'budget.card.used': "{used} of {limit}% of the week used",
+  'budget.card.noAnswerRun': "No answer: the run stops at {limit}%. Seats finish their turn and the handoff note is written. Nothing is lost.",
+  'budget.card.noAnswerDay': "No answer: a goal run stops at {limit}% today. Seats finish their turn and the handoff note is written.",
+  'budget.card.addRun': "Add 10% for this run",
+  'budget.card.addDay': "Add 10% for today",
+  'budget.card.stop': "Stop at the limit",
+  'budget.card.onCard': "Answer it on its card in Decisions.",
+  'budget.card.over': "This budget card is for a run or a day that is over.",
+  'budget.card.gone': "This project used its daily budget today. Answer its card in Decisions or raise the daily budget, then Start.",
+  'goal.card.whyBudget': "Posted because the run used its budget.",
 };

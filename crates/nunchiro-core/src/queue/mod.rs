@@ -34,8 +34,10 @@ use std::{
 };
 
 pub mod journal;
+mod once;
 pub mod risk; // V2-8e
 mod session_scope; // ticket 1030
+use once::once_per_place;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -295,6 +297,17 @@ pub enum OwnerAsk {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         started: Option<u64>,
     },
+    /// A goal run (`scope` "run") or a place's day (`scope` "day") reached 80% of its budget (`ledger::budget`): the yes
+    /// adds 10 points of the week for that run or day (`key`: the run's draft, or the local day); the no stops it at the
+    /// limit. `lines` say each account's use, and each unknown one.
+    Budget {
+        place: PathBuf,
+        scope: String,
+        key: i64,
+        limit: u8,
+        used: u8,
+        lines: Vec<String>,
+    },
     /// A bot (`from`) offers a new bot for work it saw come back (`why`). Nothing is made before the yes, which makes
     /// the bot in the offering bot's `place` (`team::Team::make`).
     Bot {
@@ -305,19 +318,175 @@ pub enum OwnerAsk {
         place: PathBuf,
     },
 }
-/// Ticket 1002 lane 2: every `OwnerAsk` tag this core reads. A stored owner item of another tag (a newer core's kind)
-/// is left out at load, so a downgrade keeps the rest of the store.
-/// The kinds of owner card a place has at most one of, with that place: the live-seats ask (ticket 1099), the roadmap,
-/// a goal run's end and a playbook edit. A newer ask of the kind replaces the one not yet answered.
-fn once_per_place(ask: &OwnerAsk) -> Option<(&'static str, &PathBuf)> {
+/// The sentence an owner item says, from what it asks.
+fn owner_text(ask: &OwnerAsk) -> String {
     match ask {
-        OwnerAsk::Cap { place, .. } => Some(("cap", place)),
-        OwnerAsk::Roadmap { place, .. } => Some(("roadmap", place)),
-        OwnerAsk::GoalEnd { place, .. } => Some(("goal_end", place)),
-        OwnerAsk::Playbook { place, .. } => Some(("playbook", place)),
-        _ => None,
+        OwnerAsk::Approval {
+            subject,
+            name,
+            level,
+            ..
+        } => match crate::plugins::split(name) {
+            // "approve plugin quiet-hours", not "approve widget plugin:quiet-hours for read"
+            Some((id, _)) => format!("approve plugin {id}"),
+            None => format!(
+                "approve {} {name} for {}",
+                subject.label(),
+                format!("{level:?}").to_lowercase()
+            ),
+        },
+        OwnerAsk::Setup { path, .. } => {
+            format!("approve the setup script of worktree {}", path.display())
+        }
+        OwnerAsk::PermissionAnswers { project } => format!(
+            "turn on verified yes (answer permission prompts with allow once) for {}",
+            project.display()
+        ),
+        OwnerAsk::LeadAccounts => {
+            "let your team leads start sessions on any of your accounts and move themselves \
+             (each start or move is a line in the room)"
+                .into()
+        }
+        OwnerAsk::CodexReset {
+            account, reason, ..
+        } => format!("use one Codex reset ticket of {account}: {reason}"),
+        OwnerAsk::Role { role, why, .. } => {
+            format!("add the role {} to your roles: {why}", role.name)
+        }
+        OwnerAsk::Goal {
+            place, from, text, ..
+        } => format!(
+            "{from} wants to give {}'s lead this goal: {text}",
+            place
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        ),
+        OwnerAsk::Schedule {
+            change,
+            line,
+            reason,
+            ..
+        } if change == "failed" => format!(
+            "run the schedule again (it failed: {}): {line}",
+            reason.as_deref().unwrap_or("no reason given")
+        ),
+        OwnerAsk::Schedule { change, line, .. } => format!("{change} the schedule: {line}"),
+        OwnerAsk::Outward { tool, args, .. } => {
+            let shown = crate::outbox::check(tool, args).unwrap_or_default();
+            let words: String = crate::outbox::words(&shown).chars().take(1000).collect();
+            format!("let the Home lead make {words}")
+        }
+        OwnerAsk::Merge {
+            task,
+            title,
+            revision,
+            ..
+        } => format!(
+            "merge task {task} ({title}), reviewed at {}",
+            revision.chars().take(7).collect::<String>()
+        ),
+        OwnerAsk::Stall {
+            task,
+            title,
+            seat,
+            error,
+            ..
+        } => match error {
+            Some(error) => {
+                format!("task {task} ({title}) is stuck: {seat} stopped on: {error}")
+            }
+            None => format!(
+                "task {task} ({title}) is stuck: nothing changed in the last two check-ins of {seat}"
+            ),
+        },
+        _ => owner_text_more(ask),
     }
 }
+
+/// `owner_text`'s other kinds.
+fn owner_text_more(ask: &OwnerAsk) -> String {
+    match ask {
+        OwnerAsk::Loop { change, row, .. } => {
+            let words = crate::loops::words(row);
+            match change.as_str() {
+                "add" => format!("keep this open loop: {words}"),
+                "close" => format!("close this open loop: {words}"),
+                _ => format!("overdue: {words}"),
+            }
+        }
+        OwnerAsk::SessionClose {
+            label, place, why, ..
+        } => format!(
+            "Close {label} · {}: {why}",
+            place.file_name().unwrap_or_default().to_string_lossy()
+        ),
+        OwnerAsk::Cap {
+            place,
+            was,
+            cap,
+            why,
+        } => format!(
+            "change the live seats of {} from {was} to {cap}: {why}",
+            place
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        ),
+        OwnerAsk::Bot {
+            name,
+            job,
+            why,
+            from,
+            ..
+        } => format!("{from} offers a new bot, {name} ({job}): {why}"),
+        OwnerAsk::Trigger { line, .. } => format!("add the trigger: {line}"),
+        OwnerAsk::Playbook {
+            place,
+            changes,
+            unreadable,
+            ..
+        } => {
+            let name = place.file_name().unwrap_or_default().to_string_lossy();
+            if *unreadable {
+                format!(
+                    "{name}'s playbook.toml was changed outside Settings and does not read ({changes}); the old rules hold. Write it back from your rules?"
+                )
+            } else {
+                format!(
+                    "{name}'s playbook.toml was changed outside Settings: {changes}. Apply? Until you say yes the old rules hold."
+                )
+            }
+        }
+        OwnerAsk::Budget {
+            place,
+            scope,
+            limit,
+            used,
+            ..
+        } => format!(
+            "{} of {}: {used} of {limit}% of the week used. Add {} points, or stop at the limit?",
+            if scope == "run" {
+                "The goal run"
+            } else {
+                "Today"
+            },
+            place.file_name().unwrap_or_default().to_string_lossy(),
+            crate::ledger::budget::EXTRA
+        ),
+        OwnerAsk::GoalEnd { place, goal, .. } => format!(
+            "The coordinator says the goal run of {} is done (\"{goal}\"). No judge is set for it: end the run?",
+            place.file_name().unwrap_or_default().to_string_lossy()
+        ),
+        OwnerAsk::Tidy { name, file, .. } => format!(
+            "{name}'s {file} is over the 6 KB its brief quotes, so the rest does not reach {name}: let {name} tidy it?"
+        ),
+        OwnerAsk::Roadmap { .. } | OwnerAsk::Design { .. } => crate::project_notes::card_text(ask),
+        _ => unreachable!("owner_text says the other kinds"),
+    }
+}
+/// Ticket 1002 lane 2: every `OwnerAsk` tag this core reads. A stored owner item of another tag (a newer core's kind)
+/// is left out at load, so a downgrade keeps the rest of the store.
 const OWNER_KINDS: &[&str] = &[
     "approval",
     "permission_answers",
@@ -340,6 +509,7 @@ const OWNER_KINDS: &[&str] = &[
     "trigger",
     "playbook",
     "goal_end",
+    "budget",
 ];
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -2320,6 +2490,13 @@ impl Queue {
             ) => teammate == m && file == f,
             // One card per place of these kinds (`once_per_place`); a newer ask replaces the one not yet answered.
             (Some(a), b) if once_per_place(a).is_some() => once_per_place(a) == once_per_place(b),
+            // One budget card per place and budget.
+            (
+                Some(OwnerAsk::Budget { place, scope, .. }),
+                OwnerAsk::Budget {
+                    place: p, scope: s, ..
+                },
+            ) => place == p && scope == s,
             // One proposal per trigger name and place; a reworded one replaces it.
             (
                 Some(OwnerAsk::Trigger { name, place, .. }),
@@ -2352,150 +2529,7 @@ impl Queue {
         {
             return Ok(i.id.clone());
         }
-        let text = match &ask {
-            OwnerAsk::Approval {
-                subject,
-                name,
-                level,
-                ..
-            } => match crate::plugins::split(name) {
-                // "approve plugin quiet-hours", not "approve widget plugin:quiet-hours for read"
-                Some((id, _)) => format!("approve plugin {id}"),
-                None => format!(
-                    "approve {} {name} for {}",
-                    subject.label(),
-                    format!("{level:?}").to_lowercase()
-                ),
-            },
-            OwnerAsk::Setup { path, .. } => {
-                format!("approve the setup script of worktree {}", path.display())
-            }
-            OwnerAsk::PermissionAnswers { project } => format!(
-                "turn on verified yes (answer permission prompts with allow once) for {}",
-                project.display()
-            ),
-            OwnerAsk::LeadAccounts => {
-                "let your team leads start sessions on any of your accounts and move themselves \
-                 (each start or move is a line in the room)"
-                    .into()
-            }
-            OwnerAsk::CodexReset {
-                account, reason, ..
-            } => format!("use one Codex reset ticket of {account}: {reason}"),
-            OwnerAsk::Role { role, why, .. } => {
-                format!("add the role {} to your roles: {why}", role.name)
-            }
-            OwnerAsk::Goal {
-                place, from, text, ..
-            } => format!(
-                "{from} wants to give {}'s lead this goal: {text}",
-                place
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            ),
-            OwnerAsk::Schedule {
-                change,
-                line,
-                reason,
-                ..
-            } if change == "failed" => format!(
-                "run the schedule again (it failed: {}): {line}",
-                reason.as_deref().unwrap_or("no reason given")
-            ),
-            OwnerAsk::Schedule { change, line, .. } => format!("{change} the schedule: {line}"),
-            OwnerAsk::Outward { tool, args, .. } => {
-                let shown = crate::outbox::check(tool, args).unwrap_or_default();
-                let words: String = crate::outbox::words(&shown).chars().take(1000).collect();
-                format!("let the Home lead make {words}")
-            }
-            OwnerAsk::Merge {
-                task,
-                title,
-                revision,
-                ..
-            } => format!(
-                "merge task {task} ({title}), reviewed at {}",
-                revision.chars().take(7).collect::<String>()
-            ),
-            OwnerAsk::Stall {
-                task,
-                title,
-                seat,
-                error,
-                ..
-            } => match error {
-                Some(error) => {
-                    format!("task {task} ({title}) is stuck: {seat} stopped on: {error}")
-                }
-                None => format!(
-                    "task {task} ({title}) is stuck: nothing changed in the last two check-ins of {seat}"
-                ),
-            },
-            OwnerAsk::Loop { change, row, .. } => {
-                let words = crate::loops::words(row);
-                match change.as_str() {
-                    "add" => format!("keep this open loop: {words}"),
-                    "close" => format!("close this open loop: {words}"),
-                    _ => format!("overdue: {words}"),
-                }
-            }
-            OwnerAsk::SessionClose {
-                label, place, why, ..
-            } => format!(
-                "Close {label} · {}: {why}",
-                place.file_name().unwrap_or_default().to_string_lossy()
-            ),
-            OwnerAsk::Cap {
-                place,
-                was,
-                cap,
-                why,
-            } => format!(
-                "change the live seats of {} from {was} to {cap}: {why}",
-                place
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            ),
-            OwnerAsk::Bot {
-                name,
-                job,
-                why,
-                from,
-                ..
-            } => format!("{from} offers a new bot, {name} ({job}): {why}"),
-            OwnerAsk::Trigger { line, .. } => format!("add the trigger: {line}"),
-            OwnerAsk::Playbook {
-                place,
-                changes,
-                unreadable,
-                ..
-            } => {
-                let name = place.file_name().unwrap_or_default().to_string_lossy();
-                if *unreadable {
-                    format!(
-                        "{name}'s playbook.toml was changed outside Settings and does not read ({changes}); the old rules hold. Write it back from your rules?"
-                    )
-                } else {
-                    format!(
-                        "{name}'s playbook.toml was changed outside Settings: {changes}. Apply? Until you say yes the old rules hold."
-                    )
-                }
-            }
-            OwnerAsk::Roadmap { place, .. } => format!(
-                "the coordinator proposes {}'s roadmap: write it to the project notes?",
-                place.file_name().unwrap_or_default().to_string_lossy()
-            ),
-            OwnerAsk::Design { question, .. } => question.clone(),
-            OwnerAsk::GoalEnd { place, goal, .. } => format!(
-                "The coordinator says the goal run of {} is done (\"{goal}\"). No judge is set for it: end the run?",
-                place.file_name().unwrap_or_default().to_string_lossy()
-            ),
-            OwnerAsk::Tidy { name, file, .. } => format!(
-                "{name}'s {file} is over the 6 KB its brief quotes, so the rest does not reach {name}: let {name} tidy it?"
-            ),
-        };
+        let text = owner_text(&ask);
         let item = Decision {
             id: store::new_id()?,
             session_id: session.into(),

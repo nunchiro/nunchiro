@@ -24,6 +24,11 @@ declare module '../index' {
     'lead.rules.small': true;
     'lead.rules.smallNote': true;
     'lead.rules.turns': true;
+    'lead.rules.runBudget': true;
+    'lead.rules.runBudgetNote': true;
+    'lead.rules.dayBudget': true;
+    'lead.rules.dayBudgetNote': true;
+    'lead.rules.budgetCounts': true;
     'lead.rules.turnsNote': true;
     'lead.rules.always': true;
     'lead.rules.alwaysText': true;
@@ -82,6 +87,11 @@ export const en = {
   'lead.rules.small': 'Small fixes',
   'lead.rules.smallNote': 'The coordinator makes small fixes itself, on its own branch.',
   'lead.rules.turns': 'Coordinator turn budget',
+  'lead.rules.runBudget': 'Goal run budget',
+  'lead.rules.runBudgetNote': 'The share of your week one goal run may use, for each account. A card comes at 80%; at 100% the run stops cleanly.',
+  'lead.rules.dayBudget': 'Daily budget',
+  'lead.rules.dayBudgetNote': 'Everything in this project in one day. A card comes at 80%.',
+  'lead.rules.budgetCounts': 'A budget counts the weekly usage each account reports. An account that reports none is shown as unknown and never stops a run.',
   'lead.rules.turnsNote': 'Then a fresh session takes over with a checked handoff. Used from the next update.',
   'lead.rules.always': 'Always on.',
   'lead.rules.alwaysText': 'An agent cannot change these rules, its permissions or the judge, and cannot approve for you.',

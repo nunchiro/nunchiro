@@ -40,6 +40,8 @@ declare module '../index' {
     'goal.card.unreviewed': true;
     'goal.card.unreviewedMore': true;
     'goal.card.moved': true;
+    'goal.card.unread': true;
+    'goal.card.noPoint': true;
     'goal.end.title': true;
     'goal.end.line': true;
     'goal.end.yes': true;
@@ -86,6 +88,8 @@ export const en = {
   'goal.card.unreviewed': "Commits since you last looked that were not reviewed: {n}. Start accepts them.",
   'goal.card.unreviewedMore': "and {n} more",
   'goal.card.moved': "The checkout moved since this card. Ask the coordinator to draft it again.",
+  'goal.card.unread': "The checkout could not be read when this card was drafted. Ask the coordinator to draft it again.",
+  'goal.card.noPoint': "Start accepts the checkout as it is now; there is no earlier point to list from.",
   'goal.end.title': "End the goal run?",
   'goal.end.line': "The coordinator says the run is done. No judge is set for it, so it ends only on your word.",
   'goal.end.yes': "End the run",

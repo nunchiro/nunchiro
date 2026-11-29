@@ -172,6 +172,14 @@ test('direction_card_unreviewed: the card lists the commits since the coordinato
   await card.getByRole('button', { name: /^Start/ }).click();
   await expect.poll(() => place(core, project).direction?.started).toBeGreaterThan(0);
   expect(place(core, project).trusted).toBe(place(core, project).direction?.base);
+  // A place with no trusted point: the card says there is nothing to list from.
+  user(core, project, { operation: 'direction-drop' });
+  const file = path.join(core.home, 'ledger.json');
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete stored.places[Object.keys(stored.places).find((k) => k === project) ?? project].trusted;
+  fs.writeFileSync(file, JSON.stringify(stored));
+  user(core, project, { operation: 'direction', text: 'First run' });
+  await expect(card.locator('[data-untrusted]')).toHaveText('Start accepts the checkout as it is now; there is no earlier point to list from.');
 });
 
 test('goal_end_card: with no judge the coordinator\'s done is the user\'s card; Not now keeps the run, End the run ends it', async ({ app, core }) => {

@@ -957,6 +957,14 @@ on. With no judge, `goal-done` raises the owner's card, and only the owner's yes
 direction with `nunchiro task direction-drop --project DIR`; a run under way, stopped or not, is never replaced by a
 new draft before that.
 
+A place with no such commit yet (one only its lead bot coordinated) has nothing to check from: a run waits on a card
+there even under act, then report, and its Start accepts the checkout as it is.
+
+The judge writes only in its tree (never `.git`), the temp folders, `CARGO_TARGET_DIR` and the download caches tools
+check by hash (cargo's registry cache and index and git db, npm's cache). A build that writes Gradle's or Maven's
+cache, the pnpm store or `~/Library/Caches` fails under it, on purpose: those hold code that runs later outside the
+sandbox. Point such a judge command at a cache inside the tree instead.
+
 The end is only as strong as the reviews behind those yeses. With "Task work: ask me" off (`task merge-ask off`), or
 "Into main: ask me" off for a checkout on the default branch, the yes comes from the owner's rules once an agent's
 reviewer seat passed the work, so a goal run's end rests on agent reviews; turn them on to approve each merge

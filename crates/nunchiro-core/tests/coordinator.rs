@@ -972,6 +972,19 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
         "{early}"
     );
     assert!(place()["direction"]["ended"].is_null());
+    // Changing the coordinator (away and back) does not move the point the user accepted: a new run drafted after it
+    // is still refused.
+    assert!(user(json!({"operation":"coordinator","text":""}))["Ok"].is_object());
+    assert!(user(json!({"operation":"coordinator","text":coord}))["Ok"].is_object());
+    assert!(user(json!({"operation":"direction-drop"}))["Ok"].is_object());
+    assert!(task(&token, json!({"operation":"direction","text":"Docs pass"}))["Ok"].is_object());
+    let still = task(&token, json!({"operation":"goal-done"}));
+    assert!(
+        still["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("fix before the act run")),
+        "{still}"
+    );
     // Its stop time comes (the core's own tick reads the ledger as it changes): no new seat, and no re-draft over it.
     let file = home.join("ledger.json");
     let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
@@ -994,6 +1007,57 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     assert!(task(&token, json!({"operation":"direction","text":"Again"}))["Err"].is_string());
     assert!(user(json!({"operation":"direction-drop"}))["Ok"].is_object());
     assert!(place()["direction"].is_null());
+
+    // A place with no trusted point (as one only a lead bot ever coordinated): under act, then report the run waits on
+    // a card instead, which says there is nothing to list from; a card that kept no checkout is refused at Start.
+    let without = |key: &str| {
+        let file = home.join("ledger.json");
+        let mut stored: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        let p = &mut stored["places"][proj.to_string_lossy().as_ref()];
+        if key == "trusted" {
+            p.as_object_mut().unwrap().remove("trusted");
+        } else {
+            p["direction"].as_object_mut().unwrap().remove(key);
+        }
+        fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+    };
+    without("trusted");
+    let waits = task(&token, json!({"operation":"direction","text":"First run"}));
+    assert!(
+        waits["Ok"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("has not accepted this checkout yet")),
+        "{waits}"
+    );
+    let d = place()["direction"].clone();
+    assert!(
+        d["started"].is_null() && d["untrusted"] == json!(true),
+        "{d}"
+    );
+    let start = |at: u64| {
+        user(
+            json!({"operation":"direction-start","id":at.to_string(),"all":true,"text":"First run","accept":[],"due":"","why":""}),
+        )
+    };
+    without("shown");
+    let unread = start(d["at"].as_u64().unwrap());
+    assert!(
+        unread["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("could not be read when this card was drafted")),
+        "{unread}"
+    );
+    assert!(task(&token, json!({"operation":"direction","text":"First run"}))["Ok"].is_object());
+    let started = start(place()["direction"]["at"].as_u64().unwrap());
+    assert!(
+        started["Ok"]["place"]["direction"]["started"].is_u64(),
+        "{started}"
+    );
+    assert!(
+        place()["trusted"].is_string(),
+        "Start accepted the checkout"
+    );
+    assert!(user(json!({"operation":"direction-drop"}))["Ok"].is_object());
 
     // The CLI: the coordinator drafts, the user starts it as `task list` shows it, the coordinator ends it (no judge
     // set now: it says so), the user drops a new draft.

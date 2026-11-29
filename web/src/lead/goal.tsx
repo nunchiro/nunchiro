@@ -92,7 +92,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
   const d = place?.direction;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<boolean | 'redrafted' | 'moved'>(false);
+  const [failed, setFailed] = useState<boolean | 'redrafted' | 'moved' | 'unread'>(false);
   const [fields, setFields] = useState({ goal: '', done: '', judge: '', stop: '' });
   const [hidden, setHidden] = useState<number | null>(null); // a report the user closed (its `at`)
   const box = useRef<HTMLDivElement>(null);
@@ -108,7 +108,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
       await core.request({ op: 'task', operation: 'direction-start', project: session.project, id: String(d.at), all: true, text: f.goal, accept: f.done.split('\n').map((x) => x.trim()).filter(Boolean), due: f.stop, why: f.judge });
       setEditing(false);
     } catch (e) {
-      setFailed(String(e).includes('changed the direction') ? 'redrafted' : String(e).includes('checkout moved since this card') ? 'moved' : true);
+      setFailed(String(e).includes('changed the direction') ? 'redrafted' : String(e).includes('checkout moved since this card') ? 'moved' : String(e).includes('could not be read when this card was drafted') ? 'unread' : true);
     } finally {
       setBusy(false);
     }
@@ -184,6 +184,12 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
           <dd>{editing ? <span>{budget} <input aria-label={t('goal.card.stopAt')} className="dir-stop" placeholder="07:00" value={fields.stop} maxLength={5} onChange={(e) => setFields({ ...fields, stop: e.target.value })} /></span> : budget}</dd>
           <dt>{t('goal.card.asks')}</dt>
           <dd>{place && asksOf(t, place)}</dd>
+          {waits && d.untrusted && (
+            <>
+              <dt>{t('goal.card.unreviewedTitle')}</dt>
+              <dd data-untrusted>{t('goal.card.noPoint')}</dd>
+            </>
+          )}
           {waits && !!d.unreviewed_count && (
             <>
               {/* Commits since the user last accepted the checkout that are not exactly reviewed merges: Start accepts them. */}
@@ -203,7 +209,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
           )}
         </dl>
         <div className="dir-foot">
-          <span className="dim">{late ? t('goal.card.late', { at: d.stop ?? '' }) : failed === 'redrafted' ? t('goal.card.redrafted') : failed === 'moved' ? t('goal.card.moved') : failed ? t('lead.way.failed') : kind === 'stopped' ? t('goal.card.whyStopped') : t(waits ? 'goal.card.why' : 'goal.card.whyAct')}</span>
+          <span className="dim">{late ? t('goal.card.late', { at: d.stop ?? '' }) : failed === 'redrafted' ? t('goal.card.redrafted') : failed === 'moved' ? t('goal.card.moved') : failed === 'unread' ? t('goal.card.unread') : failed ? t('lead.way.failed') : kind === 'stopped' ? t('goal.card.whyStopped') : t(waits ? 'goal.card.why' : 'goal.card.whyAct')}</span>
           {waits ? (
             <>
               {!editing && (

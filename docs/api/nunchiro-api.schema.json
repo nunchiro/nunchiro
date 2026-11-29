@@ -2926,6 +2926,10 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "untrusted": {
+          "description": "The place had no trusted point when it was drafted: there is nothing to list from, and Start accepts the\ncheckout as it is (a run under act, then report waits on this card instead).",
+          "type": "boolean"
         }
       },
       "required": [

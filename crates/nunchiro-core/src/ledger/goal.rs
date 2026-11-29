@@ -58,6 +58,10 @@ pub struct Direction {
     pub unreviewed: Vec<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub unreviewed_count: usize,
+    /// The place had no trusted point when it was drafted: there is nothing to list from, and Start accepts the
+    /// checkout as it is (a run under act, then report waits on this card instead).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untrusted: bool,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -175,6 +179,7 @@ pub fn draft(
         shown: None,
         unreviewed: vec![],
         unreviewed_count: 0,
+        untrusted: false,
     })
 }
 
@@ -244,7 +249,8 @@ pub fn end(
 /// The most commits a run's end reads on the checkout's first-parent line; more is refused (the user ends the run).
 const REVIEWED_MAX: usize = 500;
 
-/// The commits on `place`'s first-parent line since `base` that do not bring in exactly reviewed work, oldest first,
+/// The commits on `place`'s first-parent line from `base` to `tip` (a commit already read) that do not bring in exactly
+/// reviewed work, oldest first,
 /// with their subjects. A commit brings in reviewed work when its tree is the tree a plain merge (`git merge-tree`) of
 /// its first parent with a commit a yes let merge (`granted`) makes: a `--no-ff` merge, a squash merge (as a pull
 /// request host makes) and a fast-forward to that commit. A commit by hand, an edited merge or an edited squash is
@@ -252,19 +258,20 @@ const REVIEWED_MAX: usize = 500;
 pub fn unreviewed(
     place: &std::path::Path,
     base: &str,
+    tip: &str,
     granted: &[String],
 ) -> Result<Vec<(String, String)>, String> {
     let git = |args: &[&str]| {
         crate::process::git_read(place, args, std::time::Duration::from_secs(10))
             .map(|o| String::from_utf8_lossy(&o).trim().to_string())
     };
-    git(&["merge-base", "--is-ancestor", base, "HEAD"]).map_err(|_| {
+    git(&["merge-base", "--is-ancestor", base, tip]).map_err(|_| {
         format!(
             "the checkout no longer holds the commit the user last accepted ({})",
             short(base)
         )
     })?;
-    let range = format!("{base}..HEAD");
+    let range = format!("{base}..{tip}");
     let max = format!("--max-count={}", REVIEWED_MAX + 1);
     let list = git(&["rev-list", "--first-parent", "--parents", &max, &range])?;
     let lines: Vec<&str> = list.lines().filter(|l| !l.is_empty()).collect();
@@ -293,11 +300,12 @@ pub fn unreviewed(
     Ok(out)
 }
 
-/// A goal run's end: nothing but reviewed work since the run's `base` (`unreviewed`), checked before the judge runs,
-/// so the judge measures only reviewed work. The refusal names the first other commit.
+/// A goal run's end: nothing but reviewed work from the run's `base` to `tip`, the commit the judge then runs on
+/// (`unreviewed`), so the judge measures only reviewed work. The refusal names the first other commit.
 pub fn reviewed(
     place: &std::path::Path,
     base: Option<&str>,
+    tip: &str,
     granted: &[String],
 ) -> Result<(), String> {
     let out = |what: String| {
@@ -307,7 +315,7 @@ pub fn reviewed(
     };
     let base =
         base.ok_or_else(|| out("this place has no checkout commit the user accepted yet".into()))?;
-    let bad = unreviewed(place, base, granted).map_err(out)?;
+    let bad = unreviewed(place, base, tip, granted).map_err(out)?;
     match bad.first() {
         None => Ok(()),
         Some((commit, subject)) => Err(out(format!(

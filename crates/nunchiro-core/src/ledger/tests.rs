@@ -587,16 +587,20 @@ fn a_goal_run_ends_only_on_merges_a_yes_let_in() {
     l.merge_granted(&t.id, &at, "main", false, 5).unwrap();
     assert_eq!(granted(), std::slice::from_ref(&at));
     git(&place, &["merge", "-q", "--no-ff", "--no-edit", "lane"]);
-    goal::reviewed(&place, Some(&base), &granted()).unwrap();
+    goal::reviewed(&place, Some(&base), "HEAD", &granted()).unwrap();
     assert!(
-        goal::reviewed(&place, None, &granted()).is_err(),
+        goal::reviewed(&place, None, "HEAD", &granted()).is_err(),
         "no start commit kept"
     );
     // A commit by hand on top is named.
     std::fs::write(place.join("c.txt"), "by hand\n").unwrap();
     git(&place, &["add", "."]);
     git(&place, &["commit", "-qm", "by hand"]);
-    let e = goal::reviewed(&place, Some(&base), &granted()).unwrap_err();
+    // Read up to a recorded commit, the listing leaves out what came after it.
+    let merged = head(&place);
+    let before = goal::unreviewed(&place, &base, &format!("{merged}~1"), &granted()).unwrap();
+    assert!(before.is_empty(), "{before:?}");
+    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted()).unwrap_err();
     assert!(
         e.contains("by hand") && e.contains("The user can end it (`nunchiro task direction-drop`)"),
         "{e}"
@@ -607,24 +611,24 @@ fn a_goal_run_ends_only_on_merges_a_yes_let_in() {
     std::fs::write(place.join("a.txt"), "edited in the merge\n").unwrap();
     git(&place, &["add", "."]);
     git(&place, &["commit", "-qm", "evil merge"]);
-    let e = goal::reviewed(&place, Some(&base), &granted()).unwrap_err();
+    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted()).unwrap_err();
     assert!(e.contains("evil merge"), "{e}");
     // A squash merge of the granted commit (as a pull request host makes) is the same reviewed work; a fast-forward to
     // it too.
     git(&place, &["reset", "-q", "--hard", &base]);
     git(&place, &["merge", "-q", "--squash", "lane"]);
     git(&place, &["commit", "-qm", "squashed"]);
-    goal::reviewed(&place, Some(&base), &granted()).unwrap();
+    goal::reviewed(&place, Some(&base), "HEAD", &granted()).unwrap();
     git(&place, &["reset", "-q", "--hard", &base]);
     git(&place, &["merge", "-q", "--ff-only", "lane"]);
-    goal::reviewed(&place, Some(&base), &granted()).unwrap();
+    goal::reviewed(&place, Some(&base), "HEAD", &granted()).unwrap();
     // A squash that changed one more line is not.
     git(&place, &["reset", "-q", "--hard", &base]);
     git(&place, &["merge", "-q", "--squash", "lane"]);
     std::fs::write(place.join("b.txt"), "two\nand one more\n").unwrap();
     git(&place, &["add", "."]);
     git(&place, &["commit", "-qm", "squashed and edited"]);
-    let e = goal::reviewed(&place, Some(&base), &granted()).unwrap_err();
+    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted()).unwrap_err();
     assert!(e.contains("squashed and edited"), "{e}");
 }
 

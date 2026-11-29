@@ -10,7 +10,7 @@ import { barEnd, drag, endEdit, icon, sidebar, startEdit } from './d5b';
 import { openWindow } from './fixtures';
 import { cardsInThisFile } from './digest-cards';
 
-cardsInThisFile();
+cardsInThisFile(test);
 
 const SHOTS = path.join(REPO, '.scratch/shots');
 const shot = async (app: Page, name: string) => {

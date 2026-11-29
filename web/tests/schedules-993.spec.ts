@@ -12,7 +12,7 @@ import { closeSettings, openSettings } from './settings-modal';
 import { add, listed, openWidget, row, stored } from './schedules-seed';
 import { cardsInThisFile } from './digest-cards';
 
-cardsInThisFile();
+cardsInThisFile(test);
 
 const box = async (l: Locator) => (await l.boundingBox())!;
 const mid = (b: { y: number; height: number }) => b.y + b.height / 2;

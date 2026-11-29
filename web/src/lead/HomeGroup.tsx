@@ -131,13 +131,15 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen }: { t: T; 
 }
 
 /** Lead structure m5 F3: the Digest's row at the top of Home, with how many lines are new; it opens the Digest tab, and
- *  opens it by itself once a day as Settings > General says. Never the needs-you colour. */
+ *  opens it by itself once a day as Settings > General says. Shown while something is new to read; never the needs-you
+ *  colour. */
 function DigestRow({ core, t }: { core: CoreClient; t: T }) {
   const { d } = useDaily(core);
   const fresh = d ? d.lines.filter((l) => d.modes[l.group] !== 'card').length : 0;
   useEffect(() => {
     if (d && fresh > 0 && dueToday(d.shows)) openDigest(false);
   }, [d, fresh]);
+  if (!fresh && !d?.brief) return null;
   return (
     <span className="wtwrap home-digest">
       <button className="row wt2 idle" data-digest-row onClick={() => openDigest()}>

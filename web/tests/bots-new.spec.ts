@@ -10,7 +10,7 @@ import { openSettings } from './settings-modal';
 import { patchSnapshots } from './tree-mock-states';
 import { cardsInThisFile } from './digest-cards';
 
-cardsInThisFile();
+cardsInThisFile(test);
 
 const SHOTS = path.join(REPO, '.scratch/shots');
 const NOTES = 'Writes release notes from what landed this week.';

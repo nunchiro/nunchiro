@@ -5,7 +5,7 @@ import { expect, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam, repo, tokenClaude } from './leader-990';
 import { cardsInThisFile } from './digest-cards';
 
-cardsInThisFile();
+cardsInThisFile(test);
 
 const min = (n: number) => Date.now() - n * 60_000;
 

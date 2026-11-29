@@ -43,7 +43,8 @@ type Deps = {
 
 /** The window's link to the core: the connection and its snapshots (new live sessions open as tabs once), the
  *  layout.toml answers and `nunchiro layout` commands, which window takes them, and the front heartbeat (V2-8c). */
-const cards = (owner: Decision[]) => owner.filter((d) => !inDigest(d, lastDaily()?.modes ?? {}));
+// Until the core said which groups are in the Digest, every owner item shows as a card (nothing hidden on a guess).
+const cards = (owner: Decision[]) => ((m) => (m ? owner.filter((d) => !inDigest(d, m)) : owner))(lastDaily()?.modes);
 
 export function useCoreLink({ seen, core, store, connected, setConnected, snapped, setSessions, setFirstSnapshot, setBoardList, setOwnerList, settings, setSettings, setTabs, setActive, shown }: Deps) {
   const hadSessions = useRef(false); // an earlier snapshot listed sessions

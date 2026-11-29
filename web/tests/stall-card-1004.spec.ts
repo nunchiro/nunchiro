@@ -6,7 +6,7 @@ import { expect, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam } from './leader-990';
 import { cardsInThisFile } from './digest-cards';
 
-cardsInThisFile();
+cardsInThisFile(test);
 
 test('stall_card (ticket 1004): a stalled task is one "needs you" on the chip, on its project row and in Decisions, with the seat and its last error', async ({ app, core }) => {
   const alpha = core.project('alpha');

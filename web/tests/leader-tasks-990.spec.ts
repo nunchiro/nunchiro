@@ -9,9 +9,7 @@ import { withoutFront } from '../src/tree/decisions';
 import { status, type Session } from '../src/types';
 import { type Core, expect, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam, repo, tokenClaude } from './leader-990';
-import { cardsInThisFile } from './digest-cards';
-
-cardsInThisFile();
+import { cardsAsBefore } from './digest-cards';
 
 const min = (n: number) => Date.now() - n * 60_000;
 // A task closed n minutes ago, but never before today's midnight: the "closed today" fold was empty for runs between
@@ -56,7 +54,8 @@ async function taskScene(app: Page, core: Core, home = false, opts: { none?: boo
         return ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'ack' } } }));
       }
       if (r?.op === 'role' && opts.none) return ws.send(JSON.stringify({ id: msg.id, response: { Ok: { roles: [{ name: 'Builder', job: 'Build the task in its worktree. Then report.', kind: 'claude', writes: true }, { name: 'Reviewer', job: 'Review the change. Edit nothing.', kind: 'codex', writes: false }] } } }));
-      if (r?.op !== 'task') return server.send(m);
+      // The Digest's own requests reach the core (m5 F3); the ledger's are the proxy's.
+      if (r?.op !== 'task' || ['daily', 'digest-group', 'digest-shows'].includes(r.operation)) return server.send(m);
       if (r.operation === 'list' && Date.now() < busyUntil) return ws.send(JSON.stringify({ id: msg.id, response: { Err: 'too many requests in flight; try again' } }));
       asked.push(r);
       if (r.operation === 'list') listed = r.project;
@@ -386,6 +385,7 @@ test('lead_way_head (1060, 1099): with a task the Team view head has no way pill
 });
 
 test('lead_role_card (990 i): a lead\'s role proposal is a card in Decisions with the role\'s face, job, reason, program and model, and "reviews, never edits"; Add the role is the confirmed yes', async ({ app, core }) => {
+  cardsAsBefore(core); // m5 F3: a role proposal is a Digest suggestion unless Suggestions is set to Card
   const { asked } = await taskScene(app, core, false, { role: true });
   await app.locator('nav[data-bar] [data-icon="decisions"]').first().click();
   const card = app.locator('.rcard[data-item="o-role"]');

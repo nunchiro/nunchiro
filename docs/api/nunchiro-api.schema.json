@@ -1652,6 +1652,28 @@
       ],
       "type": "object"
     },
+    "Brief2": {
+      "description": "The Home lead's last words to the user since the Digest's start: its morning brief, as a part of the page.",
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "at",
+        "text"
+      ],
+      "type": "object"
+    },
     "BrowserStatus": {
       "description": "Settings > Browser access: what the window shows and changes (window only, `BrowserFrame`).",
       "properties": {
@@ -2601,6 +2623,95 @@
       ],
       "type": "object"
     },
+    "Counts2": {
+      "properties": {
+        "merged": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "passed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reviews": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "schedules": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "wrong": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "merged",
+        "reviews",
+        "passed",
+        "schedules",
+        "wrong"
+      ],
+      "type": "object"
+    },
+    "Daily": {
+      "properties": {
+        "brief": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brief2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cards": {
+          "description": "Owner items still shown as cards: the page's \"N cards wait for you\".",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "counts": {
+          "$ref": "#/$defs/Counts2"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/DigestLine"
+          },
+          "type": "array"
+        },
+        "modes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "shows": {
+          "type": "string"
+        },
+        "since": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "since",
+        "modes",
+        "shows",
+        "counts",
+        "lines",
+        "cards"
+      ],
+      "type": "object"
+    },
     "Day": {
       "description": "A place's tally for one local day.",
       "properties": {
@@ -2832,6 +2943,56 @@
         "branch"
       ],
       "type": "string"
+    },
+    "DigestLine": {
+      "description": "One line. `item` is the owner item it stands for (a press answers it as its card's yes or no); `wrong` puts it under\nWent wrong; `place` is the project it is about (absent: Home).",
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "group": {
+          "type": "string"
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "The owner item's kind (`stall`, `schedule`, `tidy`, `loop`, `bot`, `role`), for the line's press.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "place": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "wrong": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "at",
+        "group",
+        "text"
+      ],
+      "type": "object"
     },
     "DigestRow": {
       "description": "Home view change 1 (11-17): one registered project as the Home view's Projects part shows it. Every number is the\ncore's, from the ledger, the decision queue and the sessions; no agent writes one.",
@@ -10033,6 +10194,23 @@
           "required": [
             "type",
             "projects"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Lead structure m5 F3: the daily Digest (`task daily`), built by the core from its own records.",
+          "properties": {
+            "digest": {
+              "$ref": "#/$defs/Daily"
+            },
+            "type": {
+              "const": "daily",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "digest"
           ],
           "type": "object"
         },

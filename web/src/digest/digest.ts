@@ -56,7 +56,8 @@ const dayStart = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime();
 
 /** The page since `since` (0: since the last read, else the day's start), refreshed every minute. */
 export async function fetchDaily(core: CoreClient, since?: number): Promise<Daily> {
-  const r = (await core.request({ op: 'task', operation: 'daily', text: String(since ?? (readAt() || dayStart())) })) as { digest: Daily };
+  const r = (await core.request({ op: 'task', operation: 'daily', text: String(since ?? (readAt() || dayStart())) })) as { digest?: Daily };
+  if (!r?.digest?.modes) throw new Error('no digest in the reply');
   publish(r.digest);
   return r.digest;
 }

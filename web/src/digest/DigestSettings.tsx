@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import type { CoreClient } from '../api';
 import type { Key, T } from '../i18n';
-import { Row, Sec, Seg } from '../settings/shell/Row';
+import { Reset, Row, Sec, Seg } from '../settings/shell/Row';
 import { StrokeIcon } from '../settings/shell/NavIcon';
 import { GROUPS, setMode, setShows, useDaily, type Group, type Shows } from './digest';
 import '../lead/lead.css';
@@ -57,12 +57,14 @@ export function DigestSettings({ core, t }: { core: CoreClient; t: T }) {
           key={g}
           label={t(`digest.set.g.${g}`)}
           desc={t(`digest.set.g.${g}Note`)}
+          reset={<Reset t={t} label={t(`digest.set.g.${g}`)} show={d?.modes[g] === 'card'} run={() => run(setMode(core, g, 'digest'))} />}
           control={<Seg name={`dg-${g}`} value={d ? (d.modes[g] ?? 'digest') : null} label={t(`digest.set.g.${g}`)} onChange={(v) => run(setMode(core, g, v))} options={[['card', t('digest.set.card')], ['digest', t('digest.set.digest')]]} />}
         />
       ))}
       <Row
         label={t('digest.set.shows')}
         desc={t('digest.set.showsNote')}
+        reset={<Reset t={t} label={t('digest.set.shows')} show={!!d && d.shows !== 'first'} run={() => run(setShows(core, 'first'))} />}
         why={failed && <p className="place-err" role="status">{t('digest.set.failed')}</p>}
         control={<Seg name="dg-shows" value={d?.shows ?? null} label={t('digest.set.shows')} onChange={(v) => run(setShows(core, v))} options={SHOWS.map((s) => [s, t(`digest.set.${s}`)])} />}
       />

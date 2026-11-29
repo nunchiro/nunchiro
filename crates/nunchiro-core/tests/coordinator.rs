@@ -154,7 +154,11 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
         (&json!(alpha), &Value::Null, &Value::Null),
         "nothing changed: {p}"
     );
-    assert_eq!((&p["run_budget"], &p["day_budget"]), (&Value::Null, &Value::Null), "the budgets stay 25 and 40: {p}");
+    assert_eq!(
+        (&p["run_budget"], &p["day_budget"]),
+        (&Value::Null, &Value::Null),
+        "the budgets stay 25 and 40: {p}"
+    );
 
     // The user's switch writes the playbook file.
     assert_eq!(
@@ -166,11 +170,22 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
         json!(300)
     );
     // The user's budgets: only the listed shares.
-    assert_eq!(user("run-budget", "10")["Ok"]["place"]["run_budget"], json!(10));
-    assert_eq!(user("day-budget", "none")["Ok"]["place"]["day_budget"], json!(0));
-    let wrong = task(owner, json!({"operation":"run-budget","project":proj,"text":"40"}));
+    assert_eq!(
+        user("run-budget", "10")["Ok"]["place"]["run_budget"],
+        json!(10)
+    );
+    assert_eq!(
+        user("day-budget", "none")["Ok"]["place"]["day_budget"],
+        json!(0)
+    );
+    let wrong = task(
+        owner,
+        json!({"operation":"run-budget","project":proj,"text":"40"}),
+    );
     assert!(
-        wrong["Err"].as_str().is_some_and(|e| e.contains("10, 25 or 50")),
+        wrong["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("10, 25 or 50")),
         "{wrong}"
     );
     let file = proj.join(".nunchiro/playbook.toml");

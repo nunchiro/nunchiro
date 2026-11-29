@@ -260,11 +260,20 @@ impl super::Ledger {
     }
 
     /// The user's yes on a budget card: `EXTRA` more points for the run the card read (`key`, its draft) or the day.
-    pub fn budget_extra(&self, place: &std::path::Path, scope: Scope, key: i64) -> Result<(), String> {
+    pub fn budget_extra(
+        &self,
+        place: &std::path::Path,
+        scope: Scope,
+        key: i64,
+    ) -> Result<(), String> {
         self.change(|s| {
             let p = s.places.get_mut(place).ok_or("no such place")?;
             let t = match scope {
-                Scope::Day => p.day.as_mut().filter(|d| d.date == key).map(|d| &mut d.tally),
+                Scope::Day => p
+                    .day
+                    .as_mut()
+                    .filter(|d| d.date == key)
+                    .map(|d| &mut d.tally),
                 Scope::Run => p
                     .direction
                     .as_mut()
@@ -273,7 +282,9 @@ impl super::Ledger {
             }
             .ok_or("this budget card is for a run or a day that is over")?;
             if t.out {
-                return Err("it already used its budget and stopped: start a new run to go on".into());
+                return Err(
+                    "it already used its budget and stopped: start a new run to go on".into(),
+                );
             }
             t.extra = t.extra.saturating_add(EXTRA);
             Ok(((), true))
@@ -284,16 +295,24 @@ impl super::Ledger {
 /// Checks a budget choice the user sends (`run-budget` or `day-budget`): a listed share, or `none`.
 pub fn choice(op: &str, text: &str) -> Result<u8, String> {
     let (all, what): (&[u8], &str) = if op == "run-budget" {
-        (&RUN_BUDGETS, "the goal run budget is 10, 25 or 50 percent of the week, or none")
+        (
+            &RUN_BUDGETS,
+            "the goal run budget is 10, 25 or 50 percent of the week, or none",
+        )
     } else {
-        (&DAY_BUDGETS, "the daily budget is 20 or 40 percent of the week, or none")
+        (
+            &DAY_BUDGETS,
+            "the daily budget is 20 or 40 percent of the week, or none",
+        )
     };
     let n = if text == "none" {
         0
     } else {
         text.trim_end_matches('%').parse().unwrap_or(1)
     };
-    all.contains(&n).then_some(n).ok_or_else(|| what.to_string())
+    all.contains(&n)
+        .then_some(n)
+        .ok_or_else(|| what.to_string())
 }
 
 #[cfg(test)]
@@ -320,15 +339,39 @@ mod tests {
     fn the_card_comes_once_at_80_and_the_stop_at_100() {
         let use_ = ["claude:own".to_string()];
         let mut t = Tally::default();
-        assert_eq!(t.step(&use_, &week(&[("claude:own", 30, 9)]), 25), Step::Quiet);
-        assert_eq!(t.step(&use_, &week(&[("claude:own", 49, 9)]), 25), Step::Quiet);
-        assert_eq!(t.step(&use_, &week(&[("claude:own", 50, 9)]), 25), Step::Near);
-        assert_eq!(t.step(&use_, &week(&[("claude:own", 52, 9)]), 25), Step::Quiet, "once");
+        assert_eq!(
+            t.step(&use_, &week(&[("claude:own", 30, 9)]), 25),
+            Step::Quiet
+        );
+        assert_eq!(
+            t.step(&use_, &week(&[("claude:own", 49, 9)]), 25),
+            Step::Quiet
+        );
+        assert_eq!(
+            t.step(&use_, &week(&[("claude:own", 50, 9)]), 25),
+            Step::Near
+        );
+        assert_eq!(
+            t.step(&use_, &week(&[("claude:own", 52, 9)]), 25),
+            Step::Quiet,
+            "once"
+        );
         t.extra = EXTRA;
-        assert_eq!(t.step(&use_, &week(&[("claude:own", 55, 9)]), 25), Step::Quiet, "25 + 10");
-        assert_eq!(t.step(&use_, &week(&[("claude:own", 65, 9)]), 25), Step::Out);
+        assert_eq!(
+            t.step(&use_, &week(&[("claude:own", 55, 9)]), 25),
+            Step::Quiet,
+            "25 + 10"
+        );
+        assert_eq!(
+            t.step(&use_, &week(&[("claude:own", 65, 9)]), 25),
+            Step::Out
+        );
         assert!(t.out);
-        assert_eq!(t.step(&use_, &week(&[("claude:own", 99, 9)]), 25), Step::Quiet, "stopped once");
+        assert_eq!(
+            t.step(&use_, &week(&[("claude:own", 99, 9)]), 25),
+            Step::Quiet,
+            "stopped once"
+        );
     }
 
     /// An account with no weekly record is unknown: said, never counted, never a stop; none means no budget.
@@ -340,11 +383,17 @@ mod tests {
             assert_eq!(t.step(&use_, &BTreeMap::new(), 10), Step::Quiet);
         }
         assert_eq!(t.unknown, ["codex:work"]);
-        assert_eq!(t.lines(10, &|k| k.to_string()), ["codex:work: usage unknown, not counted"]);
+        assert_eq!(
+            t.lines(10, &|k| k.to_string()),
+            ["codex:work: usage unknown, not counted"]
+        );
         let mut none = Tally::default();
         let use_ = ["claude:own".to_string()];
         none.step(&use_, &week(&[("claude:own", 0, 9)]), 0);
-        assert_eq!(none.step(&use_, &week(&[("claude:own", 100, 9)]), 0), Step::Quiet);
+        assert_eq!(
+            none.step(&use_, &week(&[("claude:own", 100, 9)]), 0),
+            Step::Quiet
+        );
     }
 
     /// A week that resets keeps what the old one used; each account is its own share of its own week.
@@ -352,10 +401,25 @@ mod tests {
     fn a_new_week_carries_what_the_old_one_used() {
         let use_ = ["claude:own".to_string(), "claude:work".to_string()];
         let mut t = Tally::default();
-        t.step(&use_, &week(&[("claude:own", 90, 1), ("claude:work", 5, 7)]), 25);
-        t.step(&use_, &week(&[("claude:own", 98, 1), ("claude:work", 10, 7)]), 25);
+        t.step(
+            &use_,
+            &week(&[("claude:own", 90, 1), ("claude:work", 5, 7)]),
+            25,
+        );
+        t.step(
+            &use_,
+            &week(&[("claude:own", 98, 1), ("claude:work", 10, 7)]),
+            25,
+        );
         // own's week reset: 8 points carried, 4 more in the new week.
-        assert_eq!(t.step(&use_, &week(&[("claude:own", 4, 2), ("claude:work", 12, 7)]), 25), Step::Quiet);
+        assert_eq!(
+            t.step(
+                &use_,
+                &week(&[("claude:own", 4, 2), ("claude:work", 12, 7)]),
+                25
+            ),
+            Step::Quiet
+        );
         assert_eq!(t.accounts["claude:own"].used(), 12);
         assert_eq!(t.used(), 12);
     }

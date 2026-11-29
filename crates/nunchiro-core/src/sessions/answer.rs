@@ -459,7 +459,11 @@ impl Sessions {
                     crate::events::tasks(place);
                 }
                 if let Some(lead) = self.coordinator_key(place) {
-                    let what = if scope == "run" { "this goal run" } else { "today" };
+                    let what = if scope == "run" {
+                        "this goal run"
+                    } else {
+                        "today"
+                    };
                     let body = if yes {
                         format!(
                             "The user added {} points of the week to the budget for {what}.",

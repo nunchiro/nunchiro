@@ -90,11 +90,18 @@ impl Sessions {
             .filter(|(_, l)| l.resets_at > now)
             .map(|(id, l)| {
                 let used = 100 - l.left_pct.min(100);
-                (format!("{name}:{id}"), Week { used, resets_at: l.resets_at })
+                (
+                    format!("{name}:{id}"),
+                    Week {
+                        used,
+                        resets_at: l.resets_at,
+                    },
+                )
             })
             .collect();
         // The accounts each place's live agents run on, and the names the card shows for them.
-        let mut places: BTreeMap<PathBuf, (Vec<String>, BTreeMap<String, String>)> = BTreeMap::new();
+        let mut places: BTreeMap<PathBuf, (Vec<String>, BTreeMap<String, String>)> =
+            BTreeMap::new();
         for e in self.entries.values().filter(|e| e.agent_live()) {
             let kind = match e.meta.kind {
                 AgentKind::Claude => "claude",
@@ -109,11 +116,15 @@ impl Sessions {
                 .and_then(|n| n.to_str())
                 .unwrap_or(crate::accounts::OWN);
             let key = format!("{kind}:{id}");
-            let place = fs::canonicalize(&e.meta.project).unwrap_or_else(|_| e.meta.project.clone());
+            let place =
+                fs::canonicalize(&e.meta.project).unwrap_or_else(|_| e.meta.project.clone());
             let shown = format!(
                 "{} · {}",
                 if kind == "claude" { "Claude" } else { "Codex" },
-                e.meta.account.clone().unwrap_or_else(|| crate::accounts::OWN_LABEL.into())
+                e.meta
+                    .account
+                    .clone()
+                    .unwrap_or_else(|| crate::accounts::OWN_LABEL.into())
             );
             let (keys, names) = places.entry(place).or_default();
             if !keys.contains(&key) {

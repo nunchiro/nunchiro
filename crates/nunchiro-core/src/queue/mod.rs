@@ -2494,7 +2494,11 @@ impl Queue {
                 ..
             } => format!(
                 "{} of {}: {used} of {limit}% of the week used. Add {} points, or stop at the limit?",
-                if scope == "run" { "The goal run" } else { "Today" },
+                if scope == "run" {
+                    "The goal run"
+                } else {
+                    "Today"
+                },
                 place.file_name().unwrap_or_default().to_string_lossy(),
                 crate::ledger::budget::EXTRA
             ),

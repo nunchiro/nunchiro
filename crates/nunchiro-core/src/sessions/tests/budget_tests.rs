@@ -46,7 +46,9 @@ fn budget_cards(core: &Sessions, scope: &str) -> usize {
     core.queue
         .owner_items()
         .iter()
-        .filter(|i| matches!(&i.owner, Some(queue::OwnerAsk::Budget { scope: s, .. }) if s == scope))
+        .filter(
+            |i| matches!(&i.owner, Some(queue::OwnerAsk::Budget { scope: s, .. }) if s == scope),
+        )
         .count()
 }
 
@@ -67,7 +69,9 @@ fn a_run_gets_one_card_at_80_and_stops_at_100() {
         .owner_items()
         .into_iter()
         .find_map(|i| match i.owner {
-            Some(queue::OwnerAsk::Budget { lines, used, limit, .. }) => Some((lines, used, limit)),
+            Some(queue::OwnerAsk::Budget {
+                lines, used, limit, ..
+            }) => Some((lines, used, limit)),
             _ => None,
         })
         .unwrap();
@@ -81,7 +85,11 @@ fn a_run_gets_one_card_at_80_and_stops_at_100() {
     let p = place();
     let d = p.direction.as_ref().unwrap();
     assert!(d.stopped.is_some() && d.ended.is_none(), "{d:?}");
-    assert_eq!(budget_cards(&core, "run"), 0, "the unanswered card is spent");
+    assert_eq!(
+        budget_cards(&core, "run"),
+        0,
+        "the unanswered card is spent"
+    );
     assert!(
         goal::seat_gate(&p, 3)
             .unwrap_err()

@@ -92,10 +92,8 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     match operation.as_str() {
         "new" | "pass" | "changes" | "learn" | "way" | "grant" | "auto" | "cap" | "account"
         | "merge-ask" | "ask-cap" | "goal" | "promise" | "waiting" | "main-ask" | "coordinator"
-        | "judge" | "review-paths" | "unattended" | "small-fixes" | "turn-budget" | "run-budget"
-        | "day-budget" | "direction" => {
-            text = plain.next().unwrap_or_default()
-        }
+        | "judge" | "review-paths" | "unattended" | "small-fixes" | "turn-budget"
+        | "run-budget" | "day-budget" | "direction" => text = plain.next().unwrap_or_default(),
         // The user's Start names the draft it read (`task list --json` shows its `at`).
         "direction-start" => id = plain.next().or(id),
         "goal-done" | "direction-drop" => {}

@@ -12,8 +12,8 @@ use package::Packages;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
-mod coordinate;
 pub mod budget;
+mod coordinate;
 pub mod goal;
 mod ops;
 mod staff;
@@ -458,10 +458,16 @@ pub struct Place {
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
     pub turn_budget: u32,
     /// A goal run's budget: percent of each account's week (`budget::RUN_BUDGETS`; 0 none). The user's alone.
-    #[serde(default = "budget::run_default", skip_serializing_if = "budget::is_run_default")]
+    #[serde(
+        default = "budget::run_default",
+        skip_serializing_if = "budget::is_run_default"
+    )]
     pub run_budget: u8,
     /// Everything in this place in one local day, percent of each account's week (`budget::DAY_BUDGETS`; 0 none).
-    #[serde(default = "budget::day_default", skip_serializing_if = "budget::is_day_default")]
+    #[serde(
+        default = "budget::day_default",
+        skip_serializing_if = "budget::is_day_default"
+    )]
     pub day_budget: u8,
     /// Today's tally against `day_budget` (`budget::Day`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

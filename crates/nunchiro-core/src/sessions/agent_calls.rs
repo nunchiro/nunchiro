@@ -565,13 +565,16 @@ impl Sessions {
         ledger: &crate::ledger::Ledger,
         launch: &Launch,
         in_task: Option<&(crate::ledger::Task, PathBuf)>,
+        caller: &str,
     ) -> Result<bool, String> {
         let label = &launch.start.label;
+        // The starting session, or none for the user or the core itself (a caller that is no session).
+        let by = self.entries.contains_key(caller).then_some(caller);
         let read_only = crate::roles::launched_read_only(launch.start.kind, &launch.start.args)
             || in_task.is_some_and(|(t, _)| {
                 let (kind, args) = (launch.start.kind, &launch.start.args);
                 !crate::roles::of(&self.home, label).1
-                    && crate::ledger::take_staffed(&t.id, label, kind, args, queue::now_ms())
+                    && crate::ledger::take_staffed(&t.id, label, kind, args, queue::now_ms(), by)
             });
         let Some((task, cwd)) = in_task else {
             return Ok(read_only);
@@ -662,7 +665,7 @@ impl Sessions {
                 crate::ledger::budget::agent_gate(&ledger.place(&place), queue::now_ms())?;
             }
         }
-        let read_only = self.task_start_gate(&ledger, launch, in_task.as_ref())?;
+        let read_only = self.task_start_gate(&ledger, launch, in_task.as_ref(), &caller.id)?;
         // Codex security look P2: the line is the audit of the start, so it is written first and a refused write
         // (a full room) refuses the start.
         if let Some(account) = &lead_line {

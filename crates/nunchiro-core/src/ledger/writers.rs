@@ -36,29 +36,35 @@ pub(crate) fn refusal_due(key: &str, now: u64) -> bool {
 /// The Codex seats the core staffed from a role that does not write (`staff_plan`): task, seat name, the planned
 /// args, when. Its start counts as read-only by the role (`take_staffed`): a Codex launch cannot say so
 /// (`roles::read_only_args`). One note per task and name; a hand start of the same name with no staffing is a writer.
-type Note = (String, String, Vec<String>, u64);
+/// `by`: the session that planned it (a lead's `task staff`, or the lead the core staffs for); none for the user or the
+/// core itself. Only that session, or a start with no session behind it, takes the note (`take_staffed`).
+type Note = (String, String, Vec<String>, u64, Option<String>);
 static STAFFED: std::sync::Mutex<Vec<Note>> = std::sync::Mutex::new(Vec::new());
 const STAFFED_MS: u64 = 10 * 60_000;
-pub(crate) fn staffed(task: &str, label: &str, args: Vec<String>, now: u64) {
+pub(crate) fn staffed(task: &str, label: &str, args: Vec<String>, now: u64, by: Option<&str>) {
     if let Ok(mut all) = STAFFED.lock() {
         all.retain(|s| now.saturating_sub(s.3) < STAFFED_MS && !(s.0 == task && s.1 == label));
-        all.push((task.into(), label.into(), args, now));
+        all.push((task.into(), label.into(), args, now, by.map(Into::into)));
     }
 }
 /// The core staffed this Codex seat in the last ten minutes, with exactly these args: taken once, by its start or its
-/// assign. Any other kind or args never takes it.
+/// assign, from `by` (the starting or assigning session; none for the user or the core itself), which must be the
+/// session that planned it unless none is. Any other kind, args or session never takes it.
 pub(crate) fn take_staffed(
     task: &str,
     label: &str,
     kind: crate::api::AgentKind,
     args: &[String],
     now: u64,
+    by: Option<&str>,
 ) -> bool {
     let Ok(mut all) = STAFFED.lock() else {
         return false;
     };
     all.retain(|s| now.saturating_sub(s.3) < STAFFED_MS);
-    let planned = |s: &Note| s.0 == task && s.1 == label && s.2 == args;
+    let planned = |s: &Note| {
+        s.0 == task && s.1 == label && s.2 == args && (by.is_none() || s.4.as_deref() == by)
+    };
     match all
         .iter()
         .position(planned)

@@ -1213,7 +1213,18 @@ fn staff_reviewer(
     rev: &str,
     strict: bool,
 ) -> Result<String, String> {
-    let plan = crate::ledger::staff_plan(registry, home, task, "Reviewer", None, None, None, None)?;
+    // Planned for the lead whose start (`in_core`) takes its staffing note.
+    let plan = crate::ledger::staff_plan(
+        registry,
+        home,
+        task,
+        "Reviewer",
+        None,
+        None,
+        None,
+        None,
+        Some(lead),
+    )?;
     let crate::api::Reply::Staff {
         folder: Some(worktree),
         ..

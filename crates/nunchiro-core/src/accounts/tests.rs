@@ -780,5 +780,8 @@ fn the_core_s_own_pick_never_waits_for_a_sign_in_check() {
         2,
         "no check when the last one knew or probes are off"
     );
-    assert!(!probes_on(), "a test never probes the real agents");
+    assert!(
+        !probes_on(Path::new("/")),
+        "a test never probes the real agents"
+    );
 }

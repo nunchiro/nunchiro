@@ -1237,7 +1237,7 @@ fn reviewer_start(
         return start(None).map_err(|(e, _)| e);
     };
     match start(Some(kind)) {
-        Err((e, true)) if kind != same => {
+        Err((e, true)) if kind != same && !e.starts_with("skipped") => {
             say(format!(
                 "The Reviewer on {kind:?} did not start ({e}); a fresh {same:?} session reviews instead."
             ));
@@ -1393,6 +1393,14 @@ pub(crate) fn in_core(
     }
 }
 
+/// A start refusal any agent would meet: the hidden safety limit, one writer per task, the place's spent day, a hold.
+fn not_the_agents(e: &str) -> bool {
+    crate::ledger::at_limit(e)
+        || crate::ledger::writer_refusal(e)
+        || e == crate::ledger::budget::DAY_OUT
+        || e.starts_with("skipped")
+}
+
 /// `in_core`'s start step. The error says whether it is the agent's own (its account, its program, its launch: `true`),
 /// which a Reviewer of another family falls back from, or one any family would meet (`false`: held, the task moved on,
 /// the core stopping).
@@ -1443,9 +1451,13 @@ fn start_step(
         return Err(any("core is stopping".into()));
     }
     recheck(&sessions, task, lead, &Step::Start).map_err(any)?;
+    // The core's own limits refuse a start whatever its agent (the safety limit, a spent day, a hold): not the agent's.
     let session = sessions
         .start_granted(&caller, &launch, false)
-        .map_err(mine)?;
+        .map_err(|e| {
+            let mine = !not_the_agents(&e);
+            (e, mine)
+        })?;
     launch.committed = true;
     Ok(crate::api::Reply::Started { session })
 }

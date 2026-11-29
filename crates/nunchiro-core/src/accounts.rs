@@ -524,7 +524,7 @@ fn rename_own(
 /// or the last check could not tell; at core start too, `check_own_soon`). With real probes off (tests and scenarios)
 /// nothing is checked and an unchecked row is `No`.
 pub(crate) fn own_state_now(home: &Path, agent: Agent) -> SignedIn {
-    own_or_soon(own_checked(agent).map(|e| e.state), probes_on(), || {
+    own_or_soon(own_checked(agent).map(|e| e.state), probes_on(home), || {
         check_own_soon(home, agent)
     })
 }
@@ -541,8 +541,11 @@ fn own_or_soon(last: Option<SignedIn>, probes: bool, soon: impl FnOnce()) -> Sig
 }
 /// Whether this core may run the agents' own status commands for itself. Off in every cargo test and scenario, which
 /// set `NUNCHIRO_KEYCHAIN` (`.cargo/config.toml`), so a test core never runs the real `claude` or `codex` on PATH.
-fn probes_on() -> bool {
-    !cfg!(test) && std::env::var_os("NUNCHIRO_KEYCHAIN").is_none()
+fn probes_on(home: &Path) -> bool {
+    !cfg!(test)
+        && std::env::var_os("NUNCHIRO_KEYCHAIN").is_none()
+        // A core started by hand on a temp home (as `machines::channel` reads it) is a test's or a scenario's too.
+        && !crate::start_secrets::temp_home(home)
 }
 /// Both "Your own" rows, checked off the core's start path.
 pub(crate) fn check_own_rows_soon(home: &Path) {
@@ -556,7 +559,7 @@ pub(crate) fn check_own_soon(home: &Path, agent: Agent) {
         std::sync::atomic::AtomicBool::new(false),
     ];
     let flag = &RUNNING[agent as usize];
-    if !probes_on() || flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    if !probes_on(home) || flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
     let home = home.to_path_buf();

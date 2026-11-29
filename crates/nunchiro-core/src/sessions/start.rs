@@ -175,11 +175,12 @@ impl Sessions {
         if self.entries.values().filter(|e| e.pty.is_some()).count() >= 32 {
             return Err("maximum 32 retained PTYs; close an exited session first".into());
         }
+        let restored = self.resume_gate(&launch.start, &launch.project)?;
         let session = self.spawn(
             &launch.id,
             &launch.project,
             &launch.cwd,
-            &launch.start,
+            restored.as_ref().unwrap_or(&launch.start),
             launch.version.clone(),
             launch.start_commit.clone(), // v1b-11
             launch.config.as_ref(),      // v2-2a

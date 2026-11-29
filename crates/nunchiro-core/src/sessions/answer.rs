@@ -488,43 +488,6 @@ impl Sessions {
                 }
                 return Ok(Reply::Ack);
             }
-            // Ticket 1099 panel 4: the live-seat card. The yes writes the cap as Settings > Team does (`Ledger::set_cap`);
-            // a yes that cannot be written keeps the card, as the role card's. The lead hears the answer.
-            if let Some(queue::OwnerAsk::Cap { place, cap, .. }) = &item.owner {
-                let yes = match &answer {
-                    queue::Answer::AllowOnce => true,
-                    queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
-                    _ => return Err("a live-seat card takes allow_once or deny".into()),
-                };
-                if yes {
-                    crate::ledger::Ledger::open(&self.home).set_cap(place, *cap)?;
-                    crate::events::tasks(place);
-                }
-                self.queue.answer_owner(|i| i.id == id)?;
-                let team = crate::team::Team::open(&self.home);
-                if let Some(lead) = team.lead_of(team.place(place).as_deref()) {
-                    let body = if yes {
-                        format!("The user changed the live seats here to {cap}.")
-                    } else {
-                        format!("The user said not now to {cap} live seats.")
-                    };
-                    self.team_note(
-                        place,
-                        &lead.id,
-                        None,
-                        body,
-                        crate::room::TeamNote {
-                            what: if yes { "cap_yes" } else { "cap_no" }.into(),
-                            worktree: None,
-                            name: Some(cap.to_string()),
-                            branch: None,
-                            merged: None,
-                            seat: None,
-                        },
-                    );
-                }
-                return Ok(Reply::Ack);
-            }
             // Ticket 993: the schedule card. Only this yes adds or changes the entry; the lead that asked hears the
             // answer in one line. A yes that cannot be applied (the teammate is gone, the date has passed) is an
             // error and the card stays, as the role card's.

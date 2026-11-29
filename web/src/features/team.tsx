@@ -261,7 +261,7 @@ function TeamPage({ core, t, projects, closeSettings, toast, sessions }: Pick<Pa
   );
   return (
     <div className="ssec-group">
-      <PageSummary parts={[[t('summary.teammates'), list?.teammates.length], ...(placeSum ? ([[basename(placeSum.project), t(`lead.way.${placeSum.place.way}`)], [t('lead.cap.group'), placeSum.place.cap ?? 4]] as [string, string | number][]) : [])]} />
+      <PageSummary parts={[[t('summary.teammates'), list?.teammates.length], ...(placeSum ? ([[basename(placeSum.project), t(`lead.way.${placeSum.place.way}`)]] as [string, string | number][]) : [])]} />
       {/* Ticket 1099: how each project's lead works, first on the page (mockup panel 1). */}
       <PlaceSection core={core} t={t} projects={projects} sessions={sessions ?? []} onSummary={setPlaceSum} />
       {!draft && <ErrorLine t={t} error={error ? rawError(error) : ''} anyway={() => opening.current && void open(opening.current, true)} />}

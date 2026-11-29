@@ -56,8 +56,6 @@ declare module '../index' {
     'lead.auto.on': true;
     'lead.auto.off': true;
     'lead.auto.note': true;
-    'lead.cap.group': true;
-    'lead.cap.note': true;
     'lead.seats.askShort': true;
     'lead.seats.editsShort': true;
     'lead.place.title': true;
@@ -133,9 +131,7 @@ export const en = {
   'lead.auto.on': 'On',
   'lead.auto.off': 'Off',
   'lead.auto.note': 'The core nudges a stalled seat once, asks you when it stays stalled, and tells the lead what waits.',
-  'lead.cap.group': 'Live seats',
   // Ticket 1099 (mockup docs/design/cohesion-1099): English only until ticket 1035's pass.
-  'lead.cap.note': 'At most {n} seats work at once here. Extra reviews wait for a free seat.',
   'lead.seats.askShort': 'Ask first',
   'lead.seats.editsShort': 'Edit files',
   'lead.place.title': 'How this place works',

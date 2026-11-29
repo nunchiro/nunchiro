@@ -24,7 +24,6 @@ declare module '../index' {
     'goal.card.judgeRules': true;
     'goal.card.judgeSet': true;
     'goal.card.budget': true;
-    'goal.card.seats': true;
     'goal.card.turns': true;
     'goal.card.stop': true;
     'goal.card.stopAt': true;
@@ -84,7 +83,6 @@ export const en = {
   'goal.card.judgeRules': "from this project's rules",
   'goal.card.judgeSet': "set for this run",
   'goal.card.budget': "Budget",
-  'goal.card.seats': "{n} seats",
   'goal.card.turns': "{n} coordinator turns",
   'goal.card.stop': "stop at {at}",
   'goal.card.stopAt': "Stop at",

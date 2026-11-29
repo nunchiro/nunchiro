@@ -7,7 +7,8 @@ import type { CoreClient } from '../api';
 import { plain } from '../chat/pending';
 import { ErrorLine } from '../errors';
 import type { Key, T } from '../i18n';
-import { Icon } from '../icons/Icon';
+import { Icon, type IconName } from '../icons/Icon';
+import { Seg } from '../settings/shell/Row';
 import { showTeamTab } from '../lead/team';
 import { answerOnce } from '../queue/answer';
 import { basename } from '../tree';
@@ -15,13 +16,17 @@ import { markRead, readAt, useDaily, type Line } from './digest';
 import './digest.css';
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-/** The yes of a line's item, by its kind (the card's own word); a stall has none: its line only opens the task. */
+const day = (at: number) => new Date(at).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+/** The yes of a line's item, by its kind (the card's own word); a stall's line only opens its task (mockup F3). */
 const YES: Record<string, Key> = { schedule: 'digest.act.runAgain', tidy: 'digest.act.tidy', loop: 'digest.act.yes', bot: 'digest.act.create', role: 'digest.act.addRole' };
+/** Each group's small icon after the time. */
+const ICON: Record<string, IconName> = { merged: 'git-branch', reviews: 'check', schedules: 'clock', notes: 'pencil', stalls: 'info', suggestions: 'person' };
 
 export function DigestView({ core, t, home, openDecisions }: { core: CoreClient; t: T; home?: string; openDecisions?: () => void }) {
   const [since, setSince] = useState<'left' | 'today'>('left');
   const dayStart = new Date(new Date().setHours(0, 0, 0, 0)).getTime();
-  const { d, err, set } = useDaily(core, since === 'today' ? dayStart : readAt() || dayStart);
+  const left = readAt();
+  const { d, err, set } = useDaily(core, since === 'today' ? dayStart : left || dayStart);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<unknown>(null);
   if (!d) return <div className="dgv">{err ? <ErrorLine t={t} error={err} className="dc-hint err" /> : null}</div>;
@@ -38,8 +43,13 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
   const row = (l: Line) => (
     <div key={`${l.item ?? l.task ?? ''}${l.at}${l.text}`} className="dg-line" data-group={l.group} data-kind={l.kind} data-wrong={l.wrong || undefined}>
       <span className="dg-at">{l.group === 'suggestions' ? '' : time(l.at)}</span>
-      {l.wrong && <span className="dg-bad" aria-hidden>!</span>}
-      <span className="dg-t">{plain(l.text)}</span>
+      <span className="dg-ic" aria-hidden data-bad={l.wrong || undefined}>
+        <Icon name={l.wrong ? 'info' : ICON[l.group]} size={13} />
+      </span>
+      <span className="dg-t">
+        {plain(l.text)}
+        {l.detail && <small> · {plain(l.detail)}</small>}
+      </span>
       <span className="dg-acts">
         {l.place && l.task && (
           <button type="button" className="dg-a" onClick={() => showTeamTab(l.place!)}>
@@ -51,9 +61,9 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
             {t(YES[l.kind])}
           </button>
         )}
-        {l.item && (
+        {l.item && l.kind !== 'stall' && (
           <button type="button" className="dg-a" data-act="no" disabled={busy === l.item} onClick={() => answer(l, false)}>
-            {t(l.kind === 'stall' ? 'digest.act.dismiss' : 'digest.act.notNow')}
+            {t('digest.act.notNow')}
           </button>
         )}
       </span>
@@ -67,37 +77,42 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
     list.length > 0 && (
       <section className="dg-sec" key={key} aria-label={head}>
         <h3>
-          {head} <small>{note}</small>
+          <span className="dg-cap">{head}</span> <small>{note}</small>
         </h3>
         {list.map(row)}
       </section>
     );
+  const figs: [number, string][] = [
+    [d.counts.merged, t('digest.fig.merged')],
+    [d.counts.reviews, t('digest.fig.reviews', { n: d.counts.passed })],
+    [d.counts.schedules, t('digest.fig.schedules')],
+    [d.counts.wrong, t('digest.fig.wrong')],
+  ];
+  const sinceText = since === 'left' && left ? t('digest.sinceAt', { at: time(left) }) : t('digest.sinceDay');
   return (
     <div className="dgv" role="region" aria-label={t('digest.title')}>
       <div className="dg-h">
         <Icon name="list-unordered" size={16} />
         <h2>{t('digest.title')}</h2>
-        <span className="dg-m">{t('digest.countedBy')}</span>
+        <span className="dg-m">
+          {day(Date.now())} · {sinceText} · {t('digest.countedBy')}
+        </span>
         <span className="dg-sp" />
-        <div className="sseg" role="radiogroup" aria-label={t('digest.since')}>
-          {(['left', 'today'] as const).map((v) => (
-            <label key={v}>
-              <input type="radio" name="dg-since" checked={since === v} onChange={() => setSince(v)} />
-              <span>{t(v === 'left' ? 'digest.sinceLeft' : 'digest.today')}</span>
-            </label>
-          ))}
-        </div>
+        <Seg name="dg-since" value={since} label={t('digest.since')} onChange={setSince} options={[['left', t('digest.sinceLeft')], ['today', t('digest.today')]]} />
         <button type="button" className="btn sm" data-act="mark-read" onClick={() => (markRead(), setSince('left'), set({ ...d, lines: [] }))}>
           {t('digest.markRead')}
         </button>
       </div>
       <div className="dg-figs">
-        <span><b>{d.counts.merged}</b> {t('digest.fig.merged')}</span>
-        <span><b>{d.counts.reviews}</b> {t('digest.fig.reviews', { n: d.counts.passed })}</span>
-        <span><b>{d.counts.schedules}</b> {t('digest.fig.schedules')}</span>
-        <span><b>{d.counts.wrong}</b> {t('digest.fig.wrong')}</span>
+        {figs.map(([n, label]) => (
+          <span key={label} className="dg-fig">
+            <b>{n}</b>
+            <span>{label}</span>
+          </span>
+        ))}
         {d.cards > 0 && (
-          <button type="button" className="btn sm dg-cards" onClick={openDecisions}>
+          <button type="button" className="dg-cards" onClick={openDecisions}>
+            <i aria-hidden />
             {t('digest.cards', { n: d.cards })}
           </button>
         )}
@@ -107,7 +122,9 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
       {places.map((p) => section(p === home || !p ? t('digest.home') : basename(p), t('digest.lines', { n: rest.filter((l) => (l.place ?? home ?? '') === p).length }), rest.filter((l) => (l.place ?? home ?? '') === p), p))}
       {d.brief && (
         <section className="dg-sec" aria-label={t('digest.brief', { name: d.brief.from })}>
-          <h3>{t('digest.brief', { name: d.brief.from })}</h3>
+          <h3>
+            <span className="dg-cap">{t('digest.brief', { name: d.brief.from })}</span>
+          </h3>
           <p className="dg-brief">{plain(d.brief.text)}</p>
         </section>
       )}

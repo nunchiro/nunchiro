@@ -27,7 +27,9 @@ test('digest_no_bot: Home has a Digest row with no bot while something is new; i
   const page = app.locator('.dgv');
   await expect(page.locator('.dg-h h2')).toHaveText('Digest');
   await expect(page).toContainText('counted by Nunchiro');
-  await expect(page.locator('.dg-figs')).toContainText('0 went wrong');
+  await expect(page.locator('.dg-fig', { hasText: 'went wrong' }).locator('b')).toHaveText('0');
+  await expect(page.locator('.dg-h .dg-m')).toContainText('counted by Nunchiro');
+  await expect(page.getByRole('radiogroup', { name: 'Since' }).getByRole('radio', { name: 'Since you left' })).toBeChecked();
   await expect(page.locator('.dg-line')).toContainText('Schedule ran: Release notes');
   await expect(app.locator('[data-digest-tab]')).toHaveAttribute('aria-selected', 'true');
 });
@@ -68,7 +70,7 @@ test('digest_lines_not_cards: a bot offer is a suggestion line, not a card, unti
   const line = app.locator('.dgv .dg-line[data-kind="bot"]', { hasText: 'make the bot Notes' });
   await expect(line).toContainText('make the bot Notes');
   await expect(line.locator('.dg-a')).toHaveText(['Create', 'Not now']);
-  await expect(app.locator('.dgv .dg-figs')).toContainText('1 cards wait for you');
+  await expect(app.locator('.dgv .dg-cards')).toHaveText('1 cards wait for you');
   // Not now answers the offer as its card's no did.
   await line.locator('[data-act="no"]').click();
   await expect.poll(() => answered.length).toBe(1);

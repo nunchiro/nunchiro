@@ -4,6 +4,8 @@ declare module '../index' {
   interface AreaKeys {
     'digest.title': true;
     'digest.countedBy': true;
+    'digest.sinceAt': true;
+    'digest.sinceDay': true;
     'digest.since': true;
     'digest.sinceLeft': true;
     'digest.today': true;
@@ -31,7 +33,6 @@ declare module '../index' {
     'digest.act.create': true;
     'digest.act.addRole': true;
     'digest.act.notNow': true;
-    'digest.act.dismiss': true;
     'digest.cardLine': true;
     'digest.set.title': true;
     'digest.set.lede': true;
@@ -87,6 +88,8 @@ declare module '../index' {
 export const en = {
   'digest.title': 'Digest',
   'digest.countedBy': 'counted by Nunchiro',
+  'digest.sinceAt': 'since you left at {at}',
+  'digest.sinceDay': 'today so far',
   'digest.since': 'Since',
   'digest.sinceLeft': 'Since you left',
   'digest.today': 'Today so far',
@@ -114,7 +117,6 @@ export const en = {
   'digest.act.create': 'Create',
   'digest.act.addRole': 'Add the role',
   'digest.act.notNow': 'Not now',
-  'digest.act.dismiss': 'Dismiss',
   'digest.cardLine': 'From the digest',
   'digest.set.title': 'What comes to you',
   'digest.set.lede': 'A card waits for your answer. A digest line is read once and waits for nothing.',

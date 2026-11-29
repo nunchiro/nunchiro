@@ -10,7 +10,7 @@ export const GROUPS = ['merged', 'reviews', 'schedules', 'notes', 'stalls', 'sug
 export type Group = (typeof GROUPS)[number];
 export type Modes = Partial<Record<Group, 'card' | 'digest'>>;
 export type Shows = 'first' | 'morning' | 'off';
-export type Line = { at: number; group: Group; text: string; place?: string; task?: string; item?: string; kind?: string; wrong?: boolean };
+export type Line = { at: number; group: Group; text: string; detail?: string; place?: string; task?: string; item?: string; kind?: string; wrong?: boolean };
 export type Daily = {
   since: number;
   modes: Modes;

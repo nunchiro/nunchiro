@@ -75,6 +75,9 @@ pub struct Line {
     pub at: u64,
     pub group: String,
     pub text: String,
+    /// The muted detail after the text ("review passed", the review's first words).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,10 +129,11 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
     let mut counts = Counts::default();
     let on = |g: &str| i.modes.get(g).map(String::as_str) != Some("card");
     for t in tasks {
-        let line = |at, group: &str, text: String| Line {
+        let line = |at, group: &str, text: String, detail: Option<String>| Line {
             at,
             group: group.into(),
             text,
+            detail,
             place: Some(t.place.clone()),
             task: Some(t.id.clone()),
             item: None,
@@ -146,10 +150,12 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
             } else {
                 "Cleared to merge by your rules"
             };
+            let passed = t.review.as_ref().is_some_and(|r| r.pass).then(|| "review passed".into());
             lines.push(line(
                 m.at,
                 "merged",
                 format!("{what}: {} into {into}", t.title),
+                passed,
             ));
         }
         if let Some(r) = t
@@ -164,7 +170,8 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
             } else {
                 format!("Reviewer sent {} back for changes", t.title)
             };
-            lines.push(line(r.at, "reviews", text));
+            let note = r.note.lines().next().map(|l| l.chars().take(80).collect::<String>());
+            lines.push(line(r.at, "reviews", text, note.filter(|n| !n.is_empty())));
         }
     }
     for (place, label, last) in i.runs.into_iter().filter(|r| r.2.at >= since) {
@@ -175,6 +182,7 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
                 at: last.at,
                 group: "schedules".into(),
                 text: format!("Schedule ran: {label}"),
+                detail: None,
                 place: Some(place),
                 task: None,
                 item: None,
@@ -203,6 +211,7 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
             at: d.observed_at,
             group: group.into(),
             text: d.text.clone(),
+            detail: None,
             place,
             task,
             item: Some(d.id.clone()),
@@ -289,6 +298,7 @@ mod tests {
             (d.counts.merged, d.counts.reviews, d.counts.passed),
             (1, 1, 1)
         );
+        assert_eq!(d.lines[1].detail.as_deref(), Some("review passed"));
         assert!(d.brief.is_none());
         assert_eq!(d.shows, "first");
     }

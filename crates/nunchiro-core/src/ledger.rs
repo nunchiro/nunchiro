@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
 mod coordinate;
+pub mod goal;
 mod ops;
 mod staff;
 pub(crate) use ops::*;
@@ -70,6 +71,9 @@ pub struct Task {
     /// Slice h: the user's yes to the merge, for the files at this revision only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge: Option<MergeOk>,
+    /// Every commit a yes let merge, kept after the yes went: a goal run ends only on merges of these (`goal::reviewed`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
     /// Ticket 1004: what its seats' check-ins found; absent until the first one.
@@ -380,6 +384,9 @@ pub struct Review {
     pub by: String,
     pub name: String,
     pub at: u64,
+    /// Its reviewer was the place's coordinator or the task's lead when it passed: it counts for no merge.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -449,6 +456,14 @@ pub struct Place {
     /// Read through `Ledger::coordinator_turn_budget`.
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
     pub turn_budget: u32,
+    /// The goal run's direction (`goal.rs`): drafted by the coordinator, started by the user's Start alone (or at once
+    /// with "Act, then report"), ended when the judge passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<crate::ledger::goal::Direction>,
+    /// The checkout commit the user last accepted (naming the coordinator, a goal run's Start): a run's end checks every
+    /// commit after it (`goal::reviewed`). Only the user's requests move it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted: Option<String>,
     /// The project's own test command (`judge_default`), for Settings' Judge row. Reply only: never stored or read.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub judge_found: Option<String>,
@@ -500,6 +515,8 @@ impl Default for Place {
             unattended: card(),
             small_fixes: true,
             turn_budget: TURN_BUDGET,
+            direction: None,
+            trusted: None,
             judge_found: None,
         }
     }
@@ -819,6 +836,7 @@ impl Ledger {
                 review: None,
                 learned: vec![],
                 merge: None,
+                granted: vec![],
                 closed: None,
                 stall: None,
                 advance: Advance::default(),
@@ -1264,43 +1282,6 @@ impl Ledger {
             text.to_string()
         } else {
             format!("{block}\n{text}")
-        })
-    }
-
-    /// The user's yes to merging the files at `revision`.
-    pub fn merge_ok(&self, id: &str, revision: &str, now: u64) -> Result<Task, String> {
-        self.change(|s| {
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            t.merge = Some(MergeOk {
-                revision: revision.into(),
-                at: now,
-                into: None,
-                pr: false,
-            });
-            t.updated = now;
-            Ok((t.clone(), true))
-        })
-    }
-
-    /// The user's no: any yes left from an earlier answer goes. A task the ledger does not hold open has none.
-    pub fn merge_no(&self, id: &str, now: u64) -> Result<(), String> {
-        self.change(|s| {
-            match s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none() && t.merge.is_some())
-            {
-                Some(t) => {
-                    t.merge = None;
-                    t.updated = now;
-                    Ok(((), true))
-                }
-                None => Ok(((), false)),
-            }
         })
     }
 

@@ -923,7 +923,8 @@ while the rules in force still give that route (the checkout may be on another b
 `nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
 a session asking any of them is refused. Settings writes them to `.nunchiro/playbook.toml` in the project; an edit made
 to that file outside Settings changes nothing until the owner says Apply on its Decisions card (Keep my rules writes the
-file back).
+file back). `.nunchiro/playbook.toml` is the only file of the project a clean check (the automatic pull, a
+judge's tree) leaves aside.
 - `main-ask on|off` (on): "Into main: ask me". On, every merge into the default branch takes the owner's card. Off, the
   review must still have passed and the core runs the judge first, in each of the task's worktrees (with their installed
   dependencies), which must be exactly the reviewed commit with no uncommitted change before and after the run, and
@@ -944,9 +945,46 @@ file back).
 - `review-paths "<path>"` (one per line, inside the project; none by default): `task ask-merge` refuses work that
   touches one until a Reviewer passed those files, whatever the way of working.
 - `small-fixes on|off` (on).
-- `unattended card|act` (card) and `turn-budget 100|150|300|none` (150) are stored now and used from the next update
-  (the goal run and the coordinator turnover).
-- `.nunchiro/playbook.toml` is the only file of the project a clean check (the automatic pull) leaves aside.
+- `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
+  card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
+- `turn-budget 100|150|300|none` (150) is stored now and used from the next update (the coordinator turnover).
+
+### `nunchiro task direction "<goal>"`
+### `nunchiro task direction-start <id>`
+### `nunchiro task goal-done`
+`nunchiro task direction "<goal>" [--accept "<what done means>"]... [--due HH:MM]` (the coordinator) drafts a goal run's
+direction. While it waits for the owner's Start, and once its stop time came, no seat starts for the run (`task staff`,
+`task assign`, a teammate's open and the core's own Reviewers alike). Only the owner starts it, from the card (with its
+edited goal, done lines, stop time and judge) or with `nunchiro task direction-start <id> --project DIR` as `task list
+--json` shows it; a direction the coordinator drafted again since is refused. The judge is resolved and kept with the
+run at its Start.
+
+Every commit on the checkout's first-parent line must be reviewed work, whenever it was made: its tree is a plain
+merge of its first parent with a task commit a yes let merge (a `--no-ff` merge, a squash merge or a fast-forward to
+it). The coordinator's own small fixes go on a branch and merge like task work. The place keeps the commit the owner
+last accepted: naming the coordinator accepts the checkout as it is, and so does a goal run's Start. The card lists the
+commits since then that are not reviewed work ("N commits since you last looked were not reviewed"); Start accepts
+them, and is refused once the checkout moved after the card was drafted ("draft again"). `nunchiro task goal-done`
+(the coordinator) ends the run: the core first checks every commit since the accepted one (under act, then report,
+commits that were there before the run count too), refuses and names the first that is not reviewed work (the owner
+can then end the run with `task direction-drop`, or accept them by starting the next run from its card), runs the judge
+on the project's committed checkout (as for a merge into main), refuses while it fails, and keeps the commit it passed
+on. With no judge, `goal-done` raises the owner's card, and only the owner's yes ends the run. The owner drops a
+direction with `nunchiro task direction-drop --project DIR`; a run under way, stopped or not, is never replaced by a
+new draft before that.
+
+A place with no such commit yet (one only its lead bot coordinated) has nothing to check from: a run waits on a card
+there even under act, then report, and its Start accepts the checkout as it is.
+
+The judge writes only in its tree (never `.git`), the temp folders, `CARGO_TARGET_DIR` and the download caches tools
+check by hash (cargo's registry cache and index and git db, npm's cache). A build that writes Gradle's or Maven's
+cache, the pnpm store or `~/Library/Caches` fails under it, on purpose: those hold code that runs later outside the
+sandbox. Point such a judge command at a cache inside the tree instead.
+
+The end is only as strong as the reviews behind those yeses. With "Task work: ask me" off (`task merge-ask off`), or
+"Into main: ask me" off for a checkout on the default branch, the yes comes from the owner's rules once an agent's
+reviewer seat passed the work, so a goal run's end rests on agent reviews; turn them on to approve each merge
+yourself.
 
 ### `nunchiro task cap 2|4|6|8`
 `nunchiro task cap 2|4|6|8 --project DIR` (ticket 1081 part B, 4 by default) is the owner's choice of how many live seats

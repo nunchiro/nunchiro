@@ -57,6 +57,48 @@ impl Ledger {
         Some(self.place(place).turn_budget).filter(|b| *b > 0)
     }
 
+    /// The user's yes to merging the files at `revision`.
+    pub fn merge_ok(&self, id: &str, revision: &str, now: u64) -> Result<Task, String> {
+        self.change(|s| {
+            let t = s
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == id && t.closed.is_none())
+                .ok_or_else(|| format!("no open task {id}"))?;
+            grant(t, revision);
+            t.merge = Some(MergeOk {
+                revision: revision.into(),
+                at: now,
+                into: None,
+                pr: false,
+            });
+            t.updated = now;
+            Ok((t.clone(), true))
+        })
+    }
+
+    /// The user's no: any yes left from an earlier answer goes, its commits too. A task the ledger does not hold open
+    /// has none.
+    pub fn merge_no(&self, id: &str, now: u64) -> Result<(), String> {
+        self.change(|s| {
+            match s
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == id && t.closed.is_none() && t.merge.is_some())
+            {
+                Some(t) => {
+                    if let Some(no) = t.merge.take() {
+                        t.granted
+                            .retain(|c| !no.revision.split_whitespace().any(|r| r == c));
+                    }
+                    t.updated = now;
+                    Ok(((), true))
+                }
+                None => Ok(((), false)),
+            }
+        })
+    }
+
     /// The no-card yes of the user's rules: valid for exactly this commit and this branch (and its route). `given` is
     /// the place's rules the route was read from: when its merge rules changed since, nothing is stored (checked under
     /// the ledger's own lock, so a change that lands just before is never missed).
@@ -85,6 +127,7 @@ impl Ledger {
                 .iter_mut()
                 .find(|t| t.id == id && t.closed.is_none())
                 .ok_or_else(|| format!("no open task {id}"))?;
+            grant(t, revision);
             t.merge = Some(MergeOk {
                 revision: revision.into(),
                 at: now,
@@ -141,6 +184,15 @@ pub(super) fn merge_rules_changed(s: &mut Stored, place: &Path, was: &Place, now
     {
         if t.merge.as_ref().is_some_and(|m| m.into.is_some()) {
             t.merge = None;
+        }
+    }
+}
+
+/// A yes lets the commits of `revision` (one per worktree) merge: they are kept as the task's, once each.
+fn grant(t: &mut Task, revision: &str) {
+    for c in revision.split_whitespace() {
+        if !t.granted.iter().any(|g| g == c) {
+            t.granted.push(c.to_string());
         }
     }
 }

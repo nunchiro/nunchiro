@@ -1254,6 +1254,12 @@ pub(crate) fn start(
     crate::pressure::check_start(&session, who, false, "schedule")?;
     let launch = {
         let sessions = lock(registry)?;
+        // It spends as a teammate's seat does: a stopped run's or a spent day's gate holds (the run says so).
+        crate::ledger::budget::agent_gate(
+            &sessions.ledger_place(&run.project),
+            crate::queue::now_ms(),
+        )
+        .map_err(|e| format!("the budget stopped it: {e}"))?;
         // The known projects now, not when it was made: a project gone since then is refused.
         known_project(&run.project, &sessions.known_projects())?;
         sessions.launch_as(None, session.clone(), false)?

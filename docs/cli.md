@@ -771,7 +771,10 @@ named (in a message typed to the Home seat, or in Settings as `home.send_command
 without one, in any spelling (`env`, `sh -c`, the bare name), or outside Claude's sandbox, it is refused with the line to stage (staging itself names the
 program and goes through); a script that
 calls it gets Claude's own permission prompt. In Full access, shell included the hook stays out. A command card has
-no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing.
+no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing. A `nunchiro` line the lock
+lets through (or asks about) runs the CLI Nunchiro ships whatever PATH the shell has: the hook hands Claude the line
+with that CLI's full path as its first word. It runs unasked only when that CLI is also the first `nunchiro` on the
+seat's PATH and no folder the seat can write, and no relative or empty entry, is on that PATH; otherwise it asks.
 
 The user answers in the Nunchiro window only (an answer over the core's socket is refused). Send has a 10 second
 Undo. Not undone, the card is approved, in the core's memory only: the core tells the Home lead's seat to make exactly
@@ -997,8 +1000,10 @@ judge's tree) leaves aside.
   run stops as at its stop time; at 100% of the day's, no new seat an agent starts in the place today (a goal run under
   way stops, and the owner's own starts still work; a Start shows the day's card first). Every way a seat starts is
   gated: `task staff` and `task assign`, a teammate's open (a schedule's too), any start or resume in the place or by
-  its coordinator. The coordinator hears it once, the card comes again with what was used (unless the owner said Stop
-  at the limit), and a budget the owner raises or turns off, or the card's 10%, lets the run go on. An account that
+  its coordinator, and a scheduled run (its run says the budget stopped it). A coordinator turnover still starts the
+  new coordinator on a spent day, and a shell is never gated. The coordinator hears it once, the card comes again with
+  what was used (unless the owner said Stop at the limit), and a budget the owner raises or turns off, or the card's
+  10%, lets the run go on. An account that
   reports no weekly share (an API-key account, or none reported yet) is shown as "usage unknown" on the card and never
   stops anything. The share is the account's whole week, so other projects on the same account count too. A session
   is refused.

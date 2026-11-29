@@ -34,6 +34,44 @@ pub(crate) struct Ask {
     pub after: Vec<String>,
 }
 
+/// Lead structure m5 F3: the daily Digest (`task daily`: `text` is since when, ms), read by the user and the Home lead;
+/// `digest-group` and `digest-shows` are the user's alone: a session is refused, so no agent moves a kind out of the
+/// cards.
+fn daily(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    caller: Option<&crate::grants::Caller>,
+    operation: &str,
+    text: &str,
+) -> crate::api::Response {
+    let mut sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let who = sessions.task_caller(caller, None)?;
+    let team = crate::team::Team::open(sessions.home());
+    let home_lead = who.decides
+        && who
+            .lead
+            .as_ref()
+            .is_some_and(|l| team.lead_of(None).is_some_and(|t| t.id == *l));
+    if who.session.is_some() && operation != "daily" {
+        return Err("only the user moves a kind between a card and the Digest, or sets when the Digest \
+                    shows (Settings > General > What comes to you)"
+            .into());
+    }
+    if who.session.is_some() && !home_lead {
+        return Err("only the user and the Home lead read the Digest".into());
+    }
+    if operation != "daily" {
+        sessions.digest_set(operation, text)?;
+    }
+    let since = text.trim().parse::<u64>().unwrap_or(0);
+    let inputs = sessions.digest_inputs();
+    let tasks = Ledger::open(sessions.home()).list()?;
+    Ok(crate::api::Reply::Daily {
+        digest: crate::digest::build(&tasks, inputs, since),
+    })
+}
+
 /// The three requests of slices g to i, for the socket and the window alike.
 pub(crate) fn dispatch(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
@@ -42,6 +80,11 @@ pub(crate) fn dispatch(
 ) -> crate::api::Response {
     use crate::api::Request;
     match request {
+        Request::Task {
+            operation, text, ..
+        } if matches!(operation.as_str(), "daily" | "digest-group" | "digest-shows") => {
+            daily(registry, caller, &operation, &text)
+        }
         Request::Task {
             operation,
             id,
@@ -200,27 +243,6 @@ pub(crate) fn serve(
             return Ok(crate::api::Reply::Tasks {
                 tasks: views(registry, &home, tasks)?,
                 place: None,
-            });
-        }
-        // Lead structure m5 F3: the daily Digest (`text`: since when, ms), read by the user and the Home lead. Which
-        // kinds are lines and when it opens are the user's alone: a session is refused, so no agent moves a kind out
-        // of the cards.
-        "daily" | "digest-group" | "digest-shows" => {
-            if who.session.is_some() && ask.operation != "daily" {
-                return Err("only the user moves a kind between a card and the Digest, or sets when the Digest \
-                            shows (Settings > General > What comes to you)"
-                    .into());
-            }
-            if who.session.is_some() && !home_lead {
-                return Err("only the user and the Home lead read the Digest".into());
-            }
-            if ask.operation != "daily" {
-                lock()?.digest_set(&ask.operation, &ask.text)?;
-            }
-            let since = ask.text.trim().parse::<u64>().unwrap_or(0);
-            let inputs = lock()?.digest_inputs();
-            return Ok(crate::api::Reply::Daily {
-                digest: crate::digest::build(&ledger.list()?, inputs, since),
             });
         }
         // Home view change 1: the user's digest of every registered project. `text` is when the window was last

@@ -5,6 +5,9 @@
 // (stall-card-1004.spec.ts makes its card the same way).
 import { expect, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam } from './leader-990';
+import { cardsInThisFile } from './digest-cards';
+
+cardsInThisFile();
 
 test('open_loops (ticket 1003): an overdue loop is one "Needs you" row and one card; the card closes it or keeps it open', async ({ app, core }) => {
   const alpha = core.project('alpha');

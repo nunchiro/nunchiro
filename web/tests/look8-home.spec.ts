@@ -6,6 +6,9 @@
 import { expect, openWindow, test } from './fixtures';
 import { mates, openSeat, owner, tokenClaude } from './leader-990';
 import { add, openWidget, row } from './schedules-seed';
+import { cardsInThisFile } from './digest-cards';
+
+cardsInThisFile();
 
 test('failed_run_card (v8 Home S2-B): a failed scheduled run is a card with Run again and Dismiss; the icon, the chip, Decisions and Home say one number, and Home lists the failure once', async ({ app, core }) => {
   tokenClaude(core);

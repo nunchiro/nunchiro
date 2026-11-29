@@ -3,6 +3,9 @@
 // once per file and what its yes does is tested in the core (team.rs).
 import { expect, openWindow, test } from './fixtures';
 import { mates } from './leader-990';
+import { cardsInThisFile } from './digest-cards';
+
+cardsInThisFile();
 
 test('tidy_card (ticket 1005): an oversize memory is one card in Decisions with Tidy it and Not now', async ({ app, core }) => {
   mates(core, [

@@ -3,6 +3,9 @@
 // lead, and the way menu's Auto-advance item sets Place.auto.
 import { expect, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam, repo, tokenClaude } from './leader-990';
+import { cardsInThisFile } from './digest-cards';
+
+cardsInThisFile();
 
 const min = (n: number) => Date.now() - n * 60_000;
 

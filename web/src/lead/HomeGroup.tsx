@@ -136,11 +136,11 @@ function DigestRow({ core, t }: { core: CoreClient; t: T }) {
   const { d } = useDaily(core);
   const fresh = d ? d.lines.filter((l) => d.modes[l.group] !== 'card').length : 0;
   useEffect(() => {
-    if (d && dueToday(d.shows)) openDigest();
-  }, [d]);
+    if (d && fresh > 0 && dueToday(d.shows)) openDigest(false);
+  }, [d, fresh]);
   return (
     <span className="wtwrap home-digest">
-      <button className="row wt2 idle" data-digest-row onClick={openDigest}>
+      <button className="row wt2 idle" data-digest-row onClick={() => openDigest()}>
         <span className="n">
           <span className="nm">{t('digest.title')}</span>
         </span>

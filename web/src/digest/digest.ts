@@ -87,7 +87,8 @@ export const DIGEST_TAB = 'digest:';
 export const closeDigestTab = () => writeFeature(DIGEST_AT, {});
 const tabAsks = new Set<() => void>();
 export const onShowDigestTab = (f: () => void) => (tabAsks.add(f), () => void tabAsks.delete(f));
-export const openDigest = () => (writeFeature(DIGEST_AT, { open: true }), tabAsks.forEach((f) => f()));
+/** Opens the Digest tab; `front` false only adds it (the day's first open: it never takes the tab you are on). */
+export const openDigest = (front = true) => (writeFeature(DIGEST_AT, { open: true }), front && tabAsks.forEach((f) => f()));
 
 // Opened by itself once a day: at the first open of the day, or the first after 08:00.
 const OPENED = 'nunchiro.digest.opened';

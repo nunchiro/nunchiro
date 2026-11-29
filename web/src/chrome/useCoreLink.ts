@@ -15,7 +15,7 @@ import { removesStrip, SIGNALS_LEFT } from '../layout/useRails';
 import type { Settings } from '../settings';
 import { fileOfTab } from '../files/open';
 import { isImportedTab } from '../firstrun/imported';
-import { inDigest, lastDaily, onDaily } from '../digest/digest';
+import { fetchDaily, inDigest, lastDaily, onDaily } from '../digest/digest';
 import { rawError } from '../errors';
 import { isRestart, restarting } from './restart';
 import { commandClosed } from './closedTabs';
@@ -62,6 +62,8 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
   useEffect(() => {
     core.onStatus = (up) => {
       if (!up) snapped.current = linkHad.current = false;
+      // Lead structure m5 F3: the user's Digest groups, so the cards are the right ones from the first snapshot on.
+      if (up) void fetchDaily(core).catch(() => {});
       setConnected(up);
     };
     core.onSnapshot = (list, board, owner) => {

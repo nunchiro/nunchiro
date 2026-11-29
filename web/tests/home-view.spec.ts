@@ -7,6 +7,9 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { expect, nunchiro, openWindow, test } from './fixtures';
 import { asSeat, mates, openSeat, openTeam, owner, sessions, tokenClaude, tokenOf } from './leader-990';
+import { cardsInThisFile } from './digest-cards';
+
+cardsInThisFile();
 
 test('home_view (Home change 1, 2, 4): three parts, the chip and the rows come from the digest; Answer opens the goal card; Send writes the room line from Home and wakes the lead', async ({ app, core }) => {
   tokenClaude(core);

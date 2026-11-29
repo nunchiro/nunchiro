@@ -12,6 +12,9 @@ import { asSeat, mateMenu, mates, openSeat, openTeam, roster, tokenClaude, token
 import { acpAgent, acpSets, fakeCodex, setLevels } from './levels-seed';
 import { add, openWidget } from './schedules-seed';
 import { closeModal, openLevels, openSettings } from './settings-modal';
+import { cardsInThisFile } from './digest-cards';
+
+cardsInThisFile();
 
 const team = (core: Core) => roster<{ name: string; kind: string; agent?: string; level?: string }>(core); // ticket 1168: the roster as the core keeps it
 const features = (core: Core) => (JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {}) as Record<string, unknown>;

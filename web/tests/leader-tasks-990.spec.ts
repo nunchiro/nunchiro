@@ -9,6 +9,9 @@ import { withoutFront } from '../src/tree/decisions';
 import { status, type Session } from '../src/types';
 import { type Core, expect, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam, repo, tokenClaude } from './leader-990';
+import { cardsInThisFile } from './digest-cards';
+
+cardsInThisFile();
 
 const min = (n: number) => Date.now() - n * 60_000;
 // A task closed n minutes ago, but never before today's midnight: the "closed today" fold was empty for runs between

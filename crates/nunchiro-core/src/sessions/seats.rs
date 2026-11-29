@@ -24,6 +24,17 @@ impl Sessions {
                 team.lead_of(team.place(place).as_deref()).map(|t| t.id)
             })
     }
+    /// A session's close of a place's coordinator is refused: the coordinator is the user's choice, and its close would
+    /// clear it. The user's own close still does.
+    pub(crate) fn not_the_coordinator(&self, id: &str) -> Result<(), String> {
+        match crate::ledger::Ledger::open(&self.home).coordinated_by(id) {
+            Some(place) => Err(format!(
+                "that session coordinates {}: only the user closes it",
+                place.file_name().unwrap_or_default().to_string_lossy()
+            )),
+            None => Ok(()),
+        }
+    }
     /// A coordinator session closed: its place falls back to its lead bot (or none), its open tasks follow, and the
     /// window says no session coordinates there now.
     pub(crate) fn coordinator_left(&mut self, id: &str) {

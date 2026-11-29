@@ -6,6 +6,12 @@ declare module '../index' {
     'outbox.card.titleReply': true;
     'outbox.card.titleMail': true;
     'outbox.card.titleEvent': true;
+    'outbox.card.titleCommand': true;
+    'outbox.card.kindCommand': true;
+    'outbox.card.run': true;
+    'outbox.card.file': true;
+    'outbox.card.filesOnly': true;
+    'outbox.field.command': true;
     'outbox.card.kindMail': true;
     'outbox.card.kindEvent': true;
     'outbox.card.newRecipient': true;
@@ -30,6 +36,11 @@ declare module '../index' {
     'outbox.field.calendarId': true;
     'outbox.field.location': true;
     'outbox.field.replyThreadId': true;
+    'outbox.field.from': true;
+    'outbox.field.replyTo': true;
+    'outbox.field.headers': true;
+    'outbox.card.draftFile': true;
+    'outbox.card.program': true;
     'lead.note.outbox_yes': true;
     'lead.note.outbox_no': true;
     'lead.note.outbox_hand': true;
@@ -45,6 +56,12 @@ export const en = {
   'outbox.card.titleReply': "Reply to {name}",
   'outbox.card.titleMail': "Mail to {name}",
   'outbox.card.titleEvent': "New event: {subject}",
+  'outbox.card.titleCommand': "Run a command",
+  'outbox.card.kindCommand': "Outbox · command",
+  'outbox.card.run': "Run",
+  'outbox.card.file': "File it uses: {path}",
+  'outbox.card.filesOnly': "Only the files on this line are shown and checked; files the program opens by itself are not.",
+  'outbox.field.command': "Command",
   'outbox.card.kindMail': "Outbox · mail draft",
   'outbox.card.kindEvent': "Outbox · event draft",
   'outbox.card.newRecipient': "New recipient",
@@ -68,6 +85,11 @@ export const en = {
   'outbox.field.calendarId': "Calendar",
   'outbox.field.location': "Place",
   'outbox.field.replyThreadId': "In thread",
+  'outbox.field.from': "From",
+  'outbox.field.replyTo': "Reply-To",
+  'outbox.field.headers': "Other headers",
+  'outbox.card.draftFile': "Draft it sends: {path}",
+  'outbox.card.program': "Program: {path}, which runs {target}",
   'lead.note.outbox_yes': "You approved the draft for {name}",
   'lead.note.outbox_no': "You discarded the draft for {name}",
   'lead.note.outbox_hand': "You opened the draft for {name} to send it yourself",

@@ -19,7 +19,19 @@ import { GROUPS } from '../src/errors-groups';
 import * as groups from '../src/i18n/areas/errors-groups';
 import { coreReasons } from './core-reasons';
 
-const LEDGER: Record<string, string> = JSON.parse(fs.readFileSync(new URL('./errors-core-reasons.json', import.meta.url), 'utf8'));
+// The ledger is errors-core-reasons.json plus one small file per change in errors-core-reasons.d/: pull requests that
+// each add reasons then touch different files, so the merge queue no longer serializes them on one file's last lines.
+const LEDGER_PARTS: [string, Record<string, string>][] = [
+  ['errors-core-reasons.json', JSON.parse(fs.readFileSync(new URL('./errors-core-reasons.json', import.meta.url), 'utf8'))],
+  ...(fs.existsSync(new URL('./errors-core-reasons.d/', import.meta.url))
+    ? fs
+        .readdirSync(new URL('./errors-core-reasons.d/', import.meta.url))
+        .filter((f) => f.endsWith('.json'))
+        .sort()
+        .map((f): [string, Record<string, string>] => [`errors-core-reasons.d/${f}`, JSON.parse(fs.readFileSync(new URL(`./errors-core-reasons.d/${f}`, import.meta.url), 'utf8'))])
+    : []),
+];
+const LEDGER: Record<string, string> = Object.assign({}, ...LEDGER_PARTS.map(([, part]) => part));
 const CATEGORIES = ['agent', 'cli', 'guard', 'internal'];
 const ALL_LANGS: Lang[] = ['en', 'ko', 'ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt'];
 const TABLES = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { gaps, groups, core578, errors });
@@ -27,13 +39,24 @@ const words = (lang: Lang) => makeT<string>(lang, lang, TABLES as never);
 /** owner 11-21 (ticket 1035): a new line is English only until the one pass before the release, as i18n-translations.spec.ts allows. */
 const pending = (lang: Lang, key: string) => !(key in ((TABLES as unknown as Record<string, Record<string, string>>)[lang] ?? {}));
 
+test('errors_core_reasons_ledger_has_each_reason_once: no reason is listed in two ledger files', () => {
+  const seen = new Map<string, string>();
+  const twice: string[] = [];
+  for (const [file, part] of LEDGER_PARTS)
+    for (const key of Object.keys(part)) {
+      if (seen.has(key)) twice.push(`${key}: ${seen.get(key)} and ${file}`);
+      else seen.set(key, file);
+    }
+  expect(twice, 'keep each reason in one ledger file').toEqual([]);
+});
+
 test('errors_core_reasons_all_mapped: every refusal reason in the core source is mapped or on the reviewed ledger', async () => {
   const { KNOWN } = await import('../src/errors');
   const reasons = coreReasons();
   expect(reasons.length, 'the scan found few reasons: has the core source moved?').toBeGreaterThan(1200);
   const mapped = (text: string) => KNOWN.some(([re]) => re.test(text));
   const unlisted = [...new Map(reasons.filter((r) => !mapped(r.text) && !(r.template in LEDGER)).map((r) => [r.template, r])).values()].map((r) => `${r.file}:${r.line}: ${r.template}`);
-  expect(unlisted, 'map each in KNOWN (src/errors.tsx, src/errors-groups.ts) with an English line (the other 7 languages: ticket 1035), or add it to tests/errors-core-reasons.json as "category: why no window request returns it"').toEqual([]);
+  expect(unlisted, 'map each in KNOWN (src/errors.tsx, src/errors-groups.ts) with an English line (the other 7 languages: ticket 1035), or add it to a new file in tests/errors-core-reasons.d/ (one per change) as "category: why no window request returns it"').toEqual([]);
   const byTemplate = new Map(reasons.map((r) => [r.template, r]));
   const stale = Object.keys(LEDGER).filter((tpl) => !byTemplate.has(tpl) || mapped(byTemplate.get(tpl)!.text));
   expect(stale, 'remove from tests/errors-core-reasons.json: gone from the core source, or now mapped').toEqual([]);

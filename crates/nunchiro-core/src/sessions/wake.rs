@@ -946,6 +946,7 @@ mod tests {
             by: "user".into(),
             name: "user".into(),
             at: 9,
+            lead: false,
         };
         ledger.review("t1", review).unwrap();
         f.check_in(&child);

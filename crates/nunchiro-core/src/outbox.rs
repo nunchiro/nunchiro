@@ -104,6 +104,9 @@ fn addresses(key: &str, v: &Value) -> Result<Vec<String>, String> {
 /// card shows (an allow list: anything else is refused, so no recipient or content can ride in unseen); each value is
 /// well formed. Returns what the card shows.
 pub fn check(tool: &str, args: &Value) -> Result<Shown, String> {
+    if tool == COMMAND {
+        return check_command(args);
+    }
     // The full name with its server (`mcp__<server>__<tool>`): the hash and the hook's gate are about that exact tool.
     let server = tool
         .strip_prefix("mcp__")
@@ -208,6 +211,154 @@ pub fn check(tool: &str, args: &Value) -> Result<Shown, String> {
     if shown.recipients().count() > RECIPIENTS_MAX {
         return Err(format!(
             "an Outbox card reaches at most {RECIPIENTS_MAX} recipients"
+        ));
+    }
+    Ok(shown)
+}
+
+/// A command card's tool: the seat runs its line with Claude's Bash tool, once, after the owner's yes.
+pub const COMMAND: &str = "Bash";
+/// The longest line, and the most words, a command card takes.
+const LINE_MAX: usize = 2000;
+const WORDS_MAX: usize = 32;
+
+/// The largest file a command card reads (the program and each file it names), checked before any read.
+pub const FILE_MAX: u64 = 32 * 1024;
+
+/// A command card's line: one space between plain words (letters, digits and `._/-+,:@%=`), so the shell runs exactly
+/// the words the card shows: no quote, glob, `~`, `$`, redirect, separator or line break. The program and every file
+/// are full paths (`bound` then requires a regular file); the other words are flags (`--name`, `--name=value`, a
+/// two-character `-x`), each judged by `send_command::call`. A bare word could name more code the card does not bind (a
+/// launcher's `python3 -m mod`, `sh -c name`, `make target`), and zsh reads a word that starts with `=` as a PATH lookup.
+pub fn command_words(line: &str) -> Result<Vec<&str>, String> {
+    let words: Vec<&str> = line.split(' ').collect();
+    if line.len() > LINE_MAX || words.len() > WORDS_MAX {
+        return Err(format!(
+            "a command card takes one line of at most {WORDS_MAX} words and {LINE_MAX} characters"
+        ));
+    }
+    if words.iter().any(|w| {
+        w.is_empty()
+            || !w
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._/-+,:@%=".contains(&b))
+    }) {
+        return Err("a command card's line is plain words with one space between: letters, digits and ._/-+,:@%= only (no quotes, globs, ~, $, redirects or separators); put text in a file the command reads".into());
+    }
+    if !words[0].starts_with('/') || words.iter().any(|w| !w.starts_with(['/', '-'])) {
+        return Err("a command card is a program and the files it uses, each named by its full path (/...), and flags: no other word, so put recipients and text in a file".into());
+    }
+    Ok(words)
+}
+
+/// The call a card binds and the seat's hook checks: an MCP call's arguments as they are; a command's line with what
+/// `send_command::call` reads now (the program and every file whole, the draft's fields), given the seat's folder
+/// `cwd` and the `folders` it can write. A file that changes after the owner's yes makes another call, which the card
+/// does not allow.
+pub fn bound(
+    tool: &str,
+    args: &Value,
+    cwd: Option<&std::path::Path>,
+    folders: &[std::path::PathBuf],
+) -> Result<Value, String> {
+    if tool != COMMAND {
+        return Ok(args.clone());
+    }
+    let line = args
+        .get("command")
+        .and_then(Value::as_str)
+        .ok_or("a command card needs `command`")?;
+    crate::send_command::call(line, cwd, folders)
+}
+
+/// A file's text as a card shows it: newlines and tabs, no other control or hidden character (refused, never cleaned).
+pub(crate) fn file_text(word: &str, text: String) -> Result<String, String> {
+    if text.chars().any(|c| {
+        (c.is_control() && !matches!(c, '\n' | '\t' | '\r')) || crate::board::rights::hidden(c)
+    }) {
+        return Err(format!("{word} has control or hidden characters"));
+    }
+    Ok(text)
+}
+
+/// `check` for a command card: the line alone as the seat stages it, or `bound`'s form (the core's own reading): the
+/// line, every file with its hash and whole text (the program first), and the draft's recipients and fields.
+fn check_command(args: &Value) -> Result<Shown, String> {
+    let map = args
+        .as_object()
+        .ok_or("the arguments must be one JSON object")?;
+    const KEYS: [&str; 9] = [
+        "command", "files", "to", "cc", "bcc", "from", "replyTo", "subject", "headers",
+    ];
+    if let Some(key) = map.keys().find(|k| !KEYS.contains(&k.as_str())) {
+        return Err(format!(
+            "`{key}` is not shown on an Outbox card (a command card takes `command`)"
+        ));
+    }
+    let line = map
+        .get("command")
+        .and_then(Value::as_str)
+        .ok_or("a command card needs `command`")?;
+    command_words(line)?;
+    let files = map
+        .get("files")
+        .map(|f| f.as_array().cloned().unwrap_or_default());
+    for f in files.iter().flatten() {
+        let keys = f
+            .as_object()
+            .map(|o| o.keys().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        if keys
+            .iter()
+            .any(|k| !["path", "sha256", "text", "target", "draft"].contains(&k.as_str()))
+            || !f["path"].is_string()
+            || !f["text"].is_string()
+            || !f["sha256"]
+                .as_str()
+                .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err("a command card's `files` are each a path, sha256 and text".into());
+        }
+    }
+    let list = |key: &str| {
+        map.get(key)
+            .map(|v| addresses(key, v))
+            .transpose()
+            .map(Option::unwrap_or_default)
+    };
+    for key in ["from", "replyTo"] {
+        list(key)?;
+    }
+    for h in map
+        .get("headers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        one_line("headers", h, 1000)?;
+    }
+    if let Some(subject) = map.get("subject") {
+        one_line("subject", subject, SUBJECT_MAX)?;
+    }
+    let body = files
+        .iter()
+        .flatten()
+        .filter_map(|f| Some(format!("{}\n{}", f["path"].as_str()?, f["text"].as_str()?)))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let shown = Shown {
+        kind: "command",
+        op: "command".into(),
+        to: list("to")?,
+        cc: list("cc")?,
+        bcc: list("bcc")?,
+        subject: line.into(),
+        body,
+        ..Shown::default()
+    };
+    if shown.recipients().count() > RECIPIENTS_MAX {
+        return Err(format!(
+            "a command card reaches at most {RECIPIENTS_MAX} recipients"
         ));
     }
     Ok(shown)
@@ -368,6 +519,7 @@ pub fn ics(uid: &str, s: &Shown, now_ms: u64) -> Result<String, String> {
 pub fn words(s: &Shown) -> String {
     match s.kind {
         "event" => format!("the new event \"{}\"", s.subject),
+        "command" => format!("the command `{}`", s.subject),
         _ => format!(
             "the {} to {} (\"{}\")",
             s.op.replace('_', " "),

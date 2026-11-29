@@ -1,0 +1,3 @@
+{
+ "program \"{}\" is a bare name; write its full path, as /bin/sh or /opt/homebrew/bin/{} (the sandbox's {} may be a stub that fails)": "cli: a `nunchiro plugin check` result line for one part; no window request runs a plugin check"
+}

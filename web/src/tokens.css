@@ -223,6 +223,7 @@
   --accent: var(--run); /* derived: controls (radio, check, selected card, nav bar, focus) take the theme's blue, which a user theme sets through --run (themes/derive.ts) */
   --focus-ring: var(--accent); /* ko/hiderows-r6.html .row:focus-visible inset 2px var(--run) */
   --shadow-nav-on: inset 3px 0 0 var(--accent); /* ko/frame-ko-e.html .snav a.on box-shadow */
+  --shadow-warn-card: var(--shadow-card), inset 3px 0 0 var(--light-warn); /* derived: the card level plus the --shadow-nav-on bar in the warn colour, the turnover card */
   --run-track: color-mix(in srgb, var(--run) 25%, transparent); /* derived: the working arc's faint track, so it never reads as the grey idle ring */
   --focus-width: 2px; /* ko/hiderows-r6.html .row:focus-visible inset 0 0 0 2px */
   --split-ring: inset 0 0 0 var(--focus-width) var(--focus-ring); /* derived: the ko/ focus ring as one value (split panes, the main view and tree rows); was a split/split.css variable */

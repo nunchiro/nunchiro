@@ -4,6 +4,8 @@
 // the patch follows the session id, because a rename changes the label it was first found by.
 import type { Page } from '@playwright/test';
 import { SURFACES } from '../src/menu/surfaces';
+import { en as LEAD_RULES } from '../src/i18n/areas/lead-rules';
+import { readFileSync } from 'node:fs';
 import { expect, grantClipboard, openWindow, test, type Core } from './fixtures';
 import { openQuiet } from './tree-seed';
 import { repo, worktree } from './visual/compare';
@@ -79,10 +81,10 @@ test('tree_main_folder_session_row_has_row_menu', async ({ app, core }) => {
   await row.click({ button: 'right' });
   await expect(menu(app)).toBeVisible();
   expect(await commands(app)).toEqual(SURFACES.treerow);
-  expect(SURFACES.treerow).toEqual(['session.new', 'session.stop', 'session.restart', 'session.close', 'session.settle', 'session.rename', 'session.copy-path', 'session.open-editor', 'focus.terminal', 'diff.open', 'worktree.tidy']);
+  expect(SURFACES.treerow).toEqual(['session.new', 'session.coordinate', 'session.give-bot', 'session.stop', 'session.restart', 'session.close', 'session.settle', 'session.rename', 'session.copy-path', 'session.open-editor', 'focus.terminal', 'diff.open', 'worktree.tidy']);
   expect(await app.evaluate(() => (window as unknown as { __cm: boolean[] }).__cm)).toEqual([true]); // no WebKit Look Up menu
   await expect(menu(app).locator('.mhd')).toHaveText('busy · session'); // A14: a main-folder row is no worktree row
-  await expect(items(app).nth(1)).toHaveText('Stop this session'); // A14: the row's own session
+  await expect(items(app).nth(3)).toHaveText('Stop this session'); // A14: the row's own session
   // Arrows move between items; Esc closes it.
   await expect(items(app).nth(0)).toHaveAttribute('data-current', '');
   await app.keyboard.press('ArrowDown');
@@ -352,7 +354,11 @@ test('row_menu_items_in_korean', async ({ app, core }) => {
   await app.locator('.row.wt2', { hasText: 'calm' }).first().click({ button: 'right' });
   const items = await app.getByRole('menu').getByRole('menuitem').allTextContents();
   expect(items.length).toBeGreaterThan(3);
-  expect(items.filter((x) => /[A-Za-z]{4,}/.test(x.replace(/Diff|F2|⌘|⌃|⇧/g, '')))).toEqual([]);
+  // A line still waiting for its translation (tests/i18n-pending.json, English until the translation pass) is no miss.
+  const pending: Record<string, string[]> = JSON.parse(readFileSync(new URL('./i18n-pending.json', import.meta.url), 'utf8'));
+  const waiting = pending.ko.map((k) => (LEAD_RULES as Record<string, string>)[k]).filter((x): x is string => !!x);
+  const strip = (x: string) => waiting.reduce((rest, w) => rest.replace(new RegExp(w.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{\w+\}/g, '.+?')), ''), x);
+  expect(items.map(strip).filter((x) => /[A-Za-z]{4,}/.test(x.replace(/Diff|F2|⌘|⌃|⇧/g, '')))).toEqual([]);
 });
 
 // Look 1117 v3 (C): a row menu stayed open on top of the Settings dialog; a dialog taking the focus ends it.

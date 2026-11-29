@@ -22,14 +22,20 @@ nunchiro trigger add fixer --on cli --kind claude --project ~/code/app \
   that quits right after your Start keeps it for you to press again.
 - `--label`, `--model`, `--effort` as for a schedule. The project must be one Nunchiro knows.
 
+A project's lead can propose one from its session (`nunchiro trigger propose <name> --on cli|github ... --task`):
+a card in Decisions says what fires it, the agent and the task; only your yes adds it, asking first. It runs in
+that lead's project, and a webhook trigger is never proposed, since its secret is yours.
+
 Only the owner adds, pauses (`trigger pause`, `trigger resume`) and removes triggers; `trigger list [--json]` shows
 them with their last fire. `triggers.json` is written by the core alone, each entry under the same key as the
 schedules, so an entry another program wrote or changed is refused.
 
-- `--on github --repo owner/name --event checks_failed|changes_requested|labeled [--issue-label <label>]`: read from
+- `--on github --repo owner/name --event checks_failed|changes_requested|labeled|mentioned [--issue-label <label>]`: read from
   GitHub with your own `gh` every 2 minutes (settings.json `triggers_poll_secs` moves it) while the trigger is on. It
   fires once for each open pull request whose checks failed or whose review asked for changes (once per head commit),
-  or each open issue or pull request with the label. What is there when the core first reads it is the starting point
+  or each open issue or pull request with the label, or each open issue or pull request that mentions you
+  (`mentioned`, read with `gh search issues --mentions @me`). Anyone can mention you on a public repository, so a
+  mention trigger always asks first: `--auto` is refused. What is there when the core first reads it is the starting point
   and fires nothing; a core restart starts from what is there again. `gh` keeps the login; Nunchiro reads no token.
   Pull request events watch your own pull requests (`--author @me`). `--any-author` (in the window, Anyone's) watches
   everyone's: on a public repository a stranger's pull request could then start a run, and with `--auto` a run
@@ -51,10 +57,18 @@ export NUNCHIRO_TOKEN=$(nunchiro token create --scope trigger)
 ```
 
 A webhook request needs the trigger's secret: GitHub's `X-Hub-Signature-256` (set the webhook's secret to the same
-value) or the header `X-Nunchiro-Secret: <secret>`. The address answers `202` with no body when it takes a request,
+value), Slack's `X-Slack-Signature` (add the trigger with the Slack app's signing secret:
+`printf '%s\n' "$SLACK_SIGNING_SECRET" | nunchiro trigger add ...`), Linear's `Linear-Signature` (add it with the
+Linear webhook's signing secret the same way) or the header `X-Nunchiro-Secret: <secret>`.
+A Slack request whose `X-Slack-Request-Timestamp` is more than five minutes from now is refused, as Slack asks, and
+Slack's URL check, sent once when you set the address in the app, gets its challenge back and starts nothing. A Linear
+request whose body's `webhookTimestamp` is more than a minute from now is refused, as Linear asks. Add a webhook trigger
+with `--provider github|slack|linear|plain` and it takes only that provider's header, so one provider's signed request
+never passes as another's. A trigger made without one takes any of them; `trigger list` says "provider not set" with
+the command that sets it (`nunchiro trigger provider <name> linear`). The address answers `202` with no body when it takes a request,
 `401` without the secret (one line in the core's log), `404` for a trigger that does not exist, `413` for a body
 over 256 KB. It listens on 127.0.0.1 only, and only while a webhook trigger is on; settings.json `triggers_port`
-moves it. A request is not tied to a time: one captured on its way (a proxy log, a shared tunnel) can be sent again,
+moves it. A GitHub or `X-Nunchiro-Secret` request is not tied to a time: one captured on its way (a proxy log, a shared tunnel) can be sent again,
 within the trigger's hourly limit, so keep the secret and the tunnel private. A service on the internet reaches it only through your own tunnel (for example Tailscale Funnel or
 cloudflared); Nunchiro runs no server anywhere else.
 
@@ -88,7 +102,4 @@ or a field: it is only text after your task.
 
 ## Not yet
 
-- A GitHub mention event.
-- Slack and Linear signatures (use `X-Nunchiro-Secret` from a relay).
-- Agents proposing a trigger.
 - The address reads at most 8 requests at once, each within 10 seconds; a connection past 8 is closed unanswered.

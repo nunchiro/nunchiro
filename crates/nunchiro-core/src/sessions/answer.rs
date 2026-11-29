@@ -63,6 +63,13 @@ impl Sessions {
             self.deny_notes.insert(send.id.clone());
             return Ok(Reply::Delivery { send });
         }
+        // A goal run's or a day's budget card (owner items only reach here from the owner).
+        if let Some(queue::OwnerAsk::Budget {
+            place, scope, key, ..
+        }) = self.queue.owner_decision(id).and_then(|i| i.owner)
+        {
+            return self.budget_card_answer(id, &place, &scope, key, &answer);
+        }
         self.answer_inner(id, answer, confirmed, None, false, queue::now_ms())
     }
     /// V2-8e: an item as the window sees it (`Queue::annotate` with its session's folder); without a session it stays
@@ -285,6 +292,39 @@ impl Sessions {
                 }
                 return Ok(Reply::Ack);
             }
+            // A lead's proposed trigger: only this yes adds it (asking first); a yes that cannot be applied (the name
+            // was taken meanwhile, the project is gone) is an error and the card stays.
+            if let Some(queue::OwnerAsk::Trigger {
+                name,
+                on,
+                github,
+                run,
+                ..
+            }) = &item.owner
+            {
+                let yes = match &answer {
+                    queue::Answer::AllowOnce => true,
+                    queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
+                    _ => return Err("a trigger card takes allow_once or deny".into()),
+                };
+                if yes {
+                    crate::schedule::triggers::add(
+                        &self.home,
+                        &self.known_projects(),
+                        crate::schedule::triggers::New {
+                            name: name.clone(),
+                            on: *on,
+                            run: run.clone(),
+                            mode: crate::schedule::triggers::Mode::Ask,
+                            secret: None,
+                            github: github.clone(),
+                            provider: None,
+                        },
+                    )?;
+                }
+                self.queue.answer_owner(|i| i.id == id)?;
+                return Ok(Reply::Ack);
+            }
             // A bot's offer of a new bot. Only this yes makes the bot, in the offering bot's place, with its first chat
             // ahead of it; a yes that cannot be applied (the name was taken meanwhile) is an error and the card
             // stays, as the role card's. The place's lead hears the answer.
@@ -323,6 +363,123 @@ impl Sessions {
                             what: if yes { "bot_yes" } else { "bot_no" }.into(),
                             worktree: None,
                             name: Some(name.clone()),
+                            branch: None,
+                            merged: None,
+                            seat: None,
+                        },
+                    );
+                }
+                return Ok(Reply::Ack);
+            }
+            // The playbook card: the yes sets the rules the file said when the card was raised, checked as Settings
+            // checks them; a no (or a yes on a file that does not read) writes the file back from the rules in force.
+            // The coordinator hears the rules that now hold.
+            if let Some(queue::OwnerAsk::Playbook {
+                place,
+                text,
+                hash,
+                unreadable,
+                ..
+            }) = &item.owner
+            {
+                let yes = match &answer {
+                    queue::Answer::AllowOnce => true,
+                    queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
+                    _ => return Err("a playbook card takes allow_once or deny".into()),
+                };
+                let ledger = crate::ledger::Ledger::open(&self.home);
+                // The file changed after the card read it: nothing is applied, and a new card shows what it says now.
+                if yes
+                    && !unreadable
+                    && crate::playbook::read_text(place)
+                        .map(|t| crate::playbook::hash(&t))
+                        .as_deref()
+                        != Some(hash.as_str())
+                {
+                    self.queue.answer_owner(|i| i.id == id)?;
+                    self.playbook_check(place)?;
+                    return Err(
+                        "playbook.toml changed after this card was shown: a new card shows it now"
+                            .into(),
+                    );
+                }
+                let now = if yes && !unreadable {
+                    let text = text.clone();
+                    ledger.set_rule(place, |p| {
+                        *p = crate::playbook::approved(p, &text)?;
+                        Ok(())
+                    })?
+                } else {
+                    ledger.place(place)
+                };
+                crate::playbook::written(place, &now);
+                crate::events::tasks(place);
+                self.queue.answer_owner(|i| i.id == id)?;
+                if let Some(lead) = self.coordinator_key(place) {
+                    let body = format!(
+                        "{} {}",
+                        if yes && !unreadable {
+                            "The user applied an edit of playbook.toml."
+                        } else {
+                            "The user kept the rules; playbook.toml was written back from them."
+                        },
+                        crate::ledger::rule_sentences(&now, place)
+                    );
+                    self.team_note(
+                        place,
+                        &lead,
+                        None,
+                        body,
+                        crate::room::TeamNote {
+                            what: "playbook".into(),
+                            worktree: None,
+                            name: None,
+                            branch: None,
+                            merged: None,
+                            seat: None,
+                        },
+                    );
+                }
+                return Ok(Reply::Ack);
+            }
+            // A goal run with no judge: the yes ends exactly the run the card read; a no leaves it going. The
+            // coordinator hears the answer.
+            if let Some(queue::OwnerAsk::GoalEnd {
+                place, at, started, ..
+            }) = &item.owner
+            {
+                let yes = match &answer {
+                    queue::Answer::AllowOnce => true,
+                    queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
+                    _ => return Err("a goal end card takes allow_once or deny".into()),
+                };
+                self.queue.answer_owner(|i| i.id == id)?;
+                if yes {
+                    crate::ledger::Ledger::open(&self.home).set_rule(place, |p| {
+                        let d = p
+                            .direction
+                            .as_ref()
+                            .ok_or("the run changed while the judge ran: nothing was ended")?;
+                        p.direction = Some(crate::ledger::goal::end(d, *at, *started, None, now)?);
+                        Ok(())
+                    })?;
+                    crate::events::tasks(place);
+                }
+                if let Some(lead) = self.coordinator_key(place) {
+                    let body = if yes {
+                        "The user ended the goal run (it had no judge). Report it to the user in a few lines."
+                    } else {
+                        "The user did not end the goal run: it goes on."
+                    };
+                    self.team_note(
+                        place,
+                        &lead,
+                        None,
+                        body.into(),
+                        crate::room::TeamNote {
+                            what: if yes { "goal_end_yes" } else { "goal_end_no" }.into(),
+                            worktree: None,
+                            name: None,
                             branch: None,
                             merged: None,
                             seat: None,
@@ -680,6 +837,9 @@ impl Sessions {
                         );
                         Ok(Reply::Ack)
                     }
+                    queue::Answer::Choose { index: 1 } if shown.kind == "command" => Err(
+                        "a command card has no Open by hand: Send runs it, Discard drops it".into(),
+                    ),
                     queue::Answer::Choose { index: 1 } => {
                         let target = match shown.kind {
                             "event" => {
@@ -1051,10 +1211,77 @@ pub(crate) const GOAL_NEXT: &str = "This goal is also posted as a message in thi
 pub(super) fn merge_yes_line(task: &str, title: &str, revision: &str) -> String {
     let short: String = revision.chars().take(7).collect();
     format!(
-        "The user said yes: merge task {task} ({title}) as reviewed at {short}. Merge exactly that commit (`git merge \
-         {revision}`), not the branch as it is now, and name the task in the merge's message (\"Merge task {task}: \
+        "The user said yes: merge task {task} ({title}) as reviewed at {short}. Merge exactly that commit as a merge commit (`git merge \
+         --no-ff {revision}`), not the branch as it is now, and name the task in the merge's message (\"Merge task {task}: \
          {title}\") instead of git's default; if anything changed since, have it reviewed and ask again."
     )
 }
 pub(super) const NOT_ON_SCREEN: &str = "decision is no longer on screen";
 pub(super) const SCREEN_REDRAWING: &str = "decision is redrawing after a resize; answer again"; // ticket 396
+impl Sessions {
+    /// A budget at 80%: the yes adds points for the run or the day the card read (applied before the card goes); the
+    /// no keeps the limit, where the run stops. The coordinator hears the answer.
+    fn budget_card_answer(
+        &mut self,
+        id: &str,
+        place: &Path,
+        scope: &str,
+        key: i64,
+        answer: &queue::Answer,
+    ) -> Response {
+        let yes = match answer {
+            queue::Answer::AllowOnce => true,
+            queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
+            _ => return Err("a budget card takes allow_once or deny".into()),
+        };
+        let which = if scope == "run" {
+            crate::ledger::budget::Scope::Run
+        } else {
+            crate::ledger::budget::Scope::Day
+        };
+        // Applied before the card goes: a yes that cannot be applied leaves the card; a no on a run or day
+        // that is over just takes it away.
+        let applied = crate::ledger::Ledger::open(&self.home).budget_answer(
+            place,
+            which,
+            key,
+            yes,
+            queue::now_ms(),
+        );
+        if yes {
+            applied?;
+        }
+        crate::events::tasks(place);
+        self.queue.answer_owner(|i| i.id == id)?;
+        if let Some(lead) = self.coordinator_key(place) {
+            let what = if scope == "run" {
+                "this goal run"
+            } else {
+                "today"
+            };
+            let body = if yes {
+                format!(
+                    "The user added {} points of the week to the budget for {what}.",
+                    crate::ledger::budget::EXTRA
+                )
+            } else {
+                format!("The user keeps the budget for {what}: the run stops at the limit.")
+            };
+            self.team_note(
+                place,
+                &lead,
+                None,
+                body,
+                crate::room::TeamNote {
+                    what: if yes { "budget_yes" } else { "budget_no" }.into(),
+                    worktree: None,
+                    name: None,
+                    branch: None,
+                    merged: None,
+                    seat: None,
+                },
+            );
+        }
+        Ok(Reply::Ack)
+    }
+}

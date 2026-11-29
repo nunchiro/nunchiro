@@ -28,6 +28,8 @@ export interface Command {
   whyFor?: (target: { session?: string; arg?: string }) => string | undefined;
   /** The context menu's title for that target, when it differs by session (Restart or Resume). */
   titleFor?: (target: { session?: string; arg?: string }) => string;
+  /** The context menu's line under the title for that target: what the command will do there (mockup lead-structure-m1 F1). */
+  noteFor?: (target: { session?: string; arg?: string }) => string | undefined;
   run: (arg?: string) => void;
 }
 
@@ -98,6 +100,7 @@ export const DEFAULT_BINDINGS: Bindings = {
   'window.detach': ['prefix KeyD'],
   'waiting.next': ['prefix KeyW'],
   'layout.edit': ['prefix KeyL'],
+  'session.coordinate': ['Shift+Meta+KeyL'], // lead structure F1 (mockup's ⌘⇧L)
   'pane.mode': ['prefix KeyR'], // v1a-43
   'composer.toggle': ['prefix KeyT'],
   'session.side-chat': ['prefix KeyA'], // ticket 1099: the side chat had only its header button (a = aside)
@@ -203,6 +206,9 @@ export const AREA: Record<string, Area> = {
   'session.copy-path': SESSIONS,
   'session.open-editor': SESSIONS, // ticket 375: the tree row menu's Open session in editor
   'session.settle': SESSIONS, // Q7 point 4
+  'session.coordinate': SESSIONS, // lead structure F1
+  'session.handover': SESSIONS, // coordinator turnover by hand (lead/Turnover.tsx)
+  'session.give-bot': SESSIONS,
   'waiting.next': SESSIONS,
   'zone.zoom': PANES,
   'pane.mode': PANES,

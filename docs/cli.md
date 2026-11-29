@@ -749,16 +749,29 @@ marks an address whose domain the user never said yes to. At most 20 cards wait 
 
 `nunchiro outbox stage --command '<program> <files>' [--source ...]` stages a command instead, for a send whose only
 route is a local tool (a script the user names). The line is plain words with one space between (letters, digits and
-`._/-+,:@%=`: no quotes, globs, `~`, `$`, redirects or separators), and every word is a full path to a regular file:
-the program, then the files it uses. No bare word and no word starting with `=` (a launcher's bare words, and zsh's
-`=name`, would run code the card does not bind), so put recipients and text in a file. Each file is at most 32 KB
-(checked before it is read) and UTF-8 text, the program too (a binary program is refused: the card could not show
-it). The card shows the text of every file the line names, and its hash covers the line and every file's content as
-read at staging. Only the files on this line are shown and checked; files the program opens by itself are not.
-After the yes the seat runs exactly that line once; its hook reads the files again, so a file changed after the yes
-makes another call, which asks like any shell command, as does a call that asks to run outside Claude's sandbox. A
-command card has no Open by hand. Staging (`nunchiro outbox stage`)
-runs without asking in every mode: a card sends nothing.
+`._/-+,:@%=`: no quotes, globs, `~`, `$`, redirects or separators): the program and every file by full path, and
+flags (`--name`, `--name=value`, a two-character `-x`). No bare word and no word starting with `=` (a launcher's bare
+words, and zsh's `=name`, would run code the card does not bind). Each file is at most 32 KB (checked before it is
+read) and UTF-8 text, the program too (a binary program is refused: the card could not show it; call one from a short
+script). The card shows the line and the whole text of every file it names; a file that reads as a message is the
+draft, read as a mail, and its To, Cc, Bcc, From, Reply-To, Subject and other headers are on the card's rows with the
+addresses in the line's recipient flags (`--to=`, `--cc=`, `--bcc=`, `--from=`, `--reply-to=`); a flag value that names a file
+from the seat's folder is refused unless the file is bound by its full path. Its hash covers the line and every file's content as read at staging.
+What the card cannot show is not staged: a program or file that is a symbolic link (except a program linked from
+/opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin, shown with the file it runs), a program in the seat's start
+folder, its artifact folder or a granted folder, a short flag with an attached value, a flag's list that is not plain
+addresses, a flag that names a path other than `--name=/full/path/to/a/file`, two files that read as messages, a
+draft that does not read cleanly (headers from its first line, each `Name: value`, with To and Subject), one with a
+Resent-To, Resent-Cc, Resent-Bcc, Envelope-To, X-Envelope-To, Apparently-To, Delivered-To or X-Original-To header, or one over 8000 characters. Only the files on
+this line are shown and checked; files and configuration the program opens by itself (`~/.mailrc`, `~/.msmtprc`, a
+script it sources) are not, so name only a program whose configuration the seat cannot write. After the yes the seat
+runs exactly that line once; its hook reads the files again, so a file changed after the yes makes another call,
+which asks like any shell command, as does a call that asks to run outside Claude's sandbox. A send command the user
+named (in a message typed to the Home seat, or in Settings as `home.send_commands`) runs only as its spent card: run
+without one, in any spelling (`env`, `sh -c`, the bare name), or outside Claude's sandbox, it is refused with the line to stage (staging itself names the
+program and goes through); a script that
+calls it gets Claude's own permission prompt. In Full access, shell included the hook stays out. A command card has
+no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing.
 
 The user answers in the Nunchiro window only (an answer over the core's socket is refused). Send has a 10 second
 Undo. Not undone, the card is approved, in the core's memory only: the core tells the Home lead's seat to make exactly

@@ -305,8 +305,9 @@ pub fn nunchiro_line(command: &str) -> bool {
         ])
 }
 
-/// One plain-ASCII `nunchiro outbox stage` line (`nunchiro_line`'s checks).
-fn stage_line(command: &str) -> bool {
+/// One plain-ASCII `nunchiro outbox stage` line (`nunchiro_line`'s checks). It sends nothing, so the hook lets it
+/// through before a named send command's check: its `--command` line names the program, as it must.
+pub fn stage_line(command: &str) -> bool {
     command.is_ascii()
         && nunchiro_line(command)
         && command.split_whitespace().nth(1) == Some("outbox")

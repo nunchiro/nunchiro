@@ -254,6 +254,13 @@ pub enum Op {
         #[serde(default)]
         anyway: bool,
     },
+    /// The coordinator's turnover (`turnover::run`): `how` "now" is the ⋯ menu's Hand over now; "finish" and "anyway"
+    /// answer a failed handoff check's card.
+    TeamTurnover {
+        /// The coordinator session the card or the menu is on.
+        session: String,
+        how: turnover::How,
+    },
     /// Ticket 992 rule 6: the user picked a level on a seat's row. The running seat does not change; the level is
     /// kept for the teammate's next task (`None` takes the pick back). The window then offers the lesson as a note
     /// through the note path (`note keep`), so the place's lead reads it in its next brief.
@@ -623,7 +630,7 @@ impl Team {
         // A project lead's rules are the user's switchboard, in words (`ledger::rule_sentences`).
         let rules = match (&mate.project, self.dir.parent()) {
             (Some(p), Some(home)) if mate.lead => {
-                crate::ledger::rule_sentences(&crate::ledger::Ledger::open(home).place(p), p)
+                turnover::rules_with_budget(&crate::ledger::Ledger::open(home), p)
             }
             _ => String::new(),
         };
@@ -789,32 +796,6 @@ pub(crate) fn memory_found(
             eprintln!("teammate {}: tidy card not raised: {e}", mate.name);
         }
     }
-}
-
-/// A file's text for a brief: missing or unreadable reads as empty, a long one is cut at a character boundary, with
-/// `cut` as the line where it is cut.
-fn quote_cut(path: &Path, cut: &str) -> String {
-    let text = store::read_regular(path)
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
-    quote_text(text, MEMORY_QUOTE_MAX, cut)
-}
-
-/// A text for a brief, cut at `max` bytes at a character boundary, `cut` the line where it is cut.
-fn quote_text(mut text: String, max: usize, cut: &str) -> String {
-    // Q9 ja-J6-1: a CR (CRLF file), ESC or form feed would make the brief's send fail (`delivery::check_text`).
-    text.retain(|c| !c.is_control() || matches!(c, '\n' | '\t'));
-    // Ticket 1005: masked here too, so no brief quotes a secret whoever asked for it (`check_memory` writes it back).
-    let text = mask_secrets(&text).0;
-    if text.len() <= max {
-        return text.trim().to_string();
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n{cut}", text[..end].trim())
 }
 
 /// Ticket 994: a teammate's agent is Claude, Codex, or an ACP agent named as `agents.toml` names it (whether it may
@@ -1006,7 +987,8 @@ pub(crate) enum Opener<'a> {
     WindowAnyway,
     /// Ticket 1096: the window's "New Lead conversation": a new session, never the old conversation resumed.
     /// Ticket 1130 B-L3 round 2: with the session that started the old seat (a worker's Lead), which the new seat keeps.
-    Fresh(Option<String>),
+    /// The second field: a turnover's takeover text (`turnover::run`: the check's outcome and the quoted note).
+    Fresh(Option<String>, Option<&'a str>),
     /// Ticket 1130 B-L3: the window's Undo of a new conversation: this ended seat's conversation is continued, in
     /// place of the seat the new conversation opened (the second id), which must still be the teammate's seat.
     Undo(&'a str, &'a str),
@@ -1025,7 +1007,7 @@ impl Opener<'_> {
             Opener::Window => Some((Who::Window, "team seat")),
             Opener::Schedule(_, who) => Some((*who, "schedule")),
             Opener::Lead(_) => Some((Who::Session, "team open")),
-            Opener::Fresh(_) | Opener::Undo(..) | Opener::WindowAnyway => None,
+            Opener::Fresh(..) | Opener::Undo(..) | Opener::WindowAnyway => None,
         }
     }
 }
@@ -1150,7 +1132,9 @@ pub(crate) fn open_seat(
     let (mate, project, prompt, first_over) = team.brief_seat(id, task, mode)?;
     let prompt = match opener {
         // Ticket 1130 B-L3: only a lead takes over a handover; another teammate's new conversation gets its brief alone.
-        Opener::Fresh(_) if hands_over(&mate) => format!("{prompt}\n\n{TAKEOVER}"),
+        // A turnover's checked note goes to any bot that coordinates, a lead or not.
+        Opener::Fresh(_, Some(section)) => format!("{prompt}\n\n{section}"),
+        Opener::Fresh(..) if hands_over(&mate) => format!("{prompt}\n\n{TAKEOVER}"),
         _ => prompt,
     };
     memory_found(&mut *lock()?, &mate, &project, &memory);
@@ -1246,7 +1230,7 @@ pub(crate) fn open_seat(
         // schedule's row shows this line.
         if !matches!(
             opener,
-            Opener::Window | Opener::WindowAnyway | Opener::Fresh(_) | Opener::Undo(..)
+            Opener::Window | Opener::WindowAnyway | Opener::Fresh(..) | Opener::Undo(..)
         ) && session.home_mode.as_deref() == Some("full-access-shell")
         {
             return Err(format!(
@@ -1284,12 +1268,12 @@ pub(crate) fn open_seat(
         Opener::Window => Some(crate::plugins::Asker::Owner),
         Opener::Schedule(..) => Some(crate::plugins::Asker::Schedule),
         Opener::Lead(_) => Some(crate::plugins::Asker::Agent),
-        Opener::Fresh(_) | Opener::Undo(..) | Opener::WindowAnyway => None,
+        Opener::Fresh(..) | Opener::Undo(..) | Opener::WindowAnyway => None,
     };
 
     let undo = matches!(opener, Opener::Undo(..));
     let mut parent = match &opener {
-        Opener::Fresh(parent) => parent.clone(),
+        Opener::Fresh(parent, _) => parent.clone(),
         _ => None,
     };
     let launch = {
@@ -1326,7 +1310,7 @@ pub(crate) fn open_seat(
         let resumes = match &opener {
             Opener::Window | Opener::WindowAnyway => task.is_none(),
             Opener::Schedule(..) => mate.lead,
-            Opener::Lead(_) | Opener::Fresh(_) | Opener::Undo(..) => false,
+            Opener::Lead(_) | Opener::Fresh(..) | Opener::Undo(..) => false,
         };
         if resumes {
             start.resume = sessions.seat_to_resume(&mate.id, &start, level, None);
@@ -1344,9 +1328,11 @@ pub(crate) fn open_seat(
             });
         }
         match &opener {
-            Opener::Window | Opener::WindowAnyway | Opener::Fresh(_) | Opener::Undo(..) => sessions
-                .launch_as(None, start.clone(), false)?
-                .owner_start(),
+            Opener::Window | Opener::WindowAnyway | Opener::Fresh(..) | Opener::Undo(..) => {
+                sessions
+                    .launch_as(None, start.clone(), false)?
+                    .owner_start()
+            }
             Opener::Schedule(..) => sessions.launch_as(None, start.clone(), false)?,
             Opener::Lead(caller) => sessions.launch_as(Some(caller), start.clone(), false)?,
         }
@@ -1427,8 +1413,11 @@ pub(crate) fn open_seat(
     }
     // As the window's start-then-prompt: the core holds the text until the agent takes input. A resumed seat was
     // briefed in its conversation already: it gets the task alone, as an open seat does.
+    // The brief, or a resumed conversation's changed Home seat mode as one line, with the mode kept once handed over.
+    let brief = start.resume.is_none().then_some(prompt);
+    team.tell_mode(&mut sessions, &session.id, &mate.id, mode, brief)?;
     match (&start.resume, task) {
-        (None, _) => sessions.prompt_as_user(&session.id, prompt)?,
+        (None, _) => {}
         (Some(_), Some(task)) => sessions.prompt_as_user(&session.id, task_note(task))?,
         (Some(_), None) => {}
     }
@@ -1699,7 +1688,7 @@ pub(crate) fn fresh_lead(
             }
         }
     }
-    let opened = open_seat(registry, id, None, level, Opener::Fresh(parent))?;
+    let opened = open_seat(registry, id, None, level, Opener::Fresh(parent, None))?;
     // The new Lead reads the old one's handoff: it takes over the old seat's outside-read mark.
     if let Some(old) = old_seat
         && let Some(source) = lock()?.read_outside(&old)
@@ -1968,6 +1957,7 @@ pub fn window(
             }
             fresh_lead(registry, &id, how, HANDOVER_WAIT).map(Opened::reply)
         }
+        Op::TeamTurnover { session, how } => turnover::window(registry, &session, how),
         Op::TeamBrief { id } => {
             team.brief(&id, None)
                 .map(|(teammate, project, prompt)| Reply::TeamBrief {
@@ -1981,8 +1971,12 @@ pub fn window(
 }
 
 mod bots;
+mod briefed;
 mod chief;
 mod memory;
+mod quote;
+use quote::{quote, quote_cut, quote_text};
+pub mod turnover;
 pub(crate) use bots::offered;
 pub use bots::{Bot, Face, First, ModelRule, Seat, V1, face_of};
 pub(crate) use memory::check_settings as check_memory_settings;

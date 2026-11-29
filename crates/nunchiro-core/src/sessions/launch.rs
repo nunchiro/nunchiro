@@ -141,6 +141,14 @@ impl Launch {
         self
     }
     /// Ticket 1008 round 2: a start from the owner's own terminal; only a shell's environment depends on it.
+    /// A start that replaces a session (a coordinator's turnover) in the permission mode that session ran with; `None`
+    /// keeps the launch's own.
+    pub(crate) fn with_ran_mode(mut self, ran_mode: Option<String>) -> Self {
+        if ran_mode.is_some() {
+            self.ran_mode = ran_mode;
+        }
+        self
+    }
     pub(crate) fn owner_terminal(mut self) -> Self {
         self.owner_terminal = true;
         self

@@ -236,6 +236,11 @@ impl Sessions {
     pub(crate) fn home(&self) -> &Path {
         &self.home
     }
+    /// The extra arguments session `id` was launched with (`None` when not known: restored from disk or a resume), for a
+    /// start that replaces it with no wider arguments (a coordinator's turnover).
+    pub(crate) fn launch_args(&self, id: &str) -> Option<Vec<String>> {
+        self.entries.get(id).and_then(|e| e.args.clone())
+    }
     /// The Home seat mode in Settings, as the owner set it (the most a seat of it may get).
     pub(crate) fn home_mode(&self) -> crate::home_lock::Mode {
         crate::home_lock::mode(self.settings.features.get(crate::home_lock::MODE_KEY))
@@ -488,6 +493,7 @@ impl Sessions {
         let blocked = crate::delivery::blocked(&meta.pending);
         meta.draft_home = self.drafts_home.get(&meta.id).cloned(); // home.rs
         meta.take_back = live && self.taken_back_row(&meta.id).is_some(); // home.rs
+        meta.turnover = crate::team::turnover::shown(&self.home, &meta.id);
         // Type in terminal: the agent's box is on a current screen and nothing asks.
         meta.at_box = live
             && !blocked

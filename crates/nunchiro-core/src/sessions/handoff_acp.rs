@@ -250,6 +250,7 @@ impl Sessions {
             at_box: false,
             draft_home: None,
             take_back: false,
+            turnover: None,
             ran_mode: None,
             mode_state: None, // CHAT-MODELIST
             parent: None,     // V2.5-30
@@ -431,6 +432,7 @@ impl Sessions {
             at_box: false,
             draft_home: None,
             take_back: false,
+            turnover: None,
             ran_mode: None,
             mode_state: None, // CHAT-MODELIST
             parent: None,     // V2.5-30

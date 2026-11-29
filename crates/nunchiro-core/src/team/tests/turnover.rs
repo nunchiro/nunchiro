@@ -516,7 +516,13 @@ fn a_context_handover_that_did_not_happen_can_try_again() {
         seat,
         Some(turnover::Turnover::Asking { turn: 3, asked: 7 }),
     );
-    turnover::context_not_done(&home, &proj, seat, "the old session ended");
+    turnover::context_not_done(
+        &home,
+        &proj,
+        seat,
+        "the old session ended",
+        turnover::Reached::Nothing,
+    );
     assert_eq!(stamp(None), None, "the time is cleared");
     assert_eq!(turnover::shown(&home, seat), None, "the placeholder went");
     let room = crate::room::Log::open(&home, &proj).read().unwrap();
@@ -536,12 +542,66 @@ fn a_context_handover_that_did_not_happen_can_try_again() {
         note: String::new(),
     };
     turnover::test_show(&home, seat, Some(failed.clone()));
-    turnover::context_not_done(&home, &proj, seat, "x");
+    turnover::context_not_done(&home, &proj, seat, "x", turnover::Reached::Nothing);
     assert_eq!(stamp(None), Some(9));
     assert_eq!(turnover::shown(&home, seat), Some(failed));
     turnover::forget(&home);
     let _ = fs::remove_dir_all(home);
     let _ = fs::remove_dir_all(proj);
+}
+
+/// The context handover's own thread: stopped before anything happened (no coordinator), the place's time is cleared;
+/// stopped after its ask went out (the old session closed while it wrote its note), the time only backs off, so the
+/// next pass does not ask again, and the room does not say it did not happen.
+#[test]
+fn a_context_handover_that_stopped_after_its_ask_backs_off() {
+    use crate::sessions::Sessions;
+    let (home, proj) = (home(), self::home());
+    let stamp = |at: Option<u64>| turnover::test_context_at(&home, &proj, at);
+    let room = || {
+        crate::room::Log::open(&home, &proj)
+            .read()
+            .unwrap()
+            .into_iter()
+            .map(|m| m.body)
+            .collect::<Vec<_>>()
+    };
+    let wait = std::time::Duration::from_secs(30);
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    stamp(Some(7));
+    turnover::context_turnover(&reg, &home, &proj, "no-seat", wait);
+    assert_eq!(stamp(None), None, "nothing happened: the time is cleared");
+    assert!(room().iter().any(|b| b.contains("did not happen")));
+    drop(reg);
+    let (_lead, log) = fake_lead(&home, &proj, ", \"held\"");
+    let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
+    ticking(&reg, || {
+        let old = plain_coordinator(&reg, &home, &proj);
+        stamp(Some(7));
+        let lines = room().len();
+        std::thread::scope(|s| {
+            let run = s.spawn(|| turnover::context_turnover(&reg, &home, &proj, &old, wait));
+            until_logged(&reg, &log, "the old session got the ask", || {
+                fs::read_to_string(&log)
+                    .unwrap_or_default()
+                    .contains("context as coordinator is nearly full")
+            });
+            reg.lock().unwrap().close(&old, true, false).unwrap();
+            run.join().unwrap();
+        });
+        let now = crate::queue::now_ms();
+        let ready = |at: u64| turnover::context_ready(190_000, 200_000, 90, stamp(None), at);
+        assert_eq!(ready(now), None, "not again on the next pass");
+        assert_eq!(ready(now + 11 * 60 * 1000), Some(95), "again in 10 minutes");
+        let said = room()[lines..].join("\n");
+        assert!(
+            said.contains("stopped after the coordinator was asked"),
+            "{said}"
+        );
+        assert!(!said.contains("did not happen"), "{said}");
+        assert_eq!(turnover::shown(&home, &old), None, "the placeholder went");
+    });
+    cleanup(reg, home, proj);
 }
 
 /// A coordinator whose context is past its place's share is chosen between turns only, never with a merge card waiting;

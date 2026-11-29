@@ -301,9 +301,11 @@ plugin's folder. Once the plugin is approved and on, each new Claude session sta
 the SKILL.md files, from the approved copy, into its own data folder and passes that folder to Claude; nothing else
 in the plugin's folder (scripts, `hooks/`, `.mcp.json`, `bin/`, its own `plugin.json`) reaches Claude, and nothing is
 written under `~/.claude`.
-The copy is rebuilt from the approved bytes at every start, in a folder the start makes new (a link or anything
-else already at that name is never followed or written through), and Claude gets it only as a real folder: a link
-or file planted at the copy's name is replaced, and an edit made inside the copy is gone at the next start.
+The copy is rebuilt from the approved bytes at every start, in a folder the start makes new, one level at a time (a
+link or anything else already at the folder's name or at `skills`, `skills/<name>` or `.claude-plugin` inside it is
+never followed or written through; the start then goes on without the skills), and Claude gets it only when every
+level is a real folder: a link or file planted at the copy's name is replaced, and an edit made inside the copy is
+gone at the next start.
 
 ```markdown
 ---

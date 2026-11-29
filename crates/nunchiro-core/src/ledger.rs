@@ -12,6 +12,7 @@ use package::Packages;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
+pub mod budget;
 mod coordinate;
 pub mod goal;
 mod ops;
@@ -457,6 +458,21 @@ pub struct Place {
     /// Read through `Ledger::coordinator_turn_budget`.
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
     pub turn_budget: u32,
+    /// A goal run's budget: percent of each account's week (`budget::RUN_BUDGETS`; 0 none). The user's alone.
+    #[serde(
+        default = "budget::run_default",
+        skip_serializing_if = "budget::is_run_default"
+    )]
+    pub run_budget: u8,
+    /// Everything in this place in one local day, percent of each account's week (`budget::DAY_BUDGETS`; 0 none).
+    #[serde(
+        default = "budget::day_default",
+        skip_serializing_if = "budget::is_day_default"
+    )]
+    pub day_budget: u8,
+    /// Today's tally against `day_budget` (`budget::Day`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day: Option<budget::Day>,
     /// The goal run's direction (`goal.rs`): drafted by the coordinator, started by the user's Start alone (or at once
     /// with "Act, then report"), ended when the judge passes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -510,6 +526,9 @@ impl Default for Place {
             unattended: card(),
             small_fixes: true,
             turn_budget: TURN_BUDGET,
+            run_budget: budget::run_default(),
+            day_budget: budget::day_default(),
+            day: None,
             direction: None,
             trusted: None,
             judge_found: None,

@@ -138,6 +138,8 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
         ("unattended", "act"),
         ("small-fixes", "off"),
         ("turn-budget", "none"),
+        ("run-budget", "50"),
+        ("day-budget", "none"),
         ("playbook-file", ""),
     ] {
         let r = task(&alpha_token, json!({"operation":op,"text":text}));
@@ -152,6 +154,11 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
         (&json!(alpha), &Value::Null, &Value::Null),
         "nothing changed: {p}"
     );
+    assert_eq!(
+        (&p["run_budget"], &p["day_budget"]),
+        (&Value::Null, &Value::Null),
+        "the budgets stay 25 and 40: {p}"
+    );
 
     // The user's switch writes the playbook file.
     assert_eq!(
@@ -162,10 +169,32 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
         user("turn-budget", "300")["Ok"]["place"]["turn_budget"],
         json!(300)
     );
+    // The user's budgets: only the listed shares.
+    assert_eq!(
+        user("run-budget", "10")["Ok"]["place"]["run_budget"],
+        json!(10)
+    );
+    assert_eq!(
+        user("day-budget", "none")["Ok"]["place"]["day_budget"],
+        json!(0)
+    );
+    let wrong = task(
+        owner,
+        json!({"operation":"run-budget","project":proj,"text":"40"}),
+    );
+    assert!(
+        wrong["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("10, 25 or 50")),
+        "{wrong}"
+    );
     let file = proj.join(".nunchiro/playbook.toml");
     let text = fs::read_to_string(&file).unwrap();
     assert!(
-        text.contains("into_main_ask = false") && text.contains("coordinator_turn_budget = 300"),
+        text.contains("into_main_ask = false")
+            && text.contains("coordinator_turn_budget = 300")
+            && text.contains("goal_run_budget = 10")
+            && text.contains("daily_budget = 0"),
         "{text}"
     );
     // An edit made on disk (as any agent with file access can): the old rules hold, a card asks the user.
@@ -516,14 +545,28 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
     assert!(carded["Ok"]["tasks"].is_array(), "{carded}");
     // The rules are read again once the judge ends: "Into main: ask me" turned on while it ran means the card, never
     // a no-card yes from the rules that were in force before.
+    // The judge says it started (so the route was read with the rule off) and waits for the test's word, given only
+    // after the rule changed: the change always lands while the judge runs.
     user("main-ask", "off");
-    user("judge", "sleep 3");
+    let marks = std::env::temp_dir().join(format!("coord-race-{}", std::process::id()));
+    fs::create_dir_all(&marks).unwrap();
+    let (started, go) = (marks.join("started"), marks.join("go"));
+    user(
+        "judge",
+        &format!(
+            "touch '{}'; until [ -f '{}' ]; do sleep 0.1; done",
+            started.display(),
+            go.display()
+        ),
+    );
     let raced = std::thread::scope(|scope| {
         let asked = scope.spawn(merge);
-        thread::sleep(Duration::from_millis(1000));
+        wait("the judge did not start", || started.exists());
         user("main-ask", "on");
+        fs::write(&go, "").unwrap();
         asked.join().unwrap()
     });
+    let _ = fs::remove_dir_all(&marks);
     assert!(raced["Ok"]["tasks"].is_array(), "{raced}");
     let listed = task(owner, json!({"operation":"list","project":proj}));
     assert!(listed["Ok"]["tasks"][0]["merge"].is_null(), "{listed}");
@@ -1080,6 +1123,18 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
             .as_str()
             .is_some_and(|e| e.contains("stopped at 07:00")),
         "{refused}"
+    );
+    // Every way a seat starts: a plain start in the place, outside any task's worktree, too.
+    let plain = raw(
+        &home,
+        &token,
+        json!({"op":"start","session":{"account":null,"kind":"claude","project":proj,"worktree":false,"label":"Scout","args":[],"model":null,"effort":null,"resume":null}}),
+    );
+    assert!(
+        plain["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("stopped at 07:00")),
+        "{plain}"
     );
     assert!(task(&token, json!({"operation":"direction","text":"Again"}))["Err"].is_string());
     assert!(user(json!({"operation":"direction-drop"}))["Ok"].is_object());

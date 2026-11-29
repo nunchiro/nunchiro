@@ -10663,6 +10663,7 @@ fn approved_arguments_reach_owner_starts_only() {
 
 // Ticket 1002 lane 1: the Home seat lock's tests (kept apart: this file passed the publish scan's 1 MiB line).
 mod advance_start_tests; // ticket 1081 part B security round
+mod budget_tests; // a goal run's and a day's budget
 mod gap_tests; // the gap rule
 mod home_lock_tests;
 mod home_tests; // text left in the terminal comes home

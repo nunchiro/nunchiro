@@ -651,9 +651,16 @@ impl Sessions {
             .as_ref()
             .filter(|(t, _)| lead.is_some() && t.lead == lead)
             .map(|(_, cwd)| cwd.clone());
-        // A goal run's gate holds for a start in a task's worktree too, as for `task staff`.
-        if let Some(task) = seat_in.as_deref().and_then(|cwd| ledger.of_worktree(cwd)) {
-            crate::ledger::goal::seat_gate(&ledger.place(&task.place), queue::now_ms())?;
+        // A goal run's gate, and a spent day's, hold for every agent start: in a task's worktree (as for `task staff`),
+        // anywhere in the place, the caller's own place, and a resume alike.
+        if launch.start.kind != AgentKind::Shell {
+            let in_task = ledger.of_worktree(&launch.cwd).map(|t| t.place);
+            let project =
+                fs::canonicalize(&launch.project).unwrap_or_else(|_| launch.project.clone());
+            let own = self.session_place(&caller.id).ok();
+            for place in [in_task, Some(project), own].into_iter().flatten() {
+                crate::ledger::budget::agent_gate(&ledger.place(&place), queue::now_ms())?;
+            }
         }
         let read_only = self.task_start_gate(&ledger, launch, in_task.as_ref())?;
         // Codex security look P2: the line is the audit of the start, so it is written first and a refused write

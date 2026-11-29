@@ -2212,3 +2212,59 @@ fn openers_hold_a_new_seat_by_who_opens_it() {
     assert_eq!(who(Opener::Fresh(None)), None);
     assert_eq!(who(Opener::Undo("old", "seat")), None);
 }
+
+/// A terminal in line mode holds at most 1024 bytes per line (macOS `MAX_CANON`): a brief line past it is cut, and the
+/// lines after it never arrive (a merged outward line of 1145 bytes stalled a seat's whole brief once). Every brief
+/// line, for every seat kind, place (a project lead with its rules set) and Home seat mode, with and without a task,
+/// stays under it.
+#[test]
+fn every_brief_line_fits_a_terminal_line() {
+    use crate::home_lock::Mode;
+    let home = home();
+    let team = Team::open(&home);
+    let project = home.join("alpha");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(project).unwrap();
+    let ledger = crate::ledger::Ledger::open(&home);
+    ledger
+        .set_place(&project, Some("strict"), Some("edits"), Some(true))
+        .unwrap();
+    ledger.set_ask_merge(&project, true).unwrap();
+    let seats = [
+        Teammate {
+            lead: true,
+            ..mate("Chief", None)
+        },
+        mate("Inbox", None),
+        Teammate {
+            lead: true,
+            ..mate("Main", Some(project.clone()))
+        },
+        mate("Reviewer", Some(project.clone())),
+        Teammate {
+            kind: AgentKind::Codex,
+            ..mate("Coder", Some(project.clone()))
+        },
+    ];
+    for t in seats {
+        team.save(None, t).unwrap();
+    }
+    let all = team.list().unwrap();
+    assert_eq!(all.len(), 5);
+    for t in &all {
+        for mode in [Mode::Ask, Mode::AcceptEdits, Mode::Full, Mode::FullShell] {
+            for task in [None, Some("Plan the day.")] {
+                let (_, _, brief, _) = team.brief_seat(&t.id, task, mode).unwrap();
+                for line in brief.lines() {
+                    assert!(
+                        line.len() < 1024,
+                        "{} ({mode:?}): a {}-byte brief line: {line}",
+                        t.name,
+                        line.len()
+                    );
+                }
+            }
+        }
+    }
+    fs::remove_dir_all(home).unwrap();
+}

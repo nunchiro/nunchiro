@@ -44,7 +44,7 @@
   padding: 14px var(--sp-16) 14px 18px;
   border-radius: var(--r-12);
   background: var(--raised);
-  box-shadow: var(--shadow-card), inset 3px 0 0 var(--light-warn);
+  box-shadow: var(--shadow-warn-card);
 }
 .to-hd {
   display: flex;
@@ -149,7 +149,7 @@
 .to-kbd {
   padding: 1px 5px;
   border: 1px solid color-mix(in srgb, var(--on-primary) 55%, transparent);
-  border-radius: var(--r-4, 4px);
+  border-radius: var(--r-4);
   font: var(--fs-11) var(--font-ui);
 }
 /* A turnover line or card in a chat with no row yet stands in place of the empty chat's headline. */

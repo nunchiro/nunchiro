@@ -492,6 +492,9 @@ impl Team {
                 all.push(next.clone());
             }
         }
+        // A bot made the lead now (the "Give it a bot…" path among them) coordinates its place: a session the user
+        // named the coordinator gives the role to it.
+        let new_lead = next.lead && !self.list()?.iter().any(|t| t.id == next.id && t.lead);
         // One lead per place: making this one the lead takes the role from the place's earlier lead.
         if next.lead {
             for t in all.iter_mut() {
@@ -502,6 +505,16 @@ impl Team {
         }
         self.ensure_files(&next)?;
         self.write_bots(&all, face.map(|face| (next.id.as_str(), face)))?;
+        if new_lead && let Some(home) = self.dir.parent() {
+            let place = next.project.clone().unwrap_or_else(|| self.home());
+            let ledger = crate::ledger::Ledger::open(home);
+            if ledger.coordinator(&place).is_some() {
+                ledger.set_rule(&place, |p| {
+                    p.coordinator = None;
+                    Ok(())
+                })?;
+            }
+        }
         Ok(all)
     }
 
@@ -609,6 +622,13 @@ impl Team {
         let first = self.first(&mate.id);
         let over = first.as_ref().is_some_and(|f| f.wrote);
         let first = first.filter(|f| task.is_none() && !f.wrote);
+        // A project lead's rules are the user's switchboard, in words (`ledger::rule_sentences`).
+        let rules = match (&mate.project, self.dir.parent()) {
+            (Some(p), Some(home)) if mate.lead => {
+                crate::ledger::rule_sentences(&crate::ledger::Ledger::open(home).place(p), p)
+            }
+            _ => String::new(),
+        };
         let prompt = brief_text(
             &mate,
             &self.memory(&mate.id),
@@ -620,6 +640,7 @@ impl Team {
                 "[cut here: the file is longer, over the 6 KB a brief quotes; read it for the rest, and tidy it when the user asks]",
             ),
             &others,
+            &rules,
             &brief_end(task, first.as_ref(), &self.soul(&mate.id)),
         );
         // Ticket 990 slice h: the notes the user accepted that this teammate reads (about the user, its place's, and
@@ -844,6 +865,7 @@ fn brief_end(task: Option<&str>, first: Option<&First>, soul: &Path) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // the brief's parts, each read by its caller
 fn brief_text(
     t: &Teammate,
     memory: &Path,
@@ -851,6 +873,7 @@ fn brief_text(
     mem: &str,
     user_facts: &str,
     others: &[&Teammate],
+    rules: &str,
     last: &str,
 ) -> String {
     // Ticket 990: who leads and who is led. A lead reads its team with each one's job; the others read who leads.
@@ -867,16 +890,19 @@ fn brief_text(
                 .join("\n")
         };
         let work = if t.project.is_some() {
-            "- The user talks to you; you run the project's work. Split a task into parts that touch different files, make one worktree per part and start a worker in it (`nunchiro skill get orchestration` has the steps, the brief and report templates and the review prompt).\n\
-             - Do not edit files in the main checkout yourself: you plan, brief, review and merge. A one-line fix is still a worker's or the user's.\n\
-             - Answer your workers' questions yourself when the project's rules or the user's words settle them. Ask the user only what the user must decide (goals, scope, a merge), one question at a time, and pass the answer on.\n\
-             - Keep one board card per part (`nunchiro board`), so the user sees who works and who waits."
+            format!(
+                "- The user talks to you; you coordinate the project's work. How you plan and split it is yours (`nunchiro skill get orchestration` has steps and templates if you want them).\n\
+                 - The user's rules here (Settings > Team > How this place works): {rules}\n\
+                 - Answer your workers' questions yourself when the project's rules or the user's words settle them. Ask the user only what the user must decide (goals, scope, a merge), one question at a time, and pass the answer on.\n\
+                 - Keep one board card per part (`nunchiro board`), so the user sees who works and who waits."
+            )
         } else {
             "- The user talks to you; you run the Home assistants. Pass each request to the assistant whose job covers it, collect what they report, and give the user one short answer.\n\
              - Ask the user only what the user must decide, one question at a time, and pass the answer on.\n\
              - Do a small thing yourself when no assistant's job covers it.\n\
              - Which project needs the user, and every number you give: `nunchiro task digest` and `nunchiro task list --all-places`, run now. You read other projects; you change nothing there (a goal for a project's lead goes through the user's card: `nunchiro task goal`).\n\
              - A question for the user is never a line in your chat: ask it with your question tool, so it is a card that waits for them."
+                .to_string()
         };
         // Ticket 1002 lane 4: the chief of staff's mail and calendar duties, for a Claude Home lead only (the seat
         // lock that backs them is Claude-only in v1).
@@ -1339,7 +1365,7 @@ pub(crate) fn open_seat(
     if let Opener::Lead(caller) = &opener
         && sessions.lead_may_open(caller, &mate.name)? != mate.id
     {
-        return Err("only the lead of a place opens its teammates".into());
+        return Err("only the coordinator of a place opens its teammates".into());
     }
     // Still idle and at another level: the old seat ends, but only once the new one runs (a start can still fail
     // here: an approval taken back, an account, the spawn), and in this same lock.
@@ -1753,6 +1779,8 @@ pub fn window(
             bots: team.bots()?,
             home: team.home(),
             made,
+            coordinators: crate::ledger::Ledger::open(home).coordinator_map(),
+            gone: crate::ledger::Ledger::open(home).coordinators_gone(),
         })
     };
     let listed = |teammates: Vec<Teammate>| listed_with(teammates, None);

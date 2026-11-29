@@ -61,6 +61,7 @@ import { YOU_SPACE } from '../pane/browser/view/spaces';
 import { Icon as WidgetIcon } from '../layout/icons';
 import { teamWaiting } from '../tree/decisions';
 import { LevelChip } from '../lead/level'; // ticket 992
+import { coordinates, CoordinatorBadge, CoordinatorLine } from '../lead/coordinator'; // lead structure F1
 import { kindOf } from '../layout/model';
 import { useScrollKeep } from './scrollKeep';
 import { useSplitGlue } from '../split/useSplitGlue';
@@ -617,6 +618,9 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
             {placeText(current)} · {current.kind === 'shell' ? t('firstrun.shell') : current.kind} · {t(statusKey(current))}
             {firstChat && ` · ${t('bots.first.tag')}`}
           </span>
+          {/* Lead structure F1: the coordinator's badge; the session's own name stays as the user named it. A lead bot's
+              seat already says Lead beside its name. */}
+          {!leadMate && coordinates(team, sessions, current) && <CoordinatorBadge t={t} />}
           {/* ticket 162: the agent CLIs update themselves (Claude Code 4 times in a week), and the core marks any version
               it has not been tested with; the line stays the same across updates, the exact version is in its tooltip. */}
           {current.untested && (
@@ -663,12 +667,28 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           )}
           {/* v1a-08: per-session notification level */}
           <NotifyLevel t={t} session={current.id} label={sessionName(current)} level={notify.levels[current.id] ?? 'all'} onChange={notify.setLevel} />
+          {/* Lead structure F1: the session's ⋯ menu, the same context menu the tree row and the tab open (surface `head`). */}
+          <button
+            type="button"
+            className="hbtn hmore"
+            aria-label={t('lead.coord.menu')}
+            aria-haspopup="menu"
+            data-menu="head"
+            data-menu-session={current.id}
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              e.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.right - 280, clientY: r.bottom + 4 }));
+            }}
+          >
+            <Icon name="kebab-horizontal" size={14} />
+          </button>
         </div>
       )}
       {current && (current.side_chat || sideChats.includes(current.id)) && <SideChat id={current.id} t={t} />}
       {/* V2-5b: its own row above the pane, so it covers nothing */}
       <ProblemCard t={t} core={core} session={current ?? null} connected={connected} onReplaced={(old, next) => (setTabs((t) => t.map((x) => (x === old ? next.id : x)).filter((x, i, a) => a.indexOf(x) === i)), setActive((a) => (a === old ? next.id : a)))} onOpen={(s) => open(s.id)} />
       <LimitBand t={t} core={core} session={current ?? null} />
+      {current && <CoordinatorLine t={t} session={current} team={team} />}
       <SplitHost
         t={t}
         session={current}

@@ -12167,3 +12167,65 @@ fn the_closed_row_bound_spares_held_and_loading_rows() {
     core.stop().unwrap();
     fs::remove_dir_all(home).unwrap();
 }
+
+/// Any session can coordinate: the session the user names decides for its place (it makes, staffs and merges tasks) and
+/// the sessions it starts are its team. A place's lead bot coordinates while the user names no session (places from
+/// before the setting keep working), and a bot made the lead later takes the role back.
+#[test]
+fn the_users_coordinator_decides_and_an_old_lead_still_does() {
+    let (mut core, launches, [coordinator, worker, _, other]) = family("coordinator");
+    let place = fs::canonicalize(&core.home).unwrap();
+    let team = crate::team::Team::open(&core.home);
+    let mate = |name: &str| crate::team::Teammate {
+        id: String::new(),
+        name: name.into(),
+        job: "Leads.".into(),
+        kind: AgentKind::Claude,
+        model: None,
+        effort: None,
+        project: Some(place.clone()),
+        lead: true,
+        level: None,
+        level_max: None,
+        next_level: None,
+        agent: None,
+    };
+    let lead = team.save(None, mate("Ori")).unwrap()[0].id.clone();
+    core.entries.get_mut(&other.id).unwrap().meta.teammate = Some(lead.clone());
+    let decides = |core: &Sessions, c: &crate::grants::Caller| {
+        core.task_caller(Some(c), None).unwrap().decides
+    };
+    // Before the user names a coordinator: the lead bot's seat decides, as it did before the setting.
+    assert!(decides(&core, &other));
+    assert!(!decides(&core, &coordinator));
+    assert_eq!(core.coordinator_key(&place), Some(lead.clone()));
+    // The user names a plain session: it decides, its started sessions are its team, the lead bot's seat no longer decides.
+    let ledger = crate::ledger::Ledger::open(&core.home);
+    ledger
+        .set_rule(&place, |p| {
+            p.coordinator = Some(coordinator.id.clone());
+            Ok(())
+        })
+        .unwrap();
+    assert!(decides(&core, &coordinator));
+    assert!(!decides(&core, &other));
+    assert!(!decides(&core, &worker));
+    let who = core.task_caller(Some(&worker), None).unwrap();
+    assert_eq!(who.lead.as_deref(), Some(coordinator.id.as_str()));
+    assert_eq!(who.place.as_deref(), Some(place.as_path()));
+    assert_eq!(core.seat_of(&coordinator.id), Some(coordinator.id.clone()));
+    assert_eq!(core.coordinator_key(&place), Some(coordinator.id.clone()));
+    assert!(
+        core.lead_may_open(&other, "Ori")
+            .unwrap_err()
+            .contains("only the coordinator")
+    );
+    // The user's own request names the coordinator as the place's lead.
+    let owner = core.task_caller(None, Some(&place)).unwrap();
+    assert_eq!(owner.lead.as_deref(), Some(coordinator.id.as_str()));
+    // A bot made the lead now takes the role back.
+    team.save(None, mate("Nia")).unwrap();
+    assert_eq!(ledger.coordinator(&place), None);
+    assert!(!decides(&core, &coordinator));
+    end_family(core, launches);
+}

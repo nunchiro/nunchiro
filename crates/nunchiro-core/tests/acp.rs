@@ -1317,3 +1317,45 @@ fn bundle_358_ops_are_refused_to_a_session() {
         );
     }
 }
+
+/// The window's composer types into an ACP session as into any other: `send_text` with `composer`, then one Enter
+/// `send_keys`. An ACP agent has no terminal, so the words go as one prompt through the ACP send path and the Enter
+/// after them is taken as sent. A plain `send_text` (no composer) and a second Enter keep today's refusal.
+#[test]
+fn acp_composer_text_is_one_prompt_and_its_enter_is_taken() {
+    let core = Core::new("acpcomp", FAKE);
+    let id = started(&core);
+    let text = "Design it with me first, every settings page";
+    let sent = core.raw(json!({"op":"send_text","id":id,"text":text,"seen":[],"composer":true}));
+    assert!(sent["Ok"].is_object(), "the composer's words: {sent}");
+    let enter =
+        core.raw(json!({"op":"send_keys","id":id,"keys":["enter"],"seen":[],"composer":true}));
+    assert!(enter["Ok"].is_object(), "its Enter: {enter}");
+    let prompts = wait_until("the composer's prompt", STALL, || {
+        let got: Vec<String> = core
+            .logged("session/prompt")
+            .iter()
+            .map(|m| {
+                m["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect();
+        let mark = got.len().to_string();
+        ((!got.is_empty()).then_some(got), mark)
+    });
+    assert_eq!(prompts, [text], "one prompt, the words as typed");
+    // Not from the composer, and an Enter with no words before it: refused as before.
+    let plain = core.raw(json!({"op":"send_text","id":id,"text":"x"}));
+    assert_eq!(plain["Err"], "session is not running", "{plain}");
+    let lone =
+        core.raw(json!({"op":"send_keys","id":id,"keys":["enter"],"seen":[],"composer":true}));
+    assert!(lone["Err"].is_string(), "{lone}");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        core.logged("session/prompt").len(),
+        1,
+        "nothing more reached the agent"
+    );
+}

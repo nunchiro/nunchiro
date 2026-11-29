@@ -1,0 +1,17 @@
+{
+ "not a memory request": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
+ "memory belongs to a bot: only a bot's seat reads or writes it": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
+ "usage: nunchiro memory add|forget|read": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
+ "not a bot id": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
+ "a topic name has 1 to {} lowercase letters, digits and dashes, like mail-rules": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
+ "one fact per line: add each line by itself": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
+ "a memory line has 1 to {} characters": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
+ "a memory line is one line of text; Nunchiro adds the date and the source": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
+ "this looks like a secret (a key, a token or a password): memory never keeps one": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
+ "{} proposals already wait for the user's look; nothing more is kept until then": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
+ "no such proposal": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
+ "say which line: its text, or words only that line holds": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
+ "no topic file {}": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes",
+ "no such saved copy": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip",
+ "not a session id": "agent: only a bot's seat sends `nunchiro memory add|forget|read` with these fields; the Memory tab sends its own fixed changes"
+}

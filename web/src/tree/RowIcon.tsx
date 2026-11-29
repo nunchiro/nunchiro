@@ -1,5 +1,6 @@
 // TREEROWS: the row icons (GitHub-style outline, stroke 2, round caps, currentColor) and the row pieces that render
 // without the sidebar's state, so a spec can render them node side. Paths are the approved mockup's (v2-8a-d).
+import { StrokeIcon } from '../settings/shell/NavIcon';
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import type { RowState } from '../tree';
 import { enT, type T } from './state';
@@ -126,6 +127,8 @@ export interface WtRowProps {
   jumpKey?: string;
   /** Ticket 990: a tag after the name (a Home lead's "Lead") and a quiet word before the icon ("not running"). */
   tag?: string;
+  /** Lead structure F1: the row's session coordinates its project (the flag mark). */
+  flag?: boolean;
   note?: string;
   /** Ticket 992: a seat's session, for its level's bars at the row's quiet end; ticket 994: with the model and effort it
    *  runs after them. */
@@ -163,7 +166,7 @@ function Elapsed({ since }: { since: number }) {
 
 /** One worktree row: its state dot (design book), name, optional `#53`, the 11 px state word (ticket 1041, owner 11-22: "needs you",
  *  "failed", "Limit"; a working row's word is its age), one icon; the tooltip and the label keep the whole words. */
-export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpen, menu = 'tree', menuTitle, since, jumpKey, tag, note, seat, cacheIds, t = enT }: WtRowProps) {
+export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpen, menu = 'tree', menuTitle, since, jumpKey, tag, flag, note, seat, cacheIds, t = enT }: WtRowProps) {
   const [tap, setTap] = useState(false); // touch has no hover or focus ring: a tap shows the tooltip until the next tap elsewhere
   const [off, setOff] = useState(false); // Escape hides it until the pointer or focus comes back
   const [hot, setHot] = useState(false); // pointer or focus is on the row: Escape is listened for on the window, as the app's tooltip does
@@ -233,6 +236,12 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
           </span>
         )}
       </span>
+      {/* Lead structure F1: this session coordinates its project (lead/coordinator.tsx `coordinates`). */}
+      {flag && (
+        <span className="coord-flag" role="img" aria-label={t('lead.coord.badge')} data-tip={t('lead.coord.badge')}>
+          <StrokeIcon name="flag" size={11} />
+        </span>
+      )}
       {/* Design book (tree rows): every light has its word on the right. Needs you, failed and "Limit" in the word slot;
           working its elapsed time (tabular, ticking); idle, stale and done their word and how long ago. Exit codes do not
           reach the window, so failed says the word alone. */}

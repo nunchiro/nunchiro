@@ -1,0 +1,55 @@
+//! A place's defaults (`Place::default`) and the serde helpers its fields name.
+use super::*;
+
+/// The choices of `Place.turn_budget` (0: no budget), and its default.
+pub const TURN_BUDGETS: [u32; 4] = [100, 150, 300, 0];
+pub(super) const TURN_BUDGET: u32 = 150;
+pub(super) fn budget_default() -> u32 {
+    TURN_BUDGET
+}
+pub(super) fn is_budget_default(b: &u32) -> bool {
+    *b == TURN_BUDGET
+}
+pub(super) fn card() -> String {
+    "card".into()
+}
+pub(super) fn is_card(u: &String) -> bool {
+    u == "card"
+}
+/// The hidden safety limit: the live seats of one place (its tasks' seats and leads) past which no seat opens, the
+/// lead's nor the core's. A stop against runaway loops, not a speed setting: no user setting, no agent op. How much
+/// runs at once comes from one writer per task (`writer_free`).
+pub const SAFETY_LIMIT: usize = 16;
+pub(super) fn on() -> bool {
+    true
+}
+pub(super) fn is_on(auto: &bool) -> bool {
+    *auto
+}
+impl Default for Place {
+    fn default() -> Self {
+        Self {
+            way: "team".into(),
+            seats: "ask".into(),
+            auto: true,
+            account: None,
+            ask_merge: false,
+            ask_main: true,
+            coordinator: None,
+            coordinator_gone: None,
+            judge: None,
+            review_paths: vec![],
+            unattended: card(),
+            small_fixes: true,
+            reviewer_family: true,
+            turn_budget: TURN_BUDGET,
+            context_handover: crate::team::turnover::CONTEXT_DEFAULT,
+            run_budget: budget::run_default(),
+            day_budget: budget::day_default(),
+            day: None,
+            direction: None,
+            trusted: None,
+            judge_found: None,
+        }
+    }
+}

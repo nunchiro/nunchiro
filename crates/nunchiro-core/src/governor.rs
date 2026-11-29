@@ -3,8 +3,8 @@
 //! PreToolUse hook (`nunchiro hook mac`), which asks here and waits ("Waiting for the Mac", first in, first out); its
 //! PostToolUse hook (`nunchiro hook mac --done`) frees the slot. Reading, editing and chat never wait.
 //!
-//! Heavy is a fixed list (cargo, xcodebuild, pnpm, npm or yarn build and test, tsc, playwright) plus what this Mac saw
-//! run long before (`OBSERVED`). The slots follow the core's CPU count, and one under memory pressure. The user alone
+//! Heavy is a fixed list (cargo, xcodebuild, pnpm, npm or yarn build and test, tsc, playwright) plus the exact commands
+//! this Mac saw run long in the last two weeks (`OBSERVED`). The slots follow the core's CPU count, and one under memory pressure. The user alone
 //! lets a waiting job run now, or keeps a place to one heavy job at a time (`Place.one_heavy`); an agent never jumps
 //! the line. A seat that waits here is not stalled (`Sessions::seat_facts`).
 use std::{
@@ -19,8 +19,10 @@ const LONG_MS: u64 = 90_000;
 const GONE_MS: u64 = 30_000;
 /// A slot whose release never came (the agent was stopped mid-command) is freed after this long.
 const LEASE_MS: u64 = 2 * 60 * 60_000;
-/// Commands remembered as heavy, newest last.
+/// Commands remembered as heavy, newest last; each for this many days after it last ran long, and at most this long.
 const OBSERVED_KEPT: usize = 50;
+const OBSERVED_DAYS: u64 = 14;
+const OBSERVED_LEN: usize = 500;
 const OBSERVED: &str = "mac-heavy.json";
 
 /// One `Bash` call of a seat: its session, the subagent that made it ("" the session's own), the agent's own call id,
@@ -55,24 +57,62 @@ pub enum Turn {
     Wait(usize),
 }
 
-/// The short key of a command: its first two words after any `cd ... &&` and `VAR=value` prefixes.
+/// A command as this Mac remembers it: after any `cd ... &&` prefix and `VAR=value` words, with its spaces made single.
+/// Only an exact repeat of a long run counts as heavy again.
 pub fn key_of(command: &str) -> String {
     let segment = command
         .split("&&")
         .map(str::trim)
-        .find(|s| !s.starts_with("cd ") && !s.is_empty())
-        .unwrap_or("");
+        .skip_while(|s| s.starts_with("cd ") || s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" && ");
     segment
         .split_whitespace()
-        .filter(|w| !w.contains('=') || w.starts_with('-'))
-        .take(2)
+        .skip_while(|w| w.contains('=') && !w.starts_with('-'))
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-/// Whether `command` is heavy work: a part of it is on the list, or this Mac saw its key run long (`observed`).
+/// The command's own words: a heredoc's body (the lines after the first) and the text inside quotes are left out, so
+/// `git commit -m "cargo test"` or a script fed on stdin is not read as a build.
+fn plain(command: &str) -> String {
+    let first = if command.contains("<<") {
+        command.lines().next().unwrap_or("")
+    } else {
+        command
+    };
+    let mut out = String::new();
+    let mut quote = None;
+    for c in first.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '\'' || c == '"' => quote = Some(c),
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+/// Asking a tool about itself is light, whatever the tool.
+const ABOUT: [&str; 8] = [
+    "--version",
+    "--help",
+    "-v",
+    "-V",
+    "-h",
+    "help",
+    "--list",
+    "-list",
+];
+
+/// Whether `command` is heavy work: a part of it is on the list, or this Mac saw it run long (`observed`).
 pub fn heavy(command: &str, observed: &[String]) -> bool {
-    let parts = command
+    if observed.iter().any(|k| *k == key_of(command)) {
+        return true;
+    }
+    let plain = plain(command);
+    let parts = plain
         .split(['&', '|', ';', '\n'])
         .map(str::trim)
         .filter(|p| !p.is_empty());
@@ -86,6 +126,9 @@ pub fn heavy(command: &str, observed: &[String]) -> bool {
             .map(|w| w.rsplit('/').next().unwrap_or(w))
             .unwrap_or("");
         let rest = &words[1.min(words.len())..];
+        if rest.iter().any(|w| ABOUT.contains(w)) {
+            continue;
+        }
         let has = |set: &[&str]| rest.iter().take(3).any(|w| set.contains(w));
         let listed = match program {
             "cargo" => has(&[
@@ -97,7 +140,7 @@ pub fn heavy(command: &str, observed: &[String]) -> bool {
             "swift" => has(&["build", "test"]),
             _ => false,
         };
-        if listed || observed.iter().any(|k| *k == key_of(part)) {
+        if listed {
             return true;
         }
     }
@@ -132,20 +175,29 @@ fn pressure() -> i32 {
     if rc == 0 { level } else { 1 }
 }
 
-/// The commands this Mac saw run long, from `home`.
-pub fn observed(home: &Path) -> Vec<String> {
+/// The commands this Mac saw run long in the last `OBSERVED_DAYS`, from `home`.
+pub fn observed(home: &Path, now: u64) -> Vec<String> {
+    seen_long(home)
+        .into_iter()
+        .filter(|(_, at)| now.saturating_sub(*at) < OBSERVED_DAYS * 86_400_000)
+        .map(|(key, _)| key)
+        .collect()
+}
+/// Each remembered command with the time it last ran long (ms).
+fn seen_long(home: &Path) -> Vec<(String, u64)> {
     crate::store::open_regular(&home.join(OBSERVED))
         .and_then(|f| crate::store::read_capped(f, 64 << 10))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
 }
-fn remember(home: &Path, key: &str) {
-    let mut all = observed(home);
-    if key.is_empty() || all.iter().any(|k| k == key) {
+fn remember(home: &Path, key: &str, now: u64) {
+    if key.is_empty() || key.len() > OBSERVED_LEN {
         return;
     }
-    all.push(key.to_string());
+    let mut all = seen_long(home);
+    all.retain(|(k, at)| k != key && now.saturating_sub(*at) < OBSERVED_DAYS * 86_400_000);
+    all.push((key.to_string(), now));
     let from = all.len().saturating_sub(OBSERVED_KEPT);
     let _ = crate::store::atomic_write(
         &home.join(OBSERVED),
@@ -169,7 +221,7 @@ pub struct Ask<'a> {
 /// A seat's `Bash` call asks to run (and asks again while it waits). `live`: whether a session is still running;
 /// `one`: whether a place runs one heavy job at a time (`Place.one_heavy`).
 pub fn ask(a: &Ask, live: &dyn Fn(&str) -> bool, one: &dyn Fn(&Path) -> bool) -> Turn {
-    let observed = observed(a.home);
+    let observed = observed(a.home, a.now);
     let Ok(mut lines) = LINES.lock() else {
         return Turn::Go;
     };
@@ -247,7 +299,7 @@ pub fn done(home: &Path, session: &str, call: &str, now: u64) {
             .map(|(key, _)| key)
     };
     if let Some(key) = long {
-        remember(home, &key);
+        remember(home, &key, now);
     }
 }
 
@@ -265,14 +317,15 @@ pub fn run_now(home: &Path, session: &str) -> usize {
     n
 }
 
-/// Where `session` waits in line (1: next) and the command's key, while it does.
-pub fn waiting(home: &Path, session: &str) -> Option<(usize, String)> {
+/// Where `session` waits in line (1: next) and the command's key, while it does: its hook asked within `GONE_MS`.
+/// Waiters whose hook stopped asking are not counted ahead of it. The caller checks that the session itself is live.
+pub fn waiting(home: &Path, session: &str, now: u64) -> Option<(usize, String)> {
     let lines = LINES.lock().ok()?;
-    let line = lines.get(home)?;
-    line.waiting
-        .iter()
-        .position(|j| j.session == session)
-        .map(|i| (i + 1, line.waiting[i].key.clone()))
+    let fresh: Vec<&Job> = (lines.get(home)?.waiting.iter())
+        .filter(|j| now.saturating_sub(j.seen) < GONE_MS)
+        .collect();
+    let i = fresh.iter().position(|j| j.session == session)?;
+    Some((i + 1, fresh[i].key.clone()))
 }
 
 #[cfg(test)]
@@ -326,11 +379,19 @@ mod tests {
             "rg cargo",
             "cargo --version",
             "pnpm install",
+            "cargo build --help",
+            "xcodebuild -list",
+            "npx tsc -v",
+            "git commit -m \"run cargo test; pnpm build\"",
+            "echo 'cargo test'",
+            "cat > notes.md <<'EOF'\ncargo test\npnpm build\nEOF",
         ] {
             assert!(!heavy(light, &none), "{light}");
         }
-        assert_eq!(key_of("cd web && FOO=1 make e2e -j4"), "make e2e");
-        assert!(heavy("make e2e", &["make e2e".into()]));
+        assert_eq!(key_of("cd web && FOO=1  make e2e   -j4"), "make e2e -j4");
+        let seen = ["make e2e -j4".to_string()];
+        assert!(heavy("cd web && make e2e -j4", &seen), "an exact repeat");
+        assert!(!heavy("make e2e", &seen), "only an exact repeat");
     }
 
     /// One slot: the second heavy job waits until the first is done; a light command never waits.
@@ -342,7 +403,7 @@ mod tests {
         assert_eq!(ask(&a, &LIVE, &AUTO), Turn::Go);
         let b = asking(&h, "s2", "pnpm build", &p, 2);
         assert_eq!(ask(&b, &LIVE, &AUTO), Turn::Wait(1));
-        assert_eq!(waiting(&h, "s2"), Some((1, "pnpm build".into())));
+        assert_eq!(waiting(&h, "s2", 2), Some((1, "pnpm build".into())));
         assert_eq!(
             ask(&asking(&h, "s3", "git status", &p, 3), &LIVE, &AUTO),
             Turn::Go
@@ -350,7 +411,7 @@ mod tests {
         assert_eq!(ask(&b, &LIVE, &AUTO), Turn::Wait(1), "still full");
         done(&h, "s1", "c1", 4);
         assert_eq!(ask(&b, &LIVE, &AUTO), Turn::Go, "a slot freed");
-        assert_eq!(waiting(&h, "s2"), None);
+        assert_eq!(waiting(&h, "s2", 4), None);
         std::fs::remove_dir_all(h).unwrap();
     }
 
@@ -428,8 +489,39 @@ mod tests {
             Turn::Go
         );
         done(&h, "s1", "c1", 1 + LONG_MS);
-        assert_eq!(observed(&h), ["make e2e"]);
-        assert!(heavy("make e2e", &observed(&h)));
+        assert_eq!(observed(&h, 2 + LONG_MS), ["make e2e"]);
+        assert!(heavy("make e2e", &observed(&h, 2 + LONG_MS)));
+        let later = 1 + LONG_MS + OBSERVED_DAYS * 86_400_000;
+        assert!(
+            observed(&h, later).is_empty(),
+            "two weeks later it is light again"
+        );
+        std::fs::remove_dir_all(h).unwrap();
+    }
+
+    /// A waiter whose hook stopped asking (Esc, a crash, a stopped seat) no longer reads as waiting, and is not
+    /// counted ahead of one that still asks.
+    #[test]
+    fn a_hook_that_stopped_asking_is_not_waiting() {
+        let h = home("gone");
+        let p = PathBuf::from("/p");
+        assert_eq!(
+            ask(&asking(&h, "s1", "cargo test", &p, 1), &LIVE, &AUTO),
+            Turn::Go
+        );
+        assert_eq!(
+            ask(&asking(&h, "s2", "cargo test", &p, 2), &LIVE, &AUTO),
+            Turn::Wait(1)
+        );
+        assert_eq!(
+            ask(&asking(&h, "s3", "cargo test", &p, 3), &LIVE, &AUTO),
+            Turn::Wait(2)
+        );
+        assert_eq!(waiting(&h, "s2", 2 + GONE_MS), None, "s2 stopped asking");
+        assert_eq!(
+            waiting(&h, "s3", 2 + GONE_MS),
+            Some((1, "cargo test".into()))
+        );
         std::fs::remove_dir_all(h).unwrap();
     }
 }

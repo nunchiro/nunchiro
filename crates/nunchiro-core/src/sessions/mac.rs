@@ -100,7 +100,11 @@ impl Sessions {
     /// A session's attention as the window sees it: the queue's, and its place in the Mac's line while it waits there.
     pub(super) fn attention_of(&self, id: &str) -> queue::Attention {
         let mut a = self.queue.attention(id);
-        a.mac_wait = crate::governor::waiting(&self.home, id).map(|(n, _)| n as u32);
+        // A hook that ended (Esc, a crash, a stopped seat) stops asking: its seat no longer reads as waiting.
+        let live = self.entries.get(id).is_some_and(|e| e.agent_live()) && a.working;
+        a.mac_wait = (crate::governor::waiting(&self.home, id, queue::now_ms()))
+            .filter(|_| live)
+            .map(|(n, _)| n as u32);
         a
     }
 }

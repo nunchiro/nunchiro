@@ -454,8 +454,8 @@ Claude call with such a field is refused, not asked, as a Codex one is; the agen
 "allow anyway". Calls that are not outward are unchanged.
 Heavy work waits its turn on this Mac. With Nunchiro's hooks on, every Claude session's `Bash` call passes
 `nunchiro hook mac` first: a build or test suite (`cargo build`, `test`, `check`, `clippy` and the like, `xcodebuild`,
-`swift build` or `test`, `tsc`, `playwright`, a package manager's `build` or `test`, and any command this Mac saw run
-for 90 seconds or more) waits in one line, first in first out, for a free slot: one for every five cores, one under
+`swift build` or `test`, `tsc`, `playwright`, a package manager's `build` or `test`, not their `--version` or
+`--help`, and the exact command this Mac saw run for 90 seconds or more in the last 14 days) waits in one line, first in first out, for a free slot: one for every five cores, one under
 memory pressure. Reading, editing, chat and other commands never wait. The seat shows "Waiting for the Mac" and its
 place in line, and a seat that waits there is not stalled. Only the owner lets it go at once (Run now on its Team
 card, `mac_run_now`); the place's `heavy one` keeps it to one heavy job at a time. The hook never refuses a call: a

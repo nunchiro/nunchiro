@@ -129,7 +129,7 @@ fn mate(home: &Path, name: &str, project: Option<PathBuf>) -> Teammate {
         .unwrap()
 }
 
-/// A fake Claude in raw mode: its input box (between two rules, with a faint suggested prompt, as Claude draws it), `/add-dir <folder>` with both questions (the cursor on "No, leave it out",
+/// A fake Claude in raw mode with bracketed paste on (a paste's markers are dropped): its input box (between two rules, with a faint suggested prompt, as Claude draws it), `/add-dir <folder>` with both questions (the cursor on "No, leave it out",
 /// then on "1. Yes, for this session"), the "Added" line; any other line is echoed as "got: <line>".
 const FAKE: &str = r#"#!/usr/bin/python3
 import os, sys, tty
@@ -137,6 +137,8 @@ if sys.argv[1:2] == ["--version"]:
     print("2.1.332 (Claude Code)"); sys.exit(0)
 tty.setraw(0)
 out = lambda s: (os.write(1, s.encode()))
+# As Claude Code does: bracketed paste on, so a long brief comes as one paste (the core waits for it to be read).
+out("\x1b[?2004h")
 box = lambda: out("\r\n" + "─" * 60 + "\r\n❯\u00a0\x1b[2mgive me today's brief\x1b[22m\r\n" + "─" * 60 + "\r\n")
 out("\x1b[2J\x1b[H"); box()
 line, state, folder, yes = "", None, "", False
@@ -144,7 +146,7 @@ def first():
     out("\x1b[2J\x1b[HAdding a new directory:\r\n " + folder + "\r\nThis session hasn't worked here before.\r\n\r\n"
         + ("  " if yes else "❯ ") + "No, leave it out\r\n" + ("❯ " if yes else "  ") + "Yes, add it\r\nEnter to confirm\r\n")
 while True:
-    data = os.read(0, 4096).decode(errors="replace")
+    data = os.read(0, 4096).decode(errors="replace").replace("\x1b[200~", "").replace("\x1b[201~", "")
     if not data: break
     if state == "first":
         if "\x1b[B" in data: yes = True; first()

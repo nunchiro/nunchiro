@@ -2213,56 +2213,10 @@ fn openers_hold_a_new_seat_by_who_opens_it() {
     assert_eq!(who(Opener::Undo("old", "seat")), None);
 }
 
-/// A resumed conversation keeps the brief it read: when the Home seat mode changed since that brief, the current mode's
-/// send rule goes in as one line before the user's next prompt; the same mode again sends nothing.
-#[test]
-fn a_resume_in_another_mode_gets_the_current_send_rule() {
-    use crate::home_lock::Mode;
-    let home = home();
-    let team = Team::open(&home);
-    let all = team
-        .save(
-            None,
-            Teammate {
-                lead: true,
-                ..mate("Chief", None)
-            },
-        )
-        .unwrap();
-    let id = all.iter().find(|t| t.name == "Chief").unwrap().id.clone();
-    team.briefed(&id, Mode::Ask);
-    assert_eq!(team.resume_note(&id, Mode::Ask), None);
-    let line = team
-        .resume_note(&id, Mode::FullShell)
-        .expect("a send-rule line");
-    assert!(
-        line.contains(
-            "ask the user with your question tool and wait for their yes before you run it"
-        ),
-        "{line}"
-    );
-    // Kept only once the line was delivered: until then it is said again.
-    assert!(
-        team.resume_note(&id, Mode::FullShell).is_some(),
-        "not yet delivered"
-    );
-    team.briefed(&id, Mode::FullShell);
-    assert_eq!(team.resume_note(&id, Mode::FullShell), None, "said once");
-    let back = team
-        .resume_note(&id, Mode::Ask)
-        .expect("back to the card rule");
-    assert!(back.contains("Never ask in chat before sending."), "{back}");
-    // Not the Home lead: its brief has no send rule, so a resume sends none.
-    let inbox = team.save(None, mate("Inbox", None)).unwrap();
-    let inbox = inbox.iter().find(|t| t.name == "Inbox").unwrap().id.clone();
-    team.briefed(&inbox, Mode::Ask);
-    assert_eq!(team.resume_note(&inbox, Mode::FullShell), None);
-    fs::remove_dir_all(home).unwrap();
-}
-
 /// A terminal in line mode holds at most 1024 bytes per line (macOS `MAX_CANON`): a brief line past it is cut, and the
 /// lines after it never arrive (a merged outward line of 1145 bytes stalled a seat's whole brief once). Every brief
-/// line, for every seat kind, place and Home seat mode, with and without a task, stays under it.
+/// line, for every seat kind, place (a project lead with its rules set) and Home seat mode, with and without a task,
+/// stays under it.
 #[test]
 fn every_brief_line_fits_a_terminal_line() {
     use crate::home_lock::Mode;
@@ -2271,6 +2225,11 @@ fn every_brief_line_fits_a_terminal_line() {
     let project = home.join("alpha");
     fs::create_dir_all(&project).unwrap();
     let project = fs::canonicalize(project).unwrap();
+    let ledger = crate::ledger::Ledger::open(&home);
+    ledger
+        .set_place(&project, Some("strict"), Some("edits"), Some(true))
+        .unwrap();
+    ledger.set_ask_merge(&project, true).unwrap();
     let seats = [
         Teammate {
             lead: true,

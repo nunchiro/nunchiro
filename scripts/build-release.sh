@@ -7,7 +7,12 @@
 #   build-release.sh prerelease|release --local    then also put the archive and latest.json in the local feed
 #                                                  (${NUNCHIRO_HOME:-~/.nunchiro}/update), which the installed app reads
 #                                                  while the repository is private
-#   build-release.sh prerelease|release --publish  then also upload them, the DMG and the SBOMs to GitHub Releases of nunchiro/nunchiro (gh)
+#   build-release.sh release --publish             then also upload them, the DMG and the SBOMs to GitHub Releases of
+#                                                  nunchiro/nunchiro (gh) as its "latest" release, the only feed the app
+#                                                  reads. The notes are the CHANGELOG.md section "## <version>"; with
+#                                                  none, nothing is built or uploaded. A 0.x title says pre-release.
+#   build-release.sh release --publish --dry-run   print the gh command, the notes and the files, then stop: nothing
+#                                                  is built, signed, notarized or uploaded, and the key is not read
 #   build-release.sh <channel> --finish [--local|--publish]
 #                                                  no build: waits for the notarization already sent for the app in
 #                                                  .scratch/release/<channel>/ and goes on from there. For a run that
@@ -30,19 +35,24 @@ DMG=Nunchiro.dmg
 KEY_DIR=$HOME/.config/nunchiro-release
 KEY=$KEY_DIR/updater.key
 die() { echo "build-release: $*" >&2; exit 1; }
-usage() { die "usage: build-release.sh prerelease|release [--finish] [--local|--publish]"; }
+usage() { die "usage: build-release.sh prerelease|release [--finish] [--local|--publish [--dry-run]]"; }
 
 channel=${1:-}
 case "$channel" in prerelease|release) shift ;; *) usage ;; esac
 finish=
 after=
+dry=
 for arg in "$@"; do
   case "$arg" in
     --finish) finish=1 ;;
+    --dry-run) dry=1 ;;
     --local|--publish) [ -z "$after" ] || usage; after=$arg ;;
     *) usage ;;
   esac
 done
+[ -z "$dry" ] || [ "$after" = --publish ] || usage
+# The app reads only GitHub's "latest" release (rc_update.rs endpoints), so a GitHub pre-release reaches nobody.
+[ "$after" != --publish ] || [ "$channel" = release ] || die "a prerelease build is not published: publish a release (a 0.x release is titled pre-release)"
 
 for d in .scratch .scratch/release; do
   if [ -L "$d" ]; then die "refused: $d is a symlink (to $(readlink "$d")); a release builds only into $root/.scratch/release"; fi
@@ -50,6 +60,27 @@ done
 mkdir -p .scratch/release
 out=$(cd .scratch/release && pwd -P)
 [ "$out" = "$root/.scratch/release" ] || die "refused: .scratch/release resolves to $out, not $root/.scratch/release"
+dest=$out/$channel
+base=$(python3 -I -c 'import json; print(json.load(open("app/src-tauri/tauri.conf.json"))["version"])')
+
+# The release notes are the user-facing CHANGELOG.md section of this version, checked before anything is built.
+notes=$out/notes.md
+title="Nunchiro $base"
+case $base in 0.*) title="$title (pre-release)" ;; esac
+# "$@" runs the command (env) or prints it (show); one list, so the dry run shows exactly what is run.
+publish() { "$@" gh release create "v$base" --repo "$REPO" --target "$(git rev-parse HEAD)" --title "$title" --notes-file "$notes" --latest "$dest/$DMG" "$dest/$ARCHIVE" "$dest/latest.json" "$dest"/sbom-*.cdx.json; }
+show() { printf 'command:'; for a; do case $a in *[!A-Za-z0-9_./:=-]*) printf " '%s'" "$a" ;; *) printf ' %s' "$a" ;; esac; done; echo; }
+if [ "$after" = --publish ]; then
+  awk -v v="$base" '/^## /{ if (on) exit; on = ($0 == "## " v || index($0, "## " v " ") == 1); next } on' CHANGELOG.md |
+    sed -e '/./,$!d' > "$notes"
+  grep -q . "$notes" || die "CHANGELOG.md has no section \"## $base\" with text; write the release notes there first"
+  if [ -n "$dry" ]; then
+    publish show
+    echo "notes:"; cat "$notes"
+    echo "files:"; printf '  %s\n' "$dest/$DMG" "$dest/$ARCHIVE" "$dest/latest.json" "$dest"/sbom-*.cdx.json
+    exit 0
+  fi
+fi
 
 # The sandbox profile of the SBOM step (ticket 1130 security review). Denied: reading or writing the update key folder
 # and the keychains, the keychain service, and writing anywhere in the checkout (the build output is inside it), except
@@ -94,12 +125,10 @@ case $(uname -m) in
   x86_64) arch=x86_64 ;;
   *) die "no updater platform for $(uname -m)" ;;
 esac
-dest=$out/$channel
 app="$dest/Nunchiro.app"
 
 if [ -z "$finish" ]; then
   # A prerelease is <version>-pre.<UTC stamp>, strictly greater on every build and lower than the release <version>.
-  base=$(python3 -I -c 'import json; print(json.load(open("app/src-tauri/tauri.conf.json"))["version"])')
   stamp=$(date -u +%Y%m%d%H%M%S)
   last=$(cat "$out/last-build" 2>/dev/null || echo 0)
   [ "$stamp" -gt "$last" ] || stamp=$((last + 1))
@@ -226,19 +255,11 @@ case "$after" in
     echo "build-release: $version is in the local feed $feed" >&2
     ;;
   --publish)
-    # A release is GitHub's "latest", where the release feed reads latest.json. The prerelease feed is the latest.json
-    # of the fixed tag "prerelease"; a release goes there too, so prerelease builds move on to it.
     # The tag is put on the commit that was built; gh refuses a commit GitHub does not have.
-    built_from=$(git rev-parse HEAD)
-    if [ "$channel" = release ]; then
-      gh release create "$tag" --repo "$REPO" --target "$built_from" --title "Nunchiro $version" --generate-notes --latest "$dest/$DMG" "$dest/$ARCHIVE" "$dest/latest.json" "$dest"/sbom-*.cdx.json >&2
-    else
-      gh release create "$tag" --repo "$REPO" --target "$built_from" --title "Nunchiro $version" --generate-notes --prerelease "$dest/$DMG" "$dest/$ARCHIVE" "$dest"/sbom-*.cdx.json >&2
-    fi
-    gh release view prerelease --repo "$REPO" >/dev/null 2>&1 ||
-      gh release create prerelease --repo "$REPO" --prerelease --title "Prerelease feed" --notes "latest.json here is the update feed of prerelease builds." >&2
-    gh release upload prerelease --repo "$REPO" --clobber "$dest/latest.json" >&2
-    echo "build-release: published $tag to $REPO" >&2
+    [ "$version" = "$base" ] || die "refused: the app is $version but tauri.conf.json and the notes are $base"
+    [ "$(git rev-parse HEAD)" = "$commit" ] || die "refused: HEAD is not the built commit $commit"
+    publish env >&2
+    echo "build-release: published v$version to $REPO as the latest release" >&2
     ;;
 esac
 echo "$app"

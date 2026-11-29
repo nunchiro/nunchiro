@@ -2,6 +2,20 @@
 
 What changed for people who use Nunchiro. Newest first. Nunchiro is in development; expect breaking changes.
 
+## 0.1.0
+
+The first pre-release of Nunchiro, a Mac app for working with coding agents. Expect breaking changes between versions.
+
+- Runs your own Claude Code and Codex in real terminals, and shows each session as a terminal, a chat, its files and
+  its diff in one window. Nunchiro uses your own installs and sign-ins; it does not call a model itself.
+- Every permission request and question from every agent lands in one queue, so nothing waiting on you gets buried.
+- Images, HTML and Markdown an agent writes open as cards in the chat.
+- Bots with a face, a SOUL file and a seat: a project lead can take work, hand it to other bots and bring back the
+  result as a pull request.
+- Signed and notarized by Apple, as a DMG to drag into Applications. The installed app updates itself from the next
+  release.
+- Needs macOS on Apple silicon and Claude Code or Codex, installed and signed in by you.
+
 ## 2026-11-28
 
 - A project lead now merges a bot's task work into its own working branch by itself once the work is reviewed and

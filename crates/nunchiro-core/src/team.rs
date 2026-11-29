@@ -626,15 +626,7 @@ impl Team {
         // A project lead's rules are the user's switchboard, in words (`ledger::rule_sentences`).
         let rules = match (&mate.project, self.dir.parent()) {
             (Some(p), Some(home)) if mate.lead => {
-                let ledger = crate::ledger::Ledger::open(home);
-                let rules = crate::ledger::rule_sentences(&ledger.place(p), p);
-                // The turn budget is enforced by the turnover (team/turnover.rs), so its sentence comes from there.
-                match turnover::budget_line(ledger.coordinator_turn_budget(p)) {
-                    // Said once while the rule sentences still carry it too.
-                    Some(line) if !rules.contains(&line) => format!("{rules} {line}"),
-                    Some(_) => rules,
-                    None => rules,
-                }
+                turnover::rules_with_budget(&crate::ledger::Ledger::open(home), p)
             }
             _ => String::new(),
         };
@@ -785,40 +777,6 @@ pub(crate) fn memory_found(
             eprintln!("teammate {}: tidy card not raised: {e}", mate.name);
         }
     }
-}
-
-/// A file's text for a brief: missing or unreadable reads as empty, a long one is cut at a character boundary.
-fn quote(path: &Path) -> String {
-    quote_cut(
-        path,
-        "[cut here: the file is longer, over the 6 KB a brief quotes; read it for the rest, and tidy it when the user asks]",
-    )
-}
-
-/// A file's text for a brief: missing or unreadable reads as empty, a long one is cut at a character boundary, with
-/// `cut` as the line where it is cut.
-fn quote_cut(path: &Path, cut: &str) -> String {
-    let text = store::read_regular(path)
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
-    quote_text(text, MEMORY_QUOTE_MAX, cut)
-}
-
-/// A text for a brief, cut at `max` bytes at a character boundary, `cut` the line where it is cut.
-fn quote_text(mut text: String, max: usize, cut: &str) -> String {
-    // Q9 ja-J6-1: a CR (CRLF file), ESC or form feed would make the brief's send fail (`delivery::check_text`).
-    text.retain(|c| !c.is_control() || matches!(c, '\n' | '\t'));
-    // Ticket 1005: masked here too, so no brief quotes a secret whoever asked for it (`check_memory` writes it back).
-    let text = mask_secrets(&text).0;
-    if text.len() <= max {
-        return text.trim().to_string();
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n{cut}", text[..end].trim())
 }
 
 /// Ticket 994: a teammate's agent is Claude, Codex, or an ACP agent named as `agents.toml` names it (whether it may
@@ -2006,6 +1964,8 @@ pub fn window(
 
 mod bots;
 mod memory;
+mod quote;
+use quote::{quote, quote_cut, quote_text};
 pub mod turnover;
 pub(crate) use bots::offered;
 pub use bots::{Bot, Face, First, ModelRule, Seat, V1, face_of};

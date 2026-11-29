@@ -27,18 +27,54 @@ pub const WAITING_SCHEDULE: &str = "waiting for memory";
 /// A schedule's run dropped after the longest wait: its Last run's reason.
 pub const DROPPED_SCHEDULE: &str = "low memory";
 
+/// A session's `agent start` that waits for a new agent version's delivery check (`agent_canary::seat_waits`).
+pub const WAITING_CHECK: &str = "This agent version is new to Nunchiro and its delivery is not checked yet, so the new session is waiting. It starts by itself once a message reached a session on it, and you get a message then. Do not start it again. It starts with no first prompt: send it one when that message comes";
+/// The reviewer's start held for the same check (the pass plans it again).
+pub const HELD_CHECK: &str =
+    "This agent version is new to Nunchiro and its delivery is not checked yet";
+
+/// Why a held start waits: memory, or a new agent version's delivery check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Why {
+    Memory,
+    Check,
+}
+impl Why {
+    /// A session's held start of `kind`: memory while the Mac is low on it (the sentence a session acts on first),
+    /// else the new agent version's check when that holds it.
+    pub(crate) fn of(kind: crate::api::AgentKind) -> Why {
+        let low = level().is_some_and(|level| level >= from(Who::Session));
+        match !low && crate::agent_canary::seat_waits(kind) {
+            true => Why::Check,
+            false => Why::Memory,
+        }
+    }
+    fn waited(self) -> &'static str {
+        match self {
+            Why::Memory => "waiting for memory",
+            Why::Check => "waiting for the new agent version's check",
+        }
+    }
+}
+
 /// A lead's `team open` that waits.
-pub(crate) fn waiting_lead(name: &str) -> String {
-    format!(
-        "This Mac is low on memory, so {name}'s seat is waiting. The task is kept and goes to {name} when the seat opens. Do not open it again"
-    )
+pub(crate) fn waiting_lead(name: &str, why: Why) -> String {
+    match why {
+        Why::Memory => format!(
+            "This Mac is low on memory, so {name}'s seat is waiting. The task is kept and goes to {name} when the seat opens. Do not open it again"
+        ),
+        Why::Check => format!(
+            "This agent version is new to Nunchiro and its delivery is not checked yet, so {name}'s seat is waiting. The task is kept and goes to {name} when the seat opens. Do not open it again"
+        ),
+    }
 }
 
 /// A session's held start that went: only the start was kept, so the seat has no first prompt (a `task staff` prompt
 /// is sent by the CLI after the start, which then never came). The asker gets the seat's id to send it.
-pub(crate) fn unprompted_line(name: &str, id: &str) -> String {
+pub(crate) fn unprompted_line(name: &str, id: &str, why: Why) -> String {
+    let waited = why.waited();
     format!(
-        "{name} started after waiting for memory, with no first prompt: send it its brief now (nunchiro agent prompt {id} \"<brief>\")."
+        "{name} started after {waited}, with no first prompt: send it its brief now (nunchiro agent prompt {id} \"<brief>\")."
     )
 }
 
@@ -47,35 +83,44 @@ pub(crate) fn session_line(
     name: &str,
     done: wait::Done,
     result: &Result<String, String>,
+    why: Why,
 ) -> String {
     match result {
-        Ok(id) => unprompted_line(name, id),
-        Err(_) => asker_line(name, done, result),
+        Ok(id) => unprompted_line(name, id, why),
+        Err(_) => asker_line(name, done, result, why),
     }
 }
 
 /// The line a waiting start's asker gets when it leaves the list.
-pub(crate) fn asker_line(name: &str, done: wait::Done, result: &Result<String, String>) -> String {
+pub(crate) fn asker_line(
+    name: &str,
+    done: wait::Done,
+    result: &Result<String, String>,
+    why: Why,
+) -> String {
     use wait::Done;
-    match (done, result) {
-        (Done::Released | Done::Anyway, Ok(_)) => {
-            format!("{name} started after waiting for memory.")
+    let waited = why.waited();
+    match (done, result, why) {
+        (Done::Released | Done::Anyway, Ok(_), _) => format!("{name} started after {waited}."),
+        (Done::Released | Done::Anyway, Err(e), _) => {
+            format!("{name} was not started after {waited}: {e}")
         }
-        (Done::Released | Done::Anyway, Err(e)) => {
-            format!("{name} was not started after waiting for memory: {e}")
+        (Done::Cancelled, _, _) => {
+            format!("{name} was not started: the owner cancelled it while it was {waited}.")
         }
-        (Done::Cancelled, _) => {
-            format!("{name} was not started: the owner cancelled it while it waited for memory.")
-        }
-        (Done::Dropped, _) => {
+        (Done::Dropped, _, Why::Memory) => {
             format!("{name} was not started: this Mac stayed low on memory for 30 minutes.")
         }
+        (Done::Dropped, _, Why::Check) => format!(
+            "{name} was not started: no message reached a session on the new agent version for 30 minutes."
+        ),
     }
 }
 
 mod wait;
 pub(crate) use wait::{
-    Asker, Done, Go, answer, event, forget, hold, restore, shown, spawn, take_key, version,
+    Asker, Done, Go, answer, event, forget, hold, hold_check, restore, shown, spawn, take_key,
+    version,
 };
 
 /// An agent's name in a waiting start's line.
@@ -218,6 +263,7 @@ pub(crate) fn check_once(
     if start.kind == crate::api::AgentKind::Shell || start.resume.is_some() {
         return Ok(());
     }
+    check_agent_version(start, who, wait::passing(), path)?;
     checked(level(), who, false, path, Some(key))
 }
 
@@ -267,12 +313,35 @@ pub(crate) fn check_start(
     if start.kind == crate::api::AgentKind::Shell || start.resume.is_some() {
         return Ok(());
     }
+    check_agent_version(start, who, anyway || wait::passing(), path)?;
     check(who, anyway, path)
+}
+
+/// VC1: a seat a session or a lead starts (`agent start`, `team open`, the auto Reviewer) waits while its agent's new
+/// version has had no delivery seen (`agent_canary::seat_waits`). The owner's starts are never held: one of them is
+/// what gets checked. Schedules and triggers keep only the memory hold.
+fn check_agent_version(
+    start: &crate::api::StartSession,
+    who: Who,
+    anyway: bool,
+    path: &str,
+) -> Result<(), String> {
+    let seat = matches!(path, "start" | "team open" | "reviewer");
+    if who == Who::Session && seat && !anyway && crate::agent_canary::seat_waits(start.kind) {
+        if path != "reviewer" {
+            // The Reviewer's hold is tried again every pass: logged by the start that waits, not each try.
+            eprintln!(
+                "agent canary: held a new seat until the new agent version's delivery is seen ({path})"
+            );
+        }
+        return Err(HELD_CHECK.into());
+    }
+    Ok(())
 }
 
 /// Whether a start's refusal is a memory-pressure hold (a schedule's run reads "held", not failed).
 pub(crate) fn is_held(error: &str) -> bool {
-    [HELD, HELD_WINDOW, HELD_SESSION, HELD_SCHEDULE].contains(&error)
+    [HELD, HELD_WINDOW, HELD_SESSION, HELD_SCHEDULE, HELD_CHECK].contains(&error)
 }
 
 /// Where macOS writes its JetsamEvent reports.

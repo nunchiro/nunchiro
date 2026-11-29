@@ -1099,7 +1099,7 @@ impl Sessions {
                 }
                 // Ticket 990: the composer's Enter sends what it typed: a sub-bot's lead learns it in one line.
                 if composer && let Some(text) = self.composed.remove(&id) {
-                    self.submitted(&id, &text);
+                    self.submitted(&id, &text, true);
                     self.told(&id, &text);
                 }
                 Ok(Reply::Ack)

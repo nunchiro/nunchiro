@@ -9,7 +9,7 @@ import { expect, openWindow, REPO, test, type Core } from './fixtures';
 import { openQuiet } from './tree-seed';
 
 const SHOTS = process.env.HELD_WAIT_SHOTS ?? path.join(REPO, '.scratch/shots');
-type Entry = { id: string; agent: string; project: string; asker: string; by?: string; at: number };
+type Entry = { id: string; agent: string; project: string; asker: string; by?: string; at: number; why?: string };
 
 /** The window's socket with the core's waiting list replaced by `say`; `sent` gets every request the window sends. */
 async function fakeWaiting(app: Page, answers: Record<string, unknown> = {}) {
@@ -62,6 +62,22 @@ test('memory_wait_one_entry: one waiting start is one line with Start anyway and
   await expect.poll(() => sent.filter((r) => r.op === 'memory_wait_cancel')).toEqual([{ op: 'memory_wait_cancel', id: 'w1' }]);
   await say([]);
   await expect(item).toHaveCount(0);
+});
+
+test('memory_wait_check: a seat held for a new agent version\'s check says so, alone and in the list, and its start note too', async ({ app, core }) => {
+  const { say } = await setup(app, core);
+  const bo: Entry = { id: 'w2', agent: 'Bo (Codex)', project: 'nunchiro', asker: 'session', by: 'Ada', at: Date.now(), why: 'check' };
+  await say([bo]);
+  const item = app.locator('.status .memwait');
+  await expect(item).toContainText('Bo (Codex) waits for the new agent version’s check.');
+  await expect(item).toHaveAttribute('data-tip', 'This agent version is new to Nunchiro. Bo (Codex) starts by itself once a message you send reaches a session on it.');
+  await expect(item.getByRole('button', { name: 'Start anyway' })).toBeVisible();
+  await say([one, bo]);
+  await app.locator('.status').getByRole('button', { name: '2 sessions waiting to start' }).click();
+  const pop = app.getByRole('dialog', { name: 'Waiting to start' });
+  await expect(pop.locator('.memwait-row')).toHaveText([/Claude · nunchiro\s*you, 2 min ago/, /Bo \(Codex\) · nunchiro\s*new agent version · asked by Ada, just now/]);
+  await say([], [{ n: 1, agent: 'Bo (Codex)', outcome: 'started', session: 'nope', mine: false, why: 'check' }]);
+  await expect(app.getByText('The new agent version delivered a message, so Bo (Codex) was started.')).toBeVisible();
 });
 
 test('memory_wait_several: several are a count; its list names each with who asked and when, and Start anyway sends that one', async ({ app, core }) => {

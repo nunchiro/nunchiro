@@ -147,6 +147,8 @@ fn copy(home: &Path, id: &str, p: &Plugin, proof: &approval::Proof) -> Result<Pa
         _ => {}
     }
     clear(&fresh).map_err(|e| e.to_string())?;
+    #[cfg(test)]
+    tests::GAP.with(|g| g.get().map(|plant| plant(&fresh)));
     // `create_dir` fails on anything already there, a link planted since included, and follows nothing.
     fs::create_dir(&fresh).map_err(|e| format!("the skills copy could not be built: {e}"))?;
     let manifest = serde_json::json!({
@@ -219,6 +221,11 @@ pub(crate) fn test_plugin(home: &Path, md: &str, approve: bool) -> PathBuf {
 mod tests {
     use super::*;
 
+    thread_local! {
+        /// Runs between the clear of the build name and its `create_dir`: a link planted in that gap.
+        pub(super) static GAP: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+    }
+
     /// A link planted where a start builds its copy is never followed: nothing is written through it, and the copy
     /// Claude gets is a real folder.
     #[test]
@@ -250,6 +257,22 @@ mod tests {
             fs::read_dir(&elsewhere).unwrap().count(),
             0,
             "nothing written through the link"
+        );
+        // A link planted after the clear and before the build: the start makes nothing through it and goes on
+        // without the skills.
+        GAP.with(|g| {
+            g.set(Some(|fresh: &Path| {
+                let home = fresh.parent().unwrap().parent().unwrap();
+                std::os::unix::fs::symlink(home.join("elsewhere"), fresh).unwrap();
+            }))
+        });
+        let flags = claude_skill_flags(&h);
+        GAP.with(|g| g.set(None));
+        assert!(flags.is_empty(), "{flags:?}");
+        assert_eq!(
+            fs::read_dir(&elsewhere).unwrap().count(),
+            0,
+            "nothing written through a link planted in the gap"
         );
         fs::remove_dir_all(&h).unwrap();
     }

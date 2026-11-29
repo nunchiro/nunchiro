@@ -576,7 +576,6 @@
  "the plugin-skills folder is a link or a file": "internal: a Claude start's plugin skills copy (plugins/skills.rs), written to the core log; the start goes on without them",
  "the skills copy could not be put in place": "internal: a Claude start's plugin skills copy (plugins/skills.rs), written to the core log; the start goes on without them",
  "the skills copy could not be built: {}": "internal: a Claude start's plugin skills copy (plugins/skills.rs), written to the core log; the start goes on without them",
- "the skills copy is not a folder": "internal: a Claude start's plugin skills copy (plugins/skills.rs), written to the core log; the start goes on without them",
  "a mention trigger asks first: anyone can mention you": "guard: a request-shape check of Add trigger; the window's form sends only Ask me first for a mention trigger",
  "not a memory request": "agent: only a bot's seat sends `nunchiro memory` (its own memory); no window request reads or changes memory yet",
  "memory belongs to a bot: only a bot's seat reads or writes it": "agent: only a bot's seat sends `nunchiro memory` (its own memory); no window request reads or changes memory yet",

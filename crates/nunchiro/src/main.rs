@@ -143,7 +143,9 @@ fn run() -> Result<(), String> {
         println!(
             "nunchiro --machine <m> ...\nnunchiro machine status [<label>]\nnunchiro --version\nnunchiro hold <session-id> (internal: a session's PTY holder, started by the core)"
         ); // v1a-06, v2-1a
-        println!("nunchiro skill get nunchiro [--file NAME] [--full]\nnunchiro skill get orchestration [--file NAME] [--full]"); // V2.5-31
+        println!(
+            "nunchiro skill get nunchiro [--file NAME] [--full]\nnunchiro skill get orchestration [--file NAME] [--full]"
+        ); // V2.5-31
         println!(
             "nunchiro mcp -- a stdio MCP server: the agent, worktree and room verbs as tools\nnunchiro token create --scope read|supervised|full|trigger [--project DIR] [--expires 30m|12h|7d]\nnunchiro token list|revoke [--json] [ID]\nnunchiro api schema -- the local API as JSON Schema (docs/api.md)\nnunchiro plugin new|check|list|on|off|allow|run|remove|catalog|install ARGS (docs/plugins.md)\nnunchiro trigger add|provider|list|fire|pause|resume|remove|propose ARGS (docs/triggers.md)"
         ); // ticket 573

@@ -1847,8 +1847,9 @@
 .tree .row.wt2 .tm:not(.sw, .cache) {
   flex-shrink: 1000000000000;
 }
-/* Lead structure F1: beside the coordinator's flag the time stays whole and the name gives way. */
-.tree .row.wt2:has(> .coord-flag) .tm:not(.sw, .cache) {
+/* Lead structure F1: beside the coordinator's flag the time stays whole and the name gives way. A lead's row with its
+   "N working" tag keeps the order above (ticket 1115: the tag is whole at the default width, the age gives way first). */
+.tree .row.wt2:has(> .coord-flag):not(:has(.lead-tag)) .tm:not(.sw, .cache) {
   flex-shrink: 0;
 }
 .tree .row.wt2 > .lvl-mark {

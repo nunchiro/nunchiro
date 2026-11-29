@@ -103,10 +103,14 @@ test('board gui column edit writes toml', async ({ app, core }) => {
   await expect.poll(() => fs.readFileSync(toml(core), 'utf8')).toContain('[[columns]]\nid = "column-5"\ntitle = "Column 5"\n\n[sources]');
   await dialog.locator('[data-column-row="column-5"] > label input').click();
   await expect.poll(() => fs.readFileSync(toml(core), 'utf8')).toContain('id = "column-5"\ntitle = "Column 5"\nneeds_decision = true\n');
+  // Each edit is sent with the board revision the window shows: the next click waits until the window shows this one
+  // (the file is written before the reply comes back; a click in between was refused as a conflict on a loaded runner).
+  await expect(dialog.locator('[data-column-row="column-5"] > label input')).toBeChecked();
   await dialog.getByRole('button', { name: 'Move column 5 left' }).click();
   await expect.poll(() => titles(app)).toEqual(['작업 중', '결정 필요', '리뷰 대기', 'Column 5', '완료']);
   await dialog.getByRole('button', { name: 'Delete column 4' }).click();
   await expect.poll(() => fs.readFileSync(toml(core), 'utf8')).toBe(renamed);
+  await expect.poll(() => titles(app)).toEqual(['작업 중', '결정 필요', '리뷰 대기', '완료']);
   // Taking a state another column holds moves it.
   await dialog.locator('[data-column-row="working"]').getByLabel('done').click();
   await expect.poll(() => fs.readFileSync(toml(core), 'utf8')).toContain('id = "done"\ntitle = "완료"   # trailing\nstates = []\n');

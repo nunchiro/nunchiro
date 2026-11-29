@@ -164,6 +164,7 @@ fn two_seats(
                 by: reviewer.clone(),
                 name: "Reviewer · tax".into(),
                 at: 2,
+                lead: false,
             },
         )
         .unwrap();

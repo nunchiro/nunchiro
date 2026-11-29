@@ -256,6 +256,10 @@ pub enum Reply {
     Text {
         text: String,
     },
+    /// `folder_offer`: the folders on their way in for this message (none when it named none the seat may have).
+    FolderOffered {
+        folders: Vec<std::path::PathBuf>,
+    },
     Delivery {
         send: crate::delivery::Send,
     },
@@ -541,6 +545,11 @@ pub enum Reply {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         first: Option<crate::team::First>,
+    },
+    /// A bot's memory as its Memory tab draws it (`team::Op::BotMemory`).
+    BotMemory {
+        id: String,
+        view: crate::team::MemoryView,
     },
     /// Ticket 990 slice i: the user's roles.
     Roles {

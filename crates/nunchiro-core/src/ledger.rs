@@ -12,6 +12,8 @@ use package::Packages;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
+mod coordinate;
+pub mod goal;
 mod ops;
 pub(crate) use ops::under;
 mod staff;
@@ -70,6 +72,9 @@ pub struct Task {
     /// Slice h: the user's yes to the merge, for the files at this revision only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge: Option<MergeOk>,
+    /// Every commit a yes let merge, kept after the yes went: a goal run ends only on merges of these (`goal::reviewed`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
     /// Ticket 1004: what its seats' check-ins found; absent until the first one.
@@ -380,6 +385,9 @@ pub struct Review {
     pub by: String,
     pub name: String,
     pub at: u64,
+    /// Its reviewer was the place's coordinator or the task's lead when it passed: it counts for no merge.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lead: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -449,6 +457,14 @@ pub struct Place {
     /// Read through `Ledger::coordinator_turn_budget`.
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
     pub turn_budget: u32,
+    /// The goal run's direction (`goal.rs`): drafted by the coordinator, started by the user's Start alone (or at once
+    /// with "Act, then report"), ended when the judge passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<crate::ledger::goal::Direction>,
+    /// The checkout commit the user last accepted (naming the coordinator, a goal run's Start): a run's end checks every
+    /// commit after it (`goal::reviewed`). Only the user's requests move it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted: Option<String>,
     /// The project's own test command (`judge_default`), for Settings' Judge row. Reply only: never stored or read.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub judge_found: Option<String>,
@@ -500,6 +516,8 @@ impl Default for Place {
             unattended: card(),
             small_fixes: true,
             turn_budget: TURN_BUDGET,
+            direction: None,
+            trusted: None,
             judge_found: None,
         }
     }
@@ -745,63 +763,10 @@ impl Ledger {
 
     /// The user's "Ask me before merging task work" for a place.
     pub fn set_ask_merge(&self, place: &Path, on: bool) -> Result<Place, String> {
-        self.change(|s| {
-            let p = s.places.entry(place.to_path_buf()).or_default();
+        self.set_rule(place, |p| {
             p.ask_merge = on;
-            Ok((p.clone(), true))
+            Ok(())
         })
-    }
-
-    /// One of the user's rules for a place (the switchboard in Settings > Team > How this place works), checked by
-    /// `rule` before it is stored. Only the user's requests reach here (`ops`), never an agent's.
-    pub fn set_rule(
-        &self,
-        place: &Path,
-        rule: impl FnOnce(&mut Place) -> Result<(), String>,
-    ) -> Result<Place, String> {
-        self.change(|s| {
-            let mut p = s.places.get(place).cloned().unwrap_or_default();
-            rule(&mut p)?;
-            s.places.insert(place.to_path_buf(), p.clone());
-            Ok((p, true))
-        })
-    }
-
-    /// The session that coordinates `place`, when the user named one.
-    pub fn coordinator(&self, place: &Path) -> Option<String> {
-        self.place(place).coordinator
-    }
-
-    /// The place `session` coordinates, when the user named it the coordinator of one.
-    pub fn coordinated_by(&self, session: &str) -> Option<PathBuf> {
-        let stored = self.read().ok()?;
-        stored
-            .places
-            .into_iter()
-            .find(|(_, p)| p.coordinator.as_deref() == Some(session))
-            .map(|(place, _)| place)
-    }
-
-    /// Every session the user made a coordinator.
-    pub fn coordinators(&self) -> Vec<String> {
-        self.coordinator_map().into_values().collect()
-    }
-    /// Each place's coordinator session, where the user named one.
-    pub fn coordinator_map(&self) -> std::collections::BTreeMap<PathBuf, String> {
-        self.read()
-            .map(|s| {
-                s.places
-                    .into_iter()
-                    .filter_map(|(k, p)| Some((k, p.coordinator?)))
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    /// The coordinator's turn budget for `place`: the turns after which a fresh session takes over with a checked
-    /// handoff. `None`: the user set no budget. Default 150.
-    pub fn coordinator_turn_budget(&self, place: &Path) -> Option<u32> {
-        Some(self.place(place).turn_budget).filter(|b| *b > 0)
     }
 
     /// Ticket 1120: the account the seats of a place start on; `None` is the lead's own. The caller checks the label.
@@ -872,6 +837,7 @@ impl Ledger {
                 review: None,
                 learned: vec![],
                 merge: None,
+                granted: vec![],
                 closed: None,
                 stall: None,
                 advance: Advance::default(),
@@ -1317,100 +1283,6 @@ impl Ledger {
             text.to_string()
         } else {
             format!("{block}\n{text}")
-        })
-    }
-
-    /// The user's yes to merging the files at `revision`.
-    pub fn merge_ok(&self, id: &str, revision: &str, now: u64) -> Result<Task, String> {
-        self.change(|s| {
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            t.merge = Some(MergeOk {
-                revision: revision.into(),
-                at: now,
-                into: None,
-                pr: false,
-            });
-            t.updated = now;
-            Ok((t.clone(), true))
-        })
-    }
-
-    /// The no-card yes of the user's rules: valid for exactly this commit and this branch (and its route).
-    pub fn merge_granted(
-        &self,
-        id: &str,
-        revision: &str,
-        into: &str,
-        pr: bool,
-        now: u64,
-    ) -> Result<Task, String> {
-        self.change(|s| {
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            t.merge = Some(MergeOk {
-                revision: revision.into(),
-                at: now,
-                into: Some(into.into()),
-                pr,
-            });
-            t.updated = now;
-            Ok((t.clone(), true))
-        })
-    }
-
-    /// The coordinator moved: the place's open tasks led by `from` follow it to `to`, so its seats, reviews, merges
-    /// and the core's nudges go to the new coordinator.
-    /// Every open task of the place whose lead is not `to` (whoever led it, or no one: a role that passed through
-    /// "none" or a closed session strands nothing).
-    pub fn rekey(&self, place: &Path, to: &str) -> Result<usize, String> {
-        self.change(|s| {
-            let mut n = 0;
-            for t in s
-                .tasks
-                .iter_mut()
-                .filter(|t| t.place == place && t.closed.is_none() && t.lead.as_deref() != Some(to))
-            {
-                t.lead = Some(to.into());
-                n += 1;
-            }
-            Ok((n, n > 0))
-        })
-    }
-
-    /// Each place whose coordinator session closed, with that session's name, until the user names another.
-    pub fn coordinators_gone(&self) -> std::collections::BTreeMap<PathBuf, String> {
-        self.read()
-            .map(|s| {
-                s.places
-                    .into_iter()
-                    .filter_map(|(k, p)| Some((k, p.coordinator_gone?)))
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-
-    /// The user's no: any yes left from an earlier answer goes. A task the ledger does not hold open has none.
-    pub fn merge_no(&self, id: &str, now: u64) -> Result<(), String> {
-        self.change(|s| {
-            match s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none() && t.merge.is_some())
-            {
-                Some(t) => {
-                    t.merge = None;
-                    t.updated = now;
-                    Ok(((), true))
-                }
-                None => Ok(((), false)),
-            }
         })
     }
 

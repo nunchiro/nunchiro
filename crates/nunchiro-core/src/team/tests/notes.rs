@@ -659,13 +659,13 @@ fn design_first_holds_seats_until_the_user_approves() {
         let refused = text(crate::ledger::dispatch(
             &reg,
             Some(&me),
-            ask("direction", "", None),
+            ask("design-approve", "", None),
         ));
         assert_eq!(refused.unwrap_err(), crate::ledger::RULES_USER_ONLY);
         text(crate::ledger::dispatch(
             &reg,
             None,
-            ask("direction", "", Some(&proj)),
+            ask("design-approve", "", Some(&proj)),
         ))
         .unwrap();
         assert!(!reg.lock().unwrap().session_of(&coord).unwrap().design_first);

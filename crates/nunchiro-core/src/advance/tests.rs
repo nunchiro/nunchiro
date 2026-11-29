@@ -308,6 +308,7 @@ fn verdict(t: &Task, rev: &str, pass: bool) -> Task {
             by: "r1".into(),
             name: "Reviewer · tax".into(),
             at: NOW,
+            lead: false,
         }),
         ..t.clone()
     }

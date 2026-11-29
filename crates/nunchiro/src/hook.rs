@@ -136,7 +136,7 @@ fn exchange(
 const PAYLOAD_MAX: u64 = 16 << 20;
 pub fn home_lock(home: &Path, args: &[String]) -> ! {
     use nunchiro_core::home_lock::{
-        Decision, NO_CARD, NO_MCP_FLAG, decide_locked, hook_output, named, spend,
+        ASK_SHELL, Decision, NO_CARD, NO_MCP_FLAG, decide_locked, hook_output, named, spend,
     };
     let mode = match args {
         [flag, mode, ..] if flag == "--mode" => named(mode),
@@ -150,6 +150,9 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
         .ok()
         .filter(|n| *n as u64 <= PAYLOAD_MAX)
         .and_then(|_| serde_json::from_slice::<serde_json::Value>(&payload).ok());
+    let cwd = call
+        .as_ref()
+        .and_then(|v| v.get("cwd")?.as_str().map(std::path::PathBuf::from));
     let Some((tool, input)) = call.and_then(|v| {
         let tool = v.get("tool_name")?.as_str()?.to_string();
         Some((tool, v.get("tool_input").cloned().unwrap_or_default()))
@@ -157,20 +160,42 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
         eprintln!("Home seat lock: this tool call could not be read, so it is refused");
         std::process::exit(2);
     };
+    // The folders the owner gave this run (`folder_grant`): its file writes there run unasked, and a removed one is
+    // refused. No session or no file: no grant, the lock's own rules decide.
+    let grants = env::var("NUNCHIRO_SESSION")
+        .map(|id| nunchiro_core::folder_grant::load(home, &id))
+        .unwrap_or_default();
+    if let Some(verdict) =
+        nunchiro_core::folder_grant::decide(&tool, &input, cwd.as_deref(), &grants)
+    {
+        let out = match verdict {
+            nunchiro_core::folder_grant::Verdict::Allow(why) => hook_output("allow", why),
+            nunchiro_core::folder_grant::Verdict::Ask(why) => hook_output("ask", why),
+            nunchiro_core::folder_grant::Verdict::Deny(why) => hook_output("deny", why),
+        };
+        println!("{out}");
+        std::process::exit(0);
+    }
     let out = match decide_locked(&tool, &input, mode, home, no_mcp) {
         Decision::Mode => None,
         Decision::Allow(why) => Some(hook_output("allow", why)),
         Decision::Ask(why) => Some(hook_output("ask", why)),
         Decision::Deny(why) => Some(hook_output("deny", why)),
         Decision::Spend => Some(
-            match env::var("NUNCHIRO_TOKEN")
-                .map_err(|e| e.to_string())
-                .and_then(|token| spend(&home.join("core.sock"), &token, &tool, &input))
-            {
+            // A command card's line is hashed with its files as they are now (`outbox::bound`).
+            match nunchiro_core::home_lock::bound(&tool, &input).and_then(|call| {
+                env::var("NUNCHIRO_TOKEN")
+                    .map_err(|e| e.to_string())
+                    .and_then(|token| spend(&home.join("core.sock"), &token, &tool, &call))
+            }) {
                 Ok(_card) => hook_output(
                     "allow",
                     "Home seat: the owner said yes to this exact call on its Outbox card",
                 ),
+                // A shell line with no approved card is an ordinary command: it asks, as every one does.
+                Err(_) if tool == nunchiro_core::home_lock::COMMAND => {
+                    hook_output("ask", ASK_SHELL)
+                }
                 Err(e) => {
                     eprintln!("Home seat lock: {e}");
                     hook_output("deny", NO_CARD)

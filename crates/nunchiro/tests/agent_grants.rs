@@ -82,7 +82,8 @@ impl Harness {
         request: Value,
     ) -> Result<Value, String> {
         let mut s = UnixStream::connect(self.home.join("core.sock")).map_err(|e| e.to_string())?;
-        s.set_read_timeout(Some(deadline)).unwrap();
+        // macOS answers EINVAL when the core already closed the socket; the read below then sees the missing reply.
+        let _ = s.set_read_timeout(Some(deadline));
         let (op, began) = (request["op"].to_string(), Instant::now());
         // A write the core already closed (BrokenPipe, reset) is the same dead core as an empty reply, unless the
         // reply is already here: a stopping core waits 100 ms for a connect's request, then answers and closes

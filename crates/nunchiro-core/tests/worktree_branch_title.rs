@@ -313,7 +313,12 @@ fn a_moved_head_renames_nothing() {
     let (made, id) = core.generated();
     git(&made.path, &["switch", "-q", "-c", "elsewhere"]);
     core.prompt(&id, "Head moved away");
-    core.assert_kept(&made, "another branch checked out");
+    // The row shows the branch the folder is on now; nothing was renamed and the one chance is used.
+    let now = core.listed(&made.path);
+    assert_eq!(now.branch, "elsewhere", "another branch checked out");
+    assert_eq!(now.label, made.label, "another branch checked out");
+    assert!(!now.auto_branch, "another branch checked out: asked once");
+    assert!(core.has_branch(&made.branch), "another branch checked out");
     assert_eq!(core.head(&made.path), "elsewhere");
     // Detached.
     let (made, id) = core.generated();

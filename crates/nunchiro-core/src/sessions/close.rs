@@ -26,6 +26,30 @@ pub(super) fn clock_ms(offset: &std::sync::atomic::AtomicU64, mono: u64, wall: u
     mono + kept.max(lead)
 }
 impl Sessions {
+    /// V2-6d: puts the pending row back as it was; refused once its window has passed.
+    pub(super) fn close_undo(&mut self, id: &str, now: u64) -> Response {
+        self.finish_close(now);
+        // A conversation resumed meanwhile owns the id now: bringing this row back would give two rows one id.
+        if let Some(closing) = self.closing.as_ref().filter(|c| c.entry.meta.id == id)
+            && let Some(conversation) = closing.entry.meta.agent_session_id.as_ref()
+            && self
+                .entries
+                .values()
+                .any(|e| e.meta.agent_session_id.as_ref() == Some(conversation))
+        {
+            return Err("this session was resumed meanwhile; it can no longer be undone".into());
+        }
+        let Some(closing) = self.closing.take_if(|c| c.entry.meta.id == id) else {
+            return Err("this close can no longer be undone".into());
+        };
+        self.entries.insert(id.to_string(), closing.entry);
+        if let Err(e) = self.save() {
+            let entry = self.entries.remove(id).unwrap();
+            self.closing = Some(Closing { entry, ..closing });
+            return Err(e);
+        }
+        Ok(Reply::Ack)
+    }
     /// Ticket 1113: a current local lead reaches only its own place, including Home. Nothing a lead
     /// says about a target counts as no-work evidence; only this registry's untouched startup state does.
     pub(super) fn tidy_session(
@@ -52,6 +76,7 @@ impl Sessions {
         let room = who.place.ok_or("no place for this session")?;
         let from = who.name;
         if self.empty_session(id, now) {
+            self.not_the_coordinator(id)?;
             self.close(id, false, false)?;
             let body = format!(
                 "Closed empty session {label} ({id}) · {}: {why}",
@@ -276,6 +301,7 @@ impl Sessions {
                         };
                         // v1a-14: cancel queued sends under the one save below; left to the next tick, each
                         // would save on its own (seconds for a long queue) and outlast `serve restart`'s wait.
+                        entry.meta.folders.clear(); // the run's folder grants end with it
                         cancel_queue(&mut entry.meta);
                         cap_log(&mut entry.meta.send_log);
                         if let Err(e) = remove_hooks(&self.home, &entry.meta.id) {
@@ -599,6 +625,7 @@ pub(super) fn remove_hooks(home: &Path, id: &str) -> Result<(), String> {
     for path in [
         home.join(format!("hooks-{id}.json")),
         ended_marker(home, id),
+        crate::folder_grant::file(home, id), // the run's folder grants end with it
     ] {
         match fs::remove_file(path) {
             Ok(()) => {}

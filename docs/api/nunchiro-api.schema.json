@@ -540,6 +540,18 @@
             "on": {
               "$ref": "#/$defs/Source"
             },
+            "provider": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Provider"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Who signs a webhook trigger's requests."
+            },
             "run": {
               "$ref": "#/$defs/ScheduleRun"
             },
@@ -556,6 +568,27 @@
             "name",
             "on",
             "run"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Sets the provider of a webhook trigger; then only its header is taken.",
+          "properties": {
+            "do": {
+              "const": "provider",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "provider": {
+              "$ref": "#/$defs/Provider"
+            }
+          },
+          "required": [
+            "do",
+            "name",
+            "provider"
           ],
           "type": "object"
         },
@@ -1020,6 +1053,13 @@
           "default": false,
           "description": "v1b-33: a `read` entry covers the user's whole home (`home_wide` against the core's HOME); the sheet warns.",
           "type": "boolean"
+        },
+        "skills": {
+          "description": "A plugin's skills with their SKILL.md text, so the user reads what will instruct Claude before the yes.",
+          "items": {
+            "$ref": "#/$defs/SkillText"
+          },
+          "type": "array"
         },
         "state": {
           "$ref": "#/$defs/ApprovalState"
@@ -2561,38 +2601,6 @@
       ],
       "type": "object"
     },
-    "Decision": {
-      "description": "Where a line of a file stands against the core's record: `core` (its own, unchanged), `changed` (a core line\nwhose words were changed in the file), `removed` (a core line no longer in the file; its words are the record's)\nor `file` (written in the file, not through Nunchiro).",
-      "properties": {
-        "date": {
-          "type": "string"
-        },
-        "quote": {
-          "description": "The user's own words the decision rests on (the record's); `text` is the coordinator's summary of them.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "source": {
-          "description": "The record's source; empty for a `changed` or `file` line.",
-          "type": "string"
-        },
-        "state": {
-          "type": "string"
-        },
-        "text": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "date",
-        "text",
-        "source",
-        "state"
-      ],
-      "type": "object"
-    },
     "Detail": {
       "properties": {
         "active_days": {
@@ -2851,6 +2859,126 @@
       ],
       "type": "object"
     },
+    "Direction": {
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "base": {
+          "description": "The place's trusted point (`Place.trusted`) the run checks from: its end judges only reviewed task merges on top\nof it (`reviewed`), so nothing the run's agents commit by hand changes what the judge measures.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "by": {
+          "description": "The session that drafted it.",
+          "type": "string"
+        },
+        "done": {
+          "description": "What done means, one line each.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ended": {
+          "description": "The judge passed and the coordinator said done.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "goal": {
+          "type": "string"
+        },
+        "judge": {
+          "description": "The run's judge as the user set it on the card; absent: the place's judge (`ops::judge_of`); empty: none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "judged": {
+          "description": "The commit the judge passed on when the run ended (absent: no judge, or not ended).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "report": {
+          "description": "Started with no card (\"Act, then report\"): the card is the run's report.",
+          "type": "boolean"
+        },
+        "shown": {
+          "description": "The checkout's HEAD the card showed when it was drafted: Start accepts the checkout up to it, and is refused once\nthe checkout moved.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "started": {
+          "description": "The user's Start (or the draft itself under \"Act, then report\"); absent: the card waits.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stop": {
+          "description": "When the run stops, `HH:MM` local time.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stop_at": {
+          "description": "When `stop` comes (ms), set at the start: the first such local time after it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "stopped": {
+          "description": "The core reached `stop_at` with the run not ended: no new seats; the coordinator wraps up and reports.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "unreviewed": {
+          "description": "The commits since the trusted point that are not exactly reviewed merges, as the card lists them (short commit\nand subject, at most `LISTED`), and how many there are in all.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unreviewed_count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "untrusted": {
+          "description": "The place had no trusted point when it was drafted: there is nothing to list from, and Start accepts the\ncheckout as it is (a run under act, then report waits on this card instead).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "goal",
+        "by",
+        "at"
+      ],
+      "type": "object"
+    },
     "Draft": {
       "description": "What the Create PR form starts with (`pr_draft`). All text is git's or the repository's: the window draws it as text.",
       "properties": {
@@ -3057,6 +3185,34 @@
       "required": [
         "shape",
         "tile"
+      ],
+      "type": "object"
+    },
+    "Fact": {
+      "description": "One index line. `date` and `from` are absent on a line someone wrote by hand.",
+      "properties": {
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
       ],
       "type": "object"
     },
@@ -3628,6 +3784,11 @@
           "const": "labeled",
           "description": "An open issue or pull request has the label.",
           "type": "string"
+        },
+        {
+          "const": "mentioned",
+          "description": "An open issue or pull request mentions the owner (`@me`), once each. Anyone can mention the owner on a public\nrepository, so such a trigger always asks first.",
+          "type": "string"
         }
       ]
     },
@@ -4132,6 +4293,13 @@
             "string",
             "null"
           ]
+        },
+        "granted": {
+          "description": "Every commit a yes let merge, kept after the yes went: a goal run ends only on merges of these (`goal::reviewed`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "id": {
           "type": "string"
@@ -5101,30 +5269,6 @@
       ],
       "type": "object"
     },
-    "Milestone": {
-      "properties": {
-        "n": {
-          "type": "string"
-        },
-        "state": {
-          "description": "`done` (its judge passed), `run` (under way) or `idle` (not started).",
-          "type": "string"
-        },
-        "status": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "n",
-        "title",
-        "status",
-        "state"
-      ],
-      "type": "object"
-    },
     "Mode": {
       "oneOf": [
         {
@@ -5979,6 +6123,49 @@
           "type": "object"
         },
         {
+          "description": "A project's lead proposes a trigger (`line` says it). Nothing is added before the yes, which adds it, asking\nfirst, in the lead's `place`.",
+          "properties": {
+            "github": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Github"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "line": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "on": {
+              "$ref": "#/$defs/Source"
+            },
+            "place": {
+              "type": "string"
+            },
+            "run": {
+              "$ref": "#/$defs/ScheduleRun"
+            },
+            "type": {
+              "const": "trigger",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "on",
+            "run",
+            "line",
+            "place"
+          ],
+          "type": "object"
+        },
+        {
           "description": "The place's playbook.toml changed outside Settings (`playbook::edited`). The old rules hold until the yes, which\nsets the rules of `text` (the file as the card read it). `changes` says what it changes, or why it does not\nread; a no writes the file back from the rules in force.",
           "properties": {
             "changes": {
@@ -6023,51 +6210,37 @@
           "type": "object"
         },
         {
-          "description": "The coordinator proposes the place's roadmap (project_notes.rs): `text`, one `N. Title · status` a line. The yes\nwrites `.nunchiro/notes/roadmap.md`; a no leaves it as it is.",
+          "description": "A goal run with no judge: the coordinator said done, and only the user's yes ends the run it read (`at`,\n`started`). A no leaves the run going.",
           "properties": {
+            "at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "goal": {
+              "type": "string"
+            },
             "place": {
               "type": "string"
             },
-            "text": {
-              "type": "string"
+            "started": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "type": {
-              "const": "roadmap",
+              "const": "goal_end",
               "type": "string"
             }
           },
           "required": [
             "type",
             "place",
-            "text"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Design first (project_notes.rs): the coordinator's one question at a time. The answer (an option, by index) goes\nto the project's decisions with \"your card\" as its source and to the coordinator; \"Tell me more\" (a deny with\nwords) goes to the coordinator only.",
-          "properties": {
-            "options": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "place": {
-              "type": "string"
-            },
-            "question": {
-              "type": "string"
-            },
-            "type": {
-              "const": "design",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "place",
-            "question",
-            "options"
+            "goal",
+            "at"
           ],
           "type": "object"
         },
@@ -6404,6 +6577,17 @@
             "null"
           ]
         },
+        "direction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Direction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The goal run's direction (`goal.rs`): drafted by the coordinator, started by the user's Start alone (or at once\nwith \"Act, then report\"), ended when the judge passes."
+        },
         "judge": {
           "description": "The judge: the command a goal run must pass. Absent: the project's test command (`judge_default`); empty: none.\nAgents cannot change it.",
           "type": [
@@ -6425,6 +6609,13 @@
         "small_fixes": {
           "description": "The coordinator makes small fixes itself, on its own branch (on by default).",
           "type": "boolean"
+        },
+        "trusted": {
+          "description": "The checkout commit the user last accepted (naming the coordinator, a goal run's Start): a run's end checks every\ncommit after it (`goal::reviewed`). Only the user's requests move it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "turn_budget": {
           "description": "Coordinator turns before a fresh session takes over with a checked handoff, one of `TURN_BUDGETS`; 0 is none.\nRead through `Ledger::coordinator_turn_budget`.",
@@ -6507,6 +6698,13 @@
           "description": "Values the user sets on the Plugins page; every run gets them as `settings`.",
           "items": {
             "$ref": "#/$defs/Setting"
+          },
+          "type": "array"
+        },
+        "skill": {
+          "description": "Skills for new Claude sessions: each names `skills/<name>/`, whose SKILL.md alone reaches them (`skills.rs`).",
+          "items": {
+            "$ref": "#/$defs/Skill"
           },
           "type": "array"
         },
@@ -6806,32 +7004,32 @@
       ],
       "type": "object"
     },
-    "Progress": {
-      "properties": {
-        "at": {
+    "Provider": {
+      "description": "Who signs a webhook trigger's requests: only that provider's header and checks are taken. A trigger made before\nit has none and takes any of them (`webhook.rs` refuses another provider's signed bytes on the raw-body path).",
+      "oneOf": [
+        {
+          "const": "github",
+          "description": "`X-Hub-Signature-256`.",
           "type": "string"
         },
-        "state": {
-          "description": "As `Decision::state`.",
+        {
+          "const": "slack",
+          "description": "`X-Slack-Signature` within five minutes of `X-Slack-Request-Timestamp`.",
           "type": "string"
         },
-        "text": {
+        {
+          "const": "linear",
+          "description": "`Linear-Signature`, the body's `webhookTimestamp` within a minute.",
           "type": "string"
         },
-        "who": {
-          "description": "The record's writer; empty for a `changed` or `file` line.",
+        {
+          "const": "plain",
+          "description": "`X-Nunchiro-Secret` (a relay).",
           "type": "string"
         }
-      },
-      "required": [
-        "at",
-        "text",
-        "who",
-        "state"
-      ],
-      "type": "object"
+      ]
     },
-    "Provider": {
+    "Provider2": {
       "properties": {
         "account": {
           "description": "The signed-in name; for git, which has no sign-in, the path it was found at.",
@@ -7201,34 +7399,6 @@
           },
           "required": [
             "type"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Project notes (project_notes.rs): the notes of the asked projects that have them.",
-          "properties": {
-            "notes": {
-              "items": {
-                "$ref": "#/$defs/View"
-              },
-              "type": "array"
-            },
-            "off": {
-              "description": "The asked places whose notes the user undid (the place menu offers Turn on).",
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "type": {
-              "const": "project_notes",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "notes",
-            "off"
           ],
           "type": "object"
         },
@@ -8211,6 +8381,26 @@
           "type": "object"
         },
         {
+          "description": "`folder_offer`: the folders on their way in for this message (none when it named none the seat may have).",
+          "properties": {
+            "folders": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "folder_offered",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "folders"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "send": {
               "$ref": "#/$defs/Send"
@@ -8751,7 +8941,7 @@
           "properties": {
             "providers": {
               "items": {
-                "$ref": "#/$defs/Provider"
+                "$ref": "#/$defs/Provider2"
               },
               "type": "array"
             },
@@ -9492,6 +9682,27 @@
             "type",
             "id",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A bot's memory as its Memory tab draws it (`team::Op::BotMemory`).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "bot_memory",
+              "type": "string"
+            },
+            "view": {
+              "$ref": "#/$defs/View"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "view"
           ],
           "type": "object"
         },
@@ -11469,6 +11680,50 @@
           "x-stability": "stable"
         },
         {
+          "description": "The window's composer, before it sends a message: only the words the owner typed in it (no pasted text, handoff\ncontext or image path). The folders they name become the Assistant's for this run (`folder_grant`; window only);\nthe window holds its message until they are in.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "folder_offer",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "text"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The window's Remove on the Assistant's folder line: the run's grant to `folder` ends (window only).",
+          "properties": {
+            "folder": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "folder_remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "folder"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "v25-sendkeys: the composer's Ctrl+Enter. Claude Code's send-now breaks the running turn (Esc, through Stop's\ngate) and this text then goes in where the ordinary send would put it: at once when the agent is idle, after\nthe broken turn unwinds when it was working. Nothing is written twice: a kind with no turn to interrupt, or an\nEsc that fails, refuses with the reason and leaves the queue as it was.",
           "properties": {
             "id": {
@@ -12213,10 +12468,6 @@
             },
             "text": {
               "type": "string"
-            },
-            "unheard": {
-              "description": "The window's fork send (a handoff preview with the user's words after it): not all the user's own words,\nso the project notes do not hear it (project_notes.rs `heard`). Changes nothing else.",
-              "type": "boolean"
             }
           },
           "required": [
@@ -14151,6 +14402,46 @@
           "x-stability": "window"
         },
         {
+          "description": "The lead of a project's place proposes a trigger (`nunchiro trigger propose`): what fires it (`cli` or `github`,\nnever a webhook, whose secret is the user's), the agent and the task, in its place's project. Nothing is stored:\nthe user gets a card (`queue::OwnerAsk::Trigger`) and only its yes adds the trigger, asking first.",
+          "properties": {
+            "github": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Github"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "$ref": "#/$defs/AgentKind"
+            },
+            "name": {
+              "type": "string"
+            },
+            "on": {
+              "$ref": "#/$defs/Source"
+            },
+            "op": {
+              "const": "trigger_propose",
+              "type": "string"
+            },
+            "task": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name",
+            "on",
+            "kind",
+            "task"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "A bot's seat offers the user a new bot for work it saw come back (`nunchiro bot offer`): `why` is what it\ncounted. Nothing is made: the user gets a card (`queue::OwnerAsk::Bot`) and only its yes makes the bot, in the\noffering bot's place. Refused to every caller that is no bot's seat.",
           "properties": {
             "job": {
@@ -14172,6 +14463,42 @@
             "name",
             "job",
             "why"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "A bot's seat reads or changes its own memory (`nunchiro memory`): `operation` is `add` (`text` one fact;\n`topic` a topic file; `user` the shared USER.md; `from_user` the user said it), `forget` (`text`: words of the\nline) or `read` (`topic`, or the index). Nunchiro adds the date and the source; once the seat read outside\ncontent (mail, web, another MCP server) an add waits as a proposal. Refused to every caller that is no bot's\nseat. Reply: `Text`.",
+          "properties": {
+            "from_user": {
+              "default": false,
+              "type": "boolean"
+            },
+            "op": {
+              "const": "bot_memory",
+              "type": "string"
+            },
+            "operation": {
+              "type": "string"
+            },
+            "text": {
+              "default": "",
+              "type": "string"
+            },
+            "topic": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "user": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "operation"
           ],
           "type": "object",
           "x-stability": "window"
@@ -15112,6 +15439,10 @@
           "description": "The reviewing seat's session, or `user`.",
           "type": "string"
         },
+        "lead": {
+          "description": "Its reviewer was the place's coordinator or the task's lead when it passed: it counts for no merge.",
+          "type": "boolean"
+        },
         "name": {
           "type": "string"
         },
@@ -15269,6 +15600,35 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "SavedCopy": {
+      "description": "A saved version of the index from before a change. `kind`: `tidy`, `edit`, `undo`, or `before` (the file as it was\nbefore this format, kept for good).",
+      "properties": {
+        "at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "changed": {
+          "description": "Lines that differ between this copy and the version after it.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "at_ms",
+        "kind",
+        "changed"
+      ],
       "type": "object"
     },
     "ScheduleEntry": {
@@ -15666,6 +16026,13 @@
         },
         "folder_gone": {
           "type": "boolean"
+        },
+        "folders": {
+          "description": "The folders the owner gave this run of the Assistant's seat by naming them in a window message (canonical;\n`folder_grant`): read and write for this conversation, each shown with a Remove action. A new run has none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "holder_status": {
           "anyOf": [
@@ -16168,6 +16535,34 @@
       ],
       "type": "string"
     },
+    "Skill": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The folder under `skills/` and the `name` in its SKILL.md.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "SkillText": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ],
+      "type": "object"
+    },
     "SkipPermissions": {
       "description": "Bypass permissions (Claude `bypassPermissions`) for one session. `Unavailable`: Claude's Shift+Tab cycle has no such\nmode (the session was not launched with the flags that list it); `Available`: pickable; `Disabled`: Claude's own\nsettings turn it off (`permissions.disableBypassPermissionsMode`); `NeedsSetting`: not in this session's cycle and the\nstored choice is Ask, so a new session would not have it either.",
       "enum": [
@@ -16236,6 +16631,38 @@
         {
           "const": "github",
           "description": "An event read from GitHub with the user's own `gh` (`github.rs`).",
+          "type": "string"
+        }
+      ]
+    },
+    "Source2": {
+      "description": "Where a fact came from. Nunchiro sets it, never the line's text.",
+      "oneOf": [
+        {
+          "enum": [
+            "web",
+            "mail"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "you",
+          "description": "The user said it.",
+          "type": "string"
+        },
+        {
+          "const": "conversation",
+          "description": "The bot learned it in a conversation with no outside content.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A line the core did not write (a file edited outside Nunchiro): its own claim is not believed.",
+          "type": "string"
+        },
+        {
+          "const": "tool",
+          "description": "Another tool's or MCP server's results. Outside sources are ordered by how much they tell: a tool, web, mail.",
           "type": "string"
         }
       ]
@@ -17119,7 +17546,7 @@
         },
         "mac": {
           "default": "",
-          "description": "HMAC of name, on, run, mode, secret and github under `schedule.key`.",
+          "description": "HMAC of name, on, run, mode, secret, github and provider under `schedule.key`.",
           "type": "string"
         },
         "mode": {
@@ -17135,6 +17562,17 @@
         },
         "paused": {
           "type": "boolean"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Provider"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A webhook trigger's provider; none on one made before providers."
         },
         "run": {
           "$ref": "#/$defs/ScheduleRun"
@@ -17599,48 +18037,88 @@
       ]
     },
     "View": {
-      "description": "What the window shows of a place's notes.",
+      "description": "A bot's memory as its Memory tab draws it.",
       "properties": {
-        "decisions": {
+        "copies": {
           "items": {
-            "$ref": "#/$defs/Decision"
+            "$ref": "#/$defs/SavedCopy"
           },
           "type": "array"
         },
-        "place": {
-          "type": "string"
-        },
-        "progress": {
-          "description": "Newest first.",
+        "facts": {
+          "description": "The index, newest first.",
           "items": {
-            "$ref": "#/$defs/Progress"
+            "$ref": "#/$defs/Fact"
           },
           "type": "array"
         },
-        "roadmap": {
-          "items": {
-            "$ref": "#/$defs/Milestone"
-          },
-          "type": "array"
-        },
-        "started": {
-          "description": "\"started 2026-11-29 at the first handover\".",
-          "type": "string"
-        },
-        "updated": {
-          "description": "When a file last changed (ms).",
+        "keep_days": {
           "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "description": "How many index lines a brief quotes.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "not_kept": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "proposals": {
+          "description": "Proposals that wait for the owner's look, and lines not kept.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "soul_lines": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "description": "The index file as text, for Edit (its heading and format line left out).",
+          "type": "string"
+        },
+        "topics": {
+          "description": "Topic files: name and lines.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "user_lines": {
+          "format": "uint",
           "minimum": 0,
           "type": "integer"
         }
       },
       "required": [
-        "place",
-        "started",
-        "updated",
-        "decisions",
-        "roadmap",
-        "progress"
+        "facts",
+        "text",
+        "limit",
+        "soul_lines",
+        "user_lines",
+        "topics",
+        "copies",
+        "proposals",
+        "not_kept",
+        "keep_days"
       ],
       "type": "object"
     },
@@ -18095,7 +18573,7 @@
       "type": "object"
     }
   },
-  "$id": "https://raw.githubusercontent.com/develku/nunchiro/main/docs/api/nunchiro-api.schema.json",
+  "$id": "https://raw.githubusercontent.com/nunchiro/nunchiro/main/docs/api/nunchiro-api.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "anyOf": [
     {

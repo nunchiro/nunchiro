@@ -326,6 +326,7 @@ fn a_review_holds_for_one_revision_only() {
                 by: "s2".into(),
                 name: "review-tax".into(),
                 at: 5,
+                lead: false,
             },
         )
         .unwrap();
@@ -497,6 +498,49 @@ fn worktrees_come_and_go() {
     assert!(l.list().unwrap().iter().any(|x| x.id == d.id));
 }
 
+/// Changing "Task work: ask me" or "Into main: ask me" clears a no-card yes the old rules gave; the user's own yes on a
+/// card stays.
+#[test]
+fn a_merge_rule_change_clears_the_no_card_yes_only() {
+    let home = home("mergerules");
+    let place = home.join("p");
+    let l = Ledger::open(&home);
+    let (a, _) = l.make(&place, Some("lead"), "a", &[], false, 1).unwrap();
+    let (b, _) = l.make(&place, Some("lead"), "b", &[], false, 1).unwrap();
+    l.merge_granted(&a.id, "abc", "main", false, &l.place(&place), 2)
+        .unwrap();
+    l.merge_ok(&b.id, "def", 2).unwrap();
+    let merge = |id: &str| {
+        l.list()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap()
+            .merge
+    };
+    l.set_ask_merge(&place, false).unwrap();
+    assert!(merge(&a.id).is_some(), "no change, nothing cleared");
+    l.set_ask_merge(&place, true).unwrap();
+    assert!(merge(&a.id).is_none(), "the rules' yes went");
+    assert!(merge(&b.id).is_some(), "the user's card yes stays");
+    // Read before a change of the rules, a yes is not stored after it.
+    let before = l.place(&place);
+    l.set_ask_merge(&place, false).unwrap();
+    let e = l
+        .merge_granted(&a.id, "abc", "main", false, &before, 3)
+        .unwrap_err();
+    assert!(e.contains("merge rules changed"), "{e}");
+    assert!(merge(&a.id).is_none());
+    l.merge_granted(&a.id, "abc", "main", false, &l.place(&place), 3)
+        .unwrap();
+    l.set_rule(&place, |p| {
+        p.ask_main = !p.ask_main;
+        Ok(())
+    })
+    .unwrap();
+    assert!(merge(&a.id).is_none());
+}
+
 #[test]
 fn a_task_is_in_the_project_once_its_approved_commit_is() {
     let home = home("inproject");
@@ -524,6 +568,7 @@ fn a_task_is_in_the_project_once_its_approved_commit_is() {
         name: "review-tax".into(),
         note: String::new(),
         at: 2,
+        lead: false,
     };
     let t = l.review(&t.id, review(&at)).unwrap();
     assert!(!in_project(&t), "no yes from the user yet");
@@ -537,6 +582,98 @@ fn a_task_is_in_the_project_once_its_approved_commit_is() {
     // An edit after the yes: the files are no longer the approved ones.
     std::fs::write(wt.join("b.txt"), "three\n").unwrap();
     assert!(!in_project(&t));
+}
+
+/// A goal run's end reads only reviewed merges since its start: a yes keeps the commit it let merge (a no takes it
+/// back), a plain or squash merge of it or a fast-forward to it passes, and a commit by hand, an edited merge or an edited
+/// squash is named.
+#[test]
+fn a_goal_run_ends_only_on_merges_a_yes_let_in() {
+    let home = home("goalreviewed");
+    let place = home.join("p");
+    std::fs::create_dir_all(&place).unwrap();
+    git(&place, &["init", "-q", "-b", "main"]);
+    std::fs::write(place.join("a.txt"), "one\n").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "one"]);
+    let head = |dir: &Path| {
+        let o = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    let base = head(&place);
+    let wt = home.join("wt");
+    git(
+        &place,
+        &["worktree", "add", "-q", "-b", "lane", wt.to_str().unwrap()],
+    );
+    std::fs::write(wt.join("b.txt"), "two\n").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-qm", "two"]);
+    let l = Ledger::open(&home);
+    let t = l.worktree_made(&place, "lead", &wt, "tax", 1).unwrap();
+    let at = revision_of(&t).unwrap();
+    let granted = || -> Vec<String> {
+        l.list()
+            .unwrap()
+            .into_iter()
+            .flat_map(|t| t.granted)
+            .collect()
+    };
+    l.merge_ok(&t.id, &at, 3).unwrap();
+    l.merge_no(&t.id, 4).unwrap();
+    assert!(granted().is_empty(), "a no takes the yes back");
+    l.merge_granted(&t.id, &at, "main", false, &l.place(&place), 5)
+        .unwrap();
+    assert_eq!(granted(), std::slice::from_ref(&at));
+    git(&place, &["merge", "-q", "--no-ff", "--no-edit", "lane"]);
+    goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap();
+    assert!(
+        goal::reviewed(&place, None, "HEAD", &granted(), false).is_err(),
+        "no start commit kept"
+    );
+    // A commit by hand on top is named.
+    std::fs::write(place.join("c.txt"), "by hand\n").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "by hand"]);
+    // Read up to a recorded commit, the listing leaves out what came after it.
+    let merged = head(&place);
+    let before = goal::unreviewed(&place, &base, &format!("{merged}~1"), &granted()).unwrap();
+    assert!(before.is_empty(), "{before:?}");
+    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap_err();
+    assert!(
+        e.contains("by hand") && e.contains("The user can end it (`nunchiro task direction-drop`)"),
+        "{e}"
+    );
+    // A merge of the granted commit that changes more than the merge would is not reviewed work either.
+    git(&place, &["reset", "-q", "--hard", "HEAD~2"]);
+    git(&place, &["merge", "-q", "--no-ff", "--no-commit", "lane"]);
+    std::fs::write(place.join("a.txt"), "edited in the merge\n").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "evil merge"]);
+    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap_err();
+    assert!(e.contains("evil merge"), "{e}");
+    // A squash merge of the granted commit (as a pull request host makes) is the same reviewed work; a fast-forward to
+    // it too.
+    git(&place, &["reset", "-q", "--hard", &base]);
+    git(&place, &["merge", "-q", "--squash", "lane"]);
+    git(&place, &["commit", "-qm", "squashed"]);
+    goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap();
+    git(&place, &["reset", "-q", "--hard", &base]);
+    git(&place, &["merge", "-q", "--ff-only", "lane"]);
+    goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap();
+    // A squash that changed one more line is not.
+    git(&place, &["reset", "-q", "--hard", &base]);
+    git(&place, &["merge", "-q", "--squash", "lane"]);
+    std::fs::write(place.join("b.txt"), "two\nand one more\n").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "squashed and edited"]);
+    let e = goal::reviewed(&place, Some(&base), "HEAD", &granted(), false).unwrap_err();
+    assert!(e.contains("squashed and edited"), "{e}");
 }
 
 /// Ticket 1095: a task with no package prints what it printed before the package existed, in \`show\` and \`list\`.
@@ -567,9 +704,11 @@ fn a_task_with_no_package_prints_as_before() {
             by: "s2".into(),
             name: "Reviewer · tax".into(),
             at: 2,
+            lead: false,
         }),
         learned: vec![],
         merge: None,
+        granted: vec![],
         closed: None,
         stall: None,
         advance: Advance::default(),
@@ -905,7 +1044,7 @@ fn task_work_merges_by_the_users_two_merge_rules() {
         .line("t1", "tax", "0123456789abcdef")
         .unwrap();
     assert!(
-        line.contains("git merge 0123456789abcdef")
+        line.contains("git merge --no-ff 0123456789abcdef")
             && line.contains("lead-work")
             && line.contains("Merge task t1: tax"),
         "{line}"

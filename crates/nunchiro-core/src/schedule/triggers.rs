@@ -37,6 +37,22 @@ pub enum Source {
     Github,
 }
 
+/// Who signs a webhook trigger's requests: only that provider's header and checks are taken. A trigger made before
+/// it has none and takes any of them (`webhook.rs` refuses another provider's signed bytes on the raw-body path).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    /// `X-Hub-Signature-256`.
+    Github,
+    /// `X-Slack-Signature` within five minutes of `X-Slack-Request-Timestamp`.
+    Slack,
+    /// `Linear-Signature`, the body's `webhookTimestamp` within a minute.
+    Linear,
+    /// `X-Nunchiro-Secret` (a relay).
+    Plain,
+}
+
 /// What a GitHub trigger watches: one repository and one kind of event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -63,6 +79,9 @@ pub enum GithubEvent {
     ChangesRequested,
     /// An open issue or pull request has the label.
     Labeled,
+    /// An open issue or pull request mentions the owner (`@me`), once each. Anyone can mention the owner on a public
+    /// repository, so such a trigger always asks first.
+    Mentioned,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -90,7 +109,10 @@ pub struct Trigger {
     /// A GitHub trigger's repository and event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github: Option<Github>,
-    /// HMAC of name, on, run, mode, secret and github under `schedule.key`.
+    /// A webhook trigger's provider; none on one made before providers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<Provider>,
+    /// HMAC of name, on, run, mode, secret, github and provider under `schedule.key`.
     #[serde(default)]
     pub mac: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -123,9 +145,14 @@ struct Stored {
 }
 
 fn mac_of(key: &[u8], t: &Trigger) -> String {
-    let msg = serde_json::to_vec(&(
+    let fields = (
         &t.name, t.on, &t.run, t.mode, &t.secret, t.paused, &t.github,
-    ))
+    );
+    // A trigger with no provider keeps the MAC it was written with.
+    let msg = match t.provider {
+        None => serde_json::to_vec(&fields),
+        Some(p) => serde_json::to_vec(&(fields, p)),
+    }
     .unwrap_or_default();
     super::hmac(key, &msg)
         .iter()
@@ -171,17 +198,38 @@ fn save(home: &Path, mut triggers: Vec<Trigger>) -> Result<(), String> {
 /// One read-modify-write of the file at a time in this core.
 static WRITE: Mutex<()> = Mutex::new(());
 
-/// Whether a webhook trigger is on (the loopback port is open only then).
-pub fn webhook_on(home: &Path) -> bool {
-    load(home).is_ok_and(|all| all.iter().any(|t| t.on == Source::Webhook && !t.paused))
+/// What `on_cached` last read: triggers.json and the key as (inode, size, mtime), and the answer then.
+pub(crate) type OnCache = Option<([Option<(u64, u64, std::time::SystemTime)>; 2], bool)>;
+/// Whether a `source` trigger is on and not paused (the webhook port is open only then; the GitHub poller polls only
+/// then); read and checked again only when triggers.json or its key changed since the last call (the core writes them
+/// whole, by rename), not on every poll.
+pub(crate) fn on_cached(home: &Path, source: Source, cache: &mut OnCache) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let stamp = [FILE, super::KEY].map(|f| {
+        std::fs::symlink_metadata(home.join(f)).ok().map(|m| {
+            (
+                m.ino(),
+                m.len(),
+                m.modified().unwrap_or(std::time::UNIX_EPOCH),
+            )
+        })
+    });
+    if let Some((seen, on)) = cache
+        && *seen == stamp
+    {
+        return *on;
+    }
+    let on = load(home).is_ok_and(|all| all.iter().any(|t| t.on == source && !t.paused));
+    *cache = Some((stamp, on));
+    on
 }
-/// A webhook trigger's secret, for the listener's check.
-pub(crate) fn secret(home: &Path, name: &str) -> Option<String> {
-    load(home)
+/// A webhook trigger's secret and provider, for the listener's check.
+pub(crate) fn secret(home: &Path, name: &str) -> Option<(String, Option<Provider>)> {
+    let t = load(home)
         .ok()?
         .into_iter()
-        .find(|t| t.name == name && t.on == Source::Webhook)?
-        .secret
+        .find(|t| t.name == name && t.on == Source::Webhook)?;
+    Some((t.secret?, t.provider))
 }
 
 /// What the owner and the CLI ask of triggers.
@@ -203,6 +251,14 @@ pub enum Action {
         /// What a `github` trigger watches.
         #[serde(default)]
         github: Option<Github>,
+        /// Who signs a webhook trigger's requests.
+        #[serde(default)]
+        provider: Option<Provider>,
+    },
+    /// Sets the provider of a webhook trigger; then only its header is taken.
+    Provider {
+        name: String,
+        provider: Provider,
     },
     Remove {
         name: String,
@@ -239,6 +295,134 @@ pub(crate) fn asked(
     handle(registry, stopping, home, action)
 }
 
+/// A trigger to add: the owner's own (`trigger add`, the window), or a lead's proposal the owner said yes to.
+pub(crate) struct New {
+    pub name: String,
+    pub on: Source,
+    pub run: Run,
+    pub mode: Mode,
+    pub secret: Option<String>,
+    pub github: Option<Github>,
+    /// Who signs a webhook trigger's requests (a webhook's only).
+    pub provider: Option<Provider>,
+}
+/// Everything an add checks before it writes: the name, the run, a known project, the secret and the provider (a
+/// webhook's only) and what a GitHub trigger watches (its only). A proposal is checked the same way before its card is made.
+pub(crate) fn check_new(
+    home: &Path,
+    known: &std::collections::BTreeSet<String>,
+    t: &New,
+) -> Result<(), String> {
+    if t.provider.is_some() && t.on != Source::Webhook {
+        return Err("only a webhook trigger has a provider".into());
+    }
+    if !crate::approval::valid_name(&t.name) {
+        return Err("trigger name: a-z, 0-9, - and _ (up to 64)".into());
+    }
+    if t.run.teammate.is_some() {
+        return Err("a trigger starts an agent, not a teammate's seat".into());
+    }
+    t.run.check()?;
+    super::known_project(&t.run.project, known)?;
+    match (t.on, &t.secret) {
+        (Source::Webhook, Some(s))
+            if s.chars().count() >= SECRET_MIN && !s.chars().any(char::is_control) => {}
+        (Source::Webhook, _) => {
+            return Err(format!(
+                "a webhook trigger needs a secret of at least {SECRET_MIN} characters"
+            ));
+        }
+        (Source::Cli | Source::Github, None) => {}
+        (Source::Cli | Source::Github, Some(_)) => {
+            return Err("only a webhook trigger has a secret".into());
+        }
+    }
+    match (t.on, &t.github) {
+        (Source::Github, Some(g)) => {
+            g.check()?;
+            if g.event == GithubEvent::Mentioned && t.mode == Mode::Auto {
+                return Err("a mention trigger asks first: anyone can mention you".into());
+            }
+        }
+        (Source::Github, None) => {
+            return Err("a GitHub trigger needs a repository and an event".into());
+        }
+        (_, Some(_)) => return Err("only a GitHub trigger watches a repository".into()),
+        (_, None) => {}
+    }
+    if load(home)?.iter().any(|x| x.name == t.name) {
+        return Err(format!("a trigger named {} exists", t.name));
+    }
+    Ok(())
+}
+/// Adds a trigger after `check_new`. The caller holds no registry lock (`known` is read before).
+pub(crate) fn add(
+    home: &Path,
+    known: &std::collections::BTreeSet<String>,
+    t: New,
+) -> Result<(), String> {
+    check_new(home, known, &t)?;
+    let _w = WRITE.lock().map_err(|_| "triggers unavailable")?;
+    let mut all = load(home)?;
+    if all.iter().any(|x| x.name == t.name) {
+        return Err(format!("a trigger named {} exists", t.name));
+    }
+    if all.len() >= MAX_TRIGGERS {
+        return Err(format!("at most {MAX_TRIGGERS} triggers"));
+    }
+    all.push(Trigger {
+        name: t.name,
+        on: t.on,
+        run: t.run,
+        mode: t.mode,
+        secret: t.secret,
+        github: t.github,
+        provider: t.provider,
+        mac: String::new(),
+        paused: false,
+        fired: vec![],
+        last: None,
+        started_cards: vec![],
+    });
+    save(home, all)
+}
+/// A proposed trigger in one line, as its card says it: name, what fires it, the agent and the task.
+pub(crate) fn proposal_line(t: &New) -> String {
+    let from = match (t.on, &t.github) {
+        (Source::Github, Some(g)) => format!(
+            "GitHub {}: {}",
+            g.repo,
+            match g.event {
+                GithubEvent::ChecksFailed => "checks fail".to_string(),
+                GithubEvent::ChangesRequested => "a review asks for changes".to_string(),
+                GithubEvent::Labeled => format!("label {}", g.label.clone().unwrap_or_default()),
+                GithubEvent::Mentioned => "a mention of you".to_string(),
+            }
+        ),
+        (Source::Webhook, _) => "a webhook".into(),
+        _ => "the command line".into(),
+    };
+    let agent = match t.run.kind {
+        crate::api::AgentKind::Codex => "Codex",
+        _ => "Claude",
+    };
+    let task: String = t
+        .run
+        .task
+        .as_deref()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !crate::board::rights::hidden(*c))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(160)
+        .collect();
+    format!("{} · {from} · {agent}: {task}", t.name)
+}
+
 /// Owner dispatch (server.rs answers a `trigger` token's `Fire` here too, and refuses every other caller first).
 pub(crate) fn handle(
     registry: &Mutex<Sessions>,
@@ -260,60 +444,22 @@ pub(crate) fn handle(
             mode,
             secret,
             github,
+            provider,
         } => {
-            if !crate::approval::valid_name(&name) {
-                return Err("trigger name: a-z, 0-9, - and _ (up to 64)".into());
-            }
-            if run.teammate.is_some() {
-                return Err("a trigger starts an agent, not a teammate's seat".into());
-            }
-            run.check()?;
             let known = super::lock(registry)?.known_projects();
-            super::known_project(&run.project, &known)?;
-            match (on, &secret) {
-                (Source::Webhook, Some(s))
-                    if s.chars().count() >= SECRET_MIN && !s.chars().any(char::is_control) => {}
-                (Source::Webhook, _) => {
-                    return Err(format!(
-                        "a webhook trigger needs a secret of at least {SECRET_MIN} characters"
-                    ));
-                }
-                (Source::Cli | Source::Github, None) => {}
-                (Source::Cli | Source::Github, Some(_)) => {
-                    return Err("only a webhook trigger has a secret".into());
-                }
-            }
-            match (on, &github) {
-                (Source::Github, Some(g)) => g.check()?,
-                (Source::Github, None) => {
-                    return Err("a GitHub trigger needs a repository and an event".into());
-                }
-                (_, Some(_)) => return Err("only a GitHub trigger watches a repository".into()),
-                (_, None) => {}
-            }
-            let _w = WRITE.lock().map_err(|_| "triggers unavailable")?;
-            let mut all = load(home)?;
-            if all.iter().any(|t| t.name == name) {
-                return Err(format!("a trigger named {name} exists"));
-            }
-            if all.len() >= MAX_TRIGGERS {
-                return Err(format!("at most {MAX_TRIGGERS} triggers"));
-            }
-            all.push(Trigger {
-                name,
-                on,
-                run,
-                mode,
-                secret,
-                github,
-                mac: String::new(),
-                paused: false,
-                fired: vec![],
-                last: None,
-                started_cards: vec![],
-            });
-            save(home, all)?;
-            drop(_w);
+            add(
+                home,
+                &known,
+                New {
+                    name,
+                    on,
+                    run,
+                    mode,
+                    secret,
+                    github,
+                    provider,
+                },
+            )?;
             listed(home)
         }
         Action::Remove { name } => {
@@ -324,6 +470,21 @@ pub(crate) fn handle(
             if all.len() == before {
                 return Err(format!("no trigger {name}"));
             }
+            save(home, all)?;
+            drop(_w);
+            listed(home)
+        }
+        Action::Provider { name, provider } => {
+            let _w = WRITE.lock().map_err(|_| "triggers unavailable")?;
+            let mut all = load(home)?;
+            let t = all
+                .iter_mut()
+                .find(|t| t.name == name)
+                .ok_or(format!("no trigger {name}"))?;
+            if t.on != Source::Webhook {
+                return Err("only a webhook trigger has a provider".into());
+            }
+            t.provider = Some(provider);
             save(home, all)?;
             drop(_w);
             listed(home)
@@ -733,6 +894,28 @@ mod tests {
             teammate: None,
             level: None,
         }
+    }
+
+    /// The cached answer follows each write of the file (and only then reads it again).
+    #[test]
+    fn on_cached_follows_each_write() {
+        let home = std::env::temp_dir().join(format!("trg-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let mut t: Trigger = serde_json::from_value(serde_json::json!({
+            "name": "ci", "on": "webhook", "run": run(), "secret": "a-long-shared-secret-1234"
+        }))
+        .unwrap();
+        let (mut hooks, mut github) = (None, None);
+        assert!(!on_cached(&home, Source::Webhook, &mut hooks));
+        save(&home, vec![t.clone()]).unwrap();
+        assert!(on_cached(&home, Source::Webhook, &mut hooks));
+        assert!(on_cached(&home, Source::Webhook, &mut hooks));
+        assert!(!on_cached(&home, Source::Github, &mut github));
+        t.paused = true;
+        save(&home, vec![t]).unwrap();
+        assert!(!on_cached(&home, Source::Webhook, &mut hooks));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

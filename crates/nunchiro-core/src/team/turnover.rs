@@ -10,6 +10,16 @@ use super::*;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+/// A lead's rule sentences with the turn budget's: the turnover enforces the budget, so its sentence comes from here,
+/// said once while the rule sentences still carry it too.
+pub(super) fn rules_with_budget(ledger: &crate::ledger::Ledger, p: &Path) -> String {
+    let rules = crate::ledger::rule_sentences(&ledger.place(p), p);
+    match budget_line(ledger.coordinator_turn_budget(p)) {
+        Some(line) if !rules.contains(&line) => format!("{rules} {line}"),
+        _ => rules,
+    }
+}
+
 /// Where a coordinator writes its handoff note, in its project (the `ASK` prompt's path).
 pub(crate) const NOTE: &str = ".scratch/lead/handoff.md";
 /// Where the shown states and the kept budgets are, in the core's home: a card comes back after a restart.

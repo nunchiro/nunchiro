@@ -9,6 +9,8 @@ declare module '../index' {
     'trigger.when.github.checks_failed': true;
     'trigger.when.github.changes_requested': true;
     'trigger.when.github.labeled': true;
+    'trigger.when.github.mentioned': true;
+    'trigger.mentionAsks': true;
     'trigger.when.webhook': true;
     'trigger.when.cli': true;
     'trigger.repo': true;
@@ -37,6 +39,9 @@ declare module '../index' {
     'trigger.authors': true;
     'trigger.anyAuthor': true;
     'trigger.anyAuthorNote': true;
+    'trigger.proposal.title': true;
+    'trigger.proposal.asks': true;
+    'trigger.proposal.add': true;
   }
 }
 
@@ -49,6 +54,8 @@ export const en = {
   "trigger.when.github.checks_failed": "GitHub: checks fail on my pull request",
   "trigger.when.github.changes_requested": "GitHub: a review asks for changes",
   "trigger.when.github.labeled": "GitHub: an issue gets a label",
+  "trigger.when.github.mentioned": "GitHub: someone mentions me",
+  "trigger.mentionAsks": "Anyone can mention you, so this trigger always asks first.",
   "trigger.when.webhook": "A webhook is called",
   "trigger.when.cli": "A command runs",
   "trigger.repo": "Repository",
@@ -77,4 +84,7 @@ export const en = {
   "trigger.authors": "Pull requests",
   "trigger.anyAuthor": "Anyone's, not only mine",
   "trigger.anyAuthorNote": "Off: only your own pull requests. On a public repository anyone's pull request could start a run on code they wrote.",
+  "trigger.proposal.title": "A lead proposes a trigger",
+  "trigger.proposal.asks": "In {project}. Nothing is added until you say yes; it then asks you before each run.",
+  "trigger.proposal.add": "Add trigger",
 };

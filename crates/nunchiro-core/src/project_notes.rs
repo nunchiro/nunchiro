@@ -1121,13 +1121,13 @@ pub(crate) fn op(
             )?;
             done("asked; the answer comes to you, and goes to the project's decisions".into())
         }
-        op @ ("direction" | "just-do-it") => {
+        op @ ("design-approve" | "just-do-it") => {
             if who.session.is_some() {
                 return Err(crate::ledger::RULES_USER_ONLY.into());
             }
-            end_design(registry, home, &place, op == "direction")?;
+            end_design(registry, home, &place, op == "design-approve")?;
             done(
-                if op == "direction" {
+                if op == "design-approve" {
                     "direction approved"
                 } else {
                     "design first is off"

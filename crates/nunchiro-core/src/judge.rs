@@ -1,8 +1,8 @@
 //! The user's judge (Settings > Team > How this place works), run by the core before a merge into main with no card.
 //! The judge's command comes from the user, but the code it runs is the project's, which agents write. So it never acts
 //! with the owner's authority:
-//! - it runs in the task's own worktree (its dependencies and build caches are there), which must be exactly the reviewed
-//!   commit with no uncommitted change before the run and after it, and which must not hold the core's home or a
+//! - it runs in a tree that already has its dependencies and build caches: the task's own worktree for a merge into
+//!   main, the project's checkout for a goal run's end. The tree must be exactly the reviewed (or judged) commit with no uncommitted change before the run and after it, and which must not hold the core's home or a
 //!   credential store;
 //! - under a sandbox that writes only in that worktree, the temp folders and the common build caches (`WRITABLE`,
 //!   `CACHES`), and reads neither the core's home (its owner token) nor the credential stores (`SECRETS`), with no
@@ -28,16 +28,14 @@ const LOG_KEEP: usize = 64 * 1024;
 
 /// Where a judge may write besides its worktree: the temp folders (`$TMPDIR` too) and `/dev`.
 const WRITABLE: [&str; 4] = ["/tmp", "/private/tmp", "/private/var/folders", "/dev"];
-/// And the build caches' data folders, under the user's home: never a tool's binaries, its env or config files, nor a
-/// toolchain (those run later, outside the sandbox).
-const CACHES: [&str; 7] = [
-    ".cargo/registry",
-    ".cargo/git",
-    ".gradle/caches",
-    ".m2/repository",
-    ".npm",
-    "Library/pnpm/store",
-    "Library/Caches",
+/// And the download caches whose content the tools check by hash, under the user's home. Never a folder that holds code
+/// run later outside the sandbox: cargo's unpacked crates (`registry/src`) and git checkouts, the pnpm store, Maven's
+/// and Gradle's caches, Homebrew's, a tool's binaries, env or config files, nor a toolchain.
+const CACHES: [&str; 4] = [
+    ".cargo/registry/cache",
+    ".cargo/registry/index",
+    ".cargo/git/db",
+    ".npm/_cacache",
 ];
 /// Files no judge reads, wherever they are: every Nunchiro home's owner token (any copy of a home included).
 const SECRET_NAMES: [&str; 1] = ["core.token"];
@@ -73,6 +71,16 @@ pub(crate) fn marks() -> BTreeSet<i32> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The server's owner check: a judge run is never the owner, not the run, nor anything in its session or group, nor
+/// any process it started that the core saw (one that left with `setsid` included), nor anything below those.
+pub(crate) fn outside(peer: &crate::peer::Peer) -> Result<(), String> {
+    let marks = marks();
+    if !marks.is_empty() && crate::peer::marked(peer, &marks).unwrap_or(true) {
+        return Err("a call from inside a judge run".into());
+    }
+    Ok(())
 }
 
 /// Lists (or unlists) a process as a judge run, for the server's guard test.
@@ -180,7 +188,7 @@ impl Ring {
     }
 }
 
-/// Whether the tree's HEAD is its reviewed commit and `git status --porcelain` is empty.
+/// Whether the tree's HEAD is its reviewed commit and `git status --porcelain` shows no change but the rules file.
 fn at(tree: &Tree) -> bool {
     let read = |args: &[&str]| {
         crate::process::git_read(&tree.repo, args, Duration::from_secs(30))
@@ -188,7 +196,8 @@ fn at(tree: &Tree) -> bool {
             .map(|o| String::from_utf8_lossy(&o).trim().to_string())
     };
     read(&["rev-parse", "HEAD"]).as_deref() == Some(tree.commit.as_str())
-        && read(&["status", "--porcelain"]).is_some_and(|s| s.is_empty())
+        // The place's own rules file (Settings writes it) is no change of the work; the status is read untrimmed.
+        && crate::auto_pull::dirty_at(&tree.repo).is_ok_and(|dirty| !dirty)
 }
 
 fn canon(p: &Path) -> PathBuf {
@@ -249,6 +258,11 @@ fn profile(home: &Path, user: &Path, tree: &Path) -> Result<String, String> {
         .join(" ");
     let mut s =
         format!("(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* {allow})\n");
+    // What the judge measures stays as reviewed: never the tree's git data (its hooks, its config).
+    s.push_str(&format!(
+        "(deny file-write* (subpath {}))\n",
+        quoted(&tree.join(".git"))?
+    ));
     for dir in secrets(home, user) {
         s.push_str(&format!(
             "(deny file-read* file-write* (require-all (subpath {}) (require-not (subpath {}))))\n",
@@ -536,7 +550,7 @@ mod tests {
                 &crate::store::new_id().unwrap()[..8]
             ));
         fs::create_dir_all(dir.join("Library/LaunchAgents")).unwrap();
-        fs::create_dir_all(dir.join(".cargo/registry")).unwrap();
+        fs::create_dir_all(dir.join(".cargo/registry/cache")).unwrap();
         fs::canonicalize(dir).unwrap()
     }
 
@@ -611,7 +625,14 @@ mod tests {
             &log,
         )
         .unwrap_err();
-        assert!(e.contains("changed while the judge ran"), "{e}");
+        // The sandbox denies the commit's write to .git: the run fails and HEAD stays the reviewed commit.
+        assert!(e.contains("failed"), "{e}");
+        let now = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&now.stdout).trim(), trees[0].commit);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -659,12 +680,12 @@ mod tests {
             &crate::store::new_id().unwrap()[..8]
         ));
         let ok = format!(
-            "touch inside && rm inside && touch '{}' && touch '{}/.cargo/registry/built'",
+            "touch inside && rm inside && touch '{}' && touch '{}/.cargo/registry/cache/built'",
             tmp.display(),
             user.display()
         );
         run_as(&ok, &trees, &home, &user, limit, &log).unwrap();
-        assert!(tmp.exists() && user.join(".cargo/registry/built").exists());
+        assert!(tmp.exists() && user.join(".cargo/registry/cache/built").exists());
         // A login file, a launch agent, and the tool files that run later (cargo's env and config, a cargo binary).
         for target in [
             ".zshenv",
@@ -694,6 +715,32 @@ mod tests {
                     .unwrap()
                     .contains("the sandbox denied writing")
             );
+        }
+        // The tree's git data (a hook that would run later) and the caches that hold code run later outside the sandbox
+        // (cargo's unpacked crates and git checkouts, the pnpm store) are never written.
+        for dir in [
+            ".cargo/registry/src",
+            ".cargo/git/checkouts",
+            "Library/pnpm/store",
+        ] {
+            fs::create_dir_all(user.join(dir)).unwrap();
+        }
+        for target in [
+            trees[0].repo.join(".git/hooks/x"),
+            user.join(".cargo/registry/src/x.rs"),
+            user.join(".cargo/git/checkouts/x.rs"),
+            user.join("Library/pnpm/store/x.js"),
+        ] {
+            let e = run_as(
+                &format!("echo bad > '{}'", target.display()),
+                &trees,
+                &home,
+                &user,
+                limit,
+                &log,
+            )
+            .unwrap_err();
+            assert!(e.contains("failed") && !target.exists(), "{e}");
         }
         // A tree that holds a credential store (a project at the home folder) is never judged.
         let at_home = vec![Tree {

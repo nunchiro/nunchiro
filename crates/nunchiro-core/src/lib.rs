@@ -12,6 +12,7 @@ mod agent_update; // ticket 358
 pub mod api;
 pub mod codex_reset; // needs 225
 mod dirfd; // ticket 452
+pub mod folder_grant; // the Assistant's folders, given in the owner's message
 pub mod home_lock; // ticket 1002 lane 1: the Home seat lock
 pub mod outward; // ticket 1130 S1: outward actions ask in every session
 pub(crate) mod session_context;
@@ -52,6 +53,7 @@ pub mod room; // ticket 571
 pub mod server;
 mod sessions;
 pub mod start_secrets; // ticket 457
+pub(crate) mod stop;
 mod store;
 /// The sessions.json versions this core writes (`nunchiro diagnose` reads the same ones).
 pub use store::{TOKEN_VERSION as STORE_TOKEN_VERSION, VERSION as STORE_VERSION};

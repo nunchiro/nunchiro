@@ -24,6 +24,17 @@ impl Sessions {
                 team.lead_of(team.place(place).as_deref()).map(|t| t.id)
             })
     }
+    /// A session's close of a place's coordinator is refused: the coordinator is the user's choice, and its close would
+    /// clear it. The user's own close still does.
+    pub(crate) fn not_the_coordinator(&self, id: &str) -> Result<(), String> {
+        match crate::ledger::Ledger::open(&self.home).coordinated_by(id) {
+            Some(place) => Err(format!(
+                "that session coordinates {}: only the user closes it",
+                place.file_name().unwrap_or_default().to_string_lossy()
+            )),
+            None => Ok(()),
+        }
+    }
     /// A coordinator session closed: its place falls back to its lead bot (or none), its open tasks follow, and the
     /// window says no session coordinates there now.
     pub(crate) fn coordinator_left(&mut self, id: &str) {
@@ -61,6 +72,61 @@ impl Sessions {
             );
         }
         crate::events::tasks(&place);
+    }
+    /// A goal run's stop time came (`now`): the coordinator hears it in its room (wrap up, finish or park the open
+    /// tasks, report) and the window draws the card again as the stopped run's report. Running seats go on.
+    /// The ledger is read only when its file changed or the next stop time is due (one stat a tick otherwise).
+    pub(crate) fn goal_stops(&mut self, now: u64) {
+        static NEXT: std::sync::Mutex<Option<(std::time::SystemTime, Option<u64>)>> =
+            std::sync::Mutex::new(None);
+        static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let stamp = fs::metadata(self.home.join("ledger.json"))
+            .and_then(|m| m.modified())
+            .ok();
+        let Ok(mut next) = NEXT.lock() else { return };
+        if let (Some(stamp), Some((seen, due))) = (stamp, *next)
+            && seen == stamp
+            && due.is_none_or(|t| now < t)
+        {
+            return;
+        }
+        let stopped = match ledger.stop_goal_runs(now) {
+            Ok(s) => s,
+            Err(e) => {
+                // One line a minute at most.
+                if now.saturating_sub(SAID.swap(now, std::sync::atomic::Ordering::Relaxed))
+                    >= 60_000
+                {
+                    eprintln!("goal run stop times not read: {e}");
+                }
+                return;
+            }
+        };
+        *next = fs::metadata(self.home.join("ledger.json"))
+            .and_then(|m| m.modified())
+            .ok()
+            .map(|stamp| (stamp, ledger.next_goal_stop()));
+        drop(next);
+        for (place, d) in stopped {
+            if let Some(lead) = self.coordinator_key(&place) {
+                self.team_note(
+                    &place,
+                    &lead,
+                    None,
+                    crate::ledger::goal::stop_line(&d),
+                    crate::room::TeamNote {
+                        what: "goal-stopped".into(),
+                        worktree: None,
+                        name: d.stop.clone(),
+                        branch: None,
+                        merged: None,
+                        seat: None,
+                    },
+                );
+            }
+            crate::events::tasks(&place);
+        }
     }
     /// The project a session works in, as the ledger keys a place.
     pub(crate) fn session_place(&self, id: &str) -> Result<PathBuf, String> {
@@ -225,6 +291,10 @@ impl Sessions {
                 .map(|t| t.project.clone()),
         }
         .ok_or("only the coordinator of a place opens its teammates")?;
+        // A goal run's gate holds for a teammate's seat too.
+        if let Some(p) = &place {
+            crate::ledger::goal::seat_gate(&ledger.place(p), queue::now_ms())?;
+        }
         all.iter()
             .find(|t| {
                 Some(t.id.as_str()) != seat
@@ -606,6 +676,23 @@ impl Sessions {
             },
         )?;
         Ok(Reply::Ack)
+    }
+    /// A goal run with no judge: the coordinator's done becomes the user's card; only its yes ends the run.
+    pub(crate) fn ask_goal_end(
+        &mut self,
+        session: &str,
+        place: &Path,
+        d: &crate::ledger::goal::Direction,
+    ) -> Result<String, String> {
+        self.queue.ask_owner(
+            session,
+            queue::OwnerAsk::GoalEnd {
+                place: place.to_path_buf(),
+                goal: d.goal.clone(),
+                at: d.at,
+                started: d.started,
+            },
+        )
     }
     /// Ticket 1099 panel 4: a lead's ask to change its place's live seats, as a card for the owner.
     pub(crate) fn ask_cap(

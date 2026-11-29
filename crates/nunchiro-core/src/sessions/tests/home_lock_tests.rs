@@ -352,6 +352,7 @@ fn a_home_seats_child_inherits_the_lock() {
             text: "osascript".into(),
             seen: vec![],
             composer: false,
+            unheard: false,
         },
         Request::AgentPrompt {
             id: "someone-else".into(),
@@ -610,6 +611,7 @@ fn a_locked_seat_takes_input_only_from_the_owner() {
             text: "LOCKTEST".into(),
             seen: vec![],
             composer: false,
+            unheard: false,
         },
         Request::SendKeys {
             id: id.clone(),
@@ -655,6 +657,7 @@ fn a_locked_seat_takes_input_only_from_the_owner() {
         text: "owner".into(),
         seen: vec![],
         composer: false,
+        unheard: false,
     });
     assert!(matches!(owner, Ok(Reply::Ack)), "{owner:?}");
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);

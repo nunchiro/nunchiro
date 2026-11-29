@@ -125,6 +125,7 @@ fn dialog(core: &Core, id: &str) {
         id: id.into(),
         text: "D".into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     })
     .unwrap();

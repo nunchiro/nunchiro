@@ -39,7 +39,7 @@ export const MENU_ONLY = new Set(['file.mention', ...SURFACES.path, ...SURFACES.
 export const FILING = ['group.move', 'group.create', 'project.pin'];
 export const FOLDER = ['path.copy', 'path.reveal', 'project.rename'];
 /** Only these read a row's data-menu-project; any other item on the row keeps its own argument (Open Diff's is a file). */
-export const TAKES_PROJECT = new Set([...FILING, 'group.remove', ...FOLDER, 'project.remove', 'lead.add', 'lead.fresh', 'tree.clear-finished']); // ticket 990: lead.add; 1063; 1096: lead.fresh
+export const TAKES_PROJECT = new Set([...FILING, 'group.remove', ...FOLDER, 'project.remove', 'lead.add', 'lead.fresh', 'notes.on', 'tree.clear-finished']); // ticket 990: lead.add; 1063; 1096: lead.fresh
 
 /** Look 1117 v7 (S2-2): on a worktree row these take the row's own folder (its wrap's `data-wt`) as their argument, so
  *  "Create a new session…" opens with that worktree chosen, not the project's main checkout. */

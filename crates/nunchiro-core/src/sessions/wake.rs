@@ -618,6 +618,7 @@ mod tests {
                     text: report.into(),
                     seen: vec![],
                     composer: false,
+                    unheard: false,
                 })
                 .unwrap();
         }

@@ -249,6 +249,7 @@ fn chip_refused_while_decision_pending() {
         id: id.clone(),
         text: "D".into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     })
     .unwrap();
@@ -597,6 +598,7 @@ fn session_callers_cannot_reach_skip_permissions() {
             text: "\x1b[Z".into(),
             seen: vec![],
             composer: false,
+            unheard: false,
         },
         Request::AgentSend {
             id: target.clone(),
@@ -848,6 +850,7 @@ fn walk_through_skip_permissions_holds_other_input() {
         text: "raw-hello".into(),
         seen: vec![],
         composer: false,
+        unheard: false,
     });
     assert!(
         matches!(queued, Ok(Reply::Delivery { ref send }) if send.status == "queued"),

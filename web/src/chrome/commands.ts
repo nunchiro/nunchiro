@@ -40,6 +40,7 @@ import { askNew, quickStartNoted } from '../NewSession';
 import { isRoomTab, roomOfTab } from '../room/room';
 import { closeTeamTab } from '../lead/team';
 import { closeSchedTab, NEW_SCHEDULE, openSchedules, SCHED_TAB } from '../schedule/schedules';
+import { closeNotes, notesCommands, NOTES_TAB } from '../projectnotes/projectNotes';
 import { closeHistTab, HIST_TAB, openHistory } from '../history/history';
 import { closeDigestTab, DIGEST_TAB } from '../digest/digest';
 import { BROWSER_TAB, closeBrowserTab as closeCentreBrowser, openBrowserTab } from '../pane/browser/view/centreTab'; // ticket 997 L1
@@ -229,7 +230,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     { id: 'session.next', title: t('settings.keys.cmd.next'), run: () => cycle(1) },
     { id: 'session.prev', title: t('settings.keys.cmd.prev'), run: () => cycle(-1) },
     { id: 'tab.rename', title: t('settings.keys.cmd.rename'), enabled: !!current, run: () => current && setRenaming({ id: current.id, error: '' }) }, // v1a-41
-    { id: 'tab.close', title: t('settings.keys.cmd.close'), enabled: !!active || !!overlay, run: () => (overlay ? setOverlay(null) : isRoomTab(active) ? closeRoomTab(roomOfTab(active)!) : active === SCHED_TAB ? closeSchedTab() : active === HIST_TAB ? closeHistTab() : active === DIGEST_TAB ? closeDigestTab() : active === BROWSER_TAB ? closeCentreBrowser() : active && closeTab(active)) }, // v25f: with a modal open, ⌘W closes the modal, never the tab hidden behind it // needs 171: acts on the right-clicked tab (the menu makes it active first), else the active one
+    { id: 'tab.close', title: t('settings.keys.cmd.close'), enabled: !!active || !!overlay, run: () => (overlay ? setOverlay(null) : isRoomTab(active) ? closeRoomTab(roomOfTab(active)!) : active === SCHED_TAB ? closeSchedTab() : active === HIST_TAB ? closeHistTab() : active === NOTES_TAB ? closeNotes() : active === DIGEST_TAB ? closeDigestTab() : active === BROWSER_TAB ? closeCentreBrowser() : active && closeTab(active)) }, // v25f: with a modal open, ⌘W closes the modal, never the tab hidden behind it // needs 171: acts on the right-clicked tab (the menu makes it active first), else the active one
     // Absent (not greyed) with one tab. One Undo restores them all.
     ...(tabs.length > 1 ? [{ id: 'tab.close.others', title: t('settings.keys.cmd.closeOthers'), run: () => active && closeTabs(tabs.filter((id) => id !== active)) }] : []),
     // v25-tab-menu-close (ticket 215 B20): the right-clicked tab is the active one when these run. Greyed (not absent) when nothing would close.
@@ -419,6 +420,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     // A row menu offers "Hand to a bot…" only once there is a bot: with none, the tree's menus are as they were.
     ...worktreeCommands(wt, current, projectList[0]?.project ?? null, t).map((c) => (c.id === 'worktree.hand' && !team.teammates.length ? { ...c, menu: false } : c)), // V2-8a; rc2b-fb: with the window's language
     ...leaderCommands(pt, current, team, t), // ticket 990: Add a leader to this project…
+    ...notesCommands(pt.menuProject ?? current?.project, t, (text) => setPaneNote(text)), // project notes: Turn on
     ...coordinatorCommands(core, team, sessions, current, t, (text) => setPaneNote(text)), // lead structure F1: Coordinate from this session
     // Ticket 473: translated; Palette's rank reads `name`, not the title's shape.
     ...ordered.map((s) => ({ id: `session.open.${s.id}`, title: t('palette.goTo', { name: sessionName(s), project: base(s.project) }) + tell(s), name: sessionName(s), state: paletteState(s), branch: wt.list.find((l) => l.path === s.cwd)?.branch || undefined, run: () => open(s.id) })),

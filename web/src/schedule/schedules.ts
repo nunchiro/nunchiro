@@ -58,7 +58,7 @@ export const SCHED_TAB = 'schedules:';
 /** ⌘W on the Schedules tab: the widget goes back to the side, closed. */
 export const closeSchedTab = () => writeFeature(SCHED_AT, {});
 /** A tab that is a view of its own, with no session and no composer under it (the Room, Team and Schedules tabs). */
-export const isViewTab = (id: string | null) => isRoomTab(id) || id === SCHED_TAB || id === BROWSER_TAB || id === HIST_TAB || id === DIGEST_TAB; // ticket 997 L1: the browser tab too; ticket 1022: History; m5 F3: the Digest
+export const isViewTab = (id: string | null) => isRoomTab(id) || id === SCHED_TAB || id === BROWSER_TAB || id === HIST_TAB || id === 'notes:' || id === DIGEST_TAB; // project notes (projectnotes/projectNotes.ts NOTES_TAB) // m5 F3: the Digest // ticket 997 L1: the browser tab too; ticket 1022: History
 
 // An ask to show the widget (the bar icon, a failed run on Home, the Settings search), with the row to open in it.
 // The rails answer it (side or tab); the centre strip answers `showSchedTab` once the tab is drawn.

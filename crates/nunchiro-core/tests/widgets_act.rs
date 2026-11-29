@@ -806,6 +806,7 @@ fn widgets_act_queued_needs_current_grant() {
             id: agent.id.clone(),
             text: "FINISH\r".into(),
             composer: false,
+            unheard: false,
             seen: vec![],
         })
         .unwrap();
@@ -1200,6 +1201,7 @@ fn widgets_act_queued_reapproval_canceled() {
         id: agent.id.clone(),
         text: "FINISH\r".into(),
         composer: false,
+        unheard: false,
         seen: vec![],
     })
     .unwrap();

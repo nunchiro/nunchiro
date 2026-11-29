@@ -16,6 +16,7 @@ import { ErrorLine, rawError } from '../errors';
 import { NightTidyCard } from '../bots/NightTidyCard';
 import type { CoreClient } from '../api';
 import { MergeCard } from '../notes/MergeCard';
+import { DesignAsk, RoadmapCard } from '../projectnotes/NotesCards'; // lead structure F5
 import { RoleCard } from '../lead/RoleCard';
 import { BotOfferCard } from '../bots/BotOfferCard';
 import { GoalCard } from '../lead/GoalCard';
@@ -330,6 +331,14 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           ))}
           {schedules.map((d) => (
             <ScheduleCard key={d.id} d={d} sessions={sessions} core={core} onAnswer={onAnswer} t={t} />
+          ))}
+          {owner.filter((d) => d.owner?.type === 'roadmap').map((d) => (
+            <RoadmapCard key={d.id} d={d} t={t} />
+          ))}
+          {owner.filter((d) => d.owner?.type === 'design').map((d) => (
+            <div key={d.id} className="deccard hosted" data-design-card>
+              <DesignAsk d={d} t={t} />
+            </div>
           ))}
           {proposals.map((d) => (
             <ProposalCard key={d.id} d={d} sessions={sessions} onAnswer={onAnswer} t={t} />

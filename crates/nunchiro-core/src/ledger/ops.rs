@@ -1052,21 +1052,15 @@ pub(crate) fn serve(
                     .map(|s| s.session.clone())
                     .collect()
             };
-            let mut seated =
+            let seated =
                 ledger.seat_on(&task.id, session, &label, worktree.as_deref(), now, &|s| {
                     running.contains(s)
                 })?;
-            if let Ok(kind) = lock()?.session_of(session).map(|s| s.kind) {
-                ledger.seat_kind(session, kind)?;
-                for s in seated.seats.iter_mut().filter(|s| s.session == *session) {
-                    s.kind = Some(kind);
-                }
-            }
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
             if let Some(level) = ask.level {
                 lock()?.role_seat_level(session, level)?;
             }
-            vec![seated]
+            vec![kept_kind(&ledger, &mut lock()?, session, seated)?]
         }
         verdict @ ("pass" | "changes") => {
             // The task is named, or it is the one the calling seat sits on.
@@ -1331,18 +1325,7 @@ pub(crate) fn serve(
         // itself, so every start check holds; the seat is recorded there by its name.
         "staff" => {
             decides("staff")?;
-            let task = named(&ask.id)?;
-            return staff_plan(
-                registry,
-                &home,
-                &task,
-                &ask.text,
-                ask.path.clone(),
-                ask.level,
-                ask.effort.clone(),
-                ask.account.clone(),
-                None,
-            );
+            return staff_asked(registry, &home, &named(&ask.id)?, &ask);
         }
         how @ ("done" | "drop") => {
             decides("close")?;
@@ -1501,6 +1484,42 @@ pub(crate) fn under(file: &str, paths: &[String]) -> bool {
                 .strip_prefix(p)
                 .is_some_and(|rest| rest.starts_with('/'))
     })
+}
+
+/// `task staff`: the seat the caller asked for, on the role's own agent.
+fn staff_asked(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    task: &Task,
+    ask: &Ask,
+) -> crate::api::Response {
+    staff_plan(
+        registry,
+        home,
+        task,
+        &ask.text,
+        ask.path.clone(),
+        ask.level,
+        ask.effort.clone(),
+        ask.account.clone(),
+        None,
+    )
+}
+
+/// The agent the seated session started as, kept on its seat (`Ledger::seat_kind`) and in the task returned.
+fn kept_kind(
+    ledger: &Ledger,
+    sessions: &mut crate::sessions::Sessions,
+    session: &str,
+    mut seated: Task,
+) -> Result<Task, String> {
+    if let Ok(kind) = sessions.session_of(session).map(|s| s.kind) {
+        ledger.seat_kind(session, kind)?;
+        for s in seated.seats.iter_mut().filter(|s| s.session == session) {
+            s.kind = Some(kind);
+        }
+    }
+    Ok(seated)
 }
 
 /// The room line a session gets when the user names it the coordinator: its place, the rules and where to start. The

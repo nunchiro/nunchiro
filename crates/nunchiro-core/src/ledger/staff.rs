@@ -60,20 +60,7 @@ pub(crate) fn staff_plan(
             return Err(not_started(task, &waits));
         }
     }
-    let folder = match (&path, task.worktrees.as_slice()) {
-        (Some(path), all) => {
-            let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
-            if !all.contains(&path) {
-                return Err("that folder is no worktree of this task".into());
-            }
-            Some(path)
-        }
-        (None, [one]) => Some(one.clone()),
-        (None, []) => None,
-        (None, _) => {
-            return Err("this task uses several worktrees: name one with --path".into());
-        }
-    };
+    let folder = folder_of(task, path)?;
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does (`team::open_seat`): standard
     // when none is asked, the level table gives model and effort. A role with its own model keeps it (it
     // was the agent's own default before, the strongest and dearest model).
@@ -187,6 +174,24 @@ pub(crate) fn staff_plan(
         },
         level,
         why,
+    })
+}
+
+/// The worktree a seat of `task` starts in: the named one (a worktree of the task), its only one, or none.
+fn folder_of(task: &Task, path: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
+    Ok(match (&path, task.worktrees.as_slice()) {
+        (Some(path), all) => {
+            let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+            if !all.contains(&path) {
+                return Err("that folder is no worktree of this task".into());
+            }
+            Some(path)
+        }
+        (None, [one]) => Some(one.clone()),
+        (None, []) => None,
+        (None, _) => {
+            return Err("this task uses several worktrees: name one with --path".into());
+        }
     })
 }
 

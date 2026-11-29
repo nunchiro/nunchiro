@@ -1,5 +1,12 @@
 //! Team seats: a teammate's seat session, its lead, and the cards and notes a lead's work raises.
 use super::*;
+/// Clears its flag when dropped: a "one at a time" flag of a thread stays right however the thread ends.
+pub(crate) struct ClearOnDrop(pub &'static std::sync::atomic::AtomicBool);
+impl Drop for ClearOnDrop {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 /// The asker of the playbook card: the user's own rules file, no session.
 pub(crate) const PLAYBOOK_ASKER: &str = "user";
 impl Sessions {
@@ -72,6 +79,239 @@ impl Sessions {
             );
         }
         crate::events::tasks(&place);
+    }
+    /// Codex's weekly share lives in its own records, read when the window reads usage. With the window closed, a
+    /// live Codex agent still counts against the budgets: the core reads the limits itself every few minutes, off the
+    /// registry lock and on its own thread (one at a time).
+    pub(crate) fn usage_tick(registry: &std::sync::Arc<std::sync::Mutex<Sessions>>, home: &Path) {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        const EVERY_MS: u64 = 5 * 60_000;
+        let now = queue::now_ms();
+        if now.saturating_sub(LAST.load(Ordering::Relaxed)) < EVERY_MS {
+            return;
+        }
+        let codex = registry.lock().is_ok_and(|s| {
+            s.entries
+                .values()
+                .any(|e| e.agent_live() && e.meta.kind == AgentKind::Codex)
+        });
+        if !codex || BUSY.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        LAST.store(now, Ordering::Relaxed);
+        let (registry, home) = (registry.clone(), home.to_path_buf());
+        let spawned = std::thread::Builder::new()
+            .name("budget-usage".into())
+            .spawn(move || {
+                // Cleared however the thread ends, a panic included, so a later tick reads again.
+                let _busy = ClearOnDrop(&BUSY);
+                let reply = crate::usage::reply(&home, true);
+                crate::account_near::after_usage(&registry, &home, &reply, now as i64 / 1000);
+            });
+        if spawned.is_err() {
+            BUSY.store(false, Ordering::SeqCst);
+        }
+    }
+    /// The day's budget card for `place` as its tally stands (a Start on a spent day shows it first), even when the user
+    /// said Stop at the limit on it earlier.
+    pub(crate) fn budget_day_card(&mut self, place: &Path) {
+        let p = self.ledger_place(place);
+        let Some(day) = p.day else {
+            return;
+        };
+        let name = |k: &str| k.replacen(':', " · ", 1);
+        let card = queue::OwnerAsk::Budget {
+            place: place.to_path_buf(),
+            scope: "day".into(),
+            key: day.date,
+            limit: p.day_budget.saturating_add(day.tally.extra),
+            used: day.tally.used(),
+            lines: day.tally.lines(p.day_budget, &name),
+        };
+        if let Err(e) = self.queue.ask_owner(PLAYBOOK_ASKER, card) {
+            eprintln!("budget card for {} not raised: {e}", place.display());
+        }
+    }
+    /// A schedule's new teammate seat: approved by the user, but it spends, so a stopped run's or a spent day's gate
+    /// (`ledger::budget::agent_gate`) holds for it too.
+    pub(crate) fn scheduled_launch(
+        &self,
+        project: Option<&Path>,
+        start: &StartSession,
+    ) -> Result<Launch, String> {
+        let place = project.map(|p| self.ledger_place(p)).unwrap_or_default();
+        crate::ledger::budget::agent_gate(&place, queue::now_ms())?;
+        self.launch_as(None, start.clone(), false)
+    }
+    /// The user's rules for a project as the ledger keeps them (the defaults when it keeps none).
+    pub(crate) fn ledger_place(&self, project: &Path) -> crate::ledger::Place {
+        crate::ledger::Ledger::open(&self.home).place(project)
+    }
+    /// The accounts each place's live agents run on (`<agent>:<id>`), and the names a budget card shows for them.
+    fn budget_places(
+        &self,
+        ledger: &crate::ledger::Ledger,
+    ) -> BTreeMap<PathBuf, (Vec<String>, BTreeMap<String, String>)> {
+        // The accounts each place's live agents run on, and the names the card shows for them. A session counts for the
+        // place whose coordinator (a session, or the place's lead bot) started it, through the parents the core
+        // records, wherever it runs; one no coordinator started counts for its own project.
+        let mut lead_place: BTreeMap<String, PathBuf> = ledger
+            .coordinator_map()
+            .into_iter()
+            .map(|(place, id)| (id, place))
+            .collect();
+        for t in crate::team::Team::open(&self.home)
+            .list()
+            .unwrap_or_default()
+        {
+            if let (true, Some(project)) = (t.lead, t.project) {
+                lead_place.entry(t.id).or_insert(project);
+            }
+        }
+        let mut places: BTreeMap<PathBuf, (Vec<String>, BTreeMap<String, String>)> =
+            BTreeMap::new();
+        for e in self.entries.values().filter(|e| e.agent_live()) {
+            let kind = match e.meta.kind {
+                AgentKind::Claude => "claude",
+                AgentKind::Codex => "codex",
+                _ => continue,
+            };
+            let id = e
+                .meta
+                .config_dir
+                .as_ref()
+                .and_then(|d| d.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or(crate::accounts::OWN);
+            let key = format!("{kind}:{id}");
+            let place = self
+                .team_lead_of(&e.meta.id)
+                .and_then(|lead| lead_place.get(&lead).cloned())
+                .unwrap_or_else(|| {
+                    fs::canonicalize(&e.meta.project).unwrap_or_else(|_| e.meta.project.clone())
+                });
+            let shown = format!(
+                "{} · {}",
+                if kind == "claude" { "Claude" } else { "Codex" },
+                e.meta
+                    .account
+                    .clone()
+                    .unwrap_or_else(|| crate::accounts::OWN_LABEL.into())
+            );
+            let (keys, names) = places.entry(place).or_default();
+            if !keys.contains(&key) {
+                keys.push(key.clone());
+            }
+            names.insert(key, shown);
+        }
+        places
+    }
+    /// What a budget step found: the card at 80% (and again at 100% unless the user said Stop at the limit), and the
+    /// coordinator's one room line at 100%.
+    fn budget_said(&mut self, place: &Path, found: &[crate::ledger::budget::Found]) {
+        use crate::ledger::budget::{Scope, Step};
+        let place = place.to_path_buf();
+        // The day's stop says it once, for a run under way too.
+        let day_out = found
+            .iter()
+            .any(|f| f.scope == Scope::Day && f.step == Step::Out);
+        for f in found {
+            let scope = if f.scope == Scope::Run { "run" } else { "day" };
+            if f.step == Step::Quiet {
+                continue;
+            }
+            // The card comes at 80%, and again (updated) at 100% unless the user said Stop at the limit on it.
+            if f.step == Step::Near || !f.declined {
+                let card = queue::OwnerAsk::Budget {
+                    place: place.clone(),
+                    scope: scope.into(),
+                    key: f.key,
+                    limit: f.limit,
+                    used: f.used,
+                    lines: f.lines.clone(),
+                };
+                if let Err(e) = self.queue.ask_owner(PLAYBOOK_ASKER, card) {
+                    eprintln!("budget card for {} not raised: {e}", place.display());
+                }
+            }
+            if f.step != Step::Out || (f.scope == Scope::Run && day_out) {
+                continue;
+            }
+            let line = if f.scope == Scope::Run {
+                format!(
+                    "The goal run used its budget ({} of {}% of an account's week): no new seat starts for it. Wrap up: let the seats finish their turn, finish or park the open tasks, write the handoff note and the report.",
+                    f.used, f.limit
+                )
+            } else {
+                format!(
+                    "This project used its daily budget ({} of {}% of an account's week): no new seat an agent starts here today, and a goal run under way stops. Wrap up: let the seats finish their turn, write the handoff note and the report.",
+                    f.used, f.limit
+                )
+            };
+            if let Some(lead) = self.coordinator_key(&place) {
+                self.team_note(
+                    &place,
+                    &lead,
+                    None,
+                    line,
+                    crate::room::TeamNote {
+                        what: format!("budget-out-{scope}"),
+                        worktree: None,
+                        name: None,
+                        branch: None,
+                        merged: None,
+                        seat: None,
+                    },
+                );
+            }
+        }
+    }
+    /// New weekly records for `agent`'s accounts (`weekly`, by account id; ticket 1126's rule reads the same ones): each
+    /// place the ledger keeps, with live seats on these accounts, takes them against its goal run's budget and today's
+    /// (`ledger::budget`). At 80% the user gets one card; at 100% the run stops as at its stop time (no new seat, the
+    /// coordinator wraps up and reports). An account in use with no record is said on the card and stops nothing.
+    pub(crate) fn budget_check(
+        &mut self,
+        agent: crate::accounts::Agent,
+        weekly: &std::collections::BTreeMap<String, crate::usage::Limit>,
+        now: i64,
+    ) {
+        use crate::ledger::budget::Week;
+        let name = crate::accounts::agent_name(agent);
+        let week: std::collections::BTreeMap<String, Week> = weekly
+            .iter()
+            .filter(|(_, l)| l.resets_at > now)
+            .map(|(id, l)| {
+                let used = 100 - l.left_pct.min(100);
+                (
+                    format!("{name}:{id}"),
+                    Week {
+                        used,
+                        resets_at: l.resets_at,
+                    },
+                )
+            })
+            .collect();
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let places = self.budget_places(&ledger);
+        let today = (now + crate::usage::local_offset(now)).div_euclid(86_400);
+        let now_ms = (now as u64).saturating_mul(1000);
+        for (place, (keys, names)) in places {
+            let shown = |k: &str| names.get(k).cloned().unwrap_or_else(|| k.to_string());
+            let found = match ledger.budget_step(&place, &keys, &week, today, now_ms, &shown) {
+                Ok(f) => f,
+                Err(e) => {
+                    eprintln!("budget of {} not read: {e}", place.display());
+                    continue;
+                }
+            };
+            self.budget_said(&place, &found);
+            if !found.is_empty() {
+                crate::events::tasks(&place);
+            }
+        }
     }
     /// A goal run's stop time came (`now`): the coordinator hears it in its room (wrap up, finish or park the open
     /// tasks, report) and the window draws the card again as the stopped run's report. Running seats go on.
@@ -558,6 +798,7 @@ impl Sessions {
         busy: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) {
         use std::sync::atomic::Ordering::SeqCst;
+        Self::usage_tick(registry, home); // the budgets' Codex share with the window closed, every few minutes
         let waits = registry.lock().is_ok_and(|s| !s.check_ins.is_empty());
         if !waits || busy.swap(true, SeqCst) {
             return;

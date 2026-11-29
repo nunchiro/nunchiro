@@ -771,7 +771,10 @@ named (in a message typed to the Home seat, or in Settings as `home.send_command
 without one, in any spelling (`env`, `sh -c`, the bare name), or outside Claude's sandbox, it is refused with the line to stage (staging itself names the
 program and goes through); a script that
 calls it gets Claude's own permission prompt. In Full access, shell included the hook stays out. A command card has
-no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing.
+no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing. A `nunchiro` line the lock
+lets through (or asks about) runs the CLI Nunchiro ships whatever PATH the shell has: the hook hands Claude the line
+with that CLI's full path as its first word. It runs unasked only when that CLI is also the first `nunchiro` on the
+seat's PATH and no folder the seat can write, and no relative or empty entry, is on that PATH; otherwise it asks.
 
 The user answers in the Nunchiro window only (an answer over the core's socket is refused). Send has a 10 second
 Undo. Not undone, the card is approved, in the core's memory only: the core tells the Home lead's seat to make exactly
@@ -988,6 +991,22 @@ judge's tree) leaves aside.
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
   card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
 - `turn-budget 100|150|300|none` (150) is stored now and used from the next update (the coordinator turnover).
+- `run-budget 10|25|50|none` (25) and `day-budget 20|40|none` (40): how much of each account's week one goal run, and
+  everything in this project in one local day, may use. They count the weekly share each account reports (Claude's
+  status line; Codex's own records, read when the window reads usage and every few minutes while a Codex agent runs),
+  for every session the place's coordinator or its seats started, wherever it runs. A week counts as new only when its
+  reset moved on by more than an hour or the share dropped. At 80% of either the owner gets one card (once per run,
+  once per place and day): Add 10% for this run (or today), or Stop at the limit. At 100% of the run's budget the goal
+  run stops as at its stop time; at 100% of the day's, no new seat an agent starts in the place today (a goal run under
+  way stops, and the owner's own starts still work; a Start shows the day's card first). Every way a seat starts is
+  gated: `task staff` and `task assign`, a teammate's open (a schedule's too), any start or resume in the place or by
+  its coordinator, and a scheduled run (its run says the budget stopped it). A coordinator turnover still starts the
+  new coordinator on a spent day, and a shell is never gated. The coordinator hears it once, the card comes again with
+  what was used (unless the owner said Stop at the limit), and a budget the owner raises or turns off, or the card's
+  10%, lets the run go on. An account that
+  reports no weekly share (an API-key account, or none reported yet) is shown as "usage unknown" on the card and never
+  stops anything. The share is the account's whole week, so other projects on the same account count too. A session
+  is refused.
 
 ### `nunchiro task direction "<goal>"`
 ### `nunchiro task direction-start <id>`

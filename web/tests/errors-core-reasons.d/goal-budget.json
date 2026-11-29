@@ -1,0 +1,5 @@
+{
+ "a budget card takes allow_once or deny": "guard: the budget card's buttons send only allow_once or deny (lead/BudgetCard.tsx), so it does not trip",
+ "the goal run used its budget: no new seat starts for it; wrap up the open tasks and write the report": "agent: only a coordinator's seat start (`nunchiro task staff|assign`, a teammate's open, a start in a task worktree) gets it; the window starts no seat for a goal run",
+ "no such place": "internal: a budget card is raised only for a place the ledger keeps, so its yes finds it"
+}

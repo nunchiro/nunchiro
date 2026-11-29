@@ -1058,7 +1058,7 @@ pub(crate) fn serve(
             if let Some(level) = ask.level {
                 lock()?.role_seat_level(session, level)?;
             }
-            vec![kept_kind(&ledger, &mut lock()?, session, seated)?]
+            vec![kept_kind(&ledger, &mut *lock()?, session, seated)?]
         }
         verdict @ ("pass" | "changes") => {
             // The task is named, or it is the one the calling seat sits on.

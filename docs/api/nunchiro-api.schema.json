@@ -4245,6 +4245,17 @@
           "description": "Slice h: its first prompt from the lead carried the notes it reads.",
           "type": "boolean"
         },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The seat's agent when it started (`seat_kind`); absent on a seat recorded before it was kept."
+        },
         "name": {
           "type": "string"
         },
@@ -6722,6 +6733,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "reviewer_family": {
+          "description": "A Reviewer the core starts runs on another model family than the task's writer (on by default).",
+          "type": "boolean"
         },
         "run_budget": {
           "description": "A goal run's budget: percent of each account's week (`budget::RUN_BUDGETS`; 0 none). The user's alone.",

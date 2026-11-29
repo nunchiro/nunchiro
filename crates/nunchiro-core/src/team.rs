@@ -298,6 +298,8 @@ pub enum Op {
         #[serde(default)]
         change: Option<memory::Change>,
     },
+    /// The Memory group's Search past conversations line: the index brought up to date first while it is on.
+    MemorySearch {},
     /// A new bot in one step (`bots::first`): a name and one sentence. The rest has a default the owner may change:
     /// Claude on its newest model, in Home, a free face, no seat. `seat`: the seat its template asks for.
     BotNew {
@@ -727,17 +729,31 @@ impl Team {
 /// carries a password (`start_secrets::has_url_password`); and how many it masked. Masked text masks to itself.
 pub(crate) fn mask_secrets(text: &str) -> (String, usize) {
     const MARK: &str = "[redacted:";
-    let logged = String::from_utf8_lossy(&crate::logs::mask(text.as_bytes())).into_owned();
+    let logged = String::from_utf8_lossy(&crate::logs::mask(
+        crate::logs::private_keys(text).as_bytes(),
+    ))
+    .into_owned();
+    // A secret name with `=` at a line's end: its value is the next word.
+    let mut next_is_value = false;
     let out: String = logged
         .split_inclusive(char::is_whitespace)
         .map(|word| {
             let body = word.trim_end();
             let rest = &word[body.len()..];
+            if body.is_empty() {
+                return word.to_string();
+            }
+            if std::mem::take(&mut next_is_value) && !body.starts_with(MARK) {
+                return format!("{MARK}secret]{rest}");
+            }
             match body.split_once('=') {
+                // `KEY=` or `KEY=\` (a shell's line continuation): the value is the next word.
+                Some((name, "" | "\\")) if crate::start_secrets::is_secret(name) => {
+                    next_is_value = true;
+                    word.to_string()
+                }
                 Some((name, value))
-                    if crate::start_secrets::is_secret(name)
-                        && !value.is_empty()
-                        && !value.starts_with(MARK) =>
+                    if crate::start_secrets::is_secret(name) && !value.starts_with(MARK) =>
                 {
                     format!("{name}={MARK}secret]{rest}")
                 }
@@ -1869,21 +1885,8 @@ pub fn window(
             id,
             text,
         }),
-        Op::BotMemory { id, change } => {
-            let settings = registry
-                .lock()
-                .map_err(|_| "session registry unavailable".to_string())?
-                .feature::<memory::Settings>(memory::MEMORY_KEY)
-                .unwrap_or_default();
-            team.list()?
-                .iter()
-                .find(|t| t.id == id)
-                .ok_or_else(|| format!("no bot {id}"))?;
-            let view = team
-                .bot_memory(&id)?
-                .view(&team.soul(&id), change, &settings)?;
-            Ok(Reply::BotMemory { id, view })
-        }
+        Op::BotMemory { id, change } => memory::window_bot(registry, home, &team, id, change),
+        Op::MemorySearch {} => memory::window_search(registry, home),
         Op::BotNew {
             name,
             job,

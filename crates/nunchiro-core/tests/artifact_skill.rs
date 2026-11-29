@@ -213,6 +213,9 @@ fn permissions(folder: &Path) -> Value {
             "team/USER.md",
             "[mM][eE][mM][oO][rR][yY]-[sS][tT][aA][tT][eE]/**",
             "memory-state/**",
+            // The search index of past conversations (read only through `nunchiro memory search`).
+            "[mM][eE][mM][oO][rR][yY]-[sS][eE][aA][rR][cC][hH]/**",
+            "memory-search/**",
             // The plugin skills copy the core builds for new sessions.
             "[pP][lL][uU][gG][iI][nN]-[sS][kK][iI][lL][lL][sS]/**",
             "plugin-skills/**",
@@ -221,6 +224,20 @@ fn permissions(folder: &Path) -> Value {
         .map(|p| {
             format!(
                 "Edit(/{}/{p})",
+                folder.parent().unwrap().parent().unwrap().display()
+            )
+        }),
+    )
+    // The search index is not read either: a seat reaches it only through `nunchiro memory search`.
+    .chain(
+        [
+            "[mM][eE][mM][oO][rR][yY]-[sS][eE][aA][rR][cC][hH]/**",
+            "memory-search/**",
+        ]
+        .iter()
+        .map(|p| {
+            format!(
+                "Read(/{}/{p})",
                 folder.parent().unwrap().parent().unwrap().display()
             )
         }),
@@ -821,8 +838,10 @@ fn no_never_matches_warning_at_start() {
         assert!(!rules.is_empty(), "{key}");
         for rule in rules {
             let rule = rule.as_str().unwrap();
+            // Edit rules, and the deny of reading the search index of past conversations.
             assert!(
-                rule.starts_with(&format!("Edit(/{folder}/")),
+                rule.starts_with(&format!("Edit(/{folder}/"))
+                    || key == "deny" && rule.starts_with(&format!("Read(/{folder}/")),
                 "{key} rule {rule} is not an Edit rule under //{folder}"
             );
         }

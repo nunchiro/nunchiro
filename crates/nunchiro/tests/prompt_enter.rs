@@ -884,5 +884,6 @@ fn a_never_quiet_screen_gets_the_enter_on_box_proof() {
     assert_eq!(row["status"], "delivered", "{row}");
     h.until(|| h.reads(&id).iter().any(|r| r == "\r"));
     assert_eq!(h.reads(&id).iter().filter(|r| *r == "\r").count(), 1);
-    assert!(acked(&h.screen(&id), "hello there"), "{}", h.screen(&id));
+    // The fixture prints its ACK a moment after it read the Enter: a check right then read the screen before it.
+    h.until(|| acked(&h.screen(&id), "hello there"));
 }

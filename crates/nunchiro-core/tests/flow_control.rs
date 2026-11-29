@@ -327,6 +327,9 @@ fn slow_window_does_not_block_fast() {
         let mut frames = vec![first];
         let mut acked = frames[0].data.len() as u64;
         fast.ack(&fast_id, acked);
+        // The stream's last bytes, across frames: a frame ends wherever the core cut the output, so DONE can be split
+        // over two (seen under load: the window had every byte and still waited for a frame ending with DONE).
+        let mut tail = frames[0].data.clone();
         // One overall deadline, not a gap between frames: a reader the host starves for seconds is late, not blocked.
         let until = Instant::now() + Duration::from_secs(30);
         while Instant::now() < until {
@@ -335,7 +338,9 @@ fn slow_window_does_not_block_fast() {
             };
             acked += f.data.len() as u64;
             fast.ack(&fast_id, acked);
-            let done = f.data.ends_with(b"DONE");
+            tail.extend_from_slice(&f.data);
+            tail.drain(..tail.len().saturating_sub(16));
+            let done = tail.ends_with(b"DONE");
             frames.push(f);
             if done {
                 break;
@@ -351,9 +356,19 @@ fn slow_window_does_not_block_fast() {
     // The fast window reached the end of the stream (its last frame ends with DONE at the session's end cursor) while
     // the slow one was held: had the slow window paced it, it would have stopped at the slow one's cap.
     let last = fast.last().unwrap();
+    // The stream's last bytes, whichever frames they came in.
+    let mut tail: Vec<u8> = fast
+        .iter()
+        .rev()
+        .take(4)
+        .flat_map(|f| f.data.iter().rev())
+        .take(4)
+        .copied()
+        .collect();
+    tail.reverse();
     // Where it stopped tells a stalled window (far behind the end) from a slow host (the stream itself near 30 s).
     assert!(
-        last.data.ends_with(b"DONE"),
+        tail.ends_with(b"DONE"),
         "the fast window never saw DONE: it got to {} of {end} in {} frames ({} skips); the PTY read it all in {streamed:?}",
         last.end,
         fast.len(),

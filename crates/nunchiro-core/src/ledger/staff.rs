@@ -47,9 +47,8 @@ pub(crate) fn staff_plan(
             })?;
     // A seat that writes waits with its task; one that plans may start. The start in a worktree checks it again
     // (`writer_free`), under the registry lock.
-    let all = ledger.list()?;
     if role.writes {
-        let waits = blockers(task, &all);
+        let waits = blockers(task, &ledger.list()?);
         if !waits.is_empty() {
             return Err(not_started(task, &waits));
         }
@@ -68,25 +67,7 @@ pub(crate) fn staff_plan(
             return Err("this task uses several worktrees: name one with --path".into());
         }
     };
-    {
-        let sessions = lock()?;
-        let live = |s: &str| sessions.seat_now(s).live;
-        // One writer per task, before anything starts: the user's own `task staff` starts with no lead check, and a
-        // seat on a task with no worktree is seated only after it starts (`seat_up`).
-        if role.writes {
-            one_writer(task, &live)?;
-        }
-        // The hidden safety limit, for the lead's staffing and the core's alike.
-        under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
-    }
-    // A role that does not write: its seat counts as read-only by the role when it starts (`take_staffed`).
-    if !role.writes {
-        staffed(
-            &task.id,
-            &crate::roles::seat_name(&role.name, &task.title),
-            crate::queue::now_ms(),
-        );
-    }
+    seat_gates(registry, &ledger, task, &role)?;
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does (`team::open_seat`): standard
     // when none is asked, the level table gives model and effort. A role with its own model keeps it (it
     // was the agent's own default before, the strongest and dearest model).
@@ -197,6 +178,32 @@ pub(crate) fn staff_plan(
         level,
         why,
     })
+}
+
+/// Before anything starts: one writer per task (the user's own `task staff` starts with no lead check, and a seat on a
+/// task with no worktree is seated only after it starts, `seat_up`) and the hidden safety limit, for the lead's staffing
+/// and the core's alike. A role that does not write is noted as staffed: its seat counts as read-only by the role when
+/// it starts (`take_staffed`).
+fn seat_gates(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    ledger: &Ledger,
+    task: &Task,
+    role: &crate::roles::Role,
+) -> Result<(), String> {
+    let all = ledger.list()?;
+    let sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let live = |s: &str| sessions.seat_now(s).live;
+    if role.writes {
+        one_writer(task, &live)?;
+    }
+    under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
+    if !role.writes {
+        let name = crate::roles::seat_name(&role.name, &task.title);
+        staffed(&task.id, &name, crate::queue::now_ms());
+    }
+    Ok(())
 }
 
 /// Ticket 1120: the registered account labels (of `agent`, or of both agents), for a refusal; "none" with no account.

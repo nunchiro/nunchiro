@@ -519,6 +519,14 @@ pub(crate) fn live_seats(
         .len()
 }
 
+/// The safety limit reached since the plan (a lost race) is no failed start: a later pass plans it again, no try.
+fn limit_skips(e: String) -> String {
+    match crate::ledger::at_limit(&e) {
+        true => format!("skipped: {e}"),
+        false => e,
+    }
+}
+
 /// Review SHOULD 2: a failed Reviewer start (`counted`) is tried again on the next pass, at most `TRIES` times per
 /// revision; at the last one its key stays and the user is asked once (true). A start skipped because the task is no
 /// longer due counts no try.
@@ -945,11 +953,6 @@ pub(crate) fn pass(
                     note(home, &task.place, &lead, act, None);
                 }
                 Err(e) => {
-                    // The safety limit reached since the plan (a lost race): a later pass plans it again, no try.
-                    let e = match crate::ledger::at_limit(&e) {
-                        true => format!("skipped: {e}"),
-                        false => e,
-                    };
                     // A memory hold has its own once-per-task line (`pressure::check_once`).
                     if !e
                         .strip_prefix("skipped: ")
@@ -1193,6 +1196,16 @@ pub(crate) fn release(registry: &Mutex<crate::sessions::Sessions>, home: &Path) 
 /// Part B rule 2: one fresh Reviewer through the lead's own staffing path (`staff_plan` with its level floor, then
 /// `seat_up`); `in_core` runs the steps. The started session; a seat that started but did not get its prompt is closed.
 fn staff(
+    registry: &Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    task: &Task,
+    lead: &str,
+    rev: &str,
+    strict: bool,
+) -> Result<String, String> {
+    staff_reviewer(registry, home, task, lead, rev, strict).map_err(limit_skips)
+}
+fn staff_reviewer(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
     task: &Task,

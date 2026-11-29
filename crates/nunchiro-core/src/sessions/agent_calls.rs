@@ -557,6 +557,38 @@ impl Sessions {
         }
         Ok(())
     }
+    /// An agent start in a task's worktree (`in_task`), whoever's side starts it: one writer per task and the hidden
+    /// safety limit. A seat is read-only only when its launch is (`roles::read_only_args`), or when the core staffed it
+    /// from a role that does not write (`take_staffed`): never by its name alone. Whether it is read-only.
+    fn task_start_gate(
+        &mut self,
+        ledger: &crate::ledger::Ledger,
+        launch: &Launch,
+        in_task: Option<&(crate::ledger::Task, PathBuf)>,
+    ) -> Result<bool, String> {
+        let label = &launch.start.label;
+        let read_only = crate::roles::launched_read_only(launch.start.kind, &launch.start.args)
+            || in_task.is_some_and(|(t, _)| {
+                !crate::roles::of(&self.home, label).1
+                    && crate::ledger::take_staffed(&t.id, label, queue::now_ms())
+            });
+        let Some((task, cwd)) = in_task else {
+            return Ok(read_only);
+        };
+        let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+        if crate::roles::of(&self.home, label).1 || !read_only {
+            let free = ledger.writer_free(cwd, live);
+            if let Err(e) = free {
+                self.writer_refused(&task.place, &e);
+                return Err(e);
+            }
+        }
+        // The hidden safety limit of live task seats in a place, also for a seat started by hand.
+        crate::ledger::under_limit(&ledger.list()?, &task.place, &live, &|l: &str| {
+            self.seat_of(l)
+        })?;
+        Ok(read_only)
+    }
     /// `remote`: this request came forwarded from another machine (ticket 32: per request, never remembered).
     pub(crate) fn start_granted(
         &mut self,
@@ -622,29 +654,7 @@ impl Sessions {
         if let Some(task) = seat_in.as_deref().and_then(|cwd| ledger.of_worktree(cwd)) {
             crate::ledger::goal::seat_gate(&ledger.place(&task.place), queue::now_ms())?;
         }
-        // A seat is read-only only when its launch is (`roles::read_only_args`), or when the core staffed it from a role
-        // that does not write (`take_staffed`): never by its name alone.
-        let label = &launch.start.label;
-        let read_only = crate::roles::launched_read_only(launch.start.kind, &launch.start.args)
-            || in_task.as_ref().is_some_and(|(t, _)| {
-                !crate::roles::of(&self.home, label).1
-                    && crate::ledger::take_staffed(&t.id, label, queue::now_ms())
-            });
-        if let Some((task, cwd)) = &in_task {
-            let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
-            if crate::roles::of(&self.home, &launch.start.label).1 || !read_only {
-                let free = ledger.writer_free(cwd, live);
-                if let Err(e) = free {
-                    let place = task.place.clone();
-                    self.writer_refused(&place, &e);
-                    return Err(e);
-                }
-            }
-            // The hidden safety limit of live task seats in a place, also for a seat started by hand.
-            crate::ledger::under_limit(&ledger.list()?, &task.place, &live, &|l: &str| {
-                self.seat_of(l)
-            })?;
-        }
+        let read_only = self.task_start_gate(&ledger, launch, in_task.as_ref())?;
         // Codex security look P2: the line is the audit of the start, so it is written first and a refused write
         // (a full room) refuses the start.
         if let Some(account) = &lead_line {

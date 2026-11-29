@@ -1,5 +1,14 @@
 //! Sending into a session: the gates, text and keys, steer, widget acts, a resize and the send log.
 use super::*;
+/// v25-sendkeys: a PTY write that failed after Claude's input was marked uncertain may have landed partway, so the
+/// window must not type it again; any other write failure is a plain refusal.
+pub(super) fn typed_error(error: String, uncertain: bool) -> String {
+    if uncertain {
+        crate::delivery::UNCERTAIN.into()
+    } else {
+        error
+    }
+}
 impl Sessions {
     /// Ticket 1059: the Context widget's Show breakdown types /context through the send queue, as the user's own text
     /// (sender `user`; delivery.rs refuses it to a session token, and `check_agent` refuses the op to one).
@@ -531,6 +540,23 @@ impl Sessions {
         self.copy_gone(id); // Ticket 1094 r5: a dropped copy left in the box is gone
         self.entry(id)?.input = Default::default();
         Ok(())
+    }
+    /// The composer's words to an ACP agent, which has no terminal to type into: one prompt through the ACP send path
+    /// (`send` -> `write_send` -> `acp_send`), as the user's `agent_prompt` is, busy queue and all; the composer's Enter
+    /// after them is taken as sent (`held_enter`, the SendKeys arm). `None`: not an ACP agent, or no words (the
+    /// terminal path refuses it as before).
+    pub(super) fn acp_composer(&mut self, id: &str, text: &str) -> Result<Option<Reply>, String> {
+        let plain = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+        let words = plain.strip_suffix('\r').unwrap_or(&plain).to_string();
+        if self.entry(id)?.acp.is_none() || words.trim().is_empty() {
+            return Ok(None);
+        }
+        let reply = self.send("user", id, words.clone(), vec![], true)?;
+        if !plain.ends_with('\r') {
+            self.held_enter.insert(id.to_string());
+        }
+        self.told(id, &words); // ticket 990, as AgentPrompt
+        Ok(Some(reply))
     }
     /// v25-sendkeys: Ctrl+Enter. Ticket 1056: a working Claude takes the text into its running turn (no Esc). For
     /// other kinds, and for an empty Ctrl+Enter, the turn is interrupted with the Stop key (Esc, through Stop's gate)

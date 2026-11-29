@@ -408,16 +408,19 @@ fn import_read_is_bounded() {
             .iter()
             .all(|e| e["data"]["text"].as_str().unwrap().len() > big.len())
     );
-    // A sparse file of 1 GiB is cut at the limit, never read whole.
+    // A sparse file of 64 GiB (no disk space taken) is cut at the limit, never read whole: the read itself (8 MiB, and
+    // at most 64 MiB more counted) ends well inside 30 s on a loaded machine, a read of the whole file could not. The
+    // old 1 GiB file with 5 s told the two apart badly: a whole read of it took about a second, and the bounded one
+    // passed 5 s at a load of 12.
     let path = f.claude("-work-app", "sparse", &[user("head")]);
     imported(&f, &["claude:sparse"]);
     let file = fs::OpenOptions::new().append(true).open(&path).unwrap();
-    file.set_len(1 << 30).unwrap();
+    file.set_len(1 << 36).unwrap();
     let started = std::time::Instant::now();
     let (entries, truncated, _) = read_of(&f, "claude:sparse").unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
     assert!(truncated);
     assert_eq!(entries[0]["data"]["text"], "head");
-    assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
 
 #[test]

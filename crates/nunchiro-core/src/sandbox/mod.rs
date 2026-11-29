@@ -370,6 +370,25 @@ fn kill_group(pgid: i32, limit: Duration) -> bool {
         thread::sleep(Duration::from_millis(1));
     }
 }
+/// Kills the run's group until it is empty, and then until its output pipes reach their end: they do only once no
+/// process holds them, so they are the proof. A member a scan missed (its fork still in flight, so the kernel did not
+/// list it yet) holds them open until it ends; the group is scanned and killed again until both readers end. False
+/// when the group or something holding the pipes outlives 2 s each.
+fn stop_group<A, B>(pgid: i32, out: &thread::JoinHandle<A>, err: &thread::JoinHandle<B>) -> bool {
+    let limit = Duration::from_secs(2);
+    if !kill_group(pgid, limit) {
+        return false;
+    }
+    let start = Instant::now();
+    while !(out.is_finished() && err.is_finished()) {
+        if start.elapsed() > limit {
+            return false;
+        }
+        kill_group(pgid, Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
 /// F24: the run groups the core at `home` started and has not finished.
 pub fn running(home: &Path) -> usize {
     let home = home.canonicalize().unwrap_or_else(|_| home.into());
@@ -565,7 +584,7 @@ fn execute(
     // lock, so `stop_all` never signals a group id the kernel has already given to another process.
     {
         let mut live = live().lock().unwrap_or_else(|e| e.into_inner());
-        let emptied = kill_group(pid as i32, Duration::from_secs(2));
+        let emptied = stop_group(pid as i32, &stdout, &stderr);
         live.groups.remove(&(pid as i32));
         live.subjects.remove(&(pid as i32));
         if let Some(record) = &record {

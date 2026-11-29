@@ -54,9 +54,9 @@ impl Drop for Home {
 // One group SIGKILL can miss a child whose fork is in flight (addendum 07:32: a child outlived its run once; a probe
 // outside the sandbox left survivors in 8 of 30 kills). The parent forks across the timeout so the kill lands inside
 // the loop; every child records its own pid first, so a survivor is seen even if its parent died before fork returned.
-// A child sleeps 30 s, so a survivor stays plainly alive and one holding the output keeps the run for 30 s. A killed
-// child is dead once it is a zombie (as the run's own kill loop counts it): its new parent may reap it late on a loaded
-// machine, where `kill(pid, 0)` still answers for it, so that is not counted as alive.
+// A child sleeps 30 s, so a survivor stays plainly alive and one holding the output would keep the run for 30 s; the run
+// must end within a few seconds. A killed child is dead once it is a zombie (as the run's own kill loop counts it): its
+// new parent may reap it late on a loaded machine, where `kill(pid, 0)` still answers for it.
 #[test]
 fn sandbox_kill_reaches_children_forked_during_the_kill() {
     let h = Home::new();
@@ -90,7 +90,7 @@ fn sandbox_kill_reaches_children_forked_during_the_kill() {
         }
         assert!(alive.is_empty(), "children outlived the run: {alive:?}");
         assert!(
-            elapsed < Duration::from_secs(10),
+            elapsed < Duration::from_secs(3),
             "a forked child held the output open for {elapsed:?}"
         );
     }

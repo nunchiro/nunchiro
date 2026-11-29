@@ -14,7 +14,11 @@ loosen its own gate; only the counted files come from the checkout.
    baseline (that is its own fix), but no change makes it worse.
 Exit 0 pass, 1 a ratchet failed, 2 usage or no such base commit.
 3. No Rust function in source (scripts/fn-sizes.py, clippy::too_many_lines' 100 code lines) passes 100 code
-   lines, or its scripts/fn-sizes.baseline number, or the base commit's own count.
+   lines, or its scripts/fn-sizes.baseline number, or the base commit's own count. A function moved to another file
+   keeps its cap: an unlisted long function is accepted when the base had a function of the same name over the limit
+   at another path that is gone there in the head, at most that entry's cap; each base entry is claimed once. The
+   baseline's entry may move with it in the same change (renamed to the new path, the old one gone).
+Self-test (no repository needed): python3 -B .github/scripts/ratchets.py --self-test
 """
 import importlib.util, io, subprocess, sys, tarfile, tempfile
 from pathlib import Path
@@ -37,11 +41,76 @@ def size_counts(text):  # "count path"
     return {l.split(None, 1)[1].strip(): int(l.split(None, 1)[0]) for l in lines(text)}
 
 
+def fn_verdicts(listed, base_fns, head_fns, listed_head):
+    """Rule 3 over plain maps (`path::name` -> code lines): `listed` and `base_fns` are the base's baseline and counts,
+    `head_fns` and `listed_head` the head's. Returns the failures. A head key over its cap that is new at its path may
+    claim one base entry of the same name over the limit whose path is gone in the head (`moved`), at most that
+    entry's cap; the head baseline may list the claimed key in place of the old one, never above that cap."""
+    cap_of = lambda k: max(listed.get(k, 0), base_fns.get(k, 0))  # noqa: E731
+    gone = sorted(k for k in set(listed) | set(base_fns)
+                  if k not in head_fns and max(listed.get(k, 0), base_fns.get(k, 0)) > FN_LIMIT)
+    claims, bad = {}, []
+
+    def claim(k, n):
+        name = k.rsplit("::", 1)[-1]
+        free = [e for e in gone if e.rsplit("::", 1)[-1] == name and e not in claims.values()
+                and e.rsplit("::", 1)[0] != k.rsplit("::", 1)[0]]
+        fits = [e for e in free if n <= cap_of(e)]
+        if fits:
+            claims[k] = fits[0]
+        return claims.get(k)
+
+    for k, n in sorted(head_fns.items()):
+        cap = max(listed.get(k, FN_LIMIT), base_fns.get(k, 0))
+        new = k not in listed and k not in base_fns
+        if n > cap and not (new and claim(k, n)):
+            bad.append(f"function size: {k}: {n} code lines, allowed {cap}")
+    for k, n in sorted(listed_head.items()):
+        allowed = max(listed.get(k, 0), base_fns.get(k, 0))
+        moved = claims.get(k) if k not in listed and k not in base_fns else None
+        if moved and moved not in listed_head:  # the entry moved with its function: the old key is gone
+            allowed = max(allowed, cap_of(moved))
+        if n > allowed:
+            bad.append(f"{FNS} raised {k}: to {n}, allowed {allowed}")
+    return bad
+
+
+def self_test():
+    base = {"big.rs::serve": 300, "big.rs::other": 150}
+    listed = dict(base)
+    # moved, same size, baseline entry moved too: passes
+    head = {"small.rs::serve": 300, "big.rs::other": 150}
+    assert fn_verdicts(listed, base, head, {"small.rs::serve": 300, "big.rs::other": 150}) == [], "moved same size"
+    # moved, and smaller, the baseline not yet renamed (old key kept): the function passes; the stale line is no rise
+    assert fn_verdicts(listed, base, {"small.rs::serve": 290, "big.rs::other": 150}, listed) == []
+    # moved and grown: fails
+    assert fn_verdicts(listed, base, {"small.rs::serve": 301, "big.rs::other": 150}, listed), "moved and grown"
+    # two copies of one moved function: the second fails
+    two = fn_verdicts(listed, base, {"a.rs::serve": 300, "b.rs::serve": 300, "big.rs::other": 150}, listed)
+    assert len(two) == 1 and "b.rs::serve" in two[0], two
+    # a new function with an unrelated name: fails, even with a free base entry
+    assert fn_verdicts(listed, base, {"small.rs::fresh": 120, "big.rs::other": 150}, listed), "unrelated name"
+    # a function still at its path does not free its entry for a copy elsewhere
+    assert fn_verdicts(listed, base, {"big.rs::serve": 300, "x.rs::serve": 200, "big.rs::other": 150}, listed)
+    # the baseline cannot list the new key above the moved cap, nor list a key nothing claimed
+    assert fn_verdicts(listed, base, head, {"small.rs::serve": 301, "big.rs::other": 150}), "renamed entry raised"
+    assert fn_verdicts(listed, base, {"big.rs::serve": 300, "big.rs::other": 150},
+                       {"big.rs::serve": 300, "big.rs::other": 150, "c.rs::serve": 300}), "unclaimed entry"
+    # the unchanged rules: a listed function may not grow; an unlisted one may not pass the limit
+    assert fn_verdicts(listed, base, {"big.rs::serve": 301, "big.rs::other": 150}, listed)
+    assert fn_verdicts(listed, base, {"big.rs::serve": 300, "big.rs::other": 150, "n.rs::f": 101}, listed)
+    assert fn_verdicts(listed, base, {"big.rs::serve": 300, "big.rs::other": 150}, listed) == []
+
+
 def read(path):
     return Path(path).read_text() if Path(path).is_file() else ""
 
 
 def main():
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        print("ratchets: self-test ok")
+        return 0
     if len(sys.argv) != 2:
         print(__doc__.split("\n\n")[0], file=sys.stderr)
         return 2
@@ -90,15 +159,9 @@ def main():
                     bad.append(f"fn-sizes.py failed on {root}: {run.stderr.strip()[-400:]}")
                     return None
                 return {l.split()[1]: int(l.split()[0]) for l in run.stdout.splitlines()}
-            listed_fns, base_fns, head_fns = ({k: int(n) for n, k in (l.split() for l in lines(read(base / FNS)))},
-                                              fns(base) or {}, fns(Path(".")) or {})
-            for k, n in sorted(head_fns.items()):
-                cap = max(listed_fns.get(k, FN_LIMIT), base_fns.get(k, 0))
-                if n > cap:
-                    bad.append(f"function size: {k}: {n} code lines, allowed {cap}")
-            bad += [f"{FNS} raised {k}: to {n}, allowed {max(listed_fns.get(k, 0), base_fns.get(k, 0))}"
-                    for n, k in ((int(a), b) for a, b in (l.split() for l in lines(read(FNS))))
-                    if n > max(listed_fns.get(k, 0), base_fns.get(k, 0))]
+            listed_fns = {k: int(n) for n, k in (l.split() for l in lines(read(base / FNS)))}
+            listed_head = {k: int(n) for n, k in (l.split() for l in lines(read(FNS)))}
+            bad += fn_verdicts(listed_fns, fns(base) or {}, fns(Path(".")) or {}, listed_head)
     for b in bad:
         print(f"ratchets: {b}", file=sys.stderr)
     if bad:

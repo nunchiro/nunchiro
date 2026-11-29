@@ -197,7 +197,9 @@ fn t1059_context_refresh_only_into_idle_claude() {
     hook("Stop", json!({}));
     let reply = refresh(&s.id);
     assert!(reply["Ok"].is_object(), "{reply}");
-    let until = Instant::now() + Duration::from_secs(10);
+    // The send queue types it once the turn has ended and Claude's box is free; on a loaded runner the delivery took
+    // longer than the 10 s this waited before (a merge-queue run saw nothing typed by then).
+    let until = Instant::now() + Duration::from_secs(60);
     while !core.reads(&s.id).concat().contains(CONTEXT_HEX) {
         assert!(
             Instant::now() < until,

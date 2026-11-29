@@ -765,7 +765,7 @@ pub(crate) fn serve(
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
         op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended"
-        | "small-fixes" | "turn-budget" | "playbook-file") => {
+        | "small-fixes" | "turn-budget" | "run-budget" | "day-budget" | "playbook-file") => {
             if who.session.is_some() {
                 return Err(RULES_USER_ONLY.into());
             }
@@ -1570,6 +1570,8 @@ pub(crate) fn rule(
             }
             p.turn_budget = b;
         }
+        "run-budget" => p.run_budget = super::budget::choice(op, text)?,
+        "day-budget" => p.day_budget = super::budget::choice(op, text)?,
         _ => return Err("unknown rule".into()),
     }
     Ok(())
@@ -1646,6 +1648,15 @@ pub(crate) fn rule_sentences(p: &Place, project: &Path) -> String {
     if let Some(d) = p.direction.as_ref().filter(|d| d.runs()) {
         out.push(goal::sentence(d, run_judge_of(p, project).as_deref()));
     }
+    let share = |n: u8| match n {
+        0 => "no limit".to_string(),
+        n => format!("{n}% of each account's week"),
+    };
+    out.push(format!(
+        "Budget: a goal run may use {}, this project a day {}; the user gets a card at 80%, and the run stops at 100%.",
+        share(p.run_budget),
+        share(p.day_budget)
+    ));
     out.push("Only the user changes these rules, your permissions or the judge, and only the user approves for the user.".into());
     out.join(" ")
 }

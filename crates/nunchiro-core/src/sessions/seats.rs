@@ -73,6 +73,115 @@ impl Sessions {
         }
         crate::events::tasks(&place);
     }
+    /// New weekly records for `agent`'s accounts (`weekly`, by account id; ticket 1126's rule reads the same ones): each
+    /// place the ledger keeps, with live seats on these accounts, takes them against its goal run's budget and today's
+    /// (`ledger::budget`). At 80% the user gets one card; at 100% the run stops as at its stop time (no new seat, the
+    /// coordinator wraps up and reports). An account in use with no record is said on the card and stops nothing.
+    pub(crate) fn budget_check(
+        &mut self,
+        agent: crate::accounts::Agent,
+        weekly: &std::collections::BTreeMap<String, crate::usage::Limit>,
+        now: i64,
+    ) {
+        use crate::ledger::budget::{Scope, Step, Week};
+        let name = crate::accounts::agent_name(agent);
+        let week: std::collections::BTreeMap<String, Week> = weekly
+            .iter()
+            .filter(|(_, l)| l.resets_at > now)
+            .map(|(id, l)| {
+                let used = 100 - l.left_pct.min(100);
+                (format!("{name}:{id}"), Week { used, resets_at: l.resets_at })
+            })
+            .collect();
+        // The accounts each place's live agents run on, and the names the card shows for them.
+        let mut places: BTreeMap<PathBuf, (Vec<String>, BTreeMap<String, String>)> = BTreeMap::new();
+        for e in self.entries.values().filter(|e| e.agent_live()) {
+            let kind = match e.meta.kind {
+                AgentKind::Claude => "claude",
+                AgentKind::Codex => "codex",
+                _ => continue,
+            };
+            let id = e
+                .meta
+                .config_dir
+                .as_ref()
+                .and_then(|d| d.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or(crate::accounts::OWN);
+            let key = format!("{kind}:{id}");
+            let place = fs::canonicalize(&e.meta.project).unwrap_or_else(|_| e.meta.project.clone());
+            let shown = format!(
+                "{} · {}",
+                if kind == "claude" { "Claude" } else { "Codex" },
+                e.meta.account.clone().unwrap_or_else(|| crate::accounts::OWN_LABEL.into())
+            );
+            let (keys, names) = places.entry(place).or_default();
+            if !keys.contains(&key) {
+                keys.push(key.clone());
+            }
+            names.insert(key, shown);
+        }
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let today = (now + crate::usage::local_offset(now)).div_euclid(86_400);
+        let now_ms = (now as u64).saturating_mul(1000);
+        for (place, (keys, names)) in places {
+            let shown = |k: &str| names.get(k).cloned().unwrap_or_else(|| k.to_string());
+            let found = match ledger.budget_step(&place, &keys, &week, today, now_ms, &shown) {
+                Ok(f) => f,
+                Err(e) => {
+                    eprintln!("budget of {} not read: {e}", place.display());
+                    continue;
+                }
+            };
+            for f in &found {
+                let scope = if f.scope == Scope::Run { "run" } else { "day" };
+                match f.step {
+                    Step::Near => {
+                        let card = queue::OwnerAsk::Budget {
+                            place: place.clone(),
+                            scope: scope.into(),
+                            key: f.key,
+                            limit: f.limit,
+                            used: f.used,
+                            lines: f.lines.clone(),
+                        };
+                        if let Err(e) = self.queue.ask_owner(PLAYBOOK_ASKER, card) {
+                            eprintln!("budget card for {} not raised: {e}", place.display());
+                        }
+                    }
+                    Step::Out if f.scope == Scope::Run => {
+                        // Its card, if the user did not answer it, is spent: the run stopped at the limit.
+                        let _ = self.queue.answer_owner(|i| {
+                            matches!(&i.owner, Some(queue::OwnerAsk::Budget { place: p, scope: s, .. }) if *p == place && s == "run")
+                        });
+                        if let Some(lead) = self.coordinator_key(&place) {
+                            self.team_note(
+                                &place,
+                                &lead,
+                                None,
+                                format!(
+                                    "The goal run used its budget ({} of {}% of an account's week): no new seat starts for it. Wrap up: let the seats finish their turn, finish or park the open tasks, write the handoff note and the report.",
+                                    f.used, f.limit
+                                ),
+                                crate::room::TeamNote {
+                                    what: "goal-budget-out".into(),
+                                    worktree: None,
+                                    name: None,
+                                    branch: None,
+                                    merged: None,
+                                    seat: None,
+                                },
+                            );
+                        }
+                    }
+                    Step::Out | Step::Quiet => {}
+                }
+            }
+            if !found.is_empty() {
+                crate::events::tasks(&place);
+            }
+        }
+    }
     /// A goal run's stop time came (`now`): the coordinator hears it in its room (wrap up, finish or park the open
     /// tasks, report) and the window draws the card again as the stopped run's report. Running seats go on.
     /// The ledger is read only when its file changed or the next stop time is due (one stat a tick otherwise).

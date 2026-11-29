@@ -115,9 +115,9 @@ impl Ledger {
             let place = s
                 .tasks
                 .iter()
-                .find(|t| t.id == id)
+                .find(|t| t.id == id && t.closed.is_none())
                 .map(|t| t.place.clone())
-                .unwrap_or_default();
+                .ok_or_else(|| format!("no open task {id}"))?;
             let rules = s.places.get(&place).cloned().unwrap_or_default();
             if (rules.ask_main, rules.ask_merge) != (given.ask_main, given.ask_merge) {
                 return Err("the user's merge rules changed while this was decided: nothing was merged; ask again".into());

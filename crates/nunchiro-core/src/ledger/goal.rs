@@ -62,6 +62,9 @@ pub struct Direction {
     /// checkout as it is (a run under act, then report waits on this card instead).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub untrusted: bool,
+    /// What the run has used of its budget (`Place.run_budget`), from its Start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<super::budget::Tally>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -180,6 +183,7 @@ pub fn draft(
         unreviewed: vec![],
         unreviewed_count: 0,
         untrusted: false,
+        budget: None,
     })
 }
 
@@ -360,6 +364,9 @@ pub fn seat_gate(p: &Place, now: u64) -> Result<(), String> {
     match p.direction.as_ref() {
         Some(d) if d.waits() => Err(
             "a goal run's direction waits for the user's Start: no seat starts before it".into(),
+        ),
+        Some(d) if d.runs() && d.budget.as_ref().is_some_and(|b| b.out) => Err(
+            "the goal run used its budget: no new seat starts for it; wrap up the open tasks and write the report".into(),
         ),
         Some(d) if d.past_stop(now) => Err(format!(
             "the goal run stopped at {}: no new seat starts for it; wrap up the open tasks and write the report",

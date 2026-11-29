@@ -948,6 +948,16 @@ judge's tree) leaves aside.
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
   card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
 - `turn-budget 100|150|300|none` (150) is stored now and used from the next update (the coordinator turnover).
+- `run-budget 10|25|50|none` (25) and `day-budget 20|40|none` (40): how much of each account's week one goal run, and
+  everything in this project in one local day, may use. They count the weekly share each account reports (Claude's
+  status line, Codex's own records), from the run's first record after its Start and from the day's first record. At
+  80% of either the owner gets one card (once per run, once per place and day): Add 10% for this run (or today), or
+  Stop at the limit. At 100% the goal run stops as at its stop time: no new seat starts for it (`task staff`, `task
+  assign`, a teammate's open, a start in a task worktree), the coordinator hears to let the seats finish their turn,
+  write the handoff note and the report; running seats are not stopped. An account that reports no weekly share (an
+  API-key account, or none reported yet) is shown as "usage unknown" on the card and never stops a run. The share is
+  the account's whole week, so other projects on the same account count too, and Codex's share is read when the
+  window reads usage. A session is refused.
 
 ### `nunchiro task direction "<goal>"`
 ### `nunchiro task direction-start <id>`

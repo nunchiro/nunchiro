@@ -437,6 +437,54 @@ impl Sessions {
             }
             // A goal run with no judge: the yes ends exactly the run the card read; a no leaves it going. The
             // coordinator hears the answer.
+            // A budget at 80%: the yes adds points for the run or the day the card read; the no leaves the limit as
+            // it is, where the run stops. The coordinator hears the answer.
+            if let Some(queue::OwnerAsk::Budget {
+                place, scope, key, ..
+            }) = &item.owner
+            {
+                let yes = match &answer {
+                    queue::Answer::AllowOnce => true,
+                    queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
+                    _ => return Err("a budget card takes allow_once or deny".into()),
+                };
+                let which = if scope == "run" {
+                    crate::ledger::budget::Scope::Run
+                } else {
+                    crate::ledger::budget::Scope::Day
+                };
+                self.queue.answer_owner(|i| i.id == id)?;
+                if yes {
+                    crate::ledger::Ledger::open(&self.home).budget_extra(place, which, *key)?;
+                    crate::events::tasks(place);
+                }
+                if let Some(lead) = self.coordinator_key(place) {
+                    let what = if scope == "run" { "this goal run" } else { "today" };
+                    let body = if yes {
+                        format!(
+                            "The user added {} points of the week to the budget for {what}.",
+                            crate::ledger::budget::EXTRA
+                        )
+                    } else {
+                        format!("The user keeps the budget for {what}: the run stops at the limit.")
+                    };
+                    self.team_note(
+                        place,
+                        &lead,
+                        None,
+                        body,
+                        crate::room::TeamNote {
+                            what: if yes { "budget_yes" } else { "budget_no" }.into(),
+                            worktree: None,
+                            name: None,
+                            branch: None,
+                            merged: None,
+                            seat: None,
+                        },
+                    );
+                }
+                return Ok(Reply::Ack);
+            }
             if let Some(queue::OwnerAsk::GoalEnd {
                 place, at, started, ..
             }) = &item.owner

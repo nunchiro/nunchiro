@@ -53,6 +53,9 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^the coordinator changed the direction; review it again/, 'goal.card.redrafted'],
   // The goal run's Start when the checkout moved after the card was drafted.
   [/^the checkout moved since this card; draft again/, 'goal.card.moved'],
+  // A budget card answered after its run or day ended, or after the run stopped at its limit.
+  [/^this budget card is for a run or a day that is over/, 'budget.card.over'],
+  [/^it already used its budget and stopped/, 'budget.card.gone'],
   [/^the checkout could not be read when this card was drafted; draft again/, 'goal.card.unread'],
   [/core disconnected|core is stopping/i, 'settings.err.core'],
   // The core's own wording only: SSH and agent output also says "timed out" or "Permission denied (publickey)".

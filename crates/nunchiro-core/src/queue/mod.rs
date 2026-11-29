@@ -284,6 +284,17 @@ pub enum OwnerAsk {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         started: Option<u64>,
     },
+    /// A goal run (`scope` "run") or a place's day (`scope` "day") reached 80% of its budget (`ledger::budget`): the yes
+    /// adds 10 points of the week for that run or day (`key`: the run's draft, or the local day); the no stops it at the
+    /// limit. `lines` say each account's use, and each unknown one.
+    Budget {
+        place: PathBuf,
+        scope: String,
+        key: i64,
+        limit: u8,
+        used: u8,
+        lines: Vec<String>,
+    },
     /// A bot (`from`) offers a new bot for work it saw come back (`why`). Nothing is made before the yes, which makes
     /// the bot in the offering bot's `place` (`team::Team::make`).
     Bot {
@@ -316,6 +327,7 @@ const OWNER_KINDS: &[&str] = &[
     "trigger",
     "playbook",
     "goal_end",
+    "budget",
 ];
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -2296,6 +2308,13 @@ impl Queue {
             ) => teammate == m && file == f,
             // Ticket 1099: one card per place; a newer ask replaces the one not yet answered.
             (Some(OwnerAsk::Cap { place, .. }), OwnerAsk::Cap { place: p, .. }) => place == p,
+            // One budget card per place and budget.
+            (
+                Some(OwnerAsk::Budget { place, scope, .. }),
+                OwnerAsk::Budget {
+                    place: p, scope: s, ..
+                },
+            ) => place == p && scope == s,
             // One end card per place's run.
             (Some(OwnerAsk::GoalEnd { place, .. }), OwnerAsk::GoalEnd { place: p, .. }) => {
                 place == p
@@ -2467,6 +2486,18 @@ impl Queue {
                     )
                 }
             }
+            OwnerAsk::Budget {
+                place,
+                scope,
+                limit,
+                used,
+                ..
+            } => format!(
+                "{} of {}: {used} of {limit}% of the week used. Add {} points, or stop at the limit?",
+                if scope == "run" { "The goal run" } else { "Today" },
+                place.file_name().unwrap_or_default().to_string_lossy(),
+                crate::ledger::budget::EXTRA
+            ),
             OwnerAsk::GoalEnd { place, goal, .. } => format!(
                 "The coordinator says the goal run of {} is done (\"{goal}\"). No judge is set for it: end the run?",
                 place.file_name().unwrap_or_default().to_string_lossy()
@@ -3514,6 +3545,27 @@ mod owner_tests {
             level: crate::approval::Level::Read,
             hash: hash.into(),
         }
+    }
+
+    #[test]
+    fn a_budget_card_survives_a_reopen() {
+        let home = home("budget");
+        let card = OwnerAsk::Budget {
+            place: "/p".into(),
+            scope: "run".into(),
+            key: 5,
+            limit: 25,
+            used: 20,
+            lines: vec!["Claude · Your own: 20 of 25% of its week".into()],
+        };
+        Queue::open(&home)
+            .unwrap()
+            .ask_owner("s1", card.clone())
+            .unwrap();
+        let items = Queue::open(&home).unwrap().owner_items();
+        assert_eq!(items.len(), 1, "a core restart dropped the budget card");
+        assert_eq!(items[0].owner, Some(card));
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

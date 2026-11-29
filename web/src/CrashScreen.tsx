@@ -1,6 +1,6 @@
 // S3: a throw while the window draws (or before its first draw) shows this screen with a way back, never a white window.
-// Same surface as the boot failure screen (App.tsx BootStandIn). React itself logs the caught error to the console; the
-// window has no request that writes to the core's log.
+// Same surface as the boot failure screen (App.tsx BootStandIn). In the app the screen also sends its details to the
+// app's `window_crash` (app/src-tauri/src/crash.rs), which writes them to logs/window-crash.log; a paired browser has no app.
 import { Component, useEffect, useState, type ReactNode } from 'react';
 import { makeT } from './i18n';
 import { KEY, parse } from './settings';
@@ -26,6 +26,17 @@ export function details(error: unknown, componentStack = '') {
 export function CrashScreen({ error, componentStack }: { error: unknown; componentStack?: string }) {
   const t = makeT(language(), navigator.language);
   const [copied, setCopied] = useState<boolean | null>(null);
+  useEffect(() => {
+    // Once per crash screen; the app drops a report sent under 10 s after the last. Never throws: this screen is the fallback.
+    // A short wait: React's component stack comes a moment after the first draw of this screen.
+    if (!('__TAURI_INTERNALS__' in window)) return;
+    const id = setTimeout(() => {
+      void import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke('window_crash', { details: details(error, componentStack) }))
+        .catch(() => {});
+    }, 300);
+    return () => clearTimeout(id);
+  }, [error, componentStack]);
   useEffect(() => {
     if (copied === null) return;
     const id = setTimeout(() => setCopied(null), 2000);

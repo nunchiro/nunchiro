@@ -48,14 +48,20 @@ pub(crate) fn origin_default(project: &Path) -> Result<String, String> {
 }
 
 /// Whether `git status --porcelain` output shows a change, the place's own rules file (`.nunchiro/playbook.toml`,
-/// which Settings writes) aside.
+/// which Settings writes) and its project notes (the three files `project_notes` writes) aside.
 pub(crate) fn dirty(status: &str) -> bool {
+    const CORE_FILES: [&str; 4] = [
+        ".nunchiro/playbook.toml",
+        ".nunchiro/notes/decisions.md",
+        ".nunchiro/notes/roadmap.md",
+        ".nunchiro/notes/progress.md",
+    ];
     // Porcelain v1 by column: two status letters, a space, the path. Never trimmed first: a first line's leading space
     // is its first status letter.
-    status.lines().filter(|l| !l.is_empty()).any(|l| {
-        l.get(3..)
-            .is_none_or(|path| path != ".nunchiro/playbook.toml")
-    })
+    status
+        .lines()
+        .filter(|l| !l.is_empty())
+        .any(|l| l.get(3..).is_none_or(|path| !CORE_FILES.contains(&path)))
 }
 
 /// `dirty` of `dir`'s `git status`, read untrimmed.
@@ -135,6 +141,15 @@ mod tests {
             "?? .nunchiro/playbook.toml\n?? .nunchiro/other.toml\n"
         ));
         assert!(super::dirty(" M src/main.rs\n"));
+    }
+    /// The project notes the core writes (project_notes.rs) leave it clean too, exactly those three files.
+    #[test]
+    fn the_project_notes_leave_a_checkout_clean() {
+        assert!(!super::dirty(
+            "?? .nunchiro/notes/decisions.md\n?? .nunchiro/notes/roadmap.md\n M .nunchiro/notes/progress.md\n"
+        ));
+        assert!(super::dirty("?? .nunchiro/notes/other.md\n"));
+        assert!(super::dirty("?? .nunchiro/notes/decisions.md.bak\n"));
     }
 
     /// Read from git, untrimmed: a tracked rules file changed on the first line is still the rules file alone; a

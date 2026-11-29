@@ -341,13 +341,16 @@ pub fn main(home: &Path, args: &[String]) -> Result<(), String> {
     let link = unsafe { UnixStream::from_raw_fd(moved[1]) };
     // V2-1b (carried from V2-1a): stderr is /dev/null, so a panic goes to the session log, redacted like every line.
     let (log_home, log_id) = (home.to_path_buf(), id.clone());
-    std::panic::set_hook(Box::new(move |info| {
-        if let Ok(mut log) = crate::logs::session(&log_home, &log_id) {
-            let _ = log.write(format!("holder {}: panic: {info}\n", std::process::id()).as_bytes());
-        }
-    }));
+    std::panic::set_hook(Box::new(move |info| log_panic(&log_home, &log_id, info)));
     serve(listener, link, home, id);
     Ok(())
+}
+
+/// The holder's panic (message and place) as one line of its session's log.
+fn log_panic(home: &Path, id: &str, what: &dyn std::fmt::Display) {
+    if let Ok(mut log) = crate::logs::session(home, id) {
+        let _ = log.write(format!("holder {}: panic: {what}\n", std::process::id()).as_bytes());
+    }
 }
 
 /// Admits at most this many peers at a time; others are closed unanswered.
@@ -786,6 +789,20 @@ fn command(spawn: &Spawn) -> portable_pty::CommandBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_holder_panic_is_a_line_in_its_session_log() {
+        let home = std::env::temp_dir().join(format!("ns-hp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let id = crate::store::new_id().unwrap();
+        log_panic(&home, &id, &"boom at holder/mod.rs:1:1");
+        let log = std::fs::read_to_string(home.join(format!("logs/sessions/{id}.log"))).unwrap();
+        assert!(
+            log.contains(": panic: boom at holder/mod.rs:1:1\n"),
+            "{log}"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn socket_path_under_104() {

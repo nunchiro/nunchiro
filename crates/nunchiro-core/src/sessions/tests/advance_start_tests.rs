@@ -108,6 +108,28 @@ fn a_task_no_longer_due_starts_no_reviewer() {
     }
 }
 
+/// Design first (project_notes.rs) holds the core's Reviewer as "skipped": nothing starts and no try is used, and
+/// once the user approved, the next pass starts it.
+#[test]
+fn design_first_skips_the_reviewer_until_the_approval() {
+    let (registry, home, lead, task) = lead_core("advance-design", None);
+    crate::project_notes::set_design(&home, &task.place, true);
+    let before = registry.lock().unwrap().entries.len();
+    let held = start(&registry, &task, &lead).unwrap_err();
+    assert_eq!(
+        held,
+        format!("skipped: {}", crate::project_notes::DESIGN_HOLD)
+    );
+    assert_eq!(registry.lock().unwrap().entries.len(), before);
+    crate::project_notes::set_design(&home, &task.place, false);
+    assert!(matches!(
+        start(&registry, &task, &lead),
+        Ok(Reply::Started { .. })
+    ));
+    crate::project_notes::forget(&home);
+    end_handoff(registry, home);
+}
+
 /// Security look 3: what an act's plan read (a builder and a Reviewer seat on the task, the Reviewer's "changes"
 /// verdict recorded for the task's revision "", its turn ended since its last input), then one fact changed.
 type Fact = fn(&mut Sessions, &Ledger, &Task, &str, &str);
@@ -183,6 +205,7 @@ fn an_act_whose_facts_changed_since_the_plan_does_nothing() {
             text: "one more thing\r".into(),
             seen: vec![],
             composer: false,
+            unheard: false,
         })
         .unwrap();
         core.handle(Request::Hook {

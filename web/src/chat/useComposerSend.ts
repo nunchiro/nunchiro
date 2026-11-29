@@ -392,10 +392,11 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
         clean = [context, clean].filter(Boolean).join('\n\n').replace(/\x1b\[20[01]~/g, '');
         outgoing = (await bracketedPaste(core, target.id)) ? `\x1b[200~${clean}\x1b[201~` : clean;
       }
+      // A fork carries the other session's words before the user's: the project notes do not hear it as the user's.
       // The Assistant's folders (folder_grant.rs): only the words typed in this box, no paste, handoff or image path.
       // The message waits until the folders they name are in, as the core holds the seat meanwhile (at most ~35 s).
       if (offerText.includes('/')) await folderWait(core, target.id, offerText, () => latest.current);
-      if (!retry || clean) await core.sendText(target.id, outgoing, seen, true);
+      if (!retry || clean) await core.sendText(target.id, outgoing, seen, true, !!ho?.fork);
       acknowledged = true;
       sentTo.current.add(target.id);
       saved.done(); // v1b-05

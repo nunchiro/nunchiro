@@ -116,6 +116,7 @@ impl Core {
                 id: id.into(),
                 text: "go\n".into(),
                 composer: false,
+                unheard: false,
                 seen: vec![],
             },
         )
@@ -646,6 +647,7 @@ fn a_quiet_session_is_not_held_behind_a_busy_one() {
             id: quiet.clone(),
             text: "ping\n".into(),
             composer: false,
+            unheard: false,
             seen: vec![],
         },
     )

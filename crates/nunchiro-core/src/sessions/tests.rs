@@ -10963,6 +10963,7 @@ fn a_resumed_reviewer_stays_read_only_beside_the_live_builder() {
                 2,
                 &|_| false,
                 read_only,
+                None,
             )
             .unwrap();
         core.handle(Request::Close {

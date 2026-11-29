@@ -126,7 +126,9 @@ pub fn heavy(command: &str, observed: &[String]) -> bool {
             .map(|w| w.rsplit('/').next().unwrap_or(w))
             .unwrap_or("");
         let rest = &words[1.min(words.len())..];
-        if rest.iter().any(|w| ABOUT.contains(w)) {
+        // Only the tool's own first argument (after a `+toolchain`): `cargo test -v` still builds.
+        let first = rest.iter().find(|w| !w.starts_with('+'));
+        if first.is_some_and(|w| ABOUT.contains(w)) {
             continue;
         }
         let has = |set: &[&str]| rest.iter().take(3).any(|w| set.contains(w));
@@ -369,6 +371,9 @@ mod tests {
             "npx playwright test x.spec.ts",
             "xcodebuild -scheme App",
             "npm run test",
+            "cargo build -v",
+            "cargo test -- --list",
+            "cargo +nightly test help",
         ] {
             assert!(heavy(heavy_one, &none), "{heavy_one}");
         }
@@ -379,9 +384,8 @@ mod tests {
             "rg cargo",
             "cargo --version",
             "pnpm install",
-            "cargo build --help",
+            "cargo +nightly --version",
             "xcodebuild -list",
-            "npx tsc -v",
             "git commit -m \"run cargo test; pnpm build\"",
             "echo 'cargo test'",
             "cat > notes.md <<'EOF'\ncargo test\npnpm build\nEOF",

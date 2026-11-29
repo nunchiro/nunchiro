@@ -358,7 +358,6 @@ fn task_ask(operation: &str, text: &str, project: Option<&Path>) -> Request {
         due: None,
         effort: None,
         package: None,
-        why: None,
         account: None,
         after: vec![],
     }

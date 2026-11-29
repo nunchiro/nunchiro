@@ -28,6 +28,11 @@ declare module '../index' {
     'lead.rules.always': true;
     'lead.rules.alwaysText': true;
     'lead.rules.alwaysOff': true;
+    'lead.rules.writers': true;
+    'lead.rules.writersNote': true;
+    'lead.rules.writersOn': true;
+    'lead.rules.advanced': true;
+    'lead.rules.safety': true;
     'lead.rules.outbox': true;
     'lead.rules.openFile': true;
     'lead.rules.custom': true;
@@ -86,6 +91,11 @@ export const en = {
   'lead.rules.always': 'Always on.',
   'lead.rules.alwaysText': 'An agent cannot change these rules, its permissions or the judge, and cannot approve for you.',
   'lead.rules.alwaysOff': 'Cannot be turned off',
+  'lead.rules.writers': 'Writers',
+  'lead.rules.writersNote': 'One per task. A second writing seat on the same task is refused. Scouts and reviewers only read, and are not limited.',
+  'lead.rules.writersOn': 'Enforced by Nunchiro',
+  'lead.rules.advanced': 'Advanced',
+  'lead.rules.safety': 'Safety limit: {n} live seats in this project at once. A stop against runaway loops, not a speed setting.',
   'lead.rules.outbox': 'Mail, posts and payments always wait on an Outbox card (Settings > Assistants).',
   'lead.rules.openFile': 'Open as file',
   'lead.rules.custom': 'Custom…',

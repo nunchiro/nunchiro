@@ -836,7 +836,8 @@ seats in it. `nunchiro task assign <id> <session>` seats a session on a task tha
 ### `nunchiro task staff`
 `nunchiro task staff <id> <role> [--path <worktree>] [--prompt "<first words>"] [--level light|standard|deep] [--effort <effort>] [--account <label>]` starts a seat of one of the user's
 roles on the task: a session named "<Role> · <task>" in the task's worktree (or the project, for a task with none),
-with the role's agent and model. One live writer per worktree: a second one is refused. A role that does not write
+with the role's agent and model. One live writer per task, in any of its worktrees: a second one is refused (no
+switch; reviewers and scouts are not limited), and so is any seat past the place's safety limit of 16 live seats. A role that does not write
 starts without the edit tools; where the project lets seats edit without asking, a writer starts in accept-edits.
 The seat's first prompt from the lead opens with the role, the task, its conditions and the notes it reads.
 The seat opens at a level as a teammate's seat does (ticket 993): `standard` when no `--level` is given, and the
@@ -944,18 +945,6 @@ file back).
 - `unattended card|act` (card) and `turn-budget 100|150|300|none` (150) are stored now and used from the next update
   (the goal run and the coordinator turnover).
 - `.nunchiro/playbook.toml` is the only file of the project a clean check (the automatic pull) leaves aside.
-
-### `nunchiro task cap 2|4|6|8`
-`nunchiro task cap 2|4|6|8 --project DIR` (ticket 1081 part B, 4 by default) is the owner's choice of how many live seats
-the place may have before the core stops starting Reviewers. Every live seat of the place counts: each task's seats
-(closed tasks too), the leads', and an idle Reviewer until it is closed. At the cap the review waits ("1 review waits
-for a free seat" in the Team view) and starts when a seat closes. The lead's own `task staff` is counted, never held back.
-
-### `nunchiro task ask-cap 2|4|6|8`
-`nunchiro task ask-cap 2|4|6|8 --why "<what you saw>"` (ticket 1099) is how a place's lead asks for another cap: the
-user gets a "Change live seats" card in Decisions, and only their yes sets the cap, as `task cap` does. A new ask
-replaces the place's card not yet answered; an ask for the cap the place already has is refused. A lead's own
-`task cap` stays refused. The answer arrives as a room message.
 
 ### `nunchiro note list`
 The notes this session reads: about the user, its role's, and its project's (the owner's shell: every note). Notes

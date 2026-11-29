@@ -619,6 +619,13 @@ impl Sessions {
         {
             ledger.writer_free(cwd, |s| self.entries.get(s).is_some_and(|e| e.agent_live()))?;
         }
+        // The hidden safety limit of live seats in a place, also for a seat started by hand.
+        if let Some(task) = seat_in.as_deref().and_then(|cwd| ledger.of_worktree(cwd)) {
+            let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+            crate::ledger::under_limit(&ledger.list()?, &task.place, &live, &|l: &str| {
+                self.seat_of(l)
+            })?;
+        }
         // Codex security look P2: the line is the audit of the start, so it is written first and a refused write
         // (a full room) refuses the start.
         if let Some(account) = &lead_line {

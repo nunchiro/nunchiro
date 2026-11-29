@@ -29,7 +29,6 @@ pub(crate) struct Ask {
     pub due: Option<String>,
     pub effort: Option<String>,
     pub package: Option<package::Fill>,
-    pub why: Option<String>,
     pub account: Option<String>,
     pub after: Vec<String>,
 }
@@ -57,7 +56,6 @@ pub(crate) fn dispatch(
             due,
             effort,
             package,
-            why,
             account,
             after,
         } => serve(
@@ -78,7 +76,6 @@ pub(crate) fn dispatch(
                 due,
                 effort,
                 package,
-                why,
                 account,
                 after,
             },
@@ -296,37 +293,6 @@ pub(crate) fn serve(
                     ))
                 }
             };
-        }
-        // Ticket 1099 panel 4: a place's lead asks the user to change its live seats. Only the user's yes on the card
-        // sets the cap (`Sessions::answer_inner`); the lead never sets it itself (`cap` above).
-        "ask-cap" => {
-            let (Some(session), true) = (&who.session, who.decides) else {
-                return Err(
-                    "only the coordinator of a place asks the user to change its live seats".into(),
-                );
-            };
-            let place = who.place.clone().ok_or("no place for this session")?;
-            let cap: u32 = ask
-                .text
-                .trim()
-                .parse()
-                .ok()
-                .filter(|c| CAPS.contains(c))
-                .ok_or("seats at once is 2, 4, 6 or 8")?;
-            let was = ledger.place(&place).cap;
-            if cap == was {
-                return Err(format!("this place already runs {cap} seats at once"));
-            }
-            let why = line(ask.why.as_deref().unwrap_or_default(), LINE_MAX);
-            if why.is_empty() {
-                return Err("say why in a line: what you saw (--why)".into());
-            }
-            lock()?.ask_cap(session, place, was, cap, why)?;
-            return Ok(crate::api::Reply::Text {
-                text: format!(
-                    "Asked the user to change the live seats here from {was} to {cap}. Nothing changes before their yes; the answer comes as a line in your room."
-                ),
-            });
         }
         // Home view change 4: the Home lead asks to give a project's lead a goal. It becomes the user's card; nothing
         // reaches the project before the yes.
@@ -554,12 +520,9 @@ pub(crate) fn serve(
         }
         // Slice i: the user's choices for this place (`text`): `way` solo|team|strict, `grant` ask|edits. The
         // place's lead hears a new way in the room.
-        op @ ("way" | "grant" | "auto" | "cap" | "account" | "merge-ask") => {
+        op @ ("way" | "grant" | "auto" | "account" | "merge-ask") => {
             if who.session.is_some() && op == "account" {
                 return Err("only the user sets the account a place's seats start on (`nunchiro task account <label> --project DIR` in the user's shell, or Settings > Team)".into());
-            }
-            if who.session.is_some() && op == "cap" {
-                return Err("only the user sets the live seats of a place; ask them on a card with `nunchiro task ask-cap <n> --why \"<reason>\"`".into());
             }
             if who.session.is_some() {
                 return Err(
@@ -582,13 +545,6 @@ pub(crate) fn serve(
                         _ => return Err("asking before merging task work is on or off".into()),
                     },
                 )?,
-                "cap" => ledger.set_cap(
-                    place,
-                    ask.text
-                        .trim()
-                        .parse()
-                        .map_err(|_| "seats at once is 2, 4, 6 or 8")?,
-                )?,
                 _ => {
                     let on = match ask.text.trim() {
                         "on" => true,
@@ -599,8 +555,7 @@ pub(crate) fn serve(
                 }
             };
             crate::events::tasks(place);
-            // The cap only holds the core back: the lead is not told.
-            if let Some(lead) = who.lead.as_ref().filter(|_| op != "cap") {
+            if let Some(lead) = who.lead.as_ref() {
                 let body = if op == "way" {
                     format!(
                         "The user set the way of working here to {} (`nunchiro skill get orchestration --file levels.md`).",
@@ -715,6 +670,20 @@ pub(crate) fn serve(
                 .is_none_or(|w| w.project != task.place || w.missing)
             {
                 return Err("not a worktree of this task's project".into());
+            }
+            // One writer per task: a worktree whose live writer would join the task's own is refused.
+            {
+                let sessions = lock()?;
+                let live = |s: &str| sessions.seat_now(s).live;
+                let brings = ledger.of_worktree(&path).is_some_and(|from| {
+                    from.id != task.id
+                        && from.seats.iter().any(|s| {
+                            s.writes && s.worktree.as_deref() == Some(path.as_path()) && live(&s.session)
+                        })
+                });
+                if brings {
+                    one_writer(&task, &live)?;
+                }
             }
             vec![ledger.attach(&task.id, &path, now)?]
         }

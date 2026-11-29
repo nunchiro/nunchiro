@@ -607,25 +607,6 @@ impl Sessions {
         )?;
         Ok(Reply::Ack)
     }
-    /// Ticket 1099 panel 4: a lead's ask to change its place's live seats, as a card for the owner.
-    pub(crate) fn ask_cap(
-        &mut self,
-        session: &str,
-        place: PathBuf,
-        was: u32,
-        cap: u32,
-        why: String,
-    ) -> Result<String, String> {
-        self.queue.ask_owner(
-            session,
-            queue::OwnerAsk::Cap {
-                place,
-                was,
-                cap,
-                why,
-            },
-        )
-    }
     /// The place's playbook.toml as it is on disk against the rules in force: an edit made outside Settings raises (or
     /// replaces) its card; a file that says the rules in force again takes the card away.
     pub(crate) fn playbook_check(&mut self, place: &Path) -> Result<(), String> {

@@ -1691,9 +1691,6 @@ pub enum Request {
         /// quote and when, its images, a link's kind and whether a mockup is approved. `brief` (`seat_up`) needs none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         package: Option<crate::ledger::package::Fill>,
-        /// Ticket 1099 panel 4, `ask-cap`: the lead's reason for the live-seat change it asks the user for.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        why: Option<String>,
         /// Ticket 1120, `staff`: the account label the seat starts on (`--account`); absent: the place's account,
         /// else the caller's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]

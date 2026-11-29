@@ -41,8 +41,9 @@ pub(crate) fn staff_plan(
             })?;
     // A seat that writes waits with its task; one that plans may start. The start in a worktree checks it again
     // (`writer_free`), under the registry lock.
+    let all = ledger.list()?;
     if role.writes {
-        let waits = blockers(task, &ledger.list()?);
+        let waits = blockers(task, &all);
         if !waits.is_empty() {
             return Err(not_started(task, &waits));
         }
@@ -61,6 +62,17 @@ pub(crate) fn staff_plan(
             return Err("this task uses several worktrees: name one with --path".into());
         }
     };
+    {
+        let sessions = lock()?;
+        let live = |s: &str| sessions.seat_now(s).live;
+        // One writer per task: a seat in a worktree is checked again at its start (`writer_free`); one on a task with
+        // no worktree is seated only after it starts (`seat_up`), so it is refused here, before anything runs.
+        if role.writes && folder.is_none() {
+            one_writer(task, &live)?;
+        }
+        // The hidden safety limit, for the lead's staffing and the core's alike.
+        under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
+    }
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does (`team::open_seat`): standard
     // when none is asked, the level table gives model and effort. A role with its own model keeps it (it
     // was the agent's own default before, the strongest and dearest model).
@@ -262,7 +274,6 @@ pub fn seat_up(
             due: None,
             effort: None,
             package: None,
-            why: None,
             account: None,
             after: vec![],
         })?;
@@ -284,7 +295,6 @@ pub fn seat_up(
             due: None,
             effort: None,
             package: None,
-            why: None,
             account: None,
             after: vec![],
         }) {

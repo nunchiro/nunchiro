@@ -1,11 +1,11 @@
 // Ticket 1099 (owner 11-24, mockup docs/design/cohesion-1099 panels 1-3): how a project's lead works (way of working, what
-// its seats may do, auto-advance, live seats) is a setting, so it lives in Settings > Team as one section per project.
+// its seats may do, auto-advance) is a setting, so it lives in Settings > Team as one section per project.
 // Lead structure stage 1 (mockup docs/design/lead-structure-m1 F2): the same section is the user's switchboard, grouped
 // Merging / Checks / Running / Budget. The core refuses every change from an agent. It enforces the merge rules, the
 // judge and the required review paths now; "Before an unattended run" and the turn budget are stored for the goal run
 // and the coordinator turnover that come with the next update, and their rows say so.
 // The Team view's gear and the day-one card's "Change" open that section on their project. The core still refuses these
-// place ops from a session (ledger.rs `op @ ("way" | "grant" | "auto" | "cap" | ...)`): only this page, the user, sets them.
+// place ops from a session (ledger.rs `op @ ("way" | "grant" | "auto" | ...)`): only this page, the user, sets them.
 import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
@@ -20,7 +20,6 @@ import { openInEditor } from '../files/open';
 
 const WAYS = ['solo', 'team', 'strict'] as const;
 const SEATS = ['ask', 'edits'] as const;
-const CAPS = ['2', '4', '6', '8'] as const; // ledger.rs CAPS
 const BUDGETS = ['100', '150', '300', '0'] as const; // ledger.rs TURN_BUDGETS, 0 none
 /** The section's field key: the palette's settings.team.place and the deep link's target. */
 export const PLACE_FIELD = 'place';
@@ -70,11 +69,10 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
       live = false;
     };
   }, [core]);
-  // The page summary (mockup panel 1: "nunchiro Build + review · Live seats 4") says the shown project's way.
+  // The page summary (mockup panel 1: "nunchiro Build + review") says the shown project's way.
   useEffect(() => onSummary?.(shown && place ? { project: shown, place } : null), [shown, place, onSummary]);
   if (!shown) return null;
   const set = (operation: PlaceOp, text: string) => (setErr(false), void setPlace(core, shown, operation, text).catch(() => setErr(operation === 'account' ? 'account' : 'other')));
-  const cap = String(place?.cap ?? 4);
   // Ticket 1122 (ticket 543's rule): each row shows a reset while it differs from the core's default (ledger.rs Place).
   const reset = (label: string, changed: boolean, operation: PlaceOp, text: string) => <Reset t={t} label={label} show={!!place && changed} run={() => set(operation, text)} />;
   const failed = err === 'other' && <p className="place-err" role="status">{t('lead.way.failed')}</p>;
@@ -168,13 +166,18 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
           }
         />
       )}
-      <Grp>{t('lead.rules.budget')}</Grp>
+      {/* Lead structure m5 F4: no seat number to set. One writer per task is a core rule with no switch. */}
       <Row
-        label={t('lead.cap.group')}
-        desc={t('lead.cap.note', { n: cap })}
-        reset={reset(t('lead.cap.group'), cap !== '4', 'cap', '4')}
-        control={<Seg name="place-cap" value={place ? cap : null} label={t('lead.cap.group')} onChange={(v) => set('cap', v)} options={CAPS.map((n) => [n, n])} />}
+        label={t('lead.rules.writers')}
+        desc={t('lead.rules.writersNote')}
+        control={
+          <span className="place-enforced">
+            <StrokeIcon name="lock" size={12} />
+            {t('lead.rules.writersOn')}
+          </span>
+        }
       />
+      <Grp>{t('lead.rules.budget')}</Grp>
       <Row
         label={t('lead.rules.turns')}
         desc={t('lead.rules.turnsNote')}
@@ -182,6 +185,11 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         control={<Seg name="place-turns" value={place ? budget : null} label={t('lead.rules.turns')} onChange={(v) => set('turn-budget', v === '0' ? 'none' : v)} options={BUDGETS.map((n) => [n, n === '0' ? t('lead.rules.none') : n])} />}
         why={failed}
       />
+      {/* The hidden safety limit (ledger.rs SAFETY_LIMIT): read only, under Advanced, never a speed setting. */}
+      <details className="place-adv">
+        <summary>{t('lead.rules.advanced')}</summary>
+        <p className="place-quiet">{t('lead.rules.safety', { n: 16 })}</p>
+      </details>
       <div className="place-always" role="note">
         <StrokeIcon name="lock" size={14} />
         <span>

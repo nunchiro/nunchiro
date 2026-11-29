@@ -237,14 +237,6 @@ pub enum OwnerAsk {
         place: PathBuf,
         why: String,
     },
-    /// Ticket 1099 panel 4: a place's lead asks to change its live seats (`Place.cap`) from `was` to `cap`, for its
-    /// reason `why` (`nunchiro task ask-cap`). Nothing changes before the yes, which sets the cap as Settings does.
-    Cap {
-        place: PathBuf,
-        was: u32,
-        cap: u32,
-        why: String,
-    },
     /// A project's lead proposes a trigger (`line` says it). Nothing is added before the yes, which adds it, asking
     /// first, in the lead's `place`.
     Trigger {
@@ -302,7 +294,6 @@ const OWNER_KINDS: &[&str] = &[
     "loop",          // ticket 1003
     "tidy",          // ticket 1005
     "session_close", // ticket 1113
-    "cap",           // ticket 1099
     "bot",
     "trigger",
     "playbook",
@@ -2284,8 +2275,6 @@ impl Queue {
                     ..
                 },
             ) => teammate == m && file == f,
-            // Ticket 1099: one card per place; a newer ask replaces the one not yet answered.
-            (Some(OwnerAsk::Cap { place, .. }), OwnerAsk::Cap { place: p, .. }) => place == p,
             // One proposal per trigger name and place; a reworded one replaces it.
             (
                 Some(OwnerAsk::Trigger { name, place, .. }),
@@ -2415,18 +2404,6 @@ impl Queue {
             } => format!(
                 "Close {label} · {}: {why}",
                 place.file_name().unwrap_or_default().to_string_lossy()
-            ),
-            OwnerAsk::Cap {
-                place,
-                was,
-                cap,
-                why,
-            } => format!(
-                "change the live seats of {} from {was} to {cap}: {why}",
-                place
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
             ),
             OwnerAsk::Bot {
                 name,

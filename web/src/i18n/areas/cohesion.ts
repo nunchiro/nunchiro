@@ -21,10 +21,6 @@ declare module '../index' {
     'sessionClose.title': true;
     'sessionClose.yes': true;
     'sessionClose.onCard': true;
-    'coh.cap.title': true;
-    'coh.cap.line': true;
-    'coh.cap.yes': true;
-    'coh.cap.onCard': true;
     'lead.note.cap_yes': true;
     'lead.note.cap_no': true;
     'lead.note.role_yes': true;
@@ -54,11 +50,8 @@ export const en = {
   'sessionClose.title': 'Close {label}',
   'sessionClose.yes': 'Close',
   'sessionClose.onCard': 'Close it from its card in Decisions',
-  'coh.cap.title': 'Change live seats',
-  'coh.cap.line': ' · {from} → {to} seats at once',
-  'coh.cap.yes': 'Change to {n}',
-  'coh.cap.onCard': 'Change it from its card in Decisions',
   // The room lines after the live-seat card's and the role card's answers (sessions.rs team notes; {name} is the cap or the role).
+  // The live-seat card is gone (one writer per task); its two lines stay so older room logs still read.
   'lead.note.cap_yes': 'You changed the live seats to {name}',
   'lead.note.cap_no': 'You said not now to {name} live seats',
   'lead.note.role_yes': 'You added the role {name}',

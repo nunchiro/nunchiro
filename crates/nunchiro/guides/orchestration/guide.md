@@ -83,10 +83,9 @@ open questions and the review.
    and the level `team` or `strict`, a `done` report of committed files needs nothing from you: the core starts the
    Reviewer (step 6).
 6. **Review.** Unless the level is `solo`, a fresh Reviewer seat reviews the task. With auto-advance on, the core
-   starts it ("core started Reviewer · <task>" in the room) with review.md's prompt, once per committed revision, at
-   most as many live seats as the user's "Seats at once" allows ("1 review waits for a free seat" until one closes).
-   Every live seat of the place counts: yours, each task's seats (also of closed tasks), and an idle Reviewer until it
-   is closed. The core starts it on your account, as your own `task staff` would, and closes a Reviewer it started once
+   starts it ("core started Reviewer · <task>" in the room) with review.md's prompt, once per committed revision,
+   under the place's safety limit of 16 live seats ("1 review waits for a free seat" until one closes). Every live
+   seat of the place counts: yours, each task's seats (also of closed tasks), and an idle Reviewer until it is closed. The core starts it on your account, as your own `task staff` would, and closes a Reviewer it started once
    its verdict is recorded and its turn ended; close the ones you start yourself. A start that fails is tried again, at
    most 3 times per revision, then the user is asked. It forwards a "changes" verdict to the Builder as one line (the
    Reviewer sends the full findings with `agent send`), for 3 rounds, then asks the user. You still start the Reviewer yourself when auto-advance is off, the report is not
@@ -245,8 +244,9 @@ Keep the task board current: it is how the user sees your lanes. You write it on
 - Workers edit only the files their brief owns. A worker that needs another file stops and reports; you decide.
 - Workers never edit shared status files (roadmaps, state files, changelogs); you update them after merging.
 - Questions from workers come to you as asks. Ask the user only what the user must decide (goals, scope, a merge).
-- Nunchiro sets no limit on the workers you start or on their depth; each agent follows its own settings. The user's
-  "Seats at once" limits only the Reviewers the core starts by itself.
+- One writer per task: Nunchiro refuses a second writing seat on a task, in any of its worktrees. Reviewers and
+  scouts only read and are not limited. To go faster, split the work into tasks that each have their own tests. Past
+  that, only a safety limit against runaway loops holds: 16 live seats per place, which no one sets.
 - You never delete a git lock file (`index.lock` or any `*.lock` under `.git`), even one that looks stale: stop and
   ask the user.
 - After a context compaction, recover your lanes from `nunchiro worktree list --project <dir>` (each worktree you

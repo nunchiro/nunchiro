@@ -1,0 +1,959 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Checks, bots, digest</title>
+<style>
+/* Lead structure M5, round 1 (11-29 layered structure: checks first, bots = memory and history, cards vs daily digest).
+   Static mockup, not product code. Tokens, parts and the window come from bot-memory-m10, lead-structure-m1 and -m4 (approved). No network. */
+.th-l,:root{--page:#f1f2f0;--panel:#fafaf9;--raised:#fff;--text:#23272b;--muted:#51585d;--faint:#868c92;--line:#e2e4e1;
+--tint-1:rgb(35 45 40/.05);--tint-2:rgb(35 45 40/.085);--tint-3:rgb(35 45 40/.13);
+--glass-chrome:rgb(241 242 240/.62);--glass-float:rgb(255 255 255/.82);--glass-hi:rgb(255 255 255/.7);
+--accent:#4f7fa8;--light-run:#5583a8;--light-you:#b87131;--you-glow:#e08a3c;--you-text:#9f500f;--primary:#9f500f;--on-primary:#fff;
+--light-bad:#b3443b;--bad-text:#aa4138;--light-done:#4f7d5d;--ok-text:#446c50;--light-warn:#b07a1a;--warn-text:#8a5e0e;
+--diff-add:#edf5ef;--diff-del:#f8ecea;--knob:#fff;--scrim:rgb(0 0 0/.3);--face-filter:none;
+--shadow-card:0 1px 2px rgb(0 0 0/.08),0 0 0 .5px rgb(0 0 0/.06);--shadow-float:0 12px 32px rgb(0 0 0/.14),0 1px 3px rgb(0 0 0/.08);
+--desk:#e6e8e5;color-scheme:light;color:var(--text)}
+.th-d{--page:#15171a;--panel:#1b1e21;--raised:#22262a;--text:#e5e7e8;--muted:#a5acb1;--faint:#6e757b;--line:#2b2f33;
+--tint-1:rgb(255 255 255/.05);--tint-2:rgb(255 255 255/.09);--tint-3:rgb(255 255 255/.13);
+--glass-chrome:rgb(24 26 29/.6);--glass-float:rgb(34 38 42/.8);--glass-hi:rgb(255 255 255/.07);
+--accent:#7fb0d6;--light-run:#7fb0d6;--light-you:#f2a35a;--you-glow:#f2a35a;--you-text:#f2a35a;--primary:#f2a35a;--on-primary:#1b1e21;
+--light-bad:#ee8076;--bad-text:#ee8076;--light-done:#86b293;--ok-text:#86b293;--light-warn:#d9a441;--warn-text:#d9a441;
+--diff-add:#1e2b23;--diff-del:#2e1f1e;--knob:#e9ebec;--scrim:rgb(0 0 0/.45);--face-filter:saturate(.92) brightness(.9);
+--shadow-card:0 1px 2px rgb(0 0 0/.4),0 0 0 .5px rgb(255 255 255/.06);--shadow-float:0 12px 32px rgb(0 0 0/.45),0 1px 3px rgb(0 0 0/.3);
+--desk:#0e1012;color-scheme:dark;color:var(--text)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--page:#15171a;--panel:#1b1e21;--raised:#22262a;--text:#e5e7e8;--muted:#a5acb1;--faint:#6e757b;--tint-1:rgb(255 255 255/.05);--tint-2:rgb(255 255 255/.09);--desk:#0e1012;--primary:#f2a35a;--on-primary:#1b1e21;--shadow-card:0 1px 2px rgb(0 0 0/.4),0 0 0 .5px rgb(255 255 255/.06);color-scheme:dark}}
+:root{--face-tile-lilac:#ddd4f3;--face-ink-lilac:#51356b;--face-tile-sky:#cfe4f7;--face-ink-sky:#27365f;--face-tile-mint:#cdebd7;--face-ink-mint:#2a5a45;
+--face-tile-peach:#f9dcc4;--face-ink-peach:#8a4526;--face-tile-slate:#dbe0e7;--face-ink-slate:#414b5a;--face-skin:#fff5e2;--face-eye:#141a2a;--face-shine:#fff;--face-blush:#f2a093;
+--font-ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","Apple SD Gothic Neo",system-ui,sans-serif;--font-display:"SF Pro Display",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+--font-mono:ui-monospace,"SF Mono",Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.4 var(--font-ui);color:var(--text);background:var(--page)}
+h1,h2,h3,h4,p{margin:0}
+button{font:inherit;color:inherit;border:0;background:none;padding:0}
+.tn{font-variant-numeric:tabular-nums}
+
+/* page */
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px 80px}
+.nav{position:sticky;top:0;z-index:30;display:flex;gap:4px;align-items:center;padding:8px 0;background:var(--page);box-shadow:0 1px 0 var(--tint-2);overflow-x:auto}
+.nav a{padding:4px 8px;border-radius:6px;color:var(--muted);white-space:nowrap;text-decoration:none}.nav a:hover{background:var(--tint-1);color:var(--text)}
+.top h1{font:600 22px/1.25 var(--font-display);margin:32px 0 8px}
+.top p{color:var(--muted);max-width:860px;font-size:14.5px}
+.sum{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:12px;margin-top:20px}
+.sumc{background:var(--raised);border-radius:12px;box-shadow:var(--shadow-card);padding:12px 12px 12px 16px}
+.sumc ol{margin:8px 0 0;padding-left:18px}.sumc li{margin:0 0 4px}
+.fig b{display:block;font:600 22px/1 var(--font-display);margin:8px 0 4px;font-variant-numeric:tabular-nums}.fig small{color:var(--muted);display:block;font-size:11.5px}
+.cap{font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.panel{margin:52px 0 0;scroll-margin-top:52px}
+.phead{display:flex;gap:12px;align-items:flex-start;margin:0 0 12px}
+.num{font:600 22px/1 var(--font-display);color:var(--muted);min-width:24px;font-variant-numeric:tabular-nums}
+.phead h2{font:600 17px/1.3 var(--font-display)}
+.phead p{color:var(--muted);max-width:860px;margin-top:4px}
+.pair{display:flex;flex-direction:column;gap:12px}
+.lbl{font-size:11.5px;color:var(--muted)}
+.notes{margin-top:12px;font-size:13px;max-width:900px}.notes ul{margin:4px 0 0;padding-left:18px}.notes li{margin:0 0 4px}
+@media(max-width:900px){.sum{grid-template-columns:1fr}}
+.q{background:var(--raised);border-radius:12px;box-shadow:var(--shadow-card);padding:12px 12px 12px 16px;margin-top:8px}
+.q b{display:block}.q .rec{color:var(--muted);margin-top:4px}.q .rec em{font-style:normal;font-weight:600;color:var(--text)}
+
+/* frame = a desk with the app window on it (scrolls sideways on a phone) */
+.frame{background:var(--desk);border-radius:12px;padding:20px;overflow-x:auto}
+.win{position:relative;width:1120px;height:var(--h,700px);margin:0 auto;border-radius:12px;overflow:hidden;background:var(--page);box-shadow:var(--shadow-float),0 0 0 .5px var(--tint-3);
+ display:grid;grid-template-columns:280px minmax(0,1fr);grid-template-rows:38px minmax(0,1fr) 28px}
+.ttl{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:0 12px 0 20px}
+.lights{display:flex;gap:8px}.lights i{width:12px;height:12px;border-radius:50%;background:var(--tint-3)}
+.cmdf{margin:0 auto;width:380px;height:24px;border-radius:7px;background:var(--tint-1);display:flex;align-items:center;gap:8px;padding:0 8px;color:var(--muted);font-size:12px}
+.cmdf .k{margin-left:auto}
+.side{margin:0 0 8px 8px;border-radius:12px;background:var(--glass-chrome);backdrop-filter:blur(24px) saturate(160%);-webkit-backdrop-filter:blur(24px) saturate(160%);
+ box-shadow:inset 0 1px 0 var(--glass-hi),0 0 0 .5px color-mix(in srgb,var(--text) 12%,transparent);padding:4px 8px 10px;overflow:hidden}
+.n-proj{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;margin-top:8px;color:var(--muted)}
+.n-proj b{color:var(--text);font-weight:600}.n-proj .br{font-size:11.5px}.n-proj .sp{flex:1}
+.n-row{position:relative;display:flex;align-items:center;gap:10px;height:34px;padding:0 10px 0 12px;border-radius:8px}
+.n-row .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.n-row .m{font-size:11.5px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.n-row.sel{background:var(--tint-2)}
+.n-row.sub{padding-left:24px}
+.st{flex:none;width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.st.run{background:var(--light-run)}.st.you{background:var(--light-you);box-shadow:0 0 6px 1px color-mix(in srgb,var(--you-glow) 70%,transparent)}
+.st.done{background:none;box-shadow:inset 0 0 0 1.5px var(--light-done)}.st.bad{background:var(--light-bad)}
+.n-row.you{background:linear-gradient(90deg,color-mix(in srgb,var(--you-glow) 14%,transparent),color-mix(in srgb,var(--you-glow) 4%,transparent) 75%)}
+.n-row.you .m{color:var(--you-text);font-weight:500}
+.mainc{display:flex;flex-direction:column;min-width:0;min-height:0;margin-right:0}
+.n-tabs{display:flex;align-items:flex-end;height:36px;gap:2px;padding:0 8px;flex:none}
+.n-tab{flex:0 1 180px;min-width:68px;height:30px;display:flex;align-items:center;gap:8px;padding:0 6px 0 10px;border-radius:8px 8px 0 0;color:var(--muted);white-space:nowrap;overflow:hidden}
+.n-tab .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.n-tab.on{background:var(--panel);color:var(--text)}
+.pane{flex:1;background:var(--panel);min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.n-status{grid-column:1/-1;display:flex;align-items:center;gap:12px;height:28px;padding:0 12px;font-size:11.5px;color:var(--muted);background:var(--glass-chrome);font-variant-numeric:tabular-nums;position:relative;z-index:5}
+.n-status .ug{display:inline-flex;align-items:center;gap:6px}.n-status .ag{color:var(--text)}.n-status .v{color:var(--text)}
+.n-status .sp{flex:1}.av{display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;background:var(--tint-3);font-style:normal;font-size:10px;color:var(--text);margin-right:4px}
+.arc{width:24px;height:14px}
+.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.i.s{width:12px;height:12px}
+
+/* overlay (chrome.css .ovl): scrim over title and body, status bar stays */
+.ovl{position:absolute;inset:0 0 28px;z-index:4;background:var(--scrim);display:flex;padding:20px 32px}
+.ovl-panel{flex:1;display:flex;flex-direction:column;background:var(--panel);border-radius:14px;box-shadow:var(--shadow-float);overflow:hidden}
+.ovl-head{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px 0 14px;flex:none}.ovl-head b{flex:1;font-weight:600}
+.botsv{flex:1;overflow:hidden;padding:12px 24px 24px}
+.botsv-in{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+
+/* parts from the book */
+.n-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 12px;border-radius:7px;font-weight:500;white-space:nowrap;cursor:pointer}
+.n-btn.sm{height:24px;padding:0 8px;font-size:12px;gap:4px}
+.n-btn.primary{background:var(--primary);color:var(--on-primary)}.n-btn.secondary{background:var(--tint-2)}.n-btn.quiet{color:var(--text)}.n-btn.quiet.hov{background:var(--tint-1)}
+.n-btn.danger{color:var(--bad-text)}
+.n-kbd{display:inline-grid;place-items:center;min-width:16px;height:16px;padding:0 4px;border-radius:4px;background:var(--tint-2);color:var(--muted);font:500 11px/1 var(--font-ui)}
+.n-btn .n-kbd{background:none;color:inherit;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 40%,transparent)}
+.n-ib{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:7px;color:var(--muted)}
+.n-seg{display:inline-flex;height:28px;padding:2px;gap:2px;border-radius:9px;background:var(--tint-2)}
+.n-seg span{height:24px;padding:0 10px;display:inline-flex;align-items:center;border-radius:6px;color:var(--muted);font:500 12px/1 var(--font-ui)}
+.n-seg .on{background:var(--raised);color:var(--text);box-shadow:var(--shadow-card)}
+.n-switch{display:inline-block;width:30px;height:18px;border-radius:9px;flex:none;position:relative;background:var(--tint-3);box-shadow:inset 0 0 0 1px var(--faint)}
+.n-switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--knob);box-shadow:0 1px 2px rgb(0 0 0/.3)}
+.n-switch.on{background:var(--text);box-shadow:none}.n-switch.on::after{transform:translateX(12px);background:var(--panel)}
+.n-check{display:inline-grid;place-items:center;width:16px;height:16px;flex:none;border-radius:4px;background:var(--raised);box-shadow:inset 0 0 0 1.5px var(--faint);color:var(--panel)}
+.n-check.on{background:var(--text);box-shadow:none}.n-check svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.n-field{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 8px 0 10px;border-radius:7px;background:var(--tint-1);box-shadow:inset 0 0 0 1px var(--line);min-width:150px}
+.n-field .end{margin-left:auto;color:var(--muted);display:inline-flex}
+.n-badge{display:inline-flex;align-items:center;gap:6px;height:18px;padding:0 7px;border-radius:5px;background:var(--tint-2);font:500 11px/1 var(--font-ui);white-space:nowrap}
+.n-badge .st{width:6px;height:6px}
+.src{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border-radius:5px;background:var(--tint-1);color:var(--muted);font:500 11px/1 var(--font-ui);white-space:nowrap;flex:none}
+.src .i{width:12px;height:12px}
+.n-model{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 6px 0 8px;border-radius:7px;color:var(--muted);font-size:12px}
+.fine{font-size:11.5px;color:var(--muted)}
+.face{display:inline-block;flex:none;width:var(--s,40px);height:var(--s,40px);border-radius:27%;overflow:hidden;vertical-align:middle}
+.face svg{display:block;width:100%;height:100%;filter:var(--face-filter)}
+.th-d .face svg{filter:saturate(.92) brightness(.9)}
+
+/* bot page */
+.bot-back{color:var(--muted);font-size:12px;align-self:flex-start;padding:2px 4px}
+.bot-head{display:flex;align-items:center;gap:20px;padding:12px 16px;border-radius:12px;background:var(--tint-1)}
+.bot-head>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.bot-head h2{display:flex;align-items:center;gap:8px;font:600 17px/1.3 var(--font-display)}
+.bot-head .dim{color:var(--muted);font-size:12px}
+.seat{font-style:normal;border-radius:12px;padding:1px 8px;font-size:11px;font-weight:500;color:var(--muted);background:var(--tint-2)}
+.bcard{background:var(--raised);border-radius:12px;box-shadow:var(--shadow-card);padding:12px 12px 12px 16px;display:flex;flex-direction:column;gap:8px}
+.bcard>header{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;min-height:24px}
+.bcard>header small{color:var(--muted);font-weight:400}
+.sp{flex:1}
+.files{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.file{border-radius:8px;background:var(--tint-1);padding:8px 12px;display:flex;flex-direction:column;gap:2px}
+.file b{font:500 12px var(--font-mono)}.file span{font-size:11.5px;color:var(--muted)}
+.mrow{display:grid;grid-template-columns:44px minmax(0,1fr) auto auto;align-items:center;gap:12px;min-height:34px;padding:0 4px 0 8px;border-radius:8px}
+.mrow .d{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.mrow .t{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrow .t a{color:var(--text);text-decoration:underline;text-underline-offset:2px;text-decoration-color:var(--faint)}
+.mrow.hov{background:var(--tint-1)}
+.mrow .x{width:56px;display:flex;justify-content:flex-end}
+.ask{border-radius:8px;background:var(--tint-1);padding:8px 12px;display:flex;align-items:center;gap:12px;margin:0 0 4px 52px;font-size:12px}
+.ask p{flex:1;color:var(--muted)}.ask p b{color:var(--text);font-weight:500}
+.trow{display:flex;align-items:center;gap:12px;min-height:30px;padding:0 4px 0 8px}
+.trow code{font:500 12px var(--font-mono)}
+.trow .m{color:var(--muted);font-size:11.5px}
+.hist{display:grid;grid-template-columns:96px minmax(0,1fr) auto;white-space:nowrap;gap:12px;align-items:center;min-height:30px;padding:0 4px 0 8px;font-variant-numeric:tabular-nums}
+.hist .d{color:var(--muted);font-size:12px}
+.follow{display:flex;align-items:center;gap:12px;padding:8px 12px;border-radius:8px;background:var(--tint-1)}
+.follow p{flex:1;font-size:12px;color:var(--muted)}.follow p b{color:var(--text);font-weight:500}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+
+/* roster */
+.bots-top{display:flex;align-items:center;gap:12px}.bots-top .dim{color:var(--muted);font-size:12px}
+.bgrp>header{font-size:12px;font-weight:600;padding:0 4px 4px}.bgrp>header small{color:var(--muted);font-weight:400}
+.blist{background:var(--raised);border-radius:12px;box-shadow:var(--shadow-card);overflow:hidden}
+.brow{display:grid;grid-template-columns:auto minmax(0,1.4fr) minmax(0,.8fr) minmax(0,1fr);align-items:center;gap:12px;padding:8px 16px}
+.brow+.brow{box-shadow:inset 0 1px 0 var(--tint-2)}
+.brow>span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.brow b{font-weight:500;display:flex;gap:8px;align-items:center}.brow .dim{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fold{background:var(--raised);border-radius:12px;box-shadow:var(--shadow-card);padding:8px 12px 8px 16px}
+.fold>.sum2{display:flex;align-items:center;gap:8px;height:28px;font-weight:600;font-size:12px}
+.fold>.sum2 small{color:var(--muted);font-weight:400}
+.srow{display:grid;grid-template-columns:200px minmax(0,1fr);gap:12px;padding:8px 0;align-items:start}
+.srow+.srow{box-shadow:inset 0 1px 0 var(--tint-2)}
+.srow>label{font-weight:500;padding-top:5px}
+.srow>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.srow .line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:28px}
+.figs{display:flex;gap:20px;margin-top:4px}
+.figs span{display:flex;flex-direction:column}.figs b{font:600 15px/1.2 var(--font-display);font-variant-numeric:tabular-nums}
+.prov{display:flex;align-items:center;gap:12px;padding:8px 12px;border-radius:8px;background:var(--tint-1)}
+.prov p{flex:1}.prov p small{display:block;color:var(--muted);font-size:11.5px}
+
+/* chat */
+.chat{flex:1;overflow:hidden;padding:20px 32px 0;display:flex;flex-direction:column;align-items:center}
+.col{width:100%;max-width:680px;display:flex;flex-direction:column;gap:20px}
+.shead{display:flex;align-items:center;gap:8px;height:44px;padding:0 20px;flex:none}
+.shead b{font:600 14.5px var(--font-display)}.shead .m{color:var(--muted);font-size:11.5px}
+.me{align-self:flex-end;max-width:80%;background:var(--tint-2);border-radius:14px;padding:8px 14px;font-size:15px;line-height:1.55}
+.bot{font-size:15px;line-height:1.65;display:flex;flex-direction:column;gap:8px}
+.bot .who{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.tool{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.cite{display:flex;align-items:center;gap:12px;padding:8px 8px 8px 12px;border-radius:10px;background:var(--tint-1);font-size:12px}
+.cite .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.cite .tx b{font-weight:500;font-size:13px}
+.cite .tx span{color:var(--muted)}
+.cite q{color:var(--text)}
+.quiet{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--muted)}
+.quiet::before,.quiet::after{content:"";flex:1;height:1px;background:var(--tint-2)}
+.quiet .in{display:flex;align-items:center;gap:8px;max-width:560px}
+.quiet a{color:var(--text);text-decoration:underline;text-underline-offset:2px;text-decoration-color:var(--faint);white-space:nowrap}
+.dock{width:100%;max-width:680px;margin:auto auto 16px;display:flex;flex-direction:column;gap:8px}
+.n-comp{background:var(--raised);border-radius:14px;padding:12px 12px 8px 16px;box-shadow:0 0 0 1px var(--line)}
+.n-comp .ph{font-size:15px;color:var(--muted);height:30px}
+.n-comp .cr{display:flex;align-items:center;gap:4px;color:var(--muted);font-size:12px}
+.n-comp .send{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--tint-2);color:var(--muted)}
+
+/* night tidy card */
+.n-card{background:var(--raised);border-radius:12px;box-shadow:var(--shadow-card);padding:12px 12px 12px 16px;display:flex;flex-direction:column;gap:10px}
+.n-card .hd{display:flex;align-items:center;gap:8px}.n-card .hd .who{font-weight:500}.n-card .hd .m{color:var(--muted);font-size:11.5px}
+.bgh{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:500}.bgh small{color:var(--muted);font-weight:400}
+.n-diff{border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px var(--line);font-size:12.5px}
+.dl{display:grid;grid-template-columns:28px 16px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:28px;padding:0 10px 0 8px}
+.dl .sg{font:500 12px var(--font-mono);color:var(--muted);text-align:center}
+.dl.add{background:var(--diff-add)}.dl.del{background:var(--diff-del)}.dl.del .tx{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--faint)}
+.dl .tx{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl .d{color:var(--muted);font-variant-numeric:tabular-nums;font-size:11.5px;margin-right:6px}
+.dl.no{display:none}
+.prop{display:grid;grid-template-columns:16px minmax(0,1fr);gap:4px 10px;align-items:start;padding:8px 12px;border-radius:8px;background:var(--tint-1)}
+.prop .tx{font-size:13px}.prop .w{grid-column:2;font-size:11.5px;color:var(--muted);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.refused{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--muted);padding:0 4px}
+.acts{display:flex;gap:8px;align-items:center}
+
+/* shot mode: one frame, nothing else */
+body.shot{background:var(--desk)}body.shot .wrap>*:not(.shotbox){display:none}
+body.shot .frame{border-radius:0}
+
+/* ---- lead structure additions ---- */
+.top p{font-size:14.5px}
+.stack2{display:flex;flex-direction:column;gap:16px}
+.stack2 .lbl2{font-size:11.5px;color:var(--muted);margin:0 0 -8px 2px}
+.mark{display:inline-flex;color:var(--muted);flex:none}
+.mark .i{width:12px;height:12px}
+.n-row .mark{margin-left:-4px}
+.coord{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:6px;background:var(--tint-2);font:500 11.5px/1 var(--font-ui);color:var(--text)}
+.coord .i{width:12px;height:12px}
+.shead .st{margin-right:2px}
+.shead .rt{margin-left:auto;display:flex;align-items:center;gap:4px}
+.n-ib.on{background:var(--tint-2);color:var(--text)}
+/* menu (the tree's and header's popover menu) */
+.menu{position:absolute;z-index:6;width:340px;padding:4px;border-radius:10px;background:var(--glass-float);backdrop-filter:blur(24px) saturate(160%);-webkit-backdrop-filter:blur(24px) saturate(160%);
+ box-shadow:var(--shadow-float),0 0 0 .5px var(--tint-3)}
+.mi{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:2px 10px;align-items:center;min-height:28px;padding:4px 10px;border-radius:6px}
+.mi .x{grid-column:2/-1;font-size:11.5px;color:var(--muted);line-height:1.35}
+.mi.hov{background:var(--tint-2)}
+.mi.dim{color:var(--muted)}
+.msep{height:1px;background:var(--tint-2);margin:4px 6px}
+/* quiet follow row */
+.offer{display:flex;align-items:center;gap:12px;padding:8px 8px 8px 12px;border-radius:10px;background:var(--tint-1);font-size:12px}
+.offer p{flex:1;color:var(--muted)}.offer p b{color:var(--text);font-weight:500}
+/* settings overlay */
+.set{flex:1;display:grid;grid-template-columns:180px minmax(0,1fr);min-height:0}
+.snav{padding:8px;display:flex;flex-direction:column;gap:2px;box-shadow:inset -1px 0 0 var(--tint-2)}
+.snav span{height:28px;display:flex;align-items:center;padding:0 10px;border-radius:7px;color:var(--muted)}
+.snav span.on{background:var(--tint-2);color:var(--text);font-weight:500}
+.sbody{overflow:hidden;padding:12px 28px}
+.sec-h{display:flex;align-items:center;gap:8px;min-height:36px}
+.sec-h h3{font:600 14.5px var(--font-display);flex:1}
+.grp{font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:12px 0 0;padding:0 0 4px}
+.srow.r{grid-template-columns:220px minmax(0,1fr) auto;align-items:center}
+.srow.r>label{padding-top:0}
+.srow.r>div.ctl{flex-direction:row;display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.srow.r>div.d{font-size:11.5px;color:var(--muted)}
+.srow .new{font-style:normal;font-size:10px;font-weight:600;letter-spacing:.04em;color:var(--muted);margin-left:6px;padding:1px 5px;border-radius:4px;box-shadow:inset 0 0 0 1px var(--line)}
+.n-field.mono{font:500 12px var(--font-mono);min-width:260px}
+.chipx{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px 0 8px;border-radius:6px;background:var(--tint-1);box-shadow:inset 0 0 0 1px var(--line);font-size:12px;color:var(--muted)}
+.fixed{display:flex;align-items:center;gap:10px;margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--tint-1);box-shadow:inset 0 0 0 1px var(--line);font-size:12.5px}
+.fixed .i{color:var(--muted)}
+.fixed b{font-weight:600}
+.fixed small{margin-left:auto;color:var(--muted);font-size:11.5px;white-space:nowrap}
+.place-quiet{font-size:11.5px;color:var(--muted);margin-top:10px}
+/* direction card */
+.dir{background:var(--raised);border-radius:12px;box-shadow:var(--shadow-card);padding:12px 12px 12px 16px;display:flex;flex-direction:column;gap:10px}
+.dir .hd{display:flex;align-items:center;gap:8px;font-weight:600}.dir .hd small{color:var(--muted);font-weight:400;font-size:11.5px}
+.kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:6px 12px;font-size:13px;align-items:baseline}
+.kv dt{color:var(--muted);font-size:12px}
+.kv dd{margin:0}
+.kv ul{margin:0;padding-left:16px}.kv li{margin:0 0 2px}
+.kv code{font:500 12px var(--font-mono);background:var(--tint-1);padding:1px 5px;border-radius:4px}
+.dir .acts{justify-content:flex-end}
+.dir .acts .fine{margin-right:auto}
+/* depth chip over the composer */
+.depth{display:flex;align-items:center;gap:8px;align-self:flex-start;padding:4px 4px 4px 10px;border-radius:9px;background:var(--glass-float);box-shadow:var(--shadow-card);font-size:12px}
+.depth .i{color:var(--muted)}
+.n-comp .typed{font-size:15px;color:var(--text);min-height:30px;line-height:1.55}
+/* turnover */
+.n-card.warn{box-shadow:var(--shadow-card),inset 3px 0 0 var(--light-warn)}
+.n-card .hd .i{color:var(--warn-text)}
+.chk{display:flex;flex-direction:column;gap:4px;font-size:12.5px}
+.chk div{display:flex;align-items:center;gap:8px}
+.ok{color:var(--ok-text)}.no{color:var(--warn-text)}
+.chk .m{color:var(--muted);font-size:11.5px}
+/* project notes */
+.notesv{flex:1;overflow:hidden;padding:16px 28px;display:flex;flex-direction:column;gap:12px}
+.nv-h{display:flex;align-items:center;gap:8px}.nv-h h3{font:600 15px var(--font-display)}.nv-h .m{color:var(--muted);font-size:11.5px}
+.nv-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px}
+.nrow{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:28px;font-size:12.5px}
+.nrow .d{color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+.nrow .t{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nrow .s{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.ms{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:28px;font-size:12.5px}
+.ms .s{font-size:11.5px;color:var(--muted)}
+.ask2{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:10px;background:var(--tint-1);font-size:13px}
+.ask2 .opts{display:flex;gap:8px;flex-wrap:wrap}
+
+/* ---- stage 4 additions ---- */
+.chat code,.n-card code,.notesv code,.sbody code,.q code{font:500 .88em var(--font-mono);background:var(--tint-1);padding:1px 5px;border-radius:4px}
+.cg{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:500;margin-top:4px}
+.cg small{color:var(--muted);font-weight:400}.cg .sp{flex:1}
+.nrow a,.case a,.dg a{color:var(--text);text-decoration:underline;text-underline-offset:2px;text-decoration-color:var(--faint);white-space:nowrap;font-size:11.5px}
+.nrow q{quotes:"\201C" "\201D"}
+.rule{font:500 16px/1.45 var(--font-display)}
+.sh{font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:2px 0 -4px}
+.opts3{display:flex;flex-direction:column;gap:2px}
+.opt{display:grid;grid-template-columns:14px minmax(0,1fr);gap:1px 10px;align-items:center;padding:5px 10px;border-radius:8px;font-size:13px}
+.opt.on{background:var(--tint-1);box-shadow:inset 0 0 0 1px var(--line)}
+.opt .x{grid-column:2;font-size:11.5px;color:var(--muted)}
+.opt.dim{color:var(--muted)}
+.rad{width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--faint)}.rad.on{box-shadow:inset 0 0 0 4.5px var(--text)}
+.case{display:grid;grid-template-columns:40px minmax(0,1fr) auto auto;gap:10px;align-items:center;min-height:26px;font-size:12.5px}
+.case .d{color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+.case .t{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.case .s{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.evalb{border-radius:10px;background:var(--tint-1);padding:8px 12px;display:flex;flex-direction:column;gap:5px;font-size:12.5px}
+.evalb .ln{display:flex;align-items:center;gap:8px}
+.evalb .ln b{font-weight:600;font-variant-numeric:tabular-nums}
+.evalb .def{font:500 11.5px var(--font-mono);color:var(--muted);padding-left:24px}
+.wt{color:var(--warn-text)}
+.n-card .acts .fine{margin-right:auto}
+/* the review-all-changes view */
+.revw{flex:1;overflow:hidden;padding:8px 28px 20px;display:flex;flex-direction:column;gap:12px}
+.revw .top2{display:flex;align-items:center;gap:8px}.revw .top2 h3{font:600 14.5px var(--font-display)}.revw .top2 .m{color:var(--muted);font-size:11.5px}
+.code{border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px var(--line);font:500 12px/1.75 var(--font-mono);background:var(--raised)}
+.code .fh{display:flex;align-items:center;gap:8px;padding:6px 12px;font:500 12px var(--font-ui);background:var(--tint-1);box-shadow:inset 0 -1px 0 var(--line)}
+.code .fh .m{color:var(--muted);font-size:11.5px;margin-left:auto}
+.cl{display:grid;grid-template-columns:30px 14px minmax(0,1fr);gap:6px;padding:0 12px 0 4px;white-space:pre}
+.cl .n{color:var(--faint);text-align:right;font-variant-numeric:tabular-nums}.cl .g{color:var(--muted)}
+.cl.add{background:var(--diff-add)}.cl .c{color:var(--muted)}
+.cl.gap{color:var(--faint);padding-left:54px}
+.srow.r.newrow{background:var(--diff-add);border-radius:8px;padding-left:8px;padding-right:8px}
+.revw .acts{justify-content:flex-end;margin-top:auto}
+.revw .acts .fine{margin-right:auto;display:flex;align-items:center;gap:6px}
+/* digest */
+.dg{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:30px;font-size:12.5px}
+.dg .s{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.figs4{display:flex;gap:28px;padding:2px 0 4px}
+.figs4 span{display:flex;flex-direction:column}.figs4 b{font:600 17px/1.2 var(--font-display);font-variant-numeric:tabular-nums}
+.inv{margin-top:8px}
+
+/* ---- m5 additions ---- */
+.kind{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:5px;background:var(--tint-2);font:500 11px/1 var(--font-ui);white-space:nowrap;justify-self:start}
+.kind.nc{background:none;box-shadow:inset 0 0 0 1px var(--faint);color:var(--muted)}
+.cres{display:grid;grid-template-columns:14px 40px minmax(0,1fr) auto auto;gap:8px;align-items:center;min-height:24px}
+.cres .d{color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+.cres .t{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cres .s{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.cres a,.lrow a,.dl2 a,.tk a,.drawer a,.pick a{color:var(--text);text-decoration:underline;text-underline-offset:2px;text-decoration-color:var(--faint);white-space:nowrap;font-size:11.5px}
+.evalb hr{border:0;height:1px;background:var(--tint-2);margin:2px 0}
+.cln{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;padding:6px 0}
+.cln+.cln{box-shadow:inset 0 1px 0 var(--tint-2)}
+.cln .x{grid-column:1;font-size:11.5px;color:var(--muted)}
+.cln .n-seg{grid-row:1/3;grid-column:3}.cln .kind{grid-row:1/3;grid-column:2}
+.lrow{display:grid;grid-template-columns:92px minmax(0,1fr) 150px 190px;gap:10px;align-items:center;min-height:30px;font-size:12.5px}
+.lrow+.lrow{box-shadow:inset 0 1px 0 var(--tint-2)}
+.lrow .t{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow .s{font-size:11.5px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.lrow .s.wt{color:var(--warn-text)}
+.meter{display:inline-flex;align-items:center;gap:8px;font:500 12px var(--font-ui);font-variant-numeric:tabular-nums}
+.meter i{display:block;width:120px;height:4px;border-radius:2px;background:var(--tint-3);position:relative;overflow:hidden}
+.meter i::after{content:"";position:absolute;inset:0 auto 0 0;width:var(--p,50%);background:var(--text);border-radius:2px}
+.lbox{border-radius:10px;box-shadow:0 0 0 1px var(--line);padding:2px 12px;background:var(--raised)}
+/* team board */
+.teamv{flex:1;overflow:hidden;padding:12px 28px 20px;display:flex;flex-direction:column;gap:10px}
+.tv-h{display:flex;align-items:center;gap:10px}.tv-h h3{font:600 15px var(--font-display)}.tv-h .m{color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+.tk{background:var(--raised);border-radius:12px;box-shadow:var(--shadow-card);padding:10px 12px 10px 16px;display:flex;flex-direction:column;gap:4px}
+.tk.dimmed{opacity:.55}
+.tk>header{display:flex;align-items:center;gap:10px;min-height:24px;font-weight:600}
+.stg{display:inline-flex;gap:12px;margin-left:auto;font:500 11.5px var(--font-ui);color:var(--faint)}
+.stg span{display:inline-flex;align-items:center;gap:5px}.stg .st{width:6px;height:6px}
+.stg .was{color:var(--muted)}.stg .now{color:var(--text)}
+.seatl{display:grid;grid-template-columns:62px 20px 250px minmax(0,1fr);gap:8px;align-items:center;min-height:26px;font-size:12.5px}
+.seatl .k{font-size:11.5px;color:var(--muted)}
+.seatl .w{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.seatl .w small,.prow small{color:var(--muted);font-size:11.5px}
+.seatl .y{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nob{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:27%;box-shadow:inset 0 0 0 1px var(--faint);color:var(--muted)}
+.nob .i{width:12px;height:12px}
+/* seat picker (a popover: glass) */
+.pick{position:absolute;z-index:6;width:500px;padding:10px 12px 12px;border-radius:12px;background:var(--glass-float);backdrop-filter:blur(24px) saturate(160%);-webkit-backdrop-filter:blur(24px) saturate(160%);
+ box-shadow:var(--shadow-float),0 0 0 .5px var(--tint-3);display:flex;flex-direction:column;gap:8px}
+.pick .ph2{display:flex;align-items:center;gap:8px}.pick .ph2 b{font-weight:600}
+.pick .why{display:flex;gap:8px;align-items:center;padding:6px 10px;border-radius:8px;background:var(--tint-1);font-size:12.5px}
+.prow{display:grid;grid-template-columns:28px minmax(0,1fr) 14px;gap:2px 10px;align-items:center;padding:6px 8px;border-radius:8px}
+.prow.on{background:var(--tint-2)}
+.prow .x{grid-column:2;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prow .face,.prow .nob{grid-row:1/4}.prow .nob{width:28px;height:28px}
+.prow .rad{grid-row:1/4;grid-column:3}
+.prow.dim b,.prow.dim .x{color:var(--muted)}
+.pick .rv{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--line);font-size:12.5px}
+.pick .rv small{color:var(--muted);font-size:11.5px;flex:1;min-width:0}
+.pick .acts{justify-content:flex-end}.pick .acts .fine{margin-right:auto}
+/* bot record */
+.pr{display:grid;grid-template-columns:150px 70px minmax(0,1fr) 44px 96px;gap:10px;align-items:center;min-height:26px;font-size:12.5px;font-variant-numeric:tabular-nums}
+.pr .c{color:var(--muted);font-size:11.5px}
+.pr .bar{height:4px;border-radius:2px;background:var(--tint-3);position:relative;overflow:hidden}
+.pr .bar::after{content:"";position:absolute;inset:0 auto 0 0;width:var(--p);background:var(--text);border-radius:2px}
+.pr .bar.sm::after{background:var(--faint)}
+.pr b{font-weight:600;text-align:right}
+/* digest */
+.dgv{flex:1;min-width:0;overflow:hidden;padding:14px 28px 16px;display:flex;flex-direction:column;gap:6px}
+.dg-h{display:flex;align-items:center;gap:8px}.dg-h h3{font:600 15px var(--font-display)}.dg-h .m{color:var(--muted);font-size:11.5px}
+.dsec{display:flex;align-items:center;gap:8px;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:8px;min-height:20px}
+.dsec small{font-weight:400;letter-spacing:0;text-transform:none;font-size:11.5px}
+.dl2{display:grid;grid-template-columns:38px 14px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:28px;font-size:12.5px;padding:0 8px;border-radius:8px}
+.dl2.sel{background:var(--tint-2)}
+.dl2 .d{color:var(--muted);font-size:11.5px;font-variant-numeric:tabular-nums}
+.dl2 .t{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl2 .t small{color:var(--muted);font-size:11.5px}
+.dl2 .acts2{display:flex;gap:12px;align-items:center}
+.dl2 .i{color:var(--muted)}.dl2 .bad{color:var(--bad-text)}.dl2 .bad .i{color:inherit}
+.dl2 .gone{font-size:11.5px;color:var(--faint);white-space:nowrap}
+.dgsplit{flex:1;display:flex;min-height:0}
+.drawer{width:350px;flex:none;background:var(--raised);box-shadow:-1px 0 0 var(--line);padding:12px 16px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.drawer .dh{display:flex;align-items:center;gap:8px}.drawer .dh b{flex:1;font:600 14px var(--font-display)}
+.drawer .kv{grid-template-columns:64px minmax(0,1fr);font-size:12.5px}
+.drawer .fl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;font:500 11.5px/1.9 var(--font-mono)}
+.drawer .fl span:nth-child(2n){color:var(--muted)}
+.undo{margin-top:auto;border-radius:10px;background:var(--tint-1);padding:10px 12px;display:flex;flex-direction:column;gap:8px;font-size:12.5px}
+.undo .acts{justify-content:flex-end}
+.n-btn.you{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--you-glow) 55%,transparent);color:var(--you-text)}
+/* card scope list in settings */
+.crow2{display:grid;grid-template-columns:230px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:32px;font-size:12.5px}
+.crow2+.crow2{box-shadow:inset 0 1px 0 var(--tint-2)}
+.crow2 label{font-weight:500}.crow2 .d{font-size:11.5px;color:var(--muted)}
+.lk{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);white-space:nowrap}
+/* page table */
+.tbl{width:100%;border-collapse:collapse;font-size:13px;background:var(--raised);border-radius:12px;box-shadow:var(--shadow-card);overflow:hidden}
+.tbl th{text-align:left;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:10px 12px 6px}
+.tbl td{padding:6px 12px;vertical-align:top;box-shadow:inset 0 1px 0 var(--tint-2)}
+.tbl td:first-child{font-weight:500}.tbl code{font:500 .88em var(--font-mono);background:var(--tint-1);padding:1px 5px;border-radius:4px}
+.tbl .c{font-weight:600;white-space:nowrap}.tbl .l{color:var(--muted);white-space:nowrap}
+.tblw{overflow-x:auto}
+.bcard code,.tk code,.drawer code,.dgv code,.pick code{font:500 .88em var(--font-mono);background:var(--tint-1);padding:1px 5px;border-radius:4px}
+.pick{width:520px}
+.n-card .hd .m{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* frame 4 */
+.refuse{display:grid;grid-template-columns:12px minmax(0,1fr);gap:4px 10px;align-items:start;padding:10px 12px;border-radius:10px;background:var(--tint-1);box-shadow:inset 0 0 0 1px var(--line);font-size:12.5px}
+.refuse .i{margin-top:3px;color:var(--muted)}.refuse b{font-weight:600}.refuse .x{grid-column:2;font-size:11.5px;color:var(--muted)}
+.mq{display:grid;grid-template-columns:34px 200px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:26px;font-size:12.5px;font-variant-numeric:tabular-nums}
+.mq .p{font-size:11.5px;color:var(--muted)}.mq code{background:none;padding:0}.mq .w{color:var(--muted)}.mq .s{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.bud{display:grid;grid-template-columns:120px minmax(0,1fr) 200px;gap:12px;align-items:center;min-height:26px;font-size:12.5px;font-variant-numeric:tabular-nums}
+.bud .bar{height:4px;border-radius:2px;background:var(--tint-3);position:relative;overflow:hidden}
+.bud .bar::after{content:"";position:absolute;inset:0 auto 0 0;width:var(--p);background:var(--light-warn);border-radius:2px}
+.bud b{font-weight:500;text-align:right}
+.tv-h .meter{color:var(--muted);font-weight:400;font-size:11.5px}.tv-h .meter i{width:64px}
+.coord .arc{width:18px;height:11px}
+.seatl .y .n-badge{vertical-align:middle}.seatl .y .n-badge .i{width:11px;height:11px}
+
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav class="nav"><a href="#f1">1 검사 먼저</a><a href="#f2">2 봇은 기억과 이력</a><a href="#f3">3 카드와 하루 요약</a><a href="#f4">4 자리 수 대신</a><a href="#kinds">카드 종류 표</a><a href="#qs">질문</a><a href="#cf">충돌</a><a href="#un">확인하지 못한 것</a></nav>
+<header class="top">
+<h1>리드 구조 목업 5회차: 검사 먼저, 봇의 뜻, 카드와 하루 요약, 자리 수 대신</h1>
+<p>오늘(11-29) 확정하신 "층으로 쌓은 구조" 가운데 시안이 먼저 필요하다고 한 세 가지와, 방금 정하신 "자리 수 설정을 없앤다"는 결정(F4)이에요. 만들기 전에 화면이 어떻게 보일지만 보여 드려요. 화면마다 밝은 테마, 어두운 테마 순서예요. 화면 글자는 영어, 설명은 한국어예요. 제품 코드는 바꾸지 않았어요. 창, 색, 부품은 승인하신 m1, m4, 봇 메모리 목업의 것을 그대로 썼어요.</p>
+<div class="sum">
+<div class="sumc"><span class="cap">보시게 될 것</span><ol>
+<li><b>검사 먼저 (m4 수정)</b>: 같은 고침 3번이면 "Proposed check" 카드. 검사 초안과, 지난 실패 사례에 돌려 본 결과가 같이 있어요. 검사로 만들 수 없을 때만 "Not checked" 브리핑 한 줄. 배운 항목은 20개까지, 60일 동안 안 걸린 검사는 정리 카드.</li>
+<li><b>봇은 기억과 이력</b>: 팀 화면, 자리 고르기, 봇 카드가 봇을 직함이 아니라 이름, 얼굴, 이 프로젝트에 대해 기억하는 것, 실적으로 보여요. 자리는 Builder와 Reviewer 둘뿐. 작성자 하나, 리뷰어는 다른 계열, 이유 한 줄.</li>
+<li><b>카드와 하루 요약</b>: 되돌릴 수 없는 것과 바깥으로 나가는 것만 카드. 나머지는 아침에 한 번 읽는 Digest의 한 줄이고, 되돌릴 수 있으면 Undo가 붙어요. 지금 있는 카드 종류가 각각 어디로 가는지 표로 정리했어요.</li>
+<li><b>자리 수 대신</b>: "한 번에 몇 자리" 설정이 없어져요. 작업마다 작성자 하나(두 번째는 거절), 목표 실행과 하루의 예산(한도 가까이에서만 카드), 무거운 일은 Mac이 줄을 세워요("Waiting for the Mac").</li>
+</ol></div>
+<div class="sumc fig"><span class="cap">기본값</span><b>20개</b><small>배운 항목의 상한 (브리핑 한 줄은 5개)</small><b>1명</b><small>작업 하나를 쓰는 에이전트</small><b>7가지</b><small>카드로 남는 종류</small></div>
+</div>
+</header>
+<div id="frames"></div>
+
+<section class="panel" id="kinds">
+<div class="phead"><span class="num">=</span><div><h2>지금의 카드 종류가 가는 곳</h2><p>main의 core(queue/mod.rs)에 있는 카드 종류를 하나씩 나눴어요. 괄호 안은 core의 이름이에요.</p></div></div>
+<div class="tblw"><table class="tbl">
+<tr><th>지금의 카드</th><th>새 자리</th><th>이유, Undo</th></tr>
+<tr><td>Outbox 보내기 (<code>outward</code>)</td><td class="c">카드</td><td>바깥으로 나가요. 설정은 지금처럼 Settings › Assistants.</td></tr>
+<tr><td>main 병합 (<code>merge</code>, main으로)</td><td class="c">카드 (규칙을 따름)</td><td>"Into main: ask me"가 켜져 있는 동안(기본). 끄면 Digest 한 줄 + Undo(되돌리는 커밋).</td></tr>
+<tr><td>권한 (<code>permission</code>, <code>approval</code>, <code>permission_answers</code>, <code>lead_accounts</code>, <code>setup</code>)</td><td class="c">카드</td><td>에이전트가 할 수 있는 일을 넓혀요.</td></tr>
+<tr><td>다른 세션 닫기 (<code>session_close</code>), 병합 안 된 worktree 지우기, 메모리 Forget</td><td class="c">카드</td><td>되돌릴 수 없어요.</td></tr>
+<tr><td>규칙 파일 변경 (<code>playbook</code>), 검사/규칙 제안, 검사 정리, 새 예약 (<code>schedule</code> add)</td><td class="c">카드</td><td>에이전트가 사용자의 규칙을 바꾸자고 하는 것. 불변 규칙.</td></tr>
+<tr><td>Codex 초기화 표 쓰기 (<code>codex_reset</code>)</td><td class="c">카드</td><td>쓰면 돌아오지 않아요.</td></tr>
+<tr><td>거의 다 쓴 예산 (새로 생김, F4)</td><td class="c">카드</td><td>목표 실행이나 하루 예산의 80%에서 한 장. 답이 없으면 한도에서 멈춰요.</td></tr>
+<tr><td>자리 수 늘리기 (<code>cap</code>)</td><td class="l">없어짐</td><td>자리 수 설정이 없어져서 이 카드도 없어져요(F4).</td></tr>
+<tr><td>판정 없는 목표 실행의 끝 (새로 생김)</td><td class="c">카드</td><td>판정이 "None"이면 사용자가 판정자예요. 판정이 있으면 Digest 한 줄("the judge ticked 6 of 6").</td></tr>
+<tr><td>질문, 계획 승인 (<code>question</code>, <code>dialog</code>)</td><td class="c">카드</td><td>사용자만 답할 수 있는 것. 한 번에 하나.</td></tr>
+<tr><td>방향 카드 (목표 실행 전)</td><td class="c">카드 (규칙을 따름)</td><td>m1의 "Before an unattended run" 그대로. Chief가 프로젝트에 목표를 넘기는 카드(<code>goal</code>)는 이 카드 하나로 합쳐요.</td></tr>
+<tr><td>작업 병합, 조정자의 작업 브랜치로 (<code>merge</code>)</td><td class="l">Digest</td><td>11-28에 이미 카드 없이 하기로 하셨어요. Undo = 병합 되돌리기.</td></tr>
+<tr><td>리뷰 통과, 고쳐 달라는 판정</td><td class="l">Digest</td><td>기록이에요.</td></tr>
+<tr><td>예약 실행, 멈춤, 다시 시작, 지움 (<code>schedule</code>)</td><td class="l">Digest</td><td>Undo 있음. 실패한 실행은 "Went wrong"에 "Run again"과 함께.</td></tr>
+<tr><td>멈춘 작업 (<code>stall</code>)</td><td class="l">Digest, Went wrong</td><td>한 번 다시 시작해 보고, 그래도 안 되면 작업에 빨간 상태와 한 줄. 질문 8.</td></tr>
+<tr><td>메모리 정리 (<code>tidy</code>)</td><td class="l">Digest</td><td>봇 메모리 v3의 밤 정리가 새 복사본을 만들어요. Undo = 옛 복사본.</td></tr>
+<tr><td>열린 약속 더하기, 닫기, 기한 지남 (<code>loop</code>)</td><td class="l">Digest</td><td>Undo 있음. 기한 지난 것은 한 줄로.</td></tr>
+<tr><td>봇이 새 봇을 제안 (<code>bot</code>), 새 역할 제안 (<code>role</code>)</td><td class="l">Digest, Suggestions</td><td>누르기 전에는 아무 일도 없어요. 역할 제안은 없애는 쪽을 권해요(충돌 6).</td></tr>
+<tr><td>인수인계 확인 통과 / 실패</td><td class="l">Digest</td><td>통과는 한 줄. 실패는 자리에 있으면 m1 F4의 카드 그대로, 자리를 비웠으면 한 번 다시 시켜 보고 "Went wrong". 질문 8.</td></tr>
+<tr><td>노트와 결정 적기, 고침 기록, 병합 카드의 "배운 것" 두 줄</td><td class="l">Digest</td><td>Undo 있음.</td></tr>
+<tr><td>주간 고침 요약 (m4 F5의 월요일 카드)</td><td class="l">Digest</td><td>월요일 Digest의 한 묶음으로. 아무것도 바꾸지 않는 카드였어요.</td></tr>
+</table></div>
+</section>
+
+<section class="panel" id="qs">
+<div class="phead"><span class="num">?</span><div><h2>정해 주실 것</h2><p>열두 개예요(F1-F3 아홉, F4 셋). 모두 추천 답이 먼저 있어요. "승인"이면 추천대로 가요.</p></div></div>
+<div class="q"><b>1. (F1) 승인된 검사는 어디에 두고 언제 돌릴까요?</b><p class="rec"><em>추천: 저장소의 <code>.nunchiro/checks/</code>에 파일 하나, playbook.toml에 그 파일을 가리키는 한 줄. 리뷰 전과 판정 때 같이 돌려요.</em> 판정 명령(Judge) 칸 자체는 건드리지 않고, 배운 검사는 "같이 통과해야 하는 것"으로 더해지기만 해요. 에이전트가 이 폴더의 파일을 고치면 playbook.toml처럼 Decisions 카드로 오고 옛 검사가 그대로 지켜져요. 검사 파일은 CI에서도 돌아야 하니 저장소 안이 맞아요(고침 기록은 여전히 저장소 밖).</p></div>
+<div class="q"><b>2. (F1) 배운 항목의 상한은?</b><p class="rec"><em>추천: 프로젝트마다 20개, 그중 "Not checked" 브리핑 한 줄은 5개까지.</em> 상한에 닿으면 새 제안은 그대로 오지만, 더하려면 사용자가 하나를 골라 빼야 해요(가장 오래 안 걸린 것부터 보여 줘요). 자동으로 빠지는 것은 없어요. 브리핑 한 줄에 더 작은 상한을 둔 것은 강제되지 않고 맥락만 차지하기 때문이에요.</p></div>
+<div class="q"><b>3. (F1) 정리 카드는 언제, 어떻게?</b><p class="rec"><em>추천: 60일 동안 한 번도 걸리지 않은 검사가 있을 때, 많아야 한 달에 한 장. 줄마다 Keep / Remove, 경로가 사라진 검사만 Remove가 미리 골라져 있어요. 지운 검사는 30일 동안 되돌릴 수 있어요.</em> "한 번도 안 걸림"은 검사가 잘 듣고 있다는 뜻일 수도 있어서 기본은 Keep이에요.</p></div>
+<div class="q"><b>4. (F2) 봇의 "한 문장 직무"는 어떻게 할까요?</b><p class="rec"><em>추천: 카드와 목록의 머리에서 빼고, 그 자리에 "언제부터, 작업 몇 개, 메모 몇 줄"을 보여요. 봇이 쓴 소개는 SOUL.md로만 남아요.</em> 새 봇 만들기의 여섯 틀(Lead, Reviewer, Notes, Chief, Peer, Docs)은 직함이 아니라 "처음에 넣어 줄 메모" 묶음으로 이름을 바꿔요. Chief(Home)와 조정자(깃발)는 작업 자리가 아니라 맡은 자리 표시로만 남아요. 승인하신 봇 구조(1165)의 문구를 바꾸는 일이에요(충돌 5).</p></div>
+<div class="q"><b>5. (F2) 다른 계열 구독이 없으면 리뷰어는?</b><p class="rec"><em>추천: 같은 계열의 새 세션이 리뷰하고, 이유 줄에 "Same family: only Claude is signed in"이라고 적어요. 막지 않아요.</em> "Reviewer from another family"는 How this place works의 스위치(기본 켬)라서 사용자가 끌 수 있어요. 리뷰어는 봇이어도 되지만, 그 작업을 쓴 봇이나 세션은 될 수 없어요.</p></div>
+<div class="q"><b>6. (F2) 실적은 봇의 것일까요, 모델의 것일까요?</b><p class="rec"><em>추천: core가 "봇 × 모델 계열 × 작업 종류"로 세고, 봇 카드는 종류별 합계와 계열을 한 줄로("ran on Claude 19 times, on Codex 4") 보여요.</em> 나중의 구독 배정(층 5)은 같은 숫자의 모델 쪽을 써요. 표본이 5개보다 적으면 "small sample"이고 추천 이유에 쓰지 않아요. 통과의 뜻은 "판정 통과 + 고침 라운드 없이 병합"이에요.</p></div>
+<div class="q"><b>7. (F3) Digest는 어디에, 누가 만들까요?</b><p class="rec"><em>추천: Home 맨 위의 한 줄, 탭으로 열림. Nunchiro(core)가 실행 기록에서 만들고, 봇이 없어도 있어요. 그날 앱을 처음 열 때 보여요.</em> Chief의 아침 브리핑(11-20 승인)은 두 번째 아침 글이 되지 않게 이 Digest의 한 묶음(메일, 일정)으로 들어가요. Digest 줄에는 needs-you 색(주황)을 쓰지 않아요.</p></div>
+<div class="q"><b>8. (F3) 잘못됐지만 다시 해 볼 수 있는 일(멈춘 작업, 실패한 예약, 실패한 인수인계 확인)은?</b><p class="rec"><em>추천: 한 번 자동으로 다시 해 보고, 그래도 안 되면 작업에 빨간 상태 + Digest 맨 위 "Went wrong". 카드는 아님.</em> 사용자가 자리에 있을 때의 인수인계 실패 카드(m1 F4)는 그대로 두고, 자리를 비운 목표 실행 중에만 이렇게 해요. 지금의 멈춤 카드(1004)와 예약 실패 카드를 바꾸는 일이에요.</p></div>
+<div class="q"><b>9. (F3) 누르기 전에는 아무 일도 없는 제안(봇이 새 봇을 제안, 약속 더하기)은?</b><p class="rec"><em>추천: Digest 맨 아래 "Suggestions" 줄로. 새 예약 제안만 카드로 남겨요.</em> 예약은 사용자가 없는 동안 계속 돌고 사용량을 쓰는 지시라서 규칙 변경과 같은 쪽이에요.</p></div>
+<div class="q"><b>10. (F4) 예산의 단위와 기본값은?</b><p class="rec"><em>추천: 계정마다 "주간 사용량의 몇 %"(상태 막대가 이미 보여 주는 숫자). 기본은 목표 실행 25%, 하루 40%, 카드는 80%에서 한 장, 답이 없으면 100%에서 깨끗하게 멈춤.</em> 구독이 아닌 API 키 계정은 토큰으로 세요. 멈출 때는 자리들이 하던 턴을 끝내고 인수인계 노트를 쓴 뒤에 서요. 숫자는 제 짐작이라 실제 사용 기록을 보고 다시 맞춰야 해요.</p></div>
+<div class="q"><b>11. (F4) "작업마다 작성자 하나"를 끌 수 있게 할까요?</b><p class="rec"><em>추천: 스위치 없음. 더 빨리 하고 싶으면 작업을 "자기 테스트가 있는 부분"으로 나누는 것이 길이고, 거절 문구가 그렇게 알려 줘요.</em> 점수판 p22("core가 강제하는 규칙은 모두 사용자가 바꿀 수 있다")와 부딪히니, 불변 규칙 옆의 두 번째 구조 규칙으로 루브릭 변경 기록에 적어요(충돌 12).</p></div>
+<div class="q"><b>12. (F4) 무거운 일은 무엇이고, 사용자가 줄을 건너뛸 수 있나요?</b><p class="rec"><em>추천: 기본 Auto. 처음에는 정해진 목록(cargo, xcodebuild, pnpm build/test, tsc, playwright)으로 시작하고, core가 실제로 코어를 많이 쓴 명령을 더해요. 사용자는 줄 선 일에 "Run now"를 누르거나 "One at a time"으로 바꿀 수 있어요.</em> 에이전트는 줄을 건너뛸 수 없어요. 읽기, 고치기, 대화는 줄을 서지 않아요.</p></div>
+</section>
+
+<section class="panel" id="cf">
+<div class="phead"><span class="num">!</span><div><h2>먼저 승인하신 것과 부딪히는 곳</h2><p>찾은 것과, 목업에 넣은 해결이에요. 다르게 하고 싶으시면 번호로 말씀해 주세요.</p></div></div>
+<div class="q"><b>1. m4 "검사는 core가 고정된 세 틀로만 만든다" ↔ 검사 먼저</b><p class="rec">m4에서는 조정자가 검사 정의를 쓸 수 없었어요. lint 규칙이나 테스트는 누군가 써야 해요. <em>해결:</em> 초안은 조정자가 쓰고(제안 글과 같은 지위), 지난 사례에 돌려 보는 것과 숫자는 Nunchiro가 해요. 카드에 초안 전체가 보이고, 더하는 것은 사용자의 Apply뿐이에요. 더한 뒤 검사 파일은 playbook.toml처럼 지켜져요(질문 1).</p></div>
+<div class="q"><b>2. m4 "판정(Judge)은 배우지 않는다" ↔ 보고서 "검사가 판정자에 추가"</b><p class="rec"><em>해결:</em> 판정 명령은 제안으로 바꾸거나 느슨하게 할 수 없어요(그대로). 배운 검사는 판정 옆에서 같이 돌 뿐이에요. 화면 문구를 "Never learned: … and your judge command. A learned check only adds to what must pass."로 고쳤어요.</p></div>
+<div class="q"><b>3. m4 "규칙을 빼는 것은 설정에서만, 요약은 링크만" ↔ 정리 카드의 Remove</b><p class="rec"><em>해결:</em> 정리 카드는 에이전트가 올릴 수 없고 Nunchiro의 숫자에서만 나와요. Remove를 누르는 것은 사용자예요. m4의 위험 6(브리핑 줄 20개 넘으면 주간 요약에서 알림)은 이 상한과 정리 카드로 대신해요.</p></div>
+<div class="q"><b>4. m4 설정의 "Brief lines only" ↔ 검사 먼저</b><p class="rec">강제되지 않는 줄만 제안하는 선택지는 새 방향과 반대예요. <em>해결:</em> Off / Propose / Checks only로 바꿨어요. m4 F5의 월요일 카드는 월요일 Digest의 한 묶음이 돼요(아무것도 바꾸지 않는 카드였음).</p></div>
+<div class="q"><b>5. 봇 구조 1165 "봇 = 이름 + 한 문장 직무", 직함 틀 여섯 개, "Chief와 Lead는 자리"</b><p class="rec">지금 앱 문구도 "A bot is a name and one sentence about its job", "one Chief for the office, one Lead per project"예요. <em>해결:</em> 질문 4. "자리(seat)"라는 말은 작업의 Builder / Reviewer에만 쓰고, Chief와 조정자는 맡은 자리 표시(칩, 깃발)로 불러요. m1에서 조정자는 이미 "세션에 붙는 표시"로 정하셨어요.</p></div>
+<div class="q"><b>6. 역할 제안 카드(990)와 사용자 역할("Frontend reviewer")</b><p class="rec">자리가 Builder와 Reviewer 둘뿐이면 "새 역할" 제안 카드는 설 자리가 없어요. <em>권함:</em> 역할 제안은 없애고, 이미 만든 역할은 Builder / Reviewer에 붙는 이름표로만 남겨요. 지우는 일은 따로 여쭤볼게요(데이터가 있는 기능이라서).</p></div>
+<div class="q"><b>7. m1 "Live seats: 4", 방향 카드의 "4 seats"</b><p class="rec">오늘 아침에는 4를 2로 바꾸기로 하셨고, 방금 숫자 설정 자체를 없애기로 하셨어요. <em>해결:</em> F4. F2의 팀 화면도 "2 writing · 3 scouts reading"으로 그렸어요. m1 방향 카드의 Budget 줄은 "4 seats" 대신 "25% of the week · 150 coordinator turns · stop at 07:00"이 돼요. 자리 수를 늘려 달라는 카드(1099)와 <code>nunchiro task ask-cap</code>은 없어져요.</p></div>
+<div class="q"><b>8. 승인된 카드들: 멈춤(1004), 메모리 정리(1005), 열린 약속(1003), 예약 실패, 봇 제안, Chief의 목표 카드</b><p class="rec">모두 승인받고 만든 카드인데 새 기준으로는 Digest 줄이에요(위 표). <em>해결:</em> 질문 8, 9와 표. Settings › General에서 종류마다 Card로 되돌릴 수 있게 했어요(사용자의 방식을 막지 않기 위해).</p></div>
+<div class="q"><b>9. 병합 카드의 "배운 것" 두 줄(990)</b><p class="rec">작업 병합 카드가 없어지면 이 두 줄이 갈 곳이 없어요. <em>해결:</em> Digest의 노트 줄로("Dalsu kept 2 notes", Undo). 이것은 봇의 말이라 m4의 "사용자의 고침만 배운다"에 따라 규칙 제안의 근거가 되지 않아요.</p></div>
+<div class="q"><b>10. Home 비서실장의 아침 브리핑(11-20)</b><p class="rec">아침에 읽는 것이 둘이 돼요. <em>해결:</em> 질문 7. Digest 하나, Chief는 그 안의 한 묶음.</p></div>
+<div class="q"><b>11. m1의 "Auto-advance: 멈춘 자리는 한 번 재촉하고, 그래도 멈춰 있으면 묻는다"(F4)</b><p class="rec">Mac을 기다리는 자리는 멈춘 것이 아니에요. <em>해결:</em> 줄 서 있는 시간은 멈춤으로 세지 않아요(재촉도, 멈춤 표시도 없음).</p></div>
+<div class="q"><b>12. 점수판 p22 ↔ "작성자 하나"는 끌 수 없음(F4)</b><p class="rec">질문 11. 끌 수 없는 규칙이 하나에서 둘이 돼요.</p></div>
+<div class="q"><b>13. 점수판</b><p class="rec">p25(불변 규칙)에 검사 둘이 더 필요해요: "세션이 검사 파일을 바로 바꿀 수 없다", "에이전트가 카드 종류를 Digest로 내릴 수 없다". 1단계 때처럼 루브릭 변경 기록에 이유를 적어요.</p></div>
+</section>
+
+<section class="panel" id="un">
+<div class="phead"><span class="num">·</span><div><h2>확인하지 못한 것</h2><p>목업은 정적인 HTML이에요. 실제 앱이나 코드에서 확인하지 않았어요: 작업 종류별 실적을 세는 코드가 main에 없어요(찾아봤지만 없음, 새로 만들어야 함). 고침 순간의 diff가 저장되는지(초안을 지난 사례에 돌리려면 필요). 줄마다 Undo가 실제로 되는지(병합 되돌리기, 예약, 밤 정리, 열린 약속). 다른 계열 리뷰어가 "Leads may use any of my accounts" 설정 없이 다른 계정을 쓸 수 있는지. 정찰자(읽기 전용)가 자리 수에 들어가는지. core에 자원 관리(줄 세우기)와 실행별 예산 계산이 아직 없어요. 구독 사용량을 실행 하나의 몫으로 나눠 셀 수 있는지, 어떤 명령이 무거운지 core가 알아낼 수 있는지도 확인하지 못했어요. 자리를 여는 명령 이름은 가정이에요. 모델 이름과 숫자는 예시예요. 영어 외 7개 언어 길이와 좁은 창 줄바꿈.</p></div></div>
+</section>
+</div>
+<script>
+// ---- small helpers ---------------------------------------------------------------------------------------------
+const P={x:'<path d="M4 4l8 8M12 4l-8 8"/>',search:'<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>',down:'<path d="m4 6 4 4 4-4"/>',right:'<path d="m6 4 4 4-4 4"/>',plus:'<path d="M8 3v10M3 8h10"/>',
+moon:'<path d="M13 9.5A5.5 5.5 0 1 1 6.5 3a4.5 4.5 0 0 0 6.5 6.5Z"/>',file:'<path d="M4 1.75h5l3 3v9.5H4Z"/><path d="M9 1.75v3h3"/>',mail:'<rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.5"/><path d="m2.2 4 5.8 4.5L13.8 4"/>',
+you:'<circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5a5 5 0 0 1 10 0"/>',talk:'<path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2Z"/>',globe:'<circle cx="8" cy="8" r="5.75"/><path d="M2.5 8h11M8 2.25c2 2 2 9.5 0 11.5M8 2.25c-2 2-2 9.5 0 11.5"/>',
+undo:'<path d="M3 7h7a3 3 0 0 1 0 6H7"/><path d="m5.5 4.5-2.5 2.5 2.5 2.5"/>',hist:'<circle cx="8" cy="8" r="5.75"/><path d="M8 5v3l2 1.5"/>',swap:'<path d="M3 5.5h9l-2.5-2.5M13 10.5H4l2.5 2.5"/>',
+shield:'<path d="M8 1.75 13 3.5v4c0 3-2.2 5.2-5 6.75C5.2 12.7 3 10.5 3 7.5v-4Z"/>',plug:'<path d="M6 2v3M10 2v3M4.5 5h7v2.5a3.5 3.5 0 0 1-7 0ZM8 11v3"/>',ext:'<path d="M9 2.75h4.25V7M13 3 7.5 8.5M11 9.5v3.75H2.75V5H6.5"/>',
+home:'<path d="M2.5 7.5 8 3l5.5 4.5V13h-4v-3h-3v3h-4Z"/>',tool:'<path d="M10 2.5a3 3 0 0 0-3 4L2.75 10.75a1.4 1.4 0 0 0 2 2L9 8.5a3 3 0 0 0 4-3l-1.75 1.75-1.75-1.75 1.75-1.75Z"/>'};
+const ic=(n,c='i')=>`<svg class="${c}" viewBox="0 0 16 16" aria-hidden="true">${P[n]}</svg>`;
+const chk=on=>`<i class="n-check${on?' on':''}">${on?'<svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.6 9.6 3.6"/></svg>':''}</i>`;
+const arc=(p,hot)=>{const a=Math.PI*(1-p/100),x=12+10*Math.cos(a),y=12-10*Math.sin(a);
+ return `<svg class="arc" viewBox="0 0 24 14" aria-hidden="true"><path d="M2 12A10 10 0 0 1 22 12" fill="none" stroke="var(--tint-3)" stroke-width="2.2" stroke-linecap="round"/><path d="M2 12A10 10 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)}" fill="none" stroke="${hot?'var(--light-warn)':'var(--muted)'}" stroke-width="2.2" stroke-linecap="round"/></svg>`};
+// bots/Face.tsx, the same drawing; colours from the --face-* tokens
+function face(shape,tile,eyes='rest',s=40){
+ const ink=`var(--face-ink-${tile})`;let h='';
+ if(shape==='bot')h=`<path d="M32 20V10" stroke="${ink}" stroke-width="3.5" stroke-linecap="round"/><circle fill="${ink}" cx="32" cy="9" r="4"/><rect fill="${ink}" x="9" y="19" width="46" height="52" rx="17"/>`;
+ else{if(shape==='cat')h+=`<path fill="${ink}" stroke="${ink}" d="M12 31 15 10 30 21ZM52 31 49 10 34 21Z" stroke-width="4" stroke-linejoin="round"/>`;
+  if(shape==='bear')h+=`<circle fill="${ink}" cx="14" cy="23" r="8"/><circle fill="${ink}" cx="50" cy="23" r="8"/>`;
+  if(shape==='bun')h+=`<ellipse fill="${ink}" cx="21" cy="16" rx="6" ry="13"/><ellipse fill="${ink}" cx="43" cy="16" rx="6" ry="13"/>`;
+  if(shape==='drop')h+=`<path fill="${ink}" d="M32 6c8 6 8 13 0 17-8-4-8-11 0-17Z"/>`;
+  h+=`<circle fill="${ink}" cx="32" cy="42" r="23"/>`}
+ const skin=shape==='bot'?'<rect fill="var(--face-skin)" x="15" y="31" width="34" height="28" rx="12"/>':'<ellipse fill="var(--face-skin)" cx="32" cy="47" rx="16.5" ry="14"/>';
+ const L='fill="none" stroke="var(--face-eye)" stroke-width="2.2" stroke-linecap="round"';
+ const eye=(x,y,ry,sh)=>`<ellipse fill="var(--face-eye)" cx="${x}" cy="${y}" rx="3.3" ry="${ry}"/><circle fill="#fff" cx="${x-1}" cy="${y+sh}" r="1.2"/>`;
+ const e=eyes==='work'?`<path ${L} d="M21.5 41h8M34.5 41h8"/>${eye(25.5,46,3.1,.6)}${eye(38.5,46,3.1,.6)}<path ${L} d="M29.8 52.4h4.4"/>`
+  :eyes==='look'?`${eye(25.5,44,4.6,-1.8)}${eye(38.5,44,4.6,-1.8)}<ellipse fill="var(--face-eye)" cx="32" cy="52.5" rx="1.9" ry="2.2"/>`
+  :`<path ${L} d="M22 44q3.5 3.2 7 0M35 44q3.5 3.2 7 0"/><path ${L} d="M29.8 51q2.2 1.8 4.4 0"/>`;
+ return `<span class="face" style="--s:${s}px"><svg viewBox="0 0 64 64" role="img" aria-label="face"><rect fill="var(--face-tile-${tile})" width="64" height="64"/>${h}${skin}<ellipse fill="var(--face-blush)" opacity=".55" cx="20" cy="50.5" rx="2.6" ry="1.6"/><ellipse fill="var(--face-blush)" opacity=".55" cx="44" cy="50.5" rx="2.6" ry="1.6"/>${e}</svg></span>`}
+const B={nuni:['Nuni','bot','slate'],bom:['Bom','bun','peach'],ori:['Ori','cat','mint'],dalsu:['Dalsu','bear','sky'],mina:['Mina','drop','lilac']};
+const F=(k,s=16,e)=>face(B[k][1],B[k][2],e,s);
+const status=`<div class="n-status"><span class="cap">Used</span><span class="ug"><span class="ag">Claude</span><span class="cap">5h</span>${arc(42)}<span class="v">42%</span><span class="cap">wk</span><span class="v">18%</span></span><span class="ug"><span class="ag">Codex</span><span class="cap">5h</span>${arc(21)}<span class="v">21%</span><span class="cap">wk</span><span class="v">9%</span></span><span class="sp"></span><span><i class="av">P</i>Personal · Claude Max</span></div>`;
+
+// ---- lead structure frames ---------------------------------------------------------------------------------------
+Object.assign(P,{
+ flag:'<path d="M4 14V2.5h7.5L10 5l1.5 2.5H4"/>',
+ dots:'<circle cx="3.5" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="12.5" cy="8" r=".9"/>',
+ pen:'<path d="M10.5 2.75 13.25 5.5 6 12.75H3.25V10Z"/>',pin:'<path d="M6 2.5h4l-.5 4 2 2H4.5l2-2ZM8 8.5v5"/>',
+ stop:'<rect x="4" y="4" width="8" height="8" rx="1.5"/>',lock:'<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
+ check:'<path d="m3.5 8.3 3 2.9 6-6.4"/>',warn:'<path d="M8 2.5 14 13H2Z"/><path d="M8 6.5v3M8 11.25v.01"/>',
+ target:'<circle cx="8" cy="8" r="5.75"/><circle cx="8" cy="8" r="2.5"/>',gear:'<circle cx="8" cy="8" r="2.25"/><path d="M8 1.75v2M8 12.25v2M1.75 8h2M12.25 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4"/>',
+ notes:'<path d="M4 1.75h8v12.5H4Z"/><path d="M6 5h4M6 7.5h4M6 10h2.5"/>',bot:'<rect x="3" y="5" width="10" height="8" rx="3"/><path d="M8 5V2.5"/><path d="M6 9h.01M10 9h.01"/>'
+});
+const mk=`<span class="mark" title="Coordinator">${ic('flag')}</span>`;
+// The tree for project nunchiro. coord: which row coordinates; notes: show the Project notes row; sel: selected row.
+function tree(sel,{coord,notes,states={}}={}){
+ const r=(k,txt,st,m,cls='')=>`<div class="n-row sub ${cls}${sel===k?' sel':''}"><i class="st ${st}"></i><span class="n">${txt}</span>${coord===k?mk:''}<span class="m">${m}</span></div>`;
+ const s=k=>states[k]||null;
+ return `<div class="side">
+ <div class="n-proj">${ic('down','i s')}<b>Home</b><span class="sp"></span></div>
+ <div class="n-row sub">${F('nuni',16)}<span class="n">Nuni · Chief</span><span class="m">idle · 6h</span></div>
+ <div class="n-proj">${ic('down','i s')}<b>nunchiro</b><span class="br">main</span><span class="sp"></span></div>
+ ${notes?`<div class="n-row sub${sel==='notes'?' sel':''}"><span class="mark" style="margin:0">${ic('notes','i s')}</span><span class="n">Project notes</span><span class="m">updated 9m</span></div>`:''}
+ ${r('lead',s('lead')?.[0]||'Settings search',s('lead')?.[1]||'run',s('lead')?.[2]||'2:10',s('lead')?.[3]||'')}
+ ${r('idx','Search index',s('idx')?.[0]||'run',s('idx')?.[1]||'14:02')}
+ ${r('keys','Keyboard map',s('keys')?.[0]||'run',s('keys')?.[1]||'6:31')}
+ ${r('login','Fix login button','done','done · 1h')}
+ ${r('notes2','Release notes','','idle · 3h')}
+ </div>`}
+function win({sel,tabs,pane,overlay,ovTitle='Settings',h,t}){
+ const tb=tabs.map(([n,on,st])=>`<div class="n-tab${on?' on':''}"><i class="st ${st||''}"></i><span class="n">${n}</span>${on?ic('x','i s'):''}</div>`).join('');
+ return `<div class="win" style="--h:${h||700}px"><div class="ttl"><span class="lights"><i></i><i></i><i></i></span><span class="cmdf">${ic('search','i s')}Search or run a command<span class="n-kbd k">⌘K</span></span></div>
+ ${tree(sel,t)}<div class="mainc"><div class="n-tabs">${tb}</div><div class="pane">${pane}</div></div>${status}
+ ${overlay?`<div class="ovl"><div class="ovl-panel"><div class="ovl-head"><b>${ovTitle}</b><span class="n-ib">${ic('x')}</span></div>${overlay}</div></div>`:''}</div>`}
+const head=(name,{coord,st='run',menuOn}={})=>`<div class="shead"><i class="st ${st}"></i><b>${name}</b><span class="m">nunchiro · Claude Code</span>${coord?`<span class="coord">${ic('flag')}Coordinator</span>`:''}
+ <span class="rt"><span class="n-btn sm quiet">New conversation</span><span class="n-ib${menuOn?' on':''}">${ic('dots')}</span></span></div>`;
+const dock=(ph,model='Opus 5.5 · high',extra='',typed)=>`<div class="dock">${extra}<div class="n-comp">${typed?`<div class="typed">${typed}</div>`:`<div class="ph">${ph}</div>`}<div class="cr"><span class="n-ib">${ic('plus')}</span><span style="margin-left:6px">nunchiro</span><span class="sp"></span><span class="n-model">${model}${ic('down','i s')}</span><span class="send">${ic('right')}</span></div></div></div>`;
+const chat=(head_,inner,dk)=>`${head_}<div class="chat"><div class="col">${inner}</div>${dk}</div>`;
+const TABS=[['Settings search',1,'run'],['Search index',0,'run'],['Keyboard map',0,'run']];
+// ---- m5 frames ---------------------------------------------------------------------------------------------------------
+Object.assign(P,{
+ bulb:'<path d="M6 12.25h4M6.5 14.25h3M8 1.75a4.25 4.25 0 0 0-2.5 7.7v1.3h5v-1.3A4.25 4.25 0 0 0 8 1.75Z"/>',
+ flask:'<path d="M6 1.75v4.5L2.9 12.4a1.2 1.2 0 0 0 1.05 1.85h8.1a1.2 1.2 0 0 0 1.05-1.85L10 6.25v-4.5M5 1.75h6"/>',
+ merge:'<circle cx="4.5" cy="3.5" r="1.75"/><circle cx="4.5" cy="12.5" r="1.75"/><circle cx="11.5" cy="8" r="1.75"/><path d="M4.5 5.25v5.5M4.5 6c0 2 2.5 2 5.25 2"/>',
+ eye:'<path d="M1.75 8S4 3.75 8 3.75 14.25 8 14.25 8 12 12.25 8 12.25 1.75 8 1.75 8Z"/><circle cx="8" cy="8" r="1.75"/>',
+ sun:'<circle cx="8" cy="8" r="2.75"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1 1M11.4 11.4l1 1M3.6 12.4l1-1M11.4 4.6l1-1"/>'
+});
+const rad=on=>`<i class="rad${on?' on':''}"></i>`;
+const ok=ic('check','i s'),a=t=>`<a>${t}</a>`;
+const kind=k=>`<span class="kind${k==='Not checked'?' nc':''}">${k}</span>`;
+const row=(label,desc,ctl,nw)=>`<div class="srow r"><label>${label}${nw?`<i class="new">${nw===1?'NEW':nw}</i>`:''}</label><div class="d">${desc}</div><div class="ctl">${ctl}</div></div>`;
+const sw=on=>`<i class="n-switch${on?' on':''}"></i>`;
+const seg=(opts,on)=>`<span class="n-seg">${opts.map((o,i)=>`<span${i===on?' class="on"':''}>${o}</span>`).join('')}</span>`;
+const cl=(n,g,t,cls='')=>`<div class="cl ${cls}"><span class="n">${n}</span><span class="g">${g}</span><span>${t}</span></div>`;
+// m1's tree and window, plus a Digest row under Home and a wrapped (Bots) overlay
+function tree5(sel,{coord,notes,states={},digest}={}){
+ const r=(k,txt,st,m,cls='')=>`<div class="n-row sub ${cls}${sel===k?' sel':''}"><i class="st ${st}"></i><span class="n">${txt}</span>${coord===k?mk:''}<span class="m">${m}</span></div>`;
+ const s=k=>states[k]||null;
+ return `<div class="side">
+ <div class="n-proj">${ic('down','i s')}<b>Home</b><span class="sp"></span></div>
+ ${digest?`<div class="n-row sub${sel==='digest'?' sel':''}"><span class="mark" style="margin:0">${ic('sun','i s')}</span><span class="n">Digest</span><span class="m">${digest}</span></div>`:''}
+ <div class="n-row sub">${F('nuni',16)}<span class="n">Nuni · Chief</span><span class="m">idle · 6h</span></div>
+ <div class="n-proj">${ic('down','i s')}<b>nunchiro</b><span class="br">main</span><span class="sp"></span></div>
+ ${notes?`<div class="n-row sub${sel==='notes'?' sel':''}"><span class="mark" style="margin:0">${ic('notes','i s')}</span><span class="n">Project notes</span><span class="m">updated 9m</span></div>`:''}
+ ${r('lead','Settings search',s('lead')?.[0]||'run',s('lead')?.[1]||'2:10',s('lead')?.[2]||'')}
+ ${r('idx','Search index',s('idx')?.[0]||'run',s('idx')?.[1]||'14:02')}
+ ${r('keys','Keyboard map',s('keys')?.[0]||'run',s('keys')?.[1]||'6:31')}
+ ${r('login','Fix login button','done','done · 1h')}
+ ${r('notes2','Release notes','','idle · 3h')}
+ </div>`}
+function win5({sel,tabs,pane,overlay,ovTitle='Settings',wrap,h,t,sb}){
+ const tb=tabs.map(([n,on,st])=>`<div class="n-tab${on?' on':''}"><i class="st ${st||''}"></i><span class="n">${n}</span>${on?ic('x','i s'):''}</div>`).join('');
+ return `<div class="win" style="--h:${h||700}px"><div class="ttl"><span class="lights"><i></i><i></i><i></i></span><span class="cmdf">${ic('search','i s')}Search or run a command<span class="n-kbd k">⌘K</span></span></div>
+ ${tree5(sel,t)}<div class="mainc"><div class="n-tabs">${tb}</div><div class="pane">${pane}</div></div>${sb||status}
+ ${overlay?`<div class="ovl"><div class="ovl-panel"><div class="ovl-head"><b>${ovTitle}</b><span class="n-ib">${ic('x')}</span></div>${wrap?`<div class="botsv"><div class="botsv-in">${overlay}</div></div>`:overlay}</div></div>`:''}</div>`}
+const TABS5=[['Settings search',1,'run'],['Search index',0,'run'],['Keyboard map',0,'done']];
+const T5={coord:'lead',notes:1,states:{keys:['done','done · 20m']}};
+
+// ---- frame 1: stage 4, checks first -----------------------------------------------------------------------------------
+const cres=(d,t,s)=>`<div class="cres"><span class="ok">${ok}</span><span class="d">${d}</span><span class="t">${t}</span><span class="s">${s}</span>${a('Open')}</div>`;
+const f1card=`<div class="n-card" role="group" aria-label="Proposed check"><div class="hd">${ic('flask')}<span class="who">Proposed check</span><span class="m">from 3 of your corrections · drafted by the coordinator</span></div>
+<div class="rule">Text the user reads in <code>web/src</code> goes through <code>t()</code>.</div>
+<span class="sh">Becomes</span>
+<div class="opts3">
+<div class="opt on">${rad(1)}<span>Lint rule</span><span class="x">Nunchiro runs it before review and with the judge. Enforced.</span></div>
+<div class="opt dim">${rad(0)}<span>Test · Hook · Judge item</span><span class="x">The other kinds of check. Edit to switch.</span></div>
+<div class="opt dim">${rad(0)}<span>Brief line ${kind('Not checked')}</span><span class="x">Only for a lesson no command can test. This one can be tested.</span></div>
+</div>
+<span class="sh">Draft</span>
+<div class="code"><div class="fh">${ic('file','i s')}.nunchiro/checks/text-through-t.mjs<span class="m">new file · 8 lines · ESLint</span></div>
+${cl(1,'+','<span class="c">// From 3 corrections, 11-25 to 11-29.</span>','add')}
+${cl(2,'+','export default {','add')}
+${cl(3,'+','  files: ["web/src/**/*.tsx"],','add')}
+${cl(4,'+','  ignores: ["**/*.test.tsx", "web/src/mockups/**"],','add')}
+${cl(5,'+','  rules: { "no-restricted-syntax": ["error", {','add')}
+${cl(6,'+','    selector: "JSXText[value=/[A-Za-z]{2,}/]",','add')}
+${cl(7,'+','    message: "Use t() for text the user reads." }] },','add')}
+${cl(8,'+','};','add')}
+</div>
+<span class="sh">Run on your past cases</span>
+<div class="evalb">
+${cres('11-29','“No results” typed into SearchBox.tsx · your words','Settings search')}
+${cres('11-27','Placeholder “Type a key” · your Undo of the merge','Keyboard map')}
+${cres('11-25','“Indexing…” in IndexStatus.tsx · your Not this','Search index')}
+<hr>
+<div class="ln"><span class="ok">${ok}</span><span><b>3 of 3</b> past failures caught</span><span class="sp"></span><span class="ok">${ok}</span><span><b>0 of 14</b> tasks you accepted would have been held</span></div>
+<span class="fine">Nunchiro ran the draft on the saved diffs, in a copy of the repo. No model judged it. 3 cases is a small sample.</span>
+</div>
+<div class="acts"><span class="fine">Adds 1 file and 1 line. Changes no rule you wrote.</span><span class="n-btn quiet">Not this</span><span class="n-btn secondary">Edit</span><span class="n-btn primary">Add check <span class="n-kbd">⌘⏎</span></span></div></div>`;
+const f1a=win5({sel:'lead',tabs:TABS5,h:1100,t:T5,pane:chat(head('Settings search',{coord:1}),`
+<div class="bot"><span class="who">Coordinator · 14:05</span><span>The label goes through <code>t()</code> now. You corrected the same kind of thing three times, so here is a check for you to decide on.</span></div>
+${f1card}`,dock('Ask Claude Code'))});
+const f1text=`<div class="n-card" role="group" aria-label="Proposed rule"><div class="hd">${ic('bulb')}<span class="who">Proposed rule</span><span class="m">from 3 of your corrections · cannot be a check</span></div>
+<div class="rule">Keep status updates to me under 10 lines unless I ask for more.</div>
+<div class="evalb">
+<div class="ln">${kind('Not checked')}<span>No command can test this, so nothing enforces it. It goes into the brief as one line.</span></div>
+<span class="fine">After you add it, the digest counts how often you correct this again.</span>
+</div>
+<div class="acts"><span class="fine">Brief lines: 3 of 5 in use.</span><span class="n-btn quiet">Not this</span><span class="n-btn secondary">Edit</span><span class="n-btn primary">Add line</span></div></div>`;
+const f1b=win5({sel:'lead',tabs:TABS5,h:520,t:T5,pane:chat(head('Settings search',{coord:1}),`
+<div class="bot"><span class="who">Coordinator · Tue 09:12</span>You asked for shorter updates three times. I could not turn that into a check.</div>
+${f1text}`,dock('Ask Claude Code'))});
+const cln=(t,x,k,on)=>`<div class="cln"><span>${t}</span>${kind(k)}${seg(['Keep','Remove'],on)}<span class="x">${x}</span></div>`;
+const f1clean=`<div class="n-card" role="group" aria-label="Checks that never fired"><div class="hd">${ic('hist')}<span class="who">3 checks never fired in 60 days</span><span class="m">counted by Nunchiro, not raised by an agent</span></div>
+<div>
+${cln('No <code>console.log</code> in <code>crates/</code>','Ran 212 times, stopped nothing · added 09-21','Lint',0)}
+${cln('The legacy settings page keeps its ids','Its folder <code>web/src/settings/legacy/</code> was deleted on 10-30 · added 09-02','Test',1)}
+${cln('Screenshots attached before a UI merge','Ran 38 times, stopped nothing · added 09-14','Hook',0)}
+</div>
+<span class="fine">Never fired can also mean it works. A removed check can be put back for 30 days.</span>
+<div class="acts"><span class="fine">17 of 20 learned items in use.</span><span class="n-btn secondary">Keep all</span><span class="n-btn primary">Remove 1, keep 2</span></div></div>`;
+const wait=`<span class="s" style="color:var(--you-text);font-weight:500">Waiting</span>`;
+const f1notes=`<div class="notesv"><div class="nv-h">${ic('notes')}<h3>Project notes</h3><span class="m">nunchiro</span><span class="sp"></span><span class="n-btn sm quiet">${ic('ext','i s')}Open folder</span></div>
+<section class="bcard"><header>Decisions <small>written when you decide</small></header>
+<div class="nrow"><span class="d">now</span><span class="t">Proposed check: text the user reads goes through t() · 3 of 3 caught, 0 of 14 held</span>${wait}</div>
+<div class="nrow"><span class="d">now</span><span class="t">3 checks never fired in 60 days: keep or remove</span>${wait}</div>
+<div class="nrow"><span class="d">11-29</span><span class="t">Search matches row words only</span><span class="s">you, in Settings search</span></div>
+<div class="nrow"><span class="d">11-29</span><span class="t">Esc clears the box first, then closes</span><span class="s">your card</span></div></section>
+${f1clean}
+<div class="nv-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+<section class="bcard"><header>Corrections <small>on this Mac only</small></header>
+<div class="cg">${ic('flask','i s')}Text without t()<span class="sp"></span><span class="n-badge"><i class="st you"></i>Check proposed</span></div>
+<div class="cg">${ic('bulb','i s')}Ledger, no review<span class="sp"></span><span class="n-badge">1 more to propose</span></div>
+<div class="cg">Once only<small>4, not grouped yet</small></div></section>
+<section class="bcard"><header>Not proposed again <small>you said no</small></header>
+<div class="nrow"><span class="d">11-24</span><span class="t">One worktree for every task</span>${a('Allow again')}</div></section>
+<section class="bcard"><header>Removed checks <small>kept 30 days</small></header>
+<div class="nrow"><span class="d">11-02</span><span class="t">No TODO without a ticket</span>${a('Put back')}</div></section>
+</div></div>`;
+const f1c=win5({sel:'notes',tabs:[['Project notes',1,''],['Settings search',0,'run'],['Search index',0,'run']],h:830,t:T5,pane:f1notes});
+const lrow=(k,t,d,s,w)=>`<div class="lrow">${kind(k)}<span class="t">${t}</span><span class="s">${d}</span><span class="s${w?' wt':''}">${s}</span></div>`;
+const f1set=`<div class="set"><div class="snav"><span>General</span><span>Agents</span><span>Accounts</span><span class="on">Team</span><span>Bots</span><span>Plugins</span><span>Keys</span></div>
+<div class="sbody">
+<div class="sec-h"><h3>How this place works</h3><span class="n-field">nunchiro<span class="end">${ic('down','i s')}</span></span><span class="n-btn sm quiet">${ic('ext','i s')}Open as file</span></div>
+<div class="grp">Checks</div>
+${row('Way of working','A fresh Reviewer checks each task before the merge.',seg(['Build only','Build + review','Strict'],1))}
+${row('Judge','A goal run is done only when this passes. Agents cannot change it. The learned checks run with it.',`<span class="n-field mono">pnpm test &amp;&amp; cargo test<span class="end">${ic('down','i s')}</span></span>`)}
+${row('Reviewer from another family','The Reviewer runs on another model family than the writer.',sw(1),1)}
+<div class="grp" style="display:flex;align-items:center;gap:10px">Learned <span class="sp"></span><span class="meter" style="--p:85%"><i></i>17 of 20</span></div>
+<div class="lbox">
+${lrow('Lint','Text the user reads goes through t()','added by you 11-29','new')}
+${lrow('Hook','pnpm lint passes before review','added by you 11-12','stopped 6 tasks · last 11-27')}
+${lrow('Judge item','All 8 languages have every key','added by you 10-30','stopped 4 tasks · last 11-26')}
+${lrow('Test','Settings search answers in under 100 ms','added by you 11-08','stopped 2 tasks · last 11-20')}
+${lrow('Lint','No console.log in crates/','added by you 09-21','never fired · 69 days',1)}
+${lrow('Not checked','Brief line: status updates under 10 lines','added by you 11-18','corrected again once')}
+<div class="lrow"><span></span><span class="fine">11 more · 14 checks and 3 brief lines in all</span><span></span><span class="s">${a('Show all')}</span></div>
+</div>
+<div class="offer" style="margin-top:8px">${ic('hist','i')}<p><b>3 checks never fired in 60 days.</b> A card asks you about them, at most once a month.</p><span class="n-btn sm secondary">Review</span></div>
+<div class="grp">Learning</div>
+${row('Learn from corrections','The same correction 3 times proposes a check. A text rule only when no command can test it.',seg(['Off','Propose','Checks only'],1))}
+${row('Propose after','The same kind, within 30 days. At most 1 card a day, 3 a week; held during a goal run.',seg(['2','3','4'],1))}
+${row('Learned items','At most 20 active, 5 of them brief lines. At the cap, a new one replaces one you pick.',seg(['10','20','40'],1),1)}
+${row('Keep corrections','On this Mac, in Nunchiro\'s home, not in the repo. Secrets are masked.',seg(['30 days','90 days','1 year'],1))}
+<div class="fixed">${ic('lock')}<span><b>Always on.</b> An agent cannot change these rules, its permissions or the judge, and cannot approve for you.</span><small>Cannot be turned off</small></div>
+<div class="fixed inv">${ic('shield')}<span><b>Never learned.</b> Merging, permissions, budgets, the Outbox and your judge command. A learned check only adds to what must pass.</span><small>Cannot be turned off</small></div>
+</div></div>`;
+const f1d=win5({sel:'lead',tabs:TABS5,h:960,t:T5,pane:chat(head('Settings search',{coord:1}),'',dock('Ask Claude Code')),overlay:f1set});
+const f1=`<div class="stack2"><span class="lbl2">The card, in the coordinator's chat: the check, its draft, and what it does on your past cases</span>${f1a}<span class="lbl2">Only when the lesson cannot be a check: a brief line marked "Not checked"</span>${f1b}<span class="lbl2">Project notes › Decisions: the same proposal waits there; the cleanup card (once a month at most)</span>${f1c}<span class="lbl2">How this place works: the learned list with its cap</span>${f1d}</div>`;
+
+// ---- frame 2: bots mean memory and history ----------------------------------------------------------------------------
+const nob=`<span class="nob">${ic('plus')}</span>`;
+const stg=n=>`<span class="stg">${['Plan','Build','Review','Gate'].map((s,i)=>`<span class="${i<n?'was':i===n?'now':''}"><i class="st ${i<n?'done':i===n?'run':''}"></i>${s}</span>`).join('')}</span>`;
+const seatl=(k,f,w,y)=>`<div class="seatl"><span class="k">${k}</span>${f}<span class="w">${w}</span><span class="y">${y}</span></div>`;
+const f2board=(dim)=>`<div class="teamv"><div class="tv-h">${ic('flag')}<h3>Team</h3><span class="m">nunchiro · 2 writing · 3 scouts reading · 1 not started · landed today 1</span><span class="sp"></span>${seg(['Tasks','Room'],0)}</div>
+<span class="fine">One writer per task. Reviewers and scouts only read. The reviewer comes from another model family (your rule).</span>
+<section class="tk${dim?' dimmed':''}"><header>Keyboard map ${stg(1)}</header>
+${seatl('Builder',F('dalsu',20,'work'),'<b>Dalsu</b> <small>· Claude · Opus 5.5</small>','8 of 9 UI tasks here passed first review · remembers 14 notes on settings')}
+${seatl('Reviewer',nob,'A fresh session <small>· Codex · gpt-5-codex</small>','Another family than the writer (Claude) · starts when the build is done')}
+${seatl('Scouts',`<span class="nob">${ic('eye')}</span>`,'3 read only','Callers of useFocus, the key map, the accessibility notes')}</section>
+<section class="tk${dim?' dimmed':''}"><header>Search index ${stg(2)}</header>
+${seatl('Builder',nob,'A fresh session <small>· Codex · gpt-5-codex</small>','No bot has index work here yet · Codex passed 5 of 6 Rust tasks here')}
+${seatl('Reviewer',F('ori',20,'work'),'<b>Ori</b> <small>· Claude · Opus 5.5</small>','Another family than the writer (Codex) · 3 of 12 reviews found a problem')}</section>
+<section class="tk"><header>Translations, 7 languages <span class="stg"><span class="now"><i class="st"></i>Not started</span></span></header>
+${seatl('Builder',F('mina',20),'<b>Mina</b> <small>· suggested</small>',`6 of 6 translation tasks here passed · remembers the glossary ${dim?'':'&nbsp; '+a('Choose…')}`)}
+${seatl('Reviewer',nob,'Picked when it starts','Another family than the writer')}</section>
+<section class="tk${dim?' dimmed':''}"><header>Search box <span class="stg"><span class="was"><i class="st done"></i>Landed 13:50</span></span></header>
+${seatl('Builder',`<span class="nob">${ic('flag')}</span>`,'The coordinator <small>· Claude · Opus 5.5</small>','Small enough: 1 file, 84 lines')}
+${seatl('Reviewer',nob,'A fresh session <small>· Codex · gpt-5-codex</small>','Another family than the writer (Claude) · passed on round 1')}</section>
+</div>`;
+const TABS2=[['Team',1,''],['Settings search',0,'run'],['Search index',0,'run']];
+const f2a=win5({sel:'lead',tabs:TABS2,h:680,t:T5,pane:f2board()});
+const prow=(f,n,l1,l2,on,dim)=>`<div class="prow${on?' on':''}${dim?' dim':''}">${f}<b style="font-weight:500">${n}</b>${rad(on)}<span class="x">${l1}</span><span class="x">${l2}</span></div>`;
+const f2pick=`<div class="pick" style="left:540px;top:150px"><div class="ph2"><b>Who builds “Translations, 7 languages”?</b><span class="sp"></span>${seg(['Builder','Reviewer'],0)}</div>
+<div class="why">${ic('target','i s')}<span><b style="font-weight:600">Suggested: Mina.</b> Did 6 of 6 translation tasks here; none came back.</span></div>
+${prow(F('mina',28),'Mina','Strings and docs: 6 done, 6 passed first review · last handoff 11-27, checked','Remembers 21 notes here: the glossary, the tone for each language',1)}
+${prow(F('dalsu',28,'work'),'Dalsu <small>· writing Keyboard map</small>','UI: 11 done, 10 passed · strings and docs: 1 done','Remembers 14 notes here · free when its task lands',0,1)}
+${prow(F('bom',28),'Bom','No task in nunchiro yet','Remembers nothing here · its 31 notes are about mail and calendar')}
+${prow(`<span class="nob">${ic('plus')}</span>`,'A fresh session','No memory, no history','Reads the brief and Project notes only')}
+<div class="rv">${ic('eye','i s')}<span>Reviewer: a fresh session · Codex · gpt-5-codex</span><small>another family than the writer</small>${a('Change')}</div>
+<div class="acts"><span class="fine">Runs on Claude · Opus 5.5 (follows the bot)</span><span class="n-btn quiet">Cancel</span><span class="n-btn primary">Start <span class="n-kbd">⌘⏎</span></span></div></div>`;
+const f2b=win5({sel:'lead',tabs:TABS2,h:680,t:T5,pane:f2board(1)+f2pick});
+const pr=(k,c,p,note,sm)=>`<div class="pr"><span>${k}</span><span class="c">${c}</span><span class="bar${sm?' sm':''}" style="--p:${p}%"></span><b>${p}%</b><span class="c">${note}</span></div>`;
+const srcc=k=>({you:`<span class="src">${ic('you')}from: you</span>`,talk:`<span class="src">${ic('talk')}from: a conversation</span>`})[k];
+const mline=(d,t,s)=>`<div class="mrow"><span class="d">${d}</span><span class="t">${t}</span>${srcc(s)}<span class="x"></span></div>`;
+const f2bot=`<span class="bot-back">← All bots</span>
+<div class="bot-head">${F('dalsu',56,'work')}<div><h2>Dalsu <i class="seat">Builder on Keyboard map</i></h2><p>With you since 11-12 · 23 tasks in 2 projects · 45 notes</p><span class="dim">follows Claude Code · ran on Claude 19 times, on Codex 4</span></div><span class="n-btn primary">Open chat</span></div>
+<section class="bcard"><header>Remembers about nunchiro <small>14 of its 45 notes · the rest are about other projects and are not read here</small><span class="sp"></span><span class="n-btn sm secondary">Open memory</span></header>
+<div>
+${mline('11-29','Search matches row words only; no fuzzy match in v1.','talk')}
+${mline('11-28','Settings rows keep their ids. The tests look rows up by id.','you')}
+${mline('11-24','You read PRs under 400 lines. Split bigger ones.','you')}
+<div class="fine" style="padding:4px 8px">11 more lines</div>
+</div></section>
+<section class="bcard"><header>Track record <small>counted by Nunchiro from the task list · the bot cannot edit it</small></header>
+<div class="figs4"><span><b>23</b><span class="fine">tasks done</span></span><span><b>19</b><span class="fine">passed first review</span></span><span><b>2</b><span class="fine">undone by you</span></span><span><b>12</b><span class="fine">reviews given</span></span></div>
+<div>
+${pr('UI · web/src','10 of 11',91,'')}
+${pr('Core · Rust','3 of 5',60,'')}
+${pr('Strings and docs','4 of 4',100,'small sample',1)}
+${pr('Tests','2 of 3',67,'small sample',1)}
+</div>
+<span class="fine">Passed = merged with the judge green and no fix round. As Reviewer: 12 reviews, 3 found a real problem, 0 let one through that you undid later. Fewer than 5 tasks is a small sample and is not used to pick.</span></section>
+<section class="bcard"><header>Last handoff <small>checked by Nunchiro</small><span class="sp"></span><span class="n-btn sm quiet">Show note</span></header>
+<div class="hist"><span class="d">11-28 22:10</span><span>Settings search, turn 150 · notes and task list checked · 2 open tasks carried over</span><span class="ok">${ok}</span></div>
+<div class="hist"><span class="d">11-26 03:15</span><span>Keyboard map · 1 task was missing from the note, finished after the check asked</span><span class="no">${ic('warn','i s')}</span></div></section>
+<section class="bcard"><header>In its own words <small>SOUL.md · 12 lines</small><span class="sp"></span><span class="n-btn sm quiet">Edit</span></header>
+<span style="font-size:13px">I build small and read the notes first. I ask before touching <code>ledger/</code>.</span></section>`;
+const f2c=win5({sel:'lead',tabs:TABS2,h:960,t:T5,pane:f2board(),overlay:f2bot,ovTitle:'Bots',wrap:1});
+const f2=`<div class="stack2"><span class="lbl2">Team: each task names its one writer and its reviewer, with one line saying why</span>${f2a}<span class="lbl2">Filling a seat: bots are listed by what they remember here and how their work went, not by a job title</span>${f2b}<span class="lbl2">The bot card: memory, track record, last handoff</span>${f2c}</div>`;
+
+// ---- frame 3: cards only for what cannot be undone or goes outside; the rest in a daily digest ------------------------
+const dl=(d,i,t,acts,cls='')=>`<div class="dl2 ${cls}"><span class="d">${d}</span>${i}<span class="t">${t}</span><span class="acts2">${acts}</span></div>`;
+const O=a('Open'),U=a('Undo');
+const f3list=(sel,narrow)=>`<div class="dgv">
+<div class="dg-h">${ic('sun')}<h3>Digest</h3><span class="m">${narrow?'Sun 29 Nov · since 23:40':'Sun 29 Nov · since you left at 23:40 · counted by Nunchiro'}</span><span class="sp"></span>${narrow?'':seg(['Since you left','Today so far'],0)}<span class="n-btn sm secondary">Mark read</span></div>
+<div class="figs4" style="gap:${narrow?18:28}px"><span><b>3</b><span class="fine">tasks merged by your rules</span></span><span><b>6</b><span class="fine">reviews, 5 passed</span></span><span><b>2</b><span class="fine">schedules ran</span></span><span><b>1</b><span class="fine">went wrong</span></span>${narrow?'':`<div class="n-btn you" style="margin-left:auto;align-self:center"><i class="st you"></i>2 cards wait for you</div>`}</div>
+<div class="dsec">Went wrong <small>tried again once, then left for you to read</small></div>
+${dl('04:12',`<span class="bad">${ic('warn','i s')}</span>`,'Search index stalled twice. Restarted once; it moved on at 04:31.',O)}
+<div class="dsec">nunchiro <small>7 lines</small></div>
+${dl('01:10',ic('eye','i s'),'Reviewer passed Keyboard map on round 2 <small>· 1 finding fixed</small>',O)}
+${dl('01:12',ic('merge','i s'),'Merged by your rules: Keyboard map into settings-search <small>· judge and review passed</small>',O+U,sel?'sel':'')}
+${dl('02:31',ic('merge','i s'),'Merged by your rules: Translations, 5 of 7 languages <small>· judge and review passed</small>',O+`<span class="gone">built on since</span>`)}
+${dl('03:40',ic('notes','i s'),'Project notes: 2 decisions written, milestone 2 at 5 of 7',O+U)}
+${dl('05:58',ic('swap','i s'),'The coordinator handed over at turn 150 <small>· handoff checked</small>',a('Show note'))}
+${dl('06:58',ic('target','i s'),'Goal run done: the judge ticked 6 of 6 <small>· pnpm test &amp;&amp; cargo test</small>',O)}
+${dl('06:59',ic('flask','i s'),'2 corrections noted yesterday <small>· 1 more of the same kind proposes a check</small>',O+U)}
+<div class="dsec">Home <small>3 lines</small></div>
+${dl('02:00',ic('moon','i s'),'Night tidy for Bom: 3 lines merged, 1 dropped <small>· the old copy is kept</small>',O+U)}
+${dl('07:00',ic('hist','i s'),'Schedule ran: Release notes and CVE watch <small>· nothing new</small>',O)}
+${dl('07:05',ic('check','i s'),'Open loop closed: “Send Dana the invoice” <small>· the reply was found in mail</small>',O+U)}
+<div class="dsec">Suggestions <small>nothing happens unless you press</small></div>
+${dl('',ic('bot','i s'),'Dalsu offers a bot for release notes <small>· the same work came back 3 times</small>',a('Create…')+a('Not now'))}
+<span class="fine" style="margin-top:auto;padding:0 8px">Nothing here needs a press. Undo stays until something is built on top of the change.</span>
+</div>`;
+const TABS3=[['Digest',1,''],['Settings search',0,'run'],['Search index',0,'run']];
+const T3={coord:'lead',notes:1,digest:'12 new',states:{keys:['done','done · 6h'],lead:['run','8:02:10']}};
+const f3a=win5({sel:'digest',tabs:TABS3,h:790,t:T3,pane:f3list()});
+const f3draw=`<aside class="drawer"><div class="dh">${ic('merge')}<b>Keyboard map</b><span class="n-btn sm quiet">Open task</span><span class="n-ib">${ic('x')}</span></div>
+<dl class="kv"><dt>Merged</dt><dd>01:12, into <code>settings-search</code>, the coordinator's working branch. Not main.</dd>
+<dt>Rule</dt><dd>“Task work: ask me” is off, so no card. ${a('Open rules')}</dd>
+<dt>Writer</dt><dd>Dalsu · Claude · Opus 5.5</dd></dl>
+<span class="sh">What passed</span>
+<div class="chk"><div><span class="ok">${ok}</span>Judge<span class="m">pnpm test &amp;&amp; cargo test · 412 pass</span></div>
+<div><span class="ok">${ok}</span>Reviewer<span class="m">Codex · round 2 · 1 finding fixed</span></div>
+<div><span class="ok">${ok}</span>14 learned checks<span class="m">all passed</span></div></div>
+<span class="sh">Changed <span style="font-weight:400;letter-spacing:0;text-transform:none">· 6 files · +212 −38 · ${a('Open diff')}</span></span>
+<div class="fl"><span>web/src/settings/SearchBox.tsx</span><span>+84 −12</span><span>web/src/settings/useFocus.ts</span><span>+61 −9</span><span>web/src/settings/keys.ts</span><span>+37 −14</span><span>3 more</span><span>+30 −3</span></div>
+<div class="undo"><span><b style="font-weight:600">Undo merge.</b> Reverts 1 merge commit on settings-search. The task goes back to Review. Nothing on main changes.</span><div class="acts"><span class="n-btn secondary">Undo merge</span></div></div></aside>`;
+const f3b=win5({sel:'digest',tabs:TABS3,h:830,t:T3,pane:`<div class="dgsplit">${f3list(1,1)}${f3draw}</div>`});
+const crow2=(l,d,c)=>`<div class="crow2"><label>${l}</label><span class="d">${d}</span>${c}</div>`;
+const lk=t=>`<span class="lk">${ic('lock','i s')}${t}</span>`;
+const sgc=on=>seg(['Card','Digest'],on);
+const f3set=`<div class="set"><div class="snav"><span class="on">General</span><span>Agents</span><span>Accounts</span><span>Team</span><span>Bots</span><span>Plugins</span><span>Keys</span></div>
+<div class="sbody">
+<div class="sec-h"><h3>What comes to you</h3><span class="fine">A card waits for your answer. A digest line is read once and waits for nothing.</span></div>
+<div class="grp">A card: it cannot be undone, goes outside, or changes what you allowed</div>
+${crow2('Outbox','Mail, calendar invites, posts, payments.',`<span class="lk">On · Settings › Assistants</span>`)}
+${crow2('Permissions','A command that asks, a new plugin or widget source, a setup script, another account.',lk('Always a card'))}
+${crow2('Deleting for good','Closing someone else\'s session, a worktree with unmerged work, Forget in memory.',lk('Always a card'))}
+${crow2('A rule change an agent proposes','Learned checks, playbook.toml edits, a new schedule.',lk('Always a card'))+crow2('A budget nearly used','At 80% of a goal run or a day. No answer: it stops at the limit.',lk('Always a card'))}
+${crow2('A goal run that ends with no judge','You are the judge.',lk('Always a card'))}
+${crow2('A question only you can answer','Taste and direction. One at a time.',lk('Always a card'))}
+<div class="grp">A card while your rules say so</div>
+${crow2('Merging into main','Follows “Into main: ask me” in each project.',`<span class="lk">On in 3 of 3 projects</span>`)}
+${crow2('Before an unattended run','The direction card. Follows each project\'s rule.',`<span class="lk">Direction card in 3 of 3</span>`)}
+<div class="grp">In the digest</div>
+${crow2('Task merged by your rules','Into the coordinator\'s working branch. Undo reverts the merge.',sgc(1))}
+${crow2('Reviews','Passed, or sent back for changes.',sgc(1))}
+${crow2('Schedules','Ran, paused, resumed. A failed run goes under Went wrong.',sgc(1))}
+${crow2('Notes and memory','Project notes, night tidy, open loops, corrections. Undo on each.',sgc(1))}
+${crow2('Stalls and failed runs','One retry first. Then a red state on the task and a line under Went wrong.',sgc(1))}
+${crow2('Suggestions','A bot offers a bot. Nothing happens unless you press.',sgc(1))}
+<div class="grp">Digest</div>
+${crow2('Shows','A row at the top of Home. It never uses the needs-you colour.',seg(['First open of the day','At 08:00','Off'],0))}
+<div class="fixed">${ic('lock')}<span><b>Always on.</b> An agent cannot move a kind from Card to Digest, and cannot answer a card for you.</span><small>Cannot be turned off</small></div>
+</div></div>`;
+const f3c=win5({sel:'lead',tabs:TABS5,h:895,t:{...T5,digest:'read'},pane:chat(head('Settings search',{coord:1}),'',dock('Ask Claude Code')),overlay:f3set});
+const f3=`<div class="stack2"><span class="lbl2">Morning: the Digest row at the top of Home opens one page; nothing on it needs a press</span>${f3a}<span class="lbl2">A click on a line opens it at the side: what passed, what changed, and what Undo would do</span>${f3b}<span class="lbl2">Settings › General: which kinds are cards and which are digest lines</span>${f3c}</div>`;
+
+// ---- frame 4: no seat number; one writer per task, a budget, and the Mac's own queue --------------------------------
+const f4set=`<div class="set"><div class="snav"><span>General</span><span>Agents</span><span>Accounts</span><span class="on">Team</span><span>Bots</span><span>Plugins</span><span>Keys</span></div>
+<div class="sbody">
+<div class="sec-h"><h3>How this place works</h3><span class="n-field">nunchiro<span class="end">${ic('down','i s')}</span></span><span class="n-btn sm quiet">${ic('ext','i s')}Open as file</span></div>
+<div class="grp">Budget</div>
+<div class="offer">${ic('x','i')}<p><b>“Live seats” is gone.</b> There is no number of seats to set. How much runs at once comes from the lines below.</p></div>
+${row('Goal run budget','The share of your week one goal run may use, for each account. A card comes at 80%.',seg(['10%','25%','50%','None'],1),1)}
+${row('Daily budget','Everything in this project in one day. A card comes at 80%.',seg(['20%','40%','None'],1),1)}
+${row('Coordinator turn budget','Then a fresh session takes over with a checked handoff.',seg(['100','150','300','None'],1))}
+<div class="grp">Running at once</div>
+${row('Writers','One per task. A second writing seat on the same task is refused. Scouts and reviewers only read, and are not limited.',lk('Enforced by Nunchiro'),1)}
+${row('Heavy work on this Mac','Compiles and test suites wait in line when CPU or memory is short. The seat says “Waiting for the Mac”.',seg(['Auto','One at a time'],0),1)}
+<div class="srow r" style="color:var(--muted)"><label style="display:flex;align-items:center;gap:6px">${ic('right','i s')}Advanced</label><div class="d">Safety limit: 16 sessions at once. A stop against runaway loops, not a speed setting.</div><div class="ctl"></div></div>
+<div class="fixed">${ic('lock')}<span><b>Always on.</b> An agent cannot change these rules, its permissions or the judge, and cannot approve for you.</span><small>Cannot be turned off</small></div>
+<p class="place-quiet">A budget counts subscription usage where the agent reports it, and tokens where it does not.</p>
+</div></div>`;
+const f4a=win5({sel:'lead',tabs:TABS5,h:680,t:T5,pane:chat(head('Settings search',{coord:1}),'',dock('Ask Claude Code')),overlay:f4set});
+const qd=t=>`<span class="n-badge">${ic('hist','i s')}${t}</span>`;
+const mrow2=(p,t,w,s)=>`<div class="mq"><span class="p">${p}</span><code>${t}</code><span class="w">${w}</span><span class="s">${s}</span></div>`;
+const f4board=`<div class="teamv"><div class="tv-h">${ic('flag')}<h3>Team</h3><span class="m">nunchiro · 2 writing · 1 reviewing · 3 scouts reading</span><span class="sp"></span><span class="meter" style="--p:64%">Run budget<i></i>16 of 25%</span><span class="meter" style="--p:68%">Today<i></i>27 of 40%</span></div>
+<span class="fine">One writer per task. Reviewers and scouts only read. Heavy work takes turns on this Mac.</span>
+<section class="tk"><header>Search index ${stg(1)}</header>
+${seatl('Builder',nob,'A fresh session <small>· Codex · gpt-5-codex</small>','Running <code>cargo test --workspace</code> · 6:12')}</section>
+<section class="tk"><header>Keyboard map ${stg(1)}</header>
+${seatl('Builder',F('dalsu',20),'<b>Dalsu</b> <small>· Claude · Opus 5.5</small>',`${qd('Waiting for the Mac · 1st in line')} &nbsp;<code>pnpm test</code> · 2 of 4 cores free`)}
+${seatl('Scouts',`<span class="nob">${ic('eye')}</span>`,'3 read only','Reading goes on: scouts never wait')}</section>
+<section class="tk"><header>Translations, 7 languages ${stg(2)}</header>
+${seatl('Builder',F('mina',20),'<b>Mina</b> <small>· Claude · Opus 5.5</small>','Done writing · 7 files')}
+${seatl('Reviewer',nob,'A fresh session <small>· Codex · gpt-5-codex</small>',`${qd('Waiting for the Mac · 2nd in line')} &nbsp;<code>pnpm build</code>`)}</section>
+<section class="bcard"><header>This Mac <small>CPU 94% of 10 cores · 3.1 GB of 32 GB free · 1 heavy job running, 2 in line</small><span class="sp"></span><span class="n-btn sm quiet">Run now…</span></header>
+<div>
+${mrow2('now','cargo test --workspace','Search index','running 6:12 · 8 cores')}
+${mrow2('1st','pnpm test','Keyboard map','waiting 2:40 · needs 4 cores')}
+${mrow2('2nd','pnpm build','Translations, review','waiting 0:50 · needs 4 cores')}
+</div>
+<span class="fine">Nothing is wrong: a waiting job starts by itself. Heavy means compiles and test suites; reading, editing and chat never wait.</span></section>
+</div>`;
+const status4=status.replace('<span class="sp"></span>',`<span class="ug"><span class="ag">Mac</span><span class="cap">CPU</span>${arc(94,1)}<span class="v">94%</span><span class="cap">in line</span><span class="v">2</span></span><span class="sp"></span>`);
+const f4b=win5({sel:'lead',tabs:TABS2,h:700,t:T5,pane:f4board,sb:status4});
+const f4c=win5({sel:'lead',tabs:TABS5,h:590,t:T5,pane:chat(head('Settings search',{coord:1}),`
+<div class="bot"><span class="who">Coordinator · 02:14</span>Keyboard map is slow. I will put a second builder on it.<span class="tool">${ic('x','i s')}Open a Builder seat on Keyboard map · refused</span></div>
+<div class="refuse">${ic('lock','i s')}<span><b>Refused by Nunchiro.</b> Keyboard map already has a writer: Dalsu. One writer per task.</span><span class="x">The coordinator was told: add scouts, they only read; or split the task into parts that have their own tests.</span></div>
+<div class="bot"><span class="who">Coordinator · 02:15</span>Understood. I split it: the focus order stays with Dalsu, and the shortcut table is a new task with its own tests. Two scouts read the callers first.<span class="tool">${ic('check','i s')}Task split: Keyboard map · Shortcut table</span><span class="tool">${ic('eye','i s')}2 scouts started · read only</span></div>`,dock('Ask Claude Code'))});
+const bud=(k,p,v)=>`<div class="bud"><span>${k}</span><span class="bar" style="--p:${p}%"></span><b>${v}</b></div>`;
+const f4card=`<div class="n-card warn" role="group" aria-label="Run budget nearly used"><div class="hd">${ic('warn')}<span class="who">Run budget nearly used</span><span class="m">Settings search · goal run · 04:50</span></div>
+<div>
+${bud('This goal run',80,'20 of 25% of your Claude week')}
+${bud('Today, nunchiro',68,'27 of 40%')}
+</div>
+<div class="chk"><div><span class="ok">${ok}</span>4 of 6 on the done list are ticked by the judge</div>
+<div><span class="no">${ic('hist','i s')}</span>Left: Japanese and Korean, the 100 ms check<span class="m">about 8% more at this pace</span></div></div>
+<p class="fine">No answer: the run stops at 25%. Seats finish their turn and the handoff note is written. Nothing is lost.</p>
+<div class="acts"><span class="sp"></span><span class="n-btn quiet">Stop at the limit</span><span class="n-btn primary">Add 10% for this run <span class="n-kbd">⌘⏎</span></span></div></div>`;
+const f4d=win5({sel:'lead',tabs:[['Settings search',1,'you'],['Search index',0,'run'],['Keyboard map',0,'run']],h:600,t:{coord:'lead',notes:1,states:{lead:['you','needs you','you']}},pane:chat(head('Settings search',{coord:1,st:'you'}).replace('<span class="rt">',`<span class="coord">${arc(80,1)}Run budget 80%</span><span class="rt">`),`
+<div class="bot"><span class="who">Coordinator · 04:48</span>Translations are in for 5 of 7 languages. Japanese and Korean are in review.</div>
+${f4card}`,dock('Ask Claude Code'))});
+const f4=`<div class="stack2"><span class="lbl2">How this place works › Budget: the seat number is gone; a budget, one writer per task and the Mac's own queue replace it</span>${f4a}<span class="lbl2">Team: a seat that waits for the Mac says why and where it is in line; the status bar shows the Mac</span>${f4b}<span class="lbl2">A second writer on one task is refused; the coordinator reads why and splits the task instead</span>${f4c}<span class="lbl2">The budget shows in the chat header and the Team view; one card comes at 80%</span>${f4d}</div>`;
+
+// ---- page ------------------------------------------------------------------------------------------------------------
+const FR=[
+ ['f1','4단계, 검사 먼저 (m4 수정)','같은 종류의 고침이 30일 안에 3번 쌓이면, 조정자가 문장 규칙이 아니라 검사(lint 규칙, 테스트, hook, 판정 항목)를 제안해요. 카드에는 검사 초안과, Nunchiro가 그 초안을 지난 실패 사례에 돌려 본 결과가 같이 있어요. 검사로 만들 수 없는 교훈만 "Not checked" 표시가 붙은 브리핑 한 줄로 가요. 배운 항목은 20개까지이고, 60일 동안 한 번도 걸리지 않은 검사는 정리 카드로 물어봐요.',f1,
+  ['카드의 순서: 규칙 한 줄 → 무엇이 되는지(Lint rule이 골라져 있음) → 초안 파일 전체 → 지난 사례 3건 각각의 결과와 "받아들인 작업 14개 중 0개를 막음". m4의 두 숫자(잡은 수, 막았을 수)를 그대로 지켰어요.','초안은 조정자가 쓰지만, 돌려 보는 것은 Nunchiro예요(저장된 diff, 저장소 복사본). 결과 숫자는 모델이 쓰지 않아요. "Add check" 뒤에는 m4 F3의 "Review all changes"와 사용자만 누르는 Apply가 그대로 와요(그림 생략).','두 번째 창: 검사로 만들 수 없을 때만 "Proposed rule … cannot be a check". 강제되지 않는다는 것을 카드에 적고, 브리핑 한 줄은 5개까지예요.','세 번째 창: 같은 제안이 Project notes › Decisions에 "Waiting"으로 있고, 정리 카드가 그 아래 있어요. 정리 카드는 에이전트가 아니라 Nunchiro의 숫자에서 나오고, 경로가 사라진 검사만 Remove가 미리 골라져 있어요. 지운 검사는 30일 동안 "Put back"으로 되돌려요.','네 번째 창: How this place works에 "Learned 17 of 20" 목록(종류, 이름, 언제 더했는지, 몇 번 막았는지). Learning 묶음의 세 번째 선택지는 "Brief lines only"에서 "Checks only"로 바꿨어요(충돌 4).','m4에서 그대로 지킨 것: 30일 안 3번(2/4로 조정), 고침은 저장소 밖 Nunchiro 홈에 90일, 비밀 값 가림, 하루 1장 주 3장, 목표 실행 중 보류, 기본값 Propose, 거절은 기억하고 "Allow again", 배우지 않는 것(병합, 권한, 판정, 예산, Outbox).']],
+ ['f2','봇은 직함이 아니라 기억과 이력','팀 화면, 자리 고르기, 봇 카드에서 봇을 "Designer bot" 같은 직함으로 보이지 않아요. 이름과 얼굴, 이 프로젝트에 대해 기억하는 것, 실적(끝낸 작업, 종류별 통과율, 마지막 인수인계)으로 보여요. 자리는 Builder와 Reviewer 둘뿐이에요. 작업마다 쓰는 에이전트는 하나이고, 리뷰어는 기본으로 다른 모델 계열에서 와요. 왜 그렇게 골랐는지 한 줄이 늘 옆에 있어요.',f2,
+  ['팀 화면: 작업 카드마다 Builder 한 줄, Reviewer 한 줄, (있으면) 읽기 전용 Scouts 한 줄. 오른쪽 회색 글이 이유 한 줄이에요. 숫자는 Nunchiro가 작업 목록에서 센 것이고 모델이 쓰지 않아요.','봇이 없어도 돼요: "A fresh session"이 늘 같은 목록에 있고, 작은 일은 조정자가 직접 써요(Search box). 봇은 기억과 이력을 가져오는 선택이에요.','자리 고르기: 맨 위에 추천과 이유 한 줄. 줄마다 "이 종류의 일을 몇 개 했고 몇 개 통과했나", "이 프로젝트에 대해 몇 줄 기억하나", "마지막 인수인계". 이 프로젝트 일을 한 적 없는 봇(Bom)은 그렇게 적어요.','리뷰어는 같은 창 아래 한 줄로 이미 골라져 있어요: 작성자와 다른 계열. Change로 바꿀 수 있고, 규칙 자체는 How this place works의 "Reviewer from another family" 스위치예요(F1 네 번째 창).','봇 카드: 머리의 한 문장 직무 설명 자리에 "언제부터, 작업 몇 개, 메모 몇 줄". 그 아래 이 프로젝트에 대한 기억, 실적, 마지막 인수인계. 봇이 스스로 쓴 소개(SOUL.md)는 맨 아래로 내려갔어요.','표본이 5개보다 적은 종류는 회색 막대와 "small sample"로 보이고, 추천 이유에는 쓰지 않아요.']],
+ ['f3','카드는 되돌릴 수 없는 것과 바깥으로 나가는 것만','카드로 남는 것은 일곱 가지예요: Outbox 보내기, 권한, 되돌릴 수 없는 삭제, 에이전트가 제안한 규칙 변경, 거의 다 쓴 예산, 판정 없는 목표 실행의 끝, 사용자만 답할 수 있는 질문. main 병합과 방향 카드는 사용자가 정한 규칙을 따라요. 나머지(규칙대로 된 병합, 리뷰 통과, 예약 실행, 노트 갱신 같은 것)는 아침에 한 번 읽는 Digest의 한 줄이 되고, 되돌릴 수 있으면 Undo가 붙어요.',f3,
+  ['Digest는 Home 맨 위의 한 줄이에요. 열면 "자리를 비운 뒤" 일어난 일이 프로젝트별로 있어요. 숫자와 줄은 Nunchiro가 실행 기록에서 만들어요. 누를 것이 없고, "Mark read"만 있어요.','기다리는 카드는 Digest에 섞지 않아요. 오른쪽 위 "2 cards wait for you" 하나만 주황(needs-you)이고, 나머지 줄에는 주황을 쓰지 않아요. 실패는 빨강으로 "Went wrong"에 따로 모아요.','줄을 누르면 옆에 열려요(팀 화면의 옆 서랍과 같은 방식). 무엇이 통과했는지, 무엇이 바뀌었는지, Undo가 정확히 무엇을 하는지. 그 위에 다른 일이 쌓였으면 Undo 대신 "built on since"라고 적어요.','세 번째 창: Settings › General의 "What comes to you". 카드인 일곱 가지, 사용자 규칙을 따르는 두 가지, Digest로 가는 여섯 묶음. Digest 줄은 사용자가 Card로 올릴 수 있지만, 에이전트는 어느 것도 Card에서 Digest로 내릴 수 없어요.','지금 있는 카드 종류 하나하나가 어디로 가는지는 아래 표에 있어요.']],
+ ['f4','자리 수 대신: 작성자 하나, 예산, Mac의 줄 세우기','"한 번에 몇 자리"라는 숫자 설정이 없어져요(2/4/6/8 설정과 자리 수를 늘려 달라는 카드). 한 번에 얼마나 돌지는 세 가지가 정해요. (1) 작업마다 쓰는 에이전트는 하나: 같은 작업에 두 번째로 쓰는 자리는 core가 거절해요. 읽기만 하는 정찰자와 검증자는 제한이 없어요. (2) 목표 실행마다, 그리고 하루마다의 예산: 한도에 가까워질 때만 카드가 와요. (3) Mac 자원 관리: 컴파일과 테스트 묶음 같은 무거운 일은 CPU와 메모리를 보고 core가 줄을 세워요.',f4,
+  ['첫 창: 예전 "Live seats" 줄이 있던 Budget 묶음. 그 자리에 없어졌다는 한 줄과 새 줄 넷(Goal run budget, Daily budget, Writers, Heavy work on this Mac). 숨은 안전 한도는 접힌 Advanced 안에만 있어요.','둘째 창: 줄 서 있는 자리는 오류가 아니에요. 회색 배지 "Waiting for the Mac · 1st in line"과 이유(어느 명령이 코어 몇 개를 기다리는지)가 보이고, 주황도 빨강도 쓰지 않아요. 아래 "This Mac" 카드가 지금 도는 것과 줄을 보여 주고, 상태 막대에 Mac 눈금이 하나 더 생겨요.','읽기, 고치기, 대화는 줄을 서지 않아요. 줄을 서는 것은 컴파일과 테스트 묶음뿐이에요. 급하면 "Run now…"로 사용자가 먼저 돌릴 수 있어요.','셋째 창: 조정자가 같은 작업에 두 번째 Builder를 열려고 하면 거절돼요. 사용자에게 오는 카드는 없고, 채팅에 거절과 이유가 한 덩이로 남아요. 조정자는 이유를 읽고 작업을 나누거나 정찰자를 더해요.','넷째 창: 예산은 채팅 머리의 칩과 팀 화면의 눈금 둘로 늘 보여요. 80%에 카드 한 장: 남은 일, 이 속도면 얼마나 더 드는지, 답이 없으면 한도에서 깨끗하게 멈춘다는 것.']],
+];
+const host=document.getElementById('frames');
+FR.forEach(([id,title,desc,html,notes],n)=>{
+ host.insertAdjacentHTML('beforeend',`<section class="panel" id="${id}"><div class="phead"><span class="num">${n+1}</span><div><h2>${title}</h2><p>${desc}</p></div></div>
+ <div class="pair"><span class="lbl">밝은 테마</span><div class="frame th-l" id="${id}-l">${html}</div><span class="lbl">어두운 테마</span><div class="frame th-d" id="${id}-d">${html}</div></div>
+ <div class="notes"><ul>${notes.map(x=>`<li>${x}</li>`).join('')}</ul></div></section>`)});
+// ?shot=f1-l shows that one frame alone (for headless screenshots)
+const shot=new URLSearchParams(location.search).get('shot');
+if(shot){const el=document.getElementById(shot);document.body.classList.add('shot');const box=document.createElement('div');box.className='shotbox';box.appendChild(el);document.querySelector('.wrap').prepend(box);document.querySelector('.wrap').style.padding='0'}
+</script>
+</body>
+</html>

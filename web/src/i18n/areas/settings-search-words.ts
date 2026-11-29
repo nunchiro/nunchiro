@@ -181,7 +181,7 @@ export const en = {
   "searchWords.livePrStatus": "pull request, github, checks, ci",
   "searchWords.team": "teammate, bot, standing agent, memory",
   "searchWords.levels": "level, model per level, effort per level, teammate model",
-  "searchWords.place": "way of working, review, strict, seats, auto-advance, live seats, seat cap",
+  "searchWords.place": "way of working, review, strict, seats, auto-advance, writers, one writer per task, safety limit",
   "searchWords.setupScript": "setup script, worktree setup, install on create, bootstrap",
   "searchWords.cleanupScript": "cleanup script, archive script, before remove, teardown",
   "searchWords.setupPolicy": "setup run policy, ask before running, repo script approval",

@@ -241,6 +241,64 @@ fn one_writer_per_worktree_and_the_seat_follows_a_resume() {
     assert!(t.seats.iter().any(|s| s.session == "s3"));
 }
 
+/// Lead structure m5 F4: one writer per task, whatever worktree it sits in; a read-only seat is never held back, and an
+/// ended writer frees the task. The rule has no switch.
+#[test]
+fn one_writer_per_task_across_its_worktrees() {
+    let home = home("one-writer");
+    let (place, w1, w2) = (home.join("p"), home.join("w1"), home.join("w2"));
+    let l = Ledger::open(&home);
+    let (t, _) = l.make(&place, Some("lead"), "keys", &[], false, 1).unwrap();
+    for w in [&w1, &w2] {
+        l.worktree_made(&place, "lead", w, "keys-lane", 1).unwrap();
+        l.attach(&t.id, w, 2).unwrap();
+    }
+    l.seat(&w1, "s1", "Builder", 3, &|_| true).unwrap().unwrap();
+    // A second writer in the task's other worktree: refused, naming the first and the way out.
+    let no = l.writer_free(&w2, |s| s == "s1").unwrap_err();
+    assert!(
+        no.contains("already has a writer: Builder (s1)") && no.contains("One writer per task"),
+        "{no}"
+    );
+    // The record refuses it too (a hand-started seat assigned to the task), and a reviewer is never refused.
+    assert!(l.seat(&w2, "s2", "Builder 2", 4, &|s| s == "s1").is_err());
+    let r = l.seat(&w2, "s3", "review-keys", 4, &|_| true).unwrap().unwrap();
+    assert_eq!(r.seats.iter().filter(|s| s.writes).count(), 1);
+    // The writer ended: the next one may start.
+    l.writer_free(&w2, |_| false).unwrap();
+    l.seat(&w2, "s4", "Builder 3", 5, &|s| s == "s4").unwrap();
+    // A task with no worktree is under the same rule.
+    let (bare, _) = l.make(&place, Some("lead"), "docs", &[], false, 6).unwrap();
+    l.seat_on(&bare.id, "b1", "Builder · docs", None, 6, &|_| true).unwrap();
+    assert!(l.seat_on(&bare.id, "b2", "Builder · docs", None, 7, &|_| true).is_err());
+    l.seat_on(&bare.id, "b3", "Reviewer · docs", None, 7, &|_| true).unwrap();
+}
+
+/// Lead structure m5 F4: the old "live seats" setting reads and limits nothing; only the hidden safety limit stops a
+/// runaway place.
+#[test]
+fn the_old_seat_cap_is_gone_and_the_safety_limit_holds() {
+    let old: Place = serde_json::from_str(r#"{"way":"team","seats":"ask","cap":2}"#).unwrap();
+    assert!(!serde_json::to_string(&old).unwrap().contains("cap"));
+    let home = home("safety");
+    let place = home.join("p");
+    let l = Ledger::open(&home);
+    let (t, _) = l.make(&place, Some("lead"), "many", &[], false, 1).unwrap();
+    for n in 0..SAFETY_LIMIT - 1 {
+        l.seat_on(&t.id, &format!("r{n}"), "Reviewer · many", None, 2, &|_| true).unwrap();
+    }
+    let all = l.list().unwrap();
+    let no_lead = |_: &str| None;
+    // Past the old cap of 2, under the limit: no refusal.
+    under_limit(&all, &place, &|_| true, &no_lead).unwrap();
+    // The lead's seat makes 16.
+    let lead = |_: &str| Some("lead-seat".to_string());
+    let no = under_limit(&all, &place, &|_| true, &lead).unwrap_err();
+    assert!(no.contains("16 live seats") && no.contains("safety limit"), "{no}");
+    // Ended seats do not count.
+    under_limit(&all, &place, &|s| s == "lead-seat", &lead).unwrap();
+}
+
 #[test]
 fn what_the_user_told_a_seat_is_kept_once() {
     let home = home("told");

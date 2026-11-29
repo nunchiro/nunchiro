@@ -1,18 +1,18 @@
 // Ticket 1081 part B: the core staffs the Reviewer. A task whose review waits for a free seat says so in one quiet word in
-// its row, a task whose Reviewer the core started says "auto review", the head counts the waiting reviews, and the way
-// menu's "Seats at once" item sets Place.cap.
+// its row, a task whose Reviewer the core started says "auto review", and the head counts the waiting reviews. Lead
+// structure m5 F4: no seat number to set; the section says one writer per task instead.
 import { expect, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam, repo, tokenClaude } from './leader-990';
 
 const min = (n: number) => Date.now() - n * 60_000;
 
-test('advance_b_1081: a review waiting for a seat shows in its row and the head; Seats at once sets Place.cap', async ({ app, core }) => {
+test('advance_b_1081: a review waiting for a seat shows in its row and the head; the section has no live seats to set', async ({ app, core }) => {
   tokenClaude(core);
   const project = repo(core, 'demo-shop');
   mates(core, [{ id: 'lead-main', name: 'Lead', project, lead: true }]);
   const [b1, b2] = ['tax', 'fee'].map((k) => core.shell(project, k).id);
   const asked: { operation?: string; text?: string }[] = [];
-  const place: { way: string; seats: string; cap?: number } = { way: 'team', seats: 'ask' };
+  const place = { way: 'team', seats: 'ask' };
   const seat = (session: string, name: string) => ({ session, name, role: 'builder', writes: true, at: min(40) });
   const tasks = (p: string) => [
     { id: 't1', place: p, title: 'tax', created: min(60), updated: min(30), seats: [seat(b1, 'tax')], state: 'idle', waits: 'review', advance: { review: 'waits' } },
@@ -25,7 +25,6 @@ test('advance_b_1081: a review waiting for a seat shows in its row and the head;
       const r = msg?.request;
       if (r?.op !== 'task') return server.send(m);
       asked.push(r);
-      if (r.operation === 'cap') place.cap = Number(r.text);
       ws.send(JSON.stringify({ id: msg.id, response: { Ok: { tasks: r.operation === 'list' ? tasks(r.project) : [], place: { ...place } } } }));
     });
     server.onMessage((m) => ws.send(m));
@@ -36,11 +35,10 @@ test('advance_b_1081: a review waiting for a seat shows in its row and the head;
   await expect(team.locator('.lead-row[data-task="t1"] [data-auto-review="waits"]')).toHaveText('review waits');
   await expect(team.locator('.lead-row[data-task="t2"] [data-auto-review="started"]')).toHaveText('auto review');
   await expect(app.locator('.teamv-head [data-waits]')).toHaveText('1 report waiting · 1 review waits for a free seat');
-  // Live seats: 4 by default; 6 sets Place.cap, and the Settings section (ticket 1099: the gear opens it) reads it back.
+  // The Settings section (ticket 1099: the gear opens it): no seat number, one writer per task with no control.
   await app.locator('.teamv-head [data-place-gear]').click();
-  const cap = app.locator('.settings .place-sec').getByRole('radiogroup', { name: 'Live seats' });
-  await expect(cap.getByRole('radio', { name: '4' })).toBeChecked();
-  await cap.getByRole('radio', { name: '6' }).click();
-  await expect.poll(() => asked.find((r) => r.operation === 'cap')?.text).toBe('6');
-  await expect(cap.getByRole('radio', { name: '6' })).toBeChecked();
+  const sec = app.locator('.settings .place-sec');
+  await expect(sec.getByRole('radiogroup', { name: 'Live seats' })).toHaveCount(0);
+  await expect(sec.locator('.srow', { hasText: 'Writers' }).locator('.place-enforced')).toHaveText('Enforced by Nunchiro');
+  expect(asked.some((r) => r.operation === 'cap')).toBe(false);
 });

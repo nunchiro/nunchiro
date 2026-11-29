@@ -1,0 +1,4 @@
+{
+ "Refused: task {} ({}) already has a writer: {} ({}). One writer per task. Send it the work (`nunchiro agent send`), add read-only seats (a reviewer or a scout), or split the work into a new task with its own tests.": "agent: only a lead's or a seat's start, `task staff` or `task assign` in a task gets it; the window starts no seat on a task and sends no staff or assign",
+ "Refused: this place already has {} live seats, its safety limit against runaway loops. Wait for a seat to end, or close one you no longer need.": "agent: only a lead's start in a task's worktree or its `task staff` (and the core's own Reviewer start) gets it; the window starts no seat on a task"
+}

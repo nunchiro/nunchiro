@@ -547,114 +547,25 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     assert!(yes["Err"].is_null(), "{yes}");
     let roles = raw(&home, owner, json!({"op":"role","operation":"list"}));
     assert_eq!(roles["Ok"]["roles"].as_array().unwrap().len(), 3, "{roles}");
-    // Ticket 1099 panel 4: the lead asks for another live-seat cap on a card; only the user's yes sets it.
-    let cap_cards = || {
-        let snap = raw(&home, owner, json!({"op":"snapshot"}));
-        snap["Ok"]["owner_decisions"]
-            .as_array()
-            .map(|cards| {
-                cards
-                    .iter()
-                    .filter(|c| c["owner"]["type"] == "cap")
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
-    };
-    // The place's cap is left out of the JSON at its default, 4.
-    let cap_now = || {
-        let place = task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"].clone();
-        assert!(place.is_object(), "{place}");
-        place["cap"].as_u64().unwrap_or(4)
-    };
-    let refused = task(&lead, json!({"operation":"cap","text":"6"}));
-    assert!(
-        refused["Err"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("task ask-cap"),
-        "a lead still cannot set the cap: {refused}"
-    );
+    // Lead structure m5 F4: no seat number to set or to ask for. `cap` and `ask-cap` are gone for the lead and the user
+    // alike, no card comes, and the place carries no cap.
     for (token, ask) in [
-        (
-            &builder_token,
-            json!({"operation":"ask-cap","text":"6","why":"x"}),
-        ),
-        (&lead, json!({"operation":"ask-cap","text":"4","why":"x"})),
-        (&lead, json!({"operation":"ask-cap","text":"5","why":"x"})),
-        (&lead, json!({"operation":"ask-cap","text":"6"})),
+        (&lead, json!({"operation":"cap","text":"6"})),
+        (&lead, json!({"operation":"ask-cap","text":"6","why":"x"})),
+        (owner, json!({"operation":"cap","text":"6","project":proj})),
     ] {
         let r = task(token, ask.clone());
         assert!(r["Err"].is_string(), "{ask}: {r}");
     }
-    assert!(cap_cards().is_empty());
-    let asked = task(
-        &lead,
-        json!({"operation":"ask-cap","text":"8","why":"first reason"}),
-    );
+    let snap = raw(&home, owner, json!({"op":"snapshot"}));
     assert!(
-        asked["Ok"]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("from 4 to 8"),
-        "{asked}"
+        snap["Ok"]["owner_decisions"]
+            .as_array()
+            .is_none_or(|cards| cards.iter().all(|c| c["owner"]["type"] != "cap")),
+        "{snap}"
     );
-    let asked = task(
-        &lead,
-        json!({"operation":"ask-cap","text":"6","why":"3 reviews have waited 20 minutes for a free seat"}),
-    );
-    assert!(asked["Ok"].is_object(), "{asked}");
-    let cards = cap_cards();
-    assert_eq!(cards.len(), 1, "a second ask replaces the first: {cards:?}");
-    let card = &cards[0];
-    assert_eq!(
-        (
-            &card["owner"]["was"],
-            &card["owner"]["cap"],
-            &card["owner"]["why"]
-        ),
-        (
-            &json!(4),
-            &json!(6),
-            &json!("3 reviews have waited 20 minutes for a free seat")
-        ),
-        "{card}"
-    );
-    assert_eq!(cap_now(), 4, "nothing changes before the yes");
-    // The lead cannot answer its own card: a session never reaches an owner item.
-    let own = raw(
-        &home,
-        &lead,
-        json!({"op":"answer","item":card["id"],"answer":{"type":"allow_once"},"confirmed":true}),
-    );
-    assert!(own["Err"].is_string(), "{own}");
-    assert_eq!(cap_now(), 4);
-    assert_eq!(cap_cards().len(), 1);
-    let yes = raw(
-        &home,
-        owner,
-        json!({"op":"answer","item":card["id"],"answer":{"type":"allow_once"},"confirmed":true}),
-    );
-    assert!(yes["Err"].is_null(), "{yes}");
-    assert_eq!(cap_now(), 6, "the yes sets the cap Settings sets");
-    assert!(cap_cards().is_empty());
-    // Not now drops the card and changes nothing.
-    let asked = task(
-        &lead,
-        json!({"operation":"ask-cap","text":"8","why":"more"}),
-    );
-    assert!(asked["Ok"].is_object(), "{asked}");
-    let card = cap_cards().remove(0);
-    let no = raw(
-        &home,
-        owner,
-        json!({"op":"answer","item":card["id"],"answer":{"type":"deny"}}),
-    );
-    assert!(no["Err"].is_null(), "{no}");
-    assert!(cap_cards().is_empty());
-    assert_eq!(cap_now(), 6);
-    let back = task(owner, json!({"operation":"cap","text":"4","project":proj}));
-    assert!(back["Err"].is_null(), "{back}");
+    let place = task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"].clone();
+    assert!(place.is_object() && place.get("cap").is_none(), "{place}");
     // Ticket 993 rule 9: a role with a model of its own keeps it, whatever level is asked.
     let own = json!({"name":"Architect","job":"Designs the hard parts.","kind":"claude","model":"opus","writes":true});
     let saved = raw(

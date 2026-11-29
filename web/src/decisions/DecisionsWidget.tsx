@@ -20,7 +20,7 @@ import { BotOfferCard } from '../bots/BotOfferCard';
 import { GoalCard } from '../lead/GoalCard';
 import { OutboxCard } from '../lead/OutboxCard';
 import { ScheduleCard } from '../schedule/ScheduleCard';
-import { CapCard } from '../lead/CapCard';
+import { ProposalCard } from '../lead/ProposalCard';
 import { PermissionSheet } from '../approval/PermissionSheet';
 
 /** A jump from a decision row: the session to show first, and a number that changes with each jump. */
@@ -291,7 +291,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const schedules = owner.filter((d) => d.owner?.type === 'schedule'); // ticket 993
   const outbox = owner.filter((d) => d.owner?.type === 'outward'); // ticket 1002 lane 2
   const loops = owner.filter((d) => d.owner?.type === 'loop'); // ticket 1003
-  const caps = owner.filter((d) => d.owner?.type === 'cap' || d.owner?.type === 'session_close' || d.owner?.type === 'playbook'); // ticket 1099 panel 4; the playbook card
+  const proposals = owner.filter((d) => d.owner?.type === 'session_close' || d.owner?.type === 'playbook'); // ticket 1113; the playbook card
   const setups = owner.filter((d) => d.owner?.type === 'setup');
   const count = waitingCount(sessions, owner);
   return (
@@ -325,8 +325,8 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           {schedules.map((d) => (
             <ScheduleCard key={d.id} d={d} sessions={sessions} core={core} onAnswer={onAnswer} t={t} />
           ))}
-          {caps.map((d) => (
-            <CapCard key={d.id} d={d} sessions={sessions} onAnswer={onAnswer} t={t} />
+          {proposals.map((d) => (
+            <ProposalCard key={d.id} d={d} sessions={sessions} onAnswer={onAnswer} t={t} />
           ))}
           {resets.map((d) => (
             <ResetCard key={d.id} d={d} sessions={sessions} onAnswer={onAnswer} t={t} />

@@ -425,6 +425,80 @@ pub fn stop_subjects(home: &Path, prefix: &str) {
         kill_group(*pgid, Duration::from_millis(500));
     }
 }
+/// Run caches live under `<home>/cache` (`widgets/<name>`, `sources/<name>`, `plugins/<id>/<part>`), outside every
+/// approved folder, so a subject's whole folder is hashed and nothing a run writes is ever in it.
+pub(crate) const CACHES: &str = "cache";
+/// Whether a folder from `home` down to `cache` (the home itself excepted: it is trusted) is a symlink.
+pub(crate) fn linked(home: &Path, cache: &Path) -> bool {
+    let mut at = home.to_path_buf();
+    cache.strip_prefix(home).map_or(true, |below| {
+        below.components().any(|c| {
+            at.push(c);
+            at.symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink())
+        })
+    })
+}
+fn real(p: &Path) -> bool {
+    p.symlink_metadata().is_ok_and(|m| m.is_dir())
+}
+/// The real folders in `p` (none when `p` is not one); a symlinked entry is never followed.
+fn dirs(p: &Path) -> Vec<PathBuf> {
+    if !real(p) {
+        return vec![];
+    }
+    fs::read_dir(p)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .collect()
+}
+/// Caches used to sit in each folder's top-level `cache/`, skipped by its hash. The first open with no
+/// `<home>/cache/.moved` removes those (they are caches) once; a `cache/` a folder holds after that is its content.
+fn move_old_caches(home: &Path, root: &Path) {
+    let moved = root.join(".moved");
+    if moved.symlink_metadata().is_ok() || root.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
+        return;
+    }
+    let mut all = true;
+    for kind in ["widgets", "sources", "plugins"] {
+        for folder in dirs(&home.join(kind)) {
+            let old = folder.join(CACHES);
+            // Only a folder or a link was a cache (a link goes alone, never its target); a file named `cache` was
+            // approved content and stays.
+            let gone = match old.symlink_metadata() {
+                Ok(m) if m.file_type().is_symlink() => fs::remove_file(&old),
+                Ok(m) if m.is_dir() => fs::remove_dir_all(&old),
+                _ => continue,
+            };
+            all &= gone.is_ok();
+        }
+    }
+    // Marked done only when every old cache is gone, so a failure is tried again at the next open.
+    let made = fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(root);
+    if all && made.is_ok() {
+        let _ = fs::write(moved, b"");
+    }
+}
+/// A cache whose subject folder is gone is removed (an id used again starts empty); a link is never followed.
+fn drop_orphan_caches(home: &Path, root: &Path) {
+    if !real(root) {
+        return;
+    }
+    for kind in ["widgets", "sources", "plugins"] {
+        for cache in dirs(&root.join(kind)) {
+            let name = cache.file_name().unwrap_or_default();
+            if home.join(kind).join(name).symlink_metadata().is_err() {
+                let _ = fs::remove_dir_all(&cache);
+            }
+        }
+    }
+}
 /// At core open: kill each run group a dead core at `home` recorded whose leader is still the same process (start
 /// time matches), drop the records, and remove the run dirs left in widget and source caches.
 pub fn sweep(home: &Path) {
@@ -453,39 +527,23 @@ pub fn sweep(home: &Path) {
         }
         let _ = fs::remove_file(e.path());
     }
-    // A plugin part's cache is `plugins/<id>/cache/<part>`: its run dirs are one level deeper.
-    let parts = fs::read_dir(home.join("plugins"))
+    let root = home.join(CACHES);
+    move_old_caches(home, &root);
+    drop_orphan_caches(home, &root);
+    // `cache/widgets/<name>`, `cache/sources/<name>` and a plugin part's `cache/plugins/<id>/<part>`.
+    let caches = ["widgets", "sources"]
         .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| {
-            e.path()
-                .join("cache")
-                .symlink_metadata()
-                .is_ok_and(|m| m.is_dir())
-        })
-        .flat_map(|e| {
-            fs::read_dir(e.path().join("cache"))
+        .flat_map(|kind| dirs(&root.join(kind)))
+        .chain(
+            dirs(&root.join("plugins"))
                 .into_iter()
-                .flatten()
-                .flatten()
-        });
-    let subjects = ["widgets", "sources"]
-        .into_iter()
-        .flat_map(|kind| {
-            fs::read_dir(home.join(kind))
-                .into_iter()
-                .flatten()
-                .flatten()
-        })
-        .map(|e| (e.path(), e.path().join("cache")))
-        .chain(parts.map(|e| (e.path(), e.path())));
+                .flat_map(|p| dirs(&p)),
+        );
     {
-        for (subject, cache) in subjects {
+        for cache in caches {
             let runs = cache.join(".runs");
-            // Only real folders: a symlinked subject, cache or .runs is never followed.
-            let real = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_dir());
-            if !(real(&subject) && real(&cache) && real(&runs)) {
+            // Only real folders: a symlinked cache root, cache or .runs is never followed.
+            if !(real(&root) && real(&runs)) {
                 continue;
             }
             for run in fs::read_dir(&runs).into_iter().flatten().flatten() {

@@ -2651,38 +2651,6 @@
       ],
       "type": "object"
     },
-    "Decision": {
-      "description": "Where a line of a file stands against the core's record: `core` (its own, unchanged), `changed` (a core line\nwhose words were changed in the file), `removed` (a core line no longer in the file; its words are the record's)\nor `file` (written in the file, not through Nunchiro).",
-      "properties": {
-        "date": {
-          "type": "string"
-        },
-        "quote": {
-          "description": "The user's own words the decision rests on (the record's); `text` is the coordinator's summary of them.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "source": {
-          "description": "The record's source; empty for a `changed` or `file` line.",
-          "type": "string"
-        },
-        "state": {
-          "type": "string"
-        },
-        "text": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "date",
-        "text",
-        "source",
-        "state"
-      ],
-      "type": "object"
-    },
     "Detail": {
       "properties": {
         "active_days": {
@@ -4277,6 +4245,17 @@
           "description": "Slice h: its first prompt from the lead carried the notes it reads.",
           "type": "boolean"
         },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The seat's agent when it started (`seat_kind`); absent on a seat recorded before it was kept."
+        },
         "name": {
           "type": "string"
         },
@@ -5396,30 +5375,6 @@
       ],
       "type": "object"
     },
-    "Milestone": {
-      "properties": {
-        "n": {
-          "type": "string"
-        },
-        "state": {
-          "description": "`done` (its judge passed), `run` (under way) or `idle` (not started).",
-          "type": "string"
-        },
-        "status": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "n",
-        "title",
-        "status",
-        "state"
-      ],
-      "type": "object"
-    },
     "Mode": {
       "oneOf": [
         {
@@ -5564,6 +5519,30 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "NotKept": {
+      "additionalProperties": false,
+      "description": "A line from outside content that read like an instruction: not kept, only counted for the owner.",
+      "properties": {
+        "at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "$ref": "#/$defs/Source2"
+        },
+        "start": {
+          "description": "The first words, so the owner can tell which.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "from",
+        "at_ms"
+      ],
       "type": "object"
     },
     "NotesListed": {
@@ -6208,6 +6187,30 @@
           "type": "object"
         },
         {
+          "description": "Night tidy (team/memory/tidy.rs): the bots whose tidy or proposals wait for the owner's look, in the Chief's\nchat (each bot's own without a Chief). The lines are read with `memory_tidy`; Apply goes through it too.",
+          "properties": {
+            "bots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "place": {
+              "type": "string"
+            },
+            "type": {
+              "const": "night_tidy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "bots",
+            "place"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Ticket 1113: an owner-only request to close one foreign session.",
           "properties": {
             "from": {
@@ -6324,55 +6327,6 @@
             "place",
             "text",
             "changes"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "The coordinator proposes the place's roadmap (project_notes.rs): `text`, one `N. Title · status` a line. The yes\nwrites `.nunchiro/notes/roadmap.md`; a no leaves it as it is.",
-          "properties": {
-            "place": {
-              "type": "string"
-            },
-            "text": {
-              "type": "string"
-            },
-            "type": {
-              "const": "roadmap",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "place",
-            "text"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Design first (project_notes.rs): the coordinator's one question at a time. The answer (an option, by index) goes\nto the project's decisions with \"your card\" as its source and to the coordinator; \"Tell me more\" (a deny with\nwords) goes to the coordinator only.",
-          "properties": {
-            "options": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "place": {
-              "type": "string"
-            },
-            "question": {
-              "type": "string"
-            },
-            "type": {
-              "const": "design",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "place",
-            "question",
-            "options"
           ],
           "type": "object"
         },
@@ -6702,6 +6656,75 @@
       ],
       "type": "object"
     },
+    "Part2": {
+      "description": "One bot's part of the card: the lines a tidy would remove and add, and the proposals that wait.",
+      "properties": {
+        "added": {
+          "items": {
+            "$ref": "#/$defs/Fact"
+          },
+          "type": "array"
+        },
+        "at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "not_kept": {
+          "items": {
+            "$ref": "#/$defs/NotKept"
+          },
+          "type": "array"
+        },
+        "outside": {
+          "default": false,
+          "description": "The tidy read a line from outside, so even its removals of the owner's lines start unchecked on the card.",
+          "type": "boolean"
+        },
+        "proposals": {
+          "items": {
+            "$ref": "#/$defs/Proposal"
+          },
+          "type": "array"
+        },
+        "removed": {
+          "items": {
+            "$ref": "#/$defs/Fact"
+          },
+          "type": "array"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "removed",
+        "added",
+        "proposals",
+        "not_kept",
+        "tokens"
+      ],
+      "type": "object"
+    },
     "Patch": {
       "properties": {
         "binary": {
@@ -6827,6 +6850,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "reviewer_family": {
+          "description": "A Reviewer the core starts runs on another model family than the task's writer (on by default).",
+          "type": "boolean"
         },
         "run_budget": {
           "description": "A goal run's budget: percent of each account's week (`budget::RUN_BUDGETS`; 0 none). The user's alone.",
@@ -7237,28 +7264,40 @@
       ],
       "type": "object"
     },
-    "Progress": {
+    "Proposal": {
+      "additionalProperties": false,
+      "description": "A fact that waits for the owner: it came from a seat that read outside content.",
       "properties": {
-        "at": {
+        "at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "date": {
           "type": "string"
         },
-        "state": {
-          "description": "As `Decision::state`.",
+        "from": {
+          "$ref": "#/$defs/Source2"
+        },
+        "id": {
           "type": "string"
         },
         "text": {
           "type": "string"
         },
-        "who": {
-          "description": "The record's writer; empty for a `changed` or `file` line.",
-          "type": "string"
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "at",
+        "id",
+        "date",
         "text",
-        "who",
-        "state"
+        "from",
+        "at_ms"
       ],
       "type": "object"
     },
@@ -7657,34 +7696,6 @@
           },
           "required": [
             "type"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Project notes (project_notes.rs): the notes of the asked projects that have them.",
-          "properties": {
-            "notes": {
-              "items": {
-                "$ref": "#/$defs/View"
-              },
-              "type": "array"
-            },
-            "off": {
-              "description": "The asked places whose notes the user undid (the place menu offers Turn on).",
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "type": {
-              "const": "project_notes",
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "notes",
-            "off"
           ],
           "type": "object"
         },
@@ -9972,6 +9983,44 @@
           "type": "object"
         },
         {
+          "description": "Night tidy's card and numbers (`team::Op::MemoryTidy`).",
+          "properties": {
+            "not_applied": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "After an Apply, by bot id: why that bot's checked lines were not applied.",
+              "type": "object"
+            },
+            "parts": {
+              "items": {
+                "$ref": "#/$defs/Part2"
+              },
+              "type": "array"
+            },
+            "stale": {
+              "description": "After an Apply: the bots whose tidy was made from a memory that changed since, so their lines were not\napplied (their checked proposals were); each is tidied again next night.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "stats": {
+              "$ref": "#/$defs/Stats"
+            },
+            "type": {
+              "const": "memory_tidy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "parts",
+            "stats"
+          ],
+          "type": "object"
+        },
+        {
           "description": "`nunchiro memory search`: the past conversations' lines that hold the words, newest first, and how many matched.",
           "properties": {
             "hits": {
@@ -10025,7 +10074,7 @@
               "type": "string"
             },
             "view": {
-              "$ref": "#/$defs/View2"
+              "$ref": "#/$defs/View"
             }
           },
           "required": [
@@ -12797,10 +12846,6 @@
             },
             "text": {
               "type": "string"
-            },
-            "unheard": {
-              "description": "The window's fork send (a handoff preview with the user's words after it): not all the user's own words,\nso the project notes do not hear it (project_notes.rs `heard`). Changes nothing else.",
-              "type": "boolean"
             }
           },
           "required": [
@@ -17182,6 +17227,32 @@
       ],
       "type": "object"
     },
+    "Stats": {
+      "description": "The night tidies of the last days, for the Memory group's numbers.",
+      "properties": {
+        "off": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "runs",
+        "tokens",
+        "off"
+      ],
+      "type": "object"
+    },
     "Status": {
       "description": "The Memory group's line: on, how many conversations, how big, when.",
       "properties": {
@@ -18481,52 +18552,6 @@
       ]
     },
     "View": {
-      "description": "What the window shows of a place's notes.",
-      "properties": {
-        "decisions": {
-          "items": {
-            "$ref": "#/$defs/Decision"
-          },
-          "type": "array"
-        },
-        "place": {
-          "type": "string"
-        },
-        "progress": {
-          "description": "Newest first.",
-          "items": {
-            "$ref": "#/$defs/Progress"
-          },
-          "type": "array"
-        },
-        "roadmap": {
-          "items": {
-            "$ref": "#/$defs/Milestone"
-          },
-          "type": "array"
-        },
-        "started": {
-          "description": "\"started 2026-11-29 at the first handover\".",
-          "type": "string"
-        },
-        "updated": {
-          "description": "When a file last changed (ms).",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "place",
-        "started",
-        "updated",
-        "decisions",
-        "roadmap",
-        "progress"
-      ],
-      "type": "object"
-    },
-    "View2": {
       "description": "A bot's memory as its Memory tab draws it.",
       "properties": {
         "copies": {

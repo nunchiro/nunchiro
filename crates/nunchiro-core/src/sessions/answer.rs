@@ -5,6 +5,9 @@ impl Sessions {
         if let Some(reply) = crate::project_notes::answer_card(self, id, &answer) {
             return reply;
         }
+        if let Some(reply) = self.night_tidy_answer(id, &answer)? {
+            return Ok(reply);
+        }
         /// The deny message Claude reads while its turn stops; the user's own words follow as their next message.
         const DENY_NOTE_FOLLOWS: &str = "The user denied this. Do not retry it; their instruction follows as their next message.";
         /// Look v34 S3-4: a deny with no instruction yet (the card above the composer) stops the turn the same way.
@@ -83,6 +86,31 @@ impl Sessions {
                 .annotate(&mut item, &entry.meta.cwd, entry.meta.home_lock);
         }
         item
+    }
+    /// Night tidy's card: Discard keeps every bot's index as it is (Apply is `memory_tidy`, with the checked lines).
+    /// `None`: not a night tidy card.
+    fn night_tidy_answer(
+        &mut self,
+        id: &str,
+        answer: &queue::Answer,
+    ) -> Result<Option<Reply>, String> {
+        let Some(item) = self.queue.owner_decision(id) else {
+            return Ok(None);
+        };
+        let Some(queue::OwnerAsk::NightTidy { bots, .. }) = &item.owner else {
+            return Ok(None);
+        };
+        if !matches!(answer, queue::Answer::Deny | queue::Answer::DenyWith { .. }) {
+            return Err("a night tidy card is applied with its checked lines".into());
+        }
+        self.queue.answer_owner(|i| i.id == id)?;
+        let team = crate::team::Team::open(&self.home);
+        for bot in bots {
+            if let Ok(m) = team.bot_memory(bot) {
+                m.drop_tidy();
+            }
+        }
+        Ok(Some(Reply::Ack))
     }
     fn answer_inner(
         &mut self,

@@ -32,6 +32,8 @@ struct Rules {
     #[serde(skip_serializing_if = "Option::is_none")]
     small_fixes: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    reviewer_other_family: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     auto_advance: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     seats: Option<String>,
@@ -58,6 +60,7 @@ fn rules_of(p: &Place) -> Rules {
         required_review_paths: Some(p.review_paths.clone()),
         before_unattended_run: Some(p.unattended.clone()),
         small_fixes: Some(p.small_fixes),
+        reviewer_other_family: Some(p.reviewer_family),
         auto_advance: Some(p.auto),
         seats: Some(p.seats.clone()),
         live_seats: None,
@@ -89,6 +92,9 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
     }
     if let Some(v) = r.small_fixes {
         set("small-fixes", word(v))?;
+    }
+    if let Some(v) = r.reviewer_other_family {
+        set("reviewer-family", word(v))?;
     }
     // The file is the whole rule set for the judge: a missing line is the project's test command, as its header says.
     set("judge", r.judge.unwrap_or_else(|| "default".into()))?;

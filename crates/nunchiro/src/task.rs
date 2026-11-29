@@ -21,7 +21,7 @@ nunchiro task package <id> quote \"<words, exactly>\" --who \"<who said it>\" --
 nunchiro task auto on|off --project DIR (the user's choice for a place: the core nudges stalled seats, wakes the lead, starts Reviewers)\n\
 nunchiro task account <label>|own --project DIR (the user's choice for a place: the agent account its seats start on, staffed and auto-started alike; own is the lead's own)\n\
 nunchiro task merge-ask on|off --project DIR (the user's choice for a place: a merge card before task work merges into the coordinator's working branch; off by default; the default branch follows main-ask)\n\
-nunchiro task main-ask on|off | coordinator <session id>|\"\" | judge \"<command>\"|\"\"|default | review-paths \"<path>, one a line\" | unattended card|act | small-fixes on|off | turn-budget 100|150|300|none | run-budget 10|25|50|none | day-budget 20|40|none --project DIR (the user's rules for a place, Settings > Team > How this place works; an agent is refused)\n\
+nunchiro task main-ask on|off | coordinator <session id>|\"\" | judge \"<command>\"|\"\"|default | review-paths \"<path>, one a line\" | unattended card|act | small-fixes on|off | reviewer-family on|off | turn-budget 100|150|300|none | run-budget 10|25|50|none | day-budget 20|40|none --project DIR (the user's rules for a place, Settings > Team > How this place works; an agent is refused)\n\
 nunchiro task decide \"<the decision>\" --who \"<the user's words, exactly as the user sent them to you>\" (the coordinator: one line in the project notes' decisions; the core records the source)\n\
 nunchiro task roadmap \"1. <milestone> · <status>\n2. ...\" (the coordinator: the project notes' roadmap, on a card for the user)\n\
 nunchiro task design-ask \"<one question>\" --accept \"<option>\"... (the coordinator, while the user designs first: one question at a time on a card; the answer comes back and goes to the decisions)\n\
@@ -53,6 +53,7 @@ const TEXT_OPS: &[&str] = &[
     "review-paths",
     "unattended",
     "small-fixes",
+    "reviewer-family",
     "turn-budget",
     "run-budget",
     "day-budget",

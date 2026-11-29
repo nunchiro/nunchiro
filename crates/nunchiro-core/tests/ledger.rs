@@ -925,6 +925,14 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     ] {
         assert!(refused["Err"].is_string(), "{refused}");
     }
+    // The writer never reviews its own task, whoever started its reviewer.
+    let own = task(&builder_token, json!({"operation":"pass","text":"mine"}));
+    assert!(
+        own["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("only a reviewer seat of task t1 reviews it")),
+        "{own}"
+    );
     // Ticket 1054: a reviewer's note keeps its lines and its length (it was cut to one line of 300 chars).
     let long: String = (0..12)
         .map(|i| format!("{i:02} {}\n", "x".repeat(96)))

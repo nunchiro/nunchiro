@@ -55,7 +55,7 @@ impl H {
         widgets::run(&self.home, &self.config(), name, self.project(), &context())
     }
     fn cache(&self, name: &str) -> PathBuf {
-        self.home.join("widgets").join(name).join("cache")
+        self.home.join("cache/widgets").join(name)
     }
 }
 impl Drop for H {
@@ -1495,4 +1495,34 @@ fn walk_files(dir: &std::path::Path, depth: usize) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+// Run caches live under `<home>/cache`: a link at any folder on the way is refused and nothing is written through it.
+#[test]
+fn widgets_cache_path_with_a_link_is_refused() {
+    for at in ["cache", "cache/widgets", "cache/widgets/demo"] {
+        let h = H::new();
+        h.widget(
+            "demo",
+            "",
+            "echo ran > \"$NUNCHIRO_CACHE/marker\"\necho hi\n",
+        );
+        h.grant("demo");
+        let outside = h.root.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let link = h.home.join(at);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let run = h.run("demo").unwrap();
+        assert_eq!(
+            run.error.as_deref(),
+            Some("widget cache must not be a symlink"),
+            "{at}"
+        );
+        assert_eq!(
+            fs::read_dir(&outside).unwrap().count(),
+            0,
+            "{at}: written through the link"
+        );
+    }
 }

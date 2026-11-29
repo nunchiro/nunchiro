@@ -296,6 +296,7 @@ fn with_reviewer(t: &Task, at: u64) -> Task {
         briefed: false,
         worktree: None,
         at,
+        kind: None,
     });
     t
 }
@@ -842,4 +843,48 @@ fn touched_lists_the_files_a_task_changed_since_its_fork() {
     files.sort();
     assert_eq!(files, ["a.txt", "crates/core/src/ledger/ops.rs"]);
     let _ = std::fs::remove_dir_all(place);
+}
+
+/// A Reviewer of another family that does not start falls back at once to the writer's family, with one line; a hold,
+/// a same-family pick and the switch off are tried once, as they were.
+#[test]
+fn a_failed_other_family_reviewer_falls_back_to_the_writers_family_once() {
+    use crate::api::AgentKind::{Claude, Codex};
+    let run = |pick: Option<(crate::api::AgentKind, crate::api::AgentKind, String)>,
+               fails: &dyn Fn(Option<crate::api::AgentKind>) -> Option<String>| {
+        let (mut tried, mut said) = (vec![], vec![]);
+        let out = super::reviewer_start(
+            pick,
+            &mut |kind| {
+                tried.push(kind);
+                fails(kind).map_or(Ok(format!("{kind:?}")), Err)
+            },
+            &mut |line| said.push(line),
+        );
+        (out, tried, said)
+    };
+    let codex_down = |k: Option<crate::api::AgentKind>| {
+        (k == Some(Codex)).then(|| "codex is not approved here".to_string())
+    };
+    let other = || Some((Codex, Claude, "Other family".to_string()));
+    let (out, tried, said) = run(other(), &codex_down);
+    assert_eq!(out, Ok("Some(Claude)".into()));
+    assert_eq!(tried, [Some(Codex), Some(Claude)]);
+    assert_eq!(
+        said,
+        [
+            "The Reviewer on Codex did not start (codex is not approved here); a fresh Claude session reviews instead."
+        ]
+    );
+    // Held: no fallback, the next pass plans it again.
+    let held = |_: Option<crate::api::AgentKind>| Some("skipped: memory is held".to_string());
+    let (out, tried, said) = run(other(), &held);
+    assert!(out.is_err() && tried.len() == 1 && said.is_empty());
+    // Same family or the switch off: one try.
+    let (_, tried, _) = run(Some((Claude, Claude, "Same".into())), &|_| {
+        Some("down".into())
+    });
+    assert_eq!(tried, [Some(Claude)]);
+    let (_, tried, _) = run(None, &|_| None);
+    assert_eq!(tried, [None]);
 }

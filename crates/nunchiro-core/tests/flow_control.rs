@@ -328,6 +328,9 @@ fn slow_window_does_not_block_fast() {
         let mut frames = vec![first];
         let mut acked = frames[0].data.len() as u64;
         fast.ack(&fast_id, acked);
+        // The stream's last bytes, across frames: a frame ends wherever the core cut the output, so DONE can be split
+        // over two (seen under load: the window had every byte and still waited for a frame ending with DONE).
+        let mut tail = frames[0].data.clone();
         // One overall deadline, not a gap between frames: a reader the host starves for seconds is late, not blocked.
         let until = Instant::now() + Duration::from_secs(30);
         while Instant::now() < until {
@@ -336,7 +339,9 @@ fn slow_window_does_not_block_fast() {
             };
             acked += f.data.len() as u64;
             fast.ack(&fast_id, acked);
-            let done = f.data.ends_with(b"DONE");
+            tail.extend_from_slice(&f.data);
+            tail.drain(..tail.len().saturating_sub(16));
+            let done = tail.ends_with(b"DONE");
             frames.push(f);
             if done {
                 break;
@@ -352,9 +357,10 @@ fn slow_window_does_not_block_fast() {
     // The fast window reached the end of the stream (its last frame ends with DONE at the session's end cursor) while
     // the slow one was held: had the slow window paced it, it would have stopped at the slow one's cap.
     let last = fast.last().unwrap();
+    let tail = stream_tail(&fast);
     // Where it stopped tells a stalled window (far behind the end) from a slow host (the stream itself near 30 s).
     assert!(
-        last.data.ends_with(b"DONE"),
+        tail.ends_with(b"DONE"),
         "the fast window never saw DONE: it got to {} of {end} in {} frames ({} skips); the PTY read it all in {streamed:?}",
         last.end,
         fast.len(),
@@ -397,6 +403,20 @@ fn slow_window_does_not_block_fast() {
     );
 }
 
+/// The stream's last bytes (up to 16), whichever frames they came in: a frame ends wherever the core cut the output,
+/// so the closing DONE can be split over two.
+fn stream_tail(frames: &[Frame]) -> Vec<u8> {
+    let mut tail: Vec<u8> = frames
+        .iter()
+        .rev()
+        .flat_map(|f| f.data.iter().rev())
+        .take(16)
+        .copied()
+        .collect();
+    tail.reverse();
+    tail
+}
+
 /// A paced window that stops acking until the session finished, then acks all it was sent: (frames before, frames
 /// after, the session's end).
 fn held_then_caught_up(tag: &str) -> (Vec<Frame>, Vec<Frame>, u64) {
@@ -427,6 +447,7 @@ fn backlog_skips_to_newest_replay_bytes() {
     assert!(skip.truncated && !skip.replay);
     assert_eq!((skip.start, skip.end), (end - REPLAY, end));
     assert_eq!(skip.data.len() as u64, REPLAY);
+    // One frame of the stream's last REPLAY bytes (asserted above), so DONE cannot be split over frames here.
     assert!(skip.data.ends_with(b"DONE"));
 }
 
@@ -501,7 +522,7 @@ fn a_window_that_never_acks_is_not_held() {
         frames.extend(w.drain(Duration::from_millis(100)));
     }
     let last = frames.last().expect("output reached the window");
-    assert!(last.data.ends_with(b"DONE"));
+    assert!(stream_tail(&frames).ends_with(b"DONE"));
     // By cursor, not bytes delivered: a window the host starved skips ahead, and skipped bytes are not delivered. A
     // paced window with no acks would stop within TOTAL of its replay.
     assert!(
@@ -530,6 +551,7 @@ fn rewatch_while_held_counts_afresh() {
     // A rewatch while held (a second view of the session) gets its replay at once: the count starts again from it.
     let again = w.watch(&id);
     assert_eq!((again.start, again.end), (end - REPLAY, end));
+    // One frame of the stream's last REPLAY bytes (asserted above): DONE is whole in it.
     assert!(again.truncated && again.data.ends_with(b"DONE"));
 }
 

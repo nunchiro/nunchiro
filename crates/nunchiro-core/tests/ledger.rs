@@ -93,6 +93,16 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     )
     .unwrap();
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    // A Codex that prints its token, for the Codex Reviewer below (no model, no usage).
+    let codex = home.join("bin/codex");
+    fs::write(
+        &codex,
+        home::codex_fake(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit; fi\nprintf '\\342\\200\\272 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o700)).unwrap();
     let proj = home.join("proj");
     fs::create_dir_all(&proj).unwrap();
     let proj = fs::canonicalize(proj).unwrap();
@@ -110,6 +120,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
                     "CLAUDE_CONFIG_DIR",
                     &home.join("claude-home").to_string_lossy(),
                 ),
+                ("CODEX_HOME", &home.join("codex-home").to_string_lossy()),
             ],
         )
     };
@@ -264,13 +275,23 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             .is_string()
     );
 
-    // The builder, a second builder (refused: one writer per worktree), and the reviewer.
-    let start = |label: &str| {
+    // The builder, a second builder (refused: one writer per task), and the reviewer. A seat is read-only only when its
+    // launch is: a `review…` name with no read-only args is a second writer, refused.
+    let read_only = json!(["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"]);
+    let start_with = |label: &str, args: &Value| {
         raw(
             &home,
             &lead,
-            json!({"op":"start","session":{"account":null,"kind":"claude","project":wt,"worktree":false,"label":label,"args":[],"model":null,"effort":null,"resume":null}}),
+            json!({"op":"start","session":{"account":null,"kind":"claude","project":wt,"worktree":false,"label":label,"args":args,"model":null,"effort":null,"resume":null}}),
         )
+    };
+    let start = |label: &str| {
+        let args = if label.starts_with("review") {
+            read_only.clone()
+        } else {
+            json!([])
+        };
+        start_with(label, &args)
     };
     let builder = start("lane-tax");
     let builder = builder["Ok"]["session"]["id"]
@@ -284,12 +305,110 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             .is_some_and(|e| e.contains("already has a writer") && e.contains("lane-tax")),
         "{second}"
     );
+    let dodge = start_with("review-part2", &json!([]));
+    assert!(
+        dodge["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("already has a writer")),
+        "a review name with no read-only launch is a writer: {dodge}"
+    );
+    // A worktree whose live writer would join t1's own is not attached to it.
+    let made = raw(
+        &home,
+        &lead,
+        json!({"op":"worktree","operation":"create","project":proj,"path":null,"branch":"lane-side","base":"HEAD","label":""}),
+    );
+    let side = made["Ok"]["worktrees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{made}"))
+        .iter()
+        .find(|w| w["branch"] == "lane-side")
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let side_writer = raw(
+        &home,
+        &lead,
+        json!({"op":"start","session":{"account":null,"kind":"claude","project":side,"worktree":false,"label":"lane-side","args":[],"model":null,"effort":null,"resume":null}}),
+    );
+    let side_writer = side_writer["Ok"]["session"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{side_writer}"))
+        .to_string();
+    let side_task = tasks(&task(&lead, json!({"operation":"list"})))
+        .into_iter()
+        .find(|t| {
+            t["worktrees"]
+                .as_array()
+                .is_some_and(|w| w.iter().any(|w| w == side.as_str()))
+        })
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let joined = task(&lead, json!({"operation":"attach","id":"t1","path":side}));
+    assert!(
+        joined["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("One writer per task")),
+        "{joined}"
+    );
+    let closed = raw(&home, owner, json!({"op":"close","id":side_writer}));
+    assert!(closed["Err"].is_null(), "{closed}");
     let reviewer = start("review-tax");
     let reviewer = reviewer["Ok"]["session"]["id"]
         .as_str()
         .unwrap_or_else(|| panic!("{reviewer}"))
         .to_string();
     let (builder_token, reviewer_token) = (token_of(&home, &builder), token_of(&home, &reviewer));
+
+    // A Codex Reviewer is read-only by its role (its launch cannot say so): the core staffs it beside the live builder,
+    // with no extra args, and it records a verdict. A hand start of the same name is a writer, refused.
+    let role = json!({"name":"Codex reviewer","job":"Reviews. Edits nothing.","kind":"codex","writes":false});
+    let saved = raw(
+        &home,
+        owner,
+        json!({"op":"role","operation":"save","role":role}),
+    );
+    assert!(saved["Ok"].is_object(), "{saved}");
+    let staff = task(
+        &lead,
+        json!({"operation":"staff","id":"t1","text":"codex reviewer"}),
+    );
+    assert_eq!(staff["Ok"]["session"]["args"], json!([]), "{staff}");
+    let started = raw(
+        &home,
+        &lead,
+        json!({"op":"start","session":staff["Ok"]["session"],"folder":staff["Ok"]["folder"]}),
+    );
+    let cx = started["Ok"]["session"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{started}"))
+        .to_string();
+    let verdict = task(
+        &token_of(&home, &cx),
+        json!({"operation":"changes","text":"name the rate"}),
+    );
+    assert!(verdict["Ok"].is_object(), "{verdict}");
+    let hand = raw(
+        &home,
+        &lead,
+        json!({"op":"start","session":{"account":null,"kind":"codex","project":wt,"worktree":false,"label":staff["Ok"]["session"]["label"],"args":[],"model":null,"effort":null,"resume":null}}),
+    );
+    assert!(
+        hand["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("One writer per task")),
+        "a hand-started Codex reviewer writes: {hand}"
+    );
+    assert!(raw(&home, owner, json!({"op":"close","id":cx}))["Err"].is_null());
+    let removed = raw(
+        &home,
+        owner,
+        json!({"op":"role","operation":"remove","name":"Codex reviewer"}),
+    );
+    assert!(removed["Ok"].is_object(), "{removed}");
 
     // The lead's first prompt to the builder carries the notes; its second does not repeat them.
     for words in ["read BRIEF.md and start", "also add a test"] {
@@ -345,7 +464,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     let planted = raw(
         &home,
         &outsider_token,
-        json!({"op":"start","session":{"account":null,"kind":"claude","project":wt,"worktree":false,"label":"review-planted","args":[],"model":null,"effort":null,"resume":null}}),
+        json!({"op":"start","session":{"account":null,"kind":"claude","project":wt,"worktree":false,"label":"review-planted","args":["--disallowedTools","Edit,Write,MultiEdit,NotebookEdit"],"model":null,"effort":null,"resume":null}}),
     );
     let planted = planted["Ok"]["session"]["id"]
         .as_str()
@@ -363,7 +482,8 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         assert!(refused["Err"].is_string(), "{refused}");
     }
     let t = tasks(&task(&lead, json!({"operation":"show","id":"t1"}))).remove(0);
-    assert_eq!(t["seats"].as_array().unwrap().len(), 2, "{t}");
+    // The builder, the reviewer and the Codex Reviewer (ended): the planted session is no seat.
+    assert_eq!(t["seats"].as_array().unwrap().len(), 3, "{t}");
     for id in [&planted, &outsider] {
         let closed = raw(&home, owner, json!({"op":"close","id":id}));
         assert!(closed["Err"].is_null(), "{closed}");
@@ -379,7 +499,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             .iter()
             .map(|r| r["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["Builder", "Reviewer"]
+        ["Builder", "Reviewer", "Scout"]
     );
     let staff = task(
         &lead,
@@ -454,6 +574,28 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         .as_str()
         .unwrap_or_else(|| panic!("{second}"))
         .to_string();
+    // The staffed Claude Reviewer leaves no note behind: a hand start of its name with no read-only launch is a
+    // writer, and so is one whose restriction comes after a `--` (no option then), both refused beside the builder.
+    for args in [
+        json!([]),
+        json!([
+            "--",
+            "--disallowedTools",
+            "Edit,Write,MultiEdit,NotebookEdit"
+        ]),
+    ] {
+        let hand = raw(
+            &home,
+            &lead,
+            json!({"op":"start","session":{"account":null,"kind":"claude","project":wt,"worktree":false,"label":staff["Ok"]["session"]["label"],"args":args,"model":null,"effort":null,"resume":null}}),
+        );
+        assert!(
+            hand["Err"]
+                .as_str()
+                .is_some_and(|e| e.contains("One writer per task")),
+            "{args}: {hand}"
+        );
+    }
     let t = tasks(&task(&lead, json!({"operation":"show","id":"t1"}))).remove(0);
     let seat2 = t["seats"]
         .as_array()
@@ -546,115 +688,44 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     assert!(yes["Err"].is_null(), "{yes}");
     let roles = raw(&home, owner, json!({"op":"role","operation":"list"}));
-    assert_eq!(roles["Ok"]["roles"].as_array().unwrap().len(), 3, "{roles}");
-    // Ticket 1099 panel 4: the lead asks for another live-seat cap on a card; only the user's yes sets it.
-    let cap_cards = || {
-        let snap = raw(&home, owner, json!({"op":"snapshot"}));
-        snap["Ok"]["owner_decisions"]
-            .as_array()
-            .map(|cards| {
-                cards
-                    .iter()
-                    .filter(|c| c["owner"]["type"] == "cap")
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
-    };
-    // The place's cap is left out of the JSON at its default, 4.
-    let cap_now = || {
-        let place = task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"].clone();
-        assert!(place.is_object(), "{place}");
-        place["cap"].as_u64().unwrap_or(4)
-    };
-    let refused = task(&lead, json!({"operation":"cap","text":"6"}));
-    assert!(
-        refused["Err"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("task ask-cap"),
-        "a lead still cannot set the cap: {refused}"
-    );
+    assert_eq!(roles["Ok"]["roles"].as_array().unwrap().len(), 4, "{roles}");
+    // Lead structure m5 F4: no seat number to set or to ask for. `cap` and `ask-cap` are gone for the lead and the user
+    // alike, no card comes, and the place carries no cap.
     for (token, ask) in [
+        (lead.as_str(), json!({"operation":"cap","text":"6"})),
         (
-            &builder_token,
+            lead.as_str(),
             json!({"operation":"ask-cap","text":"6","why":"x"}),
         ),
-        (&lead, json!({"operation":"ask-cap","text":"4","why":"x"})),
-        (&lead, json!({"operation":"ask-cap","text":"5","why":"x"})),
-        (&lead, json!({"operation":"ask-cap","text":"6"})),
+        (owner, json!({"operation":"cap","text":"6","project":proj})),
     ] {
         let r = task(token, ask.clone());
         assert!(r["Err"].is_string(), "{ask}: {r}");
     }
-    assert!(cap_cards().is_empty());
-    let asked = task(
+    let snap = raw(&home, owner, json!({"op":"snapshot"}));
+    assert!(
+        snap["Ok"]["owner_decisions"]
+            .as_array()
+            .is_none_or(|cards| cards.iter().all(|c| c["owner"]["type"] != "cap")),
+        "{snap}"
+    );
+    let place = task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"].clone();
+    assert!(place.is_object() && place.get("cap").is_none(), "{place}");
+    // One writer per task: t1's builder runs, so a writing role is staffed on a task of its own (no worktree) below.
+    let refused = task(
         &lead,
-        json!({"operation":"ask-cap","text":"8","why":"first reason"}),
+        json!({"operation":"staff","id":"t1","text":"builder"}),
     );
     assert!(
-        asked["Ok"]["text"]
+        refused["Err"]
             .as_str()
-            .unwrap_or_default()
-            .contains("from 4 to 8"),
-        "{asked}"
+            .is_some_and(|e| e.contains("One writer per task")),
+        "{refused}"
     );
-    let asked = task(
-        &lead,
-        json!({"operation":"ask-cap","text":"6","why":"3 reviews have waited 20 minutes for a free seat"}),
-    );
-    assert!(asked["Ok"].is_object(), "{asked}");
-    let cards = cap_cards();
-    assert_eq!(cards.len(), 1, "a second ask replaces the first: {cards:?}");
-    let card = &cards[0];
-    assert_eq!(
-        (
-            &card["owner"]["was"],
-            &card["owner"]["cap"],
-            &card["owner"]["why"]
-        ),
-        (
-            &json!(4),
-            &json!(6),
-            &json!("3 reviews have waited 20 minutes for a free seat")
-        ),
-        "{card}"
-    );
-    assert_eq!(cap_now(), 4, "nothing changes before the yes");
-    // The lead cannot answer its own card: a session never reaches an owner item.
-    let own = raw(
-        &home,
-        &lead,
-        json!({"op":"answer","item":card["id"],"answer":{"type":"allow_once"},"confirmed":true}),
-    );
-    assert!(own["Err"].is_string(), "{own}");
-    assert_eq!(cap_now(), 4);
-    assert_eq!(cap_cards().len(), 1);
-    let yes = raw(
-        &home,
-        owner,
-        json!({"op":"answer","item":card["id"],"answer":{"type":"allow_once"},"confirmed":true}),
-    );
-    assert!(yes["Err"].is_null(), "{yes}");
-    assert_eq!(cap_now(), 6, "the yes sets the cap Settings sets");
-    assert!(cap_cards().is_empty());
-    // Not now drops the card and changes nothing.
-    let asked = task(
-        &lead,
-        json!({"operation":"ask-cap","text":"8","why":"more"}),
-    );
-    assert!(asked["Ok"].is_object(), "{asked}");
-    let card = cap_cards().remove(0);
-    let no = raw(
-        &home,
-        owner,
-        json!({"op":"answer","item":card["id"],"answer":{"type":"deny"}}),
-    );
-    assert!(no["Err"].is_null(), "{no}");
-    assert!(cap_cards().is_empty());
-    assert_eq!(cap_now(), 6);
-    let back = task(owner, json!({"operation":"cap","text":"4","project":proj}));
-    assert!(back["Err"].is_null(), "{back}");
+    let docs = tasks(&task(&lead, json!({"operation":"new","text":"Docs pages"})))[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     // Ticket 993 rule 9: a role with a model of its own keeps it, whatever level is asked.
     let own = json!({"name":"Architect","job":"Designs the hard parts.","kind":"claude","model":"opus","writes":true});
     let saved = raw(
@@ -665,7 +736,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     assert!(saved["Ok"].is_object(), "{saved}");
     let staff = task(
         &lead,
-        json!({"operation":"staff","id":"t1","text":"architect","level":"light"}),
+        json!({"operation":"staff","id":docs,"text":"architect","level":"light"}),
     );
     assert_eq!(staff["Ok"]["session"]["model"], "opus", "{staff}");
     let removed = raw(
@@ -689,7 +760,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     for role in ["builder", "reviewer"] {
         let s = task(
             &lead,
-            json!({"operation":"staff","id":"t1","text":role,"level":"light"}),
+            json!({"operation":"staff","id":(if role == "builder" { docs.as_str() } else { "t1" }),"text":role,"level":"light"}),
         );
         assert_eq!(
             (&s["Ok"]["level"], &s["Ok"]["session"]["model"]),
@@ -707,7 +778,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     assert!(workers(json!({"level_max":"standard"}))["Err"].is_null());
     let s = task(
         &lead,
-        json!({"operation":"staff","id":"t1","text":"builder","level":"deep"}),
+        json!({"operation":"staff","id":docs,"text":"builder","level":"deep"}),
     );
     assert_eq!(
         (&s["Ok"]["level"], &s["Ok"]["session"]["model"]),
@@ -723,7 +794,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     let s = task(
         &lead,
-        json!({"operation":"staff","id":"t1","text":"builder"}),
+        json!({"operation":"staff","id":docs,"text":"builder"}),
     );
     assert!(s["Ok"]["why"].is_null(), "{s}");
     assert!(workers(json!({}))["Err"].is_null());
@@ -805,7 +876,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     let staff = task(
         &lead,
-        json!({"operation":"staff","id":"t1","text":"builder"}),
+        json!({"operation":"staff","id":docs,"text":"builder"}),
     );
     assert_eq!(staff["Ok"]["session"]["args"], json!([]), "{staff}");
     task(
@@ -814,7 +885,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     let staff = task(
         &lead,
-        json!({"operation":"staff","id":"t1","text":"builder"}),
+        json!({"operation":"staff","id":docs,"text":"builder"}),
     );
     assert_eq!(
         staff["Ok"]["session"]["args"],
@@ -1137,6 +1208,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         [
             ("builder", "lane-tax"),
             ("reviewer", "review-tax"),
+            ("codex reviewer", "Codex reviewer · Tax in integer cents"),
             ("reviewer", "Reviewer · Tax in integer cents")
         ]
     );
@@ -1163,13 +1235,20 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     ))
     .remove(0);
     assert_eq!(t["state"], "done");
+    // The two tasks this test made for the one-writer checks (the side worktree's and Docs pages) go too.
+    for id in [&side_task, &docs] {
+        let dropped = task(owner, json!({"operation":"drop","id":id,"project":proj}));
+        assert!(dropped["Err"].is_null(), "{dropped}");
+    }
     assert!(tasks(&task(owner, json!({"operation":"list","project":proj}))).is_empty());
-    assert_eq!(
-        tasks(&task(
-            owner,
-            json!({"operation":"list","project":proj,"all":true})
-        ))
-        .len(),
-        1
+    // The closed ones stay listed with `all`: t1, done, and the two dropped above.
+    let all = tasks(&task(
+        owner,
+        json!({"operation":"list","project":proj,"all":true}),
+    ));
+    assert_eq!(all.len(), 3, "{all:?}");
+    assert!(
+        all.iter().any(|t| t["id"] == "t1" && t["state"] == "done"),
+        "{all:?}"
     );
 }

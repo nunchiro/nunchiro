@@ -107,7 +107,7 @@ test('direction_card: the draft waits; Edit opens the fields inline; Start (鈱樷
   await expect(card.locator('dd').first()).toHaveText('Settings search ships');
   await expect(card.locator('dd li')).toHaveText(['every row findable', '8 languages']);
   await expect(card).toContainText('pnpm test && cargo test');
-  await expect(card).toContainText(/4 seats 路 150 coordinator turns 路 stop at 07:00( tomorrow)?/);
+  await expect(card).toContainText(/150 coordinator turns 路 stop at 07:00( tomorrow)?/);
   await expect(card).toContainText('Merging into main, anything outward');
   await card.getByRole('button', { name: 'Edit' }).click();
   await card.getByRole('textbox', { name: 'Goal' }).fill('Settings search ships, keyboard first');
@@ -180,6 +180,24 @@ test('direction_card_unreviewed: the card lists the commits since the coordinato
   fs.writeFileSync(file, JSON.stringify(stored));
   user(core, project, { operation: 'direction', text: 'First run' });
   await expect(card.locator('[data-untrusted]')).toHaveText('Start accepts the checkout as it is now; there is no earlier point to list from.');
+});
+
+test('budget_card: at 80% of the run budget a card shows each account; Add 10% gives this run 10 more points', async ({ app, core }) => {
+  const { project, a } = await scene(app, core);
+  user(core, project, { operation: 'unattended', text: 'act' });
+  user(core, project, { operation: 'direction', text: 'Docs pass' });
+  // Claude's status line tells the week's share (ticket 1036), as it does after each message.
+  const week = (used: number) => core.hook(a.id, 'StatusLine', { rate_limits: { seven_day: { used_percentage: used, resets_at: Math.floor(Date.now() / 1000) + 86_400 } } });
+  week(30);
+  week(50);
+  await app.locator('#icon-decisions').click();
+  const card = app.locator('.dw [data-budget-card="run"]');
+  await expect(card).toContainText('Run budget nearly used');
+  await expect(card).toContainText('20 of 25% of the week used');
+  await expect(card.locator('[data-budget-line]')).toHaveText(['Claude 路 Default: 20 of 25% of its week']);
+  await card.locator('[data-act="add-budget"]').click();
+  await expect.poll(() => place(core, project).direction?.budget?.extra).toBe(10);
+  await expect(card).toHaveCount(0);
 });
 
 test('goal_end_card: with no judge the coordinator\'s done is the user\'s card; Not now keeps the run, End the run ends it', async ({ app, core }) => {

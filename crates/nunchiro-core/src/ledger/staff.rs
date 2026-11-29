@@ -61,6 +61,7 @@ pub(crate) fn staff_plan(
         }
     }
     let folder = folder_of(task, path)?;
+    seat_gates(registry, &ledger, task, &role)?;
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does (`team::open_seat`): standard
     // when none is asked, the level table gives model and effort. A role with its own model keeps it (it
     // was the agent's own default before, the strongest and dearest model).
@@ -150,14 +151,10 @@ pub(crate) fn staff_plan(
             project: task.place.clone(),
             worktree: false,
             label: crate::roles::seat_name(&role.name, &task.title),
-            // A role that does not write starts without the edit tools.
-            // shortcut: Claude only, and its shell can still write; upgrade to a read-only sandbox profile
-            // when non-writing seats must be held to it.
+            // A role that does not write starts read-only (`roles::read_only_args`); only so does its seat count as
+            // read-only under one writer per task.
             args: match (role.kind, role.writes) {
-                (crate::api::AgentKind::Claude, false) => vec![
-                    "--disallowedTools".into(),
-                    "Edit,Write,MultiEdit,NotebookEdit".into(),
-                ],
+                (kind, false) => crate::roles::read_only_args(kind),
                 // The project's grant, not the role's: where the user said so, a seat that writes edits
                 // files without asking (commands still ask). Never more than that from here.
                 (crate::api::AgentKind::Claude, true)
@@ -193,6 +190,22 @@ fn folder_of(task: &Task, path: Option<PathBuf>) -> Result<Option<PathBuf>, Stri
             return Err("this task uses several worktrees: name one with --path".into());
         }
     })
+}
+
+impl Ledger {
+    /// The agent `session` started as, on its seats: the core's Reviewer reads the writer's family from it.
+    pub fn seat_kind(&self, session: &str, kind: crate::api::AgentKind) -> Result<(), String> {
+        self.change(|s| {
+            let mut changed = false;
+            for seat in s.tasks.iter_mut().flat_map(|t| t.seats.iter_mut()) {
+                if seat.session == session && seat.kind != Some(kind) {
+                    seat.kind = Some(kind);
+                    changed = true;
+                }
+            }
+            Ok(((), changed))
+        })
+    }
 }
 
 /// The Reviewer the core starts for `task` when the place's "Reviewer from another model family" is on: its agent (a
@@ -277,6 +290,37 @@ pub(crate) fn family_pick(
             )
         }
     }
+}
+
+/// Before anything starts: one writer per task (the user's own `task staff` starts with no lead check, and a seat on a
+/// task with no worktree is seated only after it starts, `seat_up`) and the hidden safety limit, for the lead's staffing
+/// and the core's alike. A Codex role that does not write is noted as staffed: its seat counts as read-only by the role
+/// when it starts with the planned args (`take_staffed`); a Claude one is read-only by its launch.
+fn seat_gates(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    ledger: &Ledger,
+    task: &Task,
+    role: &crate::roles::Role,
+) -> Result<(), String> {
+    let all = ledger.list()?;
+    let sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let live = |s: &str| sessions.seat_now(s).live;
+    if role.writes {
+        one_writer(task, &live)?;
+    }
+    under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
+    if !role.writes && role.kind == crate::api::AgentKind::Codex {
+        let name = crate::roles::seat_name(&role.name, &task.title);
+        staffed(
+            &task.id,
+            &name,
+            crate::roles::read_only_args(role.kind),
+            crate::queue::now_ms(),
+        );
+    }
+    Ok(())
 }
 
 /// Ticket 1120: the registered account labels (of `agent`, or of both agents), for a refusal; "none" with no account.

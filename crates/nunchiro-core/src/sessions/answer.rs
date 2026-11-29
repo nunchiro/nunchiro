@@ -63,6 +63,13 @@ impl Sessions {
             self.deny_notes.insert(send.id.clone());
             return Ok(Reply::Delivery { send });
         }
+        // A goal run's or a day's budget card (owner items only reach here from the owner).
+        if let Some(queue::OwnerAsk::Budget {
+            place, scope, key, ..
+        }) = self.queue.owner_decision(id).and_then(|i| i.owner)
+        {
+            return self.budget_card_answer(id, &place, &scope, key, &answer);
+        }
         self.answer_inner(id, answer, confirmed, None, false, queue::now_ms())
     }
     /// V2-8e: an item as the window sees it (`Queue::annotate` with its session's folder); without a session it stays
@@ -473,43 +480,6 @@ impl Sessions {
                             what: if yes { "goal_end_yes" } else { "goal_end_no" }.into(),
                             worktree: None,
                             name: None,
-                            branch: None,
-                            merged: None,
-                            seat: None,
-                        },
-                    );
-                }
-                return Ok(Reply::Ack);
-            }
-            // Ticket 1099 panel 4: the live-seat card. The yes writes the cap as Settings > Team does (`Ledger::set_cap`);
-            // a yes that cannot be written keeps the card, as the role card's. The lead hears the answer.
-            if let Some(queue::OwnerAsk::Cap { place, cap, .. }) = &item.owner {
-                let yes = match &answer {
-                    queue::Answer::AllowOnce => true,
-                    queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
-                    _ => return Err("a live-seat card takes allow_once or deny".into()),
-                };
-                if yes {
-                    crate::ledger::Ledger::open(&self.home).set_cap(place, *cap)?;
-                    crate::events::tasks(place);
-                }
-                self.queue.answer_owner(|i| i.id == id)?;
-                let team = crate::team::Team::open(&self.home);
-                if let Some(lead) = team.lead_of(team.place(place).as_deref()) {
-                    let body = if yes {
-                        format!("The user changed the live seats here to {cap}.")
-                    } else {
-                        format!("The user said not now to {cap} live seats.")
-                    };
-                    self.team_note(
-                        place,
-                        &lead.id,
-                        None,
-                        body,
-                        crate::room::TeamNote {
-                            what: if yes { "cap_yes" } else { "cap_no" }.into(),
-                            worktree: None,
-                            name: Some(cap.to_string()),
                             branch: None,
                             merged: None,
                             seat: None,
@@ -1211,3 +1181,70 @@ pub(super) fn merge_yes_line(task: &str, title: &str, revision: &str) -> String 
 }
 pub(super) const NOT_ON_SCREEN: &str = "decision is no longer on screen";
 pub(super) const SCREEN_REDRAWING: &str = "decision is redrawing after a resize; answer again"; // ticket 396
+impl Sessions {
+    /// A budget at 80%: the yes adds points for the run or the day the card read (applied before the card goes); the
+    /// no keeps the limit, where the run stops. The coordinator hears the answer.
+    fn budget_card_answer(
+        &mut self,
+        id: &str,
+        place: &Path,
+        scope: &str,
+        key: i64,
+        answer: &queue::Answer,
+    ) -> Response {
+        let yes = match answer {
+            queue::Answer::AllowOnce => true,
+            queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
+            _ => return Err("a budget card takes allow_once or deny".into()),
+        };
+        let which = if scope == "run" {
+            crate::ledger::budget::Scope::Run
+        } else {
+            crate::ledger::budget::Scope::Day
+        };
+        // Applied before the card goes: a yes that cannot be applied leaves the card; a no on a run or day
+        // that is over just takes it away.
+        let applied = crate::ledger::Ledger::open(&self.home).budget_answer(
+            place,
+            which,
+            key,
+            yes,
+            queue::now_ms(),
+        );
+        if yes {
+            applied?;
+        }
+        crate::events::tasks(place);
+        self.queue.answer_owner(|i| i.id == id)?;
+        if let Some(lead) = self.coordinator_key(place) {
+            let what = if scope == "run" {
+                "this goal run"
+            } else {
+                "today"
+            };
+            let body = if yes {
+                format!(
+                    "The user added {} points of the week to the budget for {what}.",
+                    crate::ledger::budget::EXTRA
+                )
+            } else {
+                format!("The user keeps the budget for {what}: the run stops at the limit.")
+            };
+            self.team_note(
+                place,
+                &lead,
+                None,
+                body,
+                crate::room::TeamNote {
+                    what: if yes { "budget_yes" } else { "budget_no" }.into(),
+                    worktree: None,
+                    name: None,
+                    branch: None,
+                    merged: None,
+                    seat: None,
+                },
+            );
+        }
+        Ok(Reply::Ack)
+    }
+}

@@ -12,13 +12,18 @@ use package::Packages;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
+pub mod budget;
 mod coordinate;
 pub mod goal;
 mod ops;
 pub(crate) use ops::under;
 mod staff;
+mod writers; // one writer per task and the hidden safety limit
 pub(crate) use ops::*;
 use staff::known_account;
+pub(crate) use writers::{
+    at_limit, one_writer, refusal_due, staffed, take_staffed, under_limit, writer_refusal,
+};
 mod lines;
 pub use lines::lines;
 pub use staff::seat_up;
@@ -417,10 +422,6 @@ pub struct Place {
     /// Left out while on, so a place reads as before the setting (tests/ledger.rs).
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub auto: bool,
-    /// Ticket 1081 part B: the live seats of this place at which the core stops starting Reviewers (`task cap`). The
-    /// lead's own staffing is counted, never held back. Left out at the default.
-    #[serde(default = "cap_default", skip_serializing_if = "is_cap_default")]
-    pub cap: u32,
     /// Ticket 1120: the agent account (a label of accounts.toml) the seats of this place start on (`task account`).
     /// The user's choice only: ACCOUNTPICK lets a session of this place start seats on it as on its own account.
     /// Absent: the lead's own account.
@@ -463,6 +464,21 @@ pub struct Place {
     /// Read through `Ledger::coordinator_turn_budget`.
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
     pub turn_budget: u32,
+    /// A goal run's budget: percent of each account's week (`budget::RUN_BUDGETS`; 0 none). The user's alone.
+    #[serde(
+        default = "budget::run_default",
+        skip_serializing_if = "budget::is_run_default"
+    )]
+    pub run_budget: u8,
+    /// Everything in this place in one local day, percent of each account's week (`budget::DAY_BUDGETS`; 0 none).
+    #[serde(
+        default = "budget::day_default",
+        skip_serializing_if = "budget::is_day_default"
+    )]
+    pub day_budget: u8,
+    /// Today's tally against `day_budget` (`budget::Day`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day: Option<budget::Day>,
     /// The goal run's direction (`goal.rs`): drafted by the coordinator, started by the user's Start alone (or at once
     /// with "Act, then report"), ended when the judge passes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -490,20 +506,15 @@ fn card() -> String {
 fn is_card(u: &String) -> bool {
     u == "card"
 }
-/// The choices of `Place.cap`, and its default.
-pub const CAPS: [u32; 4] = [2, 4, 6, 8];
-const CAP: u32 = 4;
+/// The hidden safety limit: the live seats of one place (its tasks' seats and leads) past which no seat opens, the
+/// lead's nor the core's. A stop against runaway loops, not a speed setting: no user setting, no agent op. How much
+/// runs at once comes from one writer per task (`writer_free`).
+pub const SAFETY_LIMIT: usize = 16;
 fn on() -> bool {
     true
 }
 fn is_on(auto: &bool) -> bool {
     *auto
-}
-fn cap_default() -> u32 {
-    CAP
-}
-fn is_cap_default(cap: &u32) -> bool {
-    *cap == CAP
 }
 impl Default for Place {
     fn default() -> Self {
@@ -511,7 +522,6 @@ impl Default for Place {
             way: "team".into(),
             seats: "ask".into(),
             auto: true,
-            cap: CAP,
             account: None,
             ask_merge: false,
             ask_main: true,
@@ -523,6 +533,9 @@ impl Default for Place {
             small_fixes: true,
             reviewer_family: true,
             turn_budget: TURN_BUDGET,
+            run_budget: budget::run_default(),
+            day_budget: budget::day_default(),
+            day: None,
             direction: None,
             trusted: None,
             judge_found: None,
@@ -752,18 +765,6 @@ impl Ledger {
             if let Some(auto) = auto {
                 p.auto = auto;
             }
-            Ok((p.clone(), true))
-        })
-    }
-
-    /// Ticket 1081 part B: the user's seat cap for a place, one of `CAPS`.
-    pub fn set_cap(&self, place: &Path, cap: u32) -> Result<Place, String> {
-        if !CAPS.contains(&cap) {
-            return Err("seats at once is 2, 4, 6 or 8".into());
-        }
-        self.change(|s| {
-            let p = s.places.entry(place.to_path_buf()).or_default();
-            p.cap = cap;
             Ok((p.clone(), true))
         })
     }
@@ -1055,7 +1056,7 @@ impl Ledger {
         })
     }
 
-    /// One writer per worktree: refused while a seat that writes lives in this task's worktree.
+    /// One writer per task, in any of its worktrees: refused while a seat that writes lives on this worktree's task.
     pub fn writer_free(&self, path: &Path, live: impl Fn(&str) -> bool) -> Result<(), String> {
         let Some(task) = self.of_worktree(path) else {
             return Ok(());
@@ -1064,18 +1065,7 @@ impl Ledger {
         if !waits.is_empty() {
             return Err(not_started(&task, &waits));
         }
-        match task
-            .seats
-            .iter()
-            .find(|s| s.writes && s.worktree.as_deref() == Some(path) && live(&s.session))
-        {
-            Some(s) => Err(format!(
-                "task {} ({}) already has a writer in this worktree: {} ({}). Send it the work \
-                 (`nunchiro agent send`), or start a reviewer (a name that starts with `review`).",
-                task.id, task.title, s.name, s.session
-            )),
-            None => Ok(()),
-        }
+        one_writer(&task, &live)
     }
 
     /// Records a seat on the task of its worktree. Nothing happens for a folder no task uses.
@@ -1095,6 +1085,7 @@ impl Ledger {
     }
 
     /// Records a seat on a named task (`worktree` absent: a task that uses none).
+    /// The name alone decides whether it writes: for a seat whose launch is read-only (`seat_as`).
     pub fn seat_on(
         &self,
         id: &str,
@@ -1104,8 +1095,25 @@ impl Ledger {
         now: u64,
         live: &dyn Fn(&str) -> bool,
     ) -> Result<Task, String> {
-        // Slice i: the seat's name says its role ("Reviewer · tax"), by the user's roles.
+        self.seat_as(id, session, name, worktree, now, live, true)
+    }
+
+    /// Records a seat on a named task. Its name says its role ("Reviewer · tax", by the user's roles), but a seat
+    /// counts as read-only only when its launch is (`read_only`, `roles::launched_read_only`): a name never dodges
+    /// one writer per task.
+    #[allow(clippy::too_many_arguments)]
+    pub fn seat_as(
+        &self,
+        id: &str,
+        session: &str,
+        name: &str,
+        worktree: Option<&Path>,
+        now: u64,
+        live: &dyn Fn(&str) -> bool,
+        read_only: bool,
+    ) -> Result<Task, String> {
         let (role, writes) = crate::roles::of(self.file.parent().unwrap_or(Path::new("")), name);
+        let writes = writes || !read_only;
         self.change(|s| {
             // A session sits on one task.
             for t in s.tasks.iter_mut().filter(|t| t.id != id) {
@@ -1118,6 +1126,9 @@ impl Ledger {
                 .ok_or_else(|| format!("no open task {id}"))?;
             if t.seats.iter().any(|s| s.session == session) {
                 return Ok((t.clone(), false));
+            }
+            if writes {
+                one_writer(t, live)?;
             }
             // Full: the oldest ended seat makes room. A running seat is never forgotten (its record is what keeps a
             // second writer out).
@@ -1158,22 +1169,9 @@ impl Ledger {
         })
     }
 
-    /// The agent `session` started as, on its seats: the core's Reviewer reads the writer's family from it.
-    pub fn seat_kind(&self, session: &str, kind: crate::api::AgentKind) -> Result<(), String> {
-        self.change(|s| {
-            let mut changed = false;
-            for seat in s.tasks.iter_mut().flat_map(|t| t.seats.iter_mut()) {
-                if seat.session == session && seat.kind != Some(kind) {
-                    seat.kind = Some(kind);
-                    changed = true;
-                }
-            }
-            Ok(((), changed))
-        })
-    }
-
     /// A resumed run has a new session id: the seat follows it.
-    pub fn reseat(&self, prior: &[String], next: &str) -> Result<(), String> {
+    /// The resumed run `next` takes the seats of `prior`; a resume not launched read-only makes its seat a writer.
+    pub fn reseat(&self, prior: &[String], next: &str, read_only: bool) -> Result<(), String> {
         if prior.is_empty()
             || self
                 .list()?
@@ -1186,6 +1184,7 @@ impl Ledger {
             for seat in s.tasks.iter_mut().flat_map(|t| t.seats.iter_mut()) {
                 if prior.contains(&seat.session) {
                     seat.session = next.into();
+                    seat.writes |= !read_only;
                 }
             }
             for told in s.tasks.iter_mut().flat_map(|t| t.told.iter_mut()) {

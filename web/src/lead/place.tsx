@@ -1,11 +1,11 @@
 // Ticket 1099 (owner 11-24, mockup docs/design/cohesion-1099 panels 1-3): how a project's lead works (way of working, what
-// its seats may do, auto-advance, live seats) is a setting, so it lives in Settings > Team as one section per project.
+// its seats may do, auto-advance) is a setting, so it lives in Settings > Team as one section per project.
 // Lead structure stage 1 (mockup docs/design/lead-structure-m1 F2): the same section is the user's switchboard, grouped
 // Merging / Checks / Running / Budget. The core refuses every change from an agent. It enforces the merge rules, the
 // judge, the required review paths and "Before an unattended run" (the goal run's Direction card, lead/goal.tsx); the
 // turn budget is stored for the coordinator turnover that comes with the next update, and its row says so.
 // The Team view's gear and the day-one card's "Change" open that section on their project. The core still refuses these
-// place ops from a session (ledger.rs `op @ ("way" | "grant" | "auto" | "cap" | ...)`): only this page, the user, sets them.
+// place ops from a session (ledger.rs `op @ ("way" | "grant" | "auto" | ...)`): only this page, the user, sets them.
 import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
@@ -20,8 +20,9 @@ import { openInEditor } from '../files/open';
 
 const WAYS = ['solo', 'team', 'strict'] as const;
 const SEATS = ['ask', 'edits'] as const;
-const CAPS = ['2', '4', '6', '8'] as const; // ledger.rs CAPS
 const BUDGETS = ['100', '150', '300', '0'] as const; // ledger.rs TURN_BUDGETS, 0 none
+const RUN_SHARES = ['10', '25', '50', '0'] as const; // ledger/budget.rs RUN_BUDGETS, percent of the week, 0 none
+const DAY_SHARES = ['20', '40', '0'] as const; // ledger/budget.rs DAY_BUDGETS
 /** The section's field key: the palette's settings.team.place and the deep link's target. */
 export const PLACE_FIELD = 'place';
 const PLACE_EVENT = 'nunchiro:place';
@@ -70,15 +71,17 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
       live = false;
     };
   }, [core]);
-  // The page summary (mockup panel 1: "nunchiro Build + review · Live seats 4") says the shown project's way.
+  // The page summary (mockup panel 1: "nunchiro Build + review") says the shown project's way.
   useEffect(() => onSummary?.(shown && place ? { project: shown, place } : null), [shown, place, onSummary]);
   if (!shown) return null;
   const set = (operation: PlaceOp, text: string) => (setErr(false), void setPlace(core, shown, operation, text).catch(() => setErr(operation === 'account' ? 'account' : 'other')));
-  const cap = String(place?.cap ?? 4);
   // Ticket 1122 (ticket 543's rule): each row shows a reset while it differs from the core's default (ledger.rs Place).
   const reset = (label: string, changed: boolean, operation: PlaceOp, text: string) => <Reset t={t} label={label} show={!!place && changed} run={() => set(operation, text)} />;
   const failed = err === 'other' && <p className="place-err" role="status">{t('lead.way.failed')}</p>;
   const budget = String(place?.turn_budget ?? 150);
+  const runShare = String(place?.run_budget ?? 25);
+  const dayShare = String(place?.day_budget ?? 40);
+  const share = (n: string) => [n, n === '0' ? t('lead.rules.none') : `${n}%`] as [string, string];
   const judge = place?.judge === undefined ? 'default' : place.judge === '' ? 'none' : 'custom';
   const paths = place?.review_paths ?? [];
   const openFile = () => void core.request({ op: 'task', operation: 'playbook-file', project: shown, text: '' }).then((r) => openInEditor(core, (r as { text: string }).text)).catch(() => setErr('other'));
@@ -170,11 +173,20 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         />
       )}
       <Grp>{t('lead.rules.budget')}</Grp>
+      <p className="place-quiet" data-seats-gone>
+        <b>{t('lead.rules.seatsGone')}</b> {t('lead.rules.seatsGoneText')}
+      </p>
       <Row
-        label={t('lead.cap.group')}
-        desc={t('lead.cap.note', { n: cap })}
-        reset={reset(t('lead.cap.group'), cap !== '4', 'cap', '4')}
-        control={<Seg name="place-cap" value={place ? cap : null} label={t('lead.cap.group')} onChange={(v) => set('cap', v)} options={CAPS.map((n) => [n, n])} />}
+        label={t('lead.rules.runBudget')}
+        desc={t('lead.rules.runBudgetNote')}
+        reset={reset(t('lead.rules.runBudget'), runShare !== '25', 'run-budget', '25')}
+        control={<Seg name="place-run-budget" value={place ? runShare : null} label={t('lead.rules.runBudget')} onChange={(v) => set('run-budget', v === '0' ? 'none' : v)} options={RUN_SHARES.map(share)} />}
+      />
+      <Row
+        label={t('lead.rules.dayBudget')}
+        desc={t('lead.rules.dayBudgetNote')}
+        reset={reset(t('lead.rules.dayBudget'), dayShare !== '40', 'day-budget', '40')}
+        control={<Seg name="place-day-budget" value={place ? dayShare : null} label={t('lead.rules.dayBudget')} onChange={(v) => set('day-budget', v === '0' ? 'none' : v)} options={DAY_SHARES.map(share)} />}
       />
       <Row
         label={t('lead.rules.turns')}
@@ -183,6 +195,23 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         control={<Seg name="place-turns" value={place ? budget : null} label={t('lead.rules.turns')} onChange={(v) => set('turn-budget', v === '0' ? 'none' : v)} options={BUDGETS.map((n) => [n, n === '0' ? t('lead.rules.none') : n])} />}
         why={failed}
       />
+      <Grp>{t('lead.rules.atOnce')}</Grp>
+      {/* Lead structure m5 F4: no seat number to set. One writer per task is a core rule with no switch. */}
+      <Row
+        label={t('lead.rules.writers')}
+        desc={t('lead.rules.writersNote')}
+        control={
+          <span className="place-enforced">
+            <StrokeIcon name="lock" size={12} />
+            {t('lead.rules.writersOn')}
+          </span>
+        }
+      />
+      {/* The hidden safety limit (ledger.rs SAFETY_LIMIT): read only, under Advanced, never a speed setting. */}
+      <details className="place-adv">
+        <summary>{t('lead.rules.advanced')}</summary>
+        <p className="place-quiet">{t('lead.rules.safety', { n: 16 })}</p>
+      </details>
       <div className="place-always" role="note">
         <StrokeIcon name="lock" size={14} />
         <span>
@@ -191,6 +220,7 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         <span className="place-always-off">{t('lead.rules.alwaysOff')}</span>
       </div>
       <p className="place-quiet">{t('lead.rules.outbox')}</p>
+      <p className="place-quiet">{t('lead.rules.budgetCounts')}</p>
       <p className="place-quiet">{t('lead.place.quiet')}</p>
     </Sec>
   );

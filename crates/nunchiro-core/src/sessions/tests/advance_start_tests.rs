@@ -1429,3 +1429,46 @@ fn the_reviewer_family_follows_the_latest_writers_stored_agent() {
         ))
     );
 }
+
+// With one writer per task: the core's Reviewer of another family, staffed beside the task's live Claude writer, is
+// read-only by its role (a Codex seat staffed from a role that does not write) and is allowed; the same-family fallback
+// starts read-only by its launch and is allowed too; a second writer is still refused.
+#[test]
+fn the_other_family_reviewer_is_read_only_beside_a_live_writer() {
+    let (registry, home, _lead, task) = lead_core("reviewer-family-writer", None);
+    let writer = cat_as(&mut registry.lock().unwrap(), &home, AgentKind::Claude);
+    let ledger = Ledger::open(&home);
+    let live = |s: &str| registry.lock().unwrap().seat_now(s).live;
+    assert!(live(&writer), "the writer runs");
+    let task = ledger
+        .seat_on(&task.id, &writer, "Builder · tax", None, 1, &|s| {
+            s == writer
+        })
+        .unwrap();
+    let plan = |role: &str, kind| {
+        crate::ledger::staff_plan(&registry, &home, &task, role, None, None, None, None, kind)
+    };
+    let refused = plan("Builder", None).unwrap_err();
+    assert!(refused.contains("One writer per task"), "{refused}");
+    let Reply::Staff { session, .. } = plan("Reviewer", Some(AgentKind::Codex)).unwrap() else {
+        panic!("no plan");
+    };
+    assert_eq!(session.kind, AgentKind::Codex);
+    assert!(
+        crate::ledger::take_staffed(
+            &task.id,
+            &session.label,
+            AgentKind::Codex,
+            &session.args,
+            crate::queue::now_ms()
+        ),
+        "the Codex Reviewer is noted as read-only by its role: {session:?}"
+    );
+    let Reply::Staff { session, .. } = plan("Reviewer", Some(AgentKind::Claude)).unwrap() else {
+        panic!("no plan");
+    };
+    assert!(
+        crate::roles::launched_read_only(AgentKind::Claude, &session.args),
+        "the same-family fallback starts read-only: {session:?}"
+    );
+}

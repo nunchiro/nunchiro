@@ -92,7 +92,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
   const d = place?.direction;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<boolean | 'redrafted' | 'moved' | 'unread'>(false);
+  const [failed, setFailed] = useState<boolean | 'redrafted' | 'moved' | 'unread' | 'dayout'>(false);
   const [fields, setFields] = useState({ goal: '', done: '', judge: '', stop: '' });
   const [hidden, setHidden] = useState<number | null>(null); // a report the user closed (its `at`)
   const box = useRef<HTMLDivElement>(null);
@@ -108,7 +108,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
       await core.request({ op: 'task', operation: 'direction-start', project: session.project, id: String(d.at), all: true, text: f.goal, accept: f.done.split('\n').map((x) => x.trim()).filter(Boolean), due: f.stop, why: f.judge });
       setEditing(false);
     } catch (e) {
-      setFailed(String(e).includes('changed the direction') ? 'redrafted' : String(e).includes('checkout moved since this card') ? 'moved' : String(e).includes('could not be read when this card was drafted') ? 'unread' : true);
+      setFailed(String(e).includes('changed the direction') ? 'redrafted' : String(e).includes('checkout moved since this card') ? 'moved' : String(e).includes('could not be read when this card was drafted') ? 'unread' : String(e).includes('used its daily budget') ? 'dayout' : true);
     } finally {
       setBusy(false);
     }
@@ -140,7 +140,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
   if (!d || (d.ended && waits) || (d.started && !d.report && !d.stopped) || (!waits && hidden === d.at)) return null;
   const kind = waits ? 'waits' : d.stopped ? 'stopped' : 'report';
   const edit = () => (setFields({ goal: d.goal, done: (d.done ?? []).join('\n'), judge, stop: d.stop ?? '' }), setEditing(true));
-  const budget = [t('goal.card.seats', { n: place?.cap ?? 4 }), place?.turn_budget === 0 ? null : t('goal.card.turns', { n: place?.turn_budget ?? 150 }), d.stop ? t('goal.card.stop', { at: whenText(t, d.stop, d.started ?? Date.now()) }) : null].filter(Boolean).join(' · ');
+  const budget = [place?.turn_budget === 0 ? null : t('goal.card.turns', { n: place?.turn_budget ?? 150 }), d.stop ? t('goal.card.stop', { at: whenText(t, d.stop, d.started ?? Date.now()) }) : null].filter(Boolean).join(' · ');
   return (
     <div className="coord-after" data-direction={kind}>
       <p className="coord-line" role="status">
@@ -209,7 +209,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
           )}
         </dl>
         <div className="dir-foot">
-          <span className="dim">{late ? t('goal.card.late', { at: d.stop ?? '' }) : failed === 'redrafted' ? t('goal.card.redrafted') : failed === 'moved' ? t('goal.card.moved') : failed === 'unread' ? t('goal.card.unread') : failed ? t('lead.way.failed') : kind === 'stopped' ? t('goal.card.whyStopped') : t(waits ? 'goal.card.why' : 'goal.card.whyAct')}</span>
+          <span className="dim">{late ? t('goal.card.late', { at: d.stop ?? '' }) : failed === 'redrafted' ? t('goal.card.redrafted') : failed === 'moved' ? t('goal.card.moved') : failed === 'unread' ? t('goal.card.unread') : failed === 'dayout' ? t('budget.card.gone') : failed ? t('lead.way.failed') : kind === 'stopped' ? t(d.budget?.out ? 'goal.card.whyBudget' : 'goal.card.whyStopped') : t(waits ? 'goal.card.why' : 'goal.card.whyAct')}</span>
           {waits ? (
             <>
               {!editing && (

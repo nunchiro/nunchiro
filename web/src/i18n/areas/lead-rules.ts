@@ -26,10 +26,24 @@ declare module '../index' {
     'lead.rules.family': true;
     'lead.rules.familyNote': true;
     'lead.rules.turns': true;
+    'lead.rules.runBudget': true;
+    'lead.rules.runBudgetNote': true;
+    'lead.rules.dayBudget': true;
+    'lead.rules.dayBudgetNote': true;
+    'lead.rules.budgetCounts': true;
     'lead.rules.turnsNote': true;
     'lead.rules.always': true;
     'lead.rules.alwaysText': true;
     'lead.rules.alwaysOff': true;
+    'lead.rules.writers': true;
+    'lead.rules.atOnce': true;
+    'lead.rules.seatsGone': true;
+    'lead.rules.seatsGoneText': true;
+    'lead.note.refused': true;
+    'lead.rules.writersNote': true;
+    'lead.rules.writersOn': true;
+    'lead.rules.advanced': true;
+    'lead.rules.safety': true;
     'lead.rules.outbox': true;
     'lead.rules.openFile': true;
     'lead.rules.custom': true;
@@ -86,10 +100,24 @@ export const en = {
   'lead.rules.family': 'Reviewer from another model family',
   'lead.rules.familyNote': 'The Reviewer runs on Codex when Claude wrote the task, or on Claude when Codex did. With only one signed in, a fresh session of it reviews.',
   'lead.rules.turns': 'Coordinator turn budget',
+  'lead.rules.runBudget': 'Goal run budget',
+  'lead.rules.runBudgetNote': 'The share of your week one goal run may use, for each account. A card comes at 80%; at 100% the run stops cleanly.',
+  'lead.rules.dayBudget': 'Daily budget',
+  'lead.rules.dayBudgetNote': 'Everything in this project in one day. A card comes at 80%.',
+  'lead.rules.budgetCounts': 'A budget counts the weekly usage each account reports. An account that reports none is shown as unknown and never stops a run.',
   'lead.rules.turnsNote': 'Then a fresh session takes over with a checked handoff. Used from the next update.',
   'lead.rules.always': 'Always on.',
   'lead.rules.alwaysText': 'An agent cannot change these rules, its permissions or the judge, and cannot approve for you.',
   'lead.rules.alwaysOff': 'Cannot be turned off',
+  'lead.rules.writers': 'Writers',
+  'lead.rules.atOnce': 'Running at once',
+  'lead.rules.seatsGone': '“Live seats” is gone.',
+  'lead.rules.seatsGoneText': 'There is no number of seats to set. How much runs at once comes from one writer per task.',
+  'lead.note.refused': 'Refused by Nunchiro. {name}',
+  'lead.rules.writersNote': 'One per task. A second writing seat on the same task is refused. Scouts and reviewers are not limited; they are told to only read (Claude loses its edit tools; the rest is their instruction).',
+  'lead.rules.writersOn': 'Enforced by Nunchiro',
+  'lead.rules.advanced': 'Advanced',
+  'lead.rules.safety': 'Safety limit: {n} live task seats in this project at once (seats on its tasks, and its leads). A stop against runaway loops, not a speed setting.',
   'lead.rules.outbox': 'Mail, posts and payments always wait on an Outbox card (Settings > Assistants).',
   'lead.rules.openFile': 'Open as file',
   'lead.rules.custom': 'Custom…',

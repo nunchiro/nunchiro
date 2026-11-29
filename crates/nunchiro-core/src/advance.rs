@@ -172,7 +172,7 @@ pub(crate) fn review_prompt(
 }
 
 /// Part B rules 2-5 for one open task of a team or strict place (`way`), after part A's `plan` (`adv`). `rev` is the
-/// task's revision now (`revision_of`), `free`: the place has a seat under its cap. `reported`: a seat's done report
+/// task's revision now (`revision_of`), `free`: the place is under its safety limit. `reported`: a seat's done report
 /// since its last start or prompt.
 pub(crate) fn review_plan(
     task: &Task,
@@ -502,9 +502,9 @@ fn reported(f: &Facts) -> bool {
     crate::sessions::report_status(&f.cwd, f.since).is_some_and(|s| s.starts_with("STATUS: done"))
 }
 
-/// Review NOTE: the live seats of `place` against its cap: the seats of every task there, open or closed, and the
-/// tasks' leads, each once.
-fn live_seats(
+/// Review NOTE: the live seats of `place` against the safety limit (`ledger::SAFETY_LIMIT`): the seats of every task
+/// there, open or closed, and the tasks' leads, each once.
+pub(crate) fn live_seats(
     all: &[Task],
     place: &Path,
     live: &dyn Fn(&str) -> bool,
@@ -517,6 +517,14 @@ fn live_seats(
         .filter(|s| live(s))
         .collect::<BTreeSet<_>>()
         .len()
+}
+
+/// The safety limit reached since the plan (a lost race) is no failed start: a later pass plans it again, no try.
+fn limit_skips(e: String) -> String {
+    match crate::ledger::at_limit(&e) {
+        true => format!("skipped: {e}"),
+        false => e,
+    }
 }
 
 /// Review SHOULD 2: a failed Reviewer start (`counted`) is tried again on the next pass, at most `TRIES` times per
@@ -538,7 +546,7 @@ fn start_failed(adv: &mut Advance, rev: &str, counted: bool) -> bool {
 
 /// What the core is about to do in a session, for `recheck`.
 pub(crate) enum Step<'a> {
-    /// Part B: start the Reviewer (the cap too).
+    /// Part B: start the Reviewer (the safety limit too).
     Start,
     /// Part B: type the started Reviewer's first prompt.
     Prompt,
@@ -596,9 +604,10 @@ pub(crate) fn recheck(
     } else {
         match step {
             Step::Start
-                if live_seats(&all, &now.place, &live, &lead_seat) >= place.cap as usize =>
+                if live_seats(&all, &now.place, &live, &lead_seat)
+                    >= crate::ledger::SAFETY_LIMIT =>
             {
-                "the place is at its seat cap"
+                "the place is at its safety limit of live seats"
             }
             Step::Start if !crate::ledger::blockers(now, &all).is_empty() => {
                 "the task waits for another task"
@@ -873,7 +882,7 @@ pub(crate) fn pass(
         let rev = matches!(way, "team" | "strict")
             .then(|| crate::ledger::revision_of(task))
             .flatten();
-        let free = busy.get(&task.place).copied().unwrap_or(0) < place.cap as usize;
+        let free = busy.get(&task.place).copied().unwrap_or(0) < crate::ledger::SAFETY_LIMIT;
         // A task that waits for another gets no Reviewer from the core.
         let (more, adv) = if crate::ledger::blockers(task, &all).is_empty() {
             review_plan(task, adv, way, rev.as_deref(), &fact, &reported, free)
@@ -1235,8 +1244,20 @@ fn reviewer_start(
     }
 }
 
-/// One Reviewer start on `kind` (`None`: the Reviewer role's own agent).
+/// One Reviewer start on `kind` (`None`: the Reviewer role's own agent). The safety limit and one writer per task
+/// make it a skip that a later pass plans again, never a failed start.
 fn staff_on(
+    registry: &Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    task: &Task,
+    lead: &str,
+    rev: &str,
+    strict: bool,
+    kind: Option<crate::api::AgentKind>,
+) -> Result<String, String> {
+    staff_reviewer(registry, home, task, lead, rev, strict, kind).map_err(limit_skips)
+}
+fn staff_reviewer(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
     task: &Task,

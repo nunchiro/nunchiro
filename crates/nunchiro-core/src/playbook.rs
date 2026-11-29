@@ -37,11 +37,18 @@ struct Rules {
     auto_advance: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     seats: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The old "live seats" rule, gone (one writer per task replaced it): a file that still has the line reads, and
+    /// the line sets nothing. The next write leaves it out.
+    #[serde(default, skip_serializing)]
     live_seats: Option<u32>,
     /// 0: none.
     #[serde(skip_serializing_if = "Option::is_none")]
     coordinator_turn_budget: Option<u32>,
+    /// Percent of each account's week; 0: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    goal_run_budget: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    daily_budget: Option<u8>,
 }
 
 fn rules_of(p: &Place) -> Rules {
@@ -56,8 +63,10 @@ fn rules_of(p: &Place) -> Rules {
         reviewer_other_family: Some(p.reviewer_family),
         auto_advance: Some(p.auto),
         seats: Some(p.seats.clone()),
-        live_seats: Some(p.cap),
+        live_seats: None,
         coordinator_turn_budget: Some(p.turn_budget),
+        goal_run_budget: Some(p.run_budget),
+        daily_budget: Some(p.day_budget),
     }
 }
 
@@ -66,7 +75,7 @@ pub(crate) fn render(p: &Place) -> String {
     format!(
         "# How this place works (Settings > Team > How this place works). Only you change these rules.\n\
          # An edit made here outside Settings comes to Decisions first; until you say yes the old rules hold.\n\
-         # judge: absent is the project's test command, \"\" is none. coordinator_turn_budget: 0 is none.\n\n{}",
+         # judge: absent is the project's test command, \"\" is none. coordinator_turn_budget, goal_run_budget and daily_budget: 0 is none.\n\n{}",
         toml::to_string(&rules_of(p)).unwrap_or_default()
     )
 }
@@ -101,6 +110,13 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
             if v == 0 { "none".into() } else { v.to_string() },
         )?;
     }
+    let share = |v: u8| if v == 0 { "none".into() } else { v.to_string() };
+    if let Some(v) = r.goal_run_budget {
+        set("run-budget", share(v))?;
+    }
+    if let Some(v) = r.daily_budget {
+        set("day-budget", share(v))?;
+    }
     if let Some(v) = r.task_work_ask {
         p.ask_merge = v;
     }
@@ -118,12 +134,6 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
             return Err("seats is ask or edits".into());
         }
         p.seats = v;
-    }
-    if let Some(v) = r.live_seats {
-        if !crate::ledger::CAPS.contains(&v) {
-            return Err("live_seats is 2, 4, 6 or 8".into());
-        }
-        p.cap = v;
     }
     Ok(p)
 }
@@ -297,7 +307,7 @@ mod tests {
             ask_merge: true,
             small_fixes: false,
             auto: false,
-            cap: 8,
+            turn_budget: 300,
             seats: "edits".into(),
             way: "strict".into(),
             ..rules.clone()
@@ -306,8 +316,11 @@ mod tests {
         assert!(changes(&rules, &many).1);
         assert_eq!(approved(&rules, &text).unwrap(), next);
         // A value Settings would refuse is refused here too; a field no rule has makes the file unreadable.
-        std::fs::write(path(&p), "live_seats = 99\n").unwrap();
+        std::fs::write(path(&p), "way_of_working = \"fast\"\n").unwrap();
         assert!(edited(&p, &rules).unwrap().next.is_err());
+        // The gone live-seats line still reads, and sets nothing.
+        std::fs::write(path(&p), format!("{}live_seats = 8\n", render(&rules))).unwrap();
+        assert!(edited(&p, &rules).is_none());
         std::fs::write(path(&p), "approve_for_user = true\n").unwrap();
         assert!(edited(&p, &rules).unwrap().next.is_err());
         // A long edit stays one bounded line; a linked .nunchiro is never written through.

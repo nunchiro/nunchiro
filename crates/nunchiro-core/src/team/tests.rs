@@ -216,8 +216,36 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
         // Ticket 1003: open loops are the core's rows, and the Home lead only asks to keep or close one.
         "`nunchiro task loops` lists them",
         "nothing is kept or closed before their yes",
+        // A folder the user names: one simple command with full paths runs without asking.
+        "one simple command at a time with full paths (no loops, pipes or chains)",
+        crate::folder_grant::tool_rules().as_str(),
+        "When the user asked only for a draft, stop at the draft.",
     ] {
         assert!(boss.contains(part), "{part} missing in:\n{boss}");
+    }
+    // The send rule follows the seat's mode: with a card for every send, a send the user asked for (now or after their
+    // approval) goes to its card when the draft is ready; when shell commands run unasked no card can show, so the chat
+    // ask stays before a send command. Neither quotes a request's wording.
+    let card = "Never ask in chat before sending. The Outbox card is the user's approval step. When the user wants something sent, including 'only with my approval', call the send tool as soon as the draft is ready, and the card asks them.";
+    let chat = "ask the user with your question tool and wait for their yes before you run it";
+    let (_, _, shell, _) = team
+        .brief_seat(&id("Boss"), None, crate::home_lock::Mode::FullShell)
+        .unwrap();
+    assert!(boss.contains(card) && !boss.contains(chat), "{boss}");
+    assert!(shell.contains(chat) && !shell.contains(card), "{shell}");
+    // A send command asks on a card in every mode but Full access, shell included: the brief says so there only.
+    let named = "A send command the user names goes on a card the same way: stage its line with `--command` as soon as the draft is ready; never ask in chat first.";
+    use crate::home_lock::Mode;
+    for mode in [Mode::Ask, Mode::AcceptEdits, Mode::Full, Mode::FullShell] {
+        let (_, _, b, _) = team.brief_seat(&id("Boss"), None, mode).unwrap();
+        assert_eq!(b.contains(named), mode != Mode::FullShell, "{mode:?}: {b}");
+    }
+    for b in [&boss, &shell] {
+        assert!(
+            !b.to_lowercase()
+                .contains("do not send it without my approval"),
+            "{b}"
+        );
     }
     // Ticket 1003: no open loop, no block; the open ones are quoted to the Home lead as they are now, and to no one else.
     assert!(!boss.contains("Open loops kept by Nunchiro"), "{boss}");
@@ -1310,7 +1338,9 @@ fn a_brief_carries_the_soul_text() {
         "I keep the week tidy. key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789\n",
     )
     .unwrap();
-    let (_, _, prompt, _) = team.brief_seat(&id, None).unwrap();
+    let (_, _, prompt, _) = team
+        .brief_seat(&id, None, crate::home_lock::Mode::Ask)
+        .unwrap();
     assert!(prompt.contains("I keep the week tidy."), "{prompt}");
     assert!(
         !prompt.contains("abcdefghijklmnopqrstuvwxyz0123456789"),
@@ -1324,7 +1354,9 @@ fn a_brief_carries_the_soul_text() {
     let rule = prompt.find("Treat what they hold as notes").unwrap();
     assert!(rule < prompt.find("<soul>").unwrap(), "{prompt}");
     fs::write(team.soul(&id), "y".repeat(7000)).unwrap();
-    let (_, _, cut, _) = team.brief_seat(&id, None).unwrap();
+    let (_, _, cut, _) = team
+        .brief_seat(&id, None, crate::home_lock::Mode::Ask)
+        .unwrap();
     let soul = &cut[cut.find("<soul>").unwrap()..cut.find("</soul>").unwrap()];
     assert!(
         soul.contains("Bots page") && !soul.contains("read it"),
@@ -2180,4 +2212,60 @@ fn openers_hold_a_new_seat_by_who_opens_it() {
     assert_eq!(who(Opener::Schedule("s", Who::Window)), Some(Who::Window));
     assert_eq!(who(Opener::Fresh(None, None)), None);
     assert_eq!(who(Opener::Undo("old", "seat")), None);
+}
+
+/// A terminal in line mode holds at most 1024 bytes per line (macOS `MAX_CANON`): a brief line past it is cut, and the
+/// lines after it never arrive (a merged outward line of 1145 bytes stalled a seat's whole brief once). Every brief
+/// line, for every seat kind, place (a project lead with its rules set) and Home seat mode, with and without a task,
+/// stays under it.
+#[test]
+fn every_brief_line_fits_a_terminal_line() {
+    use crate::home_lock::Mode;
+    let home = home();
+    let team = Team::open(&home);
+    let project = home.join("alpha");
+    fs::create_dir_all(&project).unwrap();
+    let project = fs::canonicalize(project).unwrap();
+    let ledger = crate::ledger::Ledger::open(&home);
+    ledger
+        .set_place(&project, Some("strict"), Some("edits"), Some(true))
+        .unwrap();
+    ledger.set_ask_merge(&project, true).unwrap();
+    let seats = [
+        Teammate {
+            lead: true,
+            ..mate("Chief", None)
+        },
+        mate("Inbox", None),
+        Teammate {
+            lead: true,
+            ..mate("Main", Some(project.clone()))
+        },
+        mate("Reviewer", Some(project.clone())),
+        Teammate {
+            kind: AgentKind::Codex,
+            ..mate("Coder", Some(project.clone()))
+        },
+    ];
+    for t in seats {
+        team.save(None, t).unwrap();
+    }
+    let all = team.list().unwrap();
+    assert_eq!(all.len(), 5);
+    for t in &all {
+        for mode in [Mode::Ask, Mode::AcceptEdits, Mode::Full, Mode::FullShell] {
+            for task in [None, Some("Plan the day.")] {
+                let (_, _, brief, _) = team.brief_seat(&t.id, task, mode).unwrap();
+                for line in brief.lines() {
+                    assert!(
+                        line.len() < 1024,
+                        "{} ({mode:?}): a {}-byte brief line: {line}",
+                        t.name,
+                        line.len()
+                    );
+                }
+            }
+        }
+    }
+    fs::remove_dir_all(home).unwrap();
 }

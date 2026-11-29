@@ -1566,6 +1566,75 @@ button.lead-go {
   font-size: var(--fs-12);
 }
 
+/* Lead structure F3: the goal-run chip above the coordinator's composer, and the Direction card. */
+.goal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin: 0 0 var(--sp-6);
+  padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-12);
+  border: 1px solid var(--tint-2);
+  border-radius: var(--r-8);
+  background: var(--panel);
+  font-size: var(--fs-13);
+}
+.dir-card {
+  padding: var(--sp-12) var(--sp-16);
+  border: 1px solid var(--tint-2);
+  border-radius: var(--r-8);
+  background: var(--panel);
+}
+.dir-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-bottom: var(--sp-12);
+}
+.dir-head .dim,
+.dir-foot .dim {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.dir-rows {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: var(--sp-8) var(--sp-16);
+  margin: 0;
+}
+.dir-rows dt {
+  color: var(--muted);
+}
+.dir-rows dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.dir-rows ul {
+  margin: 0;
+  padding-left: var(--sp-16);
+}
+.dir-rows input,
+.dir-rows textarea {
+  width: 100%;
+  font: inherit;
+}
+.dir-rows .mono,
+.dir-rows code {
+  font-family: var(--font-mono);
+}
+.dir-rows .dir-stop {
+  width: 70px;
+  margin-left: var(--sp-8);
+}
+.dir-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-top: var(--sp-16);
+}
+.dir-foot .dim {
+  flex: 1;
+}
+
 /* The playbook card's Review all changes: every rule in full, monospace, scrollable. */
 .pb-full {
   max-height: 220px;
@@ -1578,4 +1647,10 @@ button.lead-go {
   font-size: var(--fs-12);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* The chip lines up with the composer box (its width setting and centring). */
+.goal-row {
+  max-width: var(--chat-w, 700px);
+  margin: 0 auto;
 }

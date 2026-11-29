@@ -1413,6 +1413,16 @@ fn codex_reset(home: &Path, args: &[String]) -> Result<(), String> {
     }
     Ok(())
 }
+/// `session send-text`: keys typed into the session's terminal, as the CLI types them (no composer, nothing seen).
+fn send_text(id: &str, text: &str) -> Request {
+    Request::SendText {
+        id: id.into(),
+        text: text.into(),
+        composer: false,
+        unheard: false,
+        seen: vec![],
+    }
+}
 fn parse(args: &[String]) -> Result<Request, String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
@@ -1427,13 +1437,7 @@ fn parse(args: &[String]) -> Result<Request, String> {
             id: (*id).into(),
             after: after.parse().map_err(|_| "invalid byte cursor")?,
         }),
-        ["session", "send-text", id, text] => Ok(Request::SendText {
-            id: (*id).into(),
-            text: (*text).into(),
-            composer: false,
-            unheard: false,
-            seen: vec![],
-        }),
+        ["session", "send-text", id, text] => Ok(send_text(id, text)),
         ["session", "send-keys", id, keys @ ..] if !keys.is_empty() => Ok(Request::SendKeys {
             id: (*id).into(),
             keys: keys.iter().map(|s| (*s).into()).collect(),

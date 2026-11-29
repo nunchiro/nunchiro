@@ -189,14 +189,7 @@ impl Sessions {
         folder: Option<&Path>,
         error: String,
     ) -> Response {
-        // V2-4b: an ACP agent's card names the agent (`start.args[0]`); an entry not approved or changed is no card.
-        let acp_agent = (start.kind == AgentKind::Acp)
-            .then(|| start.args.first().cloned())
-            .flatten();
-        let problem = match &acp_agent {
-            Some(name) => crate::problems::acp_failed(&crate::acp::label_of(name), &error),
-            None => crate::problems::start_failed(start.kind, &error),
-        };
+        let (acp_agent, problem) = failed_card(start, &error);
         let (Some(problem), Ok(project)) = (problem, fs::canonicalize(&start.project)) else {
             return Err(error);
         };
@@ -316,6 +309,22 @@ impl Sessions {
     }
 }
 
+/// V2-4b: a failed start's card and, for an ACP agent, the agent it names (`start.args[0]`); an entry not approved or
+/// changed is no card.
+fn failed_card(
+    start: &StartSession,
+    error: &str,
+) -> (Option<String>, Option<crate::problems::Problem>) {
+    let acp_agent = (start.kind == AgentKind::Acp)
+        .then(|| start.args.first().cloned())
+        .flatten();
+    let problem = match &acp_agent {
+        Some(name) => crate::problems::acp_failed(&crate::acp::label_of(name), error),
+        None => crate::problems::start_failed(start.kind, error),
+    };
+    (acp_agent, problem)
+}
+
 // V2-4a: ACP sessions. The agent is a stdio child of the core (no PTY, no holder); it launches only at the
 // `agents.toml` content a human approved, checked again right here under the lock that spawns it.
 impl Sessions {
@@ -384,8 +393,7 @@ impl Sessions {
         }
         // In memory only: the agent never sees it (its env is the allowed names); an inside peer's owner token is
         // swapped for it, so the agent CLI run from the agent acts as this session.
-        let token = store::new_id()? + &store::new_id()?;
-        crate::logs::register(&token, "session"); // v2-13a
+        let token = super::spawn::session_token()?;
         let meta = Session {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),

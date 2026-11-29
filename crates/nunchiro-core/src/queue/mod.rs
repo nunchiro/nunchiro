@@ -307,6 +307,17 @@ pub enum OwnerAsk {
 }
 /// Ticket 1002 lane 2: every `OwnerAsk` tag this core reads. A stored owner item of another tag (a newer core's kind)
 /// is left out at load, so a downgrade keeps the rest of the store.
+/// The kinds of owner card a place has at most one of, with that place: the live-seats ask (ticket 1099), the roadmap,
+/// a goal run's end and a playbook edit. A newer ask of the kind replaces the one not yet answered.
+fn once_per_place(ask: &OwnerAsk) -> Option<(&'static str, &PathBuf)> {
+    match ask {
+        OwnerAsk::Cap { place, .. } => Some(("cap", place)),
+        OwnerAsk::Roadmap { place, .. } => Some(("roadmap", place)),
+        OwnerAsk::GoalEnd { place, .. } => Some(("goal_end", place)),
+        OwnerAsk::Playbook { place, .. } => Some(("playbook", place)),
+        _ => None,
+    }
+}
 const OWNER_KINDS: &[&str] = &[
     "approval",
     "permission_answers",
@@ -2307,16 +2318,8 @@ impl Queue {
                     ..
                 },
             ) => teammate == m && file == f,
-            // Ticket 1099: one card per place; a newer ask replaces the one not yet answered.
-            (Some(OwnerAsk::Cap { place, .. }), OwnerAsk::Cap { place: p, .. }) => place == p,
-            // One roadmap card per place: a newer proposal replaces the one not yet answered.
-            (Some(OwnerAsk::Roadmap { place, .. }), OwnerAsk::Roadmap { place: p, .. }) => {
-                place == p
-            }
-            // One end card per place's run.
-            (Some(OwnerAsk::GoalEnd { place, .. }), OwnerAsk::GoalEnd { place: p, .. }) => {
-                place == p
-            }
+            // One card per place of these kinds (`once_per_place`); a newer ask replaces the one not yet answered.
+            (Some(a), b) if once_per_place(a).is_some() => once_per_place(a) == once_per_place(b),
             // One proposal per trigger name and place; a reworded one replaces it.
             (
                 Some(OwnerAsk::Trigger { name, place, .. }),
@@ -2324,10 +2327,6 @@ impl Queue {
                     name: n, place: p, ..
                 },
             ) => place == p && name == n,
-            // One playbook card per place: a newer edit replaces the one not yet answered.
-            (Some(OwnerAsk::Playbook { place, .. }), OwnerAsk::Playbook { place: p, .. }) => {
-                place == p
-            }
             // One card per offered name and place; a reworded offer replaces it.
             (
                 Some(OwnerAsk::Bot { name, place, .. }),

@@ -142,6 +142,20 @@ struct Watch {
     /// Data bytes sent to the window since the watch.
     sent: u64,
 }
+/// Keys typed in the terminal (not the composer, nothing seen): the session and the text, for joining with the next.
+fn plain_keys(request: &Request) -> Option<(&String, &String)> {
+    match request {
+        Request::SendText {
+            id,
+            text,
+            seen,
+            composer: false,
+            ..
+        } if seen.is_empty() => Some((id, text)),
+        _ => None,
+    }
+}
+
 fn run(
     registry: &Arc<Mutex<Sessions>>,
     home: &Path,
@@ -218,17 +232,11 @@ fn run(
                             backlog.push_back(msg);
                             break;
                         };
-                        match &**next {
-                            Request::SendText {
-                                id: i,
-                                text: t,
-                                seen: s,
-                                composer: false,
-                                ..
-                            } if *a == alias
-                                && i == id
-                                && s.is_empty()
-                                && text.len() + t.len() <= crate::pty::INPUT_BYTES =>
+                        match plain_keys(next) {
+                            Some((i, t))
+                                if *a == alias
+                                    && i == id
+                                    && text.len() + t.len() <= crate::pty::INPUT_BYTES =>
                             {
                                 text.push_str(t);
                                 frames.push(*frame);

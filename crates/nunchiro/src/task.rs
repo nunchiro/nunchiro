@@ -35,6 +35,36 @@ nunchiro note list\n\
 nunchiro role list | propose \"<name>\" --job \"<what it does>\" --why \"<what you counted>\" [--kind claude|codex] [--model M] [--reviews]\n\
 (add --json for the record as JSON)";
 
+/// The task operations whose first plain word is their text.
+const TEXT_OPS: &[&str] = &[
+    "new",
+    "pass",
+    "changes",
+    "learn",
+    "way",
+    "grant",
+    "auto",
+    "cap",
+    "account",
+    "merge-ask",
+    "ask-cap",
+    "goal",
+    "promise",
+    "waiting",
+    "main-ask",
+    "coordinator",
+    "judge",
+    "review-paths",
+    "unattended",
+    "small-fixes",
+    "turn-budget",
+    "decide",
+    "roadmap",
+    "design-ask",
+    "design-approve",
+    "just-do-it",
+    "direction",
+];
 pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     // `ask-merge` only files a card for the user. It is not called `merge`: a real Claude lead in auto mode had
     // `nunchiro task merge` refused by its permission classifier as a destructive action. The old word still works.
@@ -94,12 +124,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     }
     let mut plain = plain.into_iter();
     match operation.as_str() {
-        "new" | "pass" | "changes" | "learn" | "way" | "grant" | "auto" | "cap" | "account"
-        | "merge-ask" | "ask-cap" | "goal" | "promise" | "waiting" | "main-ask" | "coordinator"
-        | "judge" | "review-paths" | "unattended" | "small-fixes" | "turn-budget" | "decide"
-        | "roadmap" | "design-ask" | "design-approve" | "just-do-it" | "direction" => {
-            text = plain.next().unwrap_or_default()
-        }
+        op if TEXT_OPS.contains(&op) => text = plain.next().unwrap_or_default(),
         // The user's Start names the draft it read (`task list --json` shows its `at`).
         "direction-start" => id = plain.next().or(id),
         "goal-done" | "direction-drop" => {}

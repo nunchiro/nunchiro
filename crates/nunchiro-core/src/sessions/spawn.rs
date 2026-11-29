@@ -132,8 +132,7 @@ impl Sessions {
             }
             _ => None,
         };
-        let token = store::new_id()? + &store::new_id()?;
-        crate::logs::register(&token, "session"); // v2-13a
+        let token = session_token()?;
         cmd.env("NUNCHIRO_SESSION", id);
         cmd.env("NUNCHIRO_TOKEN", &token);
         // v1b-07
@@ -1082,4 +1081,11 @@ pub(super) fn extension_flags(
 }
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// A new session's token, registered so the logs mask it (v2-13a).
+pub(super) fn session_token() -> Result<String, String> {
+    let token = store::new_id()? + &store::new_id()?;
+    crate::logs::register(&token, "session");
+    Ok(token)
 }

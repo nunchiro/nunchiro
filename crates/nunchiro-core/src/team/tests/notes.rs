@@ -43,7 +43,7 @@ fn text(reply: crate::api::Response) -> Result<String, String> {
 fn say(reg: &std::sync::Mutex<crate::sessions::Sessions>, id: &str, words: &str) {
     reg.lock()
         .unwrap()
-        .handle(Request::SendText {
+        .handle_heard(Request::SendText {
             id: id.into(),
             text: format!("{words}\r"),
             seen: vec![],
@@ -451,7 +451,7 @@ fn a_decision_needs_the_users_words_and_the_core_names_its_source() {
         decide(&coord, "and ship the search today please").unwrap();
         reg.lock()
             .unwrap()
-            .handle(Request::SendText {
+            .handle_heard(Request::SendText {
                 id: coord.clone(),
                 text: "Earlier: index every settings row by its label first\r".into(),
                 seen: vec![],
@@ -807,7 +807,7 @@ fn only_the_users_composer_send_is_heard() {
             project: Some(proj.clone()),
         });
         let _ = reg.lock().unwrap().prompt_as_user(&coord, phrase.into());
-        let _ = reg.lock().unwrap().handle(Request::SendText {
+        let _ = reg.lock().unwrap().handle_heard(Request::SendText {
             id: coord.clone(),
             text: format!("{phrase}\r"),
             seen: vec![],

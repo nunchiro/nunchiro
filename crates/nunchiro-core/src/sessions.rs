@@ -506,14 +506,26 @@ impl Sessions {
     pub(crate) fn revision(&self) -> u64 {
         self.revision.load(std::sync::atomic::Ordering::SeqCst) + self.queue.revision()
     }
-    pub fn handle(&mut self, request: Request) -> Response {
-        // Project notes: the user's composer send and Ctrl+Enter, heard once accepted (project_notes.rs `said`).
+    /// Ticket 1130 C-C3: the person's Enter in a lead's own seat is a prompt to the lead (no text kept).
+    fn lead_enter(&mut self, id: &str, text: &str) -> Result<(), String> {
+        if text.ends_with('\r') {
+            let meta = &self.entry(id)?.meta;
+            let (seat, project) = (meta.teammate.clone(), meta.project.clone());
+            if seat.is_some() && self.team_lead_of(id) == seat {
+                crate::events::owner_prompt(&project, id);
+            }
+        }
+        Ok(())
+    }
+    /// The owner's request as the window sends it: `handle`, and the project notes hear the user's composer send and
+    /// Ctrl+Enter once accepted (project_notes.rs `said`).
+    pub fn handle_heard(&mut self, request: Request) -> Response {
         let said = crate::project_notes::said(&request);
-        let reply = self.handle_request(request);
+        let reply = self.handle(request);
         crate::project_notes::heard_if(self, said, reply.is_ok());
         reply
     }
-    fn handle_request(&mut self, request: Request) -> Response {
+    pub fn handle(&mut self, request: Request) -> Response {
         // Any request may change what the snapshot reads without a save (an Outbox yes, a draft brought home, a
         // setting); only the reads a window repeats while idle are left out.
         if !matches!(
@@ -830,14 +842,7 @@ impl Sessions {
                 if self.walk_hold(&id) && text != "\x1b" {
                     return Err(MODE_BUSY.into());
                 }
-                // Ticket 1130 C-C3: the person's Enter in a lead's own seat is a prompt to the lead (no text kept).
-                if text.ends_with('\r') {
-                    let meta = &self.entry(&id)?.meta;
-                    let (seat, project) = (meta.teammate.clone(), meta.project.clone());
-                    if seat.is_some() && self.team_lead_of(&id) == seat {
-                        crate::events::owner_prompt(&project, &id);
-                    }
-                }
+                self.lead_enter(&id, &text)?;
                 if composer {
                     self.composer_live(&id)?;
                     if let Some(reply) = self.acp_composer(&id, &text)? {

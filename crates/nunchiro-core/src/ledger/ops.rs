@@ -1279,31 +1279,7 @@ pub(crate) fn serve(
                 // It runs in each worktree at its reviewed commit, sandboxed, never as the owner (judge.rs); files
                 // that moved while it ran are no longer the ones the review and the judge saw.
                 if into_main && let Some(judge) = judge_of(&rules, &view.task.place) {
-                    let trees = view
-                        .task
-                        .worktrees
-                        .iter()
-                        .map(|w| {
-                            crate::process::git_read(
-                                w,
-                                &["rev-parse", "HEAD"],
-                                std::time::Duration::from_secs(10),
-                            )
-                            .map(|o| crate::judge::Tree {
-                                repo: w.clone(),
-                                commit: String::from_utf8_lossy(&o).trim().to_string(),
-                            })
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let log = home.join("judge").join(format!("{}.log", view.task.id));
-                    crate::judge::run(&judge, &trees, &home, crate::judge::LIMIT, &log)?;
-                    crate::project_notes::progress(
-                        &home,
-                        &view.task.place,
-                        &format!("Judge passed · {}", view.task.title),
-                        "core",
-                        false,
-                    );
+                    judge_task(&home, &view.task, &judge)?;
                     if revision_of(&view.task).as_deref() != Some(revision.as_str()) {
                         return Err(format!(
                             "task {}'s files changed while the judge ran: nothing was merged; have them reviewed again",
@@ -1517,6 +1493,31 @@ pub(crate) fn under(file: &str, paths: &[String]) -> bool {
                 .strip_prefix(p)
                 .is_some_and(|rest| rest.starts_with('/'))
     })
+}
+
+/// The user's judge on `task`'s worktrees at their checked-out commits (judge.rs), its output in `judge/<task>.log`;
+/// a pass is a line of the project notes' progress.
+fn judge_task(home: &Path, task: &Task, judge: &str) -> Result<(), String> {
+    let trees = task
+        .worktrees
+        .iter()
+        .map(|w| {
+            crate::process::git_read(
+                w,
+                &["rev-parse", "HEAD"],
+                std::time::Duration::from_secs(10),
+            )
+            .map(|o| crate::judge::Tree {
+                repo: w.clone(),
+                commit: String::from_utf8_lossy(&o).trim().to_string(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let log = home.join("judge").join(format!("{}.log", task.id));
+    crate::judge::run(judge, &trees, home, crate::judge::LIMIT, &log)?;
+    let line = format!("Judge passed · {}", task.title);
+    crate::project_notes::progress(home, &task.place, &line, "core", false);
+    Ok(())
 }
 
 /// The room line a session gets when the user names it the coordinator: its place, the rules and where to start. The

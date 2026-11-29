@@ -1061,26 +1061,8 @@ pub(crate) fn op(
                 return done("decision recorded".into());
             };
             let session = coordinator()?;
-            let quote = line(quote.unwrap_or_default());
-            if quote.is_empty() {
-                return Err(
-                    "a decision cites the user's words with --who \"<the user's words, exactly>\""
-                        .into(),
-                );
-            }
             let label = lock()?.session_of(&session)?.label;
-            if !user_said(&session, &quote) {
-                return Err(format!(
-                    "those words are not {QUOTE_WORDS} or more whole words of a message the user typed to you (quoted lines are not the user's); a decision needs the user's own words (or the user's card)"
-                ));
-            }
-            decide(
-                home,
-                &place,
-                text,
-                &format!("you, in {label}"),
-                Some(&quote),
-            )?;
+            decide_cited(home, &place, text, &session, &label, quote)?;
             done("decision recorded".into())
         }
         "roadmap" => {
@@ -1147,6 +1129,99 @@ pub(crate) fn op(
         }
         _ => Err("not a notes request".into()),
     }
+}
+
+/// The coordinator's decision, cited by the user's own words (`--who`): at least `QUOTE_WORDS` whole words of a message
+/// the user typed to `session` (`user_said`), its source the session's `label`.
+fn decide_cited(
+    home: &Path,
+    place: &Path,
+    text: &str,
+    session: &str,
+    label: &str,
+    quote: Option<&str>,
+) -> Result<(), String> {
+    let quote = line(quote.unwrap_or_default());
+    if quote.is_empty() {
+        return Err(
+            "a decision cites the user's words with --who \"<the user's words, exactly>\"".into(),
+        );
+    }
+    if !user_said(session, &quote) {
+        return Err(format!(
+            "those words are not {QUOTE_WORDS} or more whole words of a message the user typed to you (quoted lines are not the user's); a decision needs the user's own words (or the user's card)"
+        ));
+    }
+    decide(home, place, text, &format!("you, in {label}"), Some(&quote))
+}
+
+/// The user's answer on a roadmap or design card (the window's, an owner item): the roadmap card writes the
+/// coordinator's roadmap on the yes; the design question's answer goes to the project's decisions ("your card") and
+/// to the coordinator, "Tell me more" (words) to the coordinator only. `None` for any other item.
+pub(crate) fn answer_card(
+    sessions: &mut crate::sessions::Sessions,
+    id: &str,
+    answer: &crate::queue::Answer,
+) -> Option<crate::api::Response> {
+    let item = sessions.queue.owner_decision(id)?;
+    let (ask, place) = match &item.owner {
+        Some(
+            ask @ (crate::queue::OwnerAsk::Roadmap { place, .. }
+            | crate::queue::OwnerAsk::Design { place, .. }),
+        ) => (ask, place.clone()),
+        _ => return None,
+    };
+    Some((|| -> crate::api::Response {
+        let body = match (ask, answer) {
+            (crate::queue::OwnerAsk::Roadmap { text, .. }, crate::queue::Answer::AllowOnce) => {
+                set_roadmap(sessions.home(), &place, text)?;
+                "The user approved your roadmap: it is in the project notes.".to_string()
+            }
+            (
+                crate::queue::OwnerAsk::Roadmap { .. },
+                crate::queue::Answer::Deny | crate::queue::Answer::DenyWith { .. },
+            ) => {
+                "The user said no to your roadmap; the project notes keep the one they had.".into()
+            }
+            (
+                crate::queue::OwnerAsk::Design {
+                    question, options, ..
+                },
+                crate::queue::Answer::Choose { index },
+            ) => {
+                let picked = options.get(*index).ok_or("no such option")?;
+                if exists(&place) {
+                    decide(
+                        sessions.home(),
+                        &place,
+                        &format!("{question} {picked}"),
+                        "your card",
+                        None,
+                    )?;
+                }
+                format!(
+                    "The user answered \"{question}\": {picked}. Ask the next question, or propose the direction."
+                )
+            }
+            (
+                crate::queue::OwnerAsk::Design { question, .. },
+                crate::queue::Answer::DenyWith { text },
+            ) => {
+                format!("The user wants more on \"{question}\": {text}")
+            }
+            (crate::queue::OwnerAsk::Design { question, .. }, crate::queue::Answer::Deny) => {
+                format!(
+                    "The user wants more on \"{question}\" before answering: explain the options, then ask again."
+                )
+            }
+            _ => return Err("this card takes its own answers".into()),
+        };
+        sessions.queue.answer_owner(|i| i.id == id)?;
+        if let Err(e) = sessions.prompt_as_user(&item.session_id, body) {
+            eprintln!("project notes: the coordinator was not told: {e}");
+        }
+        Ok(crate::api::Reply::Ack)
+    })())
 }
 
 /// The user approves the direction (a decision is written) or says "just do it": seats may start again, and the

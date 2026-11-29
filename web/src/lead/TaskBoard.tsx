@@ -135,7 +135,10 @@ function TaskCard({ t, core, x, tasks, list, byId, open, decide, menu, peek, set
   const dropped = !x.closed && x.stuck ? x.blockers?.find((b) => b.dropped) : undefined;
   const [error, setError] = useState('');
   const failed = (e: unknown) => setError(rawError(e));
-  const line = dropped ? t('tboard.stuck', { title: dropped.title }) : (waitsSeat(x) || waits) && !x.seats?.length ? '' : x.closed ? (landed ? '' : closedWord(t, x.closed.how)) : x.advance?.review === 'waits' ? t('lead.task.reviewWaits') : asks ? sayOf(t, x, byId, []) : unmark(summary ?? '') || stateWord(t, x);
+  // Waiting for the Mac is no error (mockup F4): a grey line, and the user's Run now; the job starts by itself too.
+  const mac = x.closed ? undefined : list.find((s) => s.attention.mac_wait);
+  const macLine = mac && (mac.attention.mac_wait === 1 ? t('tboard.macNext') : t('tboard.macAhead', { n: mac.attention.mac_wait! - 1 }));
+  const line = dropped ? t('tboard.stuck', { title: dropped.title }) : macLine && !asks ? macLine : (waitsSeat(x) || waits) && !x.seats?.length ? '' : x.closed ? (landed ? '' : closedWord(t, x.closed.how)) : x.advance?.review === 'waits' ? t('lead.task.reviewWaits') : asks ? sayOf(t, x, byId, []) : unmark(summary ?? '') || stateWord(t, x);
   const step = (i: number) => (i < at || (x.closed && landed) ? 'done' : i > at ? 'next' : you ? 'you' : 'now');
   return (
     <div className="tcard" data-task={x.id} data-stage={STAGES[at]} data-you={you || undefined} data-waits-seat={waitsSeat(x) || undefined} data-waits-task={waits || undefined} data-gone={x.closed ? true : undefined} data-selected={peek?.task === x.id || undefined}>
@@ -175,6 +178,13 @@ function TaskCard({ t, core, x, tasks, list, byId, open, decide, menu, peek, set
           {x.early && !x.closed && <span>{t('tboard.early', { title: x.blockers?.find((b) => !b.dropped)?.title ?? '' })}</span>}
         </span>
       </button>
+      {mac && !asks && (
+        <span className="tcard-do">
+          <button className="lead-answer" onClick={() => void core.request({ op: 'mac_run_now', id: mac.id }).then(() => setError(''), failed)}>
+            {t('tboard.macRunNow')}
+          </button>
+        </span>
+      )}
       {dropped && (
         <span className="tcard-do">
           <button className="lead-answer" onClick={() => void setAfter(core, x, pending(x)).then(() => setError(''), failed)}>

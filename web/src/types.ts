@@ -123,6 +123,8 @@ export interface Attention {
   asking?: boolean;
   /** v19-Q9-cx: the agent does not read its terminal; the last write to it was refused (pty.rs `input_blocked`). */
   input_blocked?: boolean;
+  /** Its `Bash` call waits for the Mac (governor.rs): its place in line, 1 next. Absent while it does not wait. */
+  mac_wait?: number;
 }
 
 export interface Session {

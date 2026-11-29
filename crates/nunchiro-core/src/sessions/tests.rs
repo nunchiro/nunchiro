@@ -10681,6 +10681,7 @@ mod gap_tests; // the gap rule
 mod home_lock_tests;
 mod home_tests; // text left in the terminal comes home
 mod lock_followups_tests; // S-m1, Q9 en-b-J7-2, ticket 1002
+mod mac_tests; // the Mac's line for heavy work
 mod memory_tests;
 mod own_review_tests; // a builder's own review child is its own work
 mod staff_note_tests; // a staffing note is taken only by its planner's own start // a bot's memory marks

@@ -228,6 +228,7 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
     let journal = crate::events::journal(home)
         .map_err(|e| eprintln!("event journal: {e}"))
         .ok();
+    crate::accounts::check_own_rows_soon(home); // the Reviewer's family pick reads them (never in tests)
     let result = serve_locked(home);
     if let Err(e) = &result {
         eprintln!("core stopped: {e}");

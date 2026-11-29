@@ -50,3 +50,36 @@ fn a_builders_own_review_child_is_its_own_work() {
     );
     let _ = fs::remove_dir_all(home);
 }
+
+/// A review child the builder bot's writer session started, then adopted by that bot's next seat (not on the task),
+/// is still its own work: the walk up its starters meets a seat of a writer's bot. Another bot's child is not.
+#[test]
+fn a_review_child_adopted_by_the_builders_next_seat_is_its_own_work() {
+    let home = scratch("own-review-adopted");
+    let mut core = Sessions::open(&home).unwrap();
+    let first = cat_as(&mut core, &home, AgentKind::Claude);
+    let next = cat_as(&mut core, &home, AgentKind::Claude);
+    let child = cat_as(&mut core, &home, AgentKind::Claude);
+    let other = cat_as(&mut core, &home, AgentKind::Codex);
+    let theirs = cat_as(&mut core, &home, AgentKind::Codex);
+    for (id, bot) in [(&first, "mina"), (&next, "mina"), (&other, "ori")] {
+        core.entries.get_mut(id).unwrap().meta.teammate = Some(bot.into());
+    }
+    core.entries.get_mut(&child).unwrap().meta.parent = Some(next.clone());
+    core.entries.get_mut(&theirs).unwrap().meta.parent = Some(other.clone());
+    let (mut t, _) = Ledger::open(&home)
+        .make(&home, None, "adopted", &[], false, 1)
+        .unwrap();
+    let mut builder = seat(&first, true);
+    builder.bot = Some("mina".into());
+    t.seats = vec![builder, seat(&child, false), seat(&theirs, false)];
+    assert!(
+        crate::ledger::record::own_work(&t, &t.seats[1], &core),
+        "adopted by the bot's next seat"
+    );
+    assert!(
+        !crate::ledger::record::own_work(&t, &t.seats[2], &core),
+        "another bot's child"
+    );
+    let _ = fs::remove_dir_all(home);
+}

@@ -89,8 +89,14 @@ pub(crate) fn own_work(task: &Task, seat: &Seat, sessions: &crate::sessions::Ses
         .filter(|w| w.writes)
         .map(|w| w.session.clone())
         .collect();
+    let bots: Vec<String> = task
+        .seats
+        .iter()
+        .filter(|w| w.writes)
+        .filter_map(|w| w.bot.clone())
+        .collect();
     (seat.bot.is_some() && task.seats.iter().any(|w| w.writes && w.bot == seat.bot))
-        || sessions.started_under(&seat.session, &writers)
+        || sessions.started_under(&seat.session, &writers, &bots)
 }
 
 /// `own_work`, with the registry locked for the check; a registry that cannot be read refuses (fails closed).

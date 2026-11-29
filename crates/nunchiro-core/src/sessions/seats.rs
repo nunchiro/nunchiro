@@ -707,7 +707,8 @@ impl Sessions {
     }
     /// `id` was started, at any depth, by one of `of`: a child a writer seat's session started. A chain longer than
     /// 32 counts as started by them (fails closed); one whose starter left the registry ends there.
-    pub(crate) fn started_under(&self, id: &str, of: &[String]) -> bool {
+    /// `bots`: a starter that is a seat of one of these bots counts too, as when the bot's next seat adopted the child.
+    pub(crate) fn started_under(&self, id: &str, of: &[String], bots: &[String]) -> bool {
         let Some(mut meta) = self.entries.get(id).map(|e| &e.meta) else {
             return false;
         };
@@ -719,6 +720,9 @@ impl Sessions {
                 return true;
             }
             match self.entries.get(parent) {
+                Some(e) if e.meta.teammate.as_ref().is_some_and(|t| bots.contains(t)) => {
+                    return true;
+                }
                 Some(e) => meta = &e.meta,
                 None => return false,
             }

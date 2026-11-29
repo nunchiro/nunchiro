@@ -4180,9 +4180,22 @@
           "minimum": 0,
           "type": "integer"
         },
+        "bot": {
+          "description": "The bot (a teammate id) and model family the core knew the session as when it sat (`seated_as`): what a track\nrecord counts (`team::track`), never the seat's own word.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "briefed": {
           "description": "Slice h: its first prompt from the lead carried the notes it reads.",
           "type": "boolean"
+        },
+        "family": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "type": "string"
@@ -4287,6 +4300,12 @@
             "null"
           ]
         },
+        "fixes": {
+          "description": "Reviews that asked for changes, counted as each lands; and what the task touched (`team::track::kind_of`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "floor": {
           "description": "Ticket 1055 rule 2: a seat that does not write runs its role's own model, so the floor of its Builder's level\ncould not apply. One plain line.",
           "type": [
@@ -4303,6 +4322,12 @@
         },
         "id": {
           "type": "string"
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "lead": {
           "description": "The lead (team.rs teammate id) it was made for; a teammate id, so the task outlives the lead's session.",
@@ -7328,6 +7353,73 @@
       ],
       "type": "object"
     },
+    "Record": {
+      "description": "What one bot's work came to.",
+      "properties": {
+        "families": {
+          "additionalProperties": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Tasks it built per model family.",
+          "type": "object"
+        },
+        "found": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "passed": {
+          "description": "Of those, merged with the review passing and no fix round.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "places": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reviews": {
+          "description": "Tasks it reviewed, and of those the ones its review sent back for a fix.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/Row2"
+          },
+          "type": "array"
+        },
+        "since": {
+          "description": "When it first sat on a task (ms).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tasks": {
+          "description": "Tasks it built that closed, and the places they were in.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tasks",
+        "places",
+        "passed",
+        "reviews",
+        "found",
+        "families",
+        "rows"
+      ],
+      "type": "object"
+    },
     "RemoveStep": {
       "description": "V2-2d: the steps of an account remove, in order.",
       "enum": [
@@ -9668,6 +9760,13 @@
                 "string",
                 "null"
               ]
+            },
+            "records": {
+              "additionalProperties": {
+                "$ref": "#/$defs/Record"
+              },
+              "description": "Each bot's track record by id (`team::track`): counted by the core, no request writes it.",
+              "type": "object"
             },
             "teammates": {
               "items": {
@@ -15650,6 +15749,50 @@
         "name",
         "description",
         "source"
+      ],
+      "type": "object"
+    },
+    "Row2": {
+      "description": "One bot's tasks of one kind on one model family.",
+      "properties": {
+        "done": {
+          "description": "Closed as merged or done.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dropped": {
+          "description": "Dropped.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "family": {
+          "description": "The model family it ran on (`family`).",
+          "type": "string"
+        },
+        "kind": {
+          "description": "What the tasks touched (`kind_of`).",
+          "type": "string"
+        },
+        "passed": {
+          "description": "Merged with its review passing and no fix round.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "small": {
+          "description": "Fewer than `SAMPLE_MIN` tasks.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "family",
+        "done",
+        "passed",
+        "dropped",
+        "small"
       ],
       "type": "object"
     },

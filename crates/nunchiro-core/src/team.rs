@@ -1773,18 +1773,7 @@ pub fn window(
     op: Op,
 ) -> Result<Reply, String> {
     let team = Team::open(home);
-    let listed_with = |teammates: Vec<Teammate>, made: Option<String>| {
-        let bots = team.bots()?;
-        Ok(Reply::Team {
-            records: track::of_bots(home, &bots),
-            teammates,
-            bots,
-            home: team.home(),
-            made,
-            coordinators: crate::ledger::Ledger::open(home).coordinator_map(),
-            gone: crate::ledger::Ledger::open(home).coordinators_gone(),
-        })
-    };
+    let listed_with = |teammates, made| track::team_reply(&team, home, teammates, made);
     let listed = |teammates: Vec<Teammate>| listed_with(teammates, None);
     match op {
         // Ticket 1130 C7: Quick setup on a Mac with no agent history starts the first session in this folder, before any

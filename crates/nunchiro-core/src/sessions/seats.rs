@@ -457,6 +457,22 @@ impl Sessions {
         Ok(status(self).as_deref() != Some("canceled"))
     }
     /// Ticket 990 slice g: what the registry knows about a session now, for a task's state word.
+    /// A seat recorded on a ledger task: the bot and model family the core knows it as (`team::track`), and the level
+    /// `task staff` opened it at.
+    pub(crate) fn seated(
+        &mut self,
+        ledger: &crate::ledger::Ledger,
+        session: &str,
+        level: Option<crate::team::Level>,
+    ) -> Result<(), String> {
+        if let Some((bot, family)) = self.seat_bot(session) {
+            ledger.seated_as(session, bot.as_deref(), &family)?;
+        }
+        if let Some(level) = level {
+            self.role_seat_level(session, level)?;
+        }
+        Ok(())
+    }
     /// The bot (a teammate id) and model family the core knows session `id` as, for its ledger seat (`team::track`).
     pub(crate) fn seat_bot(&self, id: &str) -> Option<(Option<String>, String)> {
         let m = &self.entries.get(id)?.meta;

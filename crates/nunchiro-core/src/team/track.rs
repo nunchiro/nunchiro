@@ -209,6 +209,25 @@ pub(super) fn of_bots(home: &std::path::Path, bots: &[super::Bot]) -> BTreeMap<S
     )
 }
 
+/// The team list as the window gets it: the roster, the bots with their track records, and each place's coordinator.
+pub(super) fn team_reply(
+    team: &super::Team,
+    home: &std::path::Path,
+    teammates: Vec<super::Teammate>,
+    made: Option<String>,
+) -> Result<crate::api::Reply, String> {
+    let bots = team.bots()?;
+    Ok(crate::api::Reply::Team {
+        records: of_bots(home, &bots),
+        teammates,
+        bots,
+        home: team.home(),
+        made,
+        coordinators: crate::ledger::Ledger::open(home).coordinator_map(),
+        gone: crate::ledger::Ledger::open(home).coordinators_gone(),
+    })
+}
+
 /// A family as a person reads it.
 pub fn family_word(family: &str) -> String {
     match family {

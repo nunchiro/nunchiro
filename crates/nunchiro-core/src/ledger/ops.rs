@@ -1056,15 +1056,9 @@ pub(crate) fn serve(
                 ledger.seat_on(&task.id, session, &label, worktree.as_deref(), now, &|s| {
                     running.contains(s)
                 })?;
-            // The bot and model family the core knows the session as: what the track record counts.
-            let known = lock()?.seat_bot(session);
-            if let Some((bot, family)) = known {
-                ledger.seated_as(session, bot.as_deref(), &family)?;
-            }
-            // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
-            if let Some(level) = ask.level {
-                lock()?.role_seat_level(session, level)?;
-            }
+            // The bot and model family the core knows the session as (what the track record counts), and (look v9 B
+            // N-S3-6) the level `staff` opened the seat at, so its rows show the bars and what it runs.
+            lock()?.seated(&ledger, session, ask.level)?;
             vec![seated]
         }
         verdict @ ("pass" | "changes") => {

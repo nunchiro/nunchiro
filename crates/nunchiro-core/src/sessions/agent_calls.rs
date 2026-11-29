@@ -557,6 +557,14 @@ impl Sessions {
         }
         Ok(())
     }
+    /// A start takes a staffing note (`take_staffed`) only from a session this core holds, the one that planned it: a
+    /// caller the core does not hold (the user, an outside token, a session relayed from another Mac) never takes one.
+    pub(super) fn start_takes_note(&self, task: &str, launch: &Launch, caller: &str) -> bool {
+        let (label, kind, args) = (&launch.start.label, launch.start.kind, &launch.start.args);
+        self.entries.contains_key(caller)
+            && !crate::roles::of(&self.home, label).1
+            && crate::ledger::take_staffed(task, label, kind, args, queue::now_ms(), Some(caller))
+    }
     /// An agent start in a task's worktree (`in_task`), whoever's side starts it: one writer per task and the hidden
     /// safety limit. A seat is read-only only when its launch is (`roles::read_only_args`), or when the core staffed it
     /// from a role that does not write (`take_staffed`): never by its name alone. Whether it is read-only.
@@ -568,14 +576,8 @@ impl Sessions {
         caller: &str,
     ) -> Result<bool, String> {
         let label = &launch.start.label;
-        // The starting session, or none for the user or the core itself (a caller that is no session).
-        let by = self.entries.contains_key(caller).then_some(caller);
         let read_only = crate::roles::launched_read_only(launch.start.kind, &launch.start.args)
-            || in_task.is_some_and(|(t, _)| {
-                let (kind, args) = (launch.start.kind, &launch.start.args);
-                !crate::roles::of(&self.home, label).1
-                    && crate::ledger::take_staffed(&t.id, label, kind, args, queue::now_ms(), by)
-            });
+            || in_task.is_some_and(|(t, _)| self.start_takes_note(&t.id, launch, caller));
         let Some((task, cwd)) = in_task else {
             return Ok(read_only);
         };

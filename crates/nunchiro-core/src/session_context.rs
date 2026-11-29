@@ -188,6 +188,27 @@ pub(crate) fn reply(home: &Path, registry: &Mutex<Sessions>, id: &str, refresh: 
         reply
     }))
 }
+/// The context fill (used and window tokens) the coordinator's context handover acts on: only a window the agent itself
+/// reported. A Claude session's window is the one its status line said; with none yet (the first message after a
+/// core restart) the model table may name a smaller window than the session has, so there is no reading.
+pub(crate) fn sure_fill(home: &Path, registry: &Mutex<Sessions>, id: &str) -> Option<(u64, u64)> {
+    let kind = registry.lock().ok()?.context_target(id)?.kind;
+    if kind == AgentKind::Claude && told(id).is_none() {
+        return None;
+    }
+    sure(kind, told(id), reply(home, registry, id, false).ok()?)
+}
+/// `sure_fill`'s rule on a context reply: a Claude window only as its status line told it (`told`).
+fn sure(kind: AgentKind, told: Option<u64>, reply: Reply) -> Option<(u64, u64)> {
+    match reply {
+        Reply::SessionContext { used, window, .. }
+            if kind != AgentKind::Claude || told.is_some() =>
+        {
+            Some((used, window))
+        }
+        _ => None,
+    }
+}
 /// The context and model the last `TAIL` bytes of a Codex rollout name; a cut first line is skipped. The file itself is
 /// never a link and never a FIFO or device (it would block or point elsewhere); its folders may be links, as the
 /// owner's `~/.codex/sessions` is (security look, wave 8).
@@ -202,10 +223,26 @@ fn codex_tail(path: &Path) -> Option<(Option<Context>, Option<Seen>)> {
         return None;
     }
     let len = meta.len();
+    // The same file unchanged since the last read (device, inode, size, change time): its last answer, so a linked
+    // sessions folder (which the stat cache of `read_cached` never reaches) is not read again every pass.
+    let stamp = (meta.dev(), meta.ino(), len, meta.mtime(), meta.mtime_nsec());
+    type Tail = (Option<Context>, Option<Seen>);
+    static TAILS: Mutex<Vec<((u64, u64, u64, i64, i64), Tail)>> = Mutex::new(Vec::new());
+    if let Some((_, seen)) = TAILS.lock().ok()?.iter().find(|(s, _)| *s == stamp) {
+        return Some(seen.clone());
+    }
     file.seek(SeekFrom::Start(len.saturating_sub(TAIL))).ok()?;
     let mut tail = vec![];
     file.take(TAIL).read_to_end(&mut tail).ok()?;
-    Some((parse(&tail, true), model(&tail, true)))
+    let read = (parse(&tail, true), model(&tail, true));
+    if let Ok(mut tails) = TAILS.lock() {
+        tails.retain(|((dev, ino, ..), _)| (*dev, *ino) != (stamp.0, stamp.1));
+        if tails.len() == MAX_CACHE {
+            tails.remove(0);
+        }
+        tails.push((stamp, read.clone()));
+    }
+    Some(read)
 }
 
 fn read_cached(
@@ -1059,6 +1096,29 @@ mod tests {
         ));
         assert!(matches!(reply_of(fill, None, None), Reply::Unknown));
         assert_eq!(told("t1048-other"), None);
+    }
+    /// The coordinator's context handover acts only on a window the agent reported: a Claude session with no status-line
+    /// window yet (after a core restart, a 1M session would read ~85% of the 200k table) gives no reading; Codex's
+    /// rollout names its own window.
+    #[test]
+    fn the_context_handover_reads_only_a_reported_window() {
+        let at = |window| Reply::SessionContext {
+            used: 170_000,
+            window,
+            model: None,
+            effort: None,
+            breakdown: None,
+        };
+        assert_eq!(sure(AgentKind::Claude, None, at(200_000)), None);
+        assert_eq!(
+            sure(AgentKind::Claude, Some(1_000_000), at(1_000_000)),
+            Some((170_000, 1_000_000))
+        );
+        assert_eq!(
+            sure(AgentKind::Codex, None, at(200_000)),
+            Some((170_000, 200_000))
+        );
+        assert_eq!(sure(AgentKind::Codex, None, Reply::Unknown), None);
     }
     #[test]
     fn usage_counts_input_and_cache_partial_line_and_bad_store() {

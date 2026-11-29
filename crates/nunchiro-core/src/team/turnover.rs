@@ -402,9 +402,34 @@ pub(crate) fn due(
     out
 }
 
-/// The coordinators whose context is at or past their place's `context_handover` (`fill`: used and window tokens, by
-/// seat), between turns, with no card up, no handover on its way and no merge card waiting in the place: (place, seat,
-/// percent). `last`: when each place last handed over on its context.
+/// The coordinators the context rule may act on now, before any context is read: the place's rule is on, and its
+/// coordinator is between turns, with no card up, no handover on its way and no merge card waiting in the place.
+/// (place, seat).
+pub(crate) fn context_candidates(
+    sessions: &crate::sessions::Sessions,
+    places: &[PathBuf],
+    at: impl Fn(&Path) -> u32,
+) -> Vec<(PathBuf, String)> {
+    let busy = |key: &str| HANDING.lock().map_or(true, |on| on.contains(key));
+    let merging = |place: &Path| {
+        sessions.queue.owner_items().iter().any(
+            |i| matches!(&i.owner, Some(crate::queue::OwnerAsk::Merge { place: p, .. }) if p == place),
+        )
+    };
+    places
+        .iter()
+        .filter(|place| at(place) > 0 && !merging(place))
+        .filter_map(|place| {
+            let key = sessions.coordinator_key(place).filter(|k| !busy(k))?;
+            let seat = sessions.seat_of(&key)?;
+            let free = sessions.seat_idle(&seat) && shown(sessions.home(), &seat).is_none();
+            free.then(|| (place.clone(), seat))
+        })
+        .collect()
+}
+
+/// Of `context_candidates`, those whose context (`fill`: used and window tokens, by seat) is at or past their place's
+/// `context_handover` and whose place last handed over on its context (`last`) long enough ago: (place, seat, percent).
 pub(crate) fn context_due(
     sessions: &crate::sessions::Sessions,
     places: &[PathBuf],
@@ -413,66 +438,78 @@ pub(crate) fn context_due(
     last: impl Fn(&Path) -> Option<u64>,
     now: u64,
 ) -> Vec<(PathBuf, String, u64)> {
-    let busy = |key: &str| HANDING.lock().map_or(true, |on| on.contains(key));
-    let merging = |place: &Path| {
-        sessions.queue.owner_items().iter().any(
-            |i| matches!(&i.owner, Some(crate::queue::OwnerAsk::Merge { place: p, .. }) if p == place),
-        )
-    };
-    let mut out = vec![];
-    for place in places {
-        let Some(key) = sessions.coordinator_key(place).filter(|k| !busy(k)) else {
-            continue;
-        };
-        let Some(seat) = sessions.seat_of(&key) else {
-            continue;
-        };
-        let Some((used, window)) = fill(&seat) else {
-            continue;
-        };
-        let ready = context_ready(used, window, at(place), last(place), now);
-        if let Some(pct) = ready.filter(|_| {
-            sessions.seat_idle(&seat) && shown(sessions.home(), &seat).is_none() && !merging(place)
-        }) {
-            out.push((place.clone(), seat, pct));
-        }
-    }
-    out
+    context_candidates(sessions, places, &at)
+        .into_iter()
+        .filter_map(|(place, seat)| {
+            let (used, window) = fill(&seat)?;
+            let pct = context_ready(used, window, at(&place), last(&place), now)?;
+            Some((place, seat, pct))
+        })
+        .collect()
 }
 
-/// `context_due` of this core: each coordinator's fill read off the registry lock (`session_context`), then its
-/// handover started, said once in the room, and the place's time kept.
+/// A context handover that ended before any card of its own appeared (its seat still shows the placeholder ask, or
+/// nothing): the place's time is cleared so the next pass may try again, the placeholder goes, and the room says so.
+pub(crate) fn context_not_done(home: &Path, place: &Path, seat: &str, why: &str) {
+    if !matches!(shown(home, seat), None | Some(Turnover::Asking { .. })) {
+        return;
+    }
+    with(home, |d| d.context_at.remove(place));
+    show(home, seat, None);
+    let line = format!(
+        "The context handover did not happen ({why}); Nunchiro tries it again on a later pass."
+    );
+    let note = crate::advance::team_note(&line, Some(seat));
+    if let Err(e) = crate::room::Log::open(home, place).team(seat, line, note) {
+        eprintln!("coordinator turnover: room line not written: {e}");
+    }
+}
+
+/// Tests: sets the place's last context handover (`Some`) and returns it as it is (`None` only reads).
+#[cfg(test)]
+pub(crate) fn test_context_at(home: &Path, place: &Path, at: Option<u64>) -> Option<u64> {
+    with(home, |d| {
+        if let Some(at) = at {
+            d.context_at.insert(place.to_path_buf(), at);
+        }
+        d.context_at.get(place).copied()
+    })
+}
+#[cfg(test)]
+pub(crate) fn test_show(home: &Path, session: &str, turnover: Option<Turnover>) {
+    show(home, session, turnover)
+}
+
+/// `context_due` of this core: the coordinators the rule may act on found first, then only their context read off
+/// the registry lock (`session_context::sure_fill`), then each handover started, said once in the room, and the place's
+/// time kept.
 fn watch_context(
     registry: &std::sync::Arc<Mutex<crate::sessions::Sessions>>,
     home: &Path,
     places: &[PathBuf],
 ) {
-    let seats: Vec<String> = match registry.lock() {
-        Ok(s) => places
-            .iter()
-            .filter_map(|p| s.coordinator_key(p))
-            .filter_map(|k| s.seat_of(&k))
-            .collect(),
+    let ledger = crate::ledger::Ledger::open(home);
+    let at = |p: &Path| ledger.place(p).context_handover;
+    let seats = match registry.lock() {
+        Ok(s) => context_candidates(&s, places, at),
         Err(_) => return,
     };
     let fills: BTreeMap<String, (u64, u64)> = seats
         .into_iter()
-        .filter_map(
-            |seat| match crate::session_context::reply(home, registry, &seat, false) {
-                Ok(crate::api::Reply::SessionContext { used, window, .. }) => {
-                    Some((seat, (used, window)))
-                }
-                _ => None,
-            },
-        )
+        .filter_map(|(_, seat)| {
+            let fill = crate::session_context::sure_fill(home, registry, &seat)?;
+            Some((seat, fill))
+        })
         .collect();
-    let ledger = crate::ledger::Ledger::open(home);
+    if fills.is_empty() {
+        return;
+    }
     let now = crate::queue::now_ms();
     let due = match registry.lock() {
         Ok(sessions) => context_due(
             &sessions,
             places,
-            |p| ledger.place(p).context_handover,
+            at,
             |seat| fills.get(seat).copied(),
             |p| with(home, |d| d.context_at.get(p).copied()),
             now,
@@ -493,17 +530,23 @@ fn watch_context(
             .map(|s| s.queue.attention(&seat).completion_seq)
             .unwrap_or(0);
         show(home, &seat, Some(Turnover::Asking { turn, asked: now }));
-        let registry = registry.clone();
+        let (registry, home2, place2, seat2) = (
+            registry.clone(),
+            home.to_path_buf(),
+            place.clone(),
+            seat.clone(),
+        );
         let spawned = std::thread::Builder::new()
             .name("turnover".into())
             .spawn(move || {
-                if let Err(e) = run(&registry, &place, How::Context, WAIT) {
-                    eprintln!("coordinator context handover for {}: {e}", place.display());
+                if let Err(e) = run(&registry, &place2, How::Context, WAIT) {
+                    eprintln!("coordinator context handover for {}: {e}", place2.display());
+                    context_not_done(&home2, &place2, &seat2, &e);
                 }
             });
         if let Err(e) = spawned {
             eprintln!("coordinator turnover: no thread ({e})");
-            show(home, &seat, None);
+            context_not_done(home, &place, &seat, "no thread");
         }
     }
 }

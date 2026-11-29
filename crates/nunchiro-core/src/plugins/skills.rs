@@ -249,10 +249,12 @@ pub(crate) fn test_plugin(home: &Path, md: &str, approve: bool) -> PathBuf {
 mod tests {
     use super::*;
 
+    type Plant = fn(&Path, &str);
+
     thread_local! {
         /// Runs before each folder of the copy is made ("" the build folder itself, then `skills`, ...): a link
         /// planted in that gap.
-        pub(super) static GAP: std::cell::Cell<Option<fn(&Path, &str)>> = const { std::cell::Cell::new(None) };
+        pub(super) static GAP: std::cell::Cell<Option<Plant>> = const { std::cell::Cell::new(None) };
         /// The level `plant` puts its link at.
         static LEVEL: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
     }

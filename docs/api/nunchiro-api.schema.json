@@ -540,6 +540,18 @@
             "on": {
               "$ref": "#/$defs/Source"
             },
+            "provider": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Provider"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Who signs a webhook trigger's requests."
+            },
             "run": {
               "$ref": "#/$defs/ScheduleRun"
             },
@@ -556,6 +568,27 @@
             "name",
             "on",
             "run"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Sets the provider of a webhook trigger; then only its header is taken.",
+          "properties": {
+            "do": {
+              "const": "provider",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "provider": {
+              "$ref": "#/$defs/Provider"
+            }
+          },
+          "required": [
+            "do",
+            "name",
+            "provider"
           ],
           "type": "object"
         },
@@ -6721,6 +6754,31 @@
       "type": "object"
     },
     "Provider": {
+      "description": "Who signs a webhook trigger's requests: only that provider's header and checks are taken. A trigger made before\nit has none and takes any of them (`webhook.rs` refuses another provider's signed bytes on the raw-body path).",
+      "oneOf": [
+        {
+          "const": "github",
+          "description": "`X-Hub-Signature-256`.",
+          "type": "string"
+        },
+        {
+          "const": "slack",
+          "description": "`X-Slack-Signature` within five minutes of `X-Slack-Request-Timestamp`.",
+          "type": "string"
+        },
+        {
+          "const": "linear",
+          "description": "`Linear-Signature`, the body's `webhookTimestamp` within a minute.",
+          "type": "string"
+        },
+        {
+          "const": "plain",
+          "description": "`X-Nunchiro-Secret` (a relay).",
+          "type": "string"
+        }
+      ]
+    },
+    "Provider2": {
       "properties": {
         "account": {
           "description": "The signed-in name; for git, which has no sign-in, the path it was found at.",
@@ -8612,7 +8670,7 @@
           "properties": {
             "providers": {
               "items": {
-                "$ref": "#/$defs/Provider"
+                "$ref": "#/$defs/Provider2"
               },
               "type": "array"
             },
@@ -17040,7 +17098,7 @@
         },
         "mac": {
           "default": "",
-          "description": "HMAC of name, on, run, mode, secret and github under `schedule.key`.",
+          "description": "HMAC of name, on, run, mode, secret, github and provider under `schedule.key`.",
           "type": "string"
         },
         "mode": {
@@ -17056,6 +17114,17 @@
         },
         "paused": {
           "type": "boolean"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Provider"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A webhook trigger's provider; none on one made before providers."
         },
         "run": {
           "$ref": "#/$defs/ScheduleRun"

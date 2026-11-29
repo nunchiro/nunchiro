@@ -540,6 +540,18 @@
             "on": {
               "$ref": "#/$defs/Source"
             },
+            "provider": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Provider"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Who signs a webhook trigger's requests."
+            },
             "run": {
               "$ref": "#/$defs/ScheduleRun"
             },
@@ -556,6 +568,27 @@
             "name",
             "on",
             "run"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Sets the provider of a webhook trigger; then only its header is taken.",
+          "properties": {
+            "do": {
+              "const": "provider",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "provider": {
+              "$ref": "#/$defs/Provider"
+            }
+          },
+          "required": [
+            "do",
+            "name",
+            "provider"
           ],
           "type": "object"
         },
@@ -1020,6 +1053,13 @@
           "default": false,
           "description": "v1b-33: a `read` entry covers the user's whole home (`home_wide` against the core's HOME); the sheet warns.",
           "type": "boolean"
+        },
+        "skills": {
+          "description": "A plugin's skills with their SKILL.md text, so the user reads what will instruct Claude before the yes.",
+          "items": {
+            "$ref": "#/$defs/SkillText"
+          },
+          "type": "array"
         },
         "state": {
           "$ref": "#/$defs/ApprovalState"
@@ -3623,6 +3663,11 @@
         {
           "const": "labeled",
           "description": "An open issue or pull request has the label.",
+          "type": "string"
+        },
+        {
+          "const": "mentioned",
+          "description": "An open issue or pull request mentions the owner (`@me`), once each. Anyone can mention the owner on a public\nrepository, so such a trigger always asks first.",
           "type": "string"
         }
       ]
@@ -6449,6 +6494,13 @@
           },
           "type": "array"
         },
+        "skill": {
+          "description": "Skills for new Claude sessions: each names `skills/<name>/`, whose SKILL.md alone reaches them (`skills.rs`).",
+          "items": {
+            "$ref": "#/$defs/Skill"
+          },
+          "type": "array"
+        },
         "status": {
           "description": "Short items in the status bar; pressing one runs its command.",
           "items": {
@@ -6783,6 +6835,31 @@
       "type": "object"
     },
     "Provider": {
+      "description": "Who signs a webhook trigger's requests: only that provider's header and checks are taken. A trigger made before\nit has none and takes any of them (`webhook.rs` refuses another provider's signed bytes on the raw-body path).",
+      "oneOf": [
+        {
+          "const": "github",
+          "description": "`X-Hub-Signature-256`.",
+          "type": "string"
+        },
+        {
+          "const": "slack",
+          "description": "`X-Slack-Signature` within five minutes of `X-Slack-Request-Timestamp`.",
+          "type": "string"
+        },
+        {
+          "const": "linear",
+          "description": "`Linear-Signature`, the body's `webhookTimestamp` within a minute.",
+          "type": "string"
+        },
+        {
+          "const": "plain",
+          "description": "`X-Nunchiro-Secret` (a relay).",
+          "type": "string"
+        }
+      ]
+    },
+    "Provider2": {
       "properties": {
         "account": {
           "description": "The signed-in name; for git, which has no sign-in, the path it was found at.",
@@ -8674,7 +8751,7 @@
           "properties": {
             "providers": {
               "items": {
-                "$ref": "#/$defs/Provider"
+                "$ref": "#/$defs/Provider2"
               },
               "type": "array"
             },
@@ -16197,6 +16274,34 @@
       ],
       "type": "string"
     },
+    "Skill": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The folder under `skills/` and the `name` in its SKILL.md.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "SkillText": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ],
+      "type": "object"
+    },
     "SkipPermissions": {
       "description": "Bypass permissions (Claude `bypassPermissions`) for one session. `Unavailable`: Claude's Shift+Tab cycle has no such\nmode (the session was not launched with the flags that list it); `Available`: pickable; `Disabled`: Claude's own\nsettings turn it off (`permissions.disableBypassPermissionsMode`); `NeedsSetting`: not in this session's cycle and the\nstored choice is Ask, so a new session would not have it either.",
       "enum": [
@@ -17206,7 +17311,7 @@
         },
         "mac": {
           "default": "",
-          "description": "HMAC of name, on, run, mode, secret and github under `schedule.key`.",
+          "description": "HMAC of name, on, run, mode, secret, github and provider under `schedule.key`.",
           "type": "string"
         },
         "mode": {
@@ -17222,6 +17327,17 @@
         },
         "paused": {
           "type": "boolean"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Provider"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A webhook trigger's provider; none on one made before providers."
         },
         "run": {
           "$ref": "#/$defs/ScheduleRun"
@@ -18222,7 +18338,7 @@
       "type": "object"
     }
   },
-  "$id": "https://raw.githubusercontent.com/develku/nunchiro/main/docs/api/nunchiro-api.schema.json",
+  "$id": "https://raw.githubusercontent.com/nunchiro/nunchiro/main/docs/api/nunchiro-api.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "anyOf": [
     {

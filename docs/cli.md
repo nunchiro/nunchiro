@@ -212,14 +212,16 @@ the tree of projects and the layout, schedules, the rules in force (`ledger.json
 memory (`team/`) and the decisions record (`project-notes/`). It reads files only and works with the core running or
 stopped. Tokens, account sign-ins and their folders, signing keys, webhook secrets, approvals, open cards and settings
 stay home; `left_out` in the file names each one with why, and every other file of the home as runtime state. Words
-shaped like a secret in the carried text are replaced with `[redacted:…]` and counted in `masked`. A session row loses
-its account, its live record (session token hash, holder) and what only a running session has; a running one is written
+shaped like a secret in every carried file but the tree and layout are replaced with `[redacted:…]` and counted in `masked`. A session row loses
+its account, its live record (session token hash, holder), the permission mode it ran in and what only a running
+session has; a running one is written
 as resumable (or exited when it has no conversation).
 
 ### `nunchiro import <file>`
 Writes an export into a fresh home (`NUNCHIRO_HOME` set to a new folder): it refuses a home that already holds any of the
 carried files, any path an export does not carry, and a home a core runs on, and holds the core's lock while the files
-land. Schedules are signed again with the new home's key and come in switched off; sign in to your accounts again.
+land. Every file is cleaned again as an export cleans it (a hand-made file is never trusted), each file is held
+to the export's size limit, and a failed import removes every path it made. Schedules are signed again with the new home's key and come in switched off; sign in to your accounts again.
 Imported bot memory lines read as `from: unknown`, since this core did not write them. Past conversations of `claude`
 and `codex` come in through first-run Import instead.
 

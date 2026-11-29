@@ -12,7 +12,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
     os::unix::fs::OpenOptionsExt,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
 const VERSION: u32 = 1;
@@ -53,14 +53,22 @@ const KEPT: [(&str, &str); 11] = [
     ),
 ];
 /// Fields of a session row that stay home: its account folder and label, and what only a running session has.
-const SESSION_KEPT: [&str; 6] = [
+const SESSION_KEPT: [&str; 11] = [
     "config_dir",
     "account",
     "pending",
     "send_queue",
     "send_log",
     "attention",
+    // The mode a run had (a bypass one too) is chosen again at its next start, never carried.
+    "ran_mode",
+    "home_mode",
+    "permission_mode",
+    "account_tab",
+    "no_history",
 ];
+/// Carried as they are: names and paths only, and masking inside TOML quotes could break them.
+const UNMASKED: [&str; 2] = ["tree.toml", "layout.toml"];
 const FILE_MAX: u64 = 16 << 20;
 const TOTAL_MAX: usize = 64 << 20;
 
@@ -208,15 +216,19 @@ fn read_text(path: &Path, rel: &str, left: &mut Vec<Left>) -> Result<Option<Stri
 }
 
 /// The text as carried and how many words were masked: JSON string by string (a session row also loses what stays
-/// home), Markdown as text, and TOML as it is (names and paths only; masking inside quotes could break it).
+/// home), every other file as text, the tree and layout as they are. Export and import both run it.
 fn clean(rel: &str, text: String) -> Result<(String, usize), String> {
-    if rel.ends_with(".md") {
-        return Ok(crate::team::mask_secrets(&text));
-    }
-    if !rel.ends_with(".json") {
+    if UNMASKED.contains(&rel) {
         return Ok((text, 0));
     }
-    let mut value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let value = rel
+        .ends_with(".json")
+        .then(|| serde_json::from_str::<Value>(&text));
+    let mut value = match value {
+        Some(Ok(value)) => value,
+        Some(Err(e)) if rel == "sessions.json" => return Err(e.to_string()),
+        _ => return Ok(crate::team::mask_secrets(&text)),
+    };
     if rel == "sessions.json" {
         sessions_out(&mut value);
     }
@@ -269,7 +281,8 @@ fn mask(value: &mut Value) -> usize {
     }
 }
 
-/// Only a fresh home: nothing it would write is there yet, and no core runs on it while the files land.
+/// Only a fresh home: nothing it would write is there yet, and no core runs on it while the files land. Every file is
+/// cleaned again as an export would (a hand-made file is never trusted), and a failed import removes what it wrote.
 pub(crate) fn import(home: &Path, from: &Path) -> Result<String, String> {
     let mut bytes = Vec::new();
     fs::File::open(from)
@@ -283,11 +296,42 @@ pub(crate) fn import(home: &Path, from: &Path) -> Result<String, String> {
             export.nunchiro_export
         ));
     }
-    for rel in export.files.keys() {
-        if !carried(rel) {
+    let mut files = BTreeMap::new();
+    for (rel, text) in export.files {
+        if !carried(&rel) {
             return Err(format!("{rel:?} is not a file an export carries"));
         }
+        if text.len() as u64 > FILE_MAX {
+            return Err(format!("{rel} is over {} MiB", FILE_MAX >> 20));
+        }
+        let (text, _) = clean(&rel, text).map_err(|e| format!("{rel}: {e}"))?;
+        files.insert(rel, text);
     }
+    let mut made = Vec::new();
+    let written = land(home, &files, &mut made);
+    if written.is_err() {
+        for path in made.iter().rev() {
+            let _ = fs::remove_file(path).or_else(|_| fs::remove_dir(path));
+        }
+    }
+    Ok(format!(
+        "imported {} files into {}; {} schedules switched off until you turn them on; sign in to your accounts again",
+        files.len(),
+        home.display(),
+        written?
+    ))
+}
+
+/// Writes the files under the core's lock, each path it makes recorded in `made` (oldest first); the schedule count.
+fn land(
+    home: &Path,
+    files: &BTreeMap<String, String>,
+    made: &mut Vec<PathBuf>,
+) -> Result<usize, String> {
+    note(home.to_path_buf(), made);
+    store::private_dir(home)?;
+    note(home.join("core.lock"), made);
+    let _lock = lock(home)?;
     for name in FILES.iter().chain(DIRS.iter()) {
         if home.join(name).symlink_metadata().is_ok() {
             return Err(format!(
@@ -296,19 +340,18 @@ pub(crate) fn import(home: &Path, from: &Path) -> Result<String, String> {
             ));
         }
     }
-    store::private_dir(home)?;
-    let _lock = lock(home)?;
-    // The checked files first, so a refused one leaves nothing else behind.
-    let files = &export.files;
+    // The checked files first, so a refused one stops the import before the rest.
     if let Some(text) = files.get("sessions.json") {
+        note(home.join("sessions.json"), made);
         store::atomic_write(&home.join("sessions.json"), text.as_bytes())?;
-        if let Err(e) = store::load_all(home) {
-            let _ = fs::remove_file(home.join("sessions.json"));
-            return Err(format!("sessions.json did not load: {e}"));
-        }
+        store::load_all(home).map_err(|e| format!("sessions.json did not load: {e}"))?;
     }
     let schedules = match files.get("schedules.json") {
-        Some(text) => crate::schedule::restore(home, text.as_bytes())?,
+        Some(text) => {
+            note(home.join("schedule.key"), made);
+            note(home.join("schedules.json"), made);
+            crate::schedule::restore(home, text.as_bytes())?
+        }
         None => 0,
     };
     for (rel, text) in files
@@ -316,16 +359,29 @@ pub(crate) fn import(home: &Path, from: &Path) -> Result<String, String> {
         .filter(|(r, _)| !["sessions.json", "schedules.json"].contains(&r.as_str()))
     {
         let path = home.join(rel);
-        if let Some(parent) = path.parent().filter(|p| *p != home) {
-            fs::create_dir_all(parent).map_err(|e| format!("{rel}: {e}"))?;
+        let mut dirs: Vec<&Path> = path
+            .ancestors()
+            .skip(1)
+            .take_while(|d| *d != home)
+            .collect();
+        dirs.reverse();
+        for d in dirs {
+            if d.symlink_metadata().is_err() {
+                fs::create_dir(d).map_err(|e| format!("{rel}: {e}"))?;
+                made.push(d.to_path_buf());
+            }
         }
+        note(path.clone(), made);
         store::atomic_write(&path, text.as_bytes()).map_err(|e| format!("{rel}: {e}"))?;
     }
-    Ok(format!(
-        "imported {} files into {}; {schedules} schedules switched off until you turn them on; sign in to your accounts again",
-        files.len(),
-        home.display()
-    ))
+    Ok(schedules)
+}
+
+/// Records a path the import is about to make (one already there is never removed).
+fn note(path: PathBuf, made: &mut Vec<PathBuf>) {
+    if path.symlink_metadata().is_err() {
+        made.push(path);
+    }
 }
 
 /// One of `FILES`, or a file under one of `DIRS`, with plain names only.

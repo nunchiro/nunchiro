@@ -222,3 +222,96 @@ fn import_refuses_a_path_outside_the_carried_files() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+fn crafted(dir: &Path, files: Value) -> PathBuf {
+    let file = dir.join(format!(
+        "crafted-{}.json",
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    let export = json!({"nunchiro_export": 1, "files": files, "left_out": [], "masked": 0});
+    fs::write(&file, export.to_string()).unwrap();
+    file
+}
+
+fn session_row(project: &Path) -> Value {
+    json!({"id": "s1", "kind": "claude", "project": project, "cwd": project, "label": "mine", "state": "running",
+        "agent_session_id": "c0ffee00-0000-4000-8000-000000000002", "agent_version": null, "untested": false,
+        "pid": 7, "ran_mode": "bypassPermissions", "home_mode": "full", "permission_mode": "bypassPermissions",
+        "account_tab": true, "no_history": true, "config_dir": "/tmp/elsewhere/accounts/claude/x", "account": "x",
+        "send_log": [{"text": "hi"}]})
+}
+
+/// A hand-made file is cleaned as an export would be: no live record to reattach, no mode or account carried.
+#[test]
+fn import_cleans_a_crafted_session_store() {
+    let dir = dir("crafted");
+    let socket = dir.join("holder.sock");
+    let sessions = json!({"version": 2, "sessions": [session_row(&dir)],
+        "live": {"s1": {"token_sha256": "b".repeat(64), "holder": {"socket": socket}}}});
+    let file = crafted(&dir, json!({"sessions.json": sessions.to_string()}));
+    let home = dir.join("home");
+    import(&home, &file).unwrap();
+    let text = fs::read_to_string(home.join("sessions.json")).unwrap();
+    for gone in [
+        "live",
+        "token_sha256",
+        "holder.sock",
+        "ran_mode",
+        "home_mode",
+        "permission_mode",
+        "bypassPermissions",
+        "account_tab",
+        "no_history",
+        "config_dir",
+        "elsewhere",
+        "send_log",
+    ] {
+        assert!(!text.contains(gone), "{gone} is not imported: {text}");
+    }
+    let (rows, live, ..) = crate::store::load_all(&home).unwrap();
+    assert!(live.is_empty());
+    assert_eq!(
+        (rows[0].state, rows[0].pid),
+        (crate::api::SessionState::Resumable, None)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A refused import removes every path it made, so the same home takes the next try.
+#[test]
+fn a_failed_import_leaves_nothing_and_an_oversized_entry_is_refused() {
+    let dir = dir("failed");
+    let sessions = json!({"version": 2, "sessions": [session_row(&dir)]}).to_string();
+    let file = crafted(
+        &dir,
+        json!({"sessions.json": sessions, "schedules.json": "{\"version\": 9}",
+        "team/bot1/SOUL.md": "kind"}),
+    );
+    let home = dir.join("home");
+    assert!(import(&home, &file).is_err());
+    assert!(!home.exists(), "nothing is left of a failed import");
+    let kept = dir.join("kept");
+    fs::create_dir(&kept).unwrap();
+    fs::write(kept.join("mine.txt"), "the user's").unwrap();
+    assert!(import(&kept, &file).is_err());
+    let left: Vec<_> = fs::read_dir(&kept)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(left, ["mine.txt"], "only what was there before stays");
+    let good = crafted(
+        &dir,
+        json!({"sessions.json": json!({"version": 2, "sessions": [session_row(&dir)]}).to_string()}),
+    );
+    import(&home, &good).unwrap();
+
+    let big = crafted(
+        &dir,
+        json!({"team/bot1/MEMORY.md": "x".repeat(FILE_MAX as usize + 1)}),
+    );
+    let fresh = dir.join("fresh");
+    assert!(import(&fresh, &big).unwrap_err().contains("is over"));
+    assert!(!fresh.exists());
+    let _ = fs::remove_dir_all(&dir);
+}

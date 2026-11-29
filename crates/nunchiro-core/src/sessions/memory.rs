@@ -43,6 +43,28 @@ impl Sessions {
         }
     }
 
+    /// A seat's forget for `chat::recall::serve`: the bot's memory and the one line the words name, not deleted yet.
+    /// The search index goes first, off the registry's lock, and the line after it, so a forget that fails part way
+    /// runs again.
+    pub(crate) fn memory_to_forget(
+        &self,
+        caller: &crate::grants::Caller,
+        request: &Request,
+    ) -> Result<(crate::team::Memory, String), String> {
+        let Request::BotMemory { text, .. } = request else {
+            return Err("not a memory request".into());
+        };
+        let bot = self
+            .bot_of(&caller.id)
+            .ok_or("memory belongs to a bot: only a bot's seat reads or writes it")?;
+        if self.read_outside(&caller.id).is_some() {
+            return Err(FORGET_MARKED.into());
+        }
+        let memory = crate::team::Team::open(&self.home).bot_memory(&bot)?;
+        let line = memory.resolve(text)?;
+        Ok((memory, line))
+    }
+
     pub(super) fn memory_op(
         &mut self,
         caller: &crate::grants::Caller,
@@ -70,7 +92,7 @@ impl Sessions {
             "forget" if self.read_outside(&caller.id).is_some() => {
                 return Err(FORGET_MARKED.into());
             }
-            "forget" => format!("Forgotten everywhere: {}", memory.forget(text)?),
+            "forget" => format!("{}{}", crate::chat::recall::FORGOTTEN, memory.forget(text)?),
             "add" => {
                 let from = self.read_outside(&caller.id).unwrap_or(if *from_user {
                     Source::You
@@ -179,10 +201,11 @@ impl Sessions {
 }
 
 /// A Claude seat's deny rules for the files only the core writes: every bot's memory index and topic files, USER.md,
-/// the core's memory records, the approved plugin skills copy new sessions load, and the SOUL.md of every bot whose
-/// first chat is over (the owner edits it on the Bots page). Each rule has a twin that matches any case, as
-/// `folder_permissions`. A character of the home's path that the rule syntax could read as a pattern is matched by `?`,
-/// so the rules still cover the files (and at most a look-alike path beside them), never drop.
+/// the core's memory records, the search index of past conversations (not read either), the approved plugin skills
+/// copy new sessions load, and the SOUL.md of every bot whose first chat is over (the owner edits it on the Bots page).
+/// Each rule has a twin that matches any case, as `folder_permissions`. A character of the home's path that the rule
+/// syntax could read as a pattern is matched by `?`, so the rules still cover the files (and at most a look-alike path
+/// beside them), never drop.
 pub(super) fn deny_memory(settings: &mut serde_json::Map<String, serde_json::Value>, home: &Path) {
     let path: String = home
         .to_string_lossy()
@@ -205,13 +228,23 @@ pub(super) fn deny_memory(settings: &mut serde_json::Map<String, serde_json::Val
         "team/*/memory/**",
         "team/USER.md",
         "memory-state/**",
+        crate::chat::recall::RULE,
         "plugin-skills/**",
     ]
     .map(String::from)
     .into_iter()
     .chain(souls)
     .flat_map(|p| [any_case(&p), p])
-    .map(|p| serde_json::Value::String(format!("Edit(/{path}/{p})")))
+    .map(|p| format!("Edit(/{path}/{p})"))
+    // The search index is read only through `nunchiro memory search`, which passes an outside mark on to the reader.
+    .chain(
+        [
+            any_case(crate::chat::recall::RULE),
+            crate::chat::recall::RULE.into(),
+        ]
+        .map(|p| format!("Read(/{path}/{p})")),
+    )
+    .map(serde_json::Value::String)
     .collect();
     let permissions = settings
         .entry("permissions")

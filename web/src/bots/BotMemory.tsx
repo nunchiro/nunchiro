@@ -1,12 +1,13 @@
 // A bot's memory (approved design: three layers; mockup round 1, frames 1 and 3): the bot page's Memory tab, and the
 // Bots view's Memory group for every bot. The core keeps the files (crates/nunchiro-core/src/team/memory.rs); the
 // window reads them through `bot_memory` and changes them with its `change`: Forget, Edit and Undo of a saved copy.
-import { useEffect, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useState, type FormEvent } from 'react';
 import type { CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import type { Key, T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { PLAIN } from '../plainText';
+import { ago } from '../board/WatchGrid';
 import { Row, Sec, Seg, Select, Switch } from '../settings/shell/Row';
 import { CoreFeatureClient, useCoreFeature } from '../settings/useFeatureSetting';
 import { kTokens, type TidyStats } from './NightTidyCard';
@@ -20,11 +21,13 @@ type Change = { do: 'forget'; text: string } | { do: 'edit'; text: string } | { 
 
 /** The Memory settings' key in the core's settings (`team::MEMORY_KEY`). */
 export const MEMORY_KEY = 'team.memory';
-export type MemorySettings = { keep_days: number; tidy: boolean; every: number; model: string; bots: Record<string, 'on' | 'off'> };
+export type MemorySettings = { keep_days: number; tidy: boolean; every: number; model: string; bots: Record<string, 'on' | 'off'>; search?: boolean };
 /** The core's defaults (team/memory.rs `Settings`): a stored value from an earlier build may lack the later fields. */
-const DEFAULTS: MemorySettings = { keep_days: 30, tidy: true, every: 1, model: 'haiku', bots: {} };
+const DEFAULTS: MemorySettings = { keep_days: 30, tidy: true, every: 1, model: 'haiku', bots: {}, search: true };
 const MODELS = ['haiku', 'sonnet'] as const; // tidy.rs MODELS
 const EVERY = ['1', '3', '7'] as const;
+/** `memory_search`: the index of past conversations (`chat::recall::Status`). */
+export type SearchStatus = { on: boolean; conversations: number; bytes: number; updated_ms: number };
 /** Index lines shown before "N more lines". */
 const SHOWN = 5;
 
@@ -212,6 +215,7 @@ export function MemoryRows({ t, core }: { t: T; core: CoreClient }) {
   useEffect(() => void core.request({ op: 'memory_tidy' }).then((r) => setStats((r as { stats: TidyStats }).stats), () => {}), [core]);
   const days = ['7', '30', '90'] as const;
   const save = (change: Partial<MemorySettings>) => void set({ ...settings, ...change });
+  const on = settings.search !== false;
   return (
     <Sec label={t('memory.settings')}>
       <Row
@@ -250,6 +254,12 @@ export function MemoryRows({ t, core }: { t: T; core: CoreClient }) {
         extra={stats && <p className="mem-stats dim" data-memory-stats>{t('memory.tidy.stats', { runs: stats.runs, tokens: kTokens(stats.tokens), off: stats.off })}</p>}
       />
       <Row
+        label={t('memory.search')}
+        desc={<SearchLine t={t} on={on} />}
+        setting={MEMORY_KEY}
+        control={<Switch setting="memorySearch" label={t('memory.search')} checked={on} onChange={(v) => void set({ ...settings, search: v })} />}
+      />
+      <Row
         label={t('memory.keep')}
         desc={t('memory.keep.desc')}
         setting={MEMORY_KEY}
@@ -280,5 +290,37 @@ function TidyChoice({ t, bot }: { t: T; bot: Bot }) {
       <Seg name={`memory-tidy-${bot.id}`} label={t('memory.tidy.choice', { name: bot.name })} value={choice} options={[['follow', t('memory.tidy.choice.follow')], ['on', t('memory.tidy.choice.on')], ['off', t('memory.tidy.choice.off')]]} onChange={pick} />
       <ErrorLine t={t} error={error} />
     </section>
+  );
+}
+
+/** Search past conversations: how big the index is, then what it holds and what off does. The core brings the index up
+ *  to date before it answers, so the line asks again whenever search is turned on. */
+function SearchLine({ t, on }: { t: T; on: boolean }) {
+  const core = useContext(CoreFeatureClient);
+  const [status, setStatus] = useState<SearchStatus | null>(null);
+  useEffect(() => {
+    let live = true;
+    setStatus(null);
+    void core?.request({ op: 'memory_search' }).then(
+      (r) => live && setStatus((r as { status: SearchStatus }).status),
+      () => live && setStatus(null),
+    );
+    return () => void (live = false);
+  }, [core, on]);
+  const mb = (status?.bytes ?? 0) / 1e6;
+  return (
+    <span className="mem-search-desc">
+      {on && (
+        <span className="mem-search-stats" data-memory-search-stats>
+          {!status
+            ? t('memory.search.reading')
+            : status.updated_ms === 0
+              ? t('memory.search.none')
+              : t(status.conversations === 1 ? 'memory.search.stats.one' : 'memory.search.stats', { n: status.conversations.toLocaleString(), size: mb < 10 ? mb.toFixed(1) : Math.round(mb).toLocaleString(), when: ago(t, Date.now() - status.updated_ms) })}
+        </span>
+      )}
+      <span>{t('memory.search.desc')}</span>
+      <span className="dim">{t('memory.search.limit')}</span>
+    </span>
   );
 }

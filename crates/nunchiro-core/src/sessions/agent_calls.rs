@@ -603,29 +603,38 @@ impl Sessions {
             && default.as_ref() != Some(&launch.account))
         .then(|| launch.account.clone())
         .flatten();
-        // Ticket 990 slice g: among the seats a lead's side starts, one writer per worktree. A resume continues a seat
-        // (`start` moves it); a shell is no seat.
+        // Ticket 990 slice g: among the seats in a task's worktrees, one writer per task. A resume continues a seat
+        // (`start` moves it, `Ledger::resume_free`); a shell is no seat.
         let ledger = crate::ledger::Ledger::open(&self.home);
         // After one Codex look: only a session that works for the task's own lead is its seat. Any session may start
         // one in any folder; one from another place gets no seat there (no review, no notes of that project).
         let lead = self.team_lead_of(&caller.id);
-        let seat_in = (launch.start.kind != AgentKind::Shell && launch.start.resume.is_none())
+        // One writer per task and the safety limit hold for every agent start in a task's worktree, whoever's side
+        // starts it; only the task's own lead's side gets a seat there.
+        let in_task = (launch.start.kind != AgentKind::Shell && launch.start.resume.is_none())
             .then(|| launch.cwd.clone())
-            .filter(|cwd| {
-                lead.is_some() && ledger.of_worktree(cwd).is_some_and(|t| t.lead == lead)
-            });
+            .and_then(|cwd| Some((ledger.of_worktree(&cwd)?, cwd)));
+        let seat_in = in_task
+            .as_ref()
+            .filter(|(t, _)| lead.is_some() && t.lead == lead)
+            .map(|(_, cwd)| cwd.clone());
         // A goal run's gate holds for a start in a task's worktree too, as for `task staff`.
         if let Some(task) = seat_in.as_deref().and_then(|cwd| ledger.of_worktree(cwd)) {
             crate::ledger::goal::seat_gate(&ledger.place(&task.place), queue::now_ms())?;
         }
-        if let Some(cwd) = &seat_in
-            && crate::roles::of(&self.home, &launch.start.label).1
-        {
-            ledger.writer_free(cwd, |s| self.entries.get(s).is_some_and(|e| e.agent_live()))?;
-        }
-        // The hidden safety limit of live seats in a place, also for a seat started by hand.
-        if let Some(task) = seat_in.as_deref().and_then(|cwd| ledger.of_worktree(cwd)) {
+        // A seat is read-only only when its launch is (`roles::read_only_args`), whatever its name says.
+        let read_only = crate::roles::launched_read_only(launch.start.kind, &launch.start.args);
+        if let Some((task, cwd)) = &in_task {
             let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+            if crate::roles::of(&self.home, &launch.start.label).1 || !read_only {
+                let free = ledger.writer_free(cwd, &live);
+                if let Err(e) = free {
+                    let place = task.place.clone();
+                    self.writer_refused(&place, &e);
+                    return Err(e);
+                }
+            }
+            // The hidden safety limit of live task seats in a place, also for a seat started by hand.
             crate::ledger::under_limit(&ledger.list()?, &task.place, &live, &|l: &str| {
                 self.seat_of(l)
             })?;
@@ -638,10 +647,14 @@ impl Sessions {
         let mut child = self.start(launch)?;
         if let Some(cwd) = &seat_in {
             let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
-            match ledger.seat(cwd, &child.id, &child.label, queue::now_ms(), &live) {
-                Ok(Some(task)) => crate::events::tasks(&task.place),
-                Ok(None) => {}
-                Err(e) => eprintln!("ledger seat not recorded: {e}"),
+            let seated = ledger.of_worktree(cwd).map(|t| {
+                let (now, label) = (queue::now_ms(), &child.label);
+                ledger.seat_as(&t.id, &child.id, label, Some(cwd), now, &live, read_only)
+            });
+            match seated {
+                Some(Ok(task)) => crate::events::tasks(&task.place),
+                None => {}
+                Some(Err(e)) => eprintln!("ledger seat not recorded: {e}"),
             }
         }
         self.grants

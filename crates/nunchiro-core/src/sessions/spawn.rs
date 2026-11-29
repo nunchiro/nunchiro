@@ -83,6 +83,14 @@ impl Sessions {
         }) {
             return Err("conversation is already running".into());
         }
+        // One writer per task: a resumed writer takes its seat back, so not while the task has another live writer.
+        let free = crate::ledger::Ledger::open(&self.home).resume_free(&prior_ids, &|s| {
+            self.entries.get(s).is_some_and(|e| e.agent_live())
+        });
+        if let Err(e) = free {
+            self.writer_refused(&project, &e);
+            return Err(e);
+        }
         // v1b-07: the artifact folder; a resumed conversation keeps the one of the run it continues.
         let artifacts = (start.kind != AgentKind::Shell)
             .then(|| -> Result<(Option<String>, PathBuf), String> {

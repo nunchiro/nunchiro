@@ -905,6 +905,11 @@ pub(crate) fn pass(
                     note(home, &task.place, &lead, act, None);
                 }
                 Err(e) => {
+                    // The safety limit reached since the plan (a lost race): a later pass plans it again, no try.
+                    let e = match crate::ledger::at_limit(&e) {
+                        true => format!("skipped: {e}"),
+                        false => e,
+                    };
                     // A memory hold has its own once-per-task line (`pressure::check_once`).
                     if !e
                         .strip_prefix("skipped: ")

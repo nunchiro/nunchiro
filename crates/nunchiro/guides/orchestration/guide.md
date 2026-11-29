@@ -84,7 +84,7 @@ open questions and the review.
    Reviewer (step 6).
 6. **Review.** Unless the level is `solo`, a fresh Reviewer seat reviews the task. With auto-advance on, the core
    starts it ("core started Reviewer · <task>" in the room) with review.md's prompt, once per committed revision,
-   under the place's safety limit of 16 live seats ("1 review waits for a free seat" until one closes). Every live
+   under the place's safety limit of 16 live task seats ("1 review waits for a free seat" until one closes). Every live
    seat of the place counts: yours, each task's seats (also of closed tasks), and an idle Reviewer until it is closed. The core starts it on your account, as your own `task staff` would, and closes a Reviewer it started once
    its verdict is recorded and its turn ended; close the ones you start yourself. A start that fails is tried again, at
    most 3 times per revision, then the user is asked. It forwards a "changes" verdict to the Builder as one line (the
@@ -246,7 +246,7 @@ Keep the task board current: it is how the user sees your lanes. You write it on
 - Questions from workers come to you as asks. Ask the user only what the user must decide (goals, scope, a merge).
 - One writer per task: Nunchiro refuses a second writing seat on a task, in any of its worktrees. Reviewers and
   scouts only read and are not limited. To go faster, split the work into tasks that each have their own tests. Past
-  that, only a safety limit against runaway loops holds: 16 live seats per place, which no one sets.
+  that, only a safety limit against runaway loops holds: 16 live task seats per place, which no one sets.
 - You never delete a git lock file (`index.lock` or any `*.lock` under `.git`), even one that looks stale: stop and
   ask the user.
 - After a context compaction, recover your lanes from `nunchiro worktree list --project <dir>` (each worktree you

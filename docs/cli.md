@@ -837,8 +837,9 @@ seats in it. `nunchiro task assign <id> <session>` seats a session on a task tha
 `nunchiro task staff <id> <role> [--path <worktree>] [--prompt "<first words>"] [--level light|standard|deep] [--effort <effort>] [--account <label>]` starts a seat of one of the user's
 roles on the task: a session named "<Role> · <task>" in the task's worktree (or the project, for a task with none),
 with the role's agent and model. One live writer per task, in any of its worktrees: a second one is refused (no
-switch; reviewers and scouts are not limited), and so is any seat past the place's safety limit of 16 live seats. A role that does not write
-starts without the edit tools; where the project lets seats edit without asking, a writer starts in accept-edits.
+switch; reviewers and scouts are not limited), and so is any seat past the place's safety limit of 16 live task seats. A role that does not write
+starts read-only (Claude without its edit tools, Codex in its read-only sandbox), and only a seat launched so counts as
+read-only, whatever its name says; a resumed writer is refused while its task has another live writer; where the project lets seats edit without asking, a writer starts in accept-edits.
 The seat's first prompt from the lead opens with the role, the task, its conditions and the notes it reads.
 The seat opens at a level as a teammate's seat does (ticket 993): `standard` when no `--level` is given, and the
 level picks the model and effort from Settings > Levels (`deep` for a hard task, `light` for routine work). A role
@@ -897,7 +898,7 @@ changed tracked file), no review exists for that revision and no Reviewer of the
 Reviewer seat through the same path as `task staff` (the level floor of its Builder; the prompt is review.md filled in,
 both blocks at strict), once per revision. It starts it as the lead's own `task staff` would: on the lead's account,
 under the same start check, with the lead's seat as its parent; it checks again, right before the start, that the task
-is open, auto-advance on, the way team or strict, the lead running and the cap free, and starts nothing otherwise. It
+is open, auto-advance on, the way team or strict, the lead running and the place under its safety limit, and starts nothing otherwise. It
 closes that Reviewer once its verdict is recorded and its turn ended; a failed start is tried again, at most 3 times
 per revision, then the user is asked on a card. A review that asks for changes is forwarded to the Builder as one line
 (the Reviewer sends the full findings with `agent send`), at most 3 rounds; a fourth "changes" asks the user on a card.

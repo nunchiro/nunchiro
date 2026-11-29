@@ -1,0 +1,61 @@
+//! One writer per task (the second structural rule next to the invariant, with no switch) and the hidden safety limit
+//! of live seats in a place.
+use super::*;
+
+/// The second structural rule, next to the invariant, with no switch: one live writing seat per task, whatever
+/// worktree it sits in. Read-only seats (reviewers, scouts, verifiers) are not counted. Parallel writing is parallel
+/// tasks.
+pub(crate) fn one_writer(t: &Task, live: &dyn Fn(&str) -> bool) -> Result<(), String> {
+    match t.seats.iter().find(|s| s.writes && live(&s.session)) {
+        Some(s) => Err(format!(
+            "Refused: task {} ({}) already has a writer: {} ({}). {ONE_WRITER} Send it the work \
+             (`nunchiro agent send`), add read-only seats (a reviewer or a scout), or split the work into a new task \
+             with its own tests.",
+            t.id, t.title, s.name, s.session
+        )),
+        None => Ok(()),
+    }
+}
+
+/// A one-writer refusal (`one_writer`), however it reached the caller.
+pub(crate) fn writer_refusal(e: &str) -> bool {
+    e.contains(ONE_WRITER)
+}
+const ONE_WRITER: &str = "One writer per task.";
+
+/// The safety limit's refusal (`under_limit`), however it reached the caller.
+pub(crate) fn at_limit(e: &str) -> bool {
+    e.contains(LIMIT_WORDS)
+}
+const LIMIT_WORDS: &str = "live task seats, its safety limit against runaway loops";
+
+/// The hidden safety limit (`SAFETY_LIMIT`): refused while `place` already has that many live task seats (its tasks'
+/// seats and leads; a session started outside every task is not counted).
+pub(crate) fn under_limit(
+    all: &[Task],
+    place: &Path,
+    live: &dyn Fn(&str) -> bool,
+    lead_seat: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    if crate::advance::live_seats(all, place, live, lead_seat) >= SAFETY_LIMIT {
+        return Err(format!(
+            "Refused: this place already has {SAFETY_LIMIT} {LIMIT_WORDS}. Wait for a seat to end, or close one you \
+             no longer need."
+        ));
+    }
+    Ok(())
+}
+
+impl Ledger {
+    /// One writer per task across a resume: refused when a run in `prior` holds a writing seat on an open task that has
+    /// another live writer (the resumed run would take that seat back, `reseat`).
+    pub fn resume_free(&self, prior: &[String], live: &dyn Fn(&str) -> bool) -> Result<(), String> {
+        let other = |s: &str| !prior.iter().any(|p| p == s) && live(s);
+        for t in self.list()?.iter().filter(|t| t.closed.is_none()) {
+            if t.seats.iter().any(|s| s.writes && prior.contains(&s.session)) {
+                one_writer(t, &other)?;
+            }
+        }
+        Ok(())
+    }
+}

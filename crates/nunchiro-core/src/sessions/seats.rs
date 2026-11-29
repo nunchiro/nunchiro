@@ -7,6 +7,33 @@ impl Sessions {
     /// seat (a renamed tab is still the seat; a tab that only shares the name is not).
     /// A lead key's live seat: a teammate's seat, or the session itself when the key is a coordinator session's id
     /// (`coordinator_key`).
+    /// Mockup m5 F4: a one-writer refusal is said in the place's room too ("Refused by Nunchiro"), so the user sees
+    /// it where the coordinator's work shows, not only in the agent's own tool output.
+    pub(crate) fn writer_refused(&mut self, place: &Path, why: &str) {
+        if !crate::ledger::writer_refusal(why) {
+            return;
+        }
+        let lead = self.coordinator_key(place).unwrap_or_default();
+        let name: String = why.trim_start_matches("Refused: ").chars().take(300).collect();
+        let note = crate::room::TeamNote {
+            what: "refused".into(),
+            worktree: None,
+            name: Some(name),
+            branch: None,
+            merged: None,
+            seat: None,
+        };
+        self.team_note(place, &lead, None, format!("Refused by Nunchiro. {why}"), note);
+    }
+    /// Whether this session's launch held it to reading (`roles::launched_read_only`); a launch the core no longer
+    /// knows (a restored or resumed run) counts as one that writes.
+    pub(crate) fn launched_read_only(&self, id: &str) -> bool {
+        self.entries.get(id).is_some_and(|e| {
+            e.args
+                .as_deref()
+                .is_some_and(|args| crate::roles::launched_read_only(e.meta.kind, args))
+        })
+    }
     pub(crate) fn seat_of(&self, teammate: &str) -> Option<String> {
         self.entries
             .values()

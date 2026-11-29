@@ -166,6 +166,15 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
           }
         />
       )}
+      <Grp>{t('lead.rules.budget')}</Grp>
+      <Row
+        label={t('lead.rules.turns')}
+        desc={t('lead.rules.turnsNote')}
+        reset={reset(t('lead.rules.turns'), budget !== '150', 'turn-budget', '150')}
+        control={<Seg name="place-turns" value={place ? budget : null} label={t('lead.rules.turns')} onChange={(v) => set('turn-budget', v === '0' ? 'none' : v)} options={BUDGETS.map((n) => [n, n === '0' ? t('lead.rules.none') : n])} />}
+        why={failed}
+      />
+      <Grp>{t('lead.rules.atOnce')}</Grp>
       {/* Lead structure m5 F4: no seat number to set. One writer per task is a core rule with no switch. */}
       <Row
         label={t('lead.rules.writers')}
@@ -176,14 +185,6 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
             {t('lead.rules.writersOn')}
           </span>
         }
-      />
-      <Grp>{t('lead.rules.budget')}</Grp>
-      <Row
-        label={t('lead.rules.turns')}
-        desc={t('lead.rules.turnsNote')}
-        reset={reset(t('lead.rules.turns'), budget !== '150', 'turn-budget', '150')}
-        control={<Seg name="place-turns" value={place ? budget : null} label={t('lead.rules.turns')} onChange={(v) => set('turn-budget', v === '0' ? 'none' : v)} options={BUDGETS.map((n) => [n, n === '0' ? t('lead.rules.none') : n])} />}
-        why={failed}
       />
       {/* The hidden safety limit (ledger.rs SAFETY_LIMIT): read only, under Advanced, never a speed setting. */}
       <details className="place-adv">

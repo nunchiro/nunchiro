@@ -16,6 +16,8 @@ mod coordinate;
 pub mod goal;
 mod ops;
 mod staff;
+mod writers; // one writer per task and the hidden safety limit
+pub(crate) use writers::{at_limit, one_writer, under_limit, writer_refusal};
 pub(crate) use ops::*;
 use staff::known_account;
 mod lines;
@@ -189,37 +191,6 @@ pub struct Blocker {
     /// It closed without landing (dropped, or its worktree removed): the waiting task asks instead of waiting.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dropped: bool,
-}
-
-/// The second structural rule, next to the invariant, with no switch: one live writing seat per task, whatever
-/// worktree it sits in. Read-only seats (reviewers, scouts, verifiers) are not counted. Parallel writing is parallel
-/// tasks.
-pub(crate) fn one_writer(t: &Task, live: &dyn Fn(&str) -> bool) -> Result<(), String> {
-    match t.seats.iter().find(|s| s.writes && live(&s.session)) {
-        Some(s) => Err(format!(
-            "Refused: task {} ({}) already has a writer: {} ({}). One writer per task. Send it the work \
-             (`nunchiro agent send`), add read-only seats (a reviewer or a scout), or split the work into a new task \
-             with its own tests.",
-            t.id, t.title, s.name, s.session
-        )),
-        None => Ok(()),
-    }
-}
-
-/// The hidden safety limit (`SAFETY_LIMIT`): refused while `place` already has that many live seats.
-pub(crate) fn under_limit(
-    all: &[Task],
-    place: &Path,
-    live: &dyn Fn(&str) -> bool,
-    lead_seat: &dyn Fn(&str) -> Option<String>,
-) -> Result<(), String> {
-    if crate::advance::live_seats(all, place, live, lead_seat) >= SAFETY_LIMIT {
-        return Err(format!(
-            "Refused: this place already has {SAFETY_LIMIT} live seats, its safety limit against runaway loops. \
-             Wait for a seat to end, or close one you no longer need."
-        ));
-    }
-    Ok(())
 }
 
 /// The refusal of a seat that writes on a task that waits.
@@ -1085,6 +1056,7 @@ impl Ledger {
     }
 
     /// Records a seat on a named task (`worktree` absent: a task that uses none).
+    /// The name alone decides whether it writes: for a seat whose launch is read-only (`seat_as`).
     pub fn seat_on(
         &self,
         id: &str,
@@ -1094,8 +1066,25 @@ impl Ledger {
         now: u64,
         live: &dyn Fn(&str) -> bool,
     ) -> Result<Task, String> {
-        // Slice i: the seat's name says its role ("Reviewer · tax"), by the user's roles.
+        self.seat_as(id, session, name, worktree, now, live, true)
+    }
+
+    /// Records a seat on a named task. Its name says its role ("Reviewer · tax", by the user's roles), but a seat
+    /// counts as read-only only when its launch is (`read_only`, `roles::launched_read_only`): a name never dodges
+    /// one writer per task.
+    #[allow(clippy::too_many_arguments)]
+    pub fn seat_as(
+        &self,
+        id: &str,
+        session: &str,
+        name: &str,
+        worktree: Option<&Path>,
+        now: u64,
+        live: &dyn Fn(&str) -> bool,
+        read_only: bool,
+    ) -> Result<Task, String> {
         let (role, writes) = crate::roles::of(self.file.parent().unwrap_or(Path::new("")), name);
+        let writes = writes || !read_only;
         self.change(|s| {
             // A session sits on one task.
             for t in s.tasks.iter_mut().filter(|t| t.id != id) {

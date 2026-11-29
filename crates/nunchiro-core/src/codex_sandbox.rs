@@ -59,6 +59,11 @@ fn read_only_in(args: &[String], cwd: &Path, home: Option<&Path>) -> bool {
     }
 }
 
+/// The launch itself asks for Codex's read-only sandbox (`-s`/`--sandbox read-only`, or `-c sandbox_mode=`).
+pub(crate) fn flag_read_only(args: &[String]) -> bool {
+    launch(args).sandbox.as_deref() == Some("read-only")
+}
+
 struct Launch {
     sandbox: Option<String>,
     profile: Option<String>,

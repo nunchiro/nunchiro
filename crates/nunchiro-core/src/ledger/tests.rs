@@ -268,6 +268,39 @@ fn one_writer_per_task_across_its_worktrees() {
         .unwrap();
 }
 
+/// Review of the one-writer rule: a name never makes a seat read-only (only its launch does), and a resumed writer is
+/// refused while its task has another live writer.
+#[test]
+fn a_seat_is_read_only_by_its_launch_and_a_resume_keeps_one_writer() {
+    use crate::api::AgentKind;
+    use crate::roles::{launched_read_only, read_only_args};
+    for kind in [AgentKind::Claude, AgentKind::Codex] {
+        assert!(launched_read_only(kind, &read_only_args(kind)));
+        assert!(!launched_read_only(kind, &[]));
+    }
+    assert!(launched_read_only(AgentKind::Codex, &["-s".into(), "read-only".into()]));
+    assert!(!launched_read_only(
+        AgentKind::Claude,
+        &["--disallowedTools".into(), "Edit".into()]
+    ));
+    let home = home("launch-ro");
+    let place = home.join("p");
+    let l = Ledger::open(&home);
+    let (t, _) = l.make(&place, Some("lead"), "keys", &[], false, 1).unwrap();
+    l.seat_as(&t.id, "b1", "Builder", None, 2, &|_| true, false).unwrap();
+    // A "review" name launched with no restriction is a second writer.
+    assert!(l.seat_as(&t.id, "r1", "review-keys", None, 3, &|_| true, false).is_err());
+    let t = l.seat_as(&t.id, "r2", "review-keys", None, 3, &|_| true, true).unwrap();
+    assert_eq!(t.seats.iter().filter(|s| s.writes).count(), 1);
+    // b1 ended and b2 writes now: b1's resume is refused; with b2 ended it may take its seat back.
+    l.seat_as(&t.id, "b2", "Builder", None, 4, &|s| s == "r2", false).unwrap();
+    let no = l.resume_free(&["b1".into()], &|s| s == "b2").unwrap_err();
+    assert!(no.contains("b2") && no.contains("One writer per task"), "{no}");
+    l.resume_free(&["b1".into()], &|_| false).unwrap();
+    // A reviewer's resume is never refused.
+    l.resume_free(&["r2".into()], &|_| true).unwrap();
+}
+
 /// Lead structure m5 F4: the old "live seats" setting reads and limits nothing; only the hidden safety limit stops a
 /// runaway place.
 #[test]

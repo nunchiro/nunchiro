@@ -28,7 +28,8 @@ pub struct Role {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    /// Whether its seats change files. One live writer per worktree.
+    /// Whether its seats change files. One live writer per task; a seat that does not write starts read-only
+    /// (`read_only_args`).
     pub writes: bool,
 }
 
@@ -44,7 +45,33 @@ pub struct Roles {
     file: PathBuf,
 }
 
-/// The two roles every user has with no setup.
+/// The launch args that hold a seat of `kind` to reading; `task staff` adds them to a role that does not write. Only
+/// a seat launched with them counts as read-only (`launched_read_only`), whatever its name says.
+/// shortcut: Claude's shell can still write; upgrade to a read-only sandbox profile when seats must be held to it.
+pub fn read_only_args(kind: AgentKind) -> Vec<String> {
+    match kind {
+        AgentKind::Claude => vec!["--disallowedTools".into(), CLAUDE_EDIT_TOOLS.into()],
+        AgentKind::Codex => vec!["--sandbox".into(), "read-only".into()],
+        _ => vec![],
+    }
+}
+const CLAUDE_EDIT_TOOLS: &str = "Edit,Write,MultiEdit,NotebookEdit";
+
+/// Whether a launch of `kind` with `args` carries the read-only restriction (`read_only_args`).
+pub fn launched_read_only(kind: AgentKind, args: &[String]) -> bool {
+    match kind {
+        AgentKind::Claude => args.windows(2).any(|w| {
+            w[0] == "--disallowedTools"
+                && CLAUDE_EDIT_TOOLS
+                    .split(',')
+                    .all(|t| w[1].split([',', ' ']).any(|x| x.trim() == t))
+        }),
+        AgentKind::Codex => crate::codex_sandbox::flag_read_only(args),
+        _ => false,
+    }
+}
+
+/// The roles every user has with no setup.
 pub fn defaults() -> Vec<Role> {
     vec![
         Role {
@@ -63,6 +90,17 @@ pub fn defaults() -> Vec<Role> {
             job: "Review the task's change against its acceptance conditions for the files as they are now. Read \
                   the code around the diff and run the checks. Do not edit files. Record the verdict with \
                   `nunchiro task pass \"<one line>\"` or `nunchiro task changes \"<what must change>\"`."
+                .into(),
+            kind: AgentKind::Claude,
+            model: None,
+            effort: None,
+            writes: false,
+        },
+        Role {
+            name: "Scout".into(),
+            job: "Read what the task needs before anyone builds it: the code it touches, its callers and tests, and \
+                  what could break. Do not edit files. Report what you found to your lead with `nunchiro agent \
+                  send \"<findings>\"`."
                 .into(),
             kind: AgentKind::Claude,
             model: None,
@@ -166,7 +204,7 @@ impl Roles {
         Ok(all)
     }
 
-    /// Removes a role. Builder and Reviewer stay: the default way of working needs both.
+    /// Removes a role. Builder and Reviewer stay: the default way of working needs both (a Scout may go).
     pub fn remove(&self, name: &str) -> Result<Vec<Role>, String> {
         let name = name.trim().to_lowercase();
         if ["builder", "reviewer"].contains(&name.as_str()) {
@@ -335,9 +373,9 @@ mod tests {
             writes: false,
         };
         let all = roles.save(new.clone()).unwrap();
-        assert_eq!(all.len(), 3);
+        assert_eq!(all.len(), 4);
         assert_eq!(
-            (all[2].name.as_str(), all[2].job.as_str()),
+            (all[3].name.as_str(), all[3].job.as_str()),
             (
                 "Frontend reviewer",
                 "Review web/ for style and accessibility."
@@ -348,7 +386,7 @@ mod tests {
             ("frontend reviewer".into(), false)
         );
         // The same name again replaces; a shell, a name with the seat separator, and an empty job are refused.
-        assert_eq!(roles.save(new.clone()).unwrap().len(), 3);
+        assert_eq!(roles.save(new.clone()).unwrap().len(), 4);
         for bad in [
             Role {
                 kind: AgentKind::Shell,
@@ -366,7 +404,7 @@ mod tests {
             assert!(roles.save(bad).is_err());
         }
         assert!(roles.remove("reviewer").is_err());
-        assert_eq!(roles.remove("FRONTEND REVIEWER").unwrap().len(), 2);
+        assert_eq!(roles.remove("FRONTEND REVIEWER").unwrap().len(), 3);
         assert!(roles.get("frontend reviewer").is_none());
     }
 
@@ -390,6 +428,6 @@ mod tests {
         );
         assert_eq!(of(&home, "Reviewer · tax"), ("reviewer".into(), false));
         assert!(roles.remove("builder").is_err());
-        assert_eq!(roles.save(defaults()[0].clone()).unwrap().len(), 2);
+        assert_eq!(roles.save(defaults()[0].clone()).unwrap().len(), 3);
     }
 }

@@ -60,10 +60,15 @@ pub(crate) fn dispatch(
             why,
             account,
             after,
-        } => serve(
-            registry,
-            caller,
-            Ask {
+        } => {
+            // Mockup m5 F4: a one-writer refusal of a staffing step is said in the task's room too.
+            let named = matches!(operation.as_str(), "staff" | "assign" | "attach")
+                .then(|| id.clone())
+                .flatten();
+            let r = serve(
+                registry,
+                caller,
+                Ask {
                 operation,
                 id,
                 text,
@@ -82,7 +87,18 @@ pub(crate) fn dispatch(
                 account,
                 after,
             },
-        ),
+        );
+            if let (Err(e), Some(id)) = (&r, named)
+                && writer_refusal(e)
+                && let Ok(mut sessions) = registry.lock()
+            {
+                let home = sessions.home().to_path_buf();
+                if let Some(t) = Ledger::open(&home).list().ok().and_then(|all| all.into_iter().find(|t| t.id == id)) {
+                    sessions.writer_refused(&t.place, e);
+                }
+            }
+            r
+        }
         Request::Note {
             operation,
             id,
@@ -998,26 +1014,22 @@ pub(crate) fn serve(
             goal::seat_gate(&ledger.place(&task.place), now)?;
             let session = ask.session.as_deref().ok_or("requires a session id")?;
             let (label, cwd) = lock()?.seat_place(session, &task.place)?;
-            if !crate::roles::of(&home, &label).1 && leads_it(&task, session)? {
+            // A seat is read-only only when its launch is, whatever its name says (`roles::launched_read_only`).
+            let read_only = lock()?.launched_read_only(session);
+            let writes = crate::roles::of(&home, &label).1 || !read_only;
+            if !writes && leads_it(&task, session)? {
                 return Err(format!(
                     "session {session} is the place's coordinator or the task's lead: its review would be its own; another session reviews it"
                 ));
             }
             // A writer started by hand and assigned waits with its task as a staffed one does.
-            if crate::roles::of(&home, &label).1 {
+            if writes {
                 let waits = blockers(&task, &ledger.list()?);
                 if !waits.is_empty() {
                     return Err(not_started(&task, &waits));
                 }
             }
-            // A seat inside one of the task's worktrees is under the one-writer rule like a start there.
             let worktree = task.worktrees.iter().find(|w| **w == cwd).cloned();
-            if let Some(w) = &worktree
-                && crate::roles::of(&home, &label).1
-            {
-                let sessions = lock()?;
-                ledger.writer_free(w, |s| s != session && sessions.seat_now(s).live)?;
-            }
             let running: std::collections::BTreeSet<String> = {
                 let sessions = lock()?;
                 task.seats
@@ -1026,10 +1038,16 @@ pub(crate) fn serve(
                     .map(|s| s.session.clone())
                     .collect()
             };
-            let seated =
-                ledger.seat_on(&task.id, session, &label, worktree.as_deref(), now, &|s| {
-                    running.contains(s)
-                })?;
+            // One writer per task: the record refuses a second live writer (`Ledger::seat_as`).
+            let seated = ledger.seat_as(
+                &task.id,
+                session,
+                &label,
+                worktree.as_deref(),
+                now,
+                &|s| running.contains(s),
+                read_only,
+            )?;
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
             if let Some(level) = ask.level {
                 lock()?.role_seat_level(session, level)?;
@@ -1052,8 +1070,8 @@ pub(crate) fn serve(
                     let seat = task.seats.iter().find(|s| s.session == *session);
                     if seat.is_none_or(|s| s.writes) {
                         return Err(format!(
-                            "only a reviewer seat of task {} reviews it (a session started in its worktree with a \
-                             name that starts with `review`)",
+                            "only a reviewer seat of task {} reviews it (a read-only seat: \
+                             `nunchiro task staff <id> Reviewer` starts one)",
                             task.id
                         ));
                     }

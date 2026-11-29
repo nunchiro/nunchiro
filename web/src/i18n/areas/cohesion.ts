@@ -43,7 +43,7 @@ export const en = {
   'coh.cmd.alerts.off': 'Alerts for this session: off',
   'coh.newtab.settingsWhere': 'Settings > Providers',
   'coh.schedule.add': 'New schedule',
-  // Panel 4: a lead's ask to change the live seats. The line follows the place's name.
+  // The lead's notes about the sessions it closed.
   'lead.note.session_empty_closed': 'The lead closed empty session {name}',
   'lead.note.session_closed': 'You closed {name}',
   'lead.note.session_close_no': 'You said not now to closing {name}',

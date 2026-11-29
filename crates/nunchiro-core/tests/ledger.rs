@@ -264,13 +264,19 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             .is_string()
     );
 
-    // The builder, a second builder (refused: one writer per worktree), and the reviewer.
-    let start = |label: &str| {
+    // The builder, a second builder (refused: one writer per task), and the reviewer. A seat is read-only only when its
+    // launch is: a `review…` name with no read-only args is a second writer, refused.
+    let read_only = json!(["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"]);
+    let start_with = |label: &str, args: &Value| {
         raw(
             &home,
             &lead,
-            json!({"op":"start","session":{"account":null,"kind":"claude","project":wt,"worktree":false,"label":label,"args":[],"model":null,"effort":null,"resume":null}}),
+            json!({"op":"start","session":{"account":null,"kind":"claude","project":wt,"worktree":false,"label":label,"args":args,"model":null,"effort":null,"resume":null}}),
         )
+    };
+    let start = |label: &str| {
+        let args = if label.starts_with("review") { read_only.clone() } else { json!([]) };
+        start_with(label, &args)
     };
     let builder = start("lane-tax");
     let builder = builder["Ok"]["session"]["id"]
@@ -284,6 +290,44 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             .is_some_and(|e| e.contains("already has a writer") && e.contains("lane-tax")),
         "{second}"
     );
+    let dodge = start_with("review-part2", &json!([]));
+    assert!(
+        dodge["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("already has a writer")),
+        "a review name with no read-only launch is a writer: {dodge}"
+    );
+    // A worktree whose live writer would join t1's own is not attached to it.
+    let made = raw(
+        &home,
+        &lead,
+        json!({"op":"worktree","operation":"create","project":proj,"path":null,"branch":"lane-side","base":"HEAD","label":""}),
+    );
+    let side = made["Ok"]["worktrees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{made}"))
+        .iter()
+        .find(|w| w["branch"] == "lane-side")
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let side_writer = raw(
+        &home,
+        &lead,
+        json!({"op":"start","session":{"account":null,"kind":"claude","project":side,"worktree":false,"label":"lane-side","args":[],"model":null,"effort":null,"resume":null}}),
+    );
+    let side_writer = side_writer["Ok"]["session"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{side_writer}"))
+        .to_string();
+    let joined = task(&lead, json!({"operation":"attach","id":"t1","path":side}));
+    assert!(
+        joined["Err"].as_str().is_some_and(|e| e.contains("One writer per task")),
+        "{joined}"
+    );
+    let closed = raw(&home, owner, json!({"op":"close","id":side_writer}));
+    assert!(closed["Err"].is_null(), "{closed}");
     let reviewer = start("review-tax");
     let reviewer = reviewer["Ok"]["session"]["id"]
         .as_str()
@@ -345,7 +389,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     let planted = raw(
         &home,
         &outsider_token,
-        json!({"op":"start","session":{"account":null,"kind":"claude","project":wt,"worktree":false,"label":"review-planted","args":[],"model":null,"effort":null,"resume":null}}),
+        json!({"op":"start","session":{"account":null,"kind":"claude","project":wt,"worktree":false,"label":"review-planted","args":["--disallowedTools","Edit,Write,MultiEdit,NotebookEdit"],"model":null,"effort":null,"resume":null}}),
     );
     let planted = planted["Ok"]["session"]["id"]
         .as_str()
@@ -379,7 +423,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             .iter()
             .map(|r| r["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["Builder", "Reviewer"]
+        ["Builder", "Reviewer", "Scout"]
     );
     let staff = task(
         &lead,
@@ -546,7 +590,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     assert!(yes["Err"].is_null(), "{yes}");
     let roles = raw(&home, owner, json!({"op":"role","operation":"list"}));
-    assert_eq!(roles["Ok"]["roles"].as_array().unwrap().len(), 3, "{roles}");
+    assert_eq!(roles["Ok"]["roles"].as_array().unwrap().len(), 4, "{roles}");
     // Lead structure m5 F4: no seat number to set or to ask for. `cap` and `ask-cap` are gone for the lead and the user
     // alike, no card comes, and the place carries no cap.
     for (token, ask) in [
@@ -569,6 +613,16 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     let place = task(owner, json!({"operation":"list","project":proj}))["Ok"]["place"].clone();
     assert!(place.is_object() && place.get("cap").is_none(), "{place}");
+    // One writer per task: t1's builder runs, so a writing role is staffed on a task of its own (no worktree) below.
+    let refused = task(&lead, json!({"operation":"staff","id":"t1","text":"builder"}));
+    assert!(
+        refused["Err"].as_str().is_some_and(|e| e.contains("One writer per task")),
+        "{refused}"
+    );
+    let docs = tasks(&task(&lead, json!({"operation":"new","text":"Docs pages"})))[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     // Ticket 993 rule 9: a role with a model of its own keeps it, whatever level is asked.
     let own = json!({"name":"Architect","job":"Designs the hard parts.","kind":"claude","model":"opus","writes":true});
     let saved = raw(
@@ -579,7 +633,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     assert!(saved["Ok"].is_object(), "{saved}");
     let staff = task(
         &lead,
-        json!({"operation":"staff","id":"t1","text":"architect","level":"light"}),
+        json!({"operation":"staff","id":docs,"text":"architect","level":"light"}),
     );
     assert_eq!(staff["Ok"]["session"]["model"], "opus", "{staff}");
     let removed = raw(
@@ -603,7 +657,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     for role in ["builder", "reviewer"] {
         let s = task(
             &lead,
-            json!({"operation":"staff","id":"t1","text":role,"level":"light"}),
+            json!({"operation":"staff","id":(if role == "builder" { docs.as_str() } else { "t1" }),"text":role,"level":"light"}),
         );
         assert_eq!(
             (&s["Ok"]["level"], &s["Ok"]["session"]["model"]),
@@ -621,7 +675,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     assert!(workers(json!({"level_max":"standard"}))["Err"].is_null());
     let s = task(
         &lead,
-        json!({"operation":"staff","id":"t1","text":"builder","level":"deep"}),
+        json!({"operation":"staff","id":docs,"text":"builder","level":"deep"}),
     );
     assert_eq!(
         (&s["Ok"]["level"], &s["Ok"]["session"]["model"]),
@@ -637,7 +691,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     let s = task(
         &lead,
-        json!({"operation":"staff","id":"t1","text":"builder"}),
+        json!({"operation":"staff","id":docs,"text":"builder"}),
     );
     assert!(s["Ok"]["why"].is_null(), "{s}");
     assert!(workers(json!({}))["Err"].is_null());
@@ -719,7 +773,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     let staff = task(
         &lead,
-        json!({"operation":"staff","id":"t1","text":"builder"}),
+        json!({"operation":"staff","id":docs,"text":"builder"}),
     );
     assert_eq!(staff["Ok"]["session"]["args"], json!([]), "{staff}");
     task(
@@ -728,7 +782,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     let staff = task(
         &lead,
-        json!({"operation":"staff","id":"t1","text":"builder"}),
+        json!({"operation":"staff","id":docs,"text":"builder"}),
     );
     assert_eq!(
         staff["Ok"]["session"]["args"],

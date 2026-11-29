@@ -71,9 +71,9 @@ pub(crate) fn staff_plan(
     {
         let sessions = lock()?;
         let live = |s: &str| sessions.seat_now(s).live;
-        // One writer per task: a seat in a worktree is checked again at its start (`writer_free`); one on a task with
-        // no worktree is seated only after it starts (`seat_up`), so it is refused here, before anything runs.
-        if role.writes && folder.is_none() {
+        // One writer per task, before anything starts: the user's own `task staff` starts with no lead check, and a
+        // seat on a task with no worktree is seated only after it starts (`seat_up`).
+        if role.writes {
             one_writer(task, &live)?;
         }
         // The hidden safety limit, for the lead's staffing and the core's alike.
@@ -168,14 +168,10 @@ pub(crate) fn staff_plan(
             project: task.place.clone(),
             worktree: false,
             label: crate::roles::seat_name(&role.name, &task.title),
-            // A role that does not write starts without the edit tools.
-            // shortcut: Claude only, and its shell can still write; upgrade to a read-only sandbox profile
-            // when non-writing seats must be held to it.
+            // A role that does not write starts read-only (`roles::read_only_args`); only so does its seat count as
+            // read-only under one writer per task.
             args: match (role.kind, role.writes) {
-                (crate::api::AgentKind::Claude, false) => vec![
-                    "--disallowedTools".into(),
-                    "Edit,Write,MultiEdit,NotebookEdit".into(),
-                ],
+                (kind, false) => crate::roles::read_only_args(kind),
                 // The project's grant, not the role's: where the user said so, a seat that writes edits
                 // files without asking (commands still ask). Never more than that from here.
                 (crate::api::AgentKind::Claude, true)

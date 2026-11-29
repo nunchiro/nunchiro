@@ -108,7 +108,7 @@ try:
     (home / 'widgets/demo/widget.sh').write_text(
         '#!/bin/sh\necho ran > "$NUNCHIRO_CACHE/marker"\n'
         'printf \'[{"project_dir":"%s","context":%s,"token":"%s"}]\' "$NUNCHIRO_PROJECT_DIR" "$(/bin/cat "$NUNCHIRO_CONTEXT")" "${NUNCHIRO_TOKEN:-none}"\n')
-    marker = home / 'widgets/demo/cache/marker'
+    marker = home / 'cache/widgets/demo/marker'
     r = call({'op': 'widget_run', 'name': 'demo', 'session': s['id']})
     check('unapproved widget refused', 'Err' in r and 'approv' in r['Err'], json.dumps(r))
     check('unapproved widget never spawned', not marker.exists())
@@ -130,7 +130,7 @@ try:
     check('context.json has only project names and session label/project/state',
           ctx == {'projects': [{'name': 'demo-proj'}], 'sessions': [{'label': '데모-세션', 'project': 'demo-proj', 'state': 'running'}]}, json.dumps(ctx))
     check('no session token in the widget environment', row.get('token') == 'none' and session_token not in json.dumps(r))
-    context_file = home / 'widgets/demo/cache/context.json'
+    context_file = home / 'cache/widgets/demo/context.json'
     check('context.json is 0600', context_file.exists() and (context_file.stat().st_mode & 0o777) == 0o600)
     first = r['Ok']['run']['ran_at_ms']
     r2 = call({'op': 'widget_run', 'name': 'demo', 'session': s['id']})

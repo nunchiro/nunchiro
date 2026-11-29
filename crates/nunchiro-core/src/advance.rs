@@ -457,6 +457,8 @@ pub(crate) fn spawn(
     home: PathBuf,
     stopping: Arc<AtomicBool>,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
+    // The bots' night tidy has its own thread, started beside this one (server.rs is at its size limit).
+    crate::team::tidy_spawn(registry.clone(), home.clone(), stopping.clone())?;
     std::thread::Builder::new()
         .name("advance".into())
         .spawn(move || {
@@ -1203,7 +1205,59 @@ fn staff(
     rev: &str,
     strict: bool,
 ) -> Result<String, String> {
-    staff_reviewer(registry, home, task, lead, rev, strict).map_err(limit_skips)
+    let pick = crate::ledger::reviewer_kind(registry, home, task);
+    if let Some((_, _, why)) = &pick {
+        eprintln!("task {}: its Reviewer: {why}", task.id);
+    }
+    reviewer_start(
+        pick,
+        &mut |kind| staff_on(registry, home, task, lead, rev, strict, kind),
+        &mut |line| {
+            if let Err(e) = crate::room::Log::open(home, &task.place).team(
+                lead,
+                line.clone(),
+                team_note(&line, None),
+            ) {
+                eprintln!("auto-advance: room line not written: {e}");
+            }
+        },
+    )
+}
+
+/// The Reviewer start of a family pick (`ledger::reviewer_kind`): on the picked agent; when that start fails (signed
+/// out, not installed; a hold is no failure), at once on the writer's family with one room line why, so a failing
+/// pick is never what a later pass tries again alone.
+fn reviewer_start(
+    pick: Option<(crate::api::AgentKind, crate::api::AgentKind, String)>,
+    start: &mut dyn FnMut(Option<crate::api::AgentKind>) -> Result<String, String>,
+    say: &mut dyn FnMut(String),
+) -> Result<String, String> {
+    let Some((kind, same, _)) = pick else {
+        return start(None);
+    };
+    match start(Some(kind)) {
+        Err(e) if kind != same && !e.starts_with("skipped") => {
+            say(format!(
+                "The Reviewer on {kind:?} did not start ({e}); a fresh {same:?} session reviews instead."
+            ));
+            start(Some(same))
+        }
+        started => started,
+    }
+}
+
+/// One Reviewer start on `kind` (`None`: the Reviewer role's own agent). The safety limit and one writer per task
+/// make it a skip that a later pass plans again, never a failed start.
+fn staff_on(
+    registry: &Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    task: &Task,
+    lead: &str,
+    rev: &str,
+    strict: bool,
+    kind: Option<crate::api::AgentKind>,
+) -> Result<String, String> {
+    staff_reviewer(registry, home, task, lead, rev, strict, kind).map_err(limit_skips)
 }
 fn staff_reviewer(
     registry: &Mutex<crate::sessions::Sessions>,
@@ -1212,6 +1266,7 @@ fn staff_reviewer(
     lead: &str,
     rev: &str,
     strict: bool,
+    kind: Option<crate::api::AgentKind>,
 ) -> Result<String, String> {
     // Planned for the lead whose start (`in_core`) takes its staffing note.
     let plan = crate::ledger::staff_plan(
@@ -1223,6 +1278,7 @@ fn staff_reviewer(
         None,
         None,
         None,
+        kind,
         Some(lead),
     )?;
     let crate::api::Reply::Staff {

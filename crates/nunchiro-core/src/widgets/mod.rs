@@ -463,15 +463,12 @@ pub(crate) fn run_now(
     })
 }
 
-/// A widget's cache sits in its folder; a plugin part's in `plugins/<id>/cache/<part>` (outside the folder hash too).
+/// A widget's cache is `cache/widgets/<name>`, a plugin part's `cache/plugins/<id>/<part>`: outside every hashed folder.
 fn cache_dir(home: &Path, name: &str) -> PathBuf {
+    let root = home.join(crate::sandbox::CACHES);
     match crate::plugins::split(name) {
-        Some((id, part)) => home
-            .join(crate::plugins::FOLDER)
-            .join(id)
-            .join("cache")
-            .join(part.unwrap_or("plugin")),
-        None => widgets_dir(home).join(name).join("cache"),
+        Some((id, part)) => root.join("plugins").join(id).join(part.unwrap_or("plugin")),
+        None => root.join("widgets").join(name),
     }
 }
 
@@ -484,16 +481,8 @@ pub(crate) fn execute(
     extra: Option<&serde_json::Value>,
 ) -> Result<Output, String> {
     let cache = &cache_dir(home, proof.name());
-    // The cache sits beside the hashed files (`cache` is skipped by the folder hash) and must stay a real folder.
-    // A plugin's `cache/<part>` is checked at both levels.
-    if [Some(cache.as_path()), cache.parent()]
-        .into_iter()
-        .flatten()
-        .any(|c| {
-            c.symlink_metadata()
-                .is_ok_and(|m| m.file_type().is_symlink())
-        })
-    {
+    // Every folder from the home down to the cache stays a real folder.
+    if crate::sandbox::linked(home, cache) {
         return Err("widget cache must not be a symlink".into());
     }
     fs::DirBuilder::new()

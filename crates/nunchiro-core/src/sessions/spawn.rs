@@ -1,6 +1,63 @@
 //! Spawning a session's PTY: the command, env, hooks and shell wrapper it starts with.
 use super::*;
 impl Sessions {
+    /// The runs a resume of `start` continues (`spawn` finds them the same way).
+    fn prior_runs(&self, start: &StartSession, project: &Path) -> Vec<String> {
+        self.entries
+            .values()
+            .filter(|entry| {
+                start.resume.is_some()
+                    && entry.meta.kind == start.kind
+                    && entry.meta.project == project
+                    && entry.meta.agent_session_id == start.resume
+            })
+            .map(|entry| entry.meta.id.clone())
+            .collect()
+    }
+    /// One writer per task across a resume (`Sessions::start`, before `spawn`). A resumed reviewer stays one: when every
+    /// seat its earlier runs held was read-only, its read-only args come back first (the window's Resume and a restart
+    /// pass none). A resumed writer takes its seat back, so not while the task has another live writer. The start to spawn
+    /// instead of `start`, when its args were put back.
+    pub(super) fn resume_gate(
+        &mut self,
+        start: &StartSession,
+        project: &Path,
+    ) -> Result<Option<StartSession>, String> {
+        if start.resume.is_none() {
+            return Ok(None);
+        }
+        let prior = self.prior_runs(start, project);
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let held = ledger.seats_read_only(&prior);
+        // First, as `launched_read_only` reads them (Codex has none: its seat stays read-only by its earlier seats).
+        let back = crate::roles::read_only_args(start.kind);
+        let put_back =
+            held && !back.is_empty() && !crate::roles::launched_read_only(start.kind, &start.args);
+        let restored = put_back.then(|| StartSession {
+            args: [back, start.args.clone()].concat(),
+            ..start.clone()
+        });
+        let resumed = restored.as_ref().unwrap_or(start);
+        let read_only = held || crate::roles::launched_read_only(resumed.kind, &resumed.args);
+        let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+        if let Err(e) = ledger.resume_free(&prior, &live, read_only) {
+            self.writer_refused(project, &e);
+            return Err(e);
+        }
+        Ok(restored)
+    }
+    /// The resumed run takes the seats of `prior`; it writes unless its launch or its earlier seats were read-only.
+    fn reseat_resumed(
+        &self,
+        prior: &[String],
+        id: &str,
+        start: &StartSession,
+    ) -> Result<(), String> {
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let read_only = crate::roles::launched_read_only(start.kind, &start.args)
+            || ledger.seats_read_only(prior);
+        ledger.reseat(prior, id, read_only)
+    }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn(
         &mut self,
@@ -643,7 +700,7 @@ impl Sessions {
             },
         };
         // Ticket 990 slice g: a seat is its session; the resumed run takes the seat of the run it continues.
-        if let Err(e) = crate::ledger::Ledger::open(&self.home).reseat(&prior_ids, id) {
+        if let Err(e) = self.reseat_resumed(&prior_ids, id, start) {
             eprintln!("ledger seat not moved: {e}");
         }
         // The resumed run keeps the outside-read mark of the runs it continues, whatever row ids are later dropped.

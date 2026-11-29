@@ -555,6 +555,39 @@ impl Sessions {
         }
         Ok(())
     }
+    /// An agent start in a task's worktree (`in_task`), whoever's side starts it: one writer per task and the hidden
+    /// safety limit. A seat is read-only only when its launch is (`roles::read_only_args`), or when the core staffed it
+    /// from a role that does not write (`take_staffed`): never by its name alone. Whether it is read-only.
+    fn task_start_gate(
+        &mut self,
+        ledger: &crate::ledger::Ledger,
+        launch: &Launch,
+        in_task: Option<&(crate::ledger::Task, PathBuf)>,
+    ) -> Result<bool, String> {
+        let label = &launch.start.label;
+        let read_only = crate::roles::launched_read_only(launch.start.kind, &launch.start.args)
+            || in_task.is_some_and(|(t, _)| {
+                let (kind, args) = (launch.start.kind, &launch.start.args);
+                !crate::roles::of(&self.home, label).1
+                    && crate::ledger::take_staffed(&t.id, label, kind, args, queue::now_ms())
+            });
+        let Some((task, cwd)) = in_task else {
+            return Ok(read_only);
+        };
+        let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+        if crate::roles::of(&self.home, label).1 || !read_only {
+            let free = ledger.writer_free(cwd, live);
+            if let Err(e) = free {
+                self.writer_refused(&task.place, &e);
+                return Err(e);
+            }
+        }
+        // The hidden safety limit of live task seats in a place, also for a seat started by hand.
+        crate::ledger::under_limit(&ledger.list()?, &task.place, &live, &|l: &str| {
+            self.seat_of(l)
+        })?;
+        Ok(read_only)
+    }
     /// `remote`: this request came forwarded from another machine (ticket 32: per request, never remembered).
     pub(crate) fn start_granted(
         &mut self,
@@ -601,17 +634,21 @@ impl Sessions {
             && default.as_ref() != Some(&launch.account))
         .then(|| launch.account.clone())
         .flatten();
-        // Ticket 990 slice g: among the seats a lead's side starts, one writer per worktree. A resume continues a seat
-        // (`start` moves it); a shell is no seat.
+        // Ticket 990 slice g: among the seats in a task's worktrees, one writer per task. A resume continues a seat
+        // (`start` moves it, `Ledger::resume_free`); a shell is no seat.
         let ledger = crate::ledger::Ledger::open(&self.home);
         // After one Codex look: only a session that works for the task's own lead is its seat. Any session may start
         // one in any folder; one from another place gets no seat there (no review, no notes of that project).
         let lead = self.team_lead_of(&caller.id);
-        let seat_in = (launch.start.kind != AgentKind::Shell && launch.start.resume.is_none())
+        // One writer per task and the safety limit hold for every agent start in a task's worktree, whoever's side
+        // starts it; only the task's own lead's side gets a seat there.
+        let in_task = (launch.start.kind != AgentKind::Shell && launch.start.resume.is_none())
             .then(|| launch.cwd.clone())
-            .filter(|cwd| {
-                lead.is_some() && ledger.of_worktree(cwd).is_some_and(|t| t.lead == lead)
-            });
+            .and_then(|cwd| Some((ledger.of_worktree(&cwd)?, cwd)));
+        let seat_in = in_task
+            .as_ref()
+            .filter(|(t, _)| lead.is_some() && t.lead == lead)
+            .map(|(_, cwd)| cwd.clone());
         // A goal run's gate, and a spent day's, hold for every agent start: in a task's worktree (as for `task staff`),
         // anywhere in the place, the caller's own place, and a resume alike.
         if launch.start.kind != AgentKind::Shell {
@@ -623,11 +660,7 @@ impl Sessions {
                 crate::ledger::budget::agent_gate(&ledger.place(&place), queue::now_ms())?;
             }
         }
-        if let Some(cwd) = &seat_in
-            && crate::roles::of(&self.home, &launch.start.label).1
-        {
-            ledger.writer_free(cwd, |s| self.entries.get(s).is_some_and(|e| e.agent_live()))?;
-        }
+        let read_only = self.task_start_gate(&ledger, launch, in_task.as_ref())?;
         // Codex security look P2: the line is the audit of the start, so it is written first and a refused write
         // (a full room) refuses the start.
         if let Some(account) = &lead_line {
@@ -636,10 +669,14 @@ impl Sessions {
         let mut child = self.start(launch)?;
         if let Some(cwd) = &seat_in {
             let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
-            match ledger.seat(cwd, &child.id, &child.label, queue::now_ms(), &live) {
-                Ok(Some(task)) => crate::events::tasks(&task.place),
-                Ok(None) => {}
-                Err(e) => eprintln!("ledger seat not recorded: {e}"),
+            let seated = ledger.of_worktree(cwd).map(|t| {
+                let (now, label) = (queue::now_ms(), &child.label);
+                ledger.seat_as(&t.id, &child.id, label, Some(cwd), now, &live, read_only)
+            });
+            match seated {
+                Some(Ok(task)) => crate::events::tasks(&task.place),
+                None => {}
+                Some(Err(e)) => eprintln!("ledger seat not recorded: {e}"),
             }
         }
         self.grants

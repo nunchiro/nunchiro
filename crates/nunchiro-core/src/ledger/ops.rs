@@ -60,29 +60,49 @@ pub(crate) fn dispatch(
             why,
             account,
             after,
-        } => serve(
-            registry,
-            caller,
-            Ask {
-                operation,
-                id,
-                text,
-                accept,
-                project,
-                path,
-                session,
-                cites,
-                all,
-                level,
-                who,
-                due,
-                effort,
-                package,
-                why,
-                account,
-                after,
-            },
-        ),
+        } => {
+            // Mockup m5 F4: a one-writer refusal of a staffing step is said in the task's room too.
+            let named = matches!(operation.as_str(), "staff" | "assign" | "attach")
+                .then(|| id.clone())
+                .flatten();
+            let r = serve(
+                registry,
+                caller,
+                Ask {
+                    operation,
+                    id,
+                    text,
+                    accept,
+                    project,
+                    path,
+                    session,
+                    cites,
+                    all,
+                    level,
+                    who,
+                    due,
+                    effort,
+                    package,
+                    why,
+                    account,
+                    after,
+                },
+            );
+            if let (Err(e), Some(id)) = (&r, named)
+                && writer_refusal(e)
+                && let Ok(mut sessions) = registry.lock()
+            {
+                let home = sessions.home().to_path_buf();
+                if let Some(t) = Ledger::open(&home)
+                    .list()
+                    .ok()
+                    .and_then(|all| all.into_iter().find(|t| t.id == id))
+                {
+                    sessions.writer_refused(&t.place, e);
+                }
+            }
+            r
+        }
         Request::Note {
             operation,
             id,
@@ -306,37 +326,6 @@ pub(crate) fn serve(
                     ))
                 }
             };
-        }
-        // Ticket 1099 panel 4: a place's lead asks the user to change its live seats. Only the user's yes on the card
-        // sets the cap (`Sessions::answer_inner`); the lead never sets it itself (`cap` above).
-        "ask-cap" => {
-            let (Some(session), true) = (&who.session, who.decides) else {
-                return Err(
-                    "only the coordinator of a place asks the user to change its live seats".into(),
-                );
-            };
-            let place = who.place.clone().ok_or("no place for this session")?;
-            let cap: u32 = ask
-                .text
-                .trim()
-                .parse()
-                .ok()
-                .filter(|c| CAPS.contains(c))
-                .ok_or("seats at once is 2, 4, 6 or 8")?;
-            let was = ledger.place(&place).cap;
-            if cap == was {
-                return Err(format!("this place already runs {cap} seats at once"));
-            }
-            let why = line(ask.why.as_deref().unwrap_or_default(), LINE_MAX);
-            if why.is_empty() {
-                return Err("say why in a line: what you saw (--why)".into());
-            }
-            lock()?.ask_cap(session, place, was, cap, why)?;
-            return Ok(crate::api::Reply::Text {
-                text: format!(
-                    "Asked the user to change the live seats here from {was} to {cap}. Nothing changes before their yes; the answer comes as a line in your room."
-                ),
-            });
         }
         // Home view change 4: the Home lead asks to give a project's lead a goal. It becomes the user's card; nothing
         // reaches the project before the yes.
@@ -854,12 +843,9 @@ pub(crate) fn serve(
         }
         // Slice i: the user's choices for this place (`text`): `way` solo|team|strict, `grant` ask|edits. The
         // place's lead hears a new way in the room.
-        op @ ("way" | "grant" | "auto" | "cap" | "account" | "merge-ask") => {
+        op @ ("way" | "grant" | "auto" | "account" | "merge-ask") => {
             if who.session.is_some() && op == "account" {
                 return Err("only the user sets the account a place's seats start on (`nunchiro task account <label> --project DIR` in the user's shell, or Settings > Team)".into());
-            }
-            if who.session.is_some() && op == "cap" {
-                return Err("only the user sets the live seats of a place; ask them on a card with `nunchiro task ask-cap <n> --why \"<reason>\"`".into());
             }
             if who.session.is_some() {
                 return Err(
@@ -882,13 +868,6 @@ pub(crate) fn serve(
                         _ => return Err("asking before merging task work is on or off".into()),
                     },
                 )?,
-                "cap" => ledger.set_cap(
-                    place,
-                    ask.text
-                        .trim()
-                        .parse()
-                        .map_err(|_| "seats at once is 2, 4, 6 or 8")?,
-                )?,
                 _ => {
                     let on = match ask.text.trim() {
                         "on" => true,
@@ -899,8 +878,7 @@ pub(crate) fn serve(
                 }
             };
             crate::events::tasks(place);
-            // The cap only holds the core back: the lead is not told.
-            if let Some(lead) = who.lead.as_ref().filter(|_| op != "cap") {
+            if let Some(lead) = who.lead.as_ref() {
                 let body = if op == "way" {
                     format!(
                         "The user set the way of working here to {} (`nunchiro skill get orchestration --file levels.md`).",
@@ -1016,6 +994,22 @@ pub(crate) fn serve(
             {
                 return Err("not a worktree of this task's project".into());
             }
+            // One writer per task: a worktree whose live writer would join the task's own is refused.
+            {
+                let sessions = lock()?;
+                let live = |s: &str| sessions.seat_now(s).live;
+                let brings = ledger.of_worktree(&path).is_some_and(|from| {
+                    from.id != task.id
+                        && from.seats.iter().any(|s| {
+                            s.writes
+                                && s.worktree.as_deref() == Some(path.as_path())
+                                && live(&s.session)
+                        })
+                });
+                if brings {
+                    one_writer(&task, &live)?;
+                }
+            }
             vec![ledger.attach(&task.id, &path, now)?]
         }
         "assign" => {
@@ -1024,26 +1018,23 @@ pub(crate) fn serve(
             goal::seat_gate(&ledger.place(&task.place), now)?;
             let session = ask.session.as_deref().ok_or("requires a session id")?;
             let (label, cwd) = lock()?.seat_place(session, &task.place)?;
-            if !crate::roles::of(&home, &label).1 && leads_it(&task, session)? {
+            // A seat is read-only only when its launch is, or when the core staffed it from a role that does not write:
+            // never by its name alone. One already seated keeps the flag its start recorded.
+            let read_only = lock()?.seat_read_only(&task, session, &label, now);
+            let writes = crate::roles::of(&home, &label).1 || !read_only;
+            if !writes && leads_it(&task, session)? {
                 return Err(format!(
                     "session {session} is the place's coordinator or the task's lead: its review would be its own; another session reviews it"
                 ));
             }
             // A writer started by hand and assigned waits with its task as a staffed one does.
-            if crate::roles::of(&home, &label).1 {
+            if writes {
                 let waits = blockers(&task, &ledger.list()?);
                 if !waits.is_empty() {
                     return Err(not_started(&task, &waits));
                 }
             }
-            // A seat inside one of the task's worktrees is under the one-writer rule like a start there.
             let worktree = task.worktrees.iter().find(|w| **w == cwd).cloned();
-            if let Some(w) = &worktree
-                && crate::roles::of(&home, &label).1
-            {
-                let sessions = lock()?;
-                ledger.writer_free(w, |s| s != session && sessions.seat_now(s).live)?;
-            }
             let running: std::collections::BTreeSet<String> = {
                 let sessions = lock()?;
                 task.seats
@@ -1052,10 +1043,16 @@ pub(crate) fn serve(
                     .map(|s| s.session.clone())
                     .collect()
             };
-            let seated =
-                ledger.seat_on(&task.id, session, &label, worktree.as_deref(), now, &|s| {
-                    running.contains(s)
-                })?;
+            // One writer per task: the record refuses a second live writer (`Ledger::seat_as`).
+            let seated = ledger.seat_as(
+                &task.id,
+                session,
+                &label,
+                worktree.as_deref(),
+                now,
+                &|s| running.contains(s),
+                read_only,
+            )?;
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
             if let Some(level) = ask.level {
                 lock()?.role_seat_level(session, level)?;
@@ -1078,8 +1075,8 @@ pub(crate) fn serve(
                     let seat = task.seats.iter().find(|s| s.session == *session);
                     if seat.is_none_or(|s| s.writes) {
                         return Err(format!(
-                            "only a reviewer seat of task {} reviews it (a session started in its worktree with a \
-                             name that starts with `review`)",
+                            "only a reviewer seat of task {} reviews it (a read-only seat: \
+                             `nunchiro task staff <id> Reviewer` starts one)",
                             task.id
                         ));
                     }

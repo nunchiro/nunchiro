@@ -140,7 +140,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
   if (!d || (d.ended && waits) || (d.started && !d.report && !d.stopped) || (!waits && hidden === d.at)) return null;
   const kind = waits ? 'waits' : d.stopped ? 'stopped' : 'report';
   const edit = () => (setFields({ goal: d.goal, done: (d.done ?? []).join('\n'), judge, stop: d.stop ?? '' }), setEditing(true));
-  const budget = [t('goal.card.seats', { n: place?.cap ?? 4 }), place?.turn_budget === 0 ? null : t('goal.card.turns', { n: place?.turn_budget ?? 150 }), d.stop ? t('goal.card.stop', { at: whenText(t, d.stop, d.started ?? Date.now()) }) : null].filter(Boolean).join(' · ');
+  const budget = [place?.turn_budget === 0 ? null : t('goal.card.turns', { n: place?.turn_budget ?? 150 }), d.stop ? t('goal.card.stop', { at: whenText(t, d.stop, d.started ?? Date.now()) }) : null].filter(Boolean).join(' · ');
   return (
     <div className="coord-after" data-direction={kind}>
       <p className="coord-line" role="status">

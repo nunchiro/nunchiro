@@ -283,6 +283,14 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
     // The same run asked again is the same card.
     assert_eq!(hook("ask", &line), "deny");
     assert_eq!(cards().len(), 1);
+    // The card lists the draft with its size, and binds the program itself.
+    assert_eq!(a["files"][draft.display().to_string()]["draft"], true, "{card}");
+    assert_eq!(a["program"]["path"], send.display().to_string(), "{card}");
+    // Another spelling of the named command is refused with the full-path line, and stages no card.
+    assert_eq!(hook("ask", &format!("env {line}")), "deny");
+    assert_eq!(hook("ask", &format!("sh -c '{line}'")), "deny");
+    assert_eq!(hook("ask", &format!("send-mail {}", draft.display())), "deny");
+    assert_eq!(cards().len(), 1);
     // The window's yes; after its 10 s undo the core tells the seat to run exactly that command once.
     let yes = window(
         &home,

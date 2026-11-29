@@ -234,7 +234,9 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
     assert!(boss.contains(card) && !boss.contains(chat), "{boss}");
     assert!(shell.contains(chat) && !shell.contains(card), "{shell}");
     // A send command asks on a card in every mode but Full access, shell included: the brief says so there only.
-    let named = "Any send command, including one the user names, asks the user on a card before it runs, so call it when the draft is ready; never ask in chat first.";
+    // Honest about its reach: the named command run by its full path asks on a card; any other way of sending goes to
+    // Claude's own permission prompt.
+    let named = "A send command the user names asks the user on a card when you run it by its full path as the first word, so run it when the draft is ready; never ask in chat first. Any other way of sending goes to Claude's own permission prompt.";
     use crate::home_lock::Mode;
     for mode in [Mode::Ask, Mode::AcceptEdits, Mode::Full, Mode::FullShell] {
         let (_, _, b, _) = team.brief_seat(&id("Boss"), None, mode).unwrap();
@@ -2219,6 +2221,9 @@ fn a_resume_in_another_mode_gets_the_current_send_rule() {
         ),
         "{line}"
     );
+    // Kept only once the line was delivered: until then it is said again.
+    assert!(team.resume_note(&id, Mode::FullShell).is_some(), "not yet delivered");
+    team.briefed(&id, Mode::FullShell);
     assert_eq!(team.resume_note(&id, Mode::FullShell), None, "said once");
     let back = team
         .resume_note(&id, Mode::Ask)

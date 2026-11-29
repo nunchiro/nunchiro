@@ -301,17 +301,25 @@ pub fn unreviewed(
 }
 
 /// A goal run's end: nothing but reviewed work from the run's `base` to `tip`, the commit the judge then runs on
-/// (`unreviewed`), so the judge measures only reviewed work. The refusal names the first other commit.
+/// (`unreviewed`), so the judge measures only reviewed work. The refusal names the first other commit. Under "Act,
+/// then report" (`act`) the next draft starts with no card, so the way to accept the commits names that switch.
 pub fn reviewed(
     place: &std::path::Path,
     base: Option<&str>,
     tip: &str,
     granted: &[String],
+    act: bool,
 ) -> Result<(), String> {
     let out = |what: String| {
-        format!(
-            "{what}: the judge did not run and the run goes on. The user can end it (`nunchiro task direction-drop`), or accept these commits by starting the next run from its Direction card"
-        )
+        if act {
+            format!(
+                "{what}: the judge did not run and the run goes on. The user can end it (`nunchiro task direction-drop`), or accept these commits: set \"Before an unattended run\" to Direction card (Settings > Team > How this place works), then start the next run from its card"
+            )
+        } else {
+            format!(
+                "{what}: the judge did not run and the run goes on. The user can end it (`nunchiro task direction-drop`), or accept these commits by starting the next run from its Direction card"
+            )
+        }
     };
     let base =
         base.ok_or_else(|| out("this place has no checkout commit the user accepted yet".into()))?;

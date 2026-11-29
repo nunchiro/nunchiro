@@ -915,7 +915,9 @@ its room. With it set, a session of that place may start sessions on that accoun
 task work merges into the coordinator's working branch. Off, `nunchiro task ask-merge <id>` on approved, committed work
 raises no card while the project's checkout is on a named branch that is not the default one (origin's, `main` or
 `master`): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
-refused; the coordinator hears the change in its room.
+refused; the coordinator hears the change in its room. Changing this rule or "Into main: ask me" clears every no-card
+yes the old rules gave on the place's open tasks (a yes on a card stays), and a stored no-card yes is said again only
+while the rules in force still give that route (the checkout may be on another branch since).
 
 ### `nunchiro task main-ask on|off | coordinator <session id>|""`
 ### The place's rules (Settings > Team > How this place works)
@@ -937,7 +939,8 @@ judge's tree) leaves aside.
   the default branch through a pull request and its green checks, never a direct push; one with no remote merges
   locally. Any remote counts as "changes only through pull requests": the core does not read the host's branch rules.
 - `coordinator <session id>` or `""`: the session that coordinates the place (`""`: none; the place's lead bot then
-  coordinates, as it did before the setting).
+  coordinates, as it did before the setting). A session cannot close the coordinator (`nunchiro session close`),
+  itself included: only the owner's close of that session clears the choice.
 - `judge "<command>"`, `""` (none) or `default` (the project's test command: `cargo test`, and `pnpm test` or `npm test`
   for a package.json with a test script).
 - `review-paths "<path>"` (one per line, inside the project; none by default): `task ask-merge` refuses work that

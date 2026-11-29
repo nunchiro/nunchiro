@@ -8342,6 +8342,26 @@
           "type": "object"
         },
         {
+          "description": "`folder_offer`: the folders on their way in for this message (none when it named none the seat may have).",
+          "properties": {
+            "folders": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "folder_offered",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "folders"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "send": {
               "$ref": "#/$defs/Send"
@@ -11619,6 +11639,50 @@
           ],
           "type": "object",
           "x-stability": "stable"
+        },
+        {
+          "description": "The window's composer, before it sends a message: only the words the owner typed in it (no pasted text, handoff\ncontext or image path). The folders they name become the Assistant's for this run (`folder_grant`; window only);\nthe window holds its message until they are in.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "folder_offer",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "text"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The window's Remove on the Assistant's folder line: the run's grant to `folder` ends (window only).",
+          "properties": {
+            "folder": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "folder_remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "folder"
+          ],
+          "type": "object",
+          "x-stability": "window"
         },
         {
           "description": "v25-sendkeys: the composer's Ctrl+Enter. Claude Code's send-now breaks the running turn (Esc, through Stop's\ngate) and this text then goes in where the ordinary send would put it: at once when the agent is idle, after\nthe broken turn unwinds when it was working. Nothing is written twice: a kind with no turn to interrupt, or an\nEsc that fails, refuses with the reason and leaves the queue as it was.",
@@ -15923,6 +15987,13 @@
         },
         "folder_gone": {
           "type": "boolean"
+        },
+        "folders": {
+          "description": "The folders the owner gave this run of the Assistant's seat by naming them in a window message (canonical;\n`folder_grant`): read and write for this conversation, each shown with a Remove action. A new run has none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "holder_status": {
           "anyOf": [

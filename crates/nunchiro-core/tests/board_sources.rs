@@ -94,7 +94,7 @@ fn board_sources_unapproved_or_changed_command_never_spawns() {
     )
     .unwrap();
     assert!(nunchiro_core::approval::check_source(&h.0, "demo").is_err());
-    assert!(!dir.join("cache/spawned").exists());
+    assert!(!h.0.join("cache/sources/demo/spawned").exists());
 }
 #[test]
 fn board_sources_snapshot_survives_change_and_intermediate_symlink_is_refused() {
@@ -180,7 +180,7 @@ fn board_sources_command_feeds_cards_and_move_is_read_only() {
             .unwrap()
             .contains("approval")
     );
-    assert!(!d.join("cache").exists());
+    assert!(!h.0.join("cache/sources/demo").exists());
     let v = approval::source_status(&h.0, "demo").unwrap();
     approval::grant_source(&h.0, "demo", Level::Read, &v.hash).unwrap();
     let start = std::time::Instant::now();
@@ -208,7 +208,7 @@ fn board_sources_command_feeds_cards_and_move_is_read_only() {
             .unwrap()
             .contains("approval")
     );
-    assert!(!d.join("cache/spawned").exists());
+    assert!(!h.0.join("cache/sources/demo/spawned").exists());
 }
 #[test]
 fn board_sources_card_trust_boundary_validation() {
@@ -318,7 +318,7 @@ fn board_sources_two_commands_can_run_together_without_overlapping_themselves() 
     }
     for name in ["first", "second"] {
         assert_eq!(
-            fs::read_to_string(h.0.join("sources").join(name).join("cache/runs")).unwrap(),
+            fs::read_to_string(h.0.join("cache/sources").join(name).join("runs")).unwrap(),
             "started\n"
         );
     }
@@ -375,7 +375,7 @@ fn board_sources_interval_runs_without_board_polling() {
     // v1a-17: the 30 s floor (asserted below) is the contract; this deadline only turns a background run that
     // never comes into a failure, and is no bound on how soon after the floor it comes.
     loop {
-        if fs::read_to_string(d.join("cache/runs"))
+        if fs::read_to_string(h.0.join("cache/sources/demo/runs"))
             .unwrap_or_default()
             .lines()
             .count()
@@ -485,5 +485,46 @@ fn board_sources_foreground_metadata_rejects_oversized_flat_folder() {
             .unwrap()
             .contains("metadata exceeds limit"),
         "{first}"
+    );
+}
+
+#[test]
+fn board_sources_cache_behind_a_link_is_refused() {
+    use nunchiro_core::approval::{self, Level};
+    let h = Home::new();
+    let d = h.0.join("sources/demo");
+    fs::create_dir_all(&d).unwrap();
+    fs::write(
+        d.join("widget.toml"),
+        "version=1\nkind='integration'\ncommand=['/bin/sh','run.sh']\ninterval=1\n",
+    )
+    .unwrap();
+    fs::write(
+        d.join("run.sh"),
+        "echo ran > \"$NUNCHIRO_CACHE/spawned\"\necho '{\"cards\":[]}'\n",
+    )
+    .unwrap();
+    let outside = h.0.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, h.0.join("cache")).unwrap();
+    fs::write(h.0.join("board.toml"),"version=1\n[[columns]]\nid='working'\ntitle='Working'\n[sources]\nversion=1\n[[sources.entries]]\nname='command'\nkind='command'\nsubject='demo'\n").unwrap();
+    let v = approval::source_status(&h.0, "demo").unwrap();
+    approval::grant_source(&h.0, "demo", Level::Read, &v.hash).unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        let b = h.snapshot();
+        if b["sources"][0]["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("source cache must not be a symlink"))
+        {
+            break;
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{b}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(
+        fs::read_dir(&outside).unwrap().count(),
+        0,
+        "written through the link"
     );
 }

@@ -519,6 +519,10 @@ fn rename_own(
         .map(|_| ())
 }
 
+/// The last check of `agent`'s "Your own" row found it signed in (a core that has not checked it says no).
+pub(crate) fn own_signed_in(agent: Agent) -> bool {
+    own_checked(agent).is_some_and(|e| e.state == SignedIn::Yes)
+}
 fn own_checked(agent: Agent) -> Option<OwnEntry> {
     OWN_CHECKS.entries.lock().ok()?[agent as usize].clone()
 }

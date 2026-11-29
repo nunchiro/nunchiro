@@ -176,9 +176,6 @@ fn walk(
         let name = name.as_str();
         let file = openat(dir, name, libc::O_RDONLY)?;
         let meta = file.metadata().map_err(|e| e.to_string())?;
-        if prefix.is_empty() && name == "cache" && meta.is_dir() {
-            continue;
-        }
         let rel = format!("{prefix}{name}");
         if meta.is_dir() {
             walk(&file, &format!("{rel}/"), depth + 1, total, files)?;
@@ -319,9 +316,6 @@ fn metadata_walk(
             return Err(std::io::Error::last_os_error().to_string());
         }
         let kind = stat.st_mode & libc::S_IFMT;
-        if kind == libc::S_IFDIR && prefix.is_empty() && name == "cache" {
-            continue;
-        }
         if kind != libc::S_IFDIR && kind != libc::S_IFREG {
             return Err("approval subject contains a symlink or special file".into());
         }

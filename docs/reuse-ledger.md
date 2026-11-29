@@ -99,7 +99,7 @@ written). Shipped bundle notices stay in `THIRD_PARTY_NOTICES.md` and `licenses/
 | `web/src/pane/browser/view/failure.ts` | code | Orca | `src/shared/browser-load-failure.ts` | local source copy (no commit) | MIT |
 | `web/src/settings/accounts/sections.tsx` | code | T3 Code | `ProviderModelsSection.tsx`, `customModelEditor.logic.ts` | local source copy (no commit) | MIT |
 | `web/src/settings/agents/newDefaults.ts` | idea | T3 Code | `ProjectDefaultsSettings.tsx`, `modelSelection.ts`, `providerInstances.ts` | local source copy (no commit) | MIT |
-| `web/src/settings/shell/errors.tsx` | idea | Orca | `src/renderer/src/components/settings/accounts-pane-action-errors.ts` | local source copy (no commit) | MIT |
+| `web/src/errors.tsx` | idea | Orca | `src/renderer/src/components/settings/accounts-pane-action-errors.ts` | local source copy (no commit) | MIT |
 | `web/src/settings/shell/Row.tsx` | idea | T3 Code | `settingsLayout.tsx` | local source copy (no commit) | MIT |
 | `web/src/settings/useFeatureSetting.ts` | idea | T3 Code | `packages/shared/src/serverSettings.ts` | local source copy (no commit) | MIT |
 | `web/src/Terminal.tsx` | idea | Orca | `terminal-pane/mouse-hide-while-typing.ts`, `lib/pane-manager/focus-follows-mouse.ts` | local source copy (no commit) | MIT |
@@ -107,6 +107,13 @@ written). Shipped bundle notices stay in `THIRD_PARTY_NOTICES.md` and `licenses/
 | `web/src/tree/AgentLogo.tsx` | code | Orca | `src/renderer/src/components/status-bar/icons.tsx`, `src/renderer/src/lib/agent-catalog.tsx` | local source copy (no commit) | MIT |
 | `web/src/settings/git/logos.tsx` | code | Octicons | `mark-github` (no path stated) | 19.15.0 (no commit) | MIT |
 | `web/src/settings/git/logos.tsx` | code | Simple Icons | `icons/git.svg`, `icons/gitlab.svg`, `icons/forgejo.svg`, `icons/bitbucket.svg` (path data only, drawn in `currentColor`; sources in `docs/design/settings-1103/notes.md`; CC0 covers the drawings, not the brands: the marks stay their owners' trademarks and only name each service next to its text name) | 13.21.0 (no commit) | CC0-1.0 |
+| `crates/nunchiro-core/src/worktree_setup.rs` | idea | Orca | `src/shared/orca-yaml-hook-types.ts` | local source copy (no commit) | MIT |
+| `web/src/features/cache-timer.tsx` | idea | Orca | `settings/AgentCacheTimerSection.tsx` | local source copy (no commit) | MIT |
+| `web/src/features/setup-scripts.tsx` | idea | Orca | `RepositoryHooksSection.tsx`, `RepositoryHookPolicySettings.tsx` | local source copy (no commit) | MIT |
+| `web/src/features/setup-scripts.tsx` | idea | T3 Code | `ProjectActionsSettings.tsx` | local source copy (no commit) | MIT |
+| `web/src/features/user-env.tsx` | idea | Orca | `NativeChatShellEnvironmentSetting.tsx` | local source copy (no commit) | MIT |
+| `web/src/features/wt-files.tsx` | idea | Orca | `WorktreeSymlinksSection.tsx`, `SparsePresetSettingsSection.tsx` | local source copy (no commit) | MIT |
+| `web/src/tree/CacheTimer.tsx` | idea | Orca | `src/renderer/src/components/sidebar/CacheTimer.tsx`, `settings/AgentCacheTimerSection.tsx` | local source copy (no commit) | MIT |
 
 ## Concept-only sources (no local file holds their code)
 

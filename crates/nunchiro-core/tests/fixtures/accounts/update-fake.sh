@@ -43,8 +43,10 @@ case "$(cat "$HOME/fake-mode" 2>/dev/null)" in
   hang)
     sleep 120 &
     echo "$!" > "$HOME/child.pid"
-    echo "$$" > "$HOME/leader.pid"
+    # The line goes first: once leader.pid is there, the leader writes nothing more, so a test that kills the core
+    # then (a crashed core) cannot end it by SIGPIPE on the core's closed pipe.
     echo 'waiting on the download'
+    echo "$$" > "$HOME/leader.pid"
     wait
     ;;
   *)

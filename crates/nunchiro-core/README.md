@@ -425,7 +425,7 @@ the sandbox read scope, not these checks. V1B-33 (planned) sets that scope to th
 by default, with declared read paths approved per widget.
 
 **Content hash.** `sha256("nunchiro-approval-v1\0" ++ entries)`, where entries are every regular file in the
-folder (nested ones too) except the top-level `cache/` folder, sorted by relative path bytes, each as
+folder (nested ones too, a `cache/` folder among them: run caches live under `$NUNCHIRO_HOME/cache`), sorted by relative path bytes, each as
 `u64be len(path) ++ path ++ exec byte (1 if any x bit is set) ++ u64be len(content) ++ content`. A rename,
 add, delete, content edit or exec-bit change gives a new hash. A symlink or special file refuses the folder;
 at most 2000 files and 32 MiB.
@@ -861,7 +861,7 @@ Integration source command subjects follow the approval name rule (1–64 lowerc
 underscores, beginning with a letter or digit) and live at `$NUNCHIRO_HOME/sources/<subject>/`.
 Their `widget.toml` uses the unchanged version-1 manifest with `kind = "integration"`, `command`
 (argv), optional `interval` (seconds), `permissions` and exact lowercase `network` hosts.
-The Integration source folder is hashed in full except its top-level `cache/`; any other change needs approval.
+The Integration source folder is hashed in full (its run cache is `$NUNCHIRO_HOME/cache/sources/<name>`); any change needs approval.
 Widget and Integration source grants share one approvals store but are keyed by Subject kind plus name.
 Legacy grants with no `kind` remain widgets; a source grant never authorizes a widget.
 
@@ -957,7 +957,10 @@ a run whose spawn comes later (its self-check finished outside the lock) is refu
 because runs spawn and register under the same lock. The next open (`sweep`) reopens the home. Each run also leaves a
 record `$NUNCHIRO_HOME/.sandbox-runs/<pgid>` holding its leader's start time, outside the writable cache. When the
 core opens after a crash, `sandbox::sweep` kills a recorded group only if its leader still has that start time. It
-then removes the `.runs` entries in widget and source caches without following symlinks. A group whose leader had
+then removes the `.runs` entries in widget, source and plugin part caches without following symlinks. The first open
+with no `$NUNCHIRO_HOME/cache/.moved` also removes the old in-folder caches (each subject's top-level `cache/` folder
+or link; a file of that name stays) and marks it done only when all are gone. Each open removes a cache whose subject
+folder is gone. A group whose leader had
 already exited when the core died is not found. A short-lived output
 burst over the cap is an error, never silently truncated successful JSON. Reviewed in V1B-21 (ticket 21 comments);
 this is not protection against arbitrary unconfined processes of the same user.
@@ -1196,7 +1199,7 @@ shown on the sheet as written and are not parsed.
 
 A run goes through `sandbox::run_env` (the V1B-17 runner, unchanged otherwise): cwd is the runner's snapshot of the
 approved bytes under the widget cache, not the project (a manifest word such as `sh widget.sh` must resolve to a hashed
-file); writes only to `widgets/<name>/cache` (`$NUNCHIRO_CACHE`, skipped by the folder hash; `$HOME` is empty and new each run); network only through the proxy to the
+file); writes only to `$NUNCHIRO_HOME/cache/widgets/<name>` (`$NUNCHIRO_CACHE`, outside the hashed folder; `$HOME` is empty and new each run); network only through the proxy to the
 manifest's hosts. Extra environment is exactly `NUNCHIRO_CONTEXT` (path of `cache/context.json`, written 0600 by
 temp-file-and-rename before each run) and `NUNCHIRO_PROJECT_DIR` (the project of the session the placement is pinned to,
 else the focused session; absent without one). `context.json` is

@@ -871,6 +871,7 @@ fn a_task_with_no_package_prints_as_before() {
             briefed: true,
             worktree: None,
             at: 1,
+            kind: None,
         }],
         told: vec![],
         review: Some(Review {

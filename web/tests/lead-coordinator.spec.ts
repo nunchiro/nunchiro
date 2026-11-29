@@ -120,7 +120,7 @@ test('rules_switchboard: Settings > Team > How this place works has the four gro
   await app.locator('.settings > nav button[data-page="team"]').click();
   const sec = app.locator('.settings .place-sec');
   await expect(sec.locator('.place-grp')).toHaveText(['Merging', 'Checks', 'Running', 'Budget', 'Running at once'], { ignoreCase: true });
-  await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['Into main: ask me', 'Task work: ask me', 'Way of working', 'Judge', 'Required review paths', 'Before an unattended run', 'Small fixes', 'Auto-advance', 'What seats may do', 'Goal run budget', 'Daily budget', 'Coordinator turn budget', 'Writers', 'Heavy work on this Mac']);
+  await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['Into main: ask me', 'Task work: ask me', 'Way of working', 'Judge', 'Required review paths', 'Before an unattended run', 'Small fixes', 'Reviewer from another model family', 'Auto-advance', 'What seats may do', 'Goal run budget', 'Daily budget', 'Coordinator turn budget', 'Writers', 'Heavy work on this Mac']);
   await expect(sec).not.toContainText('Outward card');
   await expect(sec.locator('.place-always')).toContainText('Always on. An agent cannot change these rules, its permissions or the judge, and cannot approve for you.');
   await expect(sec).toContainText('Mail, posts and payments always wait on an Outbox card (Settings > Assistants).');
@@ -150,6 +150,10 @@ test('rules_switchboard: Settings > Team > How this place works has the four gro
   await expect.poll(() => place(core, project).small_fixes).toBe(false);
   await sec.getByRole('radio', { name: 'One at a time' }).click();
   await expect.poll(() => place(core, project).one_heavy).toBe(true);
+  const family = sec.getByRole('switch', { name: 'Reviewer from another model family' });
+  await expect(family).toBeChecked();
+  await family.click();
+  await expect.poll(() => place(core, project).reviewer_family).toBe(false);
   await sec.locator('[name="place-turns"][value="0"]').click({ force: true });
   await expect.poll(() => place(core, project).turn_budget).toBe(0);
   // Saved in the project's playbook file, which Open as file opens.

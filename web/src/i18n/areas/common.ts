@@ -110,7 +110,6 @@ declare module '../index' {
     "problem.openInstall": true;
     "problem.restart": true;
     "problem.restartCore": true;
-    "problem.trustVersion": true;
     "problem.retry": true;
     "problem.startWithout": true;
     "problem.startedHookless": true;
@@ -239,7 +238,6 @@ export const en = {
   "problem.openInstall": "Open install page",
   "problem.restart": "Restart",
   "problem.restartCore": "Restart background service",
-  "problem.trustVersion": "Trust this version",
   "problem.retry": "Retry",
   "problem.startWithout": "Start without Nunchiro hooks",
   "problem.startedHookless": "Started without Nunchiro hooks.",

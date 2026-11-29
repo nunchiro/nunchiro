@@ -161,8 +161,11 @@ pub(crate) fn version_seen(home: &Path, kind: AgentKind, version: &str) {
         return;
     }
     with(home, |kept| {
+        let hold = delivery::checks(home);
         if kept.state.get(k).is_some_and(|r| current(r, version)) {
-            kept.spawned.insert(k.into());
+            if hold {
+                kept.spawned.insert(k.into());
+            }
             return;
         }
         // The delivery steps of the same agent version carry over to another core build.
@@ -185,7 +188,9 @@ pub(crate) fn version_seen(home: &Path, kind: AgentKind, version: &str) {
         kept.deliveries.remove(k);
         kept.strikes.remove(k);
         kept.waited.remove(k);
-        kept.spawned.insert(k.into());
+        if hold {
+            kept.spawned.insert(k.into());
+        }
         save(home, &kept.state);
     });
 }

@@ -90,6 +90,9 @@ fn wanted<'a>(kept: &'a mut Kept, k: &str, version: &str) -> Option<&'a mut Reco
 /// only once the watched one's message is older than `STEP_LIMIT` with nothing read.
 pub(crate) fn sent(home: &Path, kind: AgentKind, version: &str, id: &str, echoed: bool, seq: u64) {
     let Some(k) = key(kind) else { return };
+    if !checks(home) {
+        return;
+    }
     with(home, |kept| {
         let Some(r) = wanted(kept, k, version) else {
             return;
@@ -340,6 +343,18 @@ fn any_record(kind: AgentKind, f: impl Fn(&Kept, &str, &Record) -> bool) -> bool
     })
 }
 
+/// Whether this core checks delivery and holds seats for it: not a test core (`NUNCHIRO_KEYCHAIN` set, as cargo sets it
+/// for every test, or a home under the temp folder, `start_secrets::temp_home`), whose fake agents never deliver like a
+/// real one and whose second seats would wait. In this crate's unit tests only the home a test names (`SEATS_HOME`).
+#[cfg(not(test))]
+pub(crate) fn checks(home: &Path) -> bool {
+    std::env::var_os("NUNCHIRO_KEYCHAIN").is_none() && !crate::start_secrets::temp_home(home)
+}
+#[cfg(test)]
+pub(crate) fn checks(home: &Path) -> bool {
+    seen(home)
+}
+
 /// Every home outside tests; in a unit test only the home its own thread names (`SEATS_HOME`), so one test's record
 /// never holds another test's starts in the same process.
 #[cfg(not(test))]
@@ -455,6 +470,23 @@ mod tests {
             };
             kept.state.insert("codex".into(), r);
         });
+    }
+
+    #[test]
+    fn a_test_core_checks_nothing_and_holds_no_seat() {
+        let h = std::env::temp_dir().join(format!("nunchiro-canary-off-{}", std::process::id()));
+        std::fs::create_dir_all(&h).unwrap();
+        SEATS_HOME.with(|s| *s.borrow_mut() = None); // not the home this test opts in
+        assert!(!checks(&h));
+        sent(&h, AgentKind::Codex, V, "s1", true, 0);
+        assert!(watched(&h, AgentKind::Codex).is_none(), "no watch");
+        // The rule outside unit tests: a temp-folder home, or cargo's NUNCHIRO_KEYCHAIN, is a test core.
+        assert!(crate::start_secrets::temp_home(&h));
+        assert!(
+            std::env::var_os("NUNCHIRO_KEYCHAIN").is_some(),
+            "cargo sets it for every test"
+        );
+        let _ = std::fs::remove_dir_all(&h);
     }
 
     #[test]

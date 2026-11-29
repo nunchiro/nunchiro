@@ -87,6 +87,7 @@ declare module '../index' {
     'err.memWait.dropped': true;
     'err.memWait.failed': true;
     'err.memWait.gone': true;
+    'err.trustVersion': true;
     'err.memWait.checkOne': true;
     'err.memWait.checkTip': true;
     'err.memWait.checkMany': true;
@@ -192,6 +193,7 @@ export const en = {
   'err.memWait.dropped': '{agent} was not started: your Mac stayed low on memory for 30 minutes.',
   'err.memWait.failed': '{agent} was not started: {error}',
   'err.memWait.gone': 'This start is no longer waiting: it started or was dropped meanwhile.',
+  'err.trustVersion': 'Trust this version',
   'err.memWait.checkOne': '{agent} waits for the new agent version’s check.',
   'err.memWait.checkTip': 'This agent version is new to Nunchiro. {agent} starts by itself once a message you send reaches a session on it.',
   'err.memWait.checkMany': '{n} sessions waiting to start',

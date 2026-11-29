@@ -226,8 +226,9 @@ fn codex_tail(path: &Path) -> Option<(Option<Context>, Option<Seen>)> {
     // The same file unchanged since the last read (device, inode, size, change time): its last answer, so a linked
     // sessions folder (which the stat cache of `read_cached` never reaches) is not read again every pass.
     let stamp = (meta.dev(), meta.ino(), len, meta.mtime(), meta.mtime_nsec());
+    type Stamp = (u64, u64, u64, i64, i64);
     type Tail = (Option<Context>, Option<Seen>);
-    static TAILS: Mutex<Vec<((u64, u64, u64, i64, i64), Tail)>> = Mutex::new(Vec::new());
+    static TAILS: Mutex<Vec<(Stamp, Tail)>> = Mutex::new(Vec::new());
     if let Some((_, seen)) = TAILS.lock().ok()?.iter().find(|(s, _)| *s == stamp) {
         return Some(seen.clone());
     }

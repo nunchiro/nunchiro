@@ -391,6 +391,8 @@ fn serve_locked(home: &Path) -> Result<(), String> {
             };
             // Ticket 1002 lane 2: an Outbox card past its undo time wakes the Home lead to send it, off the lock.
             crate::team::wake_goals(&sessions);
+            // A coordinator past its turn budget hands over, on a thread of its own.
+            crate::team::turnover::watch(&sessions);
             // V1A-74 follow-up: exited sessions' scrollback is masked and written on its own thread, off the
             // registry lock and off this loop, so neither accepts nor the next tick wait for it.
             if pending && !draining.swap(true, Ordering::SeqCst) {

@@ -477,6 +477,7 @@ fn a_window_takes_the_registry_only_for_output_it_watches_and_once_per_batch() {
             id: id.into(),
             text: "go\n".into(),
             composer: false,
+            unheard: false,
             seen: vec![],
         };
         registry.lock().unwrap().handle(request).unwrap();

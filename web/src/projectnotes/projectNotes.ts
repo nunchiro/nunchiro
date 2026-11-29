@@ -11,12 +11,14 @@ export type NotesView = {
   started: string;
   updated: number;
   // `state`: against the core's own record, `core` (its line, `source` from the record), `changed` (a recorded line
-  // edited in the file) or `file` (written in the file, not through Nunchiro; never shown as the user's).
-  decisions: { date: string; text: string; source: string; state: LineState }[];
+  // edited in the file), `removed` (a recorded line gone from the file) or `file` (written in the file, not through
+  // Nunchiro; never shown as the user's).
+  // `quote`: the user's own words a decision rests on; `text` is the coordinator's summary of them.
+  decisions: { date: string; text: string; source: string; quote?: string; state: LineState }[];
   roadmap: { n: string; title: string; status: string; state: 'done' | 'run' | 'idle' }[];
   progress: { at: string; text: string; who: string; state: LineState }[];
 };
-export type LineState = 'core' | 'changed' | 'file';
+export type LineState = 'core' | 'changed' | 'removed' | 'file';
 export const NOTES_DIR = '.nunchiro/notes';
 
 let notes: Record<string, NotesView> = {};

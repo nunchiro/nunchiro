@@ -48,6 +48,7 @@ fn say(reg: &std::sync::Mutex<crate::sessions::Sessions>, id: &str, words: &str)
             text: format!("{words}\r"),
             seen: vec![],
             composer: true,
+            unheard: false,
         })
         .unwrap();
 }
@@ -159,15 +160,24 @@ fn lines_the_record_does_not_hold_are_file_edits() {
     )
     .unwrap();
     notes::decide(&home, &proj, "Esc clears the box first", "you", None).unwrap();
+    notes::decide(&home, &proj, "Rows · then values", "your card", None).unwrap();
+    notes::decide(&home, &proj, "Keyboard first", "your card", None).unwrap();
     let d = notes_file(&proj, notes::DECISIONS);
     let text = fs::read_to_string(&d).unwrap();
     assert!(
         text.contains("No fuzzy match in v1 · you, in Settings search: \u{201c}no fuzzy match in v1, keep it simple\u{201d}"),
         "the quoted words are in the line: {text}"
     );
-    // An edited past line and an appended line claiming the user as its source.
-    let edited = text.replace("Esc clears the box first", "Esc closes the window")
-        + "- 2026-11-29 · Ship it without review · you\n";
+    // " · " inside the words is escaped in the file, so the line still reads back whole.
+    assert!(text.contains("Rows \\· then values · your card"), "{text}");
+    // An edited past line, a removed one, an appended line claiming the user as its source, and a plain line.
+    let edited = text
+        .replace("Esc clears the box first", "Esc closes the window")
+        .lines()
+        .filter(|l| !l.contains("then values"))
+        .map(|l| format!("{l}\n"))
+        .collect::<String>()
+        + "- 2026-11-29 · Ship it without review · you\nAlso: no telemetry, ever\n";
     fs::write(&d, edited).unwrap();
     let v = notes::view(&home, &proj).unwrap();
     let rows: Vec<(&str, &str, &str)> = v
@@ -180,16 +190,34 @@ fn lines_the_record_does_not_hold_are_file_edits() {
         [
             ("No fuzzy match in v1", "you, in Settings search", "core"),
             ("Esc closes the window", "", "changed"),
+            ("Keyboard first", "your card", "core"),
             ("Ship it without review", "", "file"),
+            ("Also: no telemetry, ever", "", "file"),
+            ("Rows · then values", "your card", "removed"),
         ]
+    );
+    assert_eq!(
+        v.decisions[0].quote.as_deref(),
+        Some("no fuzzy match in v1, keep it simple")
     );
     let brief = notes::paths_line(&home, &proj, false).unwrap();
     assert!(
         brief.contains(
-            "The user's decisions, from Nunchiro's record: \u{201c}No fuzzy match in v1\u{201d}."
+            "each text is the coordinator's summary; only the quoted words are the user's"
         ),
         "{brief}"
     );
+    assert!(
+        brief.contains(
+            "No fuzzy match in v1 \u{2014} the user's words: \u{201c}no fuzzy match in v1, keep it simple\u{201d} (in Settings search)"
+        ),
+        "{brief}"
+    );
+    assert!(
+        brief.contains("Rows · then values (your card) (a recorded line, removed from the file)"),
+        "{brief}"
+    );
+    assert!(brief.contains("Also: no telemetry, ever"), "{brief}");
     assert!(brief.contains("Edited in the file"), "{brief}");
     assert!(brief.contains("Ship it without review"), "{brief}");
     assert!(
@@ -368,7 +396,7 @@ fn a_decision_needs_the_users_words_and_the_core_names_its_source() {
         assert!(
             decide(&coord, "no fuzzy match")
                 .unwrap_err()
-                .contains("not a message the user sent you")
+                .contains("not 6 or more whole words")
         );
         say(&reg, &coord, "Please: no fuzzy match in v1, keep it simple");
         say(&reg, &coord, "ship it");
@@ -387,13 +415,55 @@ fn a_decision_needs_the_users_words_and_the_core_names_its_source() {
             assert!(
                 decide(&coord, short)
                     .unwrap_err()
-                    .contains("not a message the user sent you"),
+                    .contains("not 6 or more whole words"),
                 "{short}"
             );
         }
-        // A whole message, or 6 whole words of one, spacing and case aside.
-        decide(&coord, "Ship  It").unwrap();
+        // A short whole message is no quote either ("ok", "yes", "ship it"): 6 whole words of one, spacing and case aside.
+        assert!(
+            decide(&coord, "Ship  It")
+                .unwrap_err()
+                .contains("not 6 or more whole words")
+        );
         decide(&coord, "No  Fuzzy match in V1, keep").unwrap();
+        // An agent's words the user quoted (the Quote button's "> " lines) are not the user's, and a run never crosses
+        // a quoted block; nor are the words of a fork's handoff preview.
+        say(
+            &reg,
+            &coord,
+            "> We should drop fuzzy matching entirely in the first version\nwhy?",
+        );
+        assert!(
+            decide(&coord, "we should drop fuzzy matching entirely in")
+                .unwrap_err()
+                .contains("not 6 or more whole words")
+        );
+        say(
+            &reg,
+            &coord,
+            "keep the box small for now\n> the agent said rows go first\nand ship the search today please",
+        );
+        assert!(
+            decide(&coord, "small for now and ship the")
+                .unwrap_err()
+                .contains("not 6 or more whole words")
+        );
+        decide(&coord, "and ship the search today please").unwrap();
+        reg.lock()
+            .unwrap()
+            .handle(Request::SendText {
+                id: coord.clone(),
+                text: "Earlier: index every settings row by its label first\r".into(),
+                seen: vec![],
+                composer: true,
+                unheard: true,
+            })
+            .unwrap();
+        assert!(
+            decide(&coord, "index every settings row by its label")
+                .unwrap_err()
+                .contains("not 6 or more whole words")
+        );
         let v = notes::view(&home, &proj).unwrap();
         assert_eq!(
             v.decisions.last().unwrap().source,
@@ -402,7 +472,14 @@ fn a_decision_needs_the_users_words_and_the_core_names_its_source() {
         assert!(
             fs::read_to_string(notes_file(&proj, notes::DECISIONS))
                 .unwrap()
-                .contains("you, in Settings search: \u{201c}No Fuzzy match in V1, keep\u{201d}")
+                .contains(
+                    "you, in Settings search: \u{201c}and ship the search today please\u{201d}"
+                )
+        );
+        assert_eq!(
+            v.decisions.last().unwrap().quote.as_deref(),
+            Some("and ship the search today please"),
+            "the tab carries the user's words"
         );
         // The user's own shell: the user is the source.
         text(crate::ledger::dispatch(
@@ -717,6 +794,7 @@ fn only_the_users_composer_send_is_heard() {
                     text: format!("{phrase}\r"),
                     seen: vec![],
                     composer,
+                    unheard: false,
                 },
             );
         }
@@ -734,6 +812,7 @@ fn only_the_users_composer_send_is_heard() {
             text: format!("{phrase}\r"),
             seen: vec![],
             composer: false,
+            unheard: false,
         });
         assert!(
             !notes::designing(&home, &proj),
@@ -855,4 +934,89 @@ fn the_windows_notes_ops_and_design_first_across_a_turnover() {
     });
     notes::forget(&home);
     cleanup(reg, home, proj);
+}
+
+/// The roadmap card's yes follows the rules of every write: read first, and a file that cannot be read, is over the
+/// limit, or changed since the core last wrote it is left as it is (the card shows why).
+#[test]
+fn an_approved_roadmap_never_writes_over_the_users_file() {
+    let (home, proj) = (home(), self::home());
+    notes::start(&home, &proj, "at the first handover").unwrap();
+    notes::set_roadmap(&home, &proj, "1. Search box · not started").unwrap();
+    notes::set_roadmap(&home, &proj, "1. Search box · under way").unwrap();
+    let r = notes_file(&proj, notes::ROADMAP);
+    assert!(
+        fs::read_to_string(&r)
+            .unwrap()
+            .contains("1. Search box · under way")
+    );
+    // The user's own edit since.
+    let mine = fs::read_to_string(&r).unwrap() + "2. My own milestone · not started\n";
+    fs::write(&r, &mine).unwrap();
+    let refused = notes::set_roadmap(&home, &proj, "1. Something else · not started").unwrap_err();
+    assert!(
+        refused.contains("changed since Nunchiro wrote it"),
+        "{refused}"
+    );
+    assert_eq!(fs::read_to_string(&r).unwrap(), mine);
+    // Unreadable, and over the limit.
+    chmod(&r, 0o000);
+    assert!(
+        notes::set_roadmap(&home, &proj, "1. x · y")
+            .unwrap_err()
+            .contains("cannot be read")
+    );
+    chmod(&r, 0o644);
+    let big = "- mine\n".repeat((1 << 20) / 7 + 1);
+    fs::write(&r, &big).unwrap();
+    assert!(
+        notes::set_roadmap(&home, &proj, "1. x · y")
+            .unwrap_err()
+            .contains("over 256 KiB")
+    );
+    assert_eq!(fs::read_to_string(&r).unwrap(), big);
+    notes::forget(&home);
+    for d in [home, proj] {
+        let _ = fs::remove_dir_all(d);
+    }
+}
+
+/// Design first also holds a task a lead hands to a seat that is already open (not only a seat that starts).
+#[test]
+fn design_first_holds_a_task_for_an_open_seat() {
+    let s = Seats::new();
+    ticking(&s.reg, || {
+        let (lead, worker) = lead_and_worker(&s);
+        let caller = crate::grants::Caller {
+            id: lead.id.clone(),
+            project: s.proj.clone(),
+        };
+        let place = fs::canonicalize(&s.proj).unwrap();
+        notes::set_design(&s.home, &place, true);
+        let held = open_seat(
+            &s.reg,
+            &s.helper,
+            Some("next task"),
+            None,
+            Opener::Lead(&caller),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(held, notes::DESIGN_HOLD);
+        notes::set_design(&s.home, &place, false);
+        let took = open_seat(
+            &s.reg,
+            &s.helper,
+            Some("next task"),
+            None,
+            Opener::Lead(&caller),
+        )
+        .unwrap();
+        assert_eq!(
+            took.session.id, worker.id,
+            "the open seat takes it once approved"
+        );
+    });
+    notes::forget(&s.home);
+    s.end();
 }

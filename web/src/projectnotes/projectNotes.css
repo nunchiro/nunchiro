@@ -89,6 +89,9 @@
   flex: 1;
   min-width: 0;
 }
+.nv-row .tx .q {
+  color: var(--muted);
+}
 .nv-row .s,
 .nv-ms .s {
   flex: none;

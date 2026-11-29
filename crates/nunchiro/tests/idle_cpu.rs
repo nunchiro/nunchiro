@@ -178,6 +178,7 @@ fn idle_core_cpu_real_home() {
                     text: "i=0; while [ $i -lt 60 ]; do echo \"line $i: total 48 drwxr-xr-x  12 owner staff 384 Nov 12 src\"; i=$((i+1)); done\r".into(),
                     seen: vec![],
                     composer: false,
+                    unheard: false,
                 },
             );
             thread::sleep(Duration::from_secs(3));

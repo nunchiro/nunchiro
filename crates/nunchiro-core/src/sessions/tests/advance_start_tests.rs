@@ -204,6 +204,7 @@ fn an_act_whose_facts_changed_since_the_plan_does_nothing() {
             text: "one more thing\r".into(),
             seen: vec![],
             composer: false,
+            unheard: false,
         })
         .unwrap();
         core.handle(Request::Hook {

@@ -1274,6 +1274,15 @@ pub(crate) fn open_seat(
             return Ok(None);
         }
         if let Some(task) = task {
+            // Design first (project_notes.rs): a lead's task waits as a new seat's start does, the lead's own place
+            // counted as well as the seat's. A schedule's is the user's and goes.
+            if let Opener::Lead(caller) = &opener {
+                let mine = sessions.session_place(&caller.id).ok();
+                crate::project_notes::hold_start(
+                    &home,
+                    &[mine.into_iter().collect(), vec![session.project.clone()]].concat(),
+                )?;
+            }
             // A scheduled task to an open seat: marked first, as a new seat is (below).
             if let Opener::Schedule(schedule, _) = &opener {
                 sessions.scheduled_run(seat, schedule);

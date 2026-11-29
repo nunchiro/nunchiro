@@ -204,6 +204,7 @@ fn run(
                     text,
                     seen,
                     composer: false,
+                    ..
                 } = &mut *request
                     && seen.is_empty()
                 {
@@ -223,6 +224,7 @@ fn run(
                                 text: t,
                                 seen: s,
                                 composer: false,
+                                ..
                             } if *a == alias
                                 && i == id
                                 && s.is_empty()
@@ -356,6 +358,7 @@ mod tests {
             text: "x".repeat(n),
             seen: vec![],
             composer: false,
+            unheard: false,
         };
         for frame in 0..3 {
             assert!(t.call(frame, "m".into(), text(1 << 20)).is_ok());

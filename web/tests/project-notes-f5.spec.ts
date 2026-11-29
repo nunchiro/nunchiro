@@ -11,9 +11,10 @@ const NOTES = (place: string) => ({
   started: 'started 2026-11-29 at the first handover',
   updated: Date.now() - 9 * 60_000,
   decisions: [
-    { date: '2026-11-29', text: 'Search matches row words only', source: 'you, in Settings search', state: 'core' },
+    { date: '2026-11-29', text: 'Search matches row words only', source: 'you, in Settings search', quote: 'search should match the words of each row only', state: 'core' },
     { date: '2026-11-29', text: 'Esc clears the box first, then closes', source: '', state: 'changed' },
     { date: '2026-11-30', text: 'Ship it without review', source: '', state: 'file' },
+    { date: '2026-11-30', text: 'Keyboard first', source: 'your card', state: 'removed' },
   ],
   roadmap: [
     { n: '1', title: 'Search box and index', status: 'judge passed 11-29', state: 'done' },
@@ -71,11 +72,13 @@ test('project_notes_row_and_tab: the tree row opens the notes tab with Decisions
   await expect(view.locator('.nv-h')).toContainText('nunchiro · .nunchiro/notes/ · started 11-29 at the first handover');
   await expect(view.getByRole('button', { name: 'Open folder' })).toBeVisible();
   const decisions = view.locator('[data-notes-card="decisions"] .nv-row');
-  await expect(decisions).toHaveCount(3);
-  await expect(decisions.first()).toHaveText(/11-29\s*Search matches row words only\s*you, in Settings search/);
+  await expect(decisions).toHaveCount(4);
+  // The decision is the coordinator's summary; the user's own words are quoted beside it.
+  await expect(decisions.first()).toHaveText(/11-29\s*Search matches row words only \u2014 your words: \u201csearch should match the words of each row only\u201d\s*you, in Settings search/);
   // Lines the core's record does not hold never show a source of the user's.
   await expect(decisions.nth(1)).toHaveText(/Esc clears the box first, then closes\s*changed in the file/);
   await expect(decisions.nth(2)).toHaveText(/Ship it without review\s*edited in the file/);
+  await expect(decisions.nth(3)).toHaveText(/Keyboard first\s*removed from the file/);
   await expect(view.locator('[data-notes-card="roadmap"] .nv-ms').nth(1)).toHaveText(/2 · Keyboard and languages\s*5 of 7 languages/);
   await expect(view.locator('[data-notes-card="roadmap"] .nv-ms').first()).toHaveAttribute('data-state', 'done');
   await expect(view.locator('[data-notes-card="progress"] .nv-row').first()).toContainText('Handover 2 · note finished after the check asked · 2 tasks carried over');

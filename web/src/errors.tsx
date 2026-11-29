@@ -232,6 +232,7 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^(?<file>.+) cannot be read \(.*\), so Nunchiro left it alone$/, 'pnotes.err.unreadable'],
   [/^(?<file>.+) is over \d+ KiB, so Nunchiro left it alone and added nothing$/, 'pnotes.err.tooBig'],
   [/^the project notes' record (?:cannot be read|does not match itself)/, 'pnotes.err.record'],
+  [/^(?<file>.+) changed since Nunchiro wrote it, so the approved roadmap was not written over it/, 'pnotes.err.roadmapChanged'],
   [/^the project notes were written to since they started, so Undo no longer deletes them/, 'pnotes.err.written'],
   [/^[\s\S]+; the handover stopped$/, 'turnover.err.stopped'],
   [/^the fresh session did not start(?:: [\s\S]+)?$/, 'turnover.err.notStarted'],

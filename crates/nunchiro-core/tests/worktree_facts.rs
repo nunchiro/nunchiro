@@ -1375,6 +1375,7 @@ fn remove_closes_ended_sessions_in_the_worktree() {
             text: "\u{4}".into(),
             seen: vec![],
             composer: false,
+            unheard: false,
         },
     )
     .unwrap();

@@ -436,15 +436,15 @@ pub(crate) fn decide(
     let source = line(source);
     let quote = quote.map(line);
     let shown = match &quote {
-        Some(q) => format!("{source}: \u{201c}{q}\u{201d}"),
-        None => source.clone(),
+        Some(q) => format!("{source}: \u{201c}{}\u{201d}", esc(q)),
+        None => esc(&source),
     };
     append(
         home,
         place,
         DECISIONS,
         Row {
-            line: format!("- {date} · {text} · {shown}"),
+            line: format!("- {date} · {} · {shown}", esc(&text)),
             text,
             source,
             quote,
@@ -458,6 +458,19 @@ pub(crate) fn decide(
 
 /// The user's yes on a roadmap card: the roadmap's milestones, one `N. Title · status` a line.
 pub(crate) fn set_roadmap(home: &Path, place: &Path, text: &str) -> Result<(), String> {
+    // As every write: read first (an unreadable or oversized file gets nothing), and a file changed since the core last
+    // wrote it is not written over.
+    if let Some(now) = read_file(place, ROADMAP)? {
+        let last = record(home, place)?
+            .into_iter()
+            .rev()
+            .find(|r| r.file == ROADMAP && r.whole);
+        if last.is_none_or(|r| r.hash != sha(&now)) {
+            return Err(format!(
+                "{DIR}/{ROADMAP} changed since Nunchiro wrote it, so the approved roadmap was not written over it; edit the file yourself, or ask the coordinator to propose it again"
+            ));
+        }
+    }
     let rows: Vec<String> = text.lines().map(line).filter(|l| !l.is_empty()).collect();
     write_whole(
         home,
@@ -493,7 +506,8 @@ pub struct View {
     pub progress: Vec<Progress>,
 }
 /// Where a line of a file stands against the core's record: `core` (its own, unchanged), `changed` (a core line
-/// whose words were changed in the file) or `file` (written in the file, not through Nunchiro).
+/// whose words were changed in the file), `removed` (a core line no longer in the file; its words are the record's)
+/// or `file` (written in the file, not through Nunchiro).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Decision {
@@ -501,6 +515,9 @@ pub struct Decision {
     pub text: String,
     /// The record's source; empty for a `changed` or `file` line.
     pub source: String,
+    /// The user's own words the decision rests on (the record's); `text` is the coordinator's summary of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
     pub state: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -523,12 +540,34 @@ pub struct Progress {
     pub state: String,
 }
 
-/// The `- ` lines of a file, each with its record row and state (`core`, `changed`, `file`). A line equal to a row
-/// (by hash) is the core's; the lines left over are paired in order with the rows left over as `changed`.
-/// shortcut: pairing by order can name the wrong row when lines were both edited and moved; good enough to keep the
+/// The ` · ` that separates a line's parts, kept out of the words written into one.
+fn esc(s: &str) -> String {
+    s.replace(" · ", " \\· ")
+}
+/// Every non-empty line of a file that is not the core's own start text, each with its record row and state
+/// (`core`, `changed`, `file`), then the record's rows that are no longer in the file (`removed`). A line equal to a
+/// row (by hash) is the core's; a line left over is `changed` when a row left over sits in the same place (after the
+/// same unchanged core line), else `file`.
+/// shortcut: a line removed and another written in its place reads as one changed line; good enough to keep the
 /// user's source off every line the record does not hold.
-fn lines_of<'a>(text: &str, rows: &'a [Row]) -> Vec<(Vec<String>, Option<&'a Row>, &'static str)> {
-    let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("- ")).collect();
+fn lines_of<'a>(
+    text: &str,
+    rows: &'a [Row],
+    header: &str,
+) -> Vec<(Vec<String>, Option<&'a Row>, &'static str)> {
+    let mut start: Vec<&str> = header.lines().filter(|l| !l.trim().is_empty()).collect();
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter(|l| match start.iter().position(|h| h == l) {
+            Some(i) => {
+                start.remove(i);
+                false
+            }
+            None => true,
+        })
+        .collect();
+    let rows: Vec<&Row> = rows.iter().filter(|r| !r.whole).collect();
     let mut used = vec![false; rows.len()];
     let mut hit: Vec<Option<usize>> = lines
         .iter()
@@ -539,29 +578,45 @@ fn lines_of<'a>(text: &str, rows: &'a [Row]) -> Vec<(Vec<String>, Option<&'a Row
             Some(i)
         })
         .collect();
-    let mut left = (0..rows.len()).filter(|&i| !used[i]);
     let mut changed = vec![false; lines.len()];
+    // Where a row sits: after the nearest row before it that a line still matches exactly.
+    let matched = used.clone();
+    let slot_of_row = |i: usize| (0..i).rev().find(|&j| matched[j]);
+    let mut after: Option<usize> = None;
     for (n, h) in hit.iter_mut().enumerate() {
-        if h.is_none()
-            && let Some(i) = left.next()
-        {
-            changed[n] = true;
-            *h = Some(i);
+        match *h {
+            Some(i) => after = Some(i),
+            None => {
+                if let Some(i) = (0..rows.len()).find(|&i| !used[i] && slot_of_row(i) == after) {
+                    changed[n] = true;
+                    used[i] = true;
+                    *h = Some(i);
+                }
+            }
         }
     }
-    lines
+    let parts = |l: &str| -> Vec<String> {
+        match l.strip_prefix("- ") {
+            Some(rest) => rest.split(" · ").map(|p| p.replace(" \\·", " ·")).collect(),
+            None => vec![String::new(), l.trim().to_string()],
+        }
+    };
+    let mut out: Vec<_> = lines
         .iter()
         .zip(hit)
         .zip(changed)
-        .map(|((l, h), changed)| {
-            let parts: Vec<String> = l[2..].split(" · ").map(str::to_string).collect();
-            match h {
-                Some(i) if !changed => (parts, Some(&rows[i]), "core"),
-                _ if changed => (parts, None, "changed"),
-                _ => (parts, None, "file"),
-            }
+        .map(|((l, h), changed)| match h {
+            Some(i) if !changed => (parts(l), Some(rows[i]), "core"),
+            _ if changed => (parts(l), None, "changed"),
+            _ => (parts(l), None, "file"),
         })
-        .collect()
+        .collect();
+    out.extend(
+        (0..rows.len())
+            .filter(|&i| !used[i])
+            .map(|i| (parts(&rows[i].line), Some(rows[i]), "removed")),
+    );
+    out
 }
 /// A file line's words: between its date and its last part (the source it names, which only the record gives).
 fn words_of(parts: &[String]) -> String {
@@ -596,13 +651,21 @@ pub fn view(home: &Path, place: &Path) -> Option<View> {
         .find(|r| r.whole && r.opening)
         .map(|r| r.text.clone())
         .unwrap_or_default();
+    // The core's own start text of a file, which is no line of its own.
+    let header = |name: &str| {
+        rows.iter()
+            .find(|r| r.file == name && r.whole && r.opening)
+            .map(|r| r.line.clone())
+            .unwrap_or_default()
+    };
     let decided = of(DECISIONS);
-    let decisions = lines_of(&read(place, DECISIONS), &decided)
+    let decisions = lines_of(&read(place, DECISIONS), &decided, &header(DECISIONS))
         .into_iter()
         .map(|(parts, row, state)| Decision {
             date: parts[0].clone(),
             text: row.map_or_else(|| words_of(&parts), |r| r.text.clone()),
             source: row.map(|r| r.source.clone()).unwrap_or_default(),
+            quote: row.and_then(|r| r.quote.clone()),
             state: state.into(),
         })
         .collect();
@@ -629,7 +692,7 @@ pub fn view(home: &Path, place: &Path) -> Option<View> {
         })
         .collect();
     let logged = of(PROGRESS);
-    let mut progress: Vec<Progress> = lines_of(&read(place, PROGRESS), &logged)
+    let mut progress: Vec<Progress> = lines_of(&read(place, PROGRESS), &logged, &header(PROGRESS))
         .into_iter()
         .map(|(parts, row, state)| Progress {
             at: parts[0].clone(),
@@ -649,6 +712,17 @@ pub fn view(home: &Path, place: &Path) -> Option<View> {
     })
 }
 
+/// A decision as the brief shows it: `<text> — the user's words: “<quote>” (in <session>)`, or its source.
+fn shown(d: &Decision) -> String {
+    let at = d.source.strip_prefix("you, ").unwrap_or(&d.source);
+    match &d.quote {
+        Some(q) => format!(
+            "{} \u{2014} the user's words: \u{201c}{q}\u{201d} ({at})",
+            d.text
+        ),
+        None => format!("{} ({at})", d.text),
+    }
+}
 /// A list of quoted lines for the brief, the last `n`, each cut to 120 characters.
 fn quoted(lines: &[String], n: usize) -> String {
     lines[lines.len().saturating_sub(n)..]
@@ -675,21 +749,19 @@ pub(crate) fn paths_line(home: &Path, place: &Path, starting: bool) -> Option<St
         return Some(out);
     };
     let (mine, edited): (Vec<_>, Vec<_>) = v.decisions.iter().partition(|d| d.state == "core");
-    let mine: Vec<String> = mine.iter().map(|d| d.text.clone()).collect();
+    let mine: Vec<String> = mine.iter().map(|d| shown(d)).collect();
     let edited: Vec<String> = edited
         .iter()
-        .map(|d| {
-            if d.state == "changed" {
-                format!("{} (a recorded line, changed)", d.text)
-            } else {
-                d.text.clone()
-            }
+        .map(|d| match d.state.as_str() {
+            "changed" => format!("{} (a recorded line, changed)", d.text),
+            "removed" => format!("{} (a recorded line, removed from the file)", shown(d)),
+            _ => d.text.clone(),
         })
         .collect();
     if !mine.is_empty() {
         out += &format!(
-            " The user's decisions, from Nunchiro's record: {}.",
-            quoted(&mine, 10)
+            " The user's decisions, from Nunchiro's record (each text is the coordinator's summary; only the quoted words are the user's): {}.",
+            mine[mine.len().saturating_sub(10)..].join("; ")
         );
     }
     if !edited.is_empty() {
@@ -811,11 +883,11 @@ const HEARD_MAX: usize = 8000;
 fn words(s: &str) -> Vec<String> {
     s.split_whitespace().map(str::to_lowercase).collect()
 }
-/// Whether `quote` is a whole message the user typed to session `id` in the window, or a run of at least 6 whole words
-/// of one (whitespace and case aside).
+/// Whether `quote` is a run of at least 6 whole words the user typed to session `id` in the window (whitespace and case
+/// aside), inside one stretch of a message: never across a quoted block, which is no stretch of the user's.
 pub(crate) fn user_said(id: &str, quote: &str) -> bool {
     let q = words(quote);
-    if q.is_empty() {
+    if q.len() < QUOTE_WORDS {
         return false;
     }
     HEARD
@@ -823,11 +895,24 @@ pub(crate) fn user_said(id: &str, quote: &str) -> bool {
         .unwrap_or_else(|e| e.into_inner())
         .get(id)
         .is_some_and(|said| {
-            said.iter().any(|m| {
-                let m = words(m);
-                m == q || (q.len() >= QUOTE_WORDS && m.windows(q.len()).any(|w| w == q))
-            })
+            said.iter()
+                .any(|m| words(m).windows(q.len()).any(|w| w == q))
         })
+}
+/// A message's stretches of the user's own words: the lines a quote block (`> `, the window's Quote button) splits it
+/// into, the quoted lines left out.
+fn own_stretches(text: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    for l in text.split(['\n', '\r']) {
+        if l.trim_start().starts_with('>') {
+            out.push(String::new());
+        } else if let Some(last) = out.last_mut() {
+            last.push_str(l);
+            last.push('\n');
+        }
+    }
+    out.retain(|s| !s.trim().is_empty());
+    out
 }
 
 /// The user's message to a session from the window's composer (a `send_text` with `composer`, or Ctrl+Enter's
@@ -839,15 +924,18 @@ pub(crate) fn heard(sessions: &crate::sessions::Sessions, id: &str, text: &str) 
     if text.trim().is_empty() {
         return;
     }
+    let own = own_stretches(&text);
     {
         let mut all = HEARD.lock().unwrap_or_else(|e| e.into_inner());
         let said = all.entry(id.to_string()).or_default();
-        said.push_back(text.chars().take(HEARD_MAX).collect());
+        for stretch in &own {
+            said.push_back(stretch.chars().take(HEARD_MAX).collect());
+        }
         while said.len() > HEARD_KEPT {
             said.pop_front();
         }
     }
-    if !asks_design(&text) {
+    if !own.iter().any(|s| asks_design(s)) {
         return;
     }
     let Ok(place) = sessions.session_place(id) else {
@@ -870,9 +958,9 @@ pub(crate) fn heard(sessions: &crate::sessions::Sessions, id: &str, text: &str) 
 // ---- the operations ----------------------------------------------------------------------------------------------
 
 /// `nunchiro task decide|roadmap|design-ask|direction|just-do-it` and the window's notes ops.
-/// `decide "<decision>" --who "<the user's words>"`: the coordinator records a decision; the words must be a whole
-/// message the user sent to it, or at least 6 whole words of one, and the source is the core's ("you, in <its
-/// name>"), with the words quoted. `roadmap "<lines>"`: a card for the user. `design-ask "<question>" --accept
+/// `decide "<decision>" --who "<the user's words>"`: the coordinator records a decision; the words must be at least 6
+/// whole words of one message the user sent to it (outside a quoted block), and the source is the core's ("you, in
+/// <its name>"), with the words quoted. `roadmap "<lines>"`: a card for the user. `design-ask "<question>" --accept
 /// "<option>"...`: one question on a card at a time. `direction` and `just-do-it`: the user's alone, they end
 /// design-first mode.
 pub(crate) fn op(
@@ -923,7 +1011,7 @@ pub(crate) fn op(
             let label = lock()?.session_of(&session)?.label;
             if !user_said(&session, &quote) {
                 return Err(format!(
-                    "those words are not a message the user sent you, or {QUOTE_WORDS} or more whole words of one; a decision needs the user's own words (or the user's card)"
+                    "those words are not {QUOTE_WORDS} or more whole words of a message the user typed to you (quoted lines are not the user's); a decision needs the user's own words (or the user's card)"
                 ));
             }
             decide(

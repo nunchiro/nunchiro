@@ -285,6 +285,7 @@ fn holder_refuses_inside_peer() {
             id: b.id.clone(),
             text: "still here\n".into(),
             composer: false,
+            unheard: false,
             seen: vec![],
         },
     )
@@ -504,6 +505,7 @@ fn a_silent_holder_keeps_a_live_agent_running() {
             id: s.id.clone(),
             text: "again\n".into(),
             composer: false,
+            unheard: false,
             seen: vec![],
         },
     )
@@ -969,6 +971,7 @@ fn core_kill9_reattach_30x() {
             id: printer.id.clone(),
             text: "still here\r".into(),
             composer: false,
+            unheard: false,
             seen: vec![],
         },
     )
@@ -1578,6 +1581,7 @@ fn send_text(h: &Harness, id: &str, text: &str) {
             id: id.into(),
             text: text.into(),
             composer: false,
+            unheard: false,
             seen: vec![],
         },
     )

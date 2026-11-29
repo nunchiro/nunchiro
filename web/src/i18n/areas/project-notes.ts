@@ -36,6 +36,9 @@ declare module '../index' {
     'pnotes.fileEdit': true;
     'pnotes.changed': true;
     'pnotes.turnOn': true;
+    'pnotes.removed': true;
+    'pnotes.userWords': true;
+    'pnotes.err.roadmapChanged': true;
   }
 }
 
@@ -72,5 +75,8 @@ export const en = {
   'pnotes.err.record': "Nunchiro cannot read its own record of the project notes, so it changed nothing.",
   'pnotes.fileEdit': "edited in the file",
   'pnotes.changed': "changed in the file",
+  'pnotes.removed': "removed from the file",
+  'pnotes.userWords': "\u2014 your words: \u201c{quote}\u201d",
+  'pnotes.err.roadmapChanged': "{file} changed since Nunchiro wrote it, so the approved roadmap was not written over it. Edit the file yourself, or ask the coordinator to propose it again.",
   'pnotes.turnOn': "Project notes are off for this place \u00b7 Turn on",
 };

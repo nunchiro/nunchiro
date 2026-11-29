@@ -2562,10 +2562,17 @@
       "type": "object"
     },
     "Decision": {
-      "description": "Where a line of a file stands against the core's record: `core` (its own, unchanged), `changed` (a core line\nwhose words were changed in the file) or `file` (written in the file, not through Nunchiro).",
+      "description": "Where a line of a file stands against the core's record: `core` (its own, unchanged), `changed` (a core line\nwhose words were changed in the file), `removed` (a core line no longer in the file; its words are the record's)\nor `file` (written in the file, not through Nunchiro).",
       "properties": {
         "date": {
           "type": "string"
+        },
+        "quote": {
+          "description": "The user's own words the decision rests on (the record's); `text` is the coordinator's summary of them.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "source": {
           "description": "The record's source; empty for a `changed` or `file` line.",
@@ -12206,6 +12213,10 @@
             },
             "text": {
               "type": "string"
+            },
+            "unheard": {
+              "description": "The window's fork send (a handoff preview with the user's words after it): not all the user's own words,\nso the project notes do not hear it (project_notes.rs `heard`). Changes nothing else.",
+              "type": "boolean"
             }
           },
           "required": [

@@ -605,7 +605,7 @@
  "this project has no notes yet ({} starts at its first handover)": "agent: only the coordinator session's `nunchiro task decide|roadmap|design-ask` gets it; the window sends none of these",
  "only the place's coordinator session does this": "agent: only the coordinator session's `nunchiro task decide|roadmap|design-ask` gets it; the window sends none of these",
  "a decision cites the user's words with --who \"<the user's words, exactly>\"": "agent: only the coordinator session's `nunchiro task decide|roadmap|design-ask` gets it; the window sends none of these",
- "those words are not a message the user sent you, or {} or more whole words of one; a decision needs the user's own words (or the user's card)": "agent: only the coordinator session's `nunchiro task decide|roadmap|design-ask` gets it; the window sends none of these",
+ "those words are not {} or more whole words of a message the user typed to you (quoted lines are not the user's); a decision needs the user's own words (or the user's card)": "agent: only the coordinator session's `nunchiro task decide|roadmap|design-ask` gets it; the window sends none of these",
  "a roadmap is one milestone a line, at most {} characters": "agent: only the coordinator session's `nunchiro task decide|roadmap|design-ask` gets it; the window sends none of these",
  "the user did not ask to design first; act on the work": "agent: only the coordinator session's `nunchiro task decide|roadmap|design-ask` gets it; the window sends none of these",
  "a design question has its words and 1 to {} options (--accept)": "agent: only the coordinator session's `nunchiro task decide|roadmap|design-ask` gets it; the window sends none of these",

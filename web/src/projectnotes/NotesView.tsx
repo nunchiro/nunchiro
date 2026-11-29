@@ -16,7 +16,7 @@ function when(at: string) {
 }
 
 /** A line's source as the record has it; a line the record does not hold never shows a source of its own. */
-const lineSource = (t: T, state: LineState, source: string) => (state === 'file' ? t('pnotes.fileEdit') : state === 'changed' ? t('pnotes.changed') : source);
+const lineSource = (t: T, state: LineState, source: string) => (state === 'file' ? t('pnotes.fileEdit') : state === 'changed' ? t('pnotes.changed') : state === 'removed' ? t('pnotes.removed') : source);
 
 export const DocIcon = ({ size = 16 }: { size?: number }) => (
   <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
@@ -63,7 +63,10 @@ export function NotesView({ t, project }: { t: T; project: string }) {
               {notes.decisions.map((d, i) => (
                 <div className="nv-row" key={i}>
                   <span className="d">{short(d.date)}</span>
-                  <span className="tx">{d.text}</span>
+                  <span className="tx">
+                    {d.text}
+                    {d.quote && <span className="q"> {t('pnotes.userWords', { quote: d.quote })}</span>}
+                  </span>
                   <span className="s" data-line={d.state}>
                     {lineSource(t, d.state, d.source)}
                   </span>

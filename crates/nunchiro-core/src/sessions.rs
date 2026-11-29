@@ -542,6 +542,7 @@ impl Sessions {
                 id,
                 text,
                 composer: true,
+                unheard: false,
                 ..
             }
             | Request::SteerNow { id, text, .. } => Some((id.clone(), text.clone())),
@@ -859,6 +860,7 @@ impl Sessions {
                 text,
                 seen,
                 composer,
+                unheard: _,
             } => {
                 // v1a-10: Enter or a letter in Claude's open picker would save a default model.
                 if self.entry(&id)?.switch.is_some() && text != "\x1b" {

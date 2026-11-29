@@ -383,7 +383,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
         clean = [context, clean].filter(Boolean).join('\n\n').replace(/\x1b\[20[01]~/g, '');
         outgoing = (await bracketedPaste(core, target.id)) ? `\x1b[200~${clean}\x1b[201~` : clean;
       }
-      if (!retry || clean) await core.sendText(target.id, outgoing, seen, true);
+      // A fork carries the other session's words before the user's: the project notes do not hear it as the user's.
+      if (!retry || clean) await core.sendText(target.id, outgoing, seen, true, !!ho?.fork);
       acknowledged = true;
       sentTo.current.add(target.id);
       saved.done(); // v1b-05

@@ -1425,6 +1425,7 @@ fn parse(args: &[String]) -> Result<Request, String> {
             id: (*id).into(),
             text: (*text).into(),
             composer: false,
+            unheard: false,
             seen: vec![],
         }),
         ["session", "send-keys", id, keys @ ..] if !keys.is_empty() => Ok(Request::SendKeys {

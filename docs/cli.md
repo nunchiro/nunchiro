@@ -914,27 +914,31 @@ replaces the place's card not yet answered; an ask for the cap the place already
 
 ### `nunchiro task decide "<the decision>" --who "<the user's words>"`
 The coordinator adds one line to the project notes' decisions (`.nunchiro/notes/decisions.md`). `--who` quotes the
-user's own words as the user typed them to this session in the window's composer: a whole message, or a run of at
-least 6 whole words of one (whitespace and case aside). The core refuses a decision it cannot find them for, and writes
-the source itself with the words quoted ("you, in <session>: “…”"). The user's own shell writes "you". The notes start
+user's own words as the user typed them to this session in the window's composer: a run of at least 6 whole words of
+one message (whitespace and case aside), never a short reply such as "ok" or "ship it", never lines the user quoted
+(`> `, the Quote button) and never a fork's handoff preview. The core refuses a decision it cannot find them for, and
+writes the source itself with the words quoted ("you, in <session>: “…”"); the decision's text is the coordinator's
+summary, and the tab and the brief show it beside the user's words. The user's own shell writes "you". The notes start
 at a place's first handover or when the user asks to design first; before that there is nowhere to write.
 
 The core's own record of every line it writes (date, words, source, quoted words, line hash) is kept in its home, one
 file per place; the Markdown files are an export of it. A line in `decisions.md` the record does not hold shows as
-"edited in the file", never as the user's, and a recorded line whose words were changed shows as changed; the
-coordinator's brief says which is which. The core only ever adds a line at the end of a file; a file it cannot read,
+"edited in the file", never as the user's, a recorded line whose words were changed shows as changed, and a recorded
+line no longer in the file shows as removed; the coordinator's brief says which is which. The core only ever adds a line at the end of a file; a file it cannot read,
 or one over 256 KiB, is left alone and the write is refused. The start line's Undo deletes the three files only while
 each still holds exactly what the core wrote, and only until the core writes to them again; after an Undo no handover
 starts them again until the place's menu says Turn on.
 
 ### `nunchiro task roadmap "1. <milestone> · <status>"`
 The coordinator proposes the roadmap, one `N. Title · status` a line. It goes to the user on a card in Decisions;
-Write it puts it in `.nunchiro/notes/roadmap.md`. The user's own shell writes it at once.
+Write it puts it in `.nunchiro/notes/roadmap.md`, unless the file changed since Nunchiro last wrote it (or cannot be
+read, or is over 256 KiB): then nothing is written and the card says why. The user's own shell writes it at once.
 
 ### `nunchiro task design-ask "<one question>" --accept "<option>"...`
 While the user designs first (the user's own "design it with me first", "design this with me first" or "let's design
 it first" to the coordinator in the window, not negated and not in quotes or code), no session of the place starts,
-whichever coordinator session asks; the mode is the place's, so a turnover keeps it. The
+whichever coordinator session asks, and no task a lead hands to an open seat goes in; the mode is the place's, so a
+turnover keeps it. The
 coordinator asks one question at a time, with one to four options, on a card in its chat. The answer goes to the
 decisions ("your card") and back to the coordinator; Tell me more goes to the coordinator only.
 

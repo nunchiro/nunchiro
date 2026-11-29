@@ -1073,6 +1073,10 @@ pub enum Request {
         /// Gate composer text before any byte can answer an unseen dialog.
         #[serde(default)]
         composer: bool,
+        /// The window's fork send (a handoff preview with the user's words after it): not all the user's own words,
+        /// so the project notes do not hear it (project_notes.rs `heard`). Changes nothing else.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unheard: bool,
     },
     SendKeys {
         id: String,

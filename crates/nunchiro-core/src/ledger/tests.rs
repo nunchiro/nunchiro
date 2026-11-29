@@ -1306,6 +1306,7 @@ fn a_bot_never_reviews_its_own_task() {
         at: 1,
         bot: bot.map(Into::into),
         family: None,
+        kind: None,
     };
     let home = std::env::temp_dir().join(format!(
         "nunchiro-ownwork-{}",

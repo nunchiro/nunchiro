@@ -14,6 +14,7 @@ fn seat(session: &str, writes: bool) -> Seat {
         at: 1,
         bot: None,
         family: None,
+        kind: None,
     }
 }
 

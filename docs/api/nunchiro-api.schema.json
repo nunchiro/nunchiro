@@ -4252,6 +4252,12 @@
           "description": "Slice h: its first prompt from the lead carried the notes it reads.",
           "type": "boolean"
         },
+        "family": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "anyOf": [
             {

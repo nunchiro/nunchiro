@@ -615,7 +615,10 @@ fn the_memory_tab_view_follows_each_change_and_the_settings_hold_their_choices()
     m.add("One.", Source::You, None, NOW).unwrap();
     m.add("Two.", Source::Mail, None, NOW).unwrap();
     let soul = team.soul(&id);
-    let settings = Settings { keep_days: 7 };
+    let settings = Settings {
+        keep_days: 7,
+        ..Settings::default()
+    };
     let v = m.view(&soul, None, &settings).unwrap();
     assert_eq!(
         (v.facts.len(), v.proposals, v.keep_days, v.limit),

@@ -200,6 +200,23 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
     // spelling, it is refused with the way to stage it. Full access, shell included runs every shell command unasked,
     // so the hook stays out there (that mode's page says the card is not enforced).
     let command = input.get("command").and_then(serde_json::Value::as_str);
+    // A `nunchiro` line whose `nunchiro` is not this CLI asks, before anything else reads it as a stage line.
+    if let Some(c) = command.filter(|c| {
+        tool == "Bash"
+            && mode != Mode::FullShell
+            && nunchiro_core::home_lock::nunchiro_line(c)
+            && !own(c)
+    }) {
+        let out = hook_output(
+            "ask",
+            &format!(
+                "Home seat: the `nunchiro` in `{}` is not the Nunchiro CLI (another comes first on PATH, or PATH holds a folder this conversation can write), so it asks",
+                c.split(' ').take(3).collect::<Vec<_>>().join(" ")
+            ),
+        );
+        println!("{out}");
+        std::process::exit(0);
+    }
     // Staging a card (`nunchiro outbox stage --command '<program> ...'`) names the program and sends nothing: it goes
     // on to the lock's own rule, which lets it through.
     if let Some(command) = command.filter(|c| {
@@ -241,22 +258,6 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
             println!("{out}");
             std::process::exit(0);
         }
-    }
-    if let Some(c) = command.filter(|c| {
-        tool == "Bash"
-            && mode != Mode::FullShell
-            && nunchiro_core::home_lock::nunchiro_line(c)
-            && !own(c)
-    }) {
-        let out = hook_output(
-            "ask",
-            &format!(
-                "Home seat: the `nunchiro` in `{}` is not the Nunchiro CLI (another comes first on PATH, or PATH holds a folder this conversation can write), so it asks",
-                c.split(' ').take(3).collect::<Vec<_>>().join(" ")
-            ),
-        );
-        println!("{out}");
-        std::process::exit(0);
     }
     let out = match decide_locked(&tool, &input, mode, home, no_mcp) {
         Decision::Mode => None,

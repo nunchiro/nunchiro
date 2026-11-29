@@ -865,7 +865,7 @@ mod tests {
         assert!(ok(&path(&[&ship]), &[]));
         assert!(!ok(&path(&[&plant, &ship]), &[]), "another nunchiro first");
         assert!(
-            !ok(&path(&[&ship, &granted]), &[granted.clone()]),
+            !ok(&path(&[&ship, &granted]), std::slice::from_ref(&granted)),
             "a writable folder on PATH"
         );
         assert!(!ok(&path(&[&root]), &[]), "no nunchiro at all");

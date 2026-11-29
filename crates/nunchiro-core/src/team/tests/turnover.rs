@@ -128,6 +128,40 @@ fn a_coordinator_is_due_at_its_turn_budget_and_never_without_one() {
     let _ = fs::remove_dir_all(proj);
 }
 
+/// `until`, and on a timeout the sessions and what the fake agents received last, so a slow pass under load says
+/// where it stood.
+fn until_logged(
+    reg: &std::sync::Mutex<crate::sessions::Sessions>,
+    log: &Path,
+    what: &str,
+    done: impl Fn() -> bool,
+) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !done() {
+        if std::time::Instant::now() >= end {
+            let logged = fs::read_to_string(log).unwrap_or_default();
+            let tail: String = logged
+                .chars()
+                .rev()
+                .take(3000)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let sessions = match reg.lock().map(|mut s| s.handle(crate::api::Request::List)) {
+                Ok(Ok(crate::api::Reply::Snapshot { sessions, .. })) => sessions
+                    .iter()
+                    .map(|s| format!("{} {} {:?}", s.id, s.label, s.state))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => String::new(),
+            };
+            panic!("{what}\n-- sessions --\n{sessions}\n-- agent log (tail) --\n{tail}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// Runs `how` on its own thread, writes `note` once the old session got its ask (`asked` in its log), lets that turn
 /// end, and returns what the turnover did.
 fn turn_over(
@@ -140,7 +174,7 @@ fn turn_over(
 ) -> Result<Option<Opened>, String> {
     std::thread::scope(|s| {
         let run = s.spawn(|| turnover::run(reg, proj, how, std::time::Duration::from_secs(30)));
-        until("the old session got the ask", || {
+        until_logged(reg, log, "the old session got the ask", || {
             fs::read_to_string(log).unwrap_or_default().contains(asked)
         });
         let file = proj.join(turnover::NOTE);
@@ -464,7 +498,7 @@ fn a_named_coordinator_session_hands_its_role_tasks_and_workers_over() {
         );
         let state = reg.lock().unwrap().session_of(&old).unwrap().state;
         assert_ne!(state, SessionState::Running, "the old session stopped");
-        until("the new session got the note", || {
+        until_logged(&reg, &log, "the new session got the note", || {
             let logged = fs::read_to_string(&log).unwrap_or_default();
             logged.contains("takes over as the coordinator")
                 && logged.contains(&format!("{}: the 100 ms check is next", open.id))

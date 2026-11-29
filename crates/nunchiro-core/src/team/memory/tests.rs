@@ -667,6 +667,23 @@ fn the_memory_tab_view_follows_each_change_and_the_settings_hold_their_choices()
     let _ = fs::remove_dir_all(home);
 }
 
+/// A fresh home gets its first night's mark when the core starts, once; a later look changes nothing on a night that
+/// is not due.
+#[test]
+fn the_first_night_mark_is_written_at_the_start_once() {
+    let (home, _team, _bot) = bot();
+    tidy::seed(&home, NOW);
+    let runs = home.join("memory-state/tidy-runs.json");
+    let first = fs::read(&runs).expect("written at the start");
+    tidy::seed(&home, NOW + DAY);
+    assert_eq!(
+        fs::read(&runs).unwrap(),
+        first,
+        "a second start keeps the mark"
+    );
+    let _ = fs::remove_dir_all(home);
+}
+
 #[test]
 fn night_tidy_is_due_after_its_nights_from_three_in_the_morning() {
     let (day, hour) = tidy::local_parts(NOW);

@@ -115,6 +115,21 @@ fn write_runs(home: &Path, runs: &Runs) -> Result<(), String> {
     store::atomic_write(&runs_file(home), &bytes)
 }
 
+/// The first night's mark of a home with no runs yet: the first tidy waits its nights from here.
+pub(crate) fn seed(home: &Path, now_ms: u64) {
+    if read_runs(home).is_none()
+        && let Err(e) = write_runs(
+            home,
+            &Runs {
+                last_ms: now_ms,
+                runs: vec![],
+            },
+        )
+    {
+        eprintln!("night tidy: the first mark was not written: {e}");
+    }
+}
+
 /// The Memory group's numbers: runs and tokens of the last 7 nights, and the bots that turned tidy off.
 pub fn stats(home: &Path, settings: &Settings, now_ms: u64) -> Stats {
     let week = read_runs(home)
@@ -585,12 +600,15 @@ pub(crate) fn window(
     })
 }
 
-/// The night tidy thread: a look every minute.
+/// The night tidy thread: a look every minute. A home with no runs yet is given its first night's mark here, at the
+/// core's start, so the thread writes only on nights a tidy is due (a mark written by its first look, a second later,
+/// landed in the middle of whatever else the start was doing).
 pub(crate) fn spawn(
     registry: Arc<Mutex<crate::sessions::Sessions>>,
     home: PathBuf,
     stopping: Arc<AtomicBool>,
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
+    seed(&home, crate::queue::now_ms());
     std::thread::Builder::new()
         .name("night-tidy".into())
         .spawn(move || {

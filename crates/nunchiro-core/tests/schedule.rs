@@ -1609,14 +1609,21 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
     );
 }
 
-/// Lead structure m5 F3: a due run whose agent ends by itself mid-task (no close of the user's) is run again once, at a
-/// session's level; when the retry ends the same way, the failure is the user's: a failed-run item, which the Digest
-/// shows as a red line under Went wrong.
-#[test]
-fn a_run_that_ends_by_itself_is_run_again_once_then_it_is_the_users() {
-    use nunchiro_core::schedule::Outcome;
-    let (home, proj, path) = setup("sch-retry");
-    talking_claude(&home);
+/// A fake Claude that ends by itself, failing, each time the test drops an `end` file in its home (one end per file).
+fn ending_claude(home: &Path) {
+    fs::write(
+        home.join("bin/claude"),
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\nuntil rm '{}' 2>/dev/null; do sleep 0.2; done\nexit 1\n",
+            home.join("end").display()
+        ),
+    )
+    .unwrap();
+}
+/// A due daily run of `ending_claude` started under a serving core: the core, the entry's id and the run's session.
+fn retry_run(tag: &str) -> (PathBuf, home::ServeGuard, String, String) {
+    let (home, proj, path) = setup(tag);
+    ending_claude(&home);
     let mut core = serve(&home, &path);
     shell(&home, &proj, "exec cat");
     core.stop();
@@ -1636,65 +1643,92 @@ fn a_run_that_ends_by_itself_is_run_again_once_then_it_is_the_users() {
         )
         .unwrap();
     drop(s);
-    let _core = serve(&home, &path);
-    let session =
-        |e: &nunchiro_core::schedule::Entry| e.last.as_ref().and_then(|l| l.session.clone());
+    let core = serve(&home, &path);
     let mut first = None;
     wait("the due run did not start", || {
-        first = session(&entry(&home, &due.id));
+        first = last_session(&entry(&home, &due.id));
         first.is_some()
     });
     let first = first.unwrap();
-    // The agent ends by itself (Ctrl-C to its process), not by the user's close.
-    let end = |id: &str| {
-        call(
-            &home,
-            Request::SendKeys {
-                id: id.into(),
-                keys: vec!["ctrl+c".into()],
-                seen: vec![],
-                composer: false,
-            },
-        )
-        .unwrap()
-    };
     wait("the agent did not answer before its end", || {
         rows(&home).iter().any(|r| r.id == first)
     });
-    end(&first);
+    (home, core, due.id, first)
+}
+fn last_session(e: &nunchiro_core::schedule::Entry) -> Option<String> {
+    e.last.as_ref().and_then(|l| l.session.clone())
+}
+/// Whether the Digest shows entry `id`'s failure as the owner's (a red line under Went wrong).
+fn went_wrong(home: &Path, id: &str) -> bool {
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let d = raw(
+        home,
+        owner.trim(),
+        json!({"op":"task","operation":"daily","text":"0"}),
+    );
+    d["Ok"]["digest"]["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|l| l["wrong"] == true && l["kind"] == "schedule" && l["entry"] == id)
+}
+
+/// Lead structure m5 F3: a due run whose agent ends by itself mid-task (no close or key of the user's) is run again
+/// once, at a session's level; when the retry ends the same way, the failure is the user's: a failed-run item, which
+/// the Digest shows as a red line under Went wrong.
+#[test]
+fn a_run_that_ends_by_itself_is_run_again_once_then_it_is_the_users() {
+    use nunchiro_core::schedule::Outcome;
+    let (home, _core, due, first) = retry_run("sch-retry");
+    fs::write(home.join("end"), "").unwrap();
     let mut second = None;
     wait("the failed run was not run again", || {
-        second = session(&entry(&home, &due.id)).filter(|s| *s != first);
+        second = last_session(&entry(&home, &due)).filter(|s| *s != first);
         second.is_some()
     });
-    let e = entry(&home, &due.id);
+    let e = entry(&home, &due);
     assert_eq!(
         e.earlier.first().map(|l| (l.session.clone(), l.result)),
         Some((Some(first.clone()), Some(Outcome::Failed)))
     );
-    let owner = fs::read_to_string(home.join("core.token")).unwrap();
-    let daily = || {
-        raw(
-            &home,
-            owner.trim(),
-            json!({"op":"task","operation":"daily","text":"0"}),
-        )
-    };
-    let wrong = |d: &Value| {
-        d["Ok"]["digest"]["lines"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|l| l["wrong"] == true && l["kind"] == "schedule" && l["entry"] == due.id.as_str())
-    };
     assert!(
-        !wrong(&daily()),
+        !went_wrong(&home, &due),
         "the first failure is no line: it was tried again"
     );
-    end(&second.unwrap());
-    wait("the retry's failure did not reach the user", || {
-        wrong(&daily())
+    let second = second.unwrap();
+    wait("the retry did not answer before its end", || {
+        rows(&home).iter().any(|r| r.id == second)
     });
+    fs::write(home.join("end"), "").unwrap();
+    wait("the retry's failure did not reach the user", || {
+        went_wrong(&home, &due)
+    });
+}
+
+/// The rule's other half: a run the user ended from its terminal (Ctrl-C, a typed `/exit`) is never run again; its
+/// failure is the user's at once.
+#[test]
+fn a_run_the_user_ends_from_its_terminal_is_not_run_again() {
+    let (home, _core, due, first) = retry_run("sch-userend");
+    call(
+        &home,
+        Request::SendKeys {
+            id: first.clone(),
+            keys: vec!["ctrl+c".into()],
+            seen: vec![],
+            composer: false,
+        },
+    )
+    .unwrap();
+    wait(
+        "the user's stop did not reach the user as a failure",
+        || went_wrong(&home, &due),
+    );
+    assert_eq!(
+        last_session(&entry(&home, &due)),
+        Some(first),
+        "no second run after the user's Ctrl-C"
+    );
 }
 
 /// Ticket 993 rule 5: the owner's requests. An add carries its days; the list row carries them, the switch, the last

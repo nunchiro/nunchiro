@@ -523,7 +523,7 @@ impl Sessions {
     /// Ctrl+Enter once accepted (project_notes.rs `said`).
     pub fn handle_heard(&mut self, request: Request) -> Response {
         let said = crate::project_notes::said(&request);
-        let reply = self.handle(request);
+        let reply = self.user_input(&request).handle(request);
         crate::project_notes::heard_if(self, said, reply.is_ok());
         reply
     }

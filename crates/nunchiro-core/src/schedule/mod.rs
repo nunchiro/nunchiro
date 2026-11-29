@@ -979,6 +979,14 @@ pub fn fire(
                 .into_iter()
                 .filter(|e| again.contains(&e.id) || again.contains(&retry_key(&e.id)))
                 .partition(|e| again.contains(&retry_key(&e.id)));
+            // A retry of an entry switched off since its failure does not run: the failure is the owner's card. A once
+            // entry is switched off by its own fire, so only a repeating entry's switch is the user's.
+            let (retries, off): (Vec<Entry>, Vec<Entry>) =
+                retries.into_iter().partition(|e| !(e.paused && e.daily));
+            for e in &off {
+                let reason = e.last.as_ref().and_then(|l| l.reason.clone());
+                sessions.failed_run_card(&e.id, reason.as_deref().unwrap_or_default());
+            }
             (due, again, retries)
         }
         Err(_) => return vec![],

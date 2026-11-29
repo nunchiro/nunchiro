@@ -301,6 +301,11 @@ plugin's folder. Once the plugin is approved and on, each new Claude session sta
 the SKILL.md files, from the approved copy, into its own data folder and passes that folder to Claude; nothing else
 in the plugin's folder (scripts, `hooks/`, `.mcp.json`, `bin/`, its own `plugin.json`) reaches Claude, and nothing is
 written under `~/.claude`.
+The copy is rebuilt from the approved bytes at every start, in a folder the start makes new, one level at a time (a
+link or anything else already at the folder's name or at `skills`, `skills/<name>` or `.claude-plugin` inside it is
+never followed or written through; the start then goes on without the skills), and Claude gets it only when every
+level is a real folder: a link or file planted at the copy's name is replaced, and an edit made inside the copy is
+gone at the next start.
 
 ```markdown
 ---
@@ -317,7 +322,6 @@ with a `` !`command` `` line, which Claude runs when the skill loads, or with hi
 lists each skill ("skill review instructs Claude sessions"), and a plugin with a skill asks again after any change to
 its files. Turned off, removed or blocked, the next session starts without it; a session that already loaded it
 keeps it until it ends. A locked Home seat and Codex sessions get no plugin skills.
-
 
 ## Test it: `plugin check`
 

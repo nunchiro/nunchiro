@@ -52,6 +52,8 @@ pub fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Problem>
 pub enum Fix {
     Restart,
     StartWithoutHooks,
+    /// VC1: the agent-version card's Trust this version (`agent_canary::trust`); `id` is not read.
+    TrustVersion,
 }
 
 /// What `ended` reads of a session's last output: the end of its replay.

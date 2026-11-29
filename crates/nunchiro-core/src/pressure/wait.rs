@@ -55,6 +55,8 @@ pub(crate) struct Entry {
     at: u64,
     /// The level that holds it: 4 for the owner's window, 2 for the rest.
     from: i32,
+    /// VC1: also held while this agent's new version has had no delivery seen (`agent_canary::seat_waits`).
+    check: Option<crate::api::AgentKind>,
     streak: u32,
     go: Go,
 }
@@ -70,6 +72,8 @@ pub(crate) struct Shown {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
     pub at: u64,
+    /// `memory`, or `check`: a new agent version's delivery is not seen yet.
+    pub why: &'static str,
 }
 
 /// A window note: an entry that started by itself or was dropped.
@@ -85,6 +89,8 @@ pub(crate) struct Note {
     pub mine: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// `memory`, or `check`: it waited for a new agent version's delivery check.
+    pub why: &'static str,
 }
 
 #[derive(Default)]
@@ -135,6 +141,7 @@ impl List {
         project: String,
         asker: Asker,
         from: i32,
+        check: Option<crate::api::AgentKind>,
         at: u64,
         go: Go,
     ) -> bool {
@@ -150,6 +157,7 @@ impl List {
             asker,
             at,
             from,
+            check,
             streak: 0,
             go,
         });
@@ -174,7 +182,9 @@ impl List {
         // A reading that failed holds nothing, as at the start.
         let level = read();
         for e in &mut self.entries {
+            let checking = e.check.is_some_and(crate::agent_canary::seat_waits);
             e.streak = match level {
+                _ if checking => 0,
                 Some(level) if level >= e.from => 0,
                 _ => e.streak + 1,
             };
@@ -218,6 +228,10 @@ impl List {
                     _ => None,
                 },
                 at: e.at,
+                why: match e.check.is_some_and(crate::agent_canary::seat_waits) {
+                    true => "check",
+                    false => "memory",
+                },
             })
             .collect()
     }
@@ -242,6 +256,11 @@ impl List {
                 .err()
                 .filter(|_| done == Done::Released)
                 .cloned(),
+            why: if entry.check.is_some() {
+                "check"
+            } else {
+                "memory"
+            },
         });
         while self.notes.len() > NOTES {
             self.notes.pop_front();
@@ -320,7 +339,29 @@ pub(crate) fn hold(
     from: i32,
     go: Go,
 ) -> bool {
-    let added = list().add(key, agent, project, asker, from, crate::queue::now_ms(), go);
+    hold_check(key, agent, project, asker, from, None, go)
+}
+
+/// `hold`, also held while `check`'s new agent version has had no delivery seen (VC1, `agent_canary::seat_waits`).
+pub(crate) fn hold_check(
+    key: String,
+    agent: String,
+    project: String,
+    asker: Asker,
+    from: i32,
+    check: Option<crate::api::AgentKind>,
+    go: Go,
+) -> bool {
+    let added = list().add(
+        key,
+        agent,
+        project,
+        asker,
+        from,
+        check,
+        crate::queue::now_ms(),
+        go,
+    );
     if added {
         eprintln!("memory pressure: a held start waits");
         ADDED.notify_all();
@@ -439,6 +480,7 @@ mod tests {
             "p".into(),
             Asker::Owner,
             from,
+            None,
             at,
             nop(),
         )

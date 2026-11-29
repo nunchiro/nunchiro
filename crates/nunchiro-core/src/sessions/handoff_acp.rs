@@ -105,6 +105,11 @@ pub(crate) fn problem_fix(
     fix: crate::problems::Fix,
 ) -> Response {
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
+    if fix == crate::problems::Fix::TrustVersion {
+        let home = lock()?.home().to_path_buf();
+        crate::agent_canary::trust(&home);
+        return Ok(Reply::Ack);
+    }
     let mut launch = lock()?.restart_launch(id, fix)?;
     launch.without_hooks = fix == crate::problems::Fix::StartWithoutHooks;
     let mut launch = launch.prepare()?;
@@ -150,6 +155,7 @@ impl Sessions {
         let offered = match fix {
             crate::problems::Fix::Restart => crate::problems::Case::Unexpected,
             crate::problems::Fix::StartWithoutHooks => crate::problems::Case::HookTrust,
+            crate::problems::Fix::TrustVersion => crate::problems::Case::AgentChanged, // answered before this
         };
         if meta.problem.as_ref().map(|p| p.case) != Some(offered) {
             return Err("this card offers another fix".into());

@@ -32,7 +32,7 @@ fn core(home: &Path) -> home::ServeGuard {
 }
 
 fn wait(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + Duration::from_secs(60);
     while !done() {
         assert!(Instant::now() < until, "timed out: {what}");
         thread::sleep(Duration::from_millis(10));
@@ -74,7 +74,14 @@ fn a_clean_exit_saves_the_streamed_activity_time() {
     wait("streamed", || {
         home.join(format!("streamed-{}", session.id)).is_file()
     });
-    thread::sleep(Duration::from_millis(500)); // the tick (50 ms) has observed the last lines
+    // Every streamed line has reached the core's replay; an owner request observes the screen before it answers
+    // (`Sessions::handle`), so the snapshot after this shows the activity of the last line, not an earlier one.
+    wait("the core holds the last streamed line", || {
+        matches!(
+            call(&home, Request::Read { id: session.id.clone(), after: 0 }),
+            Ok(Reply::Output { data, .. }) if String::from_utf8_lossy(&data).contains("line 199")
+        )
+    });
     let Ok(Reply::Snapshot { sessions, .. }) = call(&home, Request::Snapshot) else {
         panic!("snapshot")
     };

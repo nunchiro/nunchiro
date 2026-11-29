@@ -8,6 +8,7 @@ import type { Page } from '@playwright/test';
 import { FIELDS, PAGES, ROW_TITLE } from '../src/settings';
 import { expect, openWindow, test } from './fixtures';
 import { TABLES } from './i18n-tables';
+import { stubLeft } from './stub-document';
 
 const LANGS = ['en', 'ko', 'ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt'] as const;
 type Lang = (typeof LANGS)[number];
@@ -20,6 +21,8 @@ registerHooks({ load: (url, ctx, next) => (/\.(css|md)(\?.*)?$/.test(url) ? { fo
 let loaded: Promise<typeof FIELDS> | undefined;
 function allFields() {
   loaded ??= (async () => {
+    // A stub document left by an earlier spec in this worker would crash a feature page's load far from its cause.
+    if (stubLeft()) throw new Error('an earlier spec in this worker left a stub `document` on globalThis: restore it (tests/stub-document.ts)');
     const [pages, fields] = [PAGES.length, FIELDS.length];
     const dir = path.resolve(import.meta.dirname, '../src/features');
     for (const f of readdirSync(dir).filter((n) => n.endsWith('.tsx'))) await import(path.join(dir, f));

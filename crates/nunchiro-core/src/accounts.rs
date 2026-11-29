@@ -523,6 +523,25 @@ fn rename_own(
 pub(crate) fn own_signed_in(agent: Agent) -> bool {
     own_checked(agent).is_some_and(|e| e.state == SignedIn::Yes)
 }
+/// The same, for a choice the core makes itself (the Reviewer's family): when nothing checked the row since the core
+/// started (the Accounts page was not opened) or the last check could not tell, it is checked now, at most once a
+/// minute as the window's checks are (`check_own`), so a signed-in family is never read as signed out by default.
+pub(crate) fn own_signed_in_now(home: &Path, agent: Agent) -> bool {
+    // shortcut: unit tests read the last check only, so they never run the real agents' status commands.
+    if cfg!(test) {
+        return own_signed_in(agent);
+    }
+    known_or_check(own_checked(agent).map(|e| e.state), || {
+        check_own(home, agent, false).signed_in
+    })
+}
+fn known_or_check(last: Option<SignedIn>, check: impl FnOnce() -> SignedIn) -> bool {
+    match last {
+        Some(SignedIn::Yes) => true,
+        Some(SignedIn::No) => false,
+        Some(SignedIn::Unknown) | None => check() == SignedIn::Yes,
+    }
+}
 fn own_checked(agent: Agent) -> Option<OwnEntry> {
     OWN_CHECKS.entries.lock().ok()?[agent as usize].clone()
 }

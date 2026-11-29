@@ -229,11 +229,11 @@ pub(crate) fn reviewer_kind(
             sessions.session_of(&s.session).ok().map(|s| s.kind)
         })
     });
-    // shortcut: "signed in" is the owner's picked account for that agent or a "Your own" row whose last check said
-    // yes; a core that checked nothing yet reviews in the writer's family. Probe the accounts when that is too strict.
+    // "Signed in": the owner's picked account for that agent (registered only once signed in), else its "Your own"
+    // row, checked now when nothing checked it since the core started.
     let ready = |agent: crate::accounts::Agent| {
         crate::accounts::default_label(home, agent).is_some()
-            || crate::accounts::own_signed_in(agent)
+            || crate::accounts::own_signed_in_now(home, agent)
     };
     let writer = writer.unwrap_or(AgentKind::Claude);
     let (kind, mut why) = family_pick(writer, &ready);
@@ -282,13 +282,23 @@ pub(crate) fn family_pick(
                 name(other)
             ),
         ),
-        None => {
-            let same = mine.unwrap_or(Agent::Claude);
-            (
-                of(same),
-                format!("Same family: only {} is signed in", name(same)),
-            )
-        }
+        None => match mine {
+            Some(same) => {
+                let other = if same == Agent::Claude {
+                    Agent::Codex
+                } else {
+                    Agent::Claude
+                };
+                (
+                    of(same),
+                    format!("Same family: {} is not signed in", name(other)),
+                )
+            }
+            None => (
+                AgentKind::Claude,
+                "Claude: written on an ACP agent, and neither Claude nor Codex is signed in".into(),
+            ),
+        },
     }
 }
 
@@ -475,11 +485,18 @@ mod tests {
         assert_eq!(family_pick(Acp, &codex_only).0, Codex);
         assert_eq!(
             family_pick(Claude, &claude_only),
-            (Claude, "Same family: only Claude is signed in".into())
+            (Claude, "Same family: Codex is not signed in".into())
         );
         assert_eq!(
             family_pick(Codex, &none),
-            (Codex, "Same family: only Codex is signed in".into())
+            (Codex, "Same family: Claude is not signed in".into())
+        );
+        assert_eq!(
+            family_pick(Acp, &none),
+            (
+                Claude,
+                "Claude: written on an ACP agent, and neither Claude nor Codex is signed in".into()
+            )
         );
     }
 }

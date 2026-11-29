@@ -1222,25 +1222,26 @@ fn staff(
     )
 }
 
-/// The Reviewer start of a family pick (`ledger::reviewer_kind`): on the picked agent; when that start fails (signed
-/// out, not installed; a hold is no failure), at once on the writer's family with one room line why, so a failing
-/// pick is never what a later pass tries again alone.
+/// The Reviewer start of a family pick (`ledger::reviewer_kind`): on the picked agent; when that agent's own start
+/// fails (`start` says `true`: its account, its program, its launch), at once on the writer's family with one room line
+/// why, so a failing pick is never what a later pass tries again alone. A hold or a failure any family would meet (the
+/// files changed, no worktree, no Builder) is returned as it is: the fallback would meet it too.
 fn reviewer_start(
     pick: Option<(crate::api::AgentKind, crate::api::AgentKind, String)>,
-    start: &mut dyn FnMut(Option<crate::api::AgentKind>) -> Result<String, String>,
+    start: &mut dyn FnMut(Option<crate::api::AgentKind>) -> Result<String, (String, bool)>,
     say: &mut dyn FnMut(String),
 ) -> Result<String, String> {
     let Some((kind, same, _)) = pick else {
-        return start(None);
+        return start(None).map_err(|(e, _)| e);
     };
     match start(Some(kind)) {
-        Err(e) if kind != same && !e.starts_with("skipped") => {
+        Err((e, true)) if kind != same => {
             say(format!(
                 "The Reviewer on {kind:?} did not start ({e}); a fresh {same:?} session reviews instead."
             ));
-            start(Some(same))
+            start(Some(same)).map_err(|(e, _)| e)
         }
-        started => started,
+        started => started.map_err(|(e, _)| e),
     }
 }
 
@@ -1254,8 +1255,11 @@ fn staff_on(
     rev: &str,
     strict: bool,
     kind: Option<crate::api::AgentKind>,
-) -> Result<String, String> {
-    staff_reviewer(registry, home, task, lead, rev, strict, kind).map_err(limit_skips)
+) -> Result<String, (String, bool)> {
+    let mut agent_failed = false;
+    let on = (kind, &mut agent_failed);
+    let started = staff_reviewer(registry, home, task, lead, rev, strict, on);
+    started.map_err(|e| (limit_skips(e), agent_failed))
 }
 fn staff_reviewer(
     registry: &Mutex<crate::sessions::Sessions>,
@@ -1264,7 +1268,8 @@ fn staff_reviewer(
     lead: &str,
     rev: &str,
     strict: bool,
-    kind: Option<crate::api::AgentKind>,
+    // The agent to start on, and where to say whether a failed start was that agent's own.
+    (kind, agent_failed): (Option<crate::api::AgentKind>, &mut bool),
 ) -> Result<String, String> {
     let plan = crate::ledger::staff_plan(
         registry, home, task, "Reviewer", None, None, None, None, kind,
@@ -1301,7 +1306,16 @@ fn staff_reviewer(
     let prompt = review_prompt(strict, worktree, &branch, &base, builder);
     let mut started = None;
     let done = crate::ledger::seat_up(plan, Some(prompt), &mut |r| {
-        let reply = in_core(registry, task, lead, rev, r);
+        let reply = match r {
+            // Whose failure a start's is: the agent's own, or one the writer's family would meet too.
+            crate::api::Request::Start {
+                session, folder, ..
+            } => start_step(registry, task, lead, rev, session, folder).map_err(|(e, mine)| {
+                *agent_failed = mine;
+                e
+            }),
+            r => in_core(registry, task, lead, rev, r),
+        };
         if let Ok(crate::api::Reply::Started { session }) = &reply {
             // What the seat looked like at its start; the cleanup closes it only while it is unchanged.
             let was = registry
@@ -1343,39 +1357,7 @@ pub(crate) fn in_core(
     match request {
         Request::Start {
             session, folder, ..
-        } => {
-            // Held under memory pressure as "skipped": a later pass plans it again, and no try is counted.
-            // Logged once per task until it starts or the level changes: a pass retries it every 30 s.
-            let who = crate::pressure::Who::Session;
-            crate::pressure::check_once(&session, who, "reviewer", &task.id)
-                .map_err(|e| format!("skipped: {e}"))?;
-            // The Reviewer is started for a lead, as the lead's own start would be: a plugin's check holds.
-            let home = lock()?.home().to_path_buf();
-            crate::plugins::check_start(&home, crate::plugins::Asker::Agent, &session)
-                .map_err(|e| format!("skipped: {e}"))?;
-            let (caller, launch) = {
-                let mut sessions = lock()?;
-                recheck(&sessions, task, lead, &Step::Start)?;
-                let caller = crate::grants::Caller {
-                    id: lead.into(),
-                    project: sessions.session_of(lead)?.project,
-                };
-                let launch = sessions.launch_as(Some(&caller), session, false)?;
-                (caller, launch.with_folder(folder))
-            };
-            let mut launch = launch.prepare()?;
-            if crate::ledger::revision_of(task).as_deref() != Some(rev) {
-                return Err("skipped: the files changed since the done report".into());
-            }
-            let mut sessions = lock()?;
-            if sessions.stopped() {
-                return Err("core is stopping".into());
-            }
-            recheck(&sessions, task, lead, &Step::Start)?;
-            let session = sessions.start_granted(&caller, &launch, false)?;
-            launch.committed = true;
-            Ok(Reply::Started { session })
-        }
+        } => start_step(registry, task, lead, rev, session, folder).map_err(|(e, _)| e),
         // Ticket 1095: the Reviewer's prompt goes with the task's package and is kept as its brief.
         Request::Task {
             operation,
@@ -1407,6 +1389,63 @@ pub(crate) fn in_core(
         }
         _ => Err("not a staffing step".into()),
     }
+}
+
+/// `in_core`'s start step. The error says whether it is the agent's own (its account, its program, its launch: `true`),
+/// which a Reviewer of another family falls back from, or one any family would meet (`false`: held, the task moved on,
+/// the core stopping).
+fn start_step(
+    registry: &Mutex<crate::sessions::Sessions>,
+    task: &Task,
+    lead: &str,
+    rev: &str,
+    session: crate::api::StartSession,
+    folder: Option<std::path::PathBuf>,
+) -> Result<crate::api::Reply, (String, bool)> {
+    let lock = || {
+        registry
+            .lock()
+            .map_err(|_| ("session registry unavailable".to_string(), false))
+    };
+    let mine = |e: String| (e, true);
+    let any = |e: String| (e, false);
+    // Held under memory pressure as "skipped": a later pass plans it again, and no try is counted.
+    // Logged once per task until it starts or the level changes: a pass retries it every 30 s.
+    let who = crate::pressure::Who::Session;
+    crate::pressure::check_once(&session, who, "reviewer", &task.id)
+        .map_err(|e| any(format!("skipped: {e}")))?;
+    // The Reviewer is started for a lead, as the lead's own start would be: a plugin's check holds.
+    let home = lock()?.home().to_path_buf();
+    crate::plugins::check_start(&home, crate::plugins::Asker::Agent, &session)
+        .map_err(|e| any(format!("skipped: {e}")))?;
+    let (caller, launch) = {
+        let mut sessions = lock()?;
+        recheck(&sessions, task, lead, &Step::Start).map_err(any)?;
+        let caller = crate::grants::Caller {
+            id: lead.into(),
+            project: sessions.session_of(lead).map_err(any)?.project,
+        };
+        let launch = sessions
+            .launch_as(Some(&caller), session, false)
+            .map_err(mine)?;
+        (caller, launch.with_folder(folder))
+    };
+    let mut launch = launch.prepare().map_err(mine)?;
+    if crate::ledger::revision_of(task).as_deref() != Some(rev) {
+        return Err(any(
+            "skipped: the files changed since the done report".into()
+        ));
+    }
+    let mut sessions = lock()?;
+    if sessions.stopped() {
+        return Err(any("core is stopping".into()));
+    }
+    recheck(&sessions, task, lead, &Step::Start).map_err(any)?;
+    let session = sessions
+        .start_granted(&caller, &launch, false)
+        .map_err(mine)?;
+    launch.committed = true;
+    Ok(crate::api::Reply::Started { session })
 }
 
 /// The stall card's own record (Ledger::Stall's card path, ticket 1004), with the reason as its error.

@@ -740,3 +740,33 @@ fn label_refuses_format_characters() {
         assert!(check_label(good).is_ok(), "{good:?}");
     }
 }
+
+// The Reviewer's family pick reads "Your own" as the last check said, and checks it once when nothing has: a core
+// whose Accounts page was never opened still sees a signed-in family.
+#[test]
+fn an_unchecked_own_row_is_checked_for_the_core_s_own_choice() {
+    let asked = std::cell::Cell::new(0);
+    let check = |answer: SignedIn| {
+        let asked = &asked;
+        move || {
+            asked.set(asked.get() + 1);
+            answer
+        }
+    };
+    assert!(
+        known_or_check(None, check(SignedIn::Yes)),
+        "never checked: checked now"
+    );
+    assert!(!known_or_check(None, check(SignedIn::No)));
+    assert!(
+        known_or_check(Some(SignedIn::Unknown), check(SignedIn::Yes)),
+        "could not tell: again"
+    );
+    assert_eq!(asked.get(), 3);
+    assert!(
+        known_or_check(Some(SignedIn::Yes), check(SignedIn::No)),
+        "a known answer stands"
+    );
+    assert!(!known_or_check(Some(SignedIn::No), check(SignedIn::Yes)));
+    assert_eq!(asked.get(), 3, "no check when the last one knew");
+}

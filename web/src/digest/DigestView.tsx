@@ -11,6 +11,7 @@ import { Icon, type IconName } from '../icons/Icon';
 import { Seg } from '../settings/shell/Row';
 import { showTeamTab } from '../lead/team';
 import { answerOnce } from '../queue/answer';
+import { scheduleOp } from '../schedule/schedules';
 import { basename } from '../tree';
 import { markRead, readAt, useDaily, type Line } from './digest';
 import './digest.css';
@@ -18,7 +19,9 @@ import './digest.css';
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 const day = (at: number) => new Date(at).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
 /** The yes of a line's item, by its kind (the card's own word); a stall's line only opens its task (mockup F3). */
-const YES: Record<string, Key> = { schedule: 'digest.act.runAgain', tidy: 'digest.act.tidy', loop: 'digest.act.yes', bot: 'digest.act.create', role: 'digest.act.addRole' };
+const YES: Record<string, Key> = { schedule: 'digest.act.runAgain', tidy: 'digest.act.tidy', loop: 'digest.act.yes', loop_overdue: 'digest.act.closeIt', bot: 'digest.act.create', role: 'digest.act.addRole' };
+/** The no, where the card said more than Not now. */
+const NO: Record<string, Key> = { loop_overdue: 'digest.act.stillOpen', schedule: 'digest.act.keepOn' };
 /** Each group's small icon after the time. */
 const ICON: Record<string, IconName> = { merged: 'git-branch', reviews: 'check', schedules: 'clock', notes: 'pencil', stalls: 'info', suggestions: 'person' };
 
@@ -37,6 +40,14 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
     setBusy(l.item);
     setFailed(null);
     void (answerOnce(l.item, () => core.answer(l.item!, { type: yes ? 'allow_once' : 'deny' }, true)) ?? Promise.resolve())
+      .then(() => set({ ...d, lines: d.lines.filter((x) => x.item !== l.item) }), setFailed)
+      .finally(() => setBusy(null));
+  };
+  // A failed run's Pause, as its card's: the core switches the schedule off and drops the item.
+  const pause = (l: Line) => {
+    setBusy(l.item ?? null);
+    setFailed(null);
+    void scheduleOp(core, { op: 'schedule_pause', id: l.entry!, paused: true })
       .then(() => set({ ...d, lines: d.lines.filter((x) => x.item !== l.item) }), setFailed)
       .finally(() => setBusy(null));
   };
@@ -61,9 +72,14 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
             {t(YES[l.kind])}
           </button>
         )}
+        {l.kind === 'schedule' && l.entry && (
+          <button type="button" className="dg-a" data-act="pause" disabled={busy === l.item} onClick={() => pause(l)}>
+            {t('digest.act.pause')}
+          </button>
+        )}
         {l.item && l.kind !== 'stall' && (
           <button type="button" className="dg-a" data-act="no" disabled={busy === l.item} onClick={() => answer(l, false)}>
-            {t('digest.act.notNow')}
+            {t(NO[l.kind ?? ''] ?? 'digest.act.notNow')}
           </button>
         )}
       </span>

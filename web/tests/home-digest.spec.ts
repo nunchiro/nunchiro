@@ -23,6 +23,11 @@ test('digest_no_bot: Home has a Digest row with no bot while something is new; i
   await openWindow(app, {}, core);
   const row = app.locator('[data-digest-row]');
   await expect(row).toBeVisible();
+  // The first open of the day with something new: the tab is there, and the tab you were on stays in front.
+  await expect(app.locator('[data-digest-tab]')).toHaveAttribute('aria-selected', 'false');
+  // The row and its opening do not wait for the Assistants group to unfold.
+  await app.getByRole('button', { name: 'Collapse Assistants' }).click();
+  await expect(row).toBeVisible();
   await row.click();
   const page = app.locator('.dgv');
   await expect(page.locator('.dg-h h2')).toHaveText('Digest');
@@ -90,4 +95,52 @@ test('digest_lines_not_cards: a bot offer is a suggestion line, not a card, unti
   // The offer answered above is gone; the other one is a card now.
   await expect(app.locator('.dw [data-bot-offer="Docs"]')).toBeVisible();
   owner(core, { op: 'task', operation: 'digest-group', text: 'suggestions digest' });
+});
+
+test('digest_line_actions: each moved kind keeps what its card said and did (fake data)', async ({ app, core }) => {
+  const alpha = core.project('alpha');
+  core.shell(alpha, 'a1');
+  const at = Date.now() - 60_000;
+  const lines = [
+    { at, group: 'stalls', text: 'task t1 (Add tax) is stuck', detail: 'Builder · tax: Claude is not signed in', place: alpha, task: 't1', item: 'o-stall', kind: 'stall', wrong: true },
+    { at, group: 'schedules', text: 'run the schedule again: Lister · Every day 9:00 PM', detail: 'Lister is no longer a teammate', place: alpha, item: 'o-run', kind: 'schedule', entry: 'e1', wrong: true },
+    { at, group: 'notes', text: "Bom's MEMORY.md is over the 6 KB its brief quotes: let Bom tidy it?", item: 'o-tidy', kind: 'tidy' },
+    { at, group: 'notes', text: 'overdue: Send Dana the invoice', item: 'o-loop', kind: 'loop_overdue' },
+    { at, group: 'suggestions', text: 'add the role Frontend reviewer to your roles', detail: 'codex · gpt-5 · read-only', place: alpha, item: 'o-role', kind: 'role' },
+  ];
+  const sent: { op?: string; [k: string]: unknown }[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (msg?.response?.Ok?.type === 'daily') msg.response.Ok.digest.lines.push(...lines.filter((l) => !sent.some((r) => r.item === l.item || r.id === l.entry)));
+      ws.send(msg ? JSON.stringify(msg) : m);
+    });
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      const r = msg?.request;
+      if (r?.op === 'answer' || r?.op === 'schedule_pause') return (sent.push(r), ws.send(JSON.stringify({ id: msg.id, response: { Ok: r.op === 'answer' ? { type: 'ack' } : { type: 'schedules', schedules: [] } } })));
+      server.send(m);
+    });
+  });
+  await openWindow(app, {}, core);
+  await app.locator('[data-digest-row]').click();
+  const line = (kind: string) => app.locator(`.dgv .dg-line[data-kind="${kind}"]`);
+  // What went wrong is red and only opens its task; the failed run keeps Pause and Keep it on, as its card did.
+  await expect(line('stall')).toHaveAttribute('data-wrong', 'true');
+  await expect(line('stall').locator('.dg-a')).toHaveText(['Open']);
+  await expect(line('stall')).toContainText('Builder · tax: Claude is not signed in');
+  await expect(line('schedule').locator('.dg-a')).toHaveText(['Run again', 'Pause schedule', 'Keep it on']);
+  await expect(line('schedule')).toContainText('Lister is no longer a teammate');
+  await expect(line('tidy').locator('.dg-a')).toHaveText(['Tidy', 'Not now']);
+  await expect(line('loop_overdue').locator('.dg-a')).toHaveText(['Done, close it', 'Still open']);
+  await expect(line('role')).toContainText('codex · gpt-5 · read-only');
+  await expect(line('role').locator('.dg-a')).toHaveText(['Add the role', 'Not now']);
+  // Each press answers its item as the card's did; Pause switches the schedule off.
+  await line('schedule').locator('[data-act="pause"]').click();
+  await expect.poll(() => sent.find((r) => r.op === 'schedule_pause')).toMatchObject({ id: 'e1', paused: true });
+  await line('loop_overdue').locator('[data-act="yes"]').click();
+  await expect.poll(() => sent.find((r) => r.item === 'o-loop')).toMatchObject({ answer: { type: 'allow_once' } });
+  await line('role').locator('[data-act="no"]').click();
+  await expect.poll(() => sent.find((r) => r.item === 'o-role')).toMatchObject({ answer: { type: 'deny' } });
 });

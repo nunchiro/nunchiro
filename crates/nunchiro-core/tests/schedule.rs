@@ -1530,20 +1530,10 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
     hook(&home, &row.id, "UserPromptSubmit");
     wait_state(&home, since, &row.id, "working");
     call(&home, Request::Close { id: row.id.clone() }).unwrap();
-    // Lead structure m5 F3: that failed run is tried again once, by itself; only a retry's failure is the user's.
-    wait(
-        "a session closed in its turn is not a failed run tried again",
-        || {
-            let e = entry(&home, &ok.id);
-            e.last
-                .as_ref()
-                .is_some_and(|l| l.session.as_deref() != Some(row.id.as_str()))
-                && e.earlier.first().is_some_and(|l| {
-                    l.result == Some(Outcome::Failed)
-                        && l.session.as_deref() == Some(row.id.as_str())
-                })
-        },
-    );
+    // Lead structure m5 F3: the user closed it, so it is no run to try again: its failure is the user's at once.
+    wait("a session closed in its turn is not a failed run", || {
+        entry(&home, &ok.id).last.unwrap().result == Some(Outcome::Failed)
+    });
 
     // The removed teammate: both runs failed with the reason, in words the list can show, and were tried once more
     // (a due run that cannot start is retried at once).
@@ -1593,16 +1583,118 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
             .unwrap_or_else(|| panic!("{id} not in {digest}"))
             .clone()
     };
-    assert_eq!(
-        failed.len(),
-        2,
-        "the retried run is no failed run: {digest}"
-    );
+    assert_eq!(failed.len(), 3, "{digest}");
     assert_eq!(
         of(&daily_gone.id),
         json!({"schedule":daily_gone.id,"line":"Lister · Every day 9:00 PM: x task","reason":"Lister is no longer a teammate","at":of(&daily_gone.id)["at"]})
     );
-    assert!(failed.iter().all(|f| f["schedule"] != ok.id.as_str()));
+    assert_eq!(
+        (
+            of(&ok.id)["line"].as_str(),
+            of(&ok.id)["reason"].as_str(),
+            of(&ok.id)["session"].as_str()
+        ),
+        (
+            Some("ok · Every day 9:00 PM: ok task"),
+            Some("the session ended before the task was done"),
+            Some(row.id.as_str())
+        )
+    );
+    assert!(
+        entry(&home, &ok.id)
+            .earlier
+            .iter()
+            .all(|l| l.session.as_deref() != Some(row.id.as_str())),
+        "no second run after the user's close"
+    );
+}
+
+/// Lead structure m5 F3: a due run whose agent ends by itself mid-task (no close of the user's) is run again once, at a
+/// session's level; when the retry ends the same way, the failure is the user's: a failed-run item, which the Digest
+/// shows as a red line under Went wrong.
+#[test]
+fn a_run_that_ends_by_itself_is_run_again_once_then_it_is_the_users() {
+    use nunchiro_core::schedule::Outcome;
+    let (home, proj, path) = setup("sch-retry");
+    talking_claude(&home);
+    let mut core = serve(&home, &path);
+    shell(&home, &proj, "exec cat");
+    core.stop();
+    let mut s = Schedules::load(&home);
+    let due = s
+        .add(
+            Run {
+                task: Some("retry task".into()),
+                ..run(&proj, "retry")
+            },
+            "21:00".into(),
+            true,
+            None,
+            &known(&proj),
+            0,
+            UTC,
+        )
+        .unwrap();
+    drop(s);
+    let _core = serve(&home, &path);
+    let session =
+        |e: &nunchiro_core::schedule::Entry| e.last.as_ref().and_then(|l| l.session.clone());
+    let mut first = None;
+    wait("the due run did not start", || {
+        first = session(&entry(&home, &due.id));
+        first.is_some()
+    });
+    let first = first.unwrap();
+    // The agent ends by itself (Ctrl-C to its process), not by the user's close.
+    let end = |id: &str| {
+        call(
+            &home,
+            Request::SendKeys {
+                id: id.into(),
+                keys: vec!["ctrl+c".into()],
+                seen: vec![],
+                composer: false,
+            },
+        )
+        .unwrap()
+    };
+    wait("the agent did not answer before its end", || {
+        rows(&home).iter().any(|r| r.id == first)
+    });
+    end(&first);
+    let mut second = None;
+    wait("the failed run was not run again", || {
+        second = session(&entry(&home, &due.id)).filter(|s| *s != first);
+        second.is_some()
+    });
+    let e = entry(&home, &due.id);
+    assert_eq!(
+        e.earlier.first().map(|l| (l.session.clone(), l.result)),
+        Some((Some(first.clone()), Some(Outcome::Failed)))
+    );
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let daily = || {
+        raw(
+            &home,
+            owner.trim(),
+            json!({"op":"task","operation":"daily","text":"0"}),
+        )
+    };
+    let wrong = |d: &Value| {
+        d["Ok"]["digest"]["lines"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|l| l["wrong"] == true && l["kind"] == "schedule" && l["entry"] == due.id.as_str())
+    };
+    assert!(
+        !wrong(&daily()),
+        "the first failure is no line: it was tried again"
+    );
+    end(&second.unwrap());
+    wait("the retry's failure did not reach the user", || {
+        wrong(&daily())
+    });
 }
 
 /// Ticket 993 rule 5: the owner's requests. An add carries its days; the list row carries them, the switch, the last

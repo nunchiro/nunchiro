@@ -62,7 +62,8 @@ export function HomeGroup({ t, core, team, sessions, current, onOpen }: { t: T; 
           <b>{name}</b>
         </button>
       </div>
-      {!folded && <DigestRow core={core} t={t} />}
+      {/* The Digest's row and its once-a-day opening do not wait for the group to unfold. */}
+      <DigestRow core={core} t={t} />
       {!folded &&
         mates.map((m, i) => {
           if (!rest && !active(i)) return null;

@@ -792,7 +792,7 @@ impl Schedules {
             "exited" | "lost" | "ended" if now.is_none() => (
                 Some(Outcome::Failed),
                 Some(if before.is_none() {
-                    "interrupted when the app closed"
+                    APP_CLOSED
                 } else {
                     "the session ended before the task was done"
                 }),
@@ -967,15 +967,19 @@ pub fn fire(
     offset: &dyn Fn(i64) -> i64,
 ) -> Vec<Result<String, String>> {
     let mut starts = vec![];
-    let (due, again) = match lock(registry) {
+    let (due, again, retries) = match lock(registry) {
         Ok(mut sessions) => {
             let due = sessions.schedules.take_due(now_ms, offset);
-            // The owner's "run it again" on a failed run's card (sessions.rs, the schedule card): as Run now.
+            // The owner's "run it again" on a failed run's card (sessions.rs, the schedule card): as Run now. Lead
+            // structure m5 F3: the core's own retry of a failed run (`retry_key`) runs at a session's level.
             let again = std::mem::take(&mut sessions.schedule_reruns);
             starts = std::mem::take(&mut sessions.trigger_starts);
             let all = sessions.schedules.list().unwrap_or_default();
-            let again: Vec<Entry> = all.into_iter().filter(|e| again.contains(&e.id)).collect();
-            (due, again)
+            let (retries, again): (Vec<Entry>, Vec<Entry>) = all
+                .into_iter()
+                .filter(|e| again.contains(&e.id) || again.contains(&retry_key(&e.id)))
+                .partition(|e| again.contains(&retry_key(&e.id)));
+            (due, again, retries)
         }
         Err(_) => return vec![],
     };
@@ -983,6 +987,9 @@ pub fn fire(
     use crate::pressure::Who;
     for entry in &again {
         let _ = run_entry(registry, stopping, entry, now_ms, Who::Window, false);
+    }
+    for entry in &retries {
+        let _ = run_entry(registry, stopping, entry, now_ms, Who::Session, true);
     }
     // The owner's Start on a trigger's card; the card goes once the start ran.
     let home = lock(registry).map(|s| s.home().to_path_buf());
@@ -1095,6 +1102,12 @@ fn run_entry(
 /// shortcut: kept in memory, so after a core restart such a run's failure is retried once more; persist it on `Last`
 /// if that matters.
 static NO_RETRY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The `schedule_reruns` key of the core's own retry of entry `id`, told apart from the owner's "run it again".
+pub(crate) fn retry_key(id: &str) -> String {
+    format!("retry:{id}")
+}
+/// The reason of a run the app's quit interrupted: the user's doing, never retried.
+pub(crate) const APP_CLOSED: &str = "interrupted when the app closed";
 /// Whether a failed run's session may be run again (and forgets it either way).
 pub(crate) fn retry_after(session: &str) -> bool {
     NO_RETRY.lock().is_ok_and(|mut r| !r.remove(session))

@@ -34,8 +34,8 @@ impl Sessions {
                 continue;
             }
             // Look 11-17 v8 (Home S2-B): a run that failed after its start is a failed run too: the same card.
-            // Lead structure m5 F3: its first failure is run again once (the next tick, as the owner's Run now); only
-            // the retry's failure is the owner's.
+            // Lead structure m5 F3: its first failure is run again once (the next tick, at a session's own level); only
+            // the retry's failure is the owner's. One the user caused (a close, the app quit) is never run again.
             for e in self.schedules.list().unwrap_or_default() {
                 let Some(last) = e
                     .last
@@ -44,9 +44,16 @@ impl Sessions {
                 else {
                     continue;
                 };
+                let by_user = self
+                    .entries
+                    .get(&id)
+                    .is_none_or(|x| x.meta.state == SessionState::Closed)
+                    || last.reason.as_deref() == Some(crate::schedule::APP_CLOSED);
                 match last.result {
-                    Some(crate::schedule::Outcome::Failed) if crate::schedule::retry_after(&id) => {
-                        self.schedule_reruns.push(e.id.clone())
+                    Some(crate::schedule::Outcome::Failed)
+                        if !by_user && crate::schedule::retry_after(&id) =>
+                    {
+                        self.schedule_reruns.push(crate::schedule::retry_key(&e.id))
                     }
                     Some(crate::schedule::Outcome::Failed) => {
                         self.failed_run_card(&e.id, last.reason.as_deref().unwrap_or_default())

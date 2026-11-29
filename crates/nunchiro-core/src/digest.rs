@@ -84,9 +84,12 @@ pub struct Line {
     pub task: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
-    /// The owner item's kind (`stall`, `schedule`, `tidy`, `loop`, `bot`, `role`), for the line's press.
+    /// The owner item's kind (`stall`, `schedule`, `tidy`, `loop`, `loop_overdue`, `bot`, `role`), for the line's press.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// A failed run's schedule, for its Pause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wrong: bool,
 }
@@ -123,56 +126,131 @@ pub(crate) struct Inputs {
     pub brief: Option<Brief>,
 }
 
+/// An owner item of a group in the Digest, as its line: what its card said, the detail the card showed, and what a
+/// press acts on.
+fn owner_line(d: &Decision, group: &str) -> Line {
+    let mut line = Line {
+        at: d.observed_at,
+        group: group.into(),
+        text: d.text.clone(),
+        detail: None,
+        place: None,
+        task: None,
+        item: Some(d.id.clone()),
+        kind: None,
+        entry: None,
+        wrong: matches!(group, "stalls" | "schedules"),
+    };
+    let (place, kind) = match d.owner.as_ref() {
+        Some(OwnerAsk::Stall {
+            place,
+            task,
+            seat,
+            error,
+            ..
+        }) => {
+            line.task = Some(task.clone());
+            line.detail = Some(match error {
+                Some(e) => format!("{seat}: {e}"),
+                None => format!("{seat} was nudged once"),
+            });
+            (Some(place), "stall")
+        }
+        Some(OwnerAsk::Schedule {
+            place, id, reason, ..
+        }) => {
+            line.entry = id.clone();
+            line.detail = reason.clone();
+            (Some(place), "schedule")
+        }
+        Some(OwnerAsk::Tidy { place, .. }) => (Some(place), "tidy"),
+        Some(OwnerAsk::Bot { place, job, .. }) => {
+            line.detail = Some(job.clone());
+            (Some(place), "bot")
+        }
+        Some(OwnerAsk::Role { place, role, .. }) => {
+            let agent = format!("{:?}", role.kind).to_lowercase();
+            let model = role.model.as_deref().unwrap_or("its default model");
+            let writes = if role.writes {
+                "writes files"
+            } else {
+                "read-only"
+            };
+            line.detail = Some(format!("{agent} · {model} · {writes}"));
+            (Some(place), "role")
+        }
+        Some(OwnerAsk::Loop { change, .. }) if change == "overdue" => (None, "loop_overdue"),
+        _ => (None, "loop"),
+    };
+    line.place = place.cloned();
+    line.kind = Some(kind.into());
+    line
+}
+
+/// A task's lines since `since`: a merge the user's rules allowed, its latest review.
+fn task_lines(t: &Task, since: u64, counts: &mut Counts, lines: &mut Vec<Line>) {
+    let line = |at, group: &str, text: String, detail: Option<String>| Line {
+        at,
+        group: group.into(),
+        text,
+        detail,
+        place: Some(t.place.clone()),
+        task: Some(t.id.clone()),
+        item: None,
+        kind: None,
+        entry: None,
+        wrong: false,
+    };
+    if let Some(m) = t.merge.as_ref().filter(|m| m.at >= since)
+        && let Some(into) = &m.into
+    {
+        counts.merged += 1;
+        let done = t.closed.as_ref().is_some_and(|c| c.how == "merged");
+        let what = if done {
+            "Merged by your rules"
+        } else {
+            "Cleared to merge by your rules"
+        };
+        let passed = t
+            .review
+            .as_ref()
+            .is_some_and(|r| r.pass)
+            .then(|| "review passed".into());
+        lines.push(line(
+            m.at,
+            "merged",
+            format!("{what}: {} into {into}", t.title),
+            passed,
+        ));
+    }
+    if let Some(r) = t
+        .review
+        .as_ref()
+        .filter(|r| r.at >= since && r.by != "user")
+    {
+        counts.reviews += 1;
+        counts.passed += usize::from(r.pass);
+        let text = if r.pass {
+            format!("Reviewer passed {}", t.title)
+        } else {
+            format!("Reviewer sent {} back for changes", t.title)
+        };
+        let note = r
+            .note
+            .lines()
+            .next()
+            .map(|l| l.chars().take(80).collect::<String>());
+        lines.push(line(r.at, "reviews", text, note.filter(|n| !n.is_empty())));
+    }
+}
+
 /// The page for what happened since `since` (unix ms). Pure, so it is tested with no core.
 pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
     let mut lines = vec![];
     let mut counts = Counts::default();
     let on = |g: &str| i.modes.get(g).map(String::as_str) != Some("card");
     for t in tasks {
-        let line = |at, group: &str, text: String, detail: Option<String>| Line {
-            at,
-            group: group.into(),
-            text,
-            detail,
-            place: Some(t.place.clone()),
-            task: Some(t.id.clone()),
-            item: None,
-            kind: None,
-            wrong: false,
-        };
-        if let Some(m) = t.merge.as_ref().filter(|m| m.at >= since)
-            && let Some(into) = &m.into
-        {
-            counts.merged += 1;
-            let done = t.closed.as_ref().is_some_and(|c| c.how == "merged");
-            let what = if done {
-                "Merged by your rules"
-            } else {
-                "Cleared to merge by your rules"
-            };
-            let passed = t.review.as_ref().is_some_and(|r| r.pass).then(|| "review passed".into());
-            lines.push(line(
-                m.at,
-                "merged",
-                format!("{what}: {} into {into}", t.title),
-                passed,
-            ));
-        }
-        if let Some(r) = t
-            .review
-            .as_ref()
-            .filter(|r| r.at >= since && r.by != "user")
-        {
-            counts.reviews += 1;
-            counts.passed += usize::from(r.pass);
-            let text = if r.pass {
-                format!("Reviewer passed {}", t.title)
-            } else {
-                format!("Reviewer sent {} back for changes", t.title)
-            };
-            let note = r.note.lines().next().map(|l| l.chars().take(80).collect::<String>());
-            lines.push(line(r.at, "reviews", text, note.filter(|n| !n.is_empty())));
-        }
+        task_lines(t, since, &mut counts, &mut lines);
     }
     for (place, label, last) in i.runs.into_iter().filter(|r| r.2.at >= since) {
         use crate::schedule::Outcome;
@@ -187,6 +265,7 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
                 task: None,
                 item: None,
                 kind: None,
+                entry: None,
                 wrong: false,
             });
         }
@@ -195,29 +274,9 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
         let Some(group) = d.owner.as_ref().and_then(group_of).filter(|g| on(g)) else {
             continue;
         };
-        let (place, task, kind) = match d.owner.as_ref() {
-            Some(OwnerAsk::Stall { place, task, .. }) => {
-                (Some(place.clone()), Some(task.clone()), "stall")
-            }
-            Some(OwnerAsk::Schedule { place, .. }) => (Some(place.clone()), None, "schedule"),
-            Some(OwnerAsk::Tidy { place, .. }) => (Some(place.clone()), None, "tidy"),
-            Some(OwnerAsk::Bot { place, .. }) => (Some(place.clone()), None, "bot"),
-            Some(OwnerAsk::Role { place, .. }) => (Some(place.clone()), None, "role"),
-            _ => (None, None, "loop"),
-        };
-        let wrong = matches!(group, "stalls" | "schedules");
-        counts.wrong += usize::from(wrong);
-        lines.push(Line {
-            at: d.observed_at,
-            group: group.into(),
-            text: d.text.clone(),
-            detail: None,
-            place,
-            task,
-            item: Some(d.id.clone()),
-            kind: Some(kind.into()),
-            wrong,
-        });
+        let line = owner_line(d, group);
+        counts.wrong += usize::from(line.wrong);
+        lines.push(line);
     }
     // An owner item of a group set to Card is a card, not a line (above). A line with no item stays in every mode:
     // under Card the window shows it in Decisions until it is read (`DecisionsWidget`).
@@ -340,5 +399,32 @@ mod tests {
         let d = build(&[], inputs(vec![add, failed], modes(None)), 0);
         assert_eq!((d.cards, d.lines.len(), d.counts.wrong), (1, 1, 1));
         assert!(d.lines[0].wrong);
+    }
+
+    /// A line keeps what its card showed: a role's agent, model and whether it writes; a failed run's reason and its
+    /// schedule (for Pause).
+    #[test]
+    fn a_line_keeps_what_its_card_said() {
+        let role = item(
+            "i-role",
+            "add the role Frontend reviewer to your roles: 3 of 5 reviews failed",
+            json!({"type":"role","role":{"name":"Frontend reviewer","job":"j","kind":"codex","model":"gpt-5","writes":false},"why":"w","place":"/p"}),
+        );
+        let l = owner_line(&role, "suggestions");
+        assert_eq!(
+            (l.kind.as_deref(), l.detail.as_deref()),
+            (Some("role"), Some("codex · gpt-5 · read-only"))
+        );
+        let failed = item(
+            "i-failed",
+            "run the schedule again",
+            json!({"type":"schedule","change":"failed","id":"e1","run":{"kind":"claude","project":"/p","label":"x"},
+                   "when":{"at":"09:00","daily":true},"place":"/p","line":"x","reason":"no such teammate"}),
+        );
+        let l = owner_line(&failed, "schedules");
+        assert_eq!(
+            (l.entry.as_deref(), l.detail.as_deref(), l.wrong),
+            (Some("e1"), Some("no such teammate"), true)
+        );
     }
 }

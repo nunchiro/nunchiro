@@ -3,12 +3,8 @@
 /// `shell_unasked`: the Home seat runs shell commands with no card, so a send command keeps the chat ask.
 pub(super) fn duties(shell_unasked: bool) -> String {
     // The Outbox card is the user's yes; in "Full access, shell included" a shell command runs with no card, so a
-    // send command keeps the chat ask there.
-    let send = if shell_unasked {
-        "In your current mode shell commands run without a card, so before a send command ask the user with your question tool and wait for their yes before you run it."
-    } else {
-        "Never ask in chat before sending. The Outbox card is the user's approval step. When the user wants something sent, including 'only with my approval', call the send tool as soon as the draft is ready, and the card asks them. A send command the user names goes on a card the same way: stage its line with `--command` as soon as the draft is ready; never ask in chat first."
-    };
+    // send command keeps the chat ask there (`briefed::send_rule`, which a resumed seat hears again).
+    let send = super::briefed::send_rule(shell_unasked);
     let tools = crate::folder_grant::tool_rules();
     format!(
         "\n- You are the user's chief of staff for mail and calendar, read only. Triage the inbox: what needs the user, what can wait. For each mail that needs a reply, stage one reply draft with `nunchiro outbox stage`, one card per mail. Give the day's calendar, its overlaps and what to prepare for each meeting; a new or moved event is an Outbox card too. A reminder is a schedule proposal (`nunchiro schedule propose`). Work for a project goes to its lead only as a goal card (`nunchiro task goal`).\n\

@@ -226,9 +226,10 @@ const WORDS_MAX: usize = 32;
 pub const FILE_MAX: u64 = 32 * 1024;
 
 /// A command card's line: one space between plain words (letters, digits and `._/-+,:@%=`), so the shell runs exactly
-/// the words the card shows: no quote, glob, `~`, `$`, redirect, separator or line break. Every word is a full path
-/// (`bound` then requires a regular file): a bare word could name more code the card does not bind (a launcher's
-/// `python3 -m mod`, `sh -c name`, `make target`), and zsh reads a word that starts with `=` as a PATH lookup.
+/// the words the card shows: no quote, glob, `~`, `$`, redirect, separator or line break. The program and every file
+/// are full paths (`bound` then requires a regular file); the other words are flags (`--name`, `--name=value`, a
+/// two-character `-x`), each judged by `send_command::call`. A bare word could name more code the card does not bind (a
+/// launcher's `python3 -m mod`, `sh -c name`, `make target`), and zsh reads a word that starts with `=` as a PATH lookup.
 pub fn command_words(line: &str) -> Result<Vec<&str>, String> {
     let words: Vec<&str> = line.split(' ').collect();
     if line.len() > LINE_MAX || words.len() > WORDS_MAX {
@@ -244,19 +245,22 @@ pub fn command_words(line: &str) -> Result<Vec<&str>, String> {
     }) {
         return Err("a command card's line is plain words with one space between: letters, digits and ._/-+,:@%= only (no quotes, globs, ~, $, redirects or separators); put text in a file the command reads".into());
     }
-    if words.iter().any(|w| !w.starts_with('/')) {
-        return Err("a command card is a program and the files it uses, each named by its full path (/...): no other word, so put recipients and text in a file".into());
+    if !words[0].starts_with('/') || words.iter().any(|w| !w.starts_with(['/', '-'])) {
+        return Err("a command card is a program and the files it uses, each named by its full path (/...), and flags: no other word, so put recipients and text in a file".into());
     }
     Ok(words)
 }
 
-/// The call a card binds and the seat's hook checks: an MCP call's arguments as they are; a command's line with every
-/// file it names (`command_words`), read now. Each is a regular file of at most `FILE_MAX` bytes (the size is checked
-/// before the read), bound by its hash and its whole text, which must be UTF-8: the program too, so a binary program
-/// (code the card cannot show) is refused. The card shows every text. A file that changes after the owner's yes makes
-/// another call, which the card does not allow.
-pub fn bound(tool: &str, args: &Value) -> Result<Value, String> {
-    use sha2::{Digest, Sha256};
+/// The call a card binds and the seat's hook checks: an MCP call's arguments as they are; a command's line with what
+/// `send_command::call` reads now (the program and every file whole, the draft's fields), given the seat's folder
+/// `cwd` and the `folders` it can write. A file that changes after the owner's yes makes another call, which the card
+/// does not allow.
+pub fn bound(
+    tool: &str,
+    args: &Value,
+    cwd: Option<&std::path::Path>,
+    folders: &[std::path::PathBuf],
+) -> Result<Value, String> {
     if tool != COMMAND {
         return Ok(args.clone());
     }
@@ -264,44 +268,11 @@ pub fn bound(tool: &str, args: &Value) -> Result<Value, String> {
         .get("command")
         .and_then(Value::as_str)
         .ok_or("a command card needs `command`")?;
-    let words = command_words(line)?;
-    let mut files = vec![];
-    for word in &words {
-        let meta = std::fs::metadata(word).map_err(|e| format!("{word}: {e}"))?;
-        if !meta.is_file() {
-            return Err(format!(
-                "{word} is not a regular file: a command card names the program and the files it uses"
-            ));
-        }
-        if meta.len() > FILE_MAX {
-            return Err(format!(
-                "{word} is larger than {} KB, more than a card shows",
-                FILE_MAX / 1024
-            ));
-        }
-        let mut bytes = vec![];
-        std::io::Read::read_to_end(
-            &mut std::io::Read::take(
-                std::fs::File::open(word).map_err(|e| format!("{word}: {e}"))?,
-                FILE_MAX + 1,
-            ),
-            &mut bytes,
-        )
-        .map_err(|e| format!("{word}: {e}"))?;
-        if bytes.len() as u64 > FILE_MAX {
-            return Err(format!("{word} grew while it was read"));
-        }
-        let mut file = serde_json::json!({"path": word, "sha256": hex(&Sha256::digest(&bytes))});
-        let text = String::from_utf8(bytes)
-            .map_err(|_| format!("{word} is not text, so the card cannot show it"))?;
-        file["text"] = file_text(word, text)?.into();
-        files.push(file);
-    }
-    Ok(serde_json::json!({"command": line, "files": files}))
+    crate::send_command::call(line, cwd, folders)
 }
 
 /// A file's text as a card shows it: newlines and tabs, no other control or hidden character (refused, never cleaned).
-fn file_text(word: &str, text: String) -> Result<String, String> {
+pub(crate) fn file_text(word: &str, text: String) -> Result<String, String> {
     if text.chars().any(|c| {
         (c.is_control() && !matches!(c, '\n' | '\t' | '\r')) || crate::board::rights::hidden(c)
     }) {
@@ -310,19 +281,16 @@ fn file_text(word: &str, text: String) -> Result<String, String> {
     Ok(text)
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// `check` for a command card (`bound`'s form; `files` is the core's own reading).
+/// `check` for a command card: the line alone as the seat stages it, or `bound`'s form (the core's own reading): the
+/// line, every file with its hash and whole text (the program first), and the draft's recipients and fields.
 fn check_command(args: &Value) -> Result<Shown, String> {
     let map = args
         .as_object()
         .ok_or("the arguments must be one JSON object")?;
-    if let Some(key) = map
-        .keys()
-        .find(|k| !["command", "files"].contains(&k.as_str()))
-    {
+    const KEYS: [&str; 9] = [
+        "command", "files", "to", "cc", "bcc", "from", "replyTo", "subject", "headers",
+    ];
+    if let Some(key) = map.keys().find(|k| !KEYS.contains(&k.as_str())) {
         return Err(format!(
             "`{key}` is not shown on an Outbox card (a command card takes `command`)"
         ));
@@ -332,21 +300,68 @@ fn check_command(args: &Value) -> Result<Shown, String> {
         .and_then(Value::as_str)
         .ok_or("a command card needs `command`")?;
     command_words(line)?;
-    let body = map
+    let files = map
         .get("files")
+        .map(|f| f.as_array().cloned().unwrap_or_default());
+    for f in files.iter().flatten() {
+        let keys = f
+            .as_object()
+            .map(|o| o.keys().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        if keys
+            .iter()
+            .any(|k| !["path", "sha256", "text", "target", "draft"].contains(&k.as_str()))
+            || !f["path"].is_string()
+            || !f["text"].is_string()
+            || !f["sha256"]
+                .as_str()
+                .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err("a command card's `files` are each a path, sha256 and text".into());
+        }
+    }
+    let list = |key: &str| {
+        map.get(key)
+            .map(|v| addresses(key, v))
+            .transpose()
+            .map(Option::unwrap_or_default)
+    };
+    for key in ["from", "replyTo"] {
+        list(key)?;
+    }
+    for h in map
+        .get("headers")
         .and_then(Value::as_array)
         .into_iter()
+        .flatten()
+    {
+        one_line("headers", h, 1000)?;
+    }
+    if let Some(subject) = map.get("subject") {
+        one_line("subject", subject, SUBJECT_MAX)?;
+    }
+    let body = files
+        .iter()
         .flatten()
         .filter_map(|f| Some(format!("{}\n{}", f["path"].as_str()?, f["text"].as_str()?)))
         .collect::<Vec<_>>()
         .join("\n\n");
-    Ok(Shown {
+    let shown = Shown {
         kind: "command",
         op: "command".into(),
+        to: list("to")?,
+        cc: list("cc")?,
+        bcc: list("bcc")?,
         subject: line.into(),
         body,
         ..Shown::default()
-    })
+    };
+    if shown.recipients().count() > RECIPIENTS_MAX {
+        return Err(format!(
+            "a command card reaches at most {RECIPIENTS_MAX} recipients"
+        ));
+    }
+    Ok(shown)
 }
 
 pub fn address(to: &str) -> Result<String, String> {

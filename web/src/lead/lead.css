@@ -900,6 +900,7 @@ button.lead-go {
 /* Owner 11-17: the tree's one-line "a leader can run these" suggestion (two or more agents at work, no leader). */
 .lead-suggest {
   display: flex;
+  flex-wrap: wrap; /* Lead structure F1: text and two buttons do not fit a narrow tree; the buttons go below */
   align-items: center;
   gap: var(--sp-6);
   margin: var(--sp-4) var(--sp-8) var(--sp-4) var(--sp-16);
@@ -918,8 +919,9 @@ button.lead-go {
   background: var(--control-quiet-hover);
 }
 .lead-suggest > span {
-  flex: 1;
+  flex: 1 1 10em;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .lead-suggest > .x {
   color: var(--muted);

@@ -280,6 +280,10 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   const stripEl = useRef<HTMLDivElement | null>(null);
   const activeNow = useRef(active);
   activeNow.current = active;
+  // Restored launch: a tab never shown in this window (a restored one, say) mounts no view until it is; once shown it stays mounted.
+  const shownOnce = useRef(new Set<string>());
+  if (active) shownOnce.current.add(active);
+  const everShown = (id: string) => shownOnce.current.has(id);
   // v25-tab-menu-close (C3): a new active tab scrolls into view in an overflowing strip; `nearest` leaves a visible one alone.
   // Only the strip scrolls: scrollIntoView also moved the strip's ancestors (an edit-mode layout), and the resize path runs often.
   const showActive = () => {
@@ -705,7 +709,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
       <div className="pane" role="tabpanel" ref={paneEl}>
         {/* AGENTVIEW: an agent's terminal lives in the side pane (PTY tab); only shells keep theirs here (SPLITS: or in a split). */}
         {tabs
-          .filter((id) => byId.get(id)?.state === 'running' && !hasTranscript(byId.get(id)) && !ptyInSplit(id, splitState))
+          .filter((id) => everShown(id) && byId.get(id)?.state === 'running' && !hasTranscript(byId.get(id)) && !ptyInSplit(id, splitState))
           .map((id) => paneTerm(id, active === id))}
         {current && <PermissionNeeded core={core} session={current} onReplaced={(old, next) => (setTabs((t) => t.map((x) => (x === old ? next.id : x)).filter((x, i, a) => a.indexOf(x) === i)), setActive((a) => (a === old ? next.id : a)))} />}
         {current && <HolderLine core={core} session={current} onReplaced={(old, next) => (setTabs((t) => t.map((x) => (x === old ? next.id : x)).filter((x, i, a) => a.indexOf(x) === i)), setActive((a) => (a === old ? next.id : a)))} />}
@@ -717,7 +721,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
         {/* v1b-03: the 채팅 | 터미널 switch and one chat per open agent tab, over its terminal (still mounted, same
             size); an ended agent session shows its chat read-only instead of the "not live" line. */}
         <TeamOpen.Provider value={openTeam}>
-          <ChatPanes boot={boot} sessions={tabs.map((id) => byId.get(id))} active={active} all={sessions} t={t} />
+          <ChatPanes boot={boot} sessions={tabs.filter(everShown).map((id) => byId.get(id))} active={active} all={sessions} t={t} />
         </TeamOpen.Provider>
         {/* v1a-59: an ended shell shows its last scrollback, input off; v1a-68: a closed shell's is kept in memory. */}
         {current && current.state !== 'running' && !hasTranscript(current) &&
@@ -730,7 +734,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           ))}
         {/* end v1b-03 */}
         {/* v1b-09: read-only file tabs stay mounted (scroll kept) and read only while visible */}
-        {tabs.filter(isImportedTab).map((id) => (
+        {tabs.filter((id) => isImportedTab(id) && everShown(id)).map((id) => (
           <ImportedChat key={id} core={core} id={importedOfTab(id)!} visible={active === id} />
         ))}
         {browserOpen && <BrowserSpaces initial={YOU_SPACE} sessions={sessions} insert={windowCtx().notes?.insert} to={windowCtx().notes?.name} t={t} />}
@@ -738,7 +742,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
         {histOpen && <HistoryView core={core} t={t} sessions={sessions} open={open} where="tab" settled={wtc?.settled} places={wtc?.list} projects={windowCtx().projects} />}
         {roomOpen && teamTab && <TeamView core={core} t={t} folder={project} sessions={sessions} open={open} wt={wtc} owner={owner} decide={windowCtx().decide} where="tab" term={(id) => paneTerm(id, true, true)} />}
         {roomOpen && !teamTab && <RoomView core={core} t={t} project={project} sessions={sessions} byId={byId} messages={room.messages} pins={room.pins} names={room.names} delivery={room.delivery} dropped={room.dropped} toggle={room.toggle} refresh={room.refresh} open={open} />}
-        {tabs.filter(isFileTab).map((id) => {
+        {tabs.filter((id) => isFileTab(id) && everShown(id)).map((id) => {
           const f = fileOfTab(id)!;
           return <FileView key={id} core={core} file={f} cwd={byId.get(f.root)?.cwd} visible={active === id} jump={jumps[id]} />;
         })}

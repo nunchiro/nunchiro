@@ -21,8 +21,10 @@ use std::{
 };
 // Ticket 1162: two parts with their own job moved out; each child says its own in one `//!` line.
 mod start_record;
+mod wait;
 mod worktree_op;
 use start_record::record_start;
+use wait::reply_wait;
 pub(crate) use worktree_op::{record_started_worktree, started_reply, worktree};
 const FRAME_BYTES: u64 = 512 * 1024;
 /// A stopping core's reply to a request it never ran, while it winds down for an `exit` (`serve restart`) or a signal:
@@ -58,29 +60,6 @@ pub fn call_by(home: &Path, request: Request, until: Option<Instant>) -> Respons
 }
 pub(crate) fn call_with_token(home: &Path, token: &str, request: Request) -> Response {
     call_with_token_by(home, token, request, None)
-}
-/// How long a caller waits for the core's reply.
-const REPLY_WAIT: Duration = Duration::from_secs(15);
-/// The same for a request that starts an agent, longer than the core's worst case for it, so a caller never gives up on
-/// a start the core then makes (a retry would make a second seat). A `--worktree` Codex start's own bounds add up to
-/// about 75 s: the base-branch reads (`start_worktree::READ`, 10 s each), `git worktree add` (`GIT_WORKTREE`, 10 s),
-/// `--version` (`VERSION_WAIT`, 3 s), the Codex start check (`outward::CODEX_ASK_DEADLINE`, 10 s) and the holder's
-/// hello (10 s), its folder's record (one `git worktree list`, 10 s). The window's requests go over its WebSocket.
-const START_REPLY_WAIT: Duration = Duration::from_secs(120);
-fn reply_wait(request: &Request) -> Duration {
-    match request {
-        Request::Remote { request, .. } | Request::StartAnyway { start: request } => {
-            reply_wait(request)
-        }
-        Request::Start { .. } | Request::TeamOpen { .. } | Request::SwitchModel { .. } => {
-            START_REPLY_WAIT
-        }
-        // A merge into main with no card waits for the user's judge (`judge::LIMIT`).
-        Request::Task { operation, .. } if operation == "merge" => {
-            crate::judge::LIMIT + Duration::from_secs(150)
-        }
-        _ => REPLY_WAIT,
-    }
 }
 fn call_with_token_by(
     home: &Path,
@@ -381,7 +360,7 @@ fn serve_locked(home: &Path) -> Result<(), String> {
         // sign-in login outlives this one), then the core winds down as after an `exit` request.
         if SIGNALLED.load(Ordering::SeqCst) {
             exit_on_signal(home, &sessions);
-            stopping.store(true, Ordering::SeqCst);
+            crate::stop::stop(&stopping);
             continue;
         }
         // Agent output makes the tick active for ACTIVE; any other ring (a changed board file, a memory wait, a
@@ -726,7 +705,7 @@ pub(crate) fn remote_from_owner(
             | Request::SchedulePause { .. }
             | Request::SchedulePropose { .. }
             | Request::ScheduleChange { .. }
-            | Request::BotOffer { .. } // a bot is made on this Mac, by its owner's yes
+            | Request::BotOffer { .. } | Request::BotMemory { .. } // a bot and its memory are this Mac's
             | Request::OutboxStage { .. } // ticket 1002: the Outbox is this Mac's
             | Request::OutboxSpend { .. }
             | Request::LibsResolve { .. } // v2-10c
@@ -1033,7 +1012,7 @@ fn connection(
             let owner = token_equal(env.token.as_bytes(), token.as_bytes());
             if !owner {
                 let caller = sessions.agent_caller(&env.token)?;
-                sessions.check_agent(&caller, &env.request)?;
+                sessions.check_reader(&caller, &env.request)?;
             }
             let plan = sessions.transcript_read(id, *lines)?;
             drop(sessions);
@@ -1781,7 +1760,7 @@ fn connection(
                 quitting.store(true, Ordering::SeqCst); // before `stopping`, so the wind-down reads it
                 let _ = fs::write(home.join(STOPPED), b""); // F24: before the socket goes
             }
-            stopping.store(true, Ordering::SeqCst);
+            crate::stop::stop(stopping);
         }
         // v1a-06: append cached remote rows after releasing local state.
         drop(sessions);
@@ -1888,12 +1867,7 @@ fn inside_token(
         .map_err(|_| "session registry unavailable")?
         .live_leaders()
         .map_err(refused)?;
-    // A judge run (judge.rs) is never the owner: not the run, nor anything in its session or group, nor any process
-    // it started that the core saw (one that left with `setsid` included), nor anything below those.
-    let marks = crate::judge::marks();
-    if !marks.is_empty() && crate::peer::marked(peer, &marks).unwrap_or(true) {
-        return Err(refused("a call from inside a judge run".into()));
-    }
+    crate::judge::outside(peer).map_err(refused)?;
     let pairs: Vec<(u32, u32)> = leaders.iter().map(|(l, (h, _))| (*l, *h)).collect();
     match crate::peer::containing(peer, &pairs) {
         Ok(None) => Ok(None),

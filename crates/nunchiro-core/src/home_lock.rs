@@ -18,6 +18,8 @@ pub(crate) const MODE_KEY: &str = "home.chief_mode";
 /// calendar) never load (probe 2026-11-28: `--strict-mcp-config` with an empty `--mcp-config` lists no `mcp__` tool).
 /// Absent, null or false = the connectors load as before.
 pub(crate) const CONNECTORS_OFF_KEY: &str = "home.connectors_off";
+/// A command card's tool and how the hook binds its line (`outbox::bound`).
+pub use crate::outbox::{COMMAND, bound};
 /// The two connectors (the Google Calendar one did not load in the CLI on 2026-11-20); one list with the outward hook's.
 pub use crate::outward::{CALENDAR, MAIL};
 /// The tools the seat may call as the mode allows. No draft tools: a draft is an Outbox card's own hashed copy.
@@ -277,6 +279,8 @@ const FULL: &str = "Home seat: Full access (Settings > Assistants)";
 /// the CLI before the core sees them (`serve restart` starts a helper outside every session), so they ask.
 const UNASKED_VERBS: &[&str] = &[
     "agent", "task", "schedule", "role", "note", "team", "outbox", "events", "skill",
+    // The core finds the bot by the seat and turns a write after a mail read into a proposal (`team::memory`).
+    "memory",
 ];
 
 /// Only ASCII letters, digits, marks and the plain space: the shell splits words on its own whitespace only, so a
@@ -300,6 +304,17 @@ pub fn nunchiro_line(command: &str) -> bool {
             ';', '&', '|', '<', '>', '(', ')', '$', '`', '\\', '\n', '\r',
         ])
 }
+
+/// One plain-ASCII `nunchiro outbox stage` line (`nunchiro_line`'s checks).
+fn stage_line(command: &str) -> bool {
+    command.is_ascii()
+        && nunchiro_line(command)
+        && command.split_whitespace().nth(1) == Some("outbox")
+        && command.split_whitespace().nth(2) == Some("stage")
+}
+
+/// Why a shell command asks.
+pub const ASK_SHELL: &str = "Home seat: shell commands always ask (ticket 1002)";
 
 const SETUP: &str = "Home seat: a setup step of its brief";
 
@@ -368,8 +383,30 @@ pub fn decide(tool: &str, input: &Value, mode: Mode, home: &Path) -> Decision {
             {
                 Decision::Allow(FULL)
             }
+            // Staging a card sends nothing (the card is the owner's ask), so it never asks first, in any mode.
+            "Bash"
+                if input
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .is_some_and(stage_line) =>
+            {
+                Decision::Allow("Home seat: staging an Outbox card sends nothing")
+            }
+            // A line a command card could hold runs only as that card's spent yes (`spend`); otherwise it asks.
+            "Bash"
+                if input
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| crate::outbox::command_words(c).is_ok())
+                    // A call that asks to run outside Claude's sandbox never spends a card: it asks.
+                    && input
+                        .get("dangerouslyDisableSandbox")
+                        .is_none_or(|v| v == &Value::Bool(false)) =>
+            {
+                Decision::Spend
+            }
             // E2: shell commands ask in every other case, over any allow rule (probe: a hook ask beats one).
-            "Bash" => Decision::Ask("Home seat: shell commands always ask (ticket 1002)"),
+            "Bash" => Decision::Ask(ASK_SHELL),
             t if BUILTIN.contains(&t) => Decision::Mode,
             _ => Decision::Deny(
                 "Home seat: this tool is not on the chief of staff's list (ticket 1002)",
@@ -602,6 +639,7 @@ mod tests {
         for line in [
             "nunchiro task list",
             "nunchiro outbox stage --tool t --args '{}'",
+            "nunchiro memory add x",
             "nunchiro agent list",
         ] {
             assert!(matches!(b(line, Mode::Full), Decision::Allow(_)), "{line}");

@@ -234,6 +234,8 @@ impl Sessions {
             mode: Mode::Ask,
             secret: None,
             github: github.clone(),
+            // A proposal is never a webhook (refused above: its secret is the user's), so it has no provider.
+            provider: None,
         };
         triggers::check_new(&self.home, &self.known_projects(), &new)?;
         let line = triggers::proposal_line(&new);

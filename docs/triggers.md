@@ -58,12 +58,17 @@ export NUNCHIRO_TOKEN=$(nunchiro token create --scope trigger)
 
 A webhook request needs the trigger's secret: GitHub's `X-Hub-Signature-256` (set the webhook's secret to the same
 value), Slack's `X-Slack-Signature` (add the trigger with the Slack app's signing secret:
-`printf '%s\n' "$SLACK_SIGNING_SECRET" | nunchiro trigger add ...`) or the header `X-Nunchiro-Secret: <secret>`.
+`printf '%s\n' "$SLACK_SIGNING_SECRET" | nunchiro trigger add ...`), Linear's `Linear-Signature` (add it with the
+Linear webhook's signing secret the same way) or the header `X-Nunchiro-Secret: <secret>`.
 A Slack request whose `X-Slack-Request-Timestamp` is more than five minutes from now is refused, as Slack asks, and
-Slack's URL check, sent once when you set the address in the app, gets its challenge back and starts nothing. The address answers `202` with no body when it takes a request,
+Slack's URL check, sent once when you set the address in the app, gets its challenge back and starts nothing. A Linear
+request whose body's `webhookTimestamp` is more than a minute from now is refused, as Linear asks. Add a webhook trigger
+with `--provider github|slack|linear|plain` and it takes only that provider's header, so one provider's signed request
+never passes as another's. A trigger made without one takes any of them; `trigger list` says "provider not set" with
+the command that sets it (`nunchiro trigger provider <name> linear`). The address answers `202` with no body when it takes a request,
 `401` without the secret (one line in the core's log), `404` for a trigger that does not exist, `413` for a body
 over 256 KB. It listens on 127.0.0.1 only, and only while a webhook trigger is on; settings.json `triggers_port`
-moves it. A request is not tied to a time: one captured on its way (a proxy log, a shared tunnel) can be sent again,
+moves it. A GitHub or `X-Nunchiro-Secret` request is not tied to a time: one captured on its way (a proxy log, a shared tunnel) can be sent again,
 within the trigger's hourly limit, so keep the secret and the tunnel private. A service on the internet reaches it only through your own tunnel (for example Tailscale Funnel or
 cloudflared); Nunchiro runs no server anywhere else.
 
@@ -97,5 +102,4 @@ or a field: it is only text after your task.
 
 ## Not yet
 
-- Linear signatures (use `X-Nunchiro-Secret` from a relay).
 - The address reads at most 8 requests at once, each within 10 seconds; a connection past 8 is closed unanswered.

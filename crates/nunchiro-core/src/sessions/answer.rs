@@ -311,6 +311,7 @@ impl Sessions {
                             mode: crate::schedule::triggers::Mode::Ask,
                             secret: None,
                             github: github.clone(),
+                            provider: None,
                         },
                     )?;
                 }

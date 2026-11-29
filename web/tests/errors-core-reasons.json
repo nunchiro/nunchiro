@@ -548,6 +548,7 @@
  "a trigger starts an agent, not a teammate's seat": "cli: a `nunchiro trigger` command or a webhook's fire gets it; the window only pauses a trigger from its card",
  "a webhook trigger needs a secret of at least {} characters": "cli: a `nunchiro trigger` command or a webhook's fire gets it; the window only pauses a trigger from its card",
  "only a webhook trigger has a secret": "cli: a `nunchiro trigger` command or a webhook's fire gets it; the window only pauses a trigger from its card",
+ "only a webhook trigger has a provider": "cli: a `nunchiro trigger` command or a webhook's fire gets it; the window only pauses a trigger from its card",
  "a trigger named {} exists": "cli: a `nunchiro trigger` command or a webhook's fire gets it; the window only pauses a trigger from its card",
  "at most {} triggers": "cli: a `nunchiro trigger` command or a webhook's fire gets it; the window only pauses a trigger from its card",
  "trigger {} is not fired that way": "cli: a `nunchiro trigger` command or a webhook's fire gets it; the window only pauses a trigger from its card",

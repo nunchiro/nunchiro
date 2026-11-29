@@ -1248,18 +1248,25 @@ all match (an older version moves to `plugins/.removed/`). It is off and not app
 A trigger starts an agent run when something outside calls it; see [triggers.md](triggers.md). Only the owner adds,
 pauses and removes one; the owner or a token of the `trigger` scope fires one.
 
-### `nunchiro trigger add <name> --on cli|webhook|github --kind claude|codex --project <dir> --task <text> [--repo <owner/name> --event checks_failed|changes_requested|labeled|mentioned] [--issue-label <l>] [--any-author] [--label <name>] [--model <m>] [--effort <e>] [--auto]`
+### `nunchiro trigger add <name> --on cli|webhook|github [--provider github|slack|linear|plain] --kind claude|codex --project <dir> --task <text> [--repo <owner/name> --event checks_failed|changes_requested|labeled|mentioned] [--issue-label <l>] [--any-author] [--label <name>] [--model <m>] [--effort <e>] [--auto]`
 Owner only. Adds a trigger that starts this run. `--on webhook` reads the shared secret from stdin (one line, at
-least 16 characters). `--on github` reads `--repo` with your `gh` for `--event` (`labeled` takes `--issue-label`); pull request events
+least 16 characters); `--provider` pins whose signature its address takes (GitHub's, Slack's, Linear's or the plain
+`X-Nunchiro-Secret`) and refuses every other provider's header. `--on github` reads `--repo` with your `gh` for `--event` (`labeled` takes `--issue-label`); pull request events
 watch your own pull requests unless `--any-author`. A `mentioned` trigger always asks first.
 Without `--auto` a fire leaves a card in Decisions and starts on Start.
 
 ### `nunchiro trigger propose <name> --on cli|github [--repo <owner/name> --event checks_failed|changes_requested|labeled] [--issue-label <l>] [--any-author] [--kind claude|codex] --task <text>`
 A project's lead, from its session: asks the user on a card for a trigger in its project. Nothing is stored until
-the user's yes, which adds it asking first. A webhook trigger is not proposed (its secret is the user's).
+the user's yes, which adds it asking first. A webhook trigger is not proposed: its secret and provider are the
+user's.
+
+### `nunchiro trigger provider <name> github|slack|linear|plain`
+Owner only. Pins a webhook trigger made without `--provider` to one provider; then its address takes only that
+provider's signature.
 
 ### `nunchiro trigger list [--json]`
 Owner only. Name, how it is fired, ask or auto, on or off, project, and the last fire (its session or why not).
+A webhook trigger with no provider ends its line with "provider not set" and the command that sets it.
 
 ### `nunchiro trigger fire <name> [--data @<file>|-]`
 Fires a `cli` trigger; the data reaches the session after the task as quoted data (4 KB at most). The owner, or a

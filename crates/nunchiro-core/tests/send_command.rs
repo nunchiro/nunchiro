@@ -266,38 +266,40 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
         json!({"op":"folder_offer","id":seat.id,"text":format!("Draft a reply. {} is the only way to send from here.", send.display())}),
     );
     assert!(offered["Err"].is_null(), "{offered}");
-    // Now the hook stages an Outbox card with the command and the draft it sends, and refuses the run until the yes.
+    // Now its run without a card is refused with the way to stage it; the hook stages nothing itself.
     assert_eq!(hook("ask", &line), "deny");
-    let card = cards().into_iter().next().expect("an Outbox card");
-    let a = &card["owner"]["args"];
-    assert_eq!(card["owner"]["tool"], "Bash", "{card}");
-    assert_eq!(a["command"], line.as_str(), "{card}");
-    assert_eq!(a["to"], json!(["jordan@partner.example.com"]), "{card}");
-    assert_eq!(a["subject"], "Re: Can we find an hour next week?", "{card}");
-    assert!(
-        a["body"]
-            .as_str()
-            .is_some_and(|b| b.contains("Tuesday 8 Dec")),
-        "{card}"
-    );
-    // The same run asked again is the same card.
-    assert_eq!(hook("ask", &line), "deny");
-    assert_eq!(cards().len(), 1);
-    // The card lists the draft with its size, and binds the program itself.
-    assert_eq!(
-        a["files"][draft.display().to_string()]["draft"],
-        true,
-        "{card}"
-    );
-    assert_eq!(a["program"]["path"], send.display().to_string(), "{card}");
-    // Another spelling of the named command is refused with the full-path line, and stages no card.
+    assert!(cards().is_empty());
+    // Another spelling of the named command is refused the same way.
     assert_eq!(hook("ask", &format!("env {line}")), "deny");
     assert_eq!(hook("ask", &format!("sh -c '{line}'")), "deny");
     assert_eq!(
         hook("ask", &format!("send-mail {}", draft.display())),
         "deny"
     );
-    assert_eq!(cards().len(), 1);
+    // The seat stages the line (`nunchiro outbox stage --command`): the card shows the program, the draft whole and
+    // its recipients.
+    let staged = raw(
+        &home,
+        &token,
+        json!({"op":"outbox_stage","tool":"Bash","args":{"command":line},"source":"Jordan's mail"}),
+    );
+    assert!(staged["Err"].is_null(), "{staged}");
+    let card = cards().into_iter().next().expect("an Outbox card");
+    let a = &card["owner"]["args"];
+    assert_eq!(card["owner"]["tool"], "Bash", "{card}");
+    assert_eq!(a["command"], line.as_str(), "{card}");
+    assert_eq!(a["to"], json!(["jordan@partner.example.com"]), "{card}");
+    assert_eq!(a["subject"], "Re: Can we find an hour next week?", "{card}");
+    assert_eq!(a["files"][0]["path"], send.display().to_string(), "{card}");
+    assert_eq!(a["files"][1]["draft"], true, "{card}");
+    assert!(
+        a["files"][1]["text"]
+            .as_str()
+            .is_some_and(|b| b.contains("Tuesday 8 Dec")),
+        "{card}"
+    );
+    // Before the yes the named command is still refused.
+    assert_eq!(hook("ask", &line), "deny");
     // The window's yes; after its 10 s undo the core tells the seat to run exactly that command once.
     let yes = window(
         &home,
@@ -305,17 +307,16 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
     );
     assert!(yes["Err"].is_null(), "{yes}");
     wait_long("the yes was not approved", || cards().is_empty());
-    let told = format!("Run exactly this command once: {line}");
     wait("the seat was not told to run it", || {
         rows(&home).iter().any(|r| {
             r.id == seat.id
                 && r.send_log
                     .iter()
                     .chain(&r.send_queue)
-                    .any(|s| s.content.contains(&told))
+                    .any(|s| s.content.contains("Run it now") && s.content.contains(&line))
         })
     });
-    // A changed draft is not what the user saw: refused, and a new card shows it.
+    // A changed draft is not what the user saw: refused.
     let before = fs::read(&draft).unwrap();
     fs::write(
         &draft,

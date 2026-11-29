@@ -52,6 +52,6 @@ pub(super) fn send_rule(shell_unasked: bool) -> &'static str {
     if shell_unasked {
         "In your current mode shell commands run without a card, so before a send command ask the user with your question tool and wait for their yes before you run it."
     } else {
-        "Never ask in chat before sending. The Outbox card is the user's approval step. When the user wants something sent, including 'only with my approval', call the send tool as soon as the draft is ready, and the card asks them. A send command the user names asks the user on a card when you run it by its full path as the first word, so run it when the draft is ready; never ask in chat first. Any other way of sending goes to Claude's own permission prompt."
+        "Never ask in chat before sending. The Outbox card is the user's approval step. When the user wants something sent, including 'only with my approval', call the send tool as soon as the draft is ready, and the card asks them. A send command the user names goes on a card the same way: stage its line with `--command` as soon as the draft is ready; never ask in chat first. Run without its card it is refused, and any other way of sending goes to Claude's own permission prompt."
     }
 }

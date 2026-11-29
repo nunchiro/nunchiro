@@ -234,9 +234,7 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
     assert!(boss.contains(card) && !boss.contains(chat), "{boss}");
     assert!(shell.contains(chat) && !shell.contains(card), "{shell}");
     // A send command asks on a card in every mode but Full access, shell included: the brief says so there only.
-    // Honest about its reach: the named command run by its full path asks on a card; any other way of sending goes to
-    // Claude's own permission prompt.
-    let named = "A send command the user names asks the user on a card when you run it by its full path as the first word, so run it when the draft is ready; never ask in chat first. Any other way of sending goes to Claude's own permission prompt.";
+    let named = "A send command the user names goes on a card the same way: stage its line with `--command` as soon as the draft is ready; never ask in chat first. Run without its card it is refused, and any other way of sending goes to Claude's own permission prompt.";
     use crate::home_lock::Mode;
     for mode in [Mode::Ask, Mode::AcceptEdits, Mode::Full, Mode::FullShell] {
         let (_, _, b, _) = team.brief_seat(&id("Boss"), None, mode).unwrap();

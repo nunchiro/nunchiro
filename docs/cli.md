@@ -747,6 +747,30 @@ entry. The card binds the call by its hash (`approval::outward_call_hash`: the f
 canonical JSON): staging the same call again keeps the card, a changed byte is a card of its own. "New recipient"
 marks an address whose domain the user never said yes to. At most 20 cards wait at once.
 
+`nunchiro outbox stage --command '<program> <files>' [--source ...]` stages a command instead, for a send whose only
+route is a local tool (a script the user names). The line is plain words with one space between (letters, digits and
+`._/-+,:@%=`: no quotes, globs, `~`, `$`, redirects or separators): the program and every file by full path, and
+flags (`--name`, `--name=value`, a two-character `-x`). No bare word and no word starting with `=` (a launcher's bare
+words, and zsh's `=name`, would run code the card does not bind). Each file is at most 32 KB (checked before it is
+read) and UTF-8 text, the program too (a binary program is refused: the card could not show it; call one from a short
+script). The card shows the line and the whole text of every file it names; a file that reads as a message is the
+draft, read as a mail, and its To, Cc, Bcc, From, Reply-To, Subject and other headers are on the card's rows with the
+addresses in the line's flags (`--bcc=a@x`). Its hash covers the line and every file's content as read at staging.
+What the card cannot show is not staged: a program or file that is a symbolic link (except a program linked from
+/opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin, shown with the file it runs), a program in the seat's start
+folder, its artifact folder or a granted folder, a short flag with an attached value, a flag's list that is not plain
+addresses, a flag that names a path other than `--name=/full/path/to/a/file`, two files that read as messages, a
+draft that does not read cleanly (headers from its first line, each `Name: value`, with To and Subject), one with a
+Resent-To, Resent-Cc, Resent-Bcc, Envelope-To or X-Envelope-To header, or one over 8000 characters. Only the files on
+this line are shown and checked; files and configuration the program opens by itself (`~/.mailrc`, `~/.msmtprc`, a
+script it sources) are not, so name only a program whose configuration the seat cannot write. After the yes the seat
+runs exactly that line once; its hook reads the files again, so a file changed after the yes makes another call,
+which asks like any shell command, as does a call that asks to run outside Claude's sandbox. A send command the user
+named (in a message typed to the Home seat, or in Settings as `home.send_commands`) runs only as its spent card: run
+without one, in any spelling (`env`, `sh -c`, the bare name), it is refused with the line to stage; a script that
+calls it gets Claude's own permission prompt. In Full access, shell included the hook stays out. A command card has
+no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing.
+
 The user answers in the Nunchiro window only (an answer over the core's socket is refused). Send has a 10 second
 Undo. Not undone, the card is approved, in the core's memory only: the core tells the Home lead's seat to make exactly
 that call, and lets it through once within 10 minutes, for the session that staged it (the seat's hook asks the core,
@@ -755,21 +779,6 @@ refused. Open in Mail (or Calendar) instead opens a new message (or an .ics even
 the user to send or save. Discard is No; a card left unanswered for 24 hours, and an approval not spent in 10
 minutes, count as No. Each outcome is one line in Home's room; `nunchiro task digest` counts the waiting cards
 ("Outbox: N waiting").
-
-A send command (a program the user names in a message typed to the Home seat as the way to send, or one listed in
-Settings as `home.send_commands`) goes through the same card. Its run is refused until the user's yes: the seat's hook
-stages a card that shows the command line exactly as it runs, the program and every file it names (path and size), and
-the one draft whole (every header, the whole body). The program and every file are bound by their hashes. What the card
-cannot show is not staged, and the run is refused: a program or file that is a symbolic link (except a program linked
-from /opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin, shown with the file it runs), a program in the seat's start
-folder, its artifact folder or a granted folder, a short flag with an attached value, a flag that names a path other
-than `--name=/full/path/to/a/file`, a file that is neither a listed file (pdf, png, jpg, jpeg, gif, heic, csv, xlsx,
-docx, pptx, zip or txt, with nothing in it that reads as a message) nor a clean draft, two drafts, a draft with a
-Resent-To, Resent-Cc, Resent-Bcc, Envelope-To or X-Envelope-To header, or a draft over 8000 characters. Addresses in a
-flag (`--bcc=a@x`) are recipients on the card. Not shown or bound: configuration the
-program reads by itself (`~/.mailrc`, `~/.msmtprc`, a script it sources); name only a program whose configuration the
-seat cannot write. Another spelling of the command (`env`, `sh -c`, the bare name) is refused; a script that calls it
-gets Claude's own permission prompt. In Full access, shell included the hook stays out.
 
 ### `nunchiro memory add|forget|read`
 `nunchiro memory add "<one fact>" [--topic <name>] [--user] [--from-user]`, `nunchiro memory forget "<words of the
@@ -1263,14 +1272,20 @@ all match (an older version moves to `plugins/.removed/`). It is off and not app
 A trigger starts an agent run when something outside calls it; see [triggers.md](triggers.md). Only the owner adds,
 pauses and removes one; the owner or a token of the `trigger` scope fires one.
 
-### `nunchiro trigger add <name> --on cli|webhook|github --kind claude|codex --project <dir> --task <text> [--repo <owner/name> --event checks_failed|changes_requested|labeled|mentioned] [--issue-label <l>] [--any-author] [--label <name>] [--model <m>] [--effort <e>] [--auto]`
+### `nunchiro trigger add <name> --on cli|webhook|github [--provider github|slack|linear|plain] --kind claude|codex --project <dir> --task <text> [--repo <owner/name> --event checks_failed|changes_requested|labeled|mentioned] [--issue-label <l>] [--any-author] [--label <name>] [--model <m>] [--effort <e>] [--auto]`
 Owner only. Adds a trigger that starts this run. `--on webhook` reads the shared secret from stdin (one line, at
-least 16 characters). `--on github` reads `--repo` with your `gh` for `--event` (`labeled` takes `--issue-label`); pull request events
+least 16 characters); `--provider` pins whose signature its address takes (GitHub's, Slack's, Linear's or the plain
+`X-Nunchiro-Secret`) and refuses every other provider's header. `--on github` reads `--repo` with your `gh` for `--event` (`labeled` takes `--issue-label`); pull request events
 watch your own pull requests unless `--any-author`. A `mentioned` trigger always asks first.
 Without `--auto` a fire leaves a card in Decisions and starts on Start.
 
+### `nunchiro trigger provider <name> github|slack|linear|plain`
+Owner only. Pins a webhook trigger made without `--provider` to one provider; then its address takes only that
+provider's signature.
+
 ### `nunchiro trigger list [--json]`
 Owner only. Name, how it is fired, ask or auto, on or off, project, and the last fire (its session or why not).
+A webhook trigger with no provider ends its line with "provider not set" and the command that sets it.
 
 ### `nunchiro trigger fire <name> [--data @<file>|-]`
 Fires a `cli` trigger; the data reaches the session after the task as quoted data (4 KB at most). The owner, or a

@@ -97,10 +97,12 @@ pub(crate) fn try_turn(
             .map_or(0, |d| d.as_secs()),
         ..Turn::default()
     };
-    let cap = crate::account_signin::wait("NUNCHIRO_ACP_TRY_CAP_MS", CAP);
+    // The whole turn has `CAP`; a test shortens only the wait for the answer once the message went, so a slow agent
+    // start (an interpreter under load) is never read as "no answer".
+    let answer = crate::account_signin::wait("NUNCHIRO_ACP_TRY_CAP_MS", CAP);
     let stop =
         || CANCEL.load(Ordering::SeqCst) || stopping.is_some_and(|s| s.load(Ordering::SeqCst));
-    let result = run(home, &view.entry, cap, &stop, &mut turn);
+    let result = run(home, &view.entry, (CAP, answer), &stop, &mut turn);
     turn.ms = began.elapsed().as_millis() as u64;
     match result {
         // A cancelled try keeps the last result.
@@ -136,7 +138,7 @@ fn fail<T>(kind: &'static str, e: impl Into<String>) -> Result<T, Failed> {
 fn run(
     home: &Path,
     entry: &super::config::Entry,
-    cap: Duration,
+    cap: (Duration, Duration),
     stop: &dyn Fn() -> bool,
     turn: &mut Turn,
 ) -> Result<(), Failed> {
@@ -156,14 +158,24 @@ fn run(
     result
 }
 
+/// Whole seconds of `d`, rounded up ("1 second" for 800 ms, never "0 seconds").
+fn seconds(d: Duration) -> String {
+    match d.as_millis().div_ceil(1000) {
+        1 => "1 second".into(),
+        n => format!("{n} seconds"),
+    }
+}
+
+/// `cap`: the whole turn's, and the answer's once the message went (at most the whole turn's).
 fn converse(
     agent: &mut probe::Run,
     folder: &probe::Folder,
     began: Instant,
-    cap: Duration,
+    (cap, answer): (Duration, Duration),
     stop: &dyn Fn() -> bool,
     turn: &mut Turn,
 ) -> Result<(), Failed> {
+    let mut sent_at: Option<Instant> = None;
     // No `fs` and no `terminal`: the agent is told it may not ask for them (and is refused if it does).
     agent.send(probe::initialize(json!({})))?;
     let mut stage = "initialize";
@@ -172,15 +184,18 @@ fn converse(
         if stop() {
             return fail("cancelled", "Cancelled.");
         }
-        let left = cap.saturating_sub(began.elapsed());
+        let whole = cap.saturating_sub(began.elapsed());
+        let left = sent_at.map_or(whole, |at| whole.min(answer.saturating_sub(at.elapsed())));
         if left.is_zero() {
-            let secs = cap.as_secs();
             return if turn.sent {
-                fail("no_answer", format!("No answer in {secs} seconds."))
+                fail(
+                    "no_answer",
+                    format!("No answer in {}.", seconds(answer.min(cap))),
+                )
             } else {
                 fail(
                     "other",
-                    format!("The agent did not answer {stage} within {secs} seconds."),
+                    format!("The agent did not answer {stage} within {}.", seconds(cap)),
                 )
             };
         }
@@ -234,6 +249,7 @@ fn converse(
                 agent.send(json!({"jsonrpc":"2.0","id":ASK,"method":"session/prompt",
                     "params":{"sessionId":session,"prompt":[{"type":"text","text":PROMPT}]}}))?;
                 turn.sent = true;
+                sent_at = Some(Instant::now());
             }
             (Some(ASK), "the message") => {
                 if let Some(e) = said {
@@ -320,5 +336,13 @@ mod tests {
         );
         assert_eq!(none["result"]["outcome"]["outcome"], "cancelled");
         assert!(refusal(&json!(4), "fs/read_text_file", &json!({}))["error"].is_object());
+    }
+
+    /// A cap under a second never reads "0 seconds" (a test's 800 ms cap said "within 0 seconds").
+    #[test]
+    fn seconds_round_up() {
+        assert_eq!(seconds(Duration::from_millis(800)), "1 second");
+        assert_eq!(seconds(Duration::from_millis(1001)), "2 seconds");
+        assert_eq!(seconds(Duration::from_secs(60)), "60 seconds");
     }
 }

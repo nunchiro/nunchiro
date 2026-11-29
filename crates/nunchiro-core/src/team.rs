@@ -1876,8 +1876,7 @@ pub fn window(
             text,
         }),
         Op::BotMemory { id, change } => memory::window_bot(registry, home, &team, id, change),
-        Op::MemorySearch {} => memory::window_search(registry, home),
-        Op::MemoryTidy { apply } => memory::tidy::window(registry, &team, apply),
+        o @ (Op::MemorySearch {} | Op::MemoryTidy { .. }) => memory::ops(registry, home, &team, o),
         Op::BotNew {
             name,
             job,

@@ -533,6 +533,17 @@ pub(crate) fn output_watched(
         Some(spawned),
     )
 }
+/// `run_capped`'s failure before its output loop: the error, read first; the watcher lets go of the PID (as on every
+/// other path) before the reap frees it for reuse; then the group is ended and reaped.
+fn gave_up(child: &mut std::process::Child, forget: &dyn Fn()) -> String {
+    let e = std::io::Error::last_os_error();
+    forget();
+    unsafe {
+        libc::killpg(child.id() as i32, libc::SIGKILL);
+    }
+    let _ = child.wait();
+    e.to_string()
+}
 fn run_capped(
     mut command: Command,
     timeout: Duration,
@@ -579,14 +590,7 @@ fn run_capped(
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
         if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1
         {
-            let e = std::io::Error::last_os_error();
-            // Like every other path: the watcher lets go of the PID before the reap frees it for reuse.
-            forget();
-            unsafe {
-                libc::killpg(child.id() as i32, libc::SIGKILL);
-            }
-            let _ = child.wait();
-            return Err(e.to_string());
+            return Err(gave_up(&mut child, &forget));
         }
     }
     let deadline = Instant::now() + timeout;

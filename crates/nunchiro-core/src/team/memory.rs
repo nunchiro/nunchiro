@@ -1361,6 +1361,20 @@ pub(super) fn window_bot(
     let view = memory.view(&team.soul(&id), change, &settings)?;
     Ok(crate::api::Reply::BotMemory { id, view })
 }
+/// The Memory group's other requests: Search past conversations (`Op::MemorySearch`) and night tidy's card
+/// (`Op::MemoryTidy`).
+pub(super) fn ops(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    team: &Team,
+    op: super::Op,
+) -> Result<crate::api::Reply, String> {
+    match op {
+        super::Op::MemorySearch {} => window_search(registry, home),
+        super::Op::MemoryTidy { apply } => tidy::window(registry, team, apply),
+        _ => Err("not a memory request".into()),
+    }
+}
 /// The Memory group's Search past conversations line (`Op::MemorySearch`): the index brought up to date first while
 /// it is on.
 pub(super) fn window_search(

@@ -528,7 +528,15 @@ pub(crate) fn night(
             bots,
             place: place.clone(),
         };
-        if let Err(e) = sessions.queue.ask_owner(&to, ask) {
+        // One night tidy card per chat: a later night's replaces it.
+        let old = |i: &crate::queue::Decision| {
+            i.session_id == to && matches!(i.owner, Some(crate::queue::OwnerAsk::NightTidy { .. }))
+        };
+        if let Err(e) = sessions
+            .queue
+            .answer_owner(old)
+            .and_then(|()| sessions.queue.ask_owner(&to, ask))
+        {
             eprintln!("night tidy card not raised: {e}");
         }
     }

@@ -687,6 +687,19 @@ pub const HELD_STOP_MS: u64 = 60_000;
 const REPLAY_PROMPT_STALE_MS: u64 = 5 * 60_000;
 /// The most session states `queue.json` keeps (`validate`).
 const MAX_SESSIONS: usize = 4096;
+/// A night tidy card's line (team/memory/tidy.rs): `n` bots wait for the owner's look.
+fn night_tidy_text(n: usize) -> String {
+    format!(
+        "Night tidy for {n} bot{} is ready for a look.",
+        if n == 1 { "" } else { "s" }
+    )
+}
+/// Ticket 1005: the tidy card's line.
+fn tidy_text(name: &str, file: &str) -> String {
+    format!(
+        "{name}'s {file} is over the 6 KB its brief quotes, so the rest does not reach {name}: let {name} tidy it?"
+    )
+}
 impl Queue {
     pub fn open(home: &Path) -> Result<Self, String> {
         Self::open_owned(home, |_| true)
@@ -2298,10 +2311,6 @@ impl Queue {
                     ..
                 },
             ) => teammate == m && file == f,
-            // One night tidy card per chat; a later night's replaces it.
-            (Some(OwnerAsk::NightTidy { .. }), OwnerAsk::NightTidy { .. }) => {
-                i.session_id == session
-            }
             // Ticket 1099: one card per place; a newer ask replaces the one not yet answered.
             (Some(OwnerAsk::Cap { place, .. }), OwnerAsk::Cap { place: p, .. }) => place == p,
             // One end card per place's run.
@@ -2457,11 +2466,7 @@ impl Queue {
                 from,
                 ..
             } => format!("{from} offers a new bot, {name} ({job}): {why}"),
-            OwnerAsk::NightTidy { bots, .. } => format!(
-                "Night tidy for {} bot{} is ready for a look.",
-                bots.len(),
-                if bots.len() == 1 { "" } else { "s" }
-            ),
+            OwnerAsk::NightTidy { bots, .. } => night_tidy_text(bots.len()),
             OwnerAsk::Trigger { line, .. } => format!("add the trigger: {line}"),
             OwnerAsk::Playbook {
                 place,
@@ -2484,9 +2489,7 @@ impl Queue {
                 "The coordinator says the goal run of {} is done (\"{goal}\"). No judge is set for it: end the run?",
                 place.file_name().unwrap_or_default().to_string_lossy()
             ),
-            OwnerAsk::Tidy { name, file, .. } => format!(
-                "{name}'s {file} is over the 6 KB its brief quotes, so the rest does not reach {name}: let {name} tidy it?"
-            ),
+            OwnerAsk::Tidy { name, file, .. } => tidy_text(name, file),
         };
         let item = Decision {
             id: store::new_id()?,

@@ -13,7 +13,7 @@
         "check": 1
       },
       "network": [],
-      "commit": "534940ad7e016d5b40c26e648d401ace64a75981",
+      "commit": "3c04da85d6ae460a7e29143aff819aeb37157c91",
       "dir": "docs/api/examples/plugins/quiet-hours",
       "files": [
         {
@@ -26,7 +26,7 @@
         },
         {
           "path": "plugin.toml",
-          "sha256": "4a963c92ccf8667d5bb7e5fd99e900b40eb3803646be1fab8c8e18e3ff39d167"
+          "sha256": "6c5e0ec55a3a968f5e0a034148e43f25d2d6f5ec562894ba4bc933552ea364f7"
         },
         {
           "path": "quiet.sh",

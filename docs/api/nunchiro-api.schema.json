@@ -6636,6 +6636,10 @@
           },
           "type": "array"
         },
+        "reviewer_family": {
+          "description": "A Reviewer the core starts runs on another model family than the task's writer (on by default).",
+          "type": "boolean"
+        },
         "seats": {
           "description": "What a seat that writes may do without asking: `ask` (every edit and command asks the user) or `edits` (it\nedits files in its worktree without asking; commands still ask).",
           "type": "string"

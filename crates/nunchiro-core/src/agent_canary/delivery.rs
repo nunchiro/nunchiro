@@ -22,7 +22,20 @@ pub(crate) const NO_LANDED: &str = "a typed message did not reach its input box 
 pub(crate) const NO_SUBMIT: &str = "Enter did not submit a typed message within 2 minutes";
 pub(crate) const NO_TURN_END: &str =
     "the end of a turn was not read within 2 minutes of the agent going quiet";
-const STEPS: [&str; 3] = [NO_LANDED, NO_SUBMIT, NO_TURN_END];
+/// After `OVERDUE` of checking with no pass, the card says why, as far as the watches saw it.
+pub(crate) const NEVER_TURN_END: &str =
+    "the end of a turn was never read in 10 minutes of checking";
+pub(crate) const ENDED_EVERY: &str = "the agent ended on every message in 10 minutes of checking";
+const STEPS: [&str; 5] = [
+    NO_LANDED,
+    NO_SUBMIT,
+    NO_TURN_END,
+    NEVER_TURN_END,
+    ENDED_EVERY,
+];
+/// How long a version may be checked without a pass before the card shows: an agent that never goes quiet (no miss is
+/// counted while it works) or that ends on every message (no miss either) still gets a card, and its Trust.
+const OVERDUE: Duration = Duration::from_secs(600);
 /// How long one step may take: from the message's Enter to the turn's start, and from the agent going quiet (not
 /// working) to its turn end. A long turn is never cut: only a quiet agent counts.
 const STEP_LIMIT: Duration = Duration::from_secs(120);
@@ -39,6 +52,15 @@ pub(crate) struct Watch {
     /// When the agent was last seen working on it, and when it went quiet after that.
     began: bool,
     quiet: Option<Instant>,
+}
+
+/// A version's check in progress: since its first watched message, how many watches began, and how many of them ended
+/// with their session (it exited or closed) before the turn end.
+#[derive(Debug)]
+pub(crate) struct Waited {
+    since: Instant,
+    watches: u32,
+    ended: u32,
 }
 
 /// What one look at the watched session found.
@@ -80,6 +102,12 @@ pub(crate) fn sent(home: &Path, kind: AgentKind, version: &str, id: &str, echoed
             .get(k)
             .is_some_and(|w| w.session != id && w.sent.elapsed() < STEP_LIMIT);
         if !taken {
+            let waited = kept.waited.entry(k.into()).or_insert(Waited {
+                since: Instant::now(),
+                watches: 0,
+                ended: 0,
+            });
+            waited.watches += 1;
             let w = Watch {
                 session: id.into(),
                 seq,
@@ -122,6 +150,9 @@ pub(crate) fn tick(
             return;
         };
         let Some(version) = version.filter(|_| live) else {
+            if let Some(w) = kept.waited.get_mut(k) {
+                w.ended += 1;
+            }
             return;
         };
         let Some(r) = wanted(kept, k, version) else {
@@ -163,6 +194,7 @@ pub(crate) fn enter_not_taken(home: &Path, kind: AgentKind, version: &str, id: &
 /// All three seen: the misses are forgotten and an earlier failure leaves the card. Whether the record changed.
 fn passed(kept: &mut Kept, k: &str) -> bool {
     kept.strikes.remove(k);
+    kept.waited.remove(k);
     let Some(r) = kept.state.get_mut(k) else {
         return false;
     };
@@ -201,6 +233,7 @@ pub(crate) fn trust(home: &Path) -> usize {
                 r.failed.clear();
                 kept.deliveries.remove(k);
                 kept.strikes.remove(k);
+                kept.waited.remove(k);
                 n += 1;
             }
         }
@@ -210,6 +243,43 @@ pub(crate) fn trust(home: &Path) -> usize {
         }
         n
     })
+}
+
+/// Every delivery pass, watched or not: a check that waited `OVERDUE` with no pass puts why on the card, once.
+pub(crate) fn overdue(home: &Path, kind: AgentKind) {
+    let Some(k) = key(kind) else { return };
+    with(home, |kept| {
+        if overdue_at(kept, k, Instant::now()) {
+            save(home, &kept.state);
+            crate::pty::wake_windows();
+        }
+    });
+}
+/// `overdue` at `now`: whether the record changed.
+fn overdue_at(kept: &mut Kept, k: &str, now: Instant) -> bool {
+    let Some(w) = kept.waited.get(k) else {
+        return false;
+    };
+    if now.saturating_duration_since(w.since) < OVERDUE {
+        return false;
+    }
+    let why = match w.ended > 0 && w.ended >= w.watches {
+        true => ENDED_EVERY,
+        false => NEVER_TURN_END,
+    };
+    kept.waited.remove(k);
+    let Some(r) = kept
+        .state
+        .get_mut(k)
+        .filter(|r| r.build == super::build() && !checked(r))
+    else {
+        return false;
+    };
+    if r.failed.iter().any(|f| f == why) {
+        return false;
+    }
+    r.failed.push(why.into());
+    true
 }
 
 /// One look at the watch at `now`.
@@ -413,6 +483,39 @@ mod tests {
         let saved: crate::agent_canary::State =
             serde_json::from_slice(&std::fs::read(home.join(super::super::FILE)).unwrap()).unwrap();
         assert!(checked(&saved["codex"]), "kept on disk");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_check_that_never_passes_raises_the_card_after_ten_minutes_with_why() {
+        let (home, kind) = (home("overdue"), AgentKind::Codex);
+        record(&home);
+        // The agent works on and on: no miss, but after 10 minutes the card says no turn end was read.
+        sent(&home, kind, V, "s1", true, 0);
+        tick(&home, kind, Some(V), "s1", true, true, 0);
+        let late = Instant::now() + OVERDUE;
+        with(&home, |kept| {
+            assert!(!overdue_at(kept, "codex", late - Duration::from_secs(1)))
+        });
+        with(&home, |kept| assert!(overdue_at(kept, "codex", late)));
+        assert!(check_failed(kind));
+        assert!(
+            super::super::problem(&home)
+                .unwrap()
+                .cause
+                .contains(NEVER_TURN_END)
+        );
+        // A retry: every watched session ends before its turn end, so the card says the agent ended each time.
+        assert_eq!(trust(&home), 1);
+        record(&home);
+        for id in ["s2", "s3"] {
+            sent(&home, kind, V, id, true, 0);
+            tick(&home, kind, Some(V), id, false, false, 0);
+        }
+        let late = Instant::now() + OVERDUE;
+        with(&home, |kept| assert!(overdue_at(kept, "codex", late)));
+        let card = super::super::problem(&home).unwrap();
+        assert!(card.cause.contains(ENDED_EVERY), "{}", card.cause);
         let _ = std::fs::remove_dir_all(&home);
     }
 

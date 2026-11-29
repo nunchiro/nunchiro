@@ -65,16 +65,19 @@ test('memory_wait_one_entry: one waiting start is one line with Start anyway and
 });
 
 test('memory_wait_check: a seat held for a new agent version\'s check says so, alone and in the list, and its start note too', async ({ app, core }) => {
-  const { say } = await setup(app, core);
+  const { sent, say } = await setup(app, core, { problem_fix: { type: 'ack' } });
   const bo: Entry = { id: 'w2', agent: 'Bo (Codex)', project: 'nunchiro', asker: 'session', by: 'Ada', at: Date.now(), why: 'check' };
   await say([bo]);
   const item = app.locator('.status .memwait');
   await expect(item).toContainText('Bo (Codex) waits for the new agent version’s check.');
   await expect(item).toHaveAttribute('data-tip', 'This agent version is new to Nunchiro. Bo (Codex) starts by itself once a message you send reaches a session on it.');
   await expect(item.getByRole('button', { name: 'Start anyway' })).toBeVisible();
+  await item.getByRole('button', { name: 'Trust this version' }).click();
+  await expect.poll(() => sent.filter((r) => r.op === 'problem_fix')).toEqual([{ op: 'problem_fix', id: '', fix: 'trust_version' }]);
   await say([one, bo]);
   await app.locator('.status').getByRole('button', { name: '2 sessions waiting to start' }).click();
   const pop = app.getByRole('dialog', { name: 'Waiting to start' });
+  await expect(pop.locator('.memwait-row').nth(0).getByRole('button', { name: 'Trust this version' })).toHaveCount(0); // a memory wait has none
   await expect(pop.locator('.memwait-row')).toHaveText([/Claude · nunchiro\s*you, 2 min ago/, /Bo \(Codex\) · nunchiro\s*new agent version · asked by Ada, just now/]);
   await say([], [{ n: 1, agent: 'Bo (Codex)', outcome: 'started', session: 'nope', mine: false, why: 'check' }]);
   await expect(app.getByText('The new agent version delivered a message, so Bo (Codex) was started.')).toBeVisible();

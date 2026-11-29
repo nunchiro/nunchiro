@@ -72,6 +72,12 @@ export function MemoryWait({ t, core, addTab, open, setNote }: Props) {
       <button type="button" className="btn q" onClick={() => answer(e, false)}>
         {t('err.memWait.cancel')}
       </button>
+      {/* VC1: the new agent version's check holds it; the owner may trust the version (all its waiting seats then go). */}
+      {check(e) && (
+        <button type="button" className="btn q" onClick={() => void core.request({ op: 'problem_fix', id: '', fix: 'trust_version' }).then(() => {}, (err) => setNote(errorNote(t('err.memWait.failed', { agent: e.agent, error: notePlain(t, err) }), err)))}>
+          {t('problem.trustVersion')}
+        </button>
+      )}
     </>
   );
   if (!many) {

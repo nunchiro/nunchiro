@@ -459,6 +459,7 @@ impl Sessions {
     /// VC1: the session a new agent version's delivery check watches, one read per pass (`agent_canary::tick`).
     fn delivery_check(&mut self) {
         for kind in [AgentKind::Claude, AgentKind::Codex] {
+            crate::agent_canary::overdue(&self.home, kind);
             let Some(id) = crate::agent_canary::watched(&self.home, kind) else {
                 continue;
             };

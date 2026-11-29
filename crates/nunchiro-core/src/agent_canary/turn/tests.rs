@@ -121,3 +121,35 @@ fn only_the_canarys_own_folders_are_turn_folders() {
     assert!(!turn_folder(&home, &other) && !turn_folder(&home, &home));
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn a_gone_turn_folder_is_still_one_and_dot_dot_is_not() {
+    let home = home("gone");
+    let gone = home.join("canary").join("turn-codex-gone");
+    assert!(
+        turn_folder(&home, &gone),
+        "lexical: the folder need not exist"
+    );
+    assert!(!turn_folder(
+        &home,
+        &home.join("canary").join("turn-x").join("..").join("turn-y")
+    ));
+    assert!(!turn_folder(&home, &home.join("canary/../canary/turn-z")));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn two_installs_alternating_versions_run_one_turn_each() {
+    let home = home("abab");
+    let (a, b) = ("9.9.1 (Codex)", "9.9.2 (Codex)");
+    let mut turns = 0;
+    for v in [a, b, a, b] {
+        super::super::version_seen(&home, AgentKind::Codex, v);
+        if claim(&home).is_some() {
+            turns += 1;
+        }
+        with(&home, |kept| kept.turns.clear());
+    }
+    assert_eq!(turns, 2, "A, B, A, B: one turn per version");
+    let _ = std::fs::remove_dir_all(&home);
+}

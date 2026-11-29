@@ -25,6 +25,22 @@ fn a_new_version_gets_one_turn_on_a_fake_agent_then_none() {
         let meta = &turns[0].meta;
         assert_eq!(meta.kind, AgentKind::Claude);
         assert_eq!(meta.model.as_deref(), Some("haiku"));
+        // No MCP server or connector of the owner's, an explicit Ask mode, and never Skip permissions.
+        let args = turns[0].args.clone().unwrap_or_default();
+        let has = |w: &[&str]| args.windows(w.len()).any(|a| a == w);
+        assert!(
+            has(&["--strict-mcp-config"]) && !has(&["--mcp-config"]),
+            "{args:?}"
+        );
+        assert!(has(&["--permission-mode", "manual"]), "{args:?}");
+        assert!(
+            !args
+                .iter()
+                .chain(&turns[0].permission)
+                .any(|a| a == crate::agent_permission::START_IN_SKIP),
+            "{args:?} {:?}",
+            turns[0].permission
+        );
         assert!(meta.project.starts_with(home.join("canary")));
         assert_ne!(meta.state, SessionState::Running, "closed after its limit");
         assert!(!meta.project.exists(), "the folder is gone");
@@ -38,8 +54,12 @@ fn a_new_version_gets_one_turn_on_a_fake_agent_then_none() {
     );
     // The same version again, also after a restart of the core's memory: no second turn.
     assert!(!crate::agent_canary::turn_now(&reg, &home, limit));
-    let saved = fs::read_to_string(home.join("agent-canary.json")).unwrap();
-    assert!(saved.contains("\"turn_run\": true"), "{saved}");
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(home.join("agent-canary.json")).unwrap()).unwrap();
+    assert_eq!(
+        saved["claude"]["turned"],
+        serde_json::json!(["2.1.310 (Claude Code)"])
+    );
     crate::agent_canary::opt_in(None);
     let _ = reg.lock().unwrap().handle(Request::Stop);
     drop(reg);

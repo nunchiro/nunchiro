@@ -2,11 +2,12 @@
 //! owner's default account, unasked, so the seats that wait for that version's delivery (`delivery`) need not wait for
 //! one of the owner's sessions. The turn is an ordinary core session: a throwaway folder under `<home>/canary`, a
 //! fixed one-word prompt, the agent's lightest level (Claude `--model haiku` and no tools; Codex low effort and a
-//! read-only sandbox), all as launch arguments, so nothing in the agent's own settings changes. The delivery steps are
-//! read by `delivery` as for any session; one miss on this turn is a failure (its card, and the seats keep waiting).
+//! read-only sandbox; Claude also without the owner's MCP servers and connectors, in Ask mode), as launch arguments.
+//! Claude still records the folder's trust in its own config and keeps a transcript, as for Home folders. The delivery
+//! steps are read by `delivery` as for any session; one miss on this turn is a failure (its card, and the seats keep waiting).
 //! After its verdict or `LIMIT` the session is closed, the folder removed, and one line goes to the Home room.
 //!
-//! Once per agent version (`Record::turn_run`, kept on disk), never in a test core (`delivery::checks`), and only while
+//! Once per agent version (`Record::turned`, kept on disk), never in a test core (`delivery::checks`), and only while
 //! the owner's setting `agents.version_check_turn` is not `false`.
 use super::{Kept, build, delivery, key, name, save, with};
 use crate::api::{AgentKind, StartSession};
@@ -23,6 +24,8 @@ const PROMPT: &str = "Reply with the single word ok. Use no tools.";
 const LIMIT: Duration = Duration::from_secs(300);
 /// How often the core's loop looks for a version to check.
 const EVERY: Duration = Duration::from_secs(5);
+/// How many agent versions per agent `Record::turned` remembers.
+const TURNED_MAX: usize = 8;
 
 /// The turn in progress for one agent: its session once started, and when it was claimed.
 pub(crate) struct Turn {
@@ -37,6 +40,8 @@ pub(super) enum Verdict {
     Ok,
     Failed(String),
     NoAnswer,
+    /// The core stopped first: no line, the turn's row is closed at the next core's open.
+    Stopped,
 }
 
 /// Whether session `id` is the canary's own turn for agent `k`.
@@ -47,15 +52,23 @@ pub(super) fn is_turn(kept: &Kept, k: &str, id: &str) -> bool {
 }
 
 /// A folder of the canary's own turn: the core made it and nothing in it is the user's, so its folder-trust question
-/// is the core's to answer (`sessions/observe.rs`) and closing its session files no project in the tree.
+/// is the core's to answer (`sessions/observe.rs`) and closing its session files no project in the tree. Lexical, so
+/// it holds once the folder is gone (a restored row of a turn a stopped core left); the folder is made from `home`
+/// canonicalized, so either spelling of `home` matches.
 pub(crate) fn turn_folder(home: &Path, folder: &Path) -> bool {
-    let (Ok(root), Ok(folder)) = (home.join("canary").canonicalize(), folder.canonicalize()) else {
-        return false;
+    let under = |root: &Path| {
+        folder.parent() == Some(root.join("canary").as_path())
+            && folder
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("turn-"))
     };
-    folder.parent() == Some(root.as_path())
-        && folder
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().starts_with("turn-"))
+    let plain = folder.components().all(|c| {
+        !matches!(
+            c,
+            std::path::Component::ParentDir | std::path::Component::CurDir
+        )
+    });
+    plain && (under(home) || home.canonicalize().is_ok_and(|h| under(&h)))
 }
 
 /// The next agent version that needs its turn: this build's record, its delivery not yet seen and no turn run for it.
@@ -68,11 +81,12 @@ fn claim(home: &Path) -> Option<(AgentKind, String)> {
         if !kept.turns.is_empty() {
             return None;
         }
-        let (k, r) = kept
-            .state
-            .iter_mut()
-            .find(|(_, r)| r.build == build() && !r.turn_run && !delivery::checked(r))?;
-        r.turn_run = true;
+        let (k, r) = kept.state.iter_mut().find(|(_, r)| {
+            r.build == build() && !r.turned.contains(&r.version) && !delivery::checked(r)
+        })?;
+        r.turned.push(r.version.clone());
+        let over = r.turned.len().saturating_sub(TURNED_MAX);
+        r.turned.drain(..over);
         let (k, version) = (k.clone(), r.version.clone());
         let kind = [AgentKind::Claude, AgentKind::Codex]
             .into_iter()
@@ -176,6 +190,7 @@ pub(super) fn run(
             name(k),
             limit.as_secs() / 60
         ),
+        Verdict::Stopped => return,
     };
     note(home, &id, body);
 }
@@ -235,7 +250,7 @@ fn turn_in(
             break v;
         }
         if lock(registry)?.stopped() {
-            break Verdict::NoAnswer;
+            break Verdict::Stopped;
         }
         std::thread::sleep(Duration::from_millis(500));
     };
@@ -248,7 +263,21 @@ fn turn_in(
 /// The turn's start: the lightest level as launch arguments only (as the team's Light level picks it).
 fn start(kind: AgentKind, dir: &Path, label: &str) -> StartSession {
     let (model, effort, args) = match kind {
-        AgentKind::Claude => (Some("haiku"), None, vec!["--tools".into(), String::new()]),
+        // No tools, no MCP server or claude.ai connector of the owner's (strict with no config), and an explicit Ask
+        // mode so the owner's stored Full access never reaches this unattended turn.
+        AgentKind::Claude => (
+            Some("haiku"),
+            None,
+            [
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--permission-mode",
+                "manual",
+            ]
+            .map(String::from)
+            .to_vec(),
+        ),
         // The folder is trusted for this run only (a `-c` override, never written to Codex's config).
         _ => (
             None,

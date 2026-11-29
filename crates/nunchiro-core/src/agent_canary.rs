@@ -86,10 +86,11 @@ pub(crate) struct Record {
     pub submitted: bool,
     #[serde(default)]
     pub turn_end: bool,
-    /// VC1 part A (`turn`): the canary's own turn on the owner's default account ran for this agent version. Kept for
-    /// the same agent version across core builds and restarts, so it runs once per version.
+    /// VC1 part A (`turn`): the agent versions the canary's own turn on the owner's default account ran for, the last
+    /// `TURNED_MAX`. Kept across versions, core builds and restarts, so it runs once per version, also when two
+    /// installs on different PATHs alternate.
     #[serde(default)]
-    pub turn_run: bool,
+    pub turned: Vec<String>,
 }
 type State = BTreeMap<String, Record>;
 
@@ -180,10 +181,14 @@ pub(crate) fn version_seen(home: &Path, kind: AgentKind, version: &str) {
         }
         // The delivery steps of the same agent version carry over to another core build.
         let same = kept.state.get(k).filter(|r| r.version == version);
-        let (landed, submitted, turn_end, turn_run) = same
-            .map_or((false, false, false, false), |r| {
-                (r.landed, r.submitted, r.turn_end, r.turn_run)
-            });
+        let (landed, submitted, turn_end) = same.map_or((false, false, false), |r| {
+            (r.landed, r.submitted, r.turn_end)
+        });
+        let turned = kept
+            .state
+            .get(k)
+            .map(|r| r.turned.clone())
+            .unwrap_or_default();
         kept.state.insert(
             k.into(),
             Record {
@@ -192,7 +197,7 @@ pub(crate) fn version_seen(home: &Path, kind: AgentKind, version: &str) {
                 landed,
                 submitted,
                 turn_end,
-                turn_run,
+                turned,
                 ..Default::default()
             },
         );

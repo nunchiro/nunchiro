@@ -305,6 +305,56 @@ pub fn nunchiro_line(command: &str) -> bool {
         ])
 }
 
+/// The bare `nunchiro` that `command` starts with is the CLI the core ships (`exe`, the hook's own binary): the first
+/// `nunchiro` on `path` (the PATH the seat's shell gets) is that file, and no folder the seat can write (`folders`: its
+/// start, artifact and granted folders) is on that PATH, where it could put a `nunchiro` of its own first.
+/// shortcut: the shell may add to PATH from the user's own startup files, which the hook does not read; upgrade to
+/// the absolute path in every brief line if a seat is seen changing them.
+pub fn own_cli(
+    command: &str,
+    path: Option<&std::ffi::OsStr>,
+    exe: &Path,
+    folders: &[std::path::PathBuf],
+) -> bool {
+    if command.trim_start().split(' ').next() != Some("nunchiro") {
+        return false;
+    }
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let dirs: Vec<_> = path
+        .map(|p| std::env::split_paths(p).collect())
+        .unwrap_or_default();
+    // A relative or empty entry is read from the shell's folder at the time, which the seat can move into: writable.
+    let writable = |d: &Path| {
+        if !d.is_absolute() {
+            return true;
+        }
+        let d = real(d).unwrap_or_else(|| d.to_path_buf());
+        folders
+            .iter()
+            .any(|f| d.starts_with(real(f).as_deref().unwrap_or(f)))
+    };
+    !dirs.iter().any(|d| writable(d))
+        && dirs
+            .iter()
+            .map(|d| d.join("nunchiro"))
+            .find(|f| {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::metadata(f)
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
+            .is_some_and(|f| real(&f).is_some() && real(&f) == real(exe))
+}
+
+/// `command`, a `nunchiro` line (`nunchiro_line`), with its first word replaced by the CLI the core ships (`exe`, by
+/// its full path, shell-quoted): whatever PATH the seat's shell has, the shipped CLI runs. The hook hands it back to
+/// Claude as the call's input (`updatedInput`). None for any other line.
+pub fn pin_cli(command: &str, exe: &Path) -> Option<String> {
+    let rest = command.trim_start().strip_prefix("nunchiro")?;
+    let exe = std::fs::canonicalize(exe).ok()?;
+    let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', r"'\''"));
+    nunchiro_line(command).then(|| format!("{quoted}{rest}"))
+}
+
 /// One plain-ASCII `nunchiro outbox stage` line (`nunchiro_line`'s checks). It sends nothing, so the hook lets it
 /// through before a named send command's check: its `--command` line names the program, as it must.
 pub fn stage_line(command: &str) -> bool {
@@ -812,5 +862,61 @@ mod tests {
             ]),
         );
         assert_eq!(got, s(&["claude_ai_Claude_Docs", "memo", "own", "rea"]));
+    }
+
+    // A bare `nunchiro` runs unasked only when it is the CLI the core ships: first on PATH, with no folder the seat can
+    // write on PATH.
+    #[test]
+    fn a_nunchiro_line_must_reach_the_shipped_cli() {
+        let root = std::env::temp_dir().join(format!("nunchiro-owncli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (ship, plant, granted) = (root.join("ship"), root.join("plant"), root.join("granted"));
+        for d in [&ship, &plant, &granted] {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("nunchiro"), "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(d.join("nunchiro"), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+        }
+        let exe = ship.join("nunchiro");
+        let path = |dirs: &[&std::path::Path]| std::env::join_paths(dirs).unwrap();
+        let ok = |p: &std::ffi::OsStr, folders: &[std::path::PathBuf]| {
+            own_cli("nunchiro task list", Some(p), &exe, folders)
+        };
+        assert!(ok(&path(&[&ship]), &[]));
+        assert!(!ok(&path(&[&plant, &ship]), &[]), "another nunchiro first");
+        assert!(
+            !ok(&path(&[&ship, &granted]), std::slice::from_ref(&granted)),
+            "a writable folder on PATH"
+        );
+        assert!(!ok(&path(&[&root]), &[]), "no nunchiro at all");
+        assert!(!own_cli(
+            "/x/nunchiro task list",
+            Some(&path(&[&ship])),
+            &exe,
+            &[]
+        ));
+        // A file named nunchiro that cannot run is passed over, as the shell passes it.
+        let noexec = root.join("noexec");
+        std::fs::create_dir_all(&noexec).unwrap();
+        std::fs::write(noexec.join("nunchiro"), "x").unwrap();
+        assert!(
+            ok(&path(&[&noexec, &ship]), &[]),
+            "a file that cannot run is skipped"
+        );
+        // A relative or empty entry is read from wherever the shell is: as good as writable.
+        let rel = std::ffi::OsString::from(format!("bin:{}", ship.display()));
+        assert!(!ok(&rel, &[]), "a relative entry");
+        let empty = std::ffi::OsString::from(format!(":{}", ship.display()));
+        assert!(!ok(&empty, &[]), "an empty entry");
+        // The pinned line names the shipped CLI by its full path, quoted; any other line is not pinned.
+        let real = std::fs::canonicalize(&exe).unwrap();
+        assert_eq!(
+            pin_cli("nunchiro task list", &exe).as_deref(),
+            Some(format!("'{}' task list", real.display()).as_str())
+        );
+        assert_eq!(pin_cli("ls -la", &exe), None);
+        assert_eq!(pin_cli("nunchiro task list; rm -rf x", &exe), None);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

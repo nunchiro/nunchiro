@@ -47,6 +47,29 @@ test('a throw while drawing a live window shows the screen; Copy details copies 
   expect(copied[0].split('\n\n')).toHaveLength(3);
 });
 
+test('in the app the crash screen sends its details to window_crash once, with the component stack', async ({ app }) => {
+  await crashing(app, 'render');
+  await app.addInitScript(() => {
+    const w = window as unknown as { __calls: [string, unknown][]; __TAURI_INTERNALS__: unknown };
+    w.__calls = [];
+    w.__TAURI_INTERNALS__ = {
+      invoke: (cmd: string, args: unknown) => (w.__calls.push([cmd, args]), Promise.resolve(true)),
+      transformCallback: () => 0,
+    };
+  });
+  await app.goto('/');
+  await expect(screen(app)).toBeVisible();
+  const sent = () =>
+    app.evaluate(() =>
+      (window as unknown as { __calls: [string, { details: string }][] }).__calls.filter(([c]) => c === 'window_crash').map(([, a]) => a.details),
+    );
+  await expect.poll(sent).toHaveLength(1);
+  await app.waitForTimeout(600); // a second send would come by now
+  const [details] = await sent();
+  expect(details).toContain('Error: test crash (render)');
+  expect(details.split('\n\n')).toHaveLength(3);
+});
+
 test('a throw before the first draw (the boot hand-off) shows the same screen', async ({ app }) => {
   await crashing(app, 'boot');
   await app.goto('/');

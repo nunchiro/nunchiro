@@ -129,7 +129,7 @@ fn widgets_owner_runs_and_session_token_is_refused() {
             "operation not granted"
         );
     }
-    assert!(!core.home.join("widgets/demo/cache/marker").exists());
+    assert!(!core.home.join("cache/widgets/demo/marker").exists());
     let Reply::Widgets { list } = core.owner(Request::WidgetList).unwrap() else {
         panic!()
     };
@@ -186,7 +186,7 @@ fn widgets_setting_defaults_off_over_the_socket() {
         })
         .unwrap_err();
     assert_eq!(err, nunchiro_core::widgets::OFF);
-    assert!(!core.home.join("widgets/demo/cache/marker").exists());
+    assert!(!core.home.join("cache/widgets/demo/marker").exists());
     // Ticket 872: the Settings switch turns runs on in the running core and stores the key; off again refuses again.
     for on in [true, false] {
         let Reply::QuitSettings { settings } = core
@@ -216,7 +216,9 @@ fn widgets_setting_defaults_off_over_the_socket() {
 fn widgets_slow_run_answers_quickly_and_caches() {
     let core = Core::new("slow", r#"{"script_widgets":true}"#);
     let d = core.home.join("widgets/demo");
-    fs::create_dir_all(d.join("cache")).unwrap();
+    fs::create_dir_all(&d).unwrap();
+    let cache = core.home.join("cache/widgets/demo");
+    fs::create_dir_all(&cache).unwrap();
     fs::write(
         d.join("widget.toml"),
         "version=1\nkind='script'\ncommand=['/bin/sh','run.sh']\n",
@@ -228,7 +230,7 @@ fn widgets_slow_run_answers_quickly_and_caches() {
         ": > \"$NUNCHIRO_CACHE/entered\"\ni=0\nwhile [ -e \"$NUNCHIRO_CACHE/hold\" ] && [ $i -lt 3000 ]; do /bin/sleep 0.01; i=$((i + 1)); done\necho slow\n",
     )
     .unwrap();
-    let held = Hold(d.join("cache/hold"));
+    let held = Hold(cache.join("hold"));
     fs::write(&held.0, "").unwrap();
     let v = nunchiro_core::approval::status(&core.home, "demo").unwrap();
     nunchiro_core::approval::grant(
@@ -258,7 +260,7 @@ fn widgets_slow_run_answers_quickly_and_caches() {
         core.owner(Request::WidgetList).unwrap(),
         Reply::Widgets { .. }
     ));
-    let entered = d.join("cache/entered");
+    let entered = cache.join("entered");
     let until = Instant::now() + Duration::from_secs(30);
     while !entered.exists() {
         assert!(Instant::now() < until, "the widget command never started");
@@ -317,7 +319,7 @@ fn widgets_core_stop_kills_a_run_in_progress() {
         panic!()
     };
     assert!(run.running);
-    let pids = d.join("cache/pids");
+    let pids = core.home.join("cache/widgets/slow/pids");
     let start = Instant::now();
     while fs::read_to_string(&pids).map_or(true, |p| p.lines().count() < 2) {
         assert!(start.elapsed() < Duration::from_secs(5));

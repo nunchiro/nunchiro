@@ -222,6 +222,11 @@ Programs: use `/bin/sh` and the tools of `/bin` and `/usr/bin` by their full pat
 A tool that needs files outside the sandbox does not run in it: on a Mac with developer tools, `/usr/bin/python3` is a
 stub that loads Xcode and fails with `file system sandbox blocked open()`.
 
+Write a command's program as a full path (`/bin/sh`, `/opt/homebrew/bin/python3`): `plugin check` fails a bare
+name, because the sandbox's `PATH` may hold a stub that fails there. Each part's cache (`$NUNCHIRO_CACHE`) is
+`$NUNCHIRO_HOME/cache/plugins/<id>/<part>`, outside the plugin's folder: every file in the folder, a `cache/` folder
+among them, is approved content.
+
 ## Approval and the switch
 
 A plugin is one approval, for what it can reach: every part, and each host, folder, message box and action a part

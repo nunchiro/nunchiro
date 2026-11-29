@@ -296,6 +296,8 @@ fn with_reviewer(t: &Task, at: u64) -> Task {
         briefed: false,
         worktree: None,
         at,
+        bot: None,
+        family: None,
     });
     t
 }

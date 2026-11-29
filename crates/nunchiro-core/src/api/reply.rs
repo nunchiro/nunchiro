@@ -521,6 +521,9 @@ pub enum Reply {
         teammates: Vec<crate::team::Teammate>,
         /// Ticket 1168: the same roster as bots (face, seat, model rule), in the same order.
         bots: Vec<crate::team::Bot>,
+        /// Each bot's track record by id (`team::track`): counted by the core, no request writes it.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        records: std::collections::BTreeMap<String, crate::team::track::Record>,
         /// The folder every Home teammate works in.
         home: PathBuf,
         /// The id of the bot this request made (`bot_new`).

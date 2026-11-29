@@ -457,6 +457,12 @@ impl Sessions {
         Ok(status(self).as_deref() != Some("canceled"))
     }
     /// Ticket 990 slice g: what the registry knows about a session now, for a task's state word.
+    /// The bot (a teammate id) and model family the core knows session `id` as, for its ledger seat (`team::track`).
+    pub(crate) fn seat_bot(&self, id: &str) -> Option<(Option<String>, String)> {
+        let m = &self.entries.get(id)?.meta;
+        let family = crate::team::track::family(m.kind, m.acp_agent.as_deref());
+        Some((m.teammate.clone(), family))
+    }
     pub(crate) fn seat_now(&self, id: &str) -> crate::ledger::SeatNow {
         let Some(e) = self.entries.get(id) else {
             return Default::default();
@@ -634,17 +640,6 @@ impl Sessions {
             crate::notes::Notes::open(&self.home).for_seat(Some(&task.place), Some(&seat.role));
         head += &crate::notes::quote(&notes);
         format!("{head}\n{text}")
-    }
-    /// Ticket 990 slice i: a lead's proposal of a new role, as a card for the owner.
-    pub(crate) fn ask_role(
-        &mut self,
-        session: &str,
-        role: crate::roles::Role,
-        why: String,
-        place: PathBuf,
-    ) -> Result<String, String> {
-        self.queue
-            .ask_owner(session, queue::OwnerAsk::Role { role, why, place })
     }
     /// A bot offers the user a new bot, as a card for the owner. Only the session the core itself marked as a bot's
     /// seat may: a worker says it to its lead, and a session that only carries a bot's name is no seat.

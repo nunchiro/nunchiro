@@ -15,10 +15,11 @@ import { isLevel, pairText, slotText, useLevels, type LevelTable } from '../lead
 import { openSchedules, useScheduleList, whenWords } from '../schedule/schedules';
 import { basename } from '../tree';
 import type { Session } from '../types';
-import { eyesOf, LEVELS_FOLD, type Bot, type Eyes } from './bots';
+import { eyesOf, LEVELS_FOLD, type Bot, type Eyes, type TrackRecord } from './bots';
 import { Face } from './Face';
 import { CoreFeatureClient } from '../settings/useFeatureSetting';
 import { MemoryRows, MemoryTab } from './BotMemory';
+import { familiesLine, sinceLine, TrackCard } from './TrackRecord';
 import './bots.css';
 
 const agentWord = (bot: Bot) => (bot.agent === 'claude' ? 'Claude Code' : bot.agent === 'codex' ? 'Codex' : bot.agent.replace(/^acp:/, ''));
@@ -41,7 +42,7 @@ export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
   const eyes = new Map(bots.map((b) => [b.id, eyesOf(sessions, b.id)]));
   const bot = bots.find((b) => b.id === shown);
   const chat = (id: string) => void openSeat(core, id).then(({ session }) => open(session.id), () => {});
-  if (bot) return <BotPage core={core} t={t} bot={bot} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} back={() => setShown(null)} chat={() => chat(bot.id)} />;
+  if (bot) return <BotPage core={core} t={t} bot={bot} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} back={() => setShown(null)} chat={() => chat(bot.id)} />;
   const n = (e: Eyes) => bots.filter((b) => eyes.get(b.id) === e).length;
   const groups: [string, string, string, Bot[]][] = [
     ['seat', t('bots.group.seat'), t('bots.group.seatNote'), bots.filter((b) => b.seat.kind !== 'none')],
@@ -77,7 +78,9 @@ export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
                           <span className="wordcut">{b.name}</span>
                           {b.seat.kind !== 'none' && <i className="bot-seat" data-seat={b.seat.kind}>{seatWord(t, b)}</i>}
                         </b>
-                        <span className="dim wordcut">{b.job.split('\n')[0]}</span>
+                        <span className="dim wordcut" data-bot-since>
+                          {sinceLine(t, team.records?.[b.id])}
+                        </span>
                       </span>
                       <span>
                         <span className="bot-now" data-eyes={eyes.get(b.id)}>
@@ -129,7 +132,7 @@ export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
   );
 }
 
-function BotPage({ core, t, bot, mate, eyes, table, line, back, chat }: { core: CoreClient; t: T; bot: Bot; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; back: () => void; chat: () => void }) {
+function BotPage({ core, t, bot, record, mate, eyes, table, line, back, chat }: { core: CoreClient; t: T; bot: Bot; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; back: () => void; chat: () => void }) {
   const schedules = (useScheduleList() ?? []).filter((s) => s.run.teammate === bot.id);
   const [tab, setTab] = useState<'profile' | 'memory'>('profile');
   const pinned = line !== t('bots.model.follows', { agent: agentWord(bot) });
@@ -146,8 +149,8 @@ function BotPage({ core, t, bot, mate, eyes, table, line, back, chat }: { core: 
               <span className="wordcut">{bot.name}</span>
               {bot.seat.kind !== 'none' && <i className="bot-seat" data-seat={bot.seat.kind}>{seatWord(t, bot)}</i>}
             </h2>
-            <p>{bot.job.split('\n')[0]}</p>
-            <span className="dim">{pinned ? `${agentWord(bot)} · ${line}` : line}</span>
+            <p data-bot-since>{sinceLine(t, record)}</p>
+            <span className="dim">{[pinned ? `${agentWord(bot)} · ${line}` : line, familiesLine(t, record)].filter(Boolean).join(' · ')}</span>
           </div>
           <button type="button" className="btn p" data-bot-chat onClick={chat}>
             {t('bots.openChat')}
@@ -165,6 +168,7 @@ function BotPage({ core, t, bot, mate, eyes, table, line, back, chat }: { core: 
           <MemoryTab core={core} t={t} bot={bot} />
         ) : (
           <>
+            <TrackCard t={t} record={record} />
             <Soul core={core} t={t} bot={bot} />
             <section className="bot-card" aria-label={t('bots.schedules')}>
               <header>

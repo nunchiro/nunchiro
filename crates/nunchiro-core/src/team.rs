@@ -619,10 +619,9 @@ impl Team {
         self.ensure_files(&mate)?;
         let project = mate.project.clone().unwrap_or_else(|| self.home());
         // The room is the project's: only teammates of the same scope can be reached from it.
-        let others: Vec<&Teammate> = all
-            .iter()
-            .filter(|t| t.id != mate.id && t.project == mate.project)
-            .collect();
+        // A lead reads each one by its track record (`track::line`), not by a job title (m5 F2).
+        let others = track::listed(self.dir.parent(), &all, &mate);
+        let others: Vec<&Teammate> = others.iter().collect();
         // A new bot's first chat, until it wrote its SOUL file (`bots::first`); a scheduled run is never one.
         let first = self.first(&mate.id);
         let over = first.as_ref().is_some_and(|f| f.wrote);
@@ -871,7 +870,7 @@ fn brief_text(
     last: &str,
     shell_unasked: bool,
 ) -> String {
-    // Ticket 990: who leads and who is led. A lead reads its team with each one's job; the others read who leads.
+    // Ticket 990: who leads and who is led. A lead reads its team with each one's record; the others read who leads.
     let lead = others.iter().find(|o| o.lead).map(|o| o.name.as_str());
     let role = if t.lead {
         let team = if others.is_empty() {
@@ -1772,9 +1771,11 @@ pub fn window(
 ) -> Result<Reply, String> {
     let team = Team::open(home);
     let listed_with = |teammates: Vec<Teammate>, made: Option<String>| {
+        let bots = team.bots()?;
         Ok(Reply::Team {
+            records: track::of_bots(home, &bots),
             teammates,
-            bots: team.bots()?,
+            bots,
             home: team.home(),
             made,
             coordinators: crate::ledger::Ledger::open(home).coordinator_map(),
@@ -1971,6 +1972,7 @@ mod bots;
 mod chief;
 mod memory;
 mod quote;
+pub mod track;
 use quote::{quote, quote_cut, quote_text};
 pub mod turnover;
 pub(crate) use bots::offered;

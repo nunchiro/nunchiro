@@ -1056,6 +1056,11 @@ pub(crate) fn serve(
                 ledger.seat_on(&task.id, session, &label, worktree.as_deref(), now, &|s| {
                     running.contains(s)
                 })?;
+            // The bot and model family the core knows the session as: what the track record counts.
+            let known = lock()?.seat_bot(session);
+            if let Some((bot, family)) = known {
+                ledger.seated_as(session, bot.as_deref(), &family)?;
+            }
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
             if let Some(level) = ask.level {
                 lock()?.role_seat_level(session, level)?;
@@ -1469,6 +1474,14 @@ pub(super) fn touched(task: &Task, paths: &[String]) -> Vec<String> {
     if paths.is_empty() {
         return vec![];
     }
+    changed(task)
+        .into_iter()
+        .filter(|f| under(f, paths))
+        .collect()
+}
+
+/// The task's changed files: each worktree since where it left the project's checkout.
+pub(super) fn changed(task: &Task) -> Vec<String> {
     let read = |dir: &Path, args: &[&str]| {
         crate::process::git_read(dir, args, std::time::Duration::from_secs(10))
             .ok()
@@ -1481,7 +1494,6 @@ pub(super) fn touched(task: &Task, paths: &[String]) -> Vec<String> {
         .iter()
         .filter_map(|w| read(w, &["diff", "--name-only", &format!("{base}...HEAD")]))
         .flat_map(|out| out.lines().map(String::from).collect::<Vec<_>>())
-        .filter(|f| under(f, paths))
         .collect()
 }
 

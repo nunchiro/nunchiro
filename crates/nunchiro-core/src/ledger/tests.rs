@@ -695,6 +695,8 @@ fn a_task_with_no_package_prints_as_before() {
             briefed: true,
             worktree: None,
             at: 1,
+            bot: None,
+            family: None,
         }],
         told: vec![],
         review: Some(Review {
@@ -717,6 +719,8 @@ fn a_task_with_no_package_prints_as_before() {
         released: vec![],
         created: 1,
         updated: 2,
+        fixes: 0,
+        kind: None,
     };
     let v = view(task, &|_| SeatNow::default(), vec![], "r");
     let before = "t3 [approved] Tax in cents\n  accept: tests pass\n  worktree: /p/w\n  seat: builder · Builder · tax (s1, ended)\n  review by Reviewer · tax: pass: fine\n    second\n";

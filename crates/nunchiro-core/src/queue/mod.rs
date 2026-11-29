@@ -302,7 +302,7 @@ const OWNER_KINDS: &[&str] = &[
     "setup",
     "codex_reset",
     "merge",
-    "role",
+    // "role": retired (m5 F2). A stored role proposal card is set aside on load, kept on disk and never shown.
     "goal",
     "schedule",
     "outward",
@@ -3808,6 +3808,25 @@ mod owner_tests {
         disk["owner"][1]["owner"]["hash"] = json!(7);
         fs::write(home.join("queue.json"), serde_json::to_vec(&disk).unwrap()).unwrap();
         assert!(Queue::open(&home).is_err());
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    // m5 F2: the role proposal card is retired. One stored by an older core is set aside on load (kept on disk, never
+    // shown or answered).
+    #[test]
+    fn a_stored_role_proposal_card_is_set_aside() {
+        let home = home("role-retired");
+        let mut q = Queue::open(&home).unwrap();
+        q.ask_owner("s1", widget("a")).unwrap();
+        q.ask_owner("s1", widget("b")).unwrap();
+        drop(q);
+        let mut disk: Value =
+            serde_json::from_slice(&fs::read(home.join("queue.json")).unwrap()).unwrap();
+        disk["owner"][1]["owner"] = json!({"type":"role","role":{"name":"Frontend reviewer","job":"Reviews web/.","kind":"claude","writes":false},"why":"3 of 5","place":"/p"});
+        fs::write(home.join("queue.json"), serde_json::to_vec(&disk).unwrap()).unwrap();
+        let q = Queue::open(&home).unwrap();
+        assert_eq!(q.owner_items().len(), 1);
+        assert_eq!(q.owner_items()[0].owner, Some(widget("a")));
         fs::remove_dir_all(home).unwrap();
     }
 

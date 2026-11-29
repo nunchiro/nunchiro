@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 mod coordinate;
 pub mod goal;
 mod ops;
+mod record;
 pub(crate) use ops::under;
 mod staff;
 pub(crate) use ops::*;
@@ -96,6 +97,11 @@ pub struct Task {
     pub released: Vec<String>,
     pub created: u64,
     pub updated: u64,
+    /// Reviews that asked for changes, counted as each lands; and what the task touched (`team::track::kind_of`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fixes: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 /// Ticket 1004: a task's check-ins. A check-in is a seat's turn that ended and was told to its lead (sessions/wake.rs).
@@ -361,6 +367,12 @@ pub struct Seat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<PathBuf>,
     pub at: u64,
+    /// The bot (a teammate id) and model family the core knew the session as when it sat (`seated_as`): what a track
+    /// record counts (`team::track`), never the seat's own word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
 }
 
 /// What the user said to a seat directly, in the user's words (masked and cut by the caller).
@@ -846,6 +858,8 @@ impl Ledger {
                 released: vec![],
                 created: now,
                 updated: now,
+                fixes: 0,
+                kind: None,
             };
             s.next += 1;
             s.tasks.push(task.clone());
@@ -1130,6 +1144,8 @@ impl Ledger {
                 briefed: false,
                 worktree: worktree.map(Into::into),
                 at: now,
+                bot: None,
+                family: None,
             });
             t.updated = now;
             Ok((t.clone(), true))
@@ -1217,6 +1233,7 @@ impl Ledger {
 
     /// The review of what the worktrees hold now. A later review replaces it.
     pub fn review(&self, id: &str, review: Review) -> Result<Task, String> {
+        let kind = self.kind(id);
         self.change(|s| {
             let t = s
                 .tasks
@@ -1225,6 +1242,8 @@ impl Ledger {
                 .ok_or_else(|| format!("no open task {id}"))?;
             t.updated = review.at;
             t.merge = None; // the yes was for the earlier review's files
+            t.fixes += u32::from(!review.pass);
+            t.kind = kind.clone().or(t.kind.take());
             t.review = Some(Review {
                 note: note(&review.note),
                 ..review
@@ -1352,6 +1371,7 @@ impl Ledger {
     }
 
     pub fn close(&self, id: &str, how: &str, now: u64) -> Result<Task, String> {
+        let kind = self.kind(id);
         self.change(|s| {
             let t = s
                 .tasks
@@ -1365,6 +1385,7 @@ impl Ledger {
                 at: now,
                 how: how.into(),
             });
+            t.kind = t.kind.take().or(kind.clone());
             t.updated = now;
             let closed = t.clone();
             // A task the core made for a new worktree, dropped before anyone sat on it, leaves no row (real-app look

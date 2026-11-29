@@ -520,31 +520,35 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         )["Err"]
             .is_string()
     );
+    // m5 F2: the role proposal card is retired. A lead's proposal is refused with the reason and raises no card; the
+    // user adds a role themselves.
     let proposed = raw(
         &home,
         &lead,
         json!({"op":"role","operation":"propose","role":role,"why":"3 of the last 5 reviews on web/ failed for style"}),
     );
-    assert!(proposed["Ok"].is_object(), "{proposed}");
-    let card = raw(&home, owner, json!({"op":"snapshot"}))["Ok"]["owner_decisions"]
-        .as_array()
-        .and_then(|cards| cards.iter().find(|c| c["owner"]["change"] != "failed"))
-        .cloned()
-        .unwrap_or_default();
-    assert_eq!(
-        (
-            card["owner"]["type"].as_str(),
-            card["owner"]["role"]["name"].as_str()
-        ),
-        (Some("role"), Some("Frontend reviewer")),
-        "{card}"
+    assert!(
+        proposed["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("retired")),
+        "{proposed}"
     );
-    let yes = raw(
+    let role_cards = raw(&home, owner, json!({"op":"snapshot"}))["Ok"]["owner_decisions"]
+        .as_array()
+        .map(|cards| {
+            cards
+                .iter()
+                .filter(|c| c["owner"]["type"] == "role")
+                .count()
+        })
+        .unwrap_or_default();
+    assert_eq!(role_cards, 0);
+    let saved = raw(
         &home,
         owner,
-        json!({"op":"answer","item":card["id"],"answer":{"type":"allow_once"},"confirmed":true}),
+        json!({"op":"role","operation":"save","role":role}),
     );
-    assert!(yes["Err"].is_null(), "{yes}");
+    assert!(saved["Err"].is_null(), "{saved}");
     let roles = raw(&home, owner, json!({"op":"role","operation":"list"}));
     assert_eq!(roles["Ok"]["roles"].as_array().unwrap().len(), 3, "{roles}");
     // Ticket 1099 panel 4: the lead asks for another live-seat cap on a card; only the user's yes sets it.

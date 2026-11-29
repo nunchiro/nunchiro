@@ -28,7 +28,7 @@ nunchiro task direction \"<goal>\" [--accept \"<what done means>\"]... [--due HH
 nunchiro task goal-done (the coordinator: ends the goal run; the core runs the judge first and refuses while it fails)\n\
 nunchiro task direction-start <id> --project DIR | direction-drop --project DIR (the user: starts the waiting direction `task list --json` shows, as it is, or drops the direction)\n\
 nunchiro note list\n\
-nunchiro role list | propose \"<name>\" --job \"<what it does>\" --why \"<what you counted>\" [--kind claude|codex] [--model M] [--reviews]\n\
+nunchiro role list\n\
 (add --json for the record as JSON)";
 
 pub fn run(home: &Path, args: &[String]) -> Result<(), String> {

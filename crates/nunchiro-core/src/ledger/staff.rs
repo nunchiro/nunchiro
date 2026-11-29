@@ -30,21 +30,19 @@ pub(crate) fn staff_plan(
     if task.closed.is_some() {
         return Err(format!("task {} is closed", task.id));
     }
-    let role = crate::roles::Roles::open(home)
-            .get(role)
-            .ok_or_else(|| {
-                let have = crate::roles::Roles::open(home)
-                    .list()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|r| r.name)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!(
-                    "no role named {}; the roles are: {have} (propose a new one with `nunchiro role propose`)",
-                    role.trim()
-                )
-            })?;
+    let role = crate::roles::Roles::open(home).get(role).ok_or_else(|| {
+        let have = crate::roles::Roles::open(home)
+            .list()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| r.name)
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "no role named {}; the roles are: {have} (the user adds roles in Settings)",
+            role.trim()
+        )
+    })?;
     // A seat that writes waits with its task; one that plans may start. The start in a worktree checks it again
     // (`writer_free`), under the registry lock.
     if role.writes {

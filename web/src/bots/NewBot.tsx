@@ -17,7 +17,8 @@ import { freeFace, onNewBot, openBots, type BotFace } from './bots';
 import { Face } from './Face';
 import './bots.css';
 
-/** The six starts. A template is its sentence; `seat` is the seat the first chat then asks about. */
+/** The six starting-note sets (m5 F2: notes to begin its SOUL.md with, not a job title); `seat` is the seat the first
+ *  chat then asks about. */
 export const TEMPLATES = [{ key: 'lead', seat: 'lead' }, { key: 'reviewer' }, { key: 'notes' }, { key: 'chief', seat: 'chief' }, { key: 'peer' }, { key: 'docs' }] as const;
 type Kind = 'claude' | 'codex' | 'acp';
 type Picks = { kind: Kind; agent?: string; model: string; effort: string };
@@ -117,14 +118,14 @@ function Dialog({ core, t, projects: listed, front, open, onClose }: Props & { o
             <div className="nb-hint">{t('bots.new.faceHint')}</div>
           </div>
         </div>
-        <textarea {...PLAIN} ref={sentence} className="nb-job" aria-label={t('bots.new.job')} placeholder={t('bots.new.jobPh')} value={job} maxLength={2000} rows={2} disabled={busy} onChange={(e) => setJob(e.target.value)} />
+        <textarea {...PLAIN} ref={sentence} className="nb-job" aria-label={t('bots.new.notes')} placeholder={t('bots.new.notesPh')} value={job} maxLength={2000} rows={2} disabled={busy} onChange={(e) => setJob(e.target.value)} />
         <div className="nb-lab" id="nb-from">
           {t('bots.new.from')}
         </div>
         <div className="nb-tpl" role="group" aria-labelledby="nb-from">
           {TEMPLATES.map((tp) => (
             <button type="button" key={tp.key} data-template={tp.key} aria-pressed={on?.key === tp.key} disabled={busy} onClick={() => setJob(t(`bots.tpl.${tp.key}.job`))}>
-              {t(`bots.tpl.${tp.key}`)}
+              {t(`bots.tpl.${tp.key}.set`)}
             </button>
           ))}
         </div>

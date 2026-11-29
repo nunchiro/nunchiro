@@ -632,7 +632,14 @@ impl Sessions {
         if let Some(cwd) = &seat_in {
             let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
             match ledger.seat(cwd, &child.id, &child.label, queue::now_ms(), &live) {
-                Ok(Some(task)) => crate::events::tasks(&task.place),
+                Ok(Some(task)) => {
+                    let family = crate::team::track::family(child.kind, child.acp_agent.as_deref());
+                    if let Err(e) = ledger.seated_as(&child.id, child.teammate.as_deref(), &family)
+                    {
+                        eprintln!("ledger seat's bot not recorded: {e}");
+                    }
+                    crate::events::tasks(&task.place)
+                }
                 Ok(None) => {}
                 Err(e) => eprintln!("ledger seat not recorded: {e}"),
             }

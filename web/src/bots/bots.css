@@ -878,3 +878,24 @@
 .mem-search-stats {
   color: var(--text);
 }
+/* m5 F2: the track record card, counted by the core (TrackRecord.tsx). */
+.bot-track-sum {
+  display: flex;
+  gap: var(--sp-16);
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.bot-track-sum b {
+  color: var(--text);
+  font-size: var(--fs-13);
+}
+.bot-track-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: var(--sp-8);
+  font-size: var(--fs-13);
+}
+.bot-track .dim {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}

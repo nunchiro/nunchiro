@@ -201,11 +201,13 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
     assert_eq!(team.place(&project), Some(project.clone()));
     let id = |name: &str| all.iter().find(|t| t.name == name).unwrap().id.clone();
     let (_, _, boss) = team.brief(&id("Boss"), None).unwrap();
+    assert!(!boss.contains("- Inbox: Reviews diffs."), "{boss}");
     for part in [
         "## You lead this place",
         "nunchiro team open <name>",
-        "- Inbox: Reviews diffs.",
-        "- Chief: Reviews diffs.",
+        // m5 F2: a lead reads its team by track record, not by job title.
+        "- Inbox: no finished task yet",
+        "- Chief: no finished task yet",
         "Home assistants",
         // Look 1117 home S2-2, S2-4: the Home lead finds which project needs the user, and asks the user on a card.
         "`nunchiro task digest`",

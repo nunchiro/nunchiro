@@ -1029,10 +1029,9 @@ replaces the place's card not yet answered; an ask for the cap the place already
 The notes this session reads: about the user, its role's, and its project's (the owner's shell: every note). Notes
 are lessons the user accepted; only the user keeps, edits and removes them (the merge card, Settings > Notes).
 
-### `nunchiro role list | propose "<name>"`
-`nunchiro role list` prints the user's roles (Builder and Reviewer exist with no setup).
-`nunchiro role propose "<name>" --job "<what it does>" --why "<what you counted>" [--kind claude|codex] [--model M] [--reviews]`
-is for a place's lead: the user is asked on a card, and only a yes adds the role.
+### `nunchiro role list`
+`nunchiro role list` prints the user's roles (Builder and Reviewer exist with no setup). A role is a label on a
+Builder or Reviewer seat that only the user adds, in Settings; a lead's proposal of a new role is retired.
 
 ### `nunchiro bot offer "<name>" --job "<one sentence>" --why "<what you counted>"`
 For a bot's own session (the seat of a teammate, a lead included): when the same kind of work keeps coming back and

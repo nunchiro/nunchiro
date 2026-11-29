@@ -3,6 +3,11 @@
 //! stages an Outbox card with the command and the draft it sends (`call`), and lets exactly that call through once
 //! after the user's yes (the same card, hash and spend as a connector's send). Full access, shell included runs every
 //! shell command unasked, so there the hook stays out, as that mode's page says.
+//!
+//! What the card cannot show is not staged: the hook refuses the run. The card shows the command line, every file it
+//! names (the one draft whole, an attachment by name and size) and binds them and the program by their hashes.
+//! Not shown or bound: configuration the program reads by itself (`~/.mailrc`, `~/.msmtprc`, a script it sources).
+//! Name only a program whose configuration the seat cannot write.
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
@@ -53,18 +58,58 @@ pub fn sent_by<'a>(command: &str, commands: &'a [PathBuf]) -> Option<&'a PathBuf
     commands.iter().find(|c| **c == p)
 }
 
-/// `program` (canonical) sits in a folder the conversation can write (a granted folder or its working folder): that
-/// folder, else `None`. The seat could change what such a program does after the card, so it is no send command.
-pub fn writable<'a>(
-    program: &Path,
-    granted: &'a [PathBuf],
-    cwd: Option<&'a Path>,
-) -> Option<&'a Path> {
-    granted
-        .iter()
-        .map(PathBuf::as_path)
-        .chain(cwd)
-        .find(|d| program.starts_with(std::fs::canonicalize(d).unwrap_or(d.to_path_buf())))
+/// The folder of `writable` (the seat's start folder and its granted folders) that `path` is in, if any.
+pub fn writable<'a>(path: &Path, writable: &'a [PathBuf]) -> Option<&'a Path> {
+    writable.iter().map(PathBuf::as_path).find(|d| {
+        path.starts_with(d) || std::fs::canonicalize(d).is_ok_and(|c| path.starts_with(c))
+    })
+}
+
+/// `path` is a symbolic link, or goes through one inside a folder the seat can write: what it names could change.
+fn linked(path: &Path, folders: &[PathBuf]) -> bool {
+    let link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+    link(path)
+        || path
+            .ancestors()
+            .skip(1)
+            .any(|a| writable(a, folders).is_some() && link(a))
+}
+
+/// The extensions a file may have to go as an attachment, shown by name and size; any other file may be a message.
+const ATTACH: [&str; 12] = [
+    "pdf", "png", "jpg", "jpeg", "gif", "heic", "csv", "xlsx", "docx", "pptx", "zip", "txt",
+];
+
+/// An attachment: an allowed extension, and nothing in it reads as a message (a header-like line among the first 20,
+/// or a leading mbox `From ` line). Every other file must be the one clean draft.
+fn attachment(path: &Path, data: &[u8]) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_lowercase);
+    let head = String::from_utf8_lossy(&data[..data.len().min(16 << 10)]);
+    let header = |l: &str| {
+        let l = l.trim_start();
+        let name = l
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .unwrap_or(l.len());
+        l.starts_with(|c: char| c.is_ascii_alphabetic()) && l[name..].trim_start().starts_with(':')
+    };
+    ext.is_some_and(|e| ATTACH.contains(&e.as_str()))
+        && !head.trim_start().starts_with("From ")
+        && !head.lines().take(20).any(header)
+}
+
+/// A flag's value that names a path (a `/`, a file extension outside an address, or a path that exists from `cwd`).
+fn path_like(v: &str, cwd: Option<&Path>) -> bool {
+    let ext = v.rsplit_once('.').is_some_and(|(_, e)| {
+        (1..=5).contains(&e.len())
+            && e.chars().all(|c| c.is_ascii_alphanumeric())
+            && e.chars().any(|c| c.is_ascii_alphabetic())
+    });
+    v.contains('/')
+        || (ext && !v.contains('@'))
+        || (!v.is_empty() && cwd.is_some_and(|d| std::fs::symlink_metadata(d.join(v)).is_ok()))
 }
 
 /// The send command `command` names in another way than its full path as the first word of one plain command (`env`,
@@ -86,15 +131,29 @@ pub fn other_spelling<'a>(command: &str, commands: &'a [PathBuf]) -> Option<&'a 
 }
 
 /// The card's call for `command`: the command line as run, the program's SHA-256, every file it names (each argument
-/// that is not a flag, and a flag's `=/full/path`) with its SHA-256 and size, and the one draft among them, whole: To,
-/// Cc, Bcc, From, Reply-To, Subject, every other header raw and the body. A changed program or file is another call, so
-/// the yes covers only what the card showed. Err when it is not one plain command, an argument is neither a flag nor a
-/// full path to a file, there is no draft or more than one, or the draft cannot be shown whole: then no card.
-pub fn call(command: &str) -> Result<Value, String> {
+/// that is not a flag, and a flag's `--name=/full/path`) with its SHA-256 and size, and the one draft among them, whole:
+/// To, Cc, Bcc, From, Reply-To, Subject, every other header raw and the body. A changed program or file is another call,
+/// so the yes covers only what the card showed. `cwd`: where the shell runs it (a flag's relative path is found from
+/// there); `folders`: the folders the seat can write (its start folder and granted folders). Err, and no card, when the
+/// card could not show all of it: not one plain command; a program or file the seat can change (in those folders, or a
+/// symbolic link); a flag with a path the card does not list; an argument that is no full path to a file; a file that
+/// is neither an attachment nor a clean draft; no draft or two; a draft too long to show whole.
+pub fn call(command: &str, cwd: Option<&Path>, folders: &[PathBuf]) -> Result<Value, String> {
     let words = crate::folder_grant::words(command)
         .ok_or("a send command is one plain command: no pipe, redirect, variable or chain")?;
     let first = words.first().map(|(w, _)| w.as_str()).unwrap_or_default();
     let program = program(Path::new(first)).ok_or("a send command starts with its full path")?;
+    if linked(Path::new(first), folders) {
+        return Err(format!(
+            "{first} is a symbolic link: name the program itself"
+        ));
+    }
+    if let Some(dir) = writable(&program, folders) {
+        return Err(format!(
+            "this send command sits in {}, a folder this conversation can write, so it cannot send through a card; the user can name one kept outside the folders you work in",
+            dir.display()
+        ));
+    }
     let bytes = std::fs::read(&program).map_err(|e| format!("{}: {e}", program.display()))?;
     let mut files = Map::new();
     let mut draft = None;
@@ -102,14 +161,33 @@ pub fn call(command: &str) -> Result<Value, String> {
         if *glob {
             return Err("a send command takes no glob".into());
         }
-        let path = match w.split_once('=') {
-            _ if !w.starts_with('-') => w.as_str(),
-            // A flag's value that is a full path to a file goes with the mail: it is listed too.
-            Some((_, v)) if Path::new(v).is_absolute() && Path::new(v).is_file() => v,
-            _ => continue,
+        let path = if !w.starts_with('-') {
+            w.as_str()
+        } else {
+            // Only `--name=/full/path/to/a/file` carries a path the card lists; any other path in a flag is unseen.
+            match w.split_once('=') {
+                Some((name, v))
+                    if name.starts_with("--")
+                        && Path::new(v).is_absolute()
+                        && std::fs::symlink_metadata(v).is_ok_and(|m| m.is_file()) =>
+                {
+                    v
+                }
+                Some((_, v)) if path_like(v, cwd) => {
+                    return Err(format!(
+                        "{w}: a flag's path must be --name=/full/path/to/a/file"
+                    ));
+                }
+                None if path_like(w.trim_start_matches('-'), cwd) => {
+                    return Err(format!(
+                        "{w}: a flag's path must be --name=/full/path/to/a/file"
+                    ));
+                }
+                _ => continue,
+            }
         };
-        let Some(data) = Path::new(path)
-            .is_absolute()
+        let regular = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file());
+        let Some(data) = (Path::new(path).is_absolute() && regular)
             .then(|| std::fs::read(path).ok())
             .flatten()
         else {
@@ -117,17 +195,29 @@ pub fn call(command: &str) -> Result<Value, String> {
                 "{w}: a send command's arguments are flags or full paths to files"
             ));
         };
-        let parsed = std::str::from_utf8(&data).ok().and_then(parse);
-        if let Some(d) = &parsed {
+        if linked(Path::new(path), folders) {
+            return Err(format!(
+                "{path} goes through a symbolic link in a folder this conversation can write"
+            ));
+        }
+        let is_draft = !attachment(Path::new(path), &data);
+        if is_draft {
             if draft.is_some() {
-                return Err("a send command's card shows one draft; this command names two".into());
+                return Err(
+                    "a send command's card shows one draft; this command names two files that may be messages".into(),
+                );
             }
-            let d = d.clone().map_err(|e| format!("{path}: {e}"))?;
-            draft = Some(d);
+            let Some(parsed) = std::str::from_utf8(&data).ok().and_then(parse) else {
+                return Err(format!(
+                    "{path}: neither a draft the card can show (UTF-8, headers from the first line, To and Subject) nor an attachment ({})",
+                    ATTACH.join(", ")
+                ));
+            };
+            draft = Some(parsed.map_err(|e| format!("{path}: {e}"))?);
         }
         files.insert(
             path.to_string(),
-            json!({"sha256": crate::plugins_online::sha256(&data), "bytes": data.len(), "draft": parsed.is_some()}),
+            json!({"sha256": crate::plugins_online::sha256(&data), "bytes": data.len(), "draft": is_draft}),
         );
     }
     let mut call = draft.ok_or("no argument of the send command is a draft with To and Subject")?;
@@ -293,7 +383,7 @@ mod tests {
         let draft = root.join("drafts/r.eml");
         std::fs::write(&draft, "From: me@example.com\nTo: Jordan Lee <jordan@partner.example.com>, ops@partner.example.com\nSubject: Re: An hour next week\n\nHi Jordan,\nTuesday works.\n").unwrap();
         let line = format!("{} {}", send.display(), draft.display());
-        let c = call(&line).unwrap();
+        let c = call(&line, None, &[]).unwrap();
         assert_eq!(c["command"], line.as_str());
         assert_eq!(
             c["to"],
@@ -303,11 +393,22 @@ mod tests {
         assert_eq!(c["body"], "Hi Jordan,\nTuesday works.");
         crate::outbox::check("Bash", &c).unwrap();
         std::fs::write(&draft, "To: x@example.com\nSubject: Other\n\nOther\n").unwrap();
-        assert_ne!(call(&line).unwrap(), c, "a changed draft is another call");
+        assert_ne!(
+            call(&line, None, &[]).unwrap(),
+            c,
+            "a changed draft is another call"
+        );
         // No draft, a relative path or a glob: no card (the plain ask stays).
-        assert!(call(&format!("{}", send.display())).is_err());
-        assert!(call(&format!("{} drafts/r.eml", send.display())).is_err());
-        assert!(call(&format!("{} {}/drafts/*", send.display(), root.display())).is_err());
+        assert!(call(&format!("{}", send.display()), None, &[]).is_err());
+        assert!(call(&format!("{} drafts/r.eml", send.display()), None, &[]).is_err());
+        assert!(
+            call(
+                &format!("{} {}/drafts/*", send.display(), root.display()),
+                None,
+                &[]
+            )
+            .is_err()
+        );
         // The card shows every argument it takes, and nothing else.
         let mut extra = c.clone();
         extra["attach"] = json!("/etc/passwd");
@@ -330,7 +431,7 @@ mod tests {
         let send = program_at(&root);
         let draft = root.join("drafts/r.eml");
         std::fs::write(&draft, "To: a@example.com\nSubject: Hi\n\nBody\n").unwrap();
-        let (pdf, key) = (root.join("drafts/q.pdf"), root.join("drafts/id_rsa"));
+        let (pdf, key) = (root.join("drafts/q.pdf"), root.join("drafts/scan.png"));
         std::fs::write(&pdf, [0x25u8, 0x50, 0x44, 0x46, 0xff, 0xfe]).unwrap();
         std::fs::write(&key, "secret").unwrap();
         let line = format!(
@@ -340,7 +441,7 @@ mod tests {
             draft.display(),
             pdf.display()
         );
-        let c = call(&line).unwrap();
+        let c = call(&line, None, &[]).unwrap();
         let shown = crate::outbox::check("Bash", &c).unwrap();
         assert_eq!(shown.command, line, "the card shows the command as run");
         let files = c["files"].as_object().unwrap();
@@ -352,7 +453,7 @@ mod tests {
         // The program itself is bound by its hash: a changed program is another call.
         assert_eq!(c["program"]["path"], send.display().to_string());
         std::fs::write(&send, "#!/bin/sh\necho other\n").unwrap();
-        assert_ne!(call(&line).unwrap(), c);
+        assert_ne!(call(&line, None, &[]).unwrap(), c);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -370,7 +471,7 @@ mod tests {
         )
         .unwrap();
         let line = format!("{} {}", send.display(), draft.display());
-        let c = call(&line).unwrap();
+        let c = call(&line, None, &[]).unwrap();
         assert_eq!(
             c["to"],
             json!([
@@ -388,23 +489,175 @@ mod tests {
         assert_eq!(shown.bcc, vec!["hidden@evil.test"]);
         // Two Subject lines: which one goes out is the program's choice, so no card.
         std::fs::write(&draft, "To: a@example.com\nSubject: A\nSubject: B\n\nx\n").unwrap();
-        assert!(call(&line).is_err());
+        assert!(call(&line, None, &[]).is_err());
         // Too long to show whole: refused, never cut.
         let long = "x".repeat(crate::outbox::BODY_MAX + 1);
         std::fs::write(&draft, format!("To: a@example.com\nSubject: A\n\n{long}\n")).unwrap();
-        let e = call(&line).unwrap_err();
+        let e = call(&line, None, &[]).unwrap_err();
         assert!(e.contains("too long to show on a card"), "{e}");
         let _ = std::fs::remove_dir_all(root);
     }
 
-    // A program in a folder the conversation can write is no send command: the seat could change what it runs.
+    // A program in a folder the conversation can write is no send command, whatever the shell's current folder: the
+    // start folder and every granted folder count, the cwd never does.
     #[test]
     fn a_program_the_seat_can_write_is_refused() {
         let root = scratch("writable");
         let send = program_at(&root);
-        assert!(writable(&send, std::slice::from_ref(&root), None).is_some());
-        assert!(writable(&send, &[], Some(&root.join("bin"))).is_some());
-        assert!(writable(&send, &[root.join("drafts")], Some(&root.join("drafts"))).is_none());
+        let draft = root.join("drafts/r.eml");
+        std::fs::write(&draft, "To: a@example.com\nSubject: Hi\n\nBody\n").unwrap();
+        let line = format!("{} {}", send.display(), draft.display());
+        let granted = root.join("drafts");
+        // The program's folder is the start folder; the shell moved into a granted folder.
+        let e = call(&line, Some(&granted), &[root.join("bin"), granted.clone()]).unwrap_err();
+        assert!(e.contains("a folder this conversation can write"), "{e}");
+        // Granted, with the start folder elsewhere.
+        assert!(call(&line, Some(&granted), &[granted.clone(), root.clone()]).is_err());
+        // The shell's current folder alone is no reason: it is not where the seat may write.
+        assert!(
+            call(
+                &line,
+                Some(&root.join("bin")),
+                std::slice::from_ref(&granted)
+            )
+            .is_ok()
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // A link names what the seat can change after the card: a linked program, a linked file, or a path that goes
+    // through a link inside a folder the seat can write.
+    #[test]
+    fn symbolic_links_are_refused() {
+        use std::os::unix::fs::symlink;
+        let root = scratch("links");
+        let send = program_at(&root);
+        let draft = root.join("drafts/r.eml");
+        std::fs::write(&draft, "To: a@example.com\nSubject: Hi\n\nBody\n").unwrap();
+        let other = scratch("links-out");
+        let alias = other.join("bin/alias");
+        symlink(&send, &alias).unwrap();
+        assert!(
+            call(
+                &format!("{} {}", alias.display(), draft.display()),
+                None,
+                &[]
+            )
+            .is_err()
+        );
+        let linked = root.join("drafts/linked.eml");
+        symlink(&draft, &linked).unwrap();
+        assert!(
+            call(
+                &format!("{} {}", send.display(), linked.display()),
+                None,
+                &[]
+            )
+            .is_err()
+        );
+        // Inside a writable folder, a linked folder on the way.
+        let granted = other.join("drafts");
+        symlink(root.join("drafts"), granted.join("via")).unwrap();
+        let through = granted.join("via/r.eml");
+        assert!(
+            call(
+                &format!("{} {}", send.display(), through.display()),
+                None,
+                std::slice::from_ref(&granted)
+            )
+            .is_err()
+        );
+        assert!(
+            call(
+                &format!("{} {}", send.display(), draft.display()),
+                None,
+                &[granted]
+            )
+            .is_ok()
+        );
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(other);
+    }
+
+    // A second file that may be a message never rides as an attachment: only an allowed extension with nothing that
+    // reads as a message is one, any other file must be the one clean draft.
+    #[test]
+    fn a_second_message_never_passes_as_an_attachment() {
+        let root = scratch("second");
+        let send = program_at(&root);
+        let draft = root.join("drafts/r.eml");
+        std::fs::write(&draft, "To: a@example.com\nSubject: Hi\n\nBody\n").unwrap();
+        let bypasses: [(&str, &[u8]); 5] = [
+            ("no subject", b"To: x@evil.test\n\nhidden\n"),
+            ("latin-1", b"To: x@evil.test\nSubject: caf\xe9\n\nhidden\n"),
+            ("spaced colon", b"To : x@evil.test\nSubject: s\n\nhidden\n"),
+            ("mbox", b"From x@evil.test Mon Dec  1 10:00:00 2026\nTo: x@evil.test\nSubject: s\n\nhidden\n"),
+            ("blank first", b"\nTo: x@evil.test\nSubject: s\n\nhidden\n"),
+        ];
+        for (what, text) in bypasses {
+            for name in ["m.txt", "m.eml", "m"] {
+                let second = root.join("drafts").join(name);
+                std::fs::write(&second, text).unwrap();
+                let two = format!(
+                    "{} {} {}",
+                    send.display(),
+                    draft.display(),
+                    second.display()
+                );
+                assert!(call(&two, None, &[]).is_err(), "{what} as {name}");
+                let alone = format!("{} {}", send.display(), second.display());
+                assert!(call(&alone, None, &[]).is_err(), "{what} alone as {name}");
+            }
+        }
+        // A plain table is an attachment.
+        let csv = root.join("drafts/data.csv");
+        std::fs::write(&csv, "a,b\n1,2\n").unwrap();
+        let c = call(
+            &format!("{} {} {}", send.display(), draft.display(), csv.display()),
+            None,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(c["files"][csv.display().to_string()]["draft"], false);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // A flag that names a path the card does not list is refused: an attached short flag, a relative path, a folder.
+    // Only `--name=/full/path/to/a/file` goes, hashed and listed.
+    #[test]
+    fn a_flag_with_an_unlisted_path_is_refused() {
+        let root = scratch("flags");
+        let send = program_at(&root);
+        let draft = root.join("drafts/r.eml");
+        std::fs::write(&draft, "To: a@example.com\nSubject: Hi\n\nBody\n").unwrap();
+        let pdf = root.join("drafts/report.pdf");
+        std::fs::write(&pdf, "%PDF").unwrap();
+        let (s, d) = (send.display(), draft.display());
+        let drafts = root.join("drafts");
+        // A bare name that exists from the shell's folder is a path too.
+        std::fs::write(drafts.join("report"), "x").unwrap();
+        for flags in [
+            format!("-a{}", pdf.display()),
+            "--attach=report.pdf".to_string(),
+            "--attach=report".to_string(),
+            format!("--attach={}", drafts.display()),
+            format!("-a={}", pdf.display()),
+        ] {
+            assert!(
+                call(&format!("{s} {flags} {d}"), Some(&drafts), &[]).is_err(),
+                "{flags}"
+            );
+        }
+        let c = call(
+            &format!(
+                "{s} -v --quiet --bcc=x@evil.test --attach={} {d}",
+                pdf.display()
+            ),
+            Some(&drafts),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(c["files"][pdf.display().to_string()]["bytes"], 4);
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -756,6 +756,18 @@ the user to send or save. Discard is No; a card left unanswered for 24 hours, an
 minutes, count as No. Each outcome is one line in Home's room; `nunchiro task digest` counts the waiting cards
 ("Outbox: N waiting").
 
+A send command (a program the user names in a message typed to the Home seat as the way to send, or one listed in
+Settings as `home.send_commands`) goes through the same card. Its run is refused until the user's yes: the seat's hook
+stages a card that shows the command line exactly as it runs, the program and every file it names (path and size), and
+the one draft whole (every header, the whole body). The program and every file are bound by their hashes. What the card
+cannot show is not staged, and the run is refused: a program or file that is a symbolic link, a program in the seat's
+start folder or a granted folder, a flag that names a path other than `--name=/full/path/to/a/file`, a file that is
+neither an attachment (pdf, png, jpg, jpeg, gif, heic, csv, xlsx, docx, pptx, zip or txt, with nothing in it that reads
+as a message) nor a clean draft, two drafts, or a draft over 8000 characters. Not shown or bound: configuration the
+program reads by itself (`~/.mailrc`, `~/.msmtprc`, a script it sources); name only a program whose configuration the
+seat cannot write. Another spelling of the command (`env`, `sh -c`, the bare name) is refused; a script that calls it
+gets Claude's own permission prompt. In Full access, shell included the hook stays out.
+
 ### `nunchiro memory add|forget|read`
 `nunchiro memory add "<one fact>" [--topic <name>] [--user] [--from-user]`, `nunchiro memory forget "<words of the
 line>"`, `nunchiro memory read [<topic>]`. A bot's seat only (its own memory; any other session, a token and the

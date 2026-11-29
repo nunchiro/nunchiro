@@ -22,6 +22,9 @@ pub struct Grants {
     /// Outbox card.
     #[serde(default)]
     pub commands: Vec<PathBuf>,
+    /// The run's start folder, kept with its send commands: a program there or in a granted folder is refused.
+    #[serde(default)]
+    pub start: Option<PathBuf>,
 }
 
 /// The run's grant file, beside its `--settings` file in the core's home (the seat cannot write there unasked).

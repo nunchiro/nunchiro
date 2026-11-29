@@ -70,6 +70,7 @@ impl Sessions {
         let commands = crate::send_command::named(text, &self.settings.user_home);
         if !commands.is_empty() {
             let mut grants = folder_grant::load(&self.home, id);
+            grants.start = Some(std::fs::canonicalize(&meta.cwd).unwrap_or(meta.cwd.clone()));
             for c in commands {
                 if !grants.commands.contains(&c) {
                     grants.commands.push(c);

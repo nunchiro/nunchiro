@@ -189,20 +189,6 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
             .chain(send_command::configured(home))
             .collect();
         let program = send_command::sent_by(command, &commands);
-        // The program sits where this conversation can write: what it does could change after the card.
-        if let Some(dir) =
-            program.and_then(|p| send_command::writable(p, &grants.granted, cwd.as_deref()))
-        {
-            let out = hook_output(
-                "deny",
-                &format!(
-                    "Home seat: this send command sits in {}, a folder this conversation can write, so it cannot send through a card; the user can name one kept outside the folders you work in",
-                    dir.display()
-                ),
-            );
-            println!("{out}");
-            std::process::exit(0);
-        }
         if program.is_none()
             && let Some(p) = send_command::other_spelling(command, &commands)
         {
@@ -219,8 +205,17 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
         if program.is_some() {
             let sock = home.join("core.sock");
             let token = env::var("NUNCHIRO_TOKEN").unwrap_or_default();
-            let out = match send_command::call(command) {
-                Err(e) => hook_output("ask", &format!("Home seat: {e}")),
+            // The folders this seat can write: its start folder (never the shell's current one) and its grants.
+            let start = grants
+                .start
+                .clone()
+                .unwrap_or_else(|| nunchiro_core::team::Team::open(home).home());
+            let folders: Vec<std::path::PathBuf> = std::iter::once(start)
+                .chain(grants.granted.iter().cloned())
+                .collect();
+            // What the card cannot show is not staged, and the run is refused.
+            let out = match send_command::call(command, cwd.as_deref(), &folders) {
+                Err(e) => hook_output("deny", &format!("Home seat: {e}")),
                 Ok(call) => match spend(&sock, &token, &tool, &call) {
                     Ok(_card) => hook_output(
                         "allow",

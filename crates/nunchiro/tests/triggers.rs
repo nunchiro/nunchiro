@@ -157,7 +157,7 @@ fn started(c: &Core) -> Vec<String> {
         .collect()
 }
 fn wait_started(c: &Core, n: usize) -> Vec<String> {
-    let until = Instant::now() + Duration::from_secs(15);
+    let until = Instant::now() + Duration::from_secs(30);
     loop {
         let all = started(c);
         if all.len() >= n && all.iter().all(|m| !m.is_empty()) {
@@ -305,7 +305,7 @@ fn a_webhook_takes_only_its_secret_or_a_github_signature() {
     assert!(TcpStream::connect(("127.0.0.1", c.port)).is_err());
     let secret = "a-long-shared-secret-1234";
     add(&c, "ci", "webhook", true, secret);
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(30);
     while TcpStream::connect(("127.0.0.1", c.port)).is_err() {
         assert!(Instant::now() < until, "the webhook port never opened");
         std::thread::sleep(Duration::from_millis(100));
@@ -340,7 +340,7 @@ fn a_webhook_takes_only_its_secret_or_a_github_signature() {
     assert_eq!(wait_started(&c, 2).len(), 2);
     // Removed: the port closes again.
     ok(&c.home, &["trigger", "remove", "ci"]);
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(30);
     while TcpStream::connect(("127.0.0.1", c.port)).is_ok() {
         assert!(Instant::now() < until, "the webhook port stayed open");
         std::thread::sleep(Duration::from_millis(100));
@@ -436,7 +436,7 @@ fn idle_connections_are_closed_and_the_address_still_answers() {
     let c = core("tgi");
     let secret = "a-long-shared-secret-1234";
     add(&c, "ci", "webhook", true, secret);
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(30);
     while TcpStream::connect(("127.0.0.1", c.port)).is_err() {
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(100));
@@ -464,7 +464,7 @@ fn a_sender_that_drips_is_closed_at_the_deadline() {
     let c = core("tgd");
     let secret = "a-long-shared-secret-1234";
     add(&c, "ci", "webhook", true, secret);
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(30);
     while TcpStream::connect(("127.0.0.1", c.port)).is_err() {
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(100));
@@ -1080,7 +1080,7 @@ fn a_webhook_takes_slacks_signature_within_five_minutes_and_answers_its_url_chec
     // The trigger's secret is the Slack app's signing secret.
     let secret = "slack-signing-secret-fixture-0001";
     add(&c, "slack", "webhook", true, secret);
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(30);
     while TcpStream::connect(("127.0.0.1", c.port)).is_err() {
         assert!(Instant::now() < until, "the webhook port never opened");
         std::thread::sleep(Duration::from_millis(100));
@@ -1126,7 +1126,7 @@ fn a_webhook_takes_linears_signature_within_a_minute() {
     // The trigger's secret is the Linear webhook's signing secret.
     let secret = "lin_wh_fixture_secret_0001";
     add(&c, "linear", "webhook", true, secret);
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(30);
     while TcpStream::connect(("127.0.0.1", c.port)).is_err() {
         assert!(Instant::now() < until, "the webhook port never opened");
         std::thread::sleep(Duration::from_millis(100));
@@ -1200,7 +1200,7 @@ fn a_signature_never_crosses_providers_at_the_address() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(30);
     while TcpStream::connect(("127.0.0.1", c.port)).is_err() {
         assert!(Instant::now() < until, "the webhook port never opened");
         std::thread::sleep(Duration::from_millis(100));

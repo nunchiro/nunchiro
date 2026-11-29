@@ -163,6 +163,14 @@ impl Drop for ServeGuard {
 /// Starts `nunchiro serve` on `home` with no stdio and a bare PATH, plus `envs`; returns once the core answers.
 #[allow(dead_code)]
 pub fn spawn_serve(home: &Path, envs: &[(&str, &str)]) -> ServeGuard {
+    spawn_serve_to(home, envs, Stdio::null())
+}
+/// `spawn_serve` with the core's own log (its stderr) kept in `log`, for a test that prints it when a wait fails.
+#[allow(dead_code)]
+pub fn spawn_serve_logged(home: &Path, envs: &[(&str, &str)], log: &Path) -> ServeGuard {
+    spawn_serve_to(home, envs, Stdio::from(fs::File::create(log).unwrap()))
+}
+fn spawn_serve_to(home: &Path, envs: &[(&str, &str)], stderr: Stdio) -> ServeGuard {
     missed_just_now(home);
     let bin = cli::path();
     let child = git_env::scrubbed(bin)
@@ -174,7 +182,7 @@ pub fn spawn_serve(home: &Path, envs: &[(&str, &str)]) -> ServeGuard {
         .envs(envs.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(stderr)
         .spawn()
         .unwrap();
     let mut guard = ServeGuard {

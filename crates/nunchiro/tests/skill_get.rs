@@ -190,13 +190,11 @@ fn every_file_the_nunchiro_skill_names_is_served() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../plugin/skills/nunchiro/SKILL.md"),
     )
     .unwrap();
-    let named: Vec<&str> = (skill.split('`').skip(1).step_by(2))
+    let named: std::collections::BTreeSet<&str> = (skill.split('`').skip(1).step_by(2))
         .filter(|w| w.ends_with(".md") && !w.contains(' '))
         .collect();
-    assert_eq!(
-        named,
-        ["dialogs.md", "workers.md", "widgets.md", "browser.md"]
-    );
+    let all = ["browser.md", "dialogs.md", "widgets.md", "workers.md"];
+    assert_eq!(named.iter().copied().collect::<Vec<_>>(), all);
     for f in named {
         let out = git_env::scrubbed(bin())
             .args(["skill", "get", "nunchiro", "--file", f])

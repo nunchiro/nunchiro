@@ -23,12 +23,33 @@ use std::{
 fn wait(what: &str, done: impl FnMut() -> bool) {
     wait_for(what, 15, done)
 }
+/// What a failed wait prints: the core's log and, once the seat is open, its screen and row (the queue run is the
+/// test's first CI run, and its failure said only what it waited for).
+type Dump = Box<dyn Fn() -> String + Send>;
+static DUMP: std::sync::Mutex<Option<Dump>> = std::sync::Mutex::new(None);
+fn on_failure(dump: Dump) {
+    *DUMP.lock().unwrap() = Some(dump);
+}
 fn wait_for(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
     let until = Instant::now() + Duration::from_secs(secs);
     while !done() {
-        assert!(Instant::now() < until, "{what}");
+        if Instant::now() >= until {
+            let said = DUMP
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|d| d())
+                .unwrap_or_default();
+            panic!("{what} (after {secs} s)\n{said}");
+        }
         thread::sleep(Duration::from_millis(20));
     }
+}
+/// The last `n` lines of a file, for a failure's report.
+fn tail(path: &Path, n: usize) -> String {
+    let text = fs::read_to_string(path).unwrap_or_else(|e| format!("({}: {e})", path.display()));
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
 }
 fn raw(home: &Path, token: &str, request: Value) -> Value {
     let mut sock = std::os::unix::net::UnixStream::connect(home.join("core.sock")).unwrap();
@@ -190,7 +211,8 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
     )
     .unwrap();
     drop(s);
-    let mut core = home::spawn_serve(
+    let log = home.with_extension("log");
+    let mut core = home::spawn_serve_logged(
         &home,
         &[
             ("PATH", path.as_str()),
@@ -199,7 +221,21 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
                 &home.join("claude-home").to_string_lossy(),
             ),
         ],
+        &log,
     );
+    {
+        let (home, log) = (home.clone(), log.clone());
+        on_failure(Box::new(move || {
+            format!(
+                "--- core log (last 80 lines)\n{}\n--- rows\n{:#?}",
+                tail(&log, 80),
+                rows(&home)
+                    .iter()
+                    .map(|r| (&r.label, &r.state))
+                    .collect::<Vec<_>>()
+            )
+        }));
+    }
     wait("the seat did not open", || {
         rows(&home).iter().any(|s| s.label == "Chief")
     });
@@ -208,6 +244,55 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
         .find(|r| r.label == "Chief")
         .unwrap();
     let row = || rows(&home).into_iter().find(|r| r.id == seat.id).unwrap();
+    {
+        let (home, log, id) = (home.clone(), log.clone(), seat.id.clone());
+        on_failure(Box::new(move || {
+            let screen = match call(
+                &home,
+                Request::Read {
+                    id: id.clone(),
+                    after: 0,
+                },
+            ) {
+                Ok(Reply::Output { data, .. }) => String::from_utf8_lossy(&data).into_owned(),
+                other => format!("{other:?}"),
+            };
+            let tail_of = |s: &str| {
+                s.chars()
+                    .rev()
+                    .take(1500)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<String>()
+            };
+            format!(
+                "--- core log (last 80 lines)\n{}\n--- the seat's screen (last 1500 chars, escaped)\n{:?}\n--- the seat's row\n{}",
+                tail(&log, 80),
+                tail_of(&screen),
+                rows(&home)
+                    .into_iter()
+                    .find(|r| r.id == id)
+                    .map(|r| {
+                        let sends = |list: &[nunchiro_core::delivery::Send]| {
+                            list.iter()
+                                .map(|s| format!("{} {} {:?}", s.sender, s.status, s.content.chars().take(80).collect::<String>()))
+                                .collect::<Vec<_>>()
+                        };
+                        format!(
+                            "state {:?}, pid {:?}, attention {:?}\npending {:?}\nsend log {:?}\nsend queue {:?}",
+                            r.state,
+                            r.pid,
+                            r.attention,
+                            r.pending.iter().map(|p| (&p.kind, &p.text)).collect::<Vec<_>>(),
+                            sends(&r.send_log),
+                            sends(&r.send_queue)
+                        )
+                    })
+                    .unwrap_or_else(|| "(no row)".into())
+            )
+        }));
+    }
     let screen = || match call(
         &home,
         Request::Read {
@@ -453,4 +538,5 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
     core.stop();
     let _ = fs::remove_dir_all(&home);
     let _ = fs::remove_dir_all(&work);
+    let _ = fs::remove_file(&log);
 }

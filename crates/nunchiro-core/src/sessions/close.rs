@@ -158,6 +158,9 @@ impl Sessions {
         if reply.is_ok() && !account_tab {
             self.keep_project_head(&project);
         }
+        if reply.is_ok() {
+            self.coordinator_left(id);
+        }
         reply
     }
     /// Look 1117 v10 N5: a project stays in the tree until it is removed. The tree drops the head of an unfiled project

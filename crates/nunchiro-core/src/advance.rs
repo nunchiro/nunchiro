@@ -269,6 +269,53 @@ pub(crate) fn review_plan(
     (acts, adv)
 }
 
+/// The way a task is reviewed by: its place's, except that a required review path holds whatever the way. A task
+/// whose files (`touched`, read only when it matters) touch one is reviewed as in a team place: the merge is refused
+/// without a review, so with no Reviewer from the core it would stall. Paths are prefixes, relative to the project.
+pub(crate) fn review_way<'a>(
+    way: &'a str,
+    paths: &[String],
+    touched: impl FnOnce() -> Vec<String>,
+) -> &'a str {
+    if matches!(way, "team" | "strict") || paths.is_empty() {
+        return way;
+    }
+    let hit = touched().iter().any(|f| crate::ledger::under(f, paths));
+    if hit { "team" } else { way }
+}
+
+/// The files a task's worktrees changed since they forked from the place's checkout, committed or not (git, so with no
+/// lock held). A worktree git cannot read adds nothing.
+pub(crate) fn touched(task: &Task) -> Vec<String> {
+    let wait = std::time::Duration::from_secs(10);
+    let read = |dir: &Path, args: &[&str]| {
+        crate::process::git_read(dir, args, wait)
+            .ok()
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+    };
+    let Some(base) = read(&task.place, &["rev-parse", "HEAD"]) else {
+        return vec![];
+    };
+    let mut files = vec![];
+    for w in &task.worktrees {
+        let Some(fork) = read(w, &["merge-base", "HEAD", base.trim()]) else {
+            continue;
+        };
+        if let Some(names) = read(
+            w,
+            &["diff", "--name-only", "-z", "--no-renames", fork.trim()],
+        ) {
+            files.extend(
+                names
+                    .split('\0')
+                    .filter(|n| !n.is_empty())
+                    .map(String::from),
+            );
+        }
+    }
+    files
+}
+
 pub(crate) fn auto_line(on: bool) -> String {
     if on {
         "The user turned auto-advance on here: the core nudges a stalled seat, asks the user when that did not help, and tells you what waits.".into()
@@ -822,21 +869,14 @@ pub(crate) fn pass(
         let (acts, adv) = plan(task, &fact, &excused, now);
         // Part B, its git read with no lock held.
         let place = ledger.place(&task.place);
-        let rev = matches!(place.way.as_str(), "team" | "strict")
+        let way = review_way(&place.way, &place.review_paths, || touched(task));
+        let rev = matches!(way, "team" | "strict")
             .then(|| crate::ledger::revision_of(task))
             .flatten();
         let free = busy.get(&task.place).copied().unwrap_or(0) < place.cap as usize;
         // A task that waits for another gets no Reviewer from the core.
         let (more, adv) = if crate::ledger::blockers(task, &all).is_empty() {
-            review_plan(
-                task,
-                adv,
-                &place.way,
-                rev.as_deref(),
-                &fact,
-                &reported,
-                free,
-            )
+            review_plan(task, adv, way, rev.as_deref(), &fact, &reported, free)
         } else {
             (vec![], adv)
         };

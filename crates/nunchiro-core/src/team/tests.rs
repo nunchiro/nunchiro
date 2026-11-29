@@ -234,7 +234,7 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
     assert!(boss.contains(card) && !boss.contains(chat), "{boss}");
     assert!(shell.contains(chat) && !shell.contains(card), "{shell}");
     // A send command asks on a card in every mode but Full access, shell included: the brief says so there only.
-    let named = "A send command the user names goes on a card the same way: stage its line with `--command` as soon as the draft is ready; never ask in chat first.";
+    let named = "A send command the user names goes on a card the same way: stage its line with `--command` as soon as the draft is ready; never ask in chat first. Run without its card it is refused, and any other way of sending goes to Claude's own permission prompt.";
     use crate::home_lock::Mode;
     for mode in [Mode::Ask, Mode::AcceptEdits, Mode::Full, Mode::FullShell] {
         let (_, _, b, _) = team.brief_seat(&id("Boss"), None, mode).unwrap();
@@ -2200,6 +2200,7 @@ fn window_ops_parse_and_agents_cannot_send_them() {
 }
 
 mod one_minute;
+mod turnover;
 
 /// Under memory pressure a seat that starts now is held by who opens it: the owner's window (Settings Open, a goal, a
 /// bot hand-over) at critical only, a lead or a due schedule from warning, the owner's Run now as the window. A new
@@ -2217,7 +2218,7 @@ fn openers_hold_a_new_seat_by_who_opens_it() {
     assert_eq!(who(Opener::Lead(&lead)), Some(Who::Session));
     assert_eq!(who(Opener::Schedule("s", Who::Session)), Some(Who::Session));
     assert_eq!(who(Opener::Schedule("s", Who::Window)), Some(Who::Window));
-    assert_eq!(who(Opener::Fresh(None)), None);
+    assert_eq!(who(Opener::Fresh(None, None)), None);
     assert_eq!(who(Opener::Undo("old", "seat")), None);
 }
 

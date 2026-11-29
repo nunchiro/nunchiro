@@ -15,7 +15,13 @@ impl Sessions {
         let from = self.home_lead_caller(caller)?;
         crate::outbox::check(tool, args)?;
         // A command card binds the files its line names, as they are now (`bound`); a call's arguments are unchanged.
-        let args = &crate::outbox::bound(tool, args)?;
+        // The seat's start folder and the folders it can write (`send_command::seat_folders`), as its hook sees them.
+        let grants = crate::folder_grant::load(&self.home, &caller.id);
+        let cwd = self.entries.get(&caller.id).map(|e| e.meta.cwd.clone());
+        let start = grants.start.clone().or_else(|| cwd.clone());
+        let folders =
+            crate::send_command::seat_folders(&self.home, start.as_deref(), &grants.granted);
+        let args = &crate::outbox::bound(tool, args, cwd.as_deref(), &folders)?;
         let shown = crate::outbox::check(tool, args)?;
         let waiting = self.outbox_count();
         if waiting >= crate::outbox::CARDS_MAX {

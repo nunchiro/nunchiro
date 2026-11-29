@@ -633,7 +633,7 @@ comes.
 A stdio MCP (Model Context Protocol) server, one JSON-RPC message per line. Its tools are the CLI verbs: `agent_start`,
 `agent_prompt`, `agent_send`, `agent_wait`, `agent_read`, `agent_get`, `agent_list`, `agent_stop` (`session close`),
 `worktree_create`, `worktree_list`, `room_send`, `room_ask`, `room_reply`, `room_check`, `room_thread_read`,
-`memory_add`, `memory_forget`, `memory_read`. Each call
+`memory_add`, `memory_forget`, `memory_read`, `memory_search` (with `--json`). Each call
 runs on its own thread, so a long wait holds up no other request, and runs this binary with the CLI's arguments and the server's environment (`NUNCHIRO_HOME`, `NUNCHIRO_TOKEN`), so results
 and refusals are the CLI's. A result's `structuredContent` is `{"result": ...}` with the CLI's JSON output (text output
 as `{"text": ...}`); exit 2, such as an ask that timed out, is `{"needs_answer": true, "message": ...}` and not an
@@ -749,16 +749,29 @@ marks an address whose domain the user never said yes to. At most 20 cards wait 
 
 `nunchiro outbox stage --command '<program> <files>' [--source ...]` stages a command instead, for a send whose only
 route is a local tool (a script the user names). The line is plain words with one space between (letters, digits and
-`._/-+,:@%=`: no quotes, globs, `~`, `$`, redirects or separators), and every word is a full path to a regular file:
-the program, then the files it uses. No bare word and no word starting with `=` (a launcher's bare words, and zsh's
-`=name`, would run code the card does not bind), so put recipients and text in a file. Each file is at most 32 KB
-(checked before it is read) and UTF-8 text, the program too (a binary program is refused: the card could not show
-it). The card shows the text of every file the line names, and its hash covers the line and every file's content as
-read at staging. Only the files on this line are shown and checked; files the program opens by itself are not.
-After the yes the seat runs exactly that line once; its hook reads the files again, so a file changed after the yes
-makes another call, which asks like any shell command, as does a call that asks to run outside Claude's sandbox. A
-command card has no Open by hand. Staging (`nunchiro outbox stage`)
-runs without asking in every mode: a card sends nothing.
+`._/-+,:@%=`: no quotes, globs, `~`, `$`, redirects or separators): the program and every file by full path, and
+flags (`--name`, `--name=value`, a two-character `-x`). No bare word and no word starting with `=` (a launcher's bare
+words, and zsh's `=name`, would run code the card does not bind). Each file is at most 32 KB (checked before it is
+read) and UTF-8 text, the program too (a binary program is refused: the card could not show it; call one from a short
+script). The card shows the line and the whole text of every file it names; a file that reads as a message is the
+draft, read as a mail, and its To, Cc, Bcc, From, Reply-To, Subject and other headers are on the card's rows with the
+addresses in the line's recipient flags (`--to=`, `--cc=`, `--bcc=`, `--from=`, `--reply-to=`); a flag value that names a file
+from the seat's folder is refused unless the file is bound by its full path. Its hash covers the line and every file's content as read at staging.
+What the card cannot show is not staged: a program or file that is a symbolic link (except a program linked from
+/opt/homebrew/bin, /usr/local/bin, /usr/bin or /bin, shown with the file it runs), a program in the seat's start
+folder, its artifact folder or a granted folder, a short flag with an attached value, a flag's list that is not plain
+addresses, a flag that names a path other than `--name=/full/path/to/a/file`, two files that read as messages, a
+draft that does not read cleanly (headers from its first line, each `Name: value`, with To and Subject), one with a
+Resent-To, Resent-Cc, Resent-Bcc, Envelope-To, X-Envelope-To, Apparently-To, Delivered-To or X-Original-To header, or one over 8000 characters. Only the files on
+this line are shown and checked; files and configuration the program opens by itself (`~/.mailrc`, `~/.msmtprc`, a
+script it sources) are not, so name only a program whose configuration the seat cannot write. After the yes the seat
+runs exactly that line once; its hook reads the files again, so a file changed after the yes makes another call,
+which asks like any shell command, as does a call that asks to run outside Claude's sandbox. A send command the user
+named (in a message typed to the Home seat, or in Settings as `home.send_commands`) runs only as its spent card: run
+without one, in any spelling (`env`, `sh -c`, the bare name), or outside Claude's sandbox, it is refused with the line to stage (staging itself names the
+program and goes through); a script that
+calls it gets Claude's own permission prompt. In Full access, shell included the hook stays out. A command card has
+no Open by hand. Staging (`nunchiro outbox stage`) runs without asking in every mode: a card sends nothing.
 
 The user answers in the Nunchiro window only (an answer over the core's socket is refused). Send has a 10 second
 Undo. Not undone, the card is approved, in the core's memory only: the core tells the Home lead's seat to make exactly
@@ -801,6 +814,33 @@ claim.
 An index from before this format is rewritten once into it, newest first, each line a fact from a conversation dated by
 the file (a line that starts with a date keeps it); the old file is kept as a saved copy for good. The user's own
 changes keep the version before them as a saved copy, kept 30 days, which Undo puts back.
+
+### `nunchiro memory search`
+`nunchiro memory search "<words>" [--json]`: the lines of past conversations that hold the words (ASCII case-insensitive,
+1 to 256 bytes), newest first, at most 20, with how many matched. Any agent session may ask, and the user's own shell;
+a token is refused. Before each search the core brings its index up to date: the user's and the agents' words of every
+Claude Code, Codex and ACP conversation the registry lists, secrets masked as the log redaction masks them, one file per
+conversation in `$NUNCHIRO_HOME/memory-search/`. A transcript is read from where the last refresh stopped (its path, file,
+size, time and first bytes say whether it only grew; any other change reads it again from the start); a conversation the registry no longer lists leaves the index. A hit from a conversation
+that read outside content (or that the core cannot see, as above) marks the asking session as reading it would, so a
+proposal stays a proposal. `--json` prints `{"type":"memory_hits","hits":[{"session","label","kind","at","role","text"}],
+"total"}`; the chat shows that reply as a hit card.
+
+It is on unless the Bots view's Memory group turns "Search past conversations" off (`team.memory.search`); off deletes
+the folder (also at core start, when it is off) and refuses a search. A memory line's `forget`, from the seat or the
+Memory tab, also deletes every index line that holds its text (any case), after the index is brought up to date (the
+conversation that just said it), and keeps those lines out when their transcript is read again: only their hashes are
+kept, in `$NUNCHIRO_HOME/memory-state/search-forgotten.json`, which turning search off does not delete. While search is
+off, a forget reads the listed transcripts for those lines instead. The forgotten text itself is not kept, so a later
+conversation line that repeats it is a new line and is indexed again: forget it again to remove it. The index part runs
+after the registry's lock is dropped and before the memory line is deleted, with the hashes saved before any index
+line goes: a forget that fails there deletes nothing from memory, and the same forget runs again. A Claude seat's settings deny reads and edits of the folder, so the search, which
+passes the mark on, is the way in.
+
+Known limits: the agents' own transcripts (for example under `~/.claude` and `~/.codex`) stay theirs; Nunchiro never
+changes or deletes them, so a forgotten line can still be in those files. The deny rules stop a Claude seat's file
+tools, not its shell: a seat in full mode can `cat` the index through Bash. Codex and ACP seats get no deny rules, as
+with their own raw transcripts.
 
 ### `nunchiro task loops [--json]`
 Ticket 1003: open loops, the user's promises and what the user waits for. The core keeps them as rows in

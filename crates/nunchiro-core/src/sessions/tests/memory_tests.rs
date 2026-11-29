@@ -170,6 +170,10 @@ fn a_claude_seat_may_not_edit_the_memory_files_or_a_settled_soul() {
         format!("Edit(/{h}/[tT][eE][aA][mM]/[uU][sS][eE][rR].[mM][dD])"),
         format!("Edit(/{h}/memory-state/**)"),
         format!("Edit(/{h}/[mM][eE][mM][oO][rR][yY]-[sS][tT][aA][tT][eE]/**)"),
+        // The search index of past conversations: read only through `nunchiro memory search`, which passes marks on.
+        format!("Edit(/{h}/memory-search/**)"),
+        format!("Read(/{h}/memory-search/**)"),
+        format!("Read(/{h}/[mM][eE][mM][oO][rR][yY]-[sS][eE][aA][rR][cC][hH]/**)"),
         // The approved plugin skills copy the core builds for new Claude sessions.
         format!("Edit(/{h}/plugin-skills/**)"),
         format!("Edit(/{h}/[pP][lL][uU][gG][iI][nN]-[sS][kK][iI][lL][lL][sS]/**)"),
@@ -303,4 +307,31 @@ fn a_home_path_with_pattern_characters_still_gets_the_memory_rules() {
     ] {
         assert!(deny.iter().any(|r| r == rule), "{rule}: {deny:?}");
     }
+}
+
+#[test]
+fn a_core_that_starts_with_search_off_deletes_a_left_index() {
+    let home = scratch("memory-search-off-start");
+    let mut core = Sessions::open(&home).unwrap();
+    let features = [(
+        crate::team::MEMORY_KEY.to_string(),
+        serde_json::json!({"keep_days": 30, "search": false}),
+    )];
+    core.handle(Request::QuitSettings {
+        patch: LifetimePatch {
+            features: Some(features.into()),
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    core.handle(Request::Stop).unwrap();
+    drop(core);
+    // An Off a crash cut short: the folder is still there when the next core starts.
+    let left = home.join(crate::chat::recall::DIR);
+    fs::create_dir_all(&left).unwrap();
+    fs::write(left.join("index.json"), "{}").unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    assert!(!left.exists(), "the next core start deletes it");
+    core.handle(Request::Stop).unwrap();
+    let _ = fs::remove_dir_all(&home);
 }

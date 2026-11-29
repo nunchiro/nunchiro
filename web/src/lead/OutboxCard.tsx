@@ -19,11 +19,11 @@ import './outbox.css';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const UNDO_MS = 10_000; // outbox.rs UNDO_MS
 // Shown in this order; the core refuses any other key (outbox.rs `check`). Bodies go in the text block.
-const FIELDS = ['to', 'cc', 'bcc', 'subject', 'summary', 'startTime', 'endTime', 'timeZone', 'location', 'calendarId', 'replyThreadId'];
+const FIELDS = ['from', 'to', 'cc', 'bcc', 'replyTo', 'subject', 'summary', 'startTime', 'endTime', 'timeZone', 'location', 'calendarId', 'replyThreadId'];
 const BODIES = ['body', 'description'];
 const opOf = (tool: string) => tool.split('__').pop() ?? tool;
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
-type File = { path: string; text?: string };
+type File = { path: string; text?: string; target?: string; draft?: boolean };
 // A command card (outbox.rs `COMMAND`): the exact line Send runs once, and the text of each file it names as the core
 // read it, the program's too (it must be text). Files the program opens by itself are not on it, and the card says so.
 // No Open by hand.
@@ -47,8 +47,10 @@ export function OutboxCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
   const a = ask.args;
   const to = list(a.to);
   const subject = plain(String(a.subject ?? a.summary ?? ''));
-  const name = plain(to.join(', '));
-  const title = command ? t('outbox.card.titleCommand') : event ? t('outbox.card.titleEvent', { subject }) : t(a.replyThreadId || /^re:/i.test(subject) ? 'outbox.card.titleReply' : 'outbox.card.titleMail', { name });
+  // A command card names every recipient it reaches (the draft's and its flags', `send_command.rs`), not To alone.
+  const all = command ? [...to, ...list(a.cc), ...list(a.bcc)] : to;
+  const name = plain(all.join(', '));
+  const title = command && !all.length ? t('outbox.card.titleCommand') : event ? t('outbox.card.titleEvent', { subject }) : t(a.replyThreadId || /^re:/i.test(subject) ? 'outbox.card.titleReply' : 'outbox.card.titleMail', { name });
   const left = Math.max(1, Math.ceil((DAY_MS - (Date.now() - d.observed_at)) / 3_600_000));
   const undoLeft = yes ? Math.max(0, Math.ceil((UNDO_MS - (now - yes)) / 1000)) : 0;
   const isNew = (addr: string) => !!ask.new_domains?.includes(addr.split('@').pop()?.toLowerCase() ?? '');
@@ -93,7 +95,10 @@ export function OutboxCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
           </dl>
           {files(a.files).map((f, i) => (
             <div key={`${i}:${f.path}`}>
-              <p className="obx-why">{t('outbox.card.file', { path: plain(f.path) })}</p>
+              <p className="obx-why obx-file">
+                {/* A program named by a package manager's link shows the file the link runs. */}
+                {f.target ? t('outbox.card.program', { path: plain(f.path), target: plain(f.target) }) : t(f.draft ? 'outbox.card.draftFile' : 'outbox.card.file', { path: plain(f.path) })}
+              </p>
               <div className="obx-body" tabIndex={0}>
                 {plain(f.text ?? '')}
               </div>
@@ -110,6 +115,12 @@ export function OutboxCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
             <dd>{value(a[k])}</dd>
           </div>
         ))}
+        {Array.isArray(a.headers) && (
+          <div className="obx-row">
+            <dt>{t('outbox.field.headers')}</dt>
+            <dd>{list(a.headers).map((h, i) => <div key={i}>{plain(h)}</div>)}</dd>
+          </div>
+        )}
       </dl>
       {!command && body && (
         <>

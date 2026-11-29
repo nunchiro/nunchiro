@@ -878,9 +878,10 @@ seats in it. `nunchiro task assign <id> <session>` seats a session on a task tha
 roles on the task: a session named "<Role> · <task>" in the task's worktree (or the project, for a task with none),
 with the role's agent and model. One live writer per task, in any of its worktrees: a second one is refused (no
 switch; reviewers and scouts are not limited), and so is any seat past the place's safety limit of 16 live task seats. A role that does not write
-starts read-only: Claude without its edit tools; Codex in `workspace-write`, read-only by its role because the core
-staffed it, not by its sandbox (Codex's read-only sandbox also blocks the core's socket). Any other seat writes,
-whatever its name says: a hand-started `Reviewer · x` is a writer. A resumed writer is refused while its task has another
+starts read-only: Claude without its edit tools; a Codex one counts as read-only because the core staffed it from that
+role. Only Claude's edit tools are removed: that a reviewer does not write through a shell (Claude's, or a Codex's) is
+its brief's instruction, which the core cannot enforce. Any other seat writes, whatever its name says: a hand-started
+`Reviewer · x` is a writer. A resumed writer is refused while its task has another
 live writer, and a resumed reviewer stays read-only (the core puts its read-only arguments back). Where the project
 lets seats edit without asking, a writer starts in accept-edits.
 The seat's first prompt from the lead opens with the role, the task, its conditions and the notes it reads.

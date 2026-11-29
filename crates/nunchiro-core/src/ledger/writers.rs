@@ -33,24 +33,37 @@ pub(crate) fn refusal_due(key: &str, now: u64) -> bool {
     true
 }
 
-/// The read-only seats the core staffed (`staff_plan` for a role that does not write): task, seat name, when. Its
-/// start counts as read-only by the role (`take_staffed`), which is how a Codex Reviewer is one (its launch cannot say
-/// so: `roles::read_only_args`). A hand start of the same name with no staffing is a writer.
-static STAFFED: std::sync::Mutex<Vec<(String, String, u64)>> = std::sync::Mutex::new(Vec::new());
+/// The Codex seats the core staffed from a role that does not write (`staff_plan`): task, seat name, the planned
+/// args, when. Its start counts as read-only by the role (`take_staffed`): a Codex launch cannot say so
+/// (`roles::read_only_args`). One note per task and name; a hand start of the same name with no staffing is a writer.
+type Note = (String, String, Vec<String>, u64);
+static STAFFED: std::sync::Mutex<Vec<Note>> = std::sync::Mutex::new(Vec::new());
 const STAFFED_MS: u64 = 10 * 60_000;
-pub(crate) fn staffed(task: &str, label: &str, now: u64) {
+pub(crate) fn staffed(task: &str, label: &str, args: Vec<String>, now: u64) {
     if let Ok(mut all) = STAFFED.lock() {
-        all.retain(|s| now.saturating_sub(s.2) < STAFFED_MS);
-        all.push((task.into(), label.into(), now));
+        all.retain(|s| now.saturating_sub(s.3) < STAFFED_MS && !(s.0 == task && s.1 == label));
+        all.push((task.into(), label.into(), args, now));
     }
 }
-/// The core staffed this read-only seat in the last ten minutes: taken once, by its start or its assign.
-pub(crate) fn take_staffed(task: &str, label: &str, now: u64) -> bool {
+/// The core staffed this Codex seat in the last ten minutes, with exactly these args: taken once, by its start or its
+/// assign. Any other kind or args never takes it.
+pub(crate) fn take_staffed(
+    task: &str,
+    label: &str,
+    kind: crate::api::AgentKind,
+    args: &[String],
+    now: u64,
+) -> bool {
     let Ok(mut all) = STAFFED.lock() else {
         return false;
     };
-    all.retain(|s| now.saturating_sub(s.2) < STAFFED_MS);
-    match all.iter().position(|s| s.0 == task && s.1 == label) {
+    all.retain(|s| now.saturating_sub(s.3) < STAFFED_MS);
+    let planned = |s: &Note| s.0 == task && s.1 == label && s.2 == args;
+    match all
+        .iter()
+        .position(planned)
+        .filter(|_| kind == crate::api::AgentKind::Codex)
+    {
         Some(at) => {
             all.remove(at);
             true

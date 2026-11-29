@@ -45,30 +45,29 @@ pub struct Roles {
     file: PathBuf,
 }
 
-/// The launch args `task staff` gives a role that does not write. A Claude seat launched with them counts as read-only
-/// (`launched_read_only`), whatever its name says. A Codex seat is read-only by its role only, when the core staffed it
-/// (`ledger::take_staffed`): Codex's read-only sandbox also blocks the core's socket (measured with `codex sandbox` on
-/// codex-cli 0.161.0), so it starts in `workspace-write` to reach the core, and its brief says not to edit.
-/// shortcut: Claude's shell and a staffed Codex can still write; upgrade to a read-only sandbox profile that keeps the
-/// socket when seats must be held to it.
+/// The launch args `task staff` gives a role that does not write: Claude without its edit tools, first, so a launch
+/// with them counts as read-only (`launched_read_only`), whatever its name says. Codex gets none: a Codex seat is
+/// read-only by its role only, when the core staffed it (`ledger::take_staffed`).
+/// shortcut: what a read-only seat does with its shell (Claude's, and all of a staffed Codex's) is its brief's word,
+/// not enforced; upgrade to a read-only sandbox that still reaches the core when seats must be held to it.
 pub fn read_only_args(kind: AgentKind) -> Vec<String> {
     match kind {
         AgentKind::Claude => vec!["--disallowedTools".into(), CLAUDE_EDIT_TOOLS.into()],
-        AgentKind::Codex => vec!["--sandbox".into(), "workspace-write".into()],
         _ => vec![],
     }
 }
 const CLAUDE_EDIT_TOOLS: &str = "Edit,Write,MultiEdit,NotebookEdit";
 
-/// Whether a launch of `kind` with `args` carries the read-only restriction (`read_only_args`).
+/// Whether a launch of `kind` with `args` carries the read-only restriction (`read_only_args`) as its first two
+/// arguments: later ones may be text after a `--` that Claude never reads as its options.
 pub fn launched_read_only(kind: AgentKind, args: &[String]) -> bool {
-    match kind {
-        AgentKind::Claude => args.windows(2).any(|w| {
-            w[0] == "--disallowedTools"
+    match (kind, args) {
+        (AgentKind::Claude, [flag, tools, ..]) => {
+            flag == "--disallowedTools"
                 && CLAUDE_EDIT_TOOLS
                     .split(',')
-                    .all(|t| w[1].split([',', ' ']).any(|x| x.trim() == t))
-        }),
+                    .all(|t| tools.split([',', ' ']).any(|x| x.trim() == t))
+        }
         _ => false,
     }
 }

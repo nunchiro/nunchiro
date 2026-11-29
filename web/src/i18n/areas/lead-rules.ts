@@ -100,7 +100,7 @@ export const en = {
   'lead.rules.seatsGone': '“Live seats” is gone.',
   'lead.rules.seatsGoneText': 'There is no number of seats to set. How much runs at once comes from one writer per task.',
   'lead.note.refused': 'Refused by Nunchiro. {name}',
-  'lead.rules.writersNote': 'One per task. A second writing seat on the same task is refused. Scouts and reviewers only read, and are not limited.',
+  'lead.rules.writersNote': 'One per task. A second writing seat on the same task is refused. Scouts and reviewers are not limited; they are told to only read (Claude loses its edit tools; the rest is their instruction).',
   'lead.rules.writersOn': 'Enforced by Nunchiro',
   'lead.rules.advanced': 'Advanced',
   'lead.rules.safety': 'Safety limit: {n} live task seats in this project at once (seats on its tasks, and its leads). A stop against runaway loops, not a speed setting.',

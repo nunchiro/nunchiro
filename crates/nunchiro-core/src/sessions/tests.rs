@@ -10928,7 +10928,7 @@ fn merge_yes_while_the_lead_is_down_reaches_its_resumed_seat() {
 /// resumed writer is refused while the builder lives.
 #[test]
 fn a_resumed_reviewer_stays_read_only_beside_the_live_builder() {
-    let (mut core, mut launches, [builder, reviewer, writer, _]) = family("resume-reviewer");
+    let (mut core, mut launches, [builder, reviewer, writer, fourth]) = family("resume-reviewer");
     let ledger = crate::ledger::Ledger::open(&core.home);
     let (task, _) = ledger
         .make(&core.home, Some("main"), "Tax in cents", &[], false, 1)
@@ -10991,6 +10991,37 @@ fn a_resumed_reviewer_stays_read_only_beside_the_live_builder() {
     // A seat that wrote is a writer when resumed: refused while the builder runs.
     let no = resume(&mut core, &writer, false).unwrap_err();
     assert!(no.contains("One writer per task"), "{no}");
+    // A Claude reviewer's resume with no arguments gets its read-only arguments back, first.
+    let conversation = store::new_id().unwrap();
+    let prior = fourth.id.clone();
+    let meta = &mut core.entries.get_mut(&prior).unwrap().meta;
+    meta.kind = AgentKind::Claude;
+    meta.agent_session_id = Some(conversation.clone());
+    ledger
+        .seat_as(&task.id, &prior, "review-tax", None, 3, &|_| false, true)
+        .unwrap();
+    let gate = core.resume_gate(
+        &StartSession {
+            account: None,
+            kind: AgentKind::Claude,
+            project: core.home.clone(),
+            worktree: false,
+            label: String::new(),
+            args: vec!["--x".into()],
+            model: None,
+            effort: None,
+            resume: Some(conversation),
+        },
+        &core.home.clone(),
+    );
+    assert_eq!(
+        gate.unwrap().map(|s| s.args),
+        Some(vec![
+            "--disallowedTools".to_string(),
+            "Edit,Write,MultiEdit,NotebookEdit".into(),
+            "--x".into()
+        ])
+    );
     end_family(core, launches);
 }
 /// Look 1117 v13 B N13-S2-1: a task card its lead put in the needs-decision column while a seat waits for the lead

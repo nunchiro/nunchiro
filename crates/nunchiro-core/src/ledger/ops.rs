@@ -1019,9 +1019,8 @@ pub(crate) fn serve(
             let session = ask.session.as_deref().ok_or("requires a session id")?;
             let (label, cwd) = lock()?.seat_place(session, &task.place)?;
             // A seat is read-only only when its launch is, or when the core staffed it from a role that does not write:
-            // never by its name alone (`roles::launched_read_only`, `take_staffed`).
-            let read_only = lock()?.launched_read_only(session)
-                || (!crate::roles::of(&home, &label).1 && take_staffed(&task.id, &label, now));
+            // never by its name alone. One already seated keeps the flag its start recorded.
+            let read_only = lock()?.seat_read_only(&task, session, &label, now);
             let writes = crate::roles::of(&home, &label).1 || !read_only;
             if !writes && leads_it(&task, session)? {
                 return Err(format!(

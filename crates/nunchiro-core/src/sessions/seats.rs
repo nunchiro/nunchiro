@@ -37,6 +37,29 @@ impl Sessions {
             note,
         );
     }
+    /// Whether `id`, assigned to `task` under `label`, is a read-only seat: the flag its start recorded when it already
+    /// sits there; else its launch (`launched_read_only`), or the core's staffing of a Codex role with the args it
+    /// started with (`ledger::take_staffed`). Never by its name alone.
+    pub(crate) fn seat_read_only(
+        &self,
+        task: &crate::ledger::Task,
+        id: &str,
+        label: &str,
+        now: u64,
+    ) -> bool {
+        if let Some(seat) = task.seats.iter().find(|s| s.session == id) {
+            return !seat.writes;
+        }
+        let Some(e) = self.entries.get(id) else {
+            return false;
+        };
+        let reviews = !crate::roles::of(&self.home, label).1;
+        self.launched_read_only(id)
+            || reviews
+                && e.args.as_deref().is_some_and(|args| {
+                    crate::ledger::take_staffed(&task.id, label, e.meta.kind, args, now)
+                })
+    }
     /// Whether this session's launch held it to reading (`roles::launched_read_only`); a launch the core no longer
     /// knows (a restored or resumed run) counts as one that writes.
     pub(crate) fn launched_read_only(&self, id: &str) -> bool {

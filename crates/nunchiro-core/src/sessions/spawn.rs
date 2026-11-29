@@ -15,8 +15,8 @@ impl Sessions {
             .collect()
     }
     /// One writer per task across a resume (`Sessions::start`, before `spawn`). A resumed reviewer stays one: when every
-    /// seat its earlier runs held was read-only, its read-only args come back (the window's Resume and a restart pass
-    /// none). A resumed writer takes its seat back, so not while the task has another live writer. The start to spawn
+    /// seat its earlier runs held was read-only, its read-only args come back first (the window's Resume and a restart
+    /// pass none). A resumed writer takes its seat back, so not while the task has another live writer. The start to spawn
     /// instead of `start`, when its args were put back.
     pub(super) fn resume_gate(
         &mut self,
@@ -29,15 +29,14 @@ impl Sessions {
         let prior = self.prior_runs(start, project);
         let ledger = crate::ledger::Ledger::open(&self.home);
         let held = ledger.seats_read_only(&prior);
-        let restored =
-            (held && !crate::roles::launched_read_only(start.kind, &start.args)).then(|| {
-                let mut args = start.args.clone();
-                args.extend(crate::roles::read_only_args(start.kind));
-                StartSession {
-                    args,
-                    ..start.clone()
-                }
-            });
+        // First, as `launched_read_only` reads them (Codex has none: its seat stays read-only by its earlier seats).
+        let back = crate::roles::read_only_args(start.kind);
+        let put_back =
+            held && !back.is_empty() && !crate::roles::launched_read_only(start.kind, &start.args);
+        let restored = put_back.then(|| StartSession {
+            args: [back, start.args.clone()].concat(),
+            ..start.clone()
+        });
         let resumed = restored.as_ref().unwrap_or(start);
         let read_only = held || crate::roles::launched_read_only(resumed.kind, &resumed.args);
         let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());

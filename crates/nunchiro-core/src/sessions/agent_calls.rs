@@ -569,8 +569,9 @@ impl Sessions {
         let label = &launch.start.label;
         let read_only = crate::roles::launched_read_only(launch.start.kind, &launch.start.args)
             || in_task.is_some_and(|(t, _)| {
+                let (kind, args) = (launch.start.kind, &launch.start.args);
                 !crate::roles::of(&self.home, label).1
-                    && crate::ledger::take_staffed(&t.id, label, queue::now_ms())
+                    && crate::ledger::take_staffed(&t.id, label, kind, args, queue::now_ms())
             });
         let Some((task, cwd)) = in_task else {
             return Ok(read_only);

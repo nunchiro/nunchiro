@@ -363,9 +363,8 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         .to_string();
     let (builder_token, reviewer_token) = (token_of(&home, &builder), token_of(&home, &reviewer));
 
-    // A Codex Reviewer is read-only by its role, not by its sandbox (Codex's read-only sandbox blocks the core): the
-    // core staffs it beside the live builder, in workspace-write, and it records a verdict. A hand start of the same
-    // name is a writer, refused.
+    // A Codex Reviewer is read-only by its role (its launch cannot say so): the core staffs it beside the live builder,
+    // with no extra args, and it records a verdict. A hand start of the same name is a writer, refused.
     let role = json!({"name":"Codex reviewer","job":"Reviews. Edits nothing.","kind":"codex","writes":false});
     let saved = raw(
         &home,
@@ -377,11 +376,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         &lead,
         json!({"operation":"staff","id":"t1","text":"codex reviewer"}),
     );
-    assert_eq!(
-        staff["Ok"]["session"]["args"],
-        json!(["--sandbox", "workspace-write"]),
-        "{staff}"
-    );
+    assert_eq!(staff["Ok"]["session"]["args"], json!([]), "{staff}");
     let started = raw(
         &home,
         &lead,
@@ -399,7 +394,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     let hand = raw(
         &home,
         &lead,
-        json!({"op":"start","session":{"account":null,"kind":"codex","project":wt,"worktree":false,"label":staff["Ok"]["session"]["label"],"args":["--sandbox","workspace-write"],"model":null,"effort":null,"resume":null}}),
+        json!({"op":"start","session":{"account":null,"kind":"codex","project":wt,"worktree":false,"label":staff["Ok"]["session"]["label"],"args":[],"model":null,"effort":null,"resume":null}}),
     );
     assert!(
         hand["Err"]
@@ -579,6 +574,28 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         .as_str()
         .unwrap_or_else(|| panic!("{second}"))
         .to_string();
+    // The staffed Claude Reviewer leaves no note behind: a hand start of its name with no read-only launch is a
+    // writer, and so is one whose restriction comes after a `--` (no option then), both refused beside the builder.
+    for args in [
+        json!([]),
+        json!([
+            "--",
+            "--disallowedTools",
+            "Edit,Write,MultiEdit,NotebookEdit"
+        ]),
+    ] {
+        let hand = raw(
+            &home,
+            &lead,
+            json!({"op":"start","session":{"account":null,"kind":"claude","project":wt,"worktree":false,"label":staff["Ok"]["session"]["label"],"args":args,"model":null,"effort":null,"resume":null}}),
+        );
+        assert!(
+            hand["Err"]
+                .as_str()
+                .is_some_and(|e| e.contains("One writer per task")),
+            "{args}: {hand}"
+        );
+    }
     let t = tasks(&task(&lead, json!({"operation":"show","id":"t1"}))).remove(0);
     let seat2 = t["seats"]
         .as_array()

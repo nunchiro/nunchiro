@@ -182,8 +182,8 @@ pub(crate) fn staff_plan(
 
 /// Before anything starts: one writer per task (the user's own `task staff` starts with no lead check, and a seat on a
 /// task with no worktree is seated only after it starts, `seat_up`) and the hidden safety limit, for the lead's staffing
-/// and the core's alike. A role that does not write is noted as staffed: its seat counts as read-only by the role when
-/// it starts (`take_staffed`).
+/// and the core's alike. A Codex role that does not write is noted as staffed: its seat counts as read-only by the role
+/// when it starts with the planned args (`take_staffed`); a Claude one is read-only by its launch.
 fn seat_gates(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     ledger: &Ledger,
@@ -199,9 +199,14 @@ fn seat_gates(
         one_writer(task, &live)?;
     }
     under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
-    if !role.writes {
+    if !role.writes && role.kind == crate::api::AgentKind::Codex {
         let name = crate::roles::seat_name(&role.name, &task.title);
-        staffed(&task.id, &name, crate::queue::now_ms());
+        staffed(
+            &task.id,
+            &name,
+            crate::roles::read_only_args(role.kind),
+            crate::queue::now_ms(),
+        );
     }
     Ok(())
 }

@@ -284,32 +284,48 @@ fn a_seat_is_read_only_by_its_launch_and_a_resume_keeps_one_writer() {
         &read_only_args(AgentKind::Claude)
     ));
     assert!(!launched_read_only(AgentKind::Claude, &[]));
-    // Codex's read-only sandbox blocks the core's socket: its launch never makes it read-only (it starts in
-    // workspace-write); only the core's staffing from a role that does not write does, once.
-    assert_eq!(
-        read_only_args(AgentKind::Codex),
-        ["--sandbox", "workspace-write"]
-    );
-    assert!(!launched_read_only(
-        AgentKind::Codex,
-        &read_only_args(AgentKind::Codex)
-    ));
+    // A Codex launch never makes a seat read-only: only the core's staffing of a Codex role that does not write does,
+    // once, for a Codex start with exactly the planned args.
+    assert!(read_only_args(AgentKind::Codex).is_empty());
     assert!(!launched_read_only(
         AgentKind::Codex,
         &["-s".into(), "read-only".into()]
     ));
-    staffed("t-ro", "Reviewer · keys", 1_000);
-    assert!(!take_staffed("t-ro", "Reviewer · other", 2_000));
-    assert!(take_staffed("t-ro", "Reviewer · keys", 2_000));
+    let (codex, claude) = (AgentKind::Codex, AgentKind::Claude);
+    staffed("t-ro", "Reviewer · keys", vec![], 1_000);
+    assert!(!take_staffed("t-ro", "Reviewer · other", codex, &[], 2_000));
     assert!(
-        !take_staffed("t-ro", "Reviewer · keys", 3_000),
+        !take_staffed("t-ro", "Reviewer · keys", claude, &[], 2_000),
+        "a Claude start"
+    );
+    assert!(
+        !take_staffed("t-ro", "Reviewer · keys", codex, &["-s".into()], 2_000),
+        "other args"
+    );
+    assert!(take_staffed("t-ro", "Reviewer · keys", codex, &[], 2_000));
+    assert!(
+        !take_staffed("t-ro", "Reviewer · keys", codex, &[], 3_000),
         "taken once"
     );
-    staffed("t-ro", "Reviewer · keys", 1_000);
+    // One note per task and name: a second staffing replaces the first.
+    staffed("t-ro", "Reviewer · keys", vec![], 4_000);
+    staffed("t-ro", "Reviewer · keys", vec![], 5_000);
+    assert!(take_staffed("t-ro", "Reviewer · keys", codex, &[], 6_000));
+    assert!(!take_staffed("t-ro", "Reviewer · keys", codex, &[], 6_000));
+    staffed("t-ro", "Reviewer · keys", vec![], 1_000);
     assert!(
-        !take_staffed("t-ro", "Reviewer · keys", 1_000 + 11 * 60_000),
+        !take_staffed("t-ro", "Reviewer · keys", codex, &[], 1_000 + 11 * 60_000),
         "ten minutes at most"
     );
+    // Claude's restriction counts only as its first two arguments: after a `--` it is no option.
+    let after_dashes: Vec<String> = [
+        "--",
+        "--disallowedTools",
+        "Edit,Write,MultiEdit,NotebookEdit",
+    ]
+    .map(String::from)
+    .into();
+    assert!(!launched_read_only(claude, &after_dashes));
     assert!(!launched_read_only(
         AgentKind::Claude,
         &["--disallowedTools".into(), "Edit".into()]

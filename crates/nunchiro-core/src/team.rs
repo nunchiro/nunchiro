@@ -1395,11 +1395,12 @@ pub(crate) fn open_seat(
         && let Some(line) = team.resume_note(&mate.id, mode)
     {
         sessions.prompt_as_user(&session.id, line)?;
+        team.briefed(&mate.id, mode);
     }
     match (&start.resume, task) {
         (None, _) => {
+            sessions.prompt_as_user(&session.id, prompt)?;
             team.briefed(&mate.id, mode);
-            sessions.prompt_as_user(&session.id, prompt)?
         }
         (Some(_), Some(task)) => sessions.prompt_as_user(&session.id, task_note(task))?,
         (Some(_), None) => {}

@@ -2222,7 +2222,10 @@ fn a_resume_in_another_mode_gets_the_current_send_rule() {
         "{line}"
     );
     // Kept only once the line was delivered: until then it is said again.
-    assert!(team.resume_note(&id, Mode::FullShell).is_some(), "not yet delivered");
+    assert!(
+        team.resume_note(&id, Mode::FullShell).is_some(),
+        "not yet delivered"
+    );
     team.briefed(&id, Mode::FullShell);
     assert_eq!(team.resume_note(&id, Mode::FullShell), None, "said once");
     let back = team

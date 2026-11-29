@@ -19,10 +19,11 @@ import './outbox.css';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const UNDO_MS = 10_000; // outbox.rs UNDO_MS
 // Shown in this order; the core refuses any other key (outbox.rs `check`). Bodies go in the text block.
-const FIELDS = ['to', 'cc', 'bcc', 'subject', 'summary', 'startTime', 'endTime', 'timeZone', 'location', 'calendarId', 'replyThreadId'];
+const FIELDS = ['from', 'to', 'cc', 'bcc', 'replyTo', 'subject', 'summary', 'startTime', 'endTime', 'timeZone', 'location', 'calendarId', 'replyThreadId'];
 const BODIES = ['body', 'description'];
 const opOf = (tool: string) => tool.split('__').pop() ?? tool;
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
+type File = { bytes?: number; draft?: boolean };
 
 export function OutboxCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
   const ask = d.owner?.type === 'outward' ? d.owner : null;
@@ -75,6 +76,12 @@ export function OutboxCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
         <b>{title}</b>
         <span className="obx-kind">{t(event ? 'outbox.card.kindEvent' : 'outbox.card.kindMail')}</span>
       </div>
+      {/* A send command's card (send_command.rs `call`): the command exactly as it runs, every flag included. */}
+      {typeof a.command === 'string' && (
+        <pre className="obx-body obx-cmd" aria-label={t('outbox.card.command')}>
+          {plain(a.command)}
+        </pre>
+      )}
       <dl className="obx-fields">
         {FIELDS.filter((k) => k in a).map((k) => (
           <div key={k} className="obx-row">
@@ -82,6 +89,24 @@ export function OutboxCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
             <dd>{value(a[k])}</dd>
           </div>
         ))}
+        {Array.isArray(a.headers) && (
+          <div className="obx-row">
+            <dt>{t('outbox.field.headers')}</dt>
+            <dd>{list(a.headers).map((h, i) => <div key={i}>{plain(h)}</div>)}</dd>
+          </div>
+        )}
+        {typeof a.files === 'object' && a.files !== null && (
+          <div className="obx-row">
+            <dt>{t('outbox.field.files')}</dt>
+            <dd>
+              {Object.entries(a.files as Record<string, File>).map(([path, f]) => (
+                <div key={path} className="obx-file">
+                  {plain(path)} · {t('outbox.card.bytes', { n: Number(f.bytes ?? 0) })} · {t(f.draft ? 'outbox.card.draftFile' : 'outbox.card.attachment')}
+                </div>
+              ))}
+            </dd>
+          </div>
+        )}
       </dl>
       {body && (
         <>

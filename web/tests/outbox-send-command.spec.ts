@@ -66,5 +66,5 @@ test('outbox_send_command_card: the command line, every file, Bcc, Reply-To, Fro
   await expect(fields).toContainText('back@evil.test');
   await expect(fields).toContainText('me@example.com');
   await expect(fields).toContainText('X-Mailer: something');
-  await expect(box.locator('.obx-body')).toContainText('Tuesday works.');
+  await expect(box.locator('.obx-body:not(.obx-cmd)')).toContainText('Tuesday works.');
 });

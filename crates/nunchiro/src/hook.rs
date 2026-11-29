@@ -188,7 +188,35 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
             .cloned()
             .chain(send_command::configured(home))
             .collect();
-        if send_command::is_send(command, &commands) {
+        let program = send_command::sent_by(command, &commands);
+        // The program sits where this conversation can write: what it does could change after the card.
+        if let Some(dir) =
+            program.and_then(|p| send_command::writable(p, &grants.granted, cwd.as_deref()))
+        {
+            let out = hook_output(
+                "deny",
+                &format!(
+                    "Home seat: this send command sits in {}, a folder this conversation can write, so it cannot send through a card; the user can name one kept outside the folders you work in",
+                    dir.display()
+                ),
+            );
+            println!("{out}");
+            std::process::exit(0);
+        }
+        if program.is_none()
+            && let Some(p) = send_command::other_spelling(command, &commands)
+        {
+            let out = hook_output(
+                "deny",
+                &format!(
+                    "Home seat: use the full path {} as the first word of one plain command (then a full path to the draft), which asks the user on an Outbox card",
+                    p.display()
+                ),
+            );
+            println!("{out}");
+            std::process::exit(0);
+        }
+        if program.is_some() {
             let sock = home.join("core.sock");
             let token = env::var("NUNCHIRO_TOKEN").unwrap_or_default();
             let out = match send_command::call(command) {

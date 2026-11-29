@@ -36,6 +36,8 @@ pub struct Shown {
     pub bcc: Vec<String>,
     pub subject: String,
     pub body: String,
+    /// A send command's card: the command line exactly as it runs.
+    pub command: String,
     /// An event's `startTime` and `endTime`, as given.
     pub start: String,
     pub end: String,
@@ -216,12 +218,16 @@ pub fn check(tool: &str, args: &Value) -> Result<Shown, String> {
     Ok(shown)
 }
 
-/// A send command's card (`send_command::call`): the command, its files' hashes and the draft it sends, shown as a mail.
+/// A send command's card (`send_command::call`): the command line as run, the program's and every file's hash (and each
+/// file's size), and the one draft whole, shown as a mail.
 fn command(args: &Value) -> Result<Shown, String> {
     let map = args
         .as_object()
         .ok_or("the arguments must be one JSON object")?;
-    const KEYS: [&str; 6] = ["command", "files", "to", "cc", "subject", "body"];
+    const KEYS: [&str; 11] = [
+        "command", "program", "files", "to", "cc", "bcc", "from", "replyTo", "subject", "headers",
+        "body",
+    ];
     if let Some(key) = map.keys().find(|k| !KEYS.contains(&k.as_str())) {
         return Err(format!("`{key}` is not shown on a send command's card"));
     }
@@ -229,23 +235,58 @@ fn command(args: &Value) -> Result<Shown, String> {
         map.get(key)
             .ok_or_else(|| format!("a send command's card needs `{key}`"))
     };
-    one_line("command", get("command")?, 2000)?;
-    for (path, sha) in get("files")?
+    let hash = |key: &str, v: &Value| match v.as_str() {
+        Some(h) if h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()) => Ok(()),
+        _ => Err(format!("`{key}` needs each file's sha256")),
+    };
+    let program = get("program")?;
+    one_line("program", &program["path"], 1000)?;
+    hash("program", &program["sha256"])?;
+    if program.as_object().is_none_or(|o| o.len() != 2) {
+        return Err("`program` is its path and sha256 only".into());
+    }
+    for (path, f) in get("files")?
         .as_object()
-        .ok_or("`files` must be an object")?
+        .ok_or("`files` lists each file with its sha256, size and whether it is the draft")?
     {
         one_line("files", &Value::String(path.clone()), 1000)?;
-        one_line("files", sha, 64)?;
+        hash("files", &f["sha256"])?;
+        if !(f["bytes"].is_u64()
+            && f["draft"].is_boolean()
+            && f.as_object().is_some_and(|o| o.len() == 3))
+        {
+            return Err(
+                "`files` lists each file with its sha256, size and whether it is the draft".into(),
+            );
+        }
+    }
+    let list = |key: &str| {
+        map.get(key)
+            .map(|v| addresses(key, v))
+            .transpose()
+            .map(Option::unwrap_or_default)
+    };
+    for key in ["from", "replyTo"] {
+        list(key)?;
+    }
+    for h in map
+        .get("headers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        one_line("headers", h, 1000)?;
+    }
+    if map.get("headers").is_some_and(|h| !h.is_array()) {
+        return Err("`headers` must be a list of header lines".into());
     }
     let shown = Shown {
         kind: "mail",
         op: "send_command".into(),
+        command: one_line("command", get("command")?, 2000)?,
         to: addresses("to", get("to")?)?,
-        cc: map
-            .get("cc")
-            .map(|v| addresses("cc", v))
-            .transpose()?
-            .unwrap_or_default(),
+        cc: list("cc")?,
+        bcc: list("bcc")?,
         subject: one_line("subject", get("subject")?, SUBJECT_MAX)?,
         body: map
             .get("body")

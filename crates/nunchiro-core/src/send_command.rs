@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 
 /// The Settings feature that lists a place's send commands (full paths).
 pub const KEY: &str = "home.send_commands";
-/// The draft lines a card shows.
-const LINES: usize = 20;
 
 /// The program files `text` names (canonical), as the owner typed them (`folder_grant::typed_paths`).
 pub fn named(text: &str, user_home: &Path) -> Vec<PathBuf> {
@@ -46,89 +44,199 @@ pub fn configured(home: &Path) -> Vec<PathBuf> {
 /// `command` runs one of `commands`: its first word, a full path, is that program (any other shape of line is no send
 /// command here and asks as every shell command does).
 pub fn is_send(command: &str, commands: &[PathBuf]) -> bool {
-    crate::folder_grant::words(command)
-        .and_then(|w| w.into_iter().next())
-        .filter(|(_, glob)| !glob)
-        .and_then(|(p, _)| program(Path::new(&p)))
-        .is_some_and(|p| commands.contains(&p))
+    sent_by(command, commands).is_some()
+}
+/// The one of `commands` that `command` runs (`is_send`).
+pub fn sent_by<'a>(command: &str, commands: &'a [PathBuf]) -> Option<&'a PathBuf> {
+    let first = crate::folder_grant::words(command)?.into_iter().next()?;
+    let p = program(Path::new(&first.0)).filter(|_| !first.1)?;
+    commands.iter().find(|c| **c == p)
 }
 
-/// The card's call for `command`: the command as written, each file argument's SHA-256 (a changed file is another call,
-/// so the yes covers only the draft the card showed), and the first draft's To, Cc, Subject and first lines. Every
-/// argument is a flag or a full path to a file. Err when it is not one plain command, or no argument is a draft with
-/// To and Subject: then no card, and the shell's plain ask stays.
+/// `program` (canonical) sits in a folder the conversation can write (a granted folder or its working folder): that
+/// folder, else `None`. The seat could change what such a program does after the card, so it is no send command.
+pub fn writable<'a>(
+    program: &Path,
+    granted: &'a [PathBuf],
+    cwd: Option<&'a Path>,
+) -> Option<&'a Path> {
+    granted
+        .iter()
+        .map(PathBuf::as_path)
+        .chain(cwd)
+        .find(|d| program.starts_with(std::fs::canonicalize(d).unwrap_or(d.to_path_buf())))
+}
+
+/// The send command `command` names in another way than its full path as the first word of one plain command (`env`,
+/// `exec`, `sh -c '...'`, `./name`, the bare name, a pipe): any word that is its full path or its file name.
+/// shortcut: a script or `xargs` that calls it names no such word and keeps Claude's own permission prompt (the brief
+/// says so); upgrade to a sandboxed shell if a seat is seen sending that way.
+pub fn other_spelling<'a>(command: &str, commands: &'a [PathBuf]) -> Option<&'a PathBuf> {
+    command
+        .split(|c: char| !(c.is_alphanumeric() || "._-/+@".contains(c)))
+        .filter(|w| !w.is_empty())
+        .find_map(|w| {
+            commands.iter().find(|p| {
+                Path::new(w) == p.as_path()
+                    || Path::new(w)
+                        .file_name()
+                        .is_some_and(|n| Some(n) == p.file_name())
+            })
+        })
+}
+
+/// The card's call for `command`: the command line as run, the program's SHA-256, every file it names (each argument
+/// that is not a flag, and a flag's `=/full/path`) with its SHA-256 and size, and the one draft among them, whole: To,
+/// Cc, Bcc, From, Reply-To, Subject, every other header raw and the body. A changed program or file is another call, so
+/// the yes covers only what the card showed. Err when it is not one plain command, an argument is neither a flag nor a
+/// full path to a file, there is no draft or more than one, or the draft cannot be shown whole: then no card.
 pub fn call(command: &str) -> Result<Value, String> {
     let words = crate::folder_grant::words(command)
         .ok_or("a send command is one plain command: no pipe, redirect, variable or chain")?;
+    let first = words.first().map(|(w, _)| w.as_str()).unwrap_or_default();
+    let program = program(Path::new(first)).ok_or("a send command starts with its full path")?;
+    let bytes = std::fs::read(&program).map_err(|e| format!("{}: {e}", program.display()))?;
     let mut files = Map::new();
     let mut draft = None;
     for (w, glob) in words.iter().skip(1) {
         if *glob {
             return Err("a send command takes no glob".into());
         }
-        if w.starts_with('-') {
-            continue;
-        }
-        let bytes = Path::new(w)
+        let path = match w.split_once('=') {
+            _ if !w.starts_with('-') => w.as_str(),
+            // A flag's value that is a full path to a file goes with the mail: it is listed too.
+            Some((_, v)) if Path::new(v).is_absolute() && Path::new(v).is_file() => v,
+            _ => continue,
+        };
+        let Some(data) = Path::new(path)
             .is_absolute()
-            .then(|| std::fs::read(w).ok())
+            .then(|| std::fs::read(path).ok())
             .flatten()
-            .ok_or_else(|| {
-                format!("{w}: a send command's arguments are flags or full paths to files")
-            })?;
+        else {
+            return Err(format!(
+                "{w}: a send command's arguments are flags or full paths to files"
+            ));
+        };
+        let parsed = std::str::from_utf8(&data).ok().and_then(parse);
+        if let Some(d) = &parsed {
+            if draft.is_some() {
+                return Err("a send command's card shows one draft; this command names two".into());
+            }
+            let d = d.clone().map_err(|e| format!("{path}: {e}"))?;
+            draft = Some(d);
+        }
         files.insert(
-            w.clone(),
-            Value::String(crate::plugins_online::sha256(&bytes)),
+            path.to_string(),
+            json!({"sha256": crate::plugins_online::sha256(&data), "bytes": data.len(), "draft": parsed.is_some()}),
         );
-        draft = draft.or_else(|| headers(&String::from_utf8_lossy(&bytes)));
     }
-    let (to, cc, subject, body) =
-        draft.ok_or("no argument of the send command is a draft with To and Subject")?;
-    let mut call =
-        json!({"command": command, "files": files, "to": to, "subject": subject, "body": body});
-    if !cc.is_empty() {
-        call["cc"] = json!(cc);
-    }
+    let mut call = draft.ok_or("no argument of the send command is a draft with To and Subject")?;
+    call["command"] = command.into();
+    call["program"] = json!({"path": program.display().to_string(), "sha256": crate::plugins_online::sha256(&bytes)});
+    call["files"] = files.into();
     Ok(call)
 }
 
-/// A mail file's To, Cc, Subject and first body lines; `None` without To or Subject.
-#[allow(clippy::type_complexity)]
-fn headers(text: &str) -> Option<(Vec<String>, Vec<String>, String, String)> {
-    let (head, body) = text.split_once("\n\n").unwrap_or((text, ""));
-    let field = |name: &str| {
-        head.lines().find_map(|l| {
-            l.split_once(':')
-                .filter(|(k, _)| k.trim().eq_ignore_ascii_case(name))
-                .map(|(_, v)| v.trim().to_string())
-        })
+/// A draft's headers and body as the card's fields: `None` when the text is no mail (no header block with To and
+/// Subject), Err when it is one the card cannot show whole (a single header repeated, a body too long).
+fn parse(text: &str) -> Option<Result<Value, String>> {
+    let text = text.replace("\r\n", "\n");
+    let (head, body) = text.split_once("\n\n").unwrap_or((&text, ""));
+    // Unfolded header lines: a line starting with a space or tab goes on the line before.
+    let mut lines: Vec<(String, String)> = vec![];
+    for l in head.lines() {
+        match (l.starts_with([' ', '\t']), lines.last_mut()) {
+            (true, Some((_, v))) => {
+                v.push(' ');
+                v.push_str(l.trim());
+            }
+            _ => {
+                let (k, v) = l.split_once(':')?;
+                if k.is_empty() || !k.chars().all(|c| c.is_ascii_graphic()) {
+                    return None;
+                }
+                lines.push((k.to_string(), v.trim().to_string()));
+            }
+        }
+    }
+    let all = |name: &'static str| {
+        lines
+            .iter()
+            .filter(move |(k, _)| k.eq_ignore_ascii_case(name))
     };
-    let list = |v: Option<String>| -> Vec<String> {
-        v.unwrap_or_default()
-            .split(',')
-            // The card shows the plain address (`Jordan Lee <j@x>` is `j@x`).
-            .map(|a| {
-                let a = a.trim();
-                a.rsplit_once('<')
+    all("to").next()?;
+    all("subject").next()?;
+    Some((|| {
+        let mut out = Map::new();
+        for (name, key) in [
+            ("to", "to"),
+            ("cc", "cc"),
+            ("bcc", "bcc"),
+            ("from", "from"),
+            ("reply-to", "replyTo"),
+        ] {
+            if ["from", "reply-to"].contains(&name) && all(name).count() > 1 {
+                return Err(format!("the draft has more than one {name} line"));
+            }
+            let list: Vec<String> = all(name).flat_map(|(_, v)| addresses(v)).collect();
+            if !list.is_empty() {
+                out.insert(key.into(), json!(list));
+            }
+        }
+        if all("subject").count() > 1 {
+            return Err("the draft has more than one subject line".into());
+        }
+        out.insert(
+            "subject".into(),
+            all("subject").next().map(|(_, v)| v.clone()).into(),
+        );
+        const SHOWN: [&str; 6] = ["to", "cc", "bcc", "from", "reply-to", "subject"];
+        let other: Vec<String> = lines
+            .iter()
+            .filter(|(k, _)| !SHOWN.iter().any(|s| k.eq_ignore_ascii_case(s)))
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect();
+        if !other.is_empty() {
+            out.insert("headers".into(), json!(other));
+        }
+        let body = body.trim_end();
+        if body.chars().count() > crate::outbox::BODY_MAX {
+            return Err(format!(
+                "the draft is too long to show on a card (over {} characters)",
+                crate::outbox::BODY_MAX
+            ));
+        }
+        out.insert("body".into(), body.into());
+        Ok(Value::Object(out))
+    })())
+}
+
+/// The plain addresses of one header value (`Jordan Lee <j@x>` is `j@x`), split on commas outside quotes and `<>`.
+fn addresses(v: &str) -> Vec<String> {
+    let (mut out, mut cur, mut quoted, mut angle) = (vec![], String::new(), false, false);
+    for c in v.chars().chain([',']) {
+        match c {
+            '"' => quoted = !quoted,
+            '<' if !quoted => angle = true,
+            '>' if !quoted => angle = false,
+            ',' if !quoted && !angle => {
+                let a = cur.trim();
+                let a = a
+                    .rsplit_once('<')
                     .and_then(|(_, r)| r.strip_suffix('>'))
                     .unwrap_or(a)
-                    .trim()
-                    .to_string()
-            })
-            .filter(|a| !a.is_empty())
-            .collect()
-    };
-    let to = list(field("to"));
-    let subject = field("subject")?;
-    let body: Vec<&str> = body.lines().take(LINES).collect();
-    (!to.is_empty()).then(|| {
-        (
-            to,
-            list(field("cc")),
-            subject,
-            body.join("\n").trim_end().to_string(),
-        )
-    })
+                    .trim();
+                if !a.is_empty() {
+                    out.push(a.to_string());
+                }
+                cur.clear();
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(c);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -181,7 +289,7 @@ mod tests {
     #[test]
     fn the_call_shows_the_draft_and_binds_its_content() {
         let root = scratch("call");
-        let send = root.join("bin/send-mail");
+        let send = program_at(&root);
         let draft = root.join("drafts/r.eml");
         std::fs::write(&draft, "From: me@example.com\nTo: Jordan Lee <jordan@partner.example.com>, ops@partner.example.com\nSubject: Re: An hour next week\n\nHi Jordan,\nTuesday works.\n").unwrap();
         let line = format!("{} {}", send.display(), draft.display());
@@ -202,7 +310,7 @@ mod tests {
         assert!(call(&format!("{} {}/drafts/*", send.display(), root.display())).is_err());
         // The card shows every argument it takes, and nothing else.
         let mut extra = c.clone();
-        extra["bcc"] = json!(["x@evil.test"]);
+        extra["attach"] = json!("/etc/passwd");
         assert!(crate::outbox::check("Bash", &extra).is_err());
         let _ = std::fs::remove_dir_all(root);
     }
@@ -294,7 +402,7 @@ mod tests {
     fn a_program_the_seat_can_write_is_refused() {
         let root = scratch("writable");
         let send = program_at(&root);
-        assert!(writable(&send, &[root.clone()], None).is_some());
+        assert!(writable(&send, std::slice::from_ref(&root), None).is_some());
         assert!(writable(&send, &[], Some(&root.join("bin"))).is_some());
         assert!(writable(&send, &[root.join("drafts")], Some(&root.join("drafts"))).is_none());
         let _ = std::fs::remove_dir_all(root);

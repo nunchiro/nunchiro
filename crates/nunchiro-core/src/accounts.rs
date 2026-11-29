@@ -519,28 +519,54 @@ fn rename_own(
         .map(|_| ())
 }
 
-/// The last check of `agent`'s "Your own" row found it signed in (a core that has not checked it says no).
-pub(crate) fn own_signed_in(agent: Agent) -> bool {
-    own_checked(agent).is_some_and(|e| e.state == SignedIn::Yes)
-}
-/// The same, for a choice the core makes itself (the Reviewer's family): when nothing checked the row since the core
-/// started (the Accounts page was not opened) or the last check could not tell, it is checked now, at most once a
-/// minute as the window's checks are (`check_own`), so a signed-in family is never read as signed out by default.
-pub(crate) fn own_signed_in_now(home: &Path, agent: Agent) -> bool {
-    // shortcut: unit tests read the last check only, so they never run the real agents' status commands.
-    if cfg!(test) {
-        return own_signed_in(agent);
-    }
-    known_or_check(own_checked(agent).map(|e| e.state), || {
-        check_own(home, agent, false).signed_in
+/// `agent`'s "Your own" row for a choice the core makes itself (the Reviewer's family), never waiting: the last check's answer, else
+/// `Unknown` while a check runs on its own thread (started here when nothing checked the row since the core started,
+/// or the last check could not tell; at core start too, `check_own_soon`). With real probes off (tests and scenarios)
+/// nothing is checked and an unchecked row is `No`.
+pub(crate) fn own_state_now(home: &Path, agent: Agent) -> SignedIn {
+    own_or_soon(own_checked(agent).map(|e| e.state), probes_on(), || {
+        check_own_soon(home, agent)
     })
 }
-fn known_or_check(last: Option<SignedIn>, check: impl FnOnce() -> SignedIn) -> bool {
+fn own_or_soon(last: Option<SignedIn>, probes: bool, soon: impl FnOnce()) -> SignedIn {
     match last {
-        Some(SignedIn::Yes) => true,
-        Some(SignedIn::No) => false,
-        Some(SignedIn::Unknown) | None => check() == SignedIn::Yes,
+        Some(SignedIn::Yes) => SignedIn::Yes,
+        Some(SignedIn::No) => SignedIn::No,
+        _ if probes => {
+            soon();
+            SignedIn::Unknown
+        }
+        _ => SignedIn::No,
     }
+}
+/// Whether this core may run the agents' own status commands for itself. Off in every cargo test and scenario, which
+/// set `NUNCHIRO_KEYCHAIN` (`.cargo/config.toml`), so a test core never runs the real `claude` or `codex` on PATH.
+fn probes_on() -> bool {
+    !cfg!(test) && std::env::var_os("NUNCHIRO_KEYCHAIN").is_none()
+}
+/// Both "Your own" rows, checked off the core's start path.
+pub(crate) fn check_own_rows_soon(home: &Path) {
+    check_own_soon(home, Agent::Claude);
+    check_own_soon(home, Agent::Codex);
+}
+/// Checks `agent`'s "Your own" row on its own thread (one at a time per agent; `check_own` answers from its minute).
+pub(crate) fn check_own_soon(home: &Path, agent: Agent) {
+    static RUNNING: [std::sync::atomic::AtomicBool; 2] = [
+        std::sync::atomic::AtomicBool::new(false),
+        std::sync::atomic::AtomicBool::new(false),
+    ];
+    let flag = &RUNNING[agent as usize];
+    if !probes_on() || flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let home = home.to_path_buf();
+    std::thread::spawn(move || {
+        // The flag clears on a panic too, so a later pick starts the check again.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            check_own(&home, agent, false)
+        }));
+        flag.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
 }
 fn own_checked(agent: Agent) -> Option<OwnEntry> {
     OWN_CHECKS.entries.lock().ok()?[agent as usize].clone()

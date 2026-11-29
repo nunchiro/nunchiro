@@ -230,10 +230,10 @@ pub(crate) fn reviewer_kind(
         })
     });
     // "Signed in": the owner's picked account for that agent (registered only once signed in), else its "Your own"
-    // row, checked now when nothing checked it since the core started.
-    let ready = |agent: crate::accounts::Agent| {
-        crate::accounts::default_label(home, agent).is_some()
-            || crate::accounts::own_signed_in_now(home, agent)
+    // row as known now; an unchecked row is checked off this pass and this pick stays in the writer's family.
+    let ready = |agent: crate::accounts::Agent| match crate::accounts::default_label(home, agent) {
+        Some(_) => crate::accounts::SignedIn::Yes,
+        None => crate::accounts::own_state_now(home, agent),
     };
     let writer = writer.unwrap_or(AgentKind::Claude);
     let (kind, mut why) = family_pick(writer, &ready);
@@ -254,12 +254,13 @@ pub(crate) fn reviewer_kind(
 }
 
 /// The Reviewer's agent for a task written on `writer`: the first family of Claude and Codex that is not the writer's
-/// and is `ready`, else the writer's own (an ACP writer's: Claude), with the reason in one line.
+/// and is signed in, else the writer's own (an ACP writer's: Claude), with the reason in one line. `Unknown`: its check
+/// is still running, which the reason says.
 pub(crate) fn family_pick(
     writer: crate::api::AgentKind,
-    ready: &dyn Fn(crate::accounts::Agent) -> bool,
+    ready: &dyn Fn(crate::accounts::Agent) -> crate::accounts::SignedIn,
 ) -> (crate::api::AgentKind, String) {
-    use crate::accounts::{Agent, agent_of};
+    use crate::accounts::{Agent, SignedIn, agent_of};
     use crate::api::AgentKind;
     let of = |a: Agent| match a {
         Agent::Claude => AgentKind::Claude,
@@ -271,10 +272,13 @@ pub(crate) fn family_pick(
     };
     let mine = agent_of(writer);
     let written = mine.map_or("an ACP agent", name);
-    match [Agent::Claude, Agent::Codex]
+    let others: Vec<(Agent, SignedIn)> = [Agent::Claude, Agent::Codex]
         .into_iter()
-        .find(|a| Some(*a) != mine && ready(*a))
-    {
+        .filter(|a| Some(*a) != mine)
+        .map(|a| (a, ready(a)))
+        .collect();
+    let checking = others.iter().any(|(_, s)| *s == SignedIn::Unknown);
+    match others.iter().find(|(_, s)| *s == SignedIn::Yes).map(|(a, _)| *a) {
         Some(other) => (
             of(other),
             format!(
@@ -289,11 +293,17 @@ pub(crate) fn family_pick(
                 } else {
                     Agent::Claude
                 };
-                (
-                    of(same),
-                    format!("Same family: {} is not signed in", name(other)),
-                )
+                let said = if checking {
+                    format!("Same family: {}'s sign-in is still being checked", name(other))
+                } else {
+                    format!("Same family: {} is not signed in", name(other))
+                };
+                (of(same), said)
             }
+            None if checking => (
+                AgentKind::Claude,
+                "Claude: written on an ACP agent, and the sign-in check of Claude and Codex is still running".into(),
+            ),
             None => (
                 AgentKind::Claude,
                 "Claude: written on an ACP agent, and neither Claude nor Codex is signed in".into(),
@@ -470,10 +480,13 @@ mod tests {
     /// fresh session of that family reviews and the reason says so.
     #[test]
     fn a_reviewer_runs_on_another_family_when_one_is_signed_in() {
-        let both = |_: Agent| true;
-        let claude_only = |a: Agent| a == Agent::Claude;
-        let codex_only = |a: Agent| a == Agent::Codex;
-        let none = |_: Agent| false;
+        use crate::accounts::SignedIn::{No, Unknown, Yes};
+        let yes = |b: bool| if b { Yes } else { No };
+        let both = |_: Agent| Yes;
+        let claude_only = |a: Agent| yes(a == Agent::Claude);
+        let codex_only = |a: Agent| yes(a == Agent::Codex);
+        let none = |_: Agent| No;
+        let checking = |_: Agent| Unknown;
         assert_eq!(
             family_pick(Claude, &both),
             (
@@ -490,6 +503,18 @@ mod tests {
         assert_eq!(
             family_pick(Codex, &none),
             (Codex, "Same family: Claude is not signed in".into())
+        );
+        assert_eq!(
+            family_pick(Claude, &checking),
+            (
+                Claude,
+                "Same family: Codex's sign-in is still being checked".into()
+            ),
+            "a check still running: this pick stays in the writer's family"
+        );
+        assert_eq!(
+            family_pick(Acp, &checking).1,
+            "Claude: written on an ACP agent, and the sign-in check of Claude and Codex is still running"
         );
         assert_eq!(
             family_pick(Acp, &none),

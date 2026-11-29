@@ -741,32 +741,44 @@ fn label_refuses_format_characters() {
     }
 }
 
-// The Reviewer's family pick reads "Your own" as the last check said, and checks it once when nothing has: a core
-// whose Accounts page was never opened still sees a signed-in family.
+// The Reviewer's family pick reads "Your own" as the last check said, and never waits for a check: an unchecked row
+// starts one off its thread and reads unknown now; with real probes off (tests, scenarios) it reads signed out and
+// nothing starts.
 #[test]
-fn an_unchecked_own_row_is_checked_for_the_core_s_own_choice() {
-    let asked = std::cell::Cell::new(0);
-    let check = |answer: SignedIn| {
-        let asked = &asked;
-        move || {
-            asked.set(asked.get() + 1);
-            answer
-        }
+fn the_core_s_own_pick_never_waits_for_a_sign_in_check() {
+    let started = std::cell::Cell::new(0);
+    let slow = || {
+        started.set(started.get() + 1);
+        // What `check_own_soon` does: the check runs on its own thread, however long it takes.
+        std::thread::spawn(|| std::thread::sleep(Duration::from_secs(3)));
     };
-    assert!(
-        known_or_check(None, check(SignedIn::Yes)),
-        "never checked: checked now"
+    let t = std::time::Instant::now();
+    assert_eq!(
+        own_or_soon(None, true, slow),
+        SignedIn::Unknown,
+        "never checked: being checked"
     );
-    assert!(!known_or_check(None, check(SignedIn::No)));
-    assert!(
-        known_or_check(Some(SignedIn::Unknown), check(SignedIn::Yes)),
-        "could not tell: again"
+    assert_eq!(
+        own_or_soon(Some(SignedIn::Unknown), true, slow),
+        SignedIn::Unknown
     );
-    assert_eq!(asked.get(), 3);
     assert!(
-        known_or_check(Some(SignedIn::Yes), check(SignedIn::No)),
-        "a known answer stands"
+        t.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        t.elapsed()
     );
-    assert!(!known_or_check(Some(SignedIn::No), check(SignedIn::Yes)));
-    assert_eq!(asked.get(), 3, "no check when the last one knew");
+    assert_eq!(started.get(), 2);
+    assert_eq!(own_or_soon(Some(SignedIn::Yes), true, slow), SignedIn::Yes);
+    assert_eq!(own_or_soon(Some(SignedIn::No), true, slow), SignedIn::No);
+    assert_eq!(
+        own_or_soon(None, false, slow),
+        SignedIn::No,
+        "probes off: fail closed"
+    );
+    assert_eq!(
+        started.get(),
+        2,
+        "no check when the last one knew or probes are off"
+    );
+    assert!(!probes_on(), "a test never probes the real agents");
 }

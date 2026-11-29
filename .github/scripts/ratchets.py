@@ -41,14 +41,18 @@ def size_counts(text):  # "count path"
     return {l.split(None, 1)[1].strip(): int(l.split(None, 1)[0]) for l in lines(text)}
 
 
-def fn_verdicts(listed, base_fns, head_fns, listed_head):
+def fn_verdicts(listed, base_fns, head_fns, listed_head, head_all=None):
     """Rule 3 over plain maps (`path::name` -> code lines): `listed` and `base_fns` are the base's baseline and counts,
     `head_fns` and `listed_head` the head's. Returns the failures. A head key over its cap that is new at its path may
     claim one base entry of the same name over the limit whose path is gone in the head (`moved`), at most that
-    entry's cap; the head baseline may list the claimed key in place of the old one, never above that cap."""
+    entry's cap; the head baseline may list the claimed key in place of the old one, never above that cap. `head_all`
+    is every head function with its count (`fn-sizes.py --all`): an entry is gone only when no function of its name is
+    left at its path at all, so trimming one below the limit frees nothing for a copy. Without it (a base whose counter
+    lists only the long ones) the long ones stand in."""
     cap_of = lambda k: max(listed.get(k, 0), base_fns.get(k, 0))  # noqa: E731
+    present = head_all if head_all is not None else head_fns
     gone = sorted(k for k in set(listed) | set(base_fns)
-                  if k not in head_fns and max(listed.get(k, 0), base_fns.get(k, 0)) > FN_LIMIT)
+                  if k not in present and max(listed.get(k, 0), base_fns.get(k, 0)) > FN_LIMIT)
     claims, bad = {}, []
 
     def claim(k, n):
@@ -96,6 +100,11 @@ def self_test():
     assert fn_verdicts(listed, base, head, {"small.rs::serve": 301, "big.rs::other": 150}), "renamed entry raised"
     assert fn_verdicts(listed, base, {"big.rs::serve": 300, "big.rs::other": 150},
                        {"big.rs::serve": 300, "big.rs::other": 150, "c.rs::serve": 300}), "unclaimed entry"
+    # trim and copy: the old one shrank under the limit but is still there, so its cap is not free for a copy
+    trimmed = {"x.rs::serve": 300, "big.rs::other": 150}
+    assert fn_verdicts(listed, base, trimmed, listed, {**trimmed, "big.rs::serve": 95}), "trim and copy"
+    # with every head function known, a real move (none left at the old path) still passes
+    assert fn_verdicts(listed, base, head, {"small.rs::serve": 300, "big.rs::other": 150}, dict(head)) == []
     # the unchanged rules: a listed function may not grow; an unlisted one may not pass the limit
     assert fn_verdicts(listed, base, {"big.rs::serve": 301, "big.rs::other": 150}, listed)
     assert fn_verdicts(listed, base, {"big.rs::serve": 300, "big.rs::other": 150, "n.rs::f": 101}, listed)
@@ -152,8 +161,13 @@ def main():
                 for p, n in sorted(size_counts(read(SIZES)).items()) if n > max(listed.get(p, 0), size(base / p))]
         # function sizes: the base's counter over both trees (no build; clippy's too_many_lines bar)
         if (base / "scripts/fn-sizes.py").is_file():
-            def fns(root):
-                run = subprocess.run([sys.executable, "-I", str(base / "scripts/fn-sizes.py"), str(root)],
+            counter = base / "scripts/fn-sizes.py"
+            # every head function with its count, when the base's counter can list them (`--all`); an older one cannot,
+            # and the rule then reads the long ones only, as before
+            every = "--all" in counter.read_text()
+
+            def fns(root, *flags):
+                run = subprocess.run([sys.executable, "-I", str(counter), *flags, str(root)],
                                      capture_output=True, text=True)
                 if run.returncode:  # fail closed, with the counter's own words
                     bad.append(f"fn-sizes.py failed on {root}: {run.stderr.strip()[-400:]}")
@@ -161,7 +175,9 @@ def main():
                 return {l.split()[1]: int(l.split()[0]) for l in run.stdout.splitlines()}
             listed_fns = {k: int(n) for n, k in (l.split() for l in lines(read(base / FNS)))}
             listed_head = {k: int(n) for n, k in (l.split() for l in lines(read(FNS)))}
-            bad += fn_verdicts(listed_fns, fns(base) or {}, fns(Path(".")) or {}, listed_head)
+            head_all = (fns(Path("."), "--all") or {}) if every else None
+            head_fns = {k: n for k, n in head_all.items() if n > FN_LIMIT} if every else (fns(Path(".")) or {})
+            bad += fn_verdicts(listed_fns, fns(base) or {}, head_fns, listed_head, head_all)
     for b in bad:
         print(f"ratchets: {b}", file=sys.stderr)
     if bad:

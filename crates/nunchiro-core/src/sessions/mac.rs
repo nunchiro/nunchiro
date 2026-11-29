@@ -54,6 +54,7 @@ impl Sessions {
                 let ask = crate::governor::Ask {
                     home: &self.home,
                     session: id,
+                    agent: payload["agent_id"].as_str().unwrap_or_default(),
                     call: payload["tool_use_id"].as_str().unwrap_or_default(),
                     command: payload["tool_input"]["command"]
                         .as_str()

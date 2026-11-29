@@ -23,10 +23,12 @@ const LEASE_MS: u64 = 2 * 60 * 60_000;
 const OBSERVED_KEPT: usize = 50;
 const OBSERVED: &str = "mac-heavy.json";
 
-/// One `Bash` call of a seat: its session, the agent's own call id, its command's short key.
+/// One `Bash` call of a seat: its session, the subagent that made it ("" the session's own), the agent's own call id,
+/// its command's short key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Job {
     session: String,
+    agent: String,
     call: String,
     key: String,
     place: PathBuf,
@@ -155,6 +157,8 @@ fn remember(home: &Path, key: &str) {
 pub struct Ask<'a> {
     pub home: &'a Path,
     pub session: &'a str,
+    /// The payload's `agent_id`: a subagent's calls run beside the session's own.
+    pub agent: &'a str,
     pub call: &'a str,
     pub command: &'a str,
     pub place: &'a Path,
@@ -180,6 +184,10 @@ pub fn ask(a: &Ask, live: &dyn Fn(&str) -> bool, one: &dyn Fn(&Path) -> bool) ->
     if line.running.iter().any(mine) {
         return Turn::Go;
     }
+    // A new call of the same agent: its earlier one is over. Claude runs a command that is not read-only alone, so
+    // this frees the slot of a call that was denied after its wait (no PostToolUse comes for it).
+    line.running
+        .retain(|j| !(j.session == a.session && j.agent == a.agent));
     if !heavy(a.command, &observed) {
         line.started.insert(
             (a.session.into(), a.call.into()),
@@ -191,6 +199,7 @@ pub fn ask(a: &Ask, live: &dyn Fn(&str) -> bool, one: &dyn Fn(&Path) -> bool) ->
         Some(j) => j.seen = a.now,
         None => line.waiting.push(Job {
             session: a.session.into(),
+            agent: a.agent.into(),
             call: a.call.into(),
             key: key_of(a.command),
             place: a.place.to_path_buf(),
@@ -286,6 +295,7 @@ mod tests {
         Ask {
             home,
             session,
+            agent: "",
             call: "c1",
             command,
             place,
@@ -380,6 +390,31 @@ mod tests {
         let mut c = asking(&h, "s3", "cargo test", &q, 3);
         c.slots = 4;
         assert_eq!(ask(&c, &LIVE, &one), Turn::Go);
+        std::fs::remove_dir_all(h).unwrap();
+    }
+
+    /// A call denied after its wait sends no release: the same agent's next call frees its slot; another agent's
+    /// call does not.
+    #[test]
+    fn the_next_call_of_an_agent_frees_its_last_slot() {
+        let h = home("next");
+        let p = PathBuf::from("/p");
+        assert_eq!(
+            ask(&asking(&h, "s1", "cargo test", &p, 1), &LIVE, &AUTO),
+            Turn::Go
+        );
+        let mut other = asking(&h, "s1", "cargo build", &p, 2);
+        other.agent = "sub1";
+        other.call = "c2";
+        assert_eq!(
+            ask(&other, &LIVE, &AUTO),
+            Turn::Wait(1),
+            "a subagent's call runs beside it"
+        );
+        let mut next = asking(&h, "s1", "ls", &p, 3);
+        next.call = "c3";
+        assert_eq!(ask(&next, &LIVE, &AUTO), Turn::Go);
+        assert_eq!(ask(&other, &LIVE, &AUTO), Turn::Go, "c1 was over");
         std::fs::remove_dir_all(h).unwrap();
     }
 

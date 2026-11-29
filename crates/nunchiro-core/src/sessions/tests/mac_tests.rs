@@ -1,11 +1,12 @@
 //! The Mac's line for heavy work as the registry serves it (`sessions/mac.rs`, `crate::governor`).
 use super::*;
 
+/// Each call from its own subagent, so they run side by side (one agent's next call ends its last one).
 fn mac(f: &mut Flood, event: &str, call: &str, command: &str) -> Response {
     f.core.handle(Request::Hook {
         id: f.id.clone(),
         event: event.into(),
-        payload: serde_json::json!({"tool_use_id": call, "tool_input": {"command": command}}),
+        payload: serde_json::json!({"tool_use_id": call, "agent_id": call, "tool_input": {"command": command}}),
     })
 }
 fn decision(reply: Response) -> serde_json::Value {

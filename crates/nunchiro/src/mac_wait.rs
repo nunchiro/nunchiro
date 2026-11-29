@@ -24,6 +24,7 @@ pub fn run(home: &Path, done: bool) {
     };
     let payload = serde_json::json!({
         "tool_use_id": call["tool_use_id"],
+        "agent_id": call["agent_id"],
         "tool_input": {"command": call["tool_input"]["command"]},
     });
     let Ok(id) = std::env::var("NUNCHIRO_SESSION") else {

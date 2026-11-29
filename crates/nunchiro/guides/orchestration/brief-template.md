@@ -1,6 +1,8 @@
 # Brief: <lane> (level: <solo|team|strict>)
+## Owner's words
+<the user's request, quoted verbatim in a block quote; never reworded or shortened>
 ## Goal
-<one or two sentences: the outcome, as the user would check it>
+<one or two sentences: the outcome, as the user would check it (your restatement; the words above win where they differ)>
 ## Own
 <the only files this lane creates or edits, one per line; then "Shared (append-only):" and the files it may only append to>
 ## Project rules

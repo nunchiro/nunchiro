@@ -108,8 +108,9 @@ def main():
     root = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
     sys.path.insert(0, str(root / "scripts/measure"))
     from scorecard import SOURCE, NOT_SOURCE
-    files = subprocess.run(["git", "-C", str(root), "ls-files", "*.rs"], capture_output=True, text=True, check=True).stdout.split()
-    if not files:  # a tree from `git archive` has no index: walk it
+    ls = subprocess.run(["git", "-C", str(root), "ls-files", "*.rs"], capture_output=True, text=True)
+    files = ls.stdout.split() if ls.returncode == 0 else []
+    if not files:  # a tree from `git archive` (the ratchet's base) is no repository: walk it
         files = [str(p.relative_to(root)) for p in root.rglob("*.rs")]
     rows = {}
     for p in files:

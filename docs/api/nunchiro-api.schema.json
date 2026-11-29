@@ -3603,6 +3603,11 @@
           "const": "labeled",
           "description": "An open issue or pull request has the label.",
           "type": "string"
+        },
+        {
+          "const": "mentioned",
+          "description": "An open issue or pull request mentions the owner (`@me`), once each. Anyone can mention the owner on a public\nrepository, so such a trigger always asks first.",
+          "type": "string"
         }
       ]
     },
@@ -17850,7 +17855,7 @@
       "type": "object"
     }
   },
-  "$id": "https://raw.githubusercontent.com/develku/nunchiro/main/docs/api/nunchiro-api.schema.json",
+  "$id": "https://raw.githubusercontent.com/nunchiro/nunchiro/main/docs/api/nunchiro-api.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "anyOf": [
     {

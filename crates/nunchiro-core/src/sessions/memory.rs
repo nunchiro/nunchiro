@@ -171,8 +171,8 @@ impl Sessions {
 }
 
 /// A Claude seat's deny rules for the files only the core writes: every bot's memory index and topic files, USER.md,
-/// the core's memory records, and the SOUL.md of every bot whose first chat is over (the owner edits it on the Bots
-/// page). Each rule has a twin that matches any case, as `folder_permissions`. None when the home's path holds a
+/// the core's memory records, the approved plugin skills copy new sessions load, and the SOUL.md of every bot whose
+/// first chat is over (the owner edits it on the Bots page). Each rule has a twin that matches any case, as `folder_permissions`. None when the home's path holds a
 /// character the rule syntax could read as a pattern.
 pub(super) fn deny_memory(settings: &mut serde_json::Map<String, serde_json::Value>, home: &Path) {
     let Some(path) = home.to_str().filter(|h| {
@@ -193,6 +193,7 @@ pub(super) fn deny_memory(settings: &mut serde_json::Map<String, serde_json::Val
         "team/*/memory/**",
         "team/USER.md",
         "memory-state/**",
+        "plugin-skills/**",
     ]
     .map(String::from)
     .into_iter()

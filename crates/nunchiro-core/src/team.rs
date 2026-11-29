@@ -1979,6 +1979,7 @@ pub fn window(
 
 mod bots;
 mod chief;
+pub(crate) mod guide;
 mod memory;
 pub(crate) use bots::offered;
 pub use bots::{Bot, Face, First, ModelRule, Seat, V1, face_of};

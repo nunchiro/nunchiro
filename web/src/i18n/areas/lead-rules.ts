@@ -23,6 +23,8 @@ declare module '../index' {
     'lead.rules.actNote': true;
     'lead.rules.small': true;
     'lead.rules.smallNote': true;
+    'lead.rules.family': true;
+    'lead.rules.familyNote': true;
     'lead.rules.turns': true;
     'lead.rules.turnsNote': true;
     'lead.rules.always': true;
@@ -81,6 +83,8 @@ export const en = {
   'lead.rules.actNote': 'The coordinator starts at once and reports what it did.',
   'lead.rules.small': 'Small fixes',
   'lead.rules.smallNote': 'The coordinator makes small fixes itself, on its own branch.',
+  'lead.rules.family': 'Reviewer from another model family',
+  'lead.rules.familyNote': 'The Reviewer runs on Codex when Claude wrote the task, or on Claude when Codex did. With only one signed in, a fresh session of it reviews.',
   'lead.rules.turns': 'Coordinator turn budget',
   'lead.rules.turnsNote': 'Then a fresh session takes over with a checked handoff. Used from the next update.',
   'lead.rules.always': 'Always on.',

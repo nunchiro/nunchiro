@@ -380,6 +380,7 @@ fn planned(
         None,
         None,
         account.map(String::from),
+        None,
     )? {
         Reply::Staff { session, .. } => Ok(session.account),
         _ => Err("no plan".into()),
@@ -1329,4 +1330,64 @@ fn a_queued_stall_line_outlives_a_later_heartbeat() {
     assert_eq!(stall.status, "queued", "{stall:?}");
     drop(core);
     end_handoff(registry, home);
+}
+
+// "Reviewer from another model family", on by default: with a Codex account the owner picked, the core's Reviewer of a
+// task written on Claude starts on Codex, on that account; with Claude alone, on Claude, and the reason says so; off,
+// it is the Reviewer role's own agent.
+#[test]
+fn the_core_reviewer_runs_on_another_family() {
+    let (registry, home, _lead, task) = lead_core("reviewer-family", None);
+    let pick = || crate::ledger::reviewer_kind(&registry, &home, &task);
+    assert_eq!(
+        pick(),
+        Some((
+            AgentKind::Claude,
+            "Same family: only Claude is signed in".into()
+        ))
+    );
+    let id = "0".repeat(8) + "-0000-4000-8000-0000000000c1";
+    crate::accounts::real_folder(&home, crate::accounts::Agent::Codex, &id, true).unwrap();
+    fs::write(
+        home.join("accounts.toml"),
+        format!("version = 1\n[[accounts]]\nagent = \"codex\"\nid = \"{id}\"\nlabel = \"work\"\n"),
+    )
+    .unwrap();
+    set_features(
+        &registry,
+        &[("accounts.default.codex", serde_json::json!(id))],
+    );
+    let (kind, why) = pick().unwrap();
+    assert_eq!(
+        (kind, why.as_str()),
+        (
+            AgentKind::Codex,
+            "Other family: written on Claude, reviewed on Codex"
+        )
+    );
+    match crate::ledger::staff_plan(
+        &registry,
+        &home,
+        &task,
+        "Reviewer",
+        None,
+        None,
+        None,
+        None,
+        Some(kind),
+    )
+    .unwrap()
+    {
+        Reply::Staff { session, .. } => assert_eq!(
+            (session.kind, session.account.as_deref()),
+            (AgentKind::Codex, Some("work"))
+        ),
+        other => panic!("{other:?}"),
+    }
+    Ledger::open(&home)
+        .set_rule(&home, |p| {
+            crate::ledger::rule(p, "reviewer-family", "off", None)
+        })
+        .unwrap();
+    assert_eq!(pick(), None, "off: the role's own agent");
 }

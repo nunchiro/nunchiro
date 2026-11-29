@@ -1154,7 +1154,14 @@ fn staff(
     rev: &str,
     strict: bool,
 ) -> Result<String, String> {
-    let plan = crate::ledger::staff_plan(registry, home, task, "Reviewer", None, None, None, None)?;
+    let family = crate::ledger::reviewer_kind(registry, home, task);
+    let kind = family.as_ref().map(|(kind, _)| *kind);
+    let plan = crate::ledger::staff_plan(
+        registry, home, task, "Reviewer", None, None, None, None, kind,
+    )?;
+    if let Some((_, why)) = &family {
+        eprintln!("task {}: its Reviewer: {why}", task.id);
+    }
     let crate::api::Reply::Staff {
         folder: Some(worktree),
         ..

@@ -21,7 +21,7 @@ use staff::known_account;
 mod lines;
 pub use lines::lines;
 pub use staff::seat_up;
-pub(crate) use staff::staff_plan;
+pub(crate) use staff::{reviewer_kind, staff_plan};
 
 const FILE_MAX: u64 = 4 << 20;
 const OPEN_MAX: usize = 200;
@@ -452,6 +452,9 @@ pub struct Place {
     /// The coordinator makes small fixes itself, on its own branch (on by default).
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub small_fixes: bool,
+    /// A Reviewer the core starts runs on another model family than the task's writer (on by default).
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub reviewer_family: bool,
     /// Coordinator turns before a fresh session takes over with a checked handoff, one of `TURN_BUDGETS`; 0 is none.
     /// Read through `Ledger::coordinator_turn_budget`.
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
@@ -514,6 +517,7 @@ impl Default for Place {
             review_paths: vec![],
             unattended: card(),
             small_fixes: true,
+            reviewer_family: true,
             turn_budget: TURN_BUDGET,
             direction: None,
             trusted: None,

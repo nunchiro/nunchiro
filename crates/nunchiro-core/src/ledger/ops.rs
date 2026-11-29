@@ -765,7 +765,7 @@ pub(crate) fn serve(
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
         op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended"
-        | "small-fixes" | "turn-budget" | "playbook-file") => {
+        | "small-fixes" | "reviewer-family" | "turn-budget" | "playbook-file") => {
             if who.session.is_some() {
                 return Err(RULES_USER_ONLY.into());
             }
@@ -1335,6 +1335,7 @@ pub(crate) fn serve(
                 ask.level,
                 ask.effort.clone(),
                 ask.account.clone(),
+                None,
             );
         }
         how @ ("done" | "drop") => {
@@ -1523,6 +1524,7 @@ pub(crate) fn rule(
     match op {
         "main-ask" => p.ask_main = on_off("asking before merging into main")?,
         "small-fixes" => p.small_fixes = on_off("small fixes")?,
+        "reviewer-family" => p.reviewer_family = on_off("a reviewer from another model family")?,
         "coordinator" => p.coordinator = coordinator,
         // `default`: the project's test command again; an empty judge is none.
         "judge" => {
@@ -1631,6 +1633,8 @@ pub(crate) fn rule_sentences(p: &Place, project: &Path) -> String {
     } else {
         "Small fixes go to a task like any other work.".into()
     });
+    out.push(crate::team::guide::ONE_WRITER.into());
+    out.push(crate::team::guide::reviewer_family(p.reviewer_family).into());
     out.push(match judge_of(p, project) {
         Some(j) => {
             format!("The judge is `{j}`: work is done only when it passes. You cannot change it.")

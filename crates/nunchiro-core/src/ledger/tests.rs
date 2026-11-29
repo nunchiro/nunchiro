@@ -540,7 +540,8 @@ fn a_task_is_in_the_project_once_its_approved_commit_is() {
 }
 
 /// A goal run's end reads only reviewed merges since its start: a yes keeps the commit it let merge (a no takes it
-/// back), a plain merge of it passes, and a commit by hand or an edited merge is named.
+/// back), a plain or squash merge of it or a fast-forward to it passes, and a commit by hand, an edited merge or an edited
+/// squash is named.
 #[test]
 fn a_goal_run_ends_only_on_merges_a_yes_let_in() {
     let home = home("goalreviewed");
@@ -606,6 +607,23 @@ fn a_goal_run_ends_only_on_merges_a_yes_let_in() {
     git(&place, &["commit", "-qm", "evil merge"]);
     let e = goal::reviewed(&place, Some(&base), &granted()).unwrap_err();
     assert!(e.contains("evil merge"), "{e}");
+    // A squash merge of the granted commit (as a pull request host makes) is the same reviewed work; a fast-forward to
+    // it too.
+    git(&place, &["reset", "-q", "--hard", &base]);
+    git(&place, &["merge", "-q", "--squash", "lane"]);
+    git(&place, &["commit", "-qm", "squashed"]);
+    goal::reviewed(&place, Some(&base), &granted()).unwrap();
+    git(&place, &["reset", "-q", "--hard", &base]);
+    git(&place, &["merge", "-q", "--ff-only", "lane"]);
+    goal::reviewed(&place, Some(&base), &granted()).unwrap();
+    // A squash that changed one more line is not.
+    git(&place, &["reset", "-q", "--hard", &base]);
+    git(&place, &["merge", "-q", "--squash", "lane"]);
+    std::fs::write(place.join("b.txt"), "two\nand one more\n").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "squashed and edited"]);
+    let e = goal::reviewed(&place, Some(&base), &granted()).unwrap_err();
+    assert!(e.contains("squashed and edited"), "{e}");
 }
 
 /// Ticket 1095: a task with no package prints what it printed before the package existed, in \`show\` and \`list\`.

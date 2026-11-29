@@ -224,10 +224,11 @@ pub fn end(
 /// The most commits a run's end reads on the checkout's first-parent line; more is refused (the user ends the run).
 const REVIEWED_MAX: usize = 500;
 
-/// Every commit on `place`'s first-parent line since the run's `base` is the merge of a reviewed task's commit the
-/// user's yes let merge (`granted`): two parents, the second one granted, and exactly the tree a plain merge of the two
-/// makes. Anything else (a commit by hand, a fast-forward, an edited merge, a rewritten history) is refused and named,
-/// before the judge runs: the judge then measures only reviewed work.
+/// Every commit on `place`'s first-parent line since the run's `base` brings in exactly reviewed work: its tree is the
+/// tree a plain merge (`git merge-tree`) of its first parent with a commit a yes let merge (`granted`) makes. That holds
+/// for a `--no-ff` merge, a squash merge (as a pull request host makes) and a fast-forward to that commit; a commit by
+/// hand, an edited merge or an edited squash, a rewritten history are refused and the first one named, before the judge
+/// runs: the judge then measures only reviewed work.
 pub fn reviewed(
     place: &std::path::Path,
     base: Option<&str>,
@@ -256,22 +257,22 @@ pub fn reviewed(
             "more than {REVIEWED_MAX} commits came since the run started"
         )));
     }
-    // Oldest first: the refusal names the first commit that is not a reviewed merge.
+    // Oldest first: the refusal names the first commit that brings in anything else.
     for line in lines.iter().rev() {
         let ids: Vec<&str> = line.split(' ').collect();
-        let merged = match ids.as_slice() {
-            [commit, first, second] if granted.iter().any(|g| g == second) => {
-                let made = git(&["merge-tree", "--write-tree", first, second])
+        let tree = git(&["rev-parse", &format!("{}^{{tree}}", ids[0])]).ok();
+        let merged = ids.len() >= 2
+            && tree.is_some()
+            && granted.iter().any(|x| {
+                git(&["merge-tree", "--write-tree", ids[1], x])
                     .ok()
-                    .and_then(|t| t.lines().next().map(str::to_string));
-                made.is_some() && made == git(&["rev-parse", &format!("{commit}^{{tree}}")]).ok()
-            }
-            _ => false,
-        };
+                    .and_then(|t| t.lines().next().map(str::to_string))
+                    == tree
+            });
         if !merged {
             let subject = git(&["log", "-1", "--format=%s", ids[0]]).unwrap_or_default();
             return Err(out(format!(
-                "commit {} (\"{}\") came on the checkout since the run started and is not a merge of reviewed task work the user's rules or yes let merge",
+                "commit {} (\"{}\") came on the checkout since the run started and is not exactly a merge of reviewed task work the user's rules or yes let merge",
                 short(ids[0]),
                 super::line(&subject, 80)
             )));

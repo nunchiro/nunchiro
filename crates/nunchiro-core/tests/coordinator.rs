@@ -876,7 +876,7 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
         by_hand["Err"]
             .as_str()
             .is_some_and(|e| e.contains("done by hand")
-                && e.contains("not a merge of reviewed task work")
+                && e.contains("not exactly a merge of reviewed task work")
                 && e.contains("only the user can end it")),
         "{by_hand}"
     );

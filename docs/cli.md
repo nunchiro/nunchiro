@@ -942,9 +942,9 @@ direction. While it waits for the owner's Start, and once its stop time came, no
 edited goal, done lines, stop time and judge) or with `nunchiro task direction-start <id> --project DIR` as `task list
 --json` shows it; a direction the coordinator drafted again since is refused. The judge is resolved and kept with the
 run at its Start, with the checkout's HEAD. `nunchiro task goal-done` (the coordinator) ends the run: the core first
-checks that every commit on HEAD's first-parent line since the start is a plain merge of a reviewed task commit a yes
-let merge (merge with `git merge --no-ff`; a commit by hand is refused and named, and only the owner can end the run
-then), runs that judge on the project's committed checkout (as for a merge into main), refuses while it fails, and
+checks that every commit on HEAD's first-parent line since the start brings in exactly a reviewed task commit a yes
+let merge: its tree is a plain merge of its first parent with that commit (a `--no-ff` merge, a squash merge or a
+fast-forward to it; a commit by hand or an edited merge is refused and named, and only the owner can end the run then), runs that judge on the project's committed checkout (as for a merge into main), refuses while it fails, and
 keeps the commit it passed on. With no judge, `goal-done` raises the owner's card, and only the owner's yes ends the
 run. The owner drops a direction with `nunchiro task direction-drop --project DIR`; a run
 under way, stopped or not, is never replaced by a new draft before that.

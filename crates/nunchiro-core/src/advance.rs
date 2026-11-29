@@ -1194,14 +1194,60 @@ fn staff(
     rev: &str,
     strict: bool,
 ) -> Result<String, String> {
-    let family = crate::ledger::reviewer_kind(registry, home, task);
-    let kind = family.as_ref().map(|(kind, _)| *kind);
+    let pick = crate::ledger::reviewer_kind(registry, home, task);
+    if let Some((_, _, why)) = &pick {
+        eprintln!("task {}: its Reviewer: {why}", task.id);
+    }
+    reviewer_start(
+        pick,
+        &mut |kind| staff_on(registry, home, task, lead, rev, strict, kind),
+        &mut |line| {
+            if let Err(e) = crate::room::Log::open(home, &task.place).team(
+                lead,
+                line.clone(),
+                team_note(&line, None),
+            ) {
+                eprintln!("auto-advance: room line not written: {e}");
+            }
+        },
+    )
+}
+
+/// The Reviewer start of a family pick (`ledger::reviewer_kind`): on the picked agent; when that start fails (signed
+/// out, not installed; a hold is no failure), at once on the writer's family with one room line why, so a failing
+/// pick is never what a later pass tries again alone.
+fn reviewer_start(
+    pick: Option<(crate::api::AgentKind, crate::api::AgentKind, String)>,
+    start: &mut dyn FnMut(Option<crate::api::AgentKind>) -> Result<String, String>,
+    say: &mut dyn FnMut(String),
+) -> Result<String, String> {
+    let Some((kind, same, _)) = pick else {
+        return start(None);
+    };
+    match start(Some(kind)) {
+        Err(e) if kind != same && !e.starts_with("skipped") => {
+            say(format!(
+                "The Reviewer on {kind:?} did not start ({e}); a fresh {same:?} session reviews instead."
+            ));
+            start(Some(same))
+        }
+        started => started,
+    }
+}
+
+/// One Reviewer start on `kind` (`None`: the Reviewer role's own agent).
+fn staff_on(
+    registry: &Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    task: &Task,
+    lead: &str,
+    rev: &str,
+    strict: bool,
+    kind: Option<crate::api::AgentKind>,
+) -> Result<String, String> {
     let plan = crate::ledger::staff_plan(
         registry, home, task, "Reviewer", None, None, None, None, kind,
     )?;
-    if let Some((_, why)) = &family {
-        eprintln!("task {}: its Reviewer: {why}", task.id);
-    }
     let crate::api::Reply::Staff {
         folder: Some(worktree),
         ..

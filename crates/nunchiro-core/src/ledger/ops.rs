@@ -1052,10 +1052,16 @@ pub(crate) fn serve(
                     .map(|s| s.session.clone())
                     .collect()
             };
-            let seated =
+            let mut seated =
                 ledger.seat_on(&task.id, session, &label, worktree.as_deref(), now, &|s| {
                     running.contains(s)
                 })?;
+            if let Ok(kind) = lock()?.session_of(session).map(|s| s.kind) {
+                ledger.seat_kind(session, kind)?;
+                for s in seated.seats.iter_mut().filter(|s| s.session == *session) {
+                    s.kind = Some(kind);
+                }
+            }
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
             if let Some(level) = ask.level {
                 lock()?.role_seat_level(session, level)?;

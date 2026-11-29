@@ -50,6 +50,7 @@ pub(crate) fn staff_plan(
     if let Some(kind) = asked_kind.filter(|k| *k != role.kind) {
         role.kind = kind;
         role.model = None;
+        role.effort = None;
     }
     // A seat that writes waits with its task; one that plans may start. The start in a worktree checks it again
     // (`writer_free`), under the registry lock.
@@ -189,20 +190,26 @@ pub(crate) fn staff_plan(
     })
 }
 
-/// The agent of the Reviewer the core starts for `task`, and why, when the place's "Reviewer from another model family"
-/// is on: a family other than the task's writer's (Claude, Codex) that is signed in, else a fresh session of the
-/// writer's family. `None` when the switch is off.
+/// The Reviewer the core starts for `task` when the place's "Reviewer from another model family" is on: its agent (a
+/// family other than the task's writer's, Claude or Codex, that is signed in, else the writer's own), the writer's
+/// family for a fallback when that start fails, and why. The writer is the latest writing seat, by the agent it
+/// started as (`Seat::kind`, else the live session's). `None` when the switch is off.
 pub(crate) fn reviewer_kind(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
     task: &Task,
-) -> Option<(crate::api::AgentKind, String)> {
+) -> Option<(crate::api::AgentKind, crate::api::AgentKind, String)> {
+    use crate::api::AgentKind;
     if !Ledger::open(home).place(&task.place).reviewer_family {
         return None;
     }
-    let writer = task.seats.iter().rev().find(|s| s.writes).and_then(|s| {
-        let mut sessions = registry.lock().ok()?;
-        sessions.session_of(&s.session).ok().map(|s| s.kind)
+    let writers: Vec<&Seat> = task.seats.iter().filter(|s| s.writes).collect();
+    let latest = writers.iter().max_by_key(|s| s.at);
+    let writer = latest.and_then(|s| {
+        s.kind.or_else(|| {
+            let mut sessions = registry.lock().ok()?;
+            sessions.session_of(&s.session).ok().map(|s| s.kind)
+        })
     });
     // shortcut: "signed in" is the owner's picked account for that agent or a "Your own" row whose last check said
     // yes; a core that checked nothing yet reviews in the writer's family. Probe the accounts when that is too strict.
@@ -210,10 +217,22 @@ pub(crate) fn reviewer_kind(
         crate::accounts::default_label(home, agent).is_some()
             || crate::accounts::own_signed_in(agent)
     };
-    Some(family_pick(
-        writer.unwrap_or(crate::api::AgentKind::Claude),
-        &ready,
-    ))
+    let writer = writer.unwrap_or(AgentKind::Claude);
+    let (kind, mut why) = family_pick(writer, &ready);
+    if writers.len() > 1
+        && let Some(s) = latest
+    {
+        why.push_str(&format!(
+            " (the latest of {} writers, {})",
+            writers.len(),
+            s.name
+        ));
+    }
+    let same = match writer {
+        AgentKind::Codex => AgentKind::Codex,
+        _ => AgentKind::Claude,
+    };
+    Some((kind, same, why))
 }
 
 /// The Reviewer's agent for a task written on `writer`: the first family of Claude and Codex that is not the writer's

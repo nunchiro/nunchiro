@@ -632,7 +632,12 @@ impl Sessions {
         if let Some(cwd) = &seat_in {
             let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
             match ledger.seat(cwd, &child.id, &child.label, queue::now_ms(), &live) {
-                Ok(Some(task)) => crate::events::tasks(&task.place),
+                Ok(Some(task)) => {
+                    if let Err(e) = ledger.seat_kind(&child.id, child.kind) {
+                        eprintln!("ledger seat agent not recorded: {e}");
+                    }
+                    crate::events::tasks(&task.place)
+                }
                 Ok(None) => {}
                 Err(e) => eprintln!("ledger seat not recorded: {e}"),
             }

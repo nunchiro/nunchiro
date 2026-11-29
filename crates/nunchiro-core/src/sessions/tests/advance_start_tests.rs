@@ -1343,6 +1343,7 @@ fn the_core_reviewer_runs_on_another_family() {
         pick(),
         Some((
             AgentKind::Claude,
+            AgentKind::Claude,
             "Same family: only Claude is signed in".into()
         ))
     );
@@ -1357,7 +1358,12 @@ fn the_core_reviewer_runs_on_another_family() {
         &registry,
         &[("accounts.default.codex", serde_json::json!(id))],
     );
-    let (kind, why) = pick().unwrap();
+    let (kind, same, why) = pick().unwrap();
+    assert_eq!(
+        same,
+        AgentKind::Claude,
+        "the fallback is the writer's family"
+    );
     assert_eq!(
         (kind, why.as_str()),
         (
@@ -1390,4 +1396,36 @@ fn the_core_reviewer_runs_on_another_family() {
         })
         .unwrap();
     assert_eq!(pick(), None, "off: the role's own agent");
+}
+
+// The writer's family is the agent its seat started as, kept on the seat, so it holds after the session is gone; with
+// several writers, the latest one's, and the reason says so.
+#[test]
+fn the_reviewer_family_follows_the_latest_writers_stored_agent() {
+    let (registry, home, _lead, task) = lead_core("reviewer-family-seat", None);
+    let ledger = Ledger::open(&home);
+    for (at, session, name, kind) in [
+        (1, "gone-1", "Builder · a", AgentKind::Claude),
+        (2, "gone-2", "Builder · b", AgentKind::Codex),
+    ] {
+        ledger
+            .seat_on(&task.id, session, name, None, at, &|_| false)
+            .unwrap();
+        ledger.seat_kind(session, kind).unwrap();
+    }
+    let task = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == task.id)
+        .unwrap();
+    assert_eq!(task.seats[1].kind, Some(AgentKind::Codex));
+    assert_eq!(
+        crate::ledger::reviewer_kind(&registry, &home, &task),
+        Some((
+            AgentKind::Codex,
+            AgentKind::Codex,
+            "Same family: only Codex is signed in (the latest of 2 writers, Builder · b)".into()
+        ))
+    );
 }

@@ -361,6 +361,9 @@ pub struct Seat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<PathBuf>,
     pub at: u64,
+    /// The seat's agent when it started (`seat_kind`); absent on a seat recorded before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::api::AgentKind>,
 }
 
 /// What the user said to a seat directly, in the user's words (masked and cut by the caller).
@@ -1134,6 +1137,7 @@ impl Ledger {
                 briefed: false,
                 worktree: worktree.map(Into::into),
                 at: now,
+                kind: None,
             });
             t.updated = now;
             Ok((t.clone(), true))
@@ -1147,6 +1151,20 @@ impl Ledger {
             for seat in s.tasks.iter_mut().flat_map(|t| t.seats.iter_mut()) {
                 if seat.session == session && !seat.briefed {
                     seat.briefed = true;
+                    changed = true;
+                }
+            }
+            Ok(((), changed))
+        })
+    }
+
+    /// The agent `session` started as, on its seats: the core's Reviewer reads the writer's family from it.
+    pub fn seat_kind(&self, session: &str, kind: crate::api::AgentKind) -> Result<(), String> {
+        self.change(|s| {
+            let mut changed = false;
+            for seat in s.tasks.iter_mut().flat_map(|t| t.seats.iter_mut()) {
+                if seat.session == session && seat.kind != Some(kind) {
+                    seat.kind = Some(kind);
                     changed = true;
                 }
             }

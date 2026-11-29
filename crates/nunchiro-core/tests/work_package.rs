@@ -428,7 +428,7 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
         assert!(
             refused["Err"]
                 .as_str()
-                .is_some_and(|e| e.contains("only the lead of a place or the user")),
+                .is_some_and(|e| e.contains("only the coordinator of a place or the user")),
             "{operation}: {refused}"
         );
     }

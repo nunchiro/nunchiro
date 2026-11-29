@@ -157,7 +157,9 @@ test('leader_is_findable (owner 11-17): the New session list has a Leader row, t
   const box = await line.evaluate((el) => { const s = getComputedStyle(el); return [s.borderTopStyle, s.backgroundColor]; });
   expect(box[0]).toBe('none');
   expect(box[1]).not.toBe('rgba(0, 0, 0, 0)');
-  expect(await line.locator('.btn').evaluate((el) => getComputedStyle(el).borderTopColor)).toBe('rgba(0, 0, 0, 0)');
+  for (const b of await line.locator('.btn').all()) expect(await b.evaluate((el) => getComputedStyle(el).borderTopColor)).toBe('rgba(0, 0, 0, 0)');
+  // Lead structure F1: with no coordinator, the line offers one from a session too.
+  await expect(line.getByRole('button', { name: 'Coordinate from a session' })).toBeVisible();
   await line.getByRole('button', { name: 'Add a leader', exact: true }).click();
   await expect(dialog).toBeVisible();
   await app.keyboard.press('Escape');

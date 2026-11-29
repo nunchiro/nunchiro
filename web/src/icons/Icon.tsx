@@ -2,7 +2,7 @@
 // Copied by hand from the SVG files; colours, sizes and attributes other than the path data were dropped.
 //
 // Octicons (chevron-down, chevron-right, triangle-down, triangle-right, project, square-fill, x, git-branch, file-directory,
-// search, diff, browser, package, person, people, terminal, pencil, list-unordered, apps, gear, code, check, clock, dash, history): https://github.com/primer/octicons
+// search, diff, browser, package, person, people, terminal, pencil, list-unordered, apps, gear, code, check, clock, dash, history, kebab-horizontal): https://github.com/primer/octicons
 // at 9a274e212ee25c400ff666ce25a57866b7eacc25, icons/*-16.svg. MIT License, Copyright (c) 2026 GitHub Inc.
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
@@ -33,6 +33,7 @@ export const PATHS = {
   // Ticket 1022: octicons history-16, the History widget's icon.
   history:
     'M1.643 3.143 .427 1.927A.25.25 0 0 0 0 2.104V5.75c0 .138.112.25.25.25h3.646a.25.25 0 0 0 .177-.427L2.715 4.215a6.5 6.5 0 1 1-1.18 4.458.75.75 0 1 0-1.493.154 8.001 8.001 0 1 0 1.6-5.684ZM7.75 4a.75.75 0 0 1 .75.75v2.992l2.028.812a.75.75 0 0 1-.557 1.392l-2.5-1A.751.751 0 0 1 7 8.25v-3.5A.75.75 0 0 1 7.75 4Z',
+  'kebab-horizontal': 'M8 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM1.5 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm13 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z',
   'square-fill': 'M5.75 4h4.5c.966 0 1.75.784 1.75 1.75v4.5A1.75 1.75 0 0 1 10.25 12h-4.5A1.75 1.75 0 0 1 4 10.25v-4.5C4 4.784 4.784 4 5.75 4Z',
   'git-branch':
     'M9.5 3.25a2.25 2.25 0 1 1 3 2.122V6A2.5 2.5 0 0 1 10 8.5H6a1 1 0 0 0-1 1v1.128a2.251 2.251 0 1 1-1.5 0V5.372a2.25 2.25 0 1 1 1.5 0v1.836A2.493 2.493 0 0 1 6 7h4a1 1 0 0 0 1-1v-.628A2.25 2.25 0 0 1 9.5 3.25Zm-6 0a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Zm8.25-.75a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5ZM4.25 12a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Z',

@@ -291,6 +291,14 @@ struct Runs {
     subjects: BTreeMap<i32, String>,
 }
 type Live = Mutex<Runs>;
+/// A run that ended: its group leaves the live list and its record on disk goes.
+fn forget(live: &mut Runs, pgid: i32, record: Option<&Path>) {
+    live.groups.remove(&pgid);
+    live.subjects.remove(&pgid);
+    if let Some(record) = record {
+        let _ = fs::remove_file(record);
+    }
+}
 fn live() -> &'static Live {
     static LIVE: OnceLock<Live> = OnceLock::new();
     LIVE.get_or_init(Default::default)
@@ -370,6 +378,26 @@ fn kill_group(pgid: i32, limit: Duration) -> bool {
         thread::sleep(Duration::from_millis(1));
     }
 }
+/// Kills the run's group until it is empty, and then until its output pipes reach their end. A pipe ends only once no
+/// process holds it, so that end shows every holder is gone: a member a scan missed (its fork still in flight, so the
+/// kernel did not list it yet) holds them open until it ends, and the group is scanned and killed again until both
+/// readers end. One more scan then kills a member that never held them. False when the group or something holding the
+/// pipes outlives 2 s each.
+fn stop_group<A, B>(pgid: i32, out: &thread::JoinHandle<A>, err: &thread::JoinHandle<B>) -> bool {
+    let limit = Duration::from_secs(2);
+    if !kill_group(pgid, limit) {
+        return false;
+    }
+    let start = Instant::now();
+    while !(out.is_finished() && err.is_finished()) {
+        if start.elapsed() > limit {
+            return false;
+        }
+        kill_group(pgid, Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(5));
+    }
+    kill_group(pgid, Duration::from_millis(100))
+}
 /// F24: the run groups the core at `home` started and has not finished.
 pub fn running(home: &Path) -> usize {
     let home = home.canonicalize().unwrap_or_else(|_| home.into());
@@ -395,6 +423,80 @@ pub fn stop_subjects(home: &Path, prefix: &str) {
         .filter(|(g, h)| **h == home && live.subjects.get(g).is_some_and(|n| n.starts_with(prefix)))
     {
         kill_group(*pgid, Duration::from_millis(500));
+    }
+}
+/// Run caches live under `<home>/cache` (`widgets/<name>`, `sources/<name>`, `plugins/<id>/<part>`), outside every
+/// approved folder, so a subject's whole folder is hashed and nothing a run writes is ever in it.
+pub(crate) const CACHES: &str = "cache";
+/// Whether a folder from `home` down to `cache` (the home itself excepted: it is trusted) is a symlink.
+pub(crate) fn linked(home: &Path, cache: &Path) -> bool {
+    let mut at = home.to_path_buf();
+    cache.strip_prefix(home).map_or(true, |below| {
+        below.components().any(|c| {
+            at.push(c);
+            at.symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink())
+        })
+    })
+}
+fn real(p: &Path) -> bool {
+    p.symlink_metadata().is_ok_and(|m| m.is_dir())
+}
+/// The real folders in `p` (none when `p` is not one); a symlinked entry is never followed.
+fn dirs(p: &Path) -> Vec<PathBuf> {
+    if !real(p) {
+        return vec![];
+    }
+    fs::read_dir(p)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .collect()
+}
+/// Caches used to sit in each folder's top-level `cache/`, skipped by its hash. The first open with no
+/// `<home>/cache/.moved` removes those (they are caches) once; a `cache/` a folder holds after that is its content.
+fn move_old_caches(home: &Path, root: &Path) {
+    let moved = root.join(".moved");
+    if moved.symlink_metadata().is_ok() || root.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
+        return;
+    }
+    let mut all = true;
+    for kind in ["widgets", "sources", "plugins"] {
+        for folder in dirs(&home.join(kind)) {
+            let old = folder.join(CACHES);
+            // Only a folder or a link was a cache (a link goes alone, never its target); a file named `cache` was
+            // approved content and stays.
+            let gone = match old.symlink_metadata() {
+                Ok(m) if m.file_type().is_symlink() => fs::remove_file(&old),
+                Ok(m) if m.is_dir() => fs::remove_dir_all(&old),
+                _ => continue,
+            };
+            all &= gone.is_ok();
+        }
+    }
+    // Marked done only when every old cache is gone, so a failure is tried again at the next open.
+    let made = fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(root);
+    if all && made.is_ok() {
+        let _ = fs::write(moved, b"");
+    }
+}
+/// A cache whose subject folder is gone is removed (an id used again starts empty); a link is never followed.
+fn drop_orphan_caches(home: &Path, root: &Path) {
+    if !real(root) {
+        return;
+    }
+    for kind in ["widgets", "sources", "plugins"] {
+        for cache in dirs(&root.join(kind)) {
+            let name = cache.file_name().unwrap_or_default();
+            if home.join(kind).join(name).symlink_metadata().is_err() {
+                let _ = fs::remove_dir_all(&cache);
+            }
+        }
     }
 }
 /// At core open: kill each run group a dead core at `home` recorded whose leader is still the same process (start
@@ -425,39 +527,23 @@ pub fn sweep(home: &Path) {
         }
         let _ = fs::remove_file(e.path());
     }
-    // A plugin part's cache is `plugins/<id>/cache/<part>`: its run dirs are one level deeper.
-    let parts = fs::read_dir(home.join("plugins"))
+    let root = home.join(CACHES);
+    move_old_caches(home, &root);
+    drop_orphan_caches(home, &root);
+    // `cache/widgets/<name>`, `cache/sources/<name>` and a plugin part's `cache/plugins/<id>/<part>`.
+    let caches = ["widgets", "sources"]
         .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| {
-            e.path()
-                .join("cache")
-                .symlink_metadata()
-                .is_ok_and(|m| m.is_dir())
-        })
-        .flat_map(|e| {
-            fs::read_dir(e.path().join("cache"))
+        .flat_map(|kind| dirs(&root.join(kind)))
+        .chain(
+            dirs(&root.join("plugins"))
                 .into_iter()
-                .flatten()
-                .flatten()
-        });
-    let subjects = ["widgets", "sources"]
-        .into_iter()
-        .flat_map(|kind| {
-            fs::read_dir(home.join(kind))
-                .into_iter()
-                .flatten()
-                .flatten()
-        })
-        .map(|e| (e.path(), e.path().join("cache")))
-        .chain(parts.map(|e| (e.path(), e.path())));
+                .flat_map(|p| dirs(&p)),
+        );
     {
-        for (subject, cache) in subjects {
+        for cache in caches {
             let runs = cache.join(".runs");
-            // Only real folders: a symlinked subject, cache or .runs is never followed.
-            let real = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_dir());
-            if !(real(&subject) && real(&cache) && real(&runs)) {
+            // Only real folders: a symlinked cache root, cache or .runs is never followed.
+            if !(real(&root) && real(&runs)) {
                 continue;
             }
             for run in fs::read_dir(&runs).into_iter().flatten().flatten() {
@@ -560,20 +646,18 @@ fn execute(
     unsafe {
         libc::kill(-(pid as i32), libc::SIGKILL);
     }
-    let result = child.wait().map_err(|e| e.to_string());
     // v1b-21: one group kill misses a child whose fork is in flight; kill until the group is empty. Under the live
-    // lock, so `stop_all` never signals a group id the kernel has already given to another process.
-    {
+    // lock, so `stop_all` never signals a group id the kernel has already given to another process; the leader is
+    // reaped only after (the wait above leaves it a zombie), so its pid, the group's id, cannot be given out meanwhile.
+    let emptied = {
         let mut live = live().lock().unwrap_or_else(|e| e.into_inner());
-        let emptied = kill_group(pid as i32, Duration::from_secs(2));
-        live.groups.remove(&(pid as i32));
-        live.subjects.remove(&(pid as i32));
-        if let Some(record) = &record {
-            let _ = fs::remove_file(record);
-        }
-        if !emptied {
-            return Err("sandbox could not stop the run".into());
-        }
+        let emptied = stop_group(pid as i32, &stdout, &stderr);
+        forget(&mut live, pid as i32, record.as_deref());
+        emptied
+    };
+    let result = child.wait().map_err(|e| e.to_string());
+    if !emptied {
+        return Err("sandbox could not stop the run".into());
     }
     let bytes = stdout.join().map_err(|_| "stdout reader failed")?;
     let errors = stderr.join().map_err(|_| "stderr reader failed")?;

@@ -395,3 +395,29 @@ fn a_web_panel_is_served_under_a_plain_widget_name() {
         "{page}"
     );
 }
+
+#[test]
+fn check_counts_every_part_and_allow_prints_a_checks_rule_shortcuts_and_status_items() {
+    let c = core("pra");
+    plugin(
+        &c.home,
+        "note",
+        "printf '{\"allow\": true}\\n'",
+        "\n[[gate]]\nname = \"g\"\non = \"prompt.send.before\"\ncommand = [\"/bin/sh\", \"c.sh\"]\non_error = \"allow\"\n\n[[keybinding]]\ncommand = \"c\"\nkey = \"Meta+Shift+KeyH\"\n\n[[status]]\nname = \"s\"\ntext = \"Hi\"\ncommand = \"c\"\n",
+    );
+    let said = ok(&c.home, &["plugin", "check", "p"]);
+    assert!(
+        said.starts_with("P 1.0.0 (0 panels, 1 command, 0 settings, 1 check)"),
+        "{said}"
+    );
+    let said = ok(&c.home, &["plugin", "allow", "p"]);
+    assert!(
+        said.contains("  runs before prompt.send.before; no answer within 5 s: allow"),
+        "{said}"
+    );
+    assert!(
+        said.contains("command c on key Meta+Shift+KeyH")
+            && said.contains("status item s shows \"Hi\""),
+        "{said}"
+    );
+}

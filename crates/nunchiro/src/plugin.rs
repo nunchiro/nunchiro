@@ -153,13 +153,15 @@ fn new(home: &Path, id: &str, with: &[&str]) -> Result<(), String> {
 
 fn check(home: &Path, id: &str) -> Result<(), String> {
     let (p, tried) = plugins::trial(home, id)?;
+    let n = |k: usize, word: &str| format!("{k} {word}{}", if k == 1 { "" } else { "s" });
     println!(
-        "{} {} ({} panels, {} commands, {} settings)",
+        "{} {} ({}, {}, {}, {})",
         p.name,
         p.version,
-        p.panel.len(),
-        p.command.len(),
-        p.setting.len()
+        n(p.panel.len(), "panel"),
+        n(p.command.len(), "command"),
+        n(p.setting.len(), "setting"),
+        n(p.gate.len(), "check")
     );
     let mut failed = 0;
     for t in tried {
@@ -208,6 +210,21 @@ fn allow(home: &Path, id: &str) -> Result<(), String> {
             list(&p.network),
             list(&p.read)
         );
+        if let (Some(on), Some(on_error)) = (p.check_on, p.on_error) {
+            let on = match on {
+                plugins::GateOn::SessionStart => "session.start.before",
+                plugins::GateOn::PromptSend => "prompt.send.before",
+            };
+            let fallback = match on_error {
+                plugins::OnError::Allow => "allow",
+                plugins::OnError::Refuse => "refuse",
+            };
+            println!("  runs before {on}; no answer within 5 s: {fallback}");
+        }
+    }
+    // Shortcuts and status items are approved too, and a change to them asks again.
+    for line in &view.extras {
+        println!("{line}");
     }
     if view.read_home_wide {
         println!("warning: a read path covers your whole home folder");

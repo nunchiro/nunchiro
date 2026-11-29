@@ -657,6 +657,10 @@ impl Memory {
     /// The owner's look at a proposal: `keep` adds it with its own source and date, otherwise it goes.
     pub fn settle(&self, id: &str, keep: bool) -> Result<(), String> {
         let _one = write_lock()?;
+        self.settle_now(id, keep)
+    }
+    /// `settle`, under a write lock the caller holds.
+    fn settle_now(&self, id: &str, keep: bool) -> Result<(), String> {
         let mut w = self.waiting();
         let at = w
             .proposals
@@ -688,9 +692,13 @@ impl Memory {
         files.extend(Self::files_in(&self.copies()));
         files
     }
+    /// Files made from every line at once (a waiting night tidy's answer): a forget deletes them whole.
+    fn derived(&self) -> Vec<PathBuf> {
+        vec![self.tidy_file()]
+    }
 
     /// Deletes one line: from the index, every saved copy (old-format lines too), every topic file, USER.md when it is
-    /// there, and the waiting proposals. `words`: the line's text, or words only one line holds. A forget a crash cut
+    /// there, the waiting proposals, and whatever was derived from it (`derived`). `words`: the line's text, or words only one line holds. A forget a crash cut
     /// short finds what is left and finishes.
     pub fn forget(&self, words: &str) -> Result<String, String> {
         let _one = write_lock()?;
@@ -754,6 +762,12 @@ impl Memory {
     /// the line. The search index of past conversations is the caller's, before this (`chat::recall::forget`).
     fn delete_line(&self, text: &str, files: &[PathBuf]) -> Result<String, String> {
         let text = text.to_string();
+        for file in self.derived() {
+            match fs::remove_file(&file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+                _ => {}
+            }
+        }
         for file in files.iter().rev() {
             let body = Self::read_text(file);
             let kept: Vec<&str> = body
@@ -920,6 +934,8 @@ impl Memory {
 
     /// The saved copies, newest first. Copies past `keep_days` go first (a `before` copy is kept for good).
     pub fn saved_copies(&self, keep_days: u64, now_ms: u64) -> Vec<SavedCopy> {
+        // A copy past its days is deleted under the write lock, never under a forget or an undo that reads it.
+        let _one = write_lock();
         let mut copies: Vec<(u64, String, PathBuf)> = Self::files_in(&self.copies())
             .into_iter()
             .filter_map(|p| {
@@ -1134,6 +1150,12 @@ pub fn outside_of(tool: &str, input: &serde_json::Value) -> Option<Source> {
 pub struct Settings {
     /// Days a saved copy is kept: 7, 30 or 90.
     pub keep_days: u64,
+    /// Night tidy for every bot (`tidy.rs`), every `every` nights (1, 3 or 7), on Claude's `model`.
+    pub tidy: bool,
+    pub every: u64,
+    pub model: String,
+    /// A bot's own choice on its Memory tab, by bot id: `on` or `off` (absent: it follows `tidy`).
+    pub bots: std::collections::BTreeMap<String, String>,
     /// Search past conversations (`chat::recall`); off deletes the index.
     pub search: bool,
 }
@@ -1141,7 +1163,21 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             keep_days: KEEP_DAYS,
+            tidy: true,
+            every: 1,
+            model: tidy::MODELS[0].into(),
+            bots: Default::default(),
             search: true,
+        }
+    }
+}
+impl Settings {
+    /// Whether night tidy runs for bot `id`.
+    pub fn tidies(&self, id: &str) -> bool {
+        match self.bots.get(id).map(String::as_str) {
+            Some("on") => true,
+            Some("off") => false,
+            _ => self.tidy,
         }
     }
 }
@@ -1152,6 +1188,19 @@ pub(crate) fn check_settings(value: &serde_json::Value) -> Result<(), String> {
         serde_json::from_value(value.clone()).map_err(|e| format!("memory settings: {e}"))?;
     if ![7, 30, 90].contains(&s.keep_days) {
         return Err("saved copies are kept 7, 30 or 90 days".into());
+    }
+    if ![1, 3, 7].contains(&s.every) {
+        return Err("night tidy runs every night, every 3 nights or weekly".into());
+    }
+    if !tidy::MODELS.contains(&s.model.as_str()) {
+        return Err(format!("night tidy runs on {}", tidy::MODELS.join(" or ")));
+    }
+    if s.bots.len() > 1000
+        || s.bots
+            .iter()
+            .any(|(id, v)| !store::valid_id(id) || !matches!(v.as_str(), "on" | "off"))
+    {
+        return Err("a bot's night tidy is on or off".into());
     }
     Ok(())
 }
@@ -1312,6 +1361,20 @@ pub(super) fn window_bot(
     let view = memory.view(&team.soul(&id), change, &settings)?;
     Ok(crate::api::Reply::BotMemory { id, view })
 }
+/// The Memory group's other requests: Search past conversations (`Op::MemorySearch`) and night tidy's card
+/// (`Op::MemoryTidy`).
+pub(super) fn ops(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    team: &Team,
+    op: super::Op,
+) -> Result<crate::api::Reply, String> {
+    match op {
+        super::Op::MemorySearch {} => window_search(registry, home),
+        super::Op::MemoryTidy { apply } => tidy::window(registry, team, apply),
+        _ => Err("not a memory request".into()),
+    }
+}
 /// The Memory group's Search past conversations line (`Op::MemorySearch`): the index brought up to date first while
 /// it is on.
 pub(super) fn window_search(
@@ -1329,6 +1392,9 @@ pub(super) fn window_search(
         status: crate::chat::recall::status(home, on),
     })
 }
+
+#[path = "memory/tidy.rs"]
+pub(crate) mod tidy;
 
 #[cfg(test)]
 #[path = "memory/tests.rs"]

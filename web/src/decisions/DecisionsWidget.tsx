@@ -291,7 +291,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const schedules = owner.filter((d) => d.owner?.type === 'schedule'); // ticket 993
   const outbox = owner.filter((d) => d.owner?.type === 'outward'); // ticket 1002 lane 2
   const loops = owner.filter((d) => d.owner?.type === 'loop'); // ticket 1003
-  const proposals = owner.filter((d) => d.owner?.type === 'session_close' || d.owner?.type === 'playbook'); // ticket 1113; the playbook card
+  const proposals = owner.filter((d) => d.owner?.type === 'session_close' || d.owner?.type === 'playbook' || d.owner?.type === 'goal_end'); // ticket 1113; the playbook card
   const setups = owner.filter((d) => d.owner?.type === 'setup');
   const count = waitingCount(sessions, owner);
   return (

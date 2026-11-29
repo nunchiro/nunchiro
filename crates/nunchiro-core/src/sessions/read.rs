@@ -256,6 +256,7 @@ impl Sessions {
                     | queue::OwnerAsk::Stall { place, .. } // ticket 1004
                     | queue::OwnerAsk::Tidy { place, .. } // ticket 1005
                     | queue::OwnerAsk::Playbook { place, .. }
+                    | queue::OwnerAsk::GoalEnd { place, .. }
                     | queue::OwnerAsk::Bot { place, .. }
                     | queue::OwnerAsk::Trigger { place, .. }
                     | queue::OwnerAsk::SessionClose { place, .. }, // ticket 1113

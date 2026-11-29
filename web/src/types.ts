@@ -47,6 +47,8 @@ export type OwnerAsk =
   // Home view change 4: the Home lead (`from`) asks to give the lead (teammate id) of `place` a goal; Send or Not now.
   | { type: 'goal'; place: string; lead: string; from: string; text: string }
   | { type: 'session_close'; from?: string; target: string; label: string; place: string; why: string } // ticket 1113
+  // A goal run with no judge: the coordinator said done; only the user's yes ends the run.
+  | { type: 'goal_end'; place: string; goal: string; at: number; started?: number }
   // Lead structure stage 1: the place's playbook.toml changed outside Settings; the old rules hold until the yes.
   // `full`: every change, full values; `cut`: `changes` hides or cuts some, so Apply waits for Review all changes.
   | { type: 'playbook'; place: string; text: string; hash?: string; changes: string; full?: string[]; cut?: boolean; unreadable?: boolean }

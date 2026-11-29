@@ -614,6 +614,10 @@ impl Sessions {
             .filter(|cwd| {
                 lead.is_some() && ledger.of_worktree(cwd).is_some_and(|t| t.lead == lead)
             });
+        // A goal run's gate holds for a start in a task's worktree too, as for `task staff`.
+        if let Some(task) = seat_in.as_deref().and_then(|cwd| ledger.of_worktree(cwd)) {
+            crate::ledger::goal::seat_gate(&ledger.place(&task.place), queue::now_ms())?;
+        }
         if let Some(cwd) = &seat_in
             && crate::roles::of(&self.home, &launch.start.label).1
         {

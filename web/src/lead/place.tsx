@@ -2,8 +2,8 @@
 // its seats may do, auto-advance) is a setting, so it lives in Settings > Team as one section per project.
 // Lead structure stage 1 (mockup docs/design/lead-structure-m1 F2): the same section is the user's switchboard, grouped
 // Merging / Checks / Running / Budget. The core refuses every change from an agent. It enforces the merge rules, the
-// judge and the required review paths now; "Before an unattended run" and the turn budget are stored for the goal run
-// and the coordinator turnover that come with the next update, and their rows say so.
+// judge, the required review paths and "Before an unattended run" (the goal run's Direction card, lead/goal.tsx); the
+// turn budget is stored for the coordinator turnover that comes with the next update, and its row says so.
 // The Team view's gear and the day-one card's "Change" open that section on their project. The core still refuses these
 // place ops from a session (ledger.rs `op @ ("way" | "grant" | "auto" | ...)`): only this page, the user, sets them.
 import { useEffect, useState } from 'react';

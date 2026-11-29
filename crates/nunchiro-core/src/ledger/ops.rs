@@ -769,7 +769,7 @@ pub(crate) fn serve(
         }
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
-        op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended"
+        op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended" | "heavy"
         | "small-fixes" | "reviewer-family" | "turn-budget" | "context-handover"
         | "run-budget" | "day-budget" | "playbook-file") => {
             if who.session.is_some() {
@@ -1601,6 +1601,13 @@ pub(crate) fn rule(
     match op {
         "main-ask" => p.ask_main = on_off("asking before merging into main")?,
         "small-fixes" => p.small_fixes = on_off("small fixes")?,
+        "heavy" => {
+            p.one_heavy = match text {
+                "one" => true,
+                "auto" => false,
+                _ => return Err("heavy work on this Mac is auto or one".into()),
+            }
+        }
         "reviewer-family" => p.reviewer_family = on_off("a reviewer from another model family")?,
         "coordinator" => p.coordinator = coordinator,
         // `default`: the project's test command again; an empty judge is none.

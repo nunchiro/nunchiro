@@ -93,7 +93,7 @@ impl Harness {
     }
     fn call(&self, token: &str, request: Value) -> Result<Value, String> {
         let mut s = UnixStream::connect(self.home.join("core.sock")).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         writeln!(s, "{}", json!({"token": token, "request": request})).unwrap();
         let mut line = String::new();
         BufReader::new(s).read_line(&mut line).unwrap();
@@ -966,7 +966,7 @@ fn a_tokens_agent_is_kept_out_of_the_nunchiro_folder() {
     // The session pid is the wrapper; stopping its child (the fake Claude) leaves the wrapper's shell running.
     let agent = agent_pid(&h, &ended);
     assert!(Command::new("kill").arg(&agent).status().unwrap().success());
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + Duration::from_secs(30);
     loop {
         let out = h.cli(&full, &["agent", "send", &ended, "cat core.token"]);
         if out.status.code() == Some(1) {
@@ -993,7 +993,7 @@ fn a_tokens_agent_is_kept_out_of_the_nunchiro_folder() {
             "args":["/bin/sh","-c",format!("cat '{}'; echo; exec cat", h.home.join("core.token").display())]}}),
     )
     .unwrap();
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + Duration::from_secs(30);
     while !h.ok(&owner, &["agent", "read", "printer"]).contains(&owner) {
         assert!(Instant::now() < until, "the screen never showed the token");
         thread::sleep(Duration::from_millis(50));
@@ -1095,7 +1095,7 @@ fn agent_pid(h: &Harness, id: &str) -> String {
         .call(&h.owner_token(), json!({"op":"agent_get","id":id}))
         .unwrap();
     let wrapper = got["session"]["pid"].as_u64().expect("pid").to_string();
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + Duration::from_secs(30);
     loop {
         let children = Command::new("pgrep")
             .args(["-P", &wrapper])

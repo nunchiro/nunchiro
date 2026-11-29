@@ -21,9 +21,7 @@ nunchiro task package <id> quote \"<words, exactly>\" --who \"<who said it>\" --
 nunchiro task auto on|off --project DIR (the user's choice for a place: the core nudges stalled seats, wakes the lead, starts Reviewers)\n\
 nunchiro task account <label>|own --project DIR (the user's choice for a place: the agent account its seats start on, staffed and auto-started alike; own is the lead's own)\n\
 nunchiro task merge-ask on|off --project DIR (the user's choice for a place: a merge card before task work merges into the coordinator's working branch; off by default; the default branch follows main-ask)\n\
-nunchiro task cap 2|4|6|8 --project DIR (the user's choice: live seats of the place at which the core stops starting Reviewers; 4 by default)\n\
 nunchiro task main-ask on|off | coordinator <session id>|\"\" | judge \"<command>\"|\"\"|default | review-paths \"<path>, one a line\" | unattended card|act | small-fixes on|off | turn-budget 100|150|300|none | run-budget 10|25|50|none | day-budget 20|40|none --project DIR (the user's rules for a place, Settings > Team > How this place works; an agent is refused)\n\
-nunchiro task ask-cap 2|4|6|8 --why \"<what you saw>\" (a lead: asks the user on a card to change its place's live seats)\n\
 nunchiro task decide \"<the decision>\" --who \"<the user's words, exactly as the user sent them to you>\" (the coordinator: one line in the project notes' decisions; the core records the source)\n\
 nunchiro task roadmap \"1. <milestone> · <status>\n2. ...\" (the coordinator: the project notes' roadmap, on a card for the user)\n\
 nunchiro task design-ask \"<one question>\" --accept \"<option>\"... (the coordinator, while the user designs first: one question at a time on a card; the answer comes back and goes to the decisions)\n\
@@ -44,10 +42,8 @@ const TEXT_OPS: &[&str] = &[
     "way",
     "grant",
     "auto",
-    "cap",
     "account",
     "merge-ask",
-    "ask-cap",
     "goal",
     "promise",
     "waiting",
@@ -79,7 +75,6 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let mut cites = None;
     let (mut prompt, mut level, mut effort) = (None, None, None);
     let (mut who, mut due) = (None, None); // ticket 1003
-    let mut why = None; // ticket 1099 panel 4
     let mut account = None; // ticket 1120
     let (mut after, mut none) = (vec![], false);
     // Ticket 1095: `task package`.
@@ -101,7 +96,6 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             "--prompt" => prompt = Some(value()?),
             "--who" => who = Some(value()?),
             "--due" => due = Some(value()?),
-            "--why" => why = Some(value()?),
             "--account" => account = Some(value()?),
             "--when" => when = Some(value()?),
             "--kind" => kind = Some(value()?),
@@ -200,7 +194,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             due,
             effort,
             package,
-            why,
+            why: None,
             account,
             after,
         },
@@ -337,8 +331,8 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
                     format!(" Seats start on the account {a}.")
                 });
                 println!(
-                    "Way of working here: {} (levels.md). Seats here {seats}. Auto-advance: {auto}, up to {} seats at once.{account}",
-                    place.way, place.cap
+                    "Way of working here: {} (levels.md). Seats here {seats}. Auto-advance: {auto}. One writer per task.{account}",
+                    place.way
                 );
             }
             if tasks.is_empty() {

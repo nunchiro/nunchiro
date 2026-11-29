@@ -35,7 +35,9 @@ struct Rules {
     auto_advance: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     seats: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The old "live seats" rule, gone (one writer per task replaced it): a file that still has the line reads, and
+    /// the line sets nothing. The next write leaves it out.
+    #[serde(default, skip_serializing)]
     live_seats: Option<u32>,
     /// 0: none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -58,7 +60,7 @@ fn rules_of(p: &Place) -> Rules {
         small_fixes: Some(p.small_fixes),
         auto_advance: Some(p.auto),
         seats: Some(p.seats.clone()),
-        live_seats: Some(p.cap),
+        live_seats: None,
         coordinator_turn_budget: Some(p.turn_budget),
         goal_run_budget: Some(p.run_budget),
         daily_budget: Some(p.day_budget),
@@ -126,12 +128,6 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
             return Err("seats is ask or edits".into());
         }
         p.seats = v;
-    }
-    if let Some(v) = r.live_seats {
-        if !crate::ledger::CAPS.contains(&v) {
-            return Err("live_seats is 2, 4, 6 or 8".into());
-        }
-        p.cap = v;
     }
     Ok(p)
 }
@@ -305,7 +301,7 @@ mod tests {
             ask_merge: true,
             small_fixes: false,
             auto: false,
-            cap: 8,
+            turn_budget: 300,
             seats: "edits".into(),
             way: "strict".into(),
             ..rules.clone()
@@ -314,8 +310,11 @@ mod tests {
         assert!(changes(&rules, &many).1);
         assert_eq!(approved(&rules, &text).unwrap(), next);
         // A value Settings would refuse is refused here too; a field no rule has makes the file unreadable.
-        std::fs::write(path(&p), "live_seats = 99\n").unwrap();
+        std::fs::write(path(&p), "way_of_working = \"fast\"\n").unwrap();
         assert!(edited(&p, &rules).unwrap().next.is_err());
+        // The gone live-seats line still reads, and sets nothing.
+        std::fs::write(path(&p), format!("{}live_seats = 8\n", render(&rules))).unwrap();
+        assert!(edited(&p, &rules).is_none());
         std::fs::write(path(&p), "approve_for_user = true\n").unwrap();
         assert!(edited(&p, &rules).unwrap().next.is_err());
         // A long edit stays one bounded line; a linked .nunchiro is never written through.

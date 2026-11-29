@@ -1,0 +1,325 @@
+//! The user's rules for a place as a file in the project (`.nunchiro/playbook.toml`): Settings > Team > How this place
+//! works writes it, and "Open as file" opens it. The ledger stays the rules in force. The invariant: an edit made to the
+//! file outside Settings (an agent's, or the user's own in an editor) takes no effect until the user says yes on a
+//! Decisions card; until then the old rules hold, and a no writes the file back from them.
+use crate::ledger::Place;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+const FILE_MAX: u64 = 64 * 1024;
+
+pub(crate) fn path(project: &Path) -> PathBuf {
+    project.join(".nunchiro").join("playbook.toml")
+}
+
+/// The file's rules: every one a user may write, all optional (a missing one keeps its value).
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rules {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    into_main_ask: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_work_ask: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    way_of_working: Option<String>,
+    /// Absent: the project's test command; "": none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    judge: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    required_review_paths: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    before_unattended_run: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    small_fixes: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auto_advance: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seats: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    live_seats: Option<u32>,
+    /// 0: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coordinator_turn_budget: Option<u32>,
+}
+
+fn rules_of(p: &Place) -> Rules {
+    Rules {
+        into_main_ask: Some(p.ask_main),
+        task_work_ask: Some(p.ask_merge),
+        way_of_working: Some(p.way.clone()),
+        judge: p.judge.clone(),
+        required_review_paths: Some(p.review_paths.clone()),
+        before_unattended_run: Some(p.unattended.clone()),
+        small_fixes: Some(p.small_fixes),
+        auto_advance: Some(p.auto),
+        seats: Some(p.seats.clone()),
+        live_seats: Some(p.cap),
+        coordinator_turn_budget: Some(p.turn_budget),
+    }
+}
+
+/// The file's text for these rules.
+pub(crate) fn render(p: &Place) -> String {
+    format!(
+        "# How this place works (Settings > Team > How this place works). Only you change these rules.\n\
+         # An edit made here outside Settings comes to Decisions first; until you say yes the old rules hold.\n\
+         # judge: absent is the project's test command, \"\" is none. coordinator_turn_budget: 0 is none.\n\n{}",
+        toml::to_string(&rules_of(p)).unwrap_or_default()
+    )
+}
+
+/// `current` with the file's rules applied, each one checked as Settings checks it.
+fn apply(current: &Place, text: &str) -> Result<Place, String> {
+    let r: Rules = toml::from_str(text)
+        .map_err(|e| format!("playbook.toml does not read: {}", e.message()))?;
+    let mut p = current.clone();
+    let mut set = |op: &str, text: String| crate::ledger::rule(&mut p, op, &text, None);
+    let word = |b: bool| if b { "on" } else { "off" }.to_string();
+    if let Some(v) = r.into_main_ask {
+        set("main-ask", word(v))?;
+    }
+    if let Some(v) = r.small_fixes {
+        set("small-fixes", word(v))?;
+    }
+    // The file is the whole rule set for the judge: a missing line is the project's test command, as its header says.
+    set("judge", r.judge.unwrap_or_else(|| "default".into()))?;
+    if let Some(v) = r.required_review_paths {
+        set("review-paths", v.join("\n"))?;
+    }
+    if let Some(v) = r.before_unattended_run {
+        set("unattended", v)?;
+    }
+    if let Some(v) = r.coordinator_turn_budget {
+        set(
+            "turn-budget",
+            if v == 0 { "none".into() } else { v.to_string() },
+        )?;
+    }
+    if let Some(v) = r.task_work_ask {
+        p.ask_merge = v;
+    }
+    if let Some(v) = r.auto_advance {
+        p.auto = v;
+    }
+    if let Some(v) = r.way_of_working {
+        if !["solo", "team", "strict"].contains(&v.as_str()) {
+            return Err("way_of_working is solo, team or strict".into());
+        }
+        p.way = v;
+    }
+    if let Some(v) = r.seats {
+        if !["ask", "edits"].contains(&v.as_str()) {
+            return Err("seats is ask or edits".into());
+        }
+        p.seats = v;
+    }
+    if let Some(v) = r.live_seats {
+        if !crate::ledger::CAPS.contains(&v) {
+            return Err("live_seats is 2, 4, 6 or 8".into());
+        }
+        p.cap = v;
+    }
+    Ok(p)
+}
+
+/// Writes the file from the rules in force (after the user changed one in Settings, or said no to an edit). The
+/// folder is made when missing; the file is replaced, never written through a link.
+pub(crate) fn written(project: &Path, p: &Place) {
+    let file = path(project);
+    let dir = file.parent().unwrap_or(project);
+    if dir
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        eprintln!(
+            "playbook.toml not written in {}: .nunchiro is a link",
+            project.display()
+        );
+        return;
+    }
+    let done = std::fs::create_dir_all(dir)
+        .map_err(|e| e.to_string())
+        .and_then(|_| crate::store::atomic_write(&file, render(p).as_bytes()));
+    if let Err(e) = done {
+        eprintln!("playbook.toml not written in {}: {e}", project.display());
+    }
+}
+
+/// What the file on disk asks, read once: its text, that text's hash and what it would set (`Err`: it does not read
+/// as rules). `None` when the file is absent or says the rules in force again.
+pub(crate) struct Edit {
+    pub text: String,
+    pub hash: String,
+    pub next: Result<Place, String>,
+}
+pub(crate) fn edited(project: &Path, current: &Place) -> Option<Edit> {
+    let text = read_text(project)?;
+    match apply(current, &text) {
+        Ok(p) if p == *current => None,
+        next => Some(Edit {
+            hash: hash(&text),
+            text,
+            next,
+        }),
+    }
+}
+
+/// The card keeps the bytes it showed and their hash; the yes applies exactly those.
+pub(crate) fn hash(text: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The card's line is bounded: at most `CHANGES_SHOWN` changes, each cut, then "+N more".
+const CHANGES_SHOWN: usize = 6;
+const CHANGE_MAX: usize = 120;
+/// The card's line: each rule the file changes, as `name: was → now`.
+/// Every rule the file changes, full values: what "Review all changes" shows, and what a yes applies.
+pub(crate) fn change_list(current: &Place, next: &Place) -> Vec<String> {
+    let was = toml::Table::try_from(rules_of(current)).unwrap_or_default();
+    let now = toml::Table::try_from(rules_of(next)).unwrap_or_default();
+    let mut out: Vec<String> = now
+        .iter()
+        .filter(|(k, v)| was.get(*k) != Some(*v))
+        .map(|(k, v)| match was.get(k) {
+            Some(w) => format!("{k}: {w} → {v}"),
+            None => format!("{k}: {v}"),
+        })
+        .collect();
+    if current.judge.is_some() && next.judge.is_none() {
+        out.push("judge: the project's test command".into());
+    }
+    out
+}
+
+/// The card's bounded line of `change_list`, and whether it hides or cuts anything (then the card offers no Apply:
+/// only "Review all changes" does).
+pub(crate) fn changes(current: &Place, next: &Place) -> (String, bool) {
+    let all = change_list(current, next);
+    let cut = all.len() > CHANGES_SHOWN || all.iter().any(|c| c.chars().count() > CHANGE_MAX);
+    (bounded(all), cut)
+}
+
+/// A list of changes, or of reasons, as one bounded line.
+pub(crate) fn bounded(out: Vec<String>) -> String {
+    let more = out.len().saturating_sub(CHANGES_SHOWN);
+    let mut line = out
+        .into_iter()
+        .take(CHANGES_SHOWN)
+        .map(|c| match c.char_indices().nth(CHANGE_MAX) {
+            Some((at, _)) => format!("{}…", &c[..at]),
+            None => c,
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    if more > 0 {
+        line.push_str(&format!(", +{more} more"));
+    }
+    line
+}
+
+/// The rules a card's yes sets: the file's text as the card read it, applied to the rules in force now.
+pub(crate) fn approved(current: &Place, text: &str) -> Result<Place, String> {
+    apply(current, text)
+}
+
+/// The text a card carries: the file as read, so the yes sets what the user saw.
+pub(crate) fn read_text(project: &Path) -> Option<String> {
+    let file = crate::store::open_regular(&path(project)).ok()?;
+    crate::store::read_capped(file, FILE_MAX)
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "nunchiro-playbook-{name}-{}",
+            crate::store::new_id().unwrap()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn the_file_settings_write_reads_back_as_the_same_rules() {
+        let p = project("same");
+        let rules = Place {
+            ask_main: false,
+            judge: Some("make check".into()),
+            review_paths: vec!["crates/core/src/ledger".into()],
+            turn_budget: 0,
+            ..Place::default()
+        };
+        assert!(edited(&p, &rules).is_none(), "no file: nothing to ask");
+        written(&p, &rules);
+        assert!(edited(&p, &rules).is_none(), "{}", read_text(&p).unwrap());
+        let _ = std::fs::remove_dir_all(p);
+    }
+
+    /// The invariant: an edit outside Settings changes nothing by itself; it is a proposal the user answers.
+    #[test]
+    fn an_edit_outside_settings_is_only_a_proposal() {
+        let p = project("edit");
+        let rules = Place::default();
+        written(&p, &rules);
+        let text = read_text(&p)
+            .unwrap()
+            .replace("into_main_ask = true", "into_main_ask = false");
+        std::fs::write(path(&p), &text).unwrap();
+        let next = edited(&p, &rules).unwrap().next.unwrap();
+        assert!(!next.ask_main && rules.ask_main);
+        assert_eq!(
+            changes(&rules, &next),
+            ("into_main_ask: true → false".to_string(), false)
+        );
+        // A long value, or more than six changes: the card's line is cut, and says so.
+        let long = Place {
+            judge: Some(format!("{} || true", "x".repeat(240))),
+            ..rules.clone()
+        };
+        assert!(changes(&rules, &long).1);
+        assert!(change_list(&rules, &long)[0].contains("|| true"));
+        let many = Place {
+            ask_main: false,
+            ask_merge: true,
+            small_fixes: false,
+            auto: false,
+            cap: 8,
+            seats: "edits".into(),
+            way: "strict".into(),
+            ..rules.clone()
+        };
+        assert_eq!(change_list(&rules, &many).len(), 7);
+        assert!(changes(&rules, &many).1);
+        assert_eq!(approved(&rules, &text).unwrap(), next);
+        // A value Settings would refuse is refused here too; a field no rule has makes the file unreadable.
+        std::fs::write(path(&p), "live_seats = 99\n").unwrap();
+        assert!(edited(&p, &rules).unwrap().next.is_err());
+        std::fs::write(path(&p), "approve_for_user = true\n").unwrap();
+        assert!(edited(&p, &rules).unwrap().next.is_err());
+        // A long edit stays one bounded line; a linked .nunchiro is never written through.
+        let many: Vec<String> = (0..40)
+            .map(|i| format!("change {i} {}", "x".repeat(300)))
+            .collect();
+        let line = bounded(many);
+        assert!(
+            line.len() < 1200 && line.ends_with("+34 more"),
+            "{}",
+            line.len()
+        );
+        let _ = std::fs::remove_dir_all(p.join(".nunchiro"));
+        let away = p.join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        std::os::unix::fs::symlink(&away, p.join(".nunchiro")).unwrap();
+        written(&p, &rules);
+        assert!(!away.join("playbook.toml").exists());
+        let _ = std::fs::remove_dir_all(p);
+    }
+}

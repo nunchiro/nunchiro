@@ -256,6 +256,25 @@ pub enum OwnerAsk {
         line: String,
         place: PathBuf,
     },
+    /// The place's playbook.toml changed outside Settings (`playbook::edited`). The old rules hold until the yes, which
+    /// sets the rules of `text` (the file as the card read it). `changes` says what it changes, or why it does not
+    /// read; a no writes the file back from the rules in force.
+    Playbook {
+        place: PathBuf,
+        text: String,
+        /// `playbook::hash` of `text`: the yes applies these bytes only while the file still holds them.
+        #[serde(default)]
+        hash: String,
+        changes: String,
+        /// Every change, full values (`changes` is the card's bounded line of them).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        full: Vec<String>,
+        /// `changes` hides or cuts some of `full`: the window offers Apply only after "Review all changes".
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cut: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unreadable: bool,
+    },
     /// A bot (`from`) offers a new bot for work it saw come back (`why`). Nothing is made before the yes, which makes
     /// the bot in the offering bot's `place` (`team::Team::make`).
     Bot {
@@ -279,7 +298,6 @@ const OWNER_KINDS: &[&str] = &[
     "schedule",
     "outward",
     // Ticket 1004 (fable/w31-stall) adds `OwnerAsk::Stall`; listed early so whichever lands second shows stall cards.
-    // Until that variant is here, a store holding a stall card fails to load (only a 1004 core writes one).
     "stall",
     "loop",          // ticket 1003
     "tidy",          // ticket 1005
@@ -287,6 +305,7 @@ const OWNER_KINDS: &[&str] = &[
     "cap",           // ticket 1099
     "bot",
     "trigger",
+    "playbook",
 ];
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -2274,6 +2293,10 @@ impl Queue {
                     name: n, place: p, ..
                 },
             ) => place == p && name == n,
+            // One playbook card per place: a newer edit replaces the one not yet answered.
+            (Some(OwnerAsk::Playbook { place, .. }), OwnerAsk::Playbook { place: p, .. }) => {
+                place == p
+            }
             // One card per offered name and place; a reworded offer replaces it.
             (
                 Some(OwnerAsk::Bot { name, place, .. }),
@@ -2413,6 +2436,23 @@ impl Queue {
                 ..
             } => format!("{from} offers a new bot, {name} ({job}): {why}"),
             OwnerAsk::Trigger { line, .. } => format!("add the trigger: {line}"),
+            OwnerAsk::Playbook {
+                place,
+                changes,
+                unreadable,
+                ..
+            } => {
+                let name = place.file_name().unwrap_or_default().to_string_lossy();
+                if *unreadable {
+                    format!(
+                        "{name}'s playbook.toml was changed outside Settings and does not read ({changes}); the old rules hold. Write it back from your rules?"
+                    )
+                } else {
+                    format!(
+                        "{name}'s playbook.toml was changed outside Settings: {changes}. Apply? Until you say yes the old rules hold."
+                    )
+                }
+            }
             OwnerAsk::Tidy { name, file, .. } => format!(
                 "{name}'s {file} is over the 6 KB its brief quotes, so the rest does not reach {name}: let {name} tidy it?"
             ),
@@ -3456,6 +3496,28 @@ mod owner_tests {
             level: crate::approval::Level::Read,
             hash: hash.into(),
         }
+    }
+
+    #[test]
+    fn a_playbook_card_survives_a_reopen() {
+        let home = home("playbook");
+        let card = OwnerAsk::Playbook {
+            place: "/p".into(),
+            text: "seats = \"ask\"\n".into(),
+            hash: "h".into(),
+            changes: "seats: ask".into(),
+            full: vec!["seats: ask".into()],
+            cut: false,
+            unreadable: false,
+        };
+        Queue::open(&home)
+            .unwrap()
+            .ask_owner("s1", card.clone())
+            .unwrap();
+        let items = Queue::open(&home).unwrap().owner_items();
+        assert_eq!(items.len(), 1, "a core restart dropped the playbook card");
+        assert_eq!(items[0].owner, Some(card));
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

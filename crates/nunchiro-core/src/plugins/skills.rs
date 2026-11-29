@@ -136,13 +136,30 @@ fn copy(home: &Path, id: &str, p: &Plugin, proof: &approval::Proof) -> Result<Pa
         std::process::id(),
         std::thread::current().id()
     ));
-    let _ = fs::remove_dir_all(&fresh);
+    // Whatever is at a name goes (a link itself, never what it points to).
+    let clear = |at: &Path| match at.symlink_metadata() {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(at),
+        Ok(_) => fs::remove_file(at),
+        Err(_) => Ok(()),
+    };
+    match fs::create_dir(&own) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.to_string()),
+        _ => {}
+    }
+    clear(&fresh).map_err(|e| format!("the skills copy could not be cleared: {e}"))?;
+    #[cfg(test)]
+    tests::GAP.with(|g| g.get().map(|plant| plant(&fresh, "")));
+    // `create_dir` fails on anything already there, a link planted since included, and follows nothing.
+    if let Err(e) = fs::create_dir(&fresh) {
+        let _ = clear(&fresh);
+        return Err(format!("the skills copy could not be built: {e}"));
+    }
     let manifest = serde_json::json!({
         "name": format!("plugin-{id}"),
         "version": "1",
         "description": p.about,
     });
-    let files = p
+    let mut files: Vec<(String, Vec<u8>)> = p
         .skill
         .iter()
         .map(|s| {
@@ -150,30 +167,53 @@ fn copy(home: &Path, id: &str, p: &Plugin, proof: &approval::Proof) -> Result<Pa
             let bytes = file(&path).unwrap_or_default().to_vec();
             (path, bytes)
         })
-        .chain([(
-            ".claude-plugin/plugin.json".to_string(),
-            manifest.to_string().into_bytes(),
-        )]);
-    for (path, bytes) in files {
-        let at = fresh.join(&path);
-        if let Some(d) = at.parent() {
-            fs::create_dir_all(d).map_err(|e| e.to_string())?;
-        }
-        crate::store::atomic_write(&at, &bytes)?;
-    }
-    // Whatever is at the copy's name goes (a link itself, never what it points to), then the fresh copy takes it.
-    let clear = |at: &Path| match at.symlink_metadata() {
-        Ok(m) if m.is_dir() => fs::remove_dir_all(at),
-        Ok(_) => fs::remove_file(at),
-        Err(_) => Ok(()),
+        .collect();
+    files.push((
+        ".claude-plugin/plugin.json".into(),
+        manifest.to_string().into_bytes(),
+    ));
+    // Every folder the copy has, one level at a time: `skills`, `skills/<name>`, `.claude-plugin`.
+    let mut dirs = vec!["skills".to_string(), ".claude-plugin".to_string()];
+    dirs.extend(p.skill.iter().map(|s| format!("skills/{}", s.name)));
+    dirs.sort();
+    // A real folder at each of `dirs` under `at`, never a link.
+    let real = |at: &Path| {
+        std::iter::once(at.to_path_buf())
+            .chain(dirs.iter().map(|d| at.join(d)))
+            .all(|d| d.symlink_metadata().is_ok_and(|m| m.is_dir()))
     };
+    let build = || -> Result<(), String> {
+        for d in &dirs {
+            #[cfg(test)]
+            tests::GAP.with(|g| g.get().map(|plant| plant(&fresh, d)));
+            // `create_dir`, not `create_dir_all`: a link planted at any level is refused, never followed.
+            fs::create_dir(fresh.join(d))
+                .map_err(|e| format!("the skills copy could not be built: {e}"))?;
+        }
+        for (path, bytes) in &files {
+            crate::store::atomic_write(&fresh.join(path), bytes)?;
+        }
+        Ok(())
+    };
+    if let Err(e) = build() {
+        let _ = clear(&fresh);
+        return Err(e);
+    }
+    // What is at the copy's name goes, then the fresh copy takes it; Claude gets it only as real folders throughout.
     for _ in 0..3 {
-        clear(&root).map_err(|e| e.to_string())?;
+        if let Err(e) = clear(&root) {
+            let _ = clear(&fresh);
+            return Err(format!("the skills copy could not be cleared: {e}"));
+        }
         if fs::rename(&fresh, &root).is_ok() {
-            return Ok(root);
+            if real(&root) {
+                return Ok(root);
+            }
+            let _ = clear(&root);
+            return Err("the skills copy is not a real folder".into());
         }
     }
-    let _ = fs::remove_dir_all(&fresh);
+    let _ = clear(&fresh);
     Err("the skills copy could not be put in place".into())
 }
 
@@ -203,4 +243,92 @@ pub(crate) fn test_plugin(home: &Path, md: &str, approve: bool) -> PathBuf {
         approval::grant(home, "plugin:sk", approval::Level::Read, &view.hash).unwrap();
     }
     dir
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Plant = fn(&Path, &str);
+
+    thread_local! {
+        /// Runs before each folder of the copy is made ("" the build folder itself, then `skills`, ...): a link
+        /// planted in that gap.
+        pub(super) static GAP: std::cell::Cell<Option<Plant>> = const { std::cell::Cell::new(None) };
+        /// The level `plant` puts its link at.
+        static LEVEL: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+    }
+
+    /// A link to `<home>/elsewhere` at the build folder's `level`, when the start is about to make that level.
+    fn plant(fresh: &Path, level: &str) {
+        if level == LEVEL.with(|l| l.get()) {
+            let home = fresh.parent().unwrap().parent().unwrap();
+            let at = if level.is_empty() {
+                fresh.to_path_buf()
+            } else {
+                fresh.join(level)
+            };
+            std::os::unix::fs::symlink(home.join("elsewhere"), at).unwrap();
+        }
+    }
+
+    /// A link planted where a start builds its copy is never followed: nothing is written through it, and the copy
+    /// Claude gets is a real folder.
+    #[test]
+    fn a_link_at_the_build_name_is_not_followed() {
+        let h = std::env::temp_dir().join(format!("ns-skl-tmp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&h);
+        fs::create_dir_all(&h).unwrap();
+        let h = h.canonicalize().unwrap();
+        test_plugin(
+            &h,
+            "---\nname: review\ndescription: x\n---\nRead the diff.\n",
+            true,
+        );
+        let elsewhere = h.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::create_dir_all(h.join(OWN)).unwrap();
+        let temp = h.join(OWN).join(format!(
+            ".sk-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::os::unix::fs::symlink(&elsewhere, &temp).unwrap();
+        let flags = claude_skill_flags(&h);
+        assert_eq!(flags.len(), 2);
+        let root = PathBuf::from(&flags[1]);
+        assert!(root.symlink_metadata().unwrap().is_dir());
+        assert!(root.join("skills/review/SKILL.md").is_file());
+        assert_eq!(
+            fs::read_dir(&elsewhere).unwrap().count(),
+            0,
+            "nothing written through the link"
+        );
+        // A link planted after the clear and before each level is made (the build folder, `skills`,
+        // `skills/review`): the start writes nothing through it and goes on without the skills.
+        for level in ["", "skills", "skills/review"] {
+            LEVEL.with(|l| l.set(level));
+            GAP.with(|g| g.set(Some(plant)));
+            let flags = claude_skill_flags(&h);
+            GAP.with(|g| g.set(None));
+            assert!(flags.is_empty(), "{level}: {flags:?}");
+            assert_eq!(
+                fs::read_dir(&elsewhere).unwrap().count(),
+                0,
+                "{level}: nothing written through a link planted in the gap"
+            );
+            let hidden = fs::read_dir(h.join(OWN))
+                .unwrap()
+                .filter(|e| {
+                    e.as_ref()
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with('.')
+                })
+                .count();
+            assert_eq!(hidden, 0, "{level}: no build folder left behind");
+        }
+        fs::remove_dir_all(&h).unwrap();
+    }
 }

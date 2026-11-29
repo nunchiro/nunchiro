@@ -336,7 +336,7 @@ test('lead_way (990 i, 1053, 1099): the day-one card says the way in one sentenc
   await expect(card.locator('.way-pill')).toHaveCount(0);
   await card.getByRole('button', { name: 'Change' }).click();
   const sec = app.locator('.settings .place-sec');
-  await expect(sec.getByRole('heading')).toContainText('How this place works');
+  await expect(sec.getByRole('heading', { level: 2 })).toContainText('How this place works');
   const way = sec.getByRole('radiogroup', { name: 'Way of working' });
   await expect(way.getByRole('radio')).toHaveCount(3);
   await expect(way.getByRole('radio', { name: 'Build + review' })).toBeChecked();

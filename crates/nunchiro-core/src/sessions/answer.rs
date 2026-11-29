@@ -364,6 +364,77 @@ impl Sessions {
                 }
                 return Ok(Reply::Ack);
             }
+            // The playbook card: the yes sets the rules the file said when the card was raised, checked as Settings
+            // checks them; a no (or a yes on a file that does not read) writes the file back from the rules in force.
+            // The coordinator hears the rules that now hold.
+            if let Some(queue::OwnerAsk::Playbook {
+                place,
+                text,
+                hash,
+                unreadable,
+                ..
+            }) = &item.owner
+            {
+                let yes = match &answer {
+                    queue::Answer::AllowOnce => true,
+                    queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
+                    _ => return Err("a playbook card takes allow_once or deny".into()),
+                };
+                let ledger = crate::ledger::Ledger::open(&self.home);
+                // The file changed after the card read it: nothing is applied, and a new card shows what it says now.
+                if yes
+                    && !unreadable
+                    && crate::playbook::read_text(place)
+                        .map(|t| crate::playbook::hash(&t))
+                        .as_deref()
+                        != Some(hash.as_str())
+                {
+                    self.queue.answer_owner(|i| i.id == id)?;
+                    self.playbook_check(place)?;
+                    return Err(
+                        "playbook.toml changed after this card was shown: a new card shows it now"
+                            .into(),
+                    );
+                }
+                let now = if yes && !unreadable {
+                    let text = text.clone();
+                    ledger.set_rule(place, |p| {
+                        *p = crate::playbook::approved(p, &text)?;
+                        Ok(())
+                    })?
+                } else {
+                    ledger.place(place)
+                };
+                crate::playbook::written(place, &now);
+                crate::events::tasks(place);
+                self.queue.answer_owner(|i| i.id == id)?;
+                if let Some(lead) = self.coordinator_key(place) {
+                    let body = format!(
+                        "{} {}",
+                        if yes && !unreadable {
+                            "The user applied an edit of playbook.toml."
+                        } else {
+                            "The user kept the rules; playbook.toml was written back from them."
+                        },
+                        crate::ledger::rule_sentences(&now, place)
+                    );
+                    self.team_note(
+                        place,
+                        &lead,
+                        None,
+                        body,
+                        crate::room::TeamNote {
+                            what: "playbook".into(),
+                            worktree: None,
+                            name: None,
+                            branch: None,
+                            merged: None,
+                            seat: None,
+                        },
+                    );
+                }
+                return Ok(Reply::Ack);
+            }
             // Ticket 1099 panel 4: the live-seat card. The yes writes the cap as Settings > Team does (`Ledger::set_cap`);
             // a yes that cannot be written keeps the card, as the role card's. The lead hears the answer.
             if let Some(queue::OwnerAsk::Cap { place, cap, .. }) = &item.owner {

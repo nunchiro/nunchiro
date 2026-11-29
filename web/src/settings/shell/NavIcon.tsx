@@ -27,6 +27,9 @@ const STROKE: Record<string, string[]> = {
   // Plugins (drawn for Nunchiro: a puzzle piece, the usual mark for an add-on).
   puzzle: ['M2.5 4.5h3a1.5 1.5 0 1 1 3 0h3v3a1.5 1.5 0 1 1 0 3v3h-9v-3a1.5 1.5 0 1 0 0-3z'],
   layout: ['M3 2.5h10a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12V4A1.5 1.5 0 0 1 3 2.5z', 'M6 2.5v11M6 8h8.5'],
+  // Lead structure F1/F2 (drawn for Nunchiro): the coordinator's flag, and the Always-on rule's lock.
+  flag: ['M4 14.5V2', 'M4 2.5h7.5L10 5.25 11.5 8H4'],
+  lock: ['M5 7V5a3 3 0 0 1 6 0v2', 'M3.5 7h9v6.5h-9z'],
 };
 
 /** Each built-in page's icon (final.html NAV), and a registered page's when it has one; any other draws the gear. */

@@ -904,7 +904,7 @@ fn a_lead_opens_a_teammate_of_its_place_as_its_worker() {
     assert!(
         not_lead["Err"]
             .as_str()
-            .is_some_and(|e| e.contains("only the lead")),
+            .is_some_and(|e| e.contains("only the coordinator")),
         "{not_lead}"
     );
     assert!(row("Builder").is_none());

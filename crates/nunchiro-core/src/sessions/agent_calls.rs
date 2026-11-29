@@ -75,14 +75,11 @@ impl Sessions {
         match request {
             // Ticket 993: a place's lead reads its place's schedules, the Home lead all; any other session none.
             Request::ScheduleList | Request::SessionTidy { .. } => self.schedule_reach(caller).map(drop),
-            // Ticket 362: a session caller's child never has Skip permissions in reach, whatever it asks for.
+            // Ticket 362: a session caller's child never has Skip permissions (or Codex's bypass) in reach, whatever it
+            // asks for.
             Request::Start { session, .. }
-                if session.kind == AgentKind::Claude && reaches_skip(&session.args) =>
-            {
-                Err("operation not granted".into())
-            }
-            Request::Start { session, .. }
-                if session.kind == AgentKind::Codex && reaches_codex_bypass(&session.args) =>
+                if (session.kind == AgentKind::Claude && reaches_skip(&session.args))
+                    || (session.kind == AgentKind::Codex && reaches_codex_bypass(&session.args)) =>
             {
                 Err("operation not granted".into())
             }
@@ -174,6 +171,7 @@ impl Sessions {
             | Request::MemoryWaitList
             | Request::MemoryWaitGo { .. }
             | Request::MemoryWaitCancel { .. }
+            | Request::MacRunNow { .. } // the user's alone: an agent never jumps the Mac's line
             | Request::Typing { .. } // the owner's typing and his choices on a waiting message are his alone
             | Request::SendNow { .. }
             | Request::SendLater { .. }

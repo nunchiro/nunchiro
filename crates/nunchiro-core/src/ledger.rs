@@ -457,6 +457,9 @@ pub struct Place {
     /// The coordinator makes small fixes itself, on its own branch (on by default).
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub small_fixes: bool,
+    /// "Heavy work on this Mac: One at a time" (`task heavy one|auto`, auto): one heavy job of this place at a time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_heavy: bool,
     /// A Reviewer the core starts runs on another model family than the task's writer (on by default).
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub reviewer_family: bool,
@@ -531,6 +534,7 @@ impl Default for Place {
             review_paths: vec![],
             unattended: card(),
             small_fixes: true,
+            one_heavy: false,
             reviewer_family: true,
             turn_budget: TURN_BUDGET,
             run_budget: budget::run_default(),

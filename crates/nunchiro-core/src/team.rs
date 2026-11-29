@@ -781,6 +781,14 @@ pub(crate) fn memory_found(
     }
 }
 
+/// A file's text for a brief: missing or unreadable reads as empty, a long one is cut at a character boundary.
+fn quote(path: &Path) -> String {
+    quote_cut(
+        path,
+        "[cut here: the file is longer, over the 6 KB a brief quotes; read it for the rest, and tidy it when the user asks]",
+    )
+}
+
 /// A file's text for a brief: missing or unreadable reads as empty, a long one is cut at a character boundary, with
 /// `cut` as the line where it is cut.
 fn quote_cut(path: &Path, cut: &str) -> String {

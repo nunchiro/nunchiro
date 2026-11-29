@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
-          gate=$(printf '%s\n' "$files" | grep -E '^(\.github/|scripts/(raw-literal-ratchet|file-size-ratchet|raw-literals)\.sh$)' || true)
+          gate=$(printf '%s\n' "$files" | grep -E '^(\.github/|scripts/(raw-literal-ratchet|file-size-ratchet|raw-literals)\.sh$|scripts/fn-sizes\.py$)' || true)
           if [ -z "$gate" ]; then echo "no gate files changed"; exit 0; fi
           echo "gate files changed:"; printf '  %s\n' $gate
           if printf '%s' "$LABELS" | grep -q '"ci-reviewed"'; then echo "ci-reviewed label set"; exit 0; fi

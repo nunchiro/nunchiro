@@ -13,12 +13,15 @@ loosen its own gate; only the counted files come from the checkout.
    rises above the larger of its base baseline number and the base commit's own count: main may already be over a
    baseline (that is its own fix), but no change makes it worse.
 Exit 0 pass, 1 a ratchet failed, 2 usage or no such base commit.
+3. No Rust function in source (scripts/fn-sizes.py, clippy::too_many_lines' 100 code lines) passes 100 code
+   lines, or its scripts/fn-sizes.baseline number, or the base commit's own count.
 """
 import importlib.util, io, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 
 SETS = ("scripts/dead-click.baseline", "scripts/noop-click.baseline", "scripts/overlap.baseline")
 RAW, SIZES = "scripts/raw-literals.baseline", "scripts/file-sizes.baseline"
+FNS, FN_LIMIT = "scripts/fn-sizes.baseline", 100  # scripts/fn-sizes.py
 LIMIT = 2000  # scripts/file-size-ratchet.sh
 
 
@@ -78,11 +81,29 @@ def main():
                     bad.append(f"file size: {p}: {size(Path(p))} lines, allowed {cap}")
         bad += [f"{SIZES} raised {p}: to {n}, allowed {max(listed.get(p, 0), size(base / p))}"
                 for p, n in sorted(size_counts(read(SIZES)).items()) if n > max(listed.get(p, 0), size(base / p))]
+        # function sizes: the base's counter over both trees (no build; clippy's too_many_lines bar)
+        if (base / "scripts/fn-sizes.py").is_file():
+            def fns(root):
+                run = subprocess.run([sys.executable, "-I", str(base / "scripts/fn-sizes.py"), str(root)],
+                                     capture_output=True, text=True)
+                if run.returncode:  # fail closed, with the counter's own words
+                    bad.append(f"fn-sizes.py failed on {root}: {run.stderr.strip()[-400:]}")
+                    return None
+                return {l.split()[1]: int(l.split()[0]) for l in run.stdout.splitlines()}
+            listed_fns, base_fns, head_fns = ({k: int(n) for n, k in (l.split() for l in lines(read(base / FNS)))},
+                                              fns(base) or {}, fns(Path(".")) or {})
+            for k, n in sorted(head_fns.items()):
+                cap = max(listed_fns.get(k, FN_LIMIT), base_fns.get(k, 0))
+                if n > cap:
+                    bad.append(f"function size: {k}: {n} code lines, allowed {cap}")
+            bad += [f"{FNS} raised {k}: to {n}, allowed {max(listed_fns.get(k, 0), base_fns.get(k, 0))}"
+                    for n, k in ((int(a), b) for a, b in (l.split() for l in lines(read(FNS))))
+                    if n > max(listed_fns.get(k, 0), base_fns.get(k, 0))]
     for b in bad:
         print(f"ratchets: {b}", file=sys.stderr)
     if bad:
         print("ratchets failed: a baseline may only shrink, and no count may rise above its baseline or main's own "
-              "(use a token from web/src/tokens.css; split a long file or move its tests to a sibling tests.rs)", file=sys.stderr)
+              "(use a token from web/src/tokens.css; split a long file or move its tests to a sibling tests.rs; split a long function)", file=sys.stderr)
         return 1
     print("ratchets: ok")
     return 0

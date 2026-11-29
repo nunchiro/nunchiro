@@ -54,6 +54,7 @@ mod schedules;
 mod screen;
 mod seats;
 mod send;
+use send::typed_error;
 mod settings;
 mod spawn;
 mod start;
@@ -77,15 +78,6 @@ pub(crate) use spawn::*;
 pub(crate) use start::*;
 pub(crate) use worktrees::*;
 
-/// v25-sendkeys: a PTY write that failed after Claude's input was marked uncertain may have landed partway, so the
-/// window must not type it again; any other write failure is a plain refusal.
-fn typed_error(error: String, uncertain: bool) -> String {
-    if uncertain {
-        crate::delivery::UNCERTAIN.into()
-    } else {
-        error
-    }
-}
 /// The agents whose input box the core follows: keys or words typed there by hand mark it edited (`Input::edited`)
 /// until the owner's Enter, and a dropped prompt is never pasted behind them.
 fn hand_edits(kind: AgentKind) -> bool {
@@ -859,6 +851,9 @@ impl Sessions {
                 }
                 if composer {
                     self.composer_live(&id)?;
+                    if let Some(reply) = self.acp_composer(&id, &text)? {
+                        return Ok(reply); // an ACP agent has no terminal: one prompt (send.rs)
+                    }
                     // Look 11-17 v5 item 1 (rule b): typed into a start question, the text's Enter answers it ("No,
                     // exit" ends Claude). Held as the first prompt is held, and delivered once the input box is back.
                     // Look 1117 v13 N13-S2-3: so is a send while any request waits, seen or not: held, never typed.

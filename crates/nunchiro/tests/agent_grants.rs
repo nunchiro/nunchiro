@@ -1065,7 +1065,8 @@ fn worktree_removal_reserves_its_path_against_concurrent_session_start() {
         .stdout(std::process::Stdio::null())
         .spawn()
         .unwrap();
-    let until = Instant::now() + Duration::from_secs(3);
+    // The git shim starts Python, which a loaded runner can hold for seconds; the wait ends as soon as it entered.
+    let until = Instant::now() + Duration::from_secs(30);
     while !h.home.join("remove-entered").exists() && Instant::now() < until {
         thread::sleep(Duration::from_millis(10));
     }

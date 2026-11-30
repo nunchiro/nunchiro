@@ -158,6 +158,14 @@ export const ko = {
   "decisions.everyPlace": "파일에서 나오는 모든 곳:",
   "decisions.whatWrite": "{file} 쓰기",
   "decisions.whyScreen": "Nunchiro가 이 요청을 에이전트의 요청과 맞춰 보지 못했습니다(예: 좁은 터미널에서 줄이 바뀐 경우). 그래서 위험한 요청으로 다룹니다.",
+  "decisions.alsoInDecisions": "답할 때까지 결정에도 표시됩니다.",
+  "decisions.alsoInChat": "채팅에도 표시됩니다.",
+  "decisions.allowOnce": "한 번 허용",
+  "decisions.focusEnter": "포커스 ⏎",
+  "decisions.outward.mail": "메일 보내기",
+  "decisions.outward.calendar": "캘린더 일정 만들기",
+  "decisions.outward.post": "보내기 또는 게시",
+  "decisions.outward.publish": "공개",
 };
 
 export const ja = {
@@ -205,6 +213,14 @@ export const ja = {
   "decisions.everyPlace": "ファイル内で現れるすべての箇所：",
   "decisions.whatWrite": "{file} に書き込み",
   "decisions.whyScreen": "Nunchiro はこのプロンプトをエージェントの要求と照合できませんでした（狭いターミナルで折り返された場合など）。そのため危険な要求として扱います。",
+  "decisions.alsoInDecisions": "回答されるまで判断にも表示されます。",
+  "decisions.alsoInChat": "そのチャットにも表示されます。",
+  "decisions.allowOnce": "1 回だけ許可",
+  "decisions.focusEnter": "フォーカス ⏎",
+  "decisions.outward.mail": "メールを送信",
+  "decisions.outward.calendar": "カレンダーの予定を作成",
+  "decisions.outward.post": "送信または投稿",
+  "decisions.outward.publish": "公開",
 };
 
 export const zhHans = {
@@ -252,6 +268,14 @@ export const zhHans = {
   "decisions.everyPlace": "文件中出现的每一处：",
   "decisions.whatWrite": "写入 {file}",
   "decisions.whyScreen": "Nunchiro 无法将此提示与代理的请求对应（例如终端太窄导致换行），因此按有风险处理。",
+  "decisions.alsoInDecisions": "回答前也会显示在决策中。",
+  "decisions.alsoInChat": "也会显示在它的聊天中。",
+  "decisions.allowOnce": "允许一次",
+  "decisions.focusEnter": "聚焦 ⏎",
+  "decisions.outward.mail": "发送邮件",
+  "decisions.outward.calendar": "创建日历事件",
+  "decisions.outward.post": "发送或发布",
+  "decisions.outward.publish": "发布",
 };
 
 export const zhHant = {
@@ -299,6 +323,14 @@ export const zhHant = {
   "decisions.everyPlace": "檔案中出現的每一處：",
   "decisions.whatWrite": "寫入 {file}",
   "decisions.whyScreen": "Nunchiro 無法將此提示與代理的要求對應（例如終端太窄導致換行），因此視為有風險。",
+  "decisions.alsoInDecisions": "回答之前也會顯示在「決策」中。",
+  "decisions.alsoInChat": "也會顯示在它的聊天中。",
+  "decisions.allowOnce": "允許一次",
+  "decisions.focusEnter": "聚焦 ⏎",
+  "decisions.outward.mail": "傳送郵件",
+  "decisions.outward.calendar": "建立行事曆活動",
+  "decisions.outward.post": "傳送或發布",
+  "decisions.outward.publish": "發布",
 };
 
 export const es = {
@@ -346,6 +378,14 @@ export const es = {
   "decisions.everyPlace": "En cada lugar del archivo donde aparece:",
   "decisions.whatWrite": "Escribir {file}",
   "decisions.whyScreen": "Nunchiro no pudo relacionar esta pregunta con la solicitud del agente (por ejemplo, un terminal estrecho la parte en líneas), así que se trata como arriesgada.",
+  "decisions.alsoInDecisions": "También en Decisiones hasta que se responda.",
+  "decisions.alsoInChat": "También se muestra en su chat.",
+  "decisions.allowOnce": "Permitir una vez",
+  "decisions.focusEnter": "enfocar ⏎",
+  "decisions.outward.mail": "Enviar correo",
+  "decisions.outward.calendar": "Crear un evento de calendario",
+  "decisions.outward.post": "Enviar o publicar",
+  "decisions.outward.publish": "Publicar",
 };
 
 export const fr = {
@@ -393,6 +433,14 @@ export const fr = {
   "decisions.everyPlace": "À chaque endroit du fichier où il apparaît :",
   "decisions.whatWrite": "Écrire {file}",
   "decisions.whyScreen": "Nunchiro n’a pas pu faire correspondre cette invite à la demande de l’agent (un terminal étroit la coupe, par exemple) : elle est donc traitée comme risquée.",
+  "decisions.alsoInDecisions": "Aussi dans Décisions jusqu’à la réponse.",
+  "decisions.alsoInChat": "Aussi affiché dans sa conversation.",
+  "decisions.allowOnce": "Autoriser une fois",
+  "decisions.focusEnter": "focus ⏎",
+  "decisions.outward.mail": "Envoyer un e-mail",
+  "decisions.outward.calendar": "Créer un événement de calendrier",
+  "decisions.outward.post": "Envoyer ou publier",
+  "decisions.outward.publish": "Publier",
 };
 
 export const pt = {
@@ -440,6 +488,14 @@ export const pt = {
   "decisions.everyPlace": "Em cada lugar do arquivo onde aparece:",
   "decisions.whatWrite": "Gravar {file}",
   "decisions.whyScreen": "O Nunchiro não conseguiu associar este pedido à solicitação do agente (por exemplo, um terminal estreito quebra as linhas), então ele é tratado como arriscado.",
+  "decisions.alsoInDecisions": "Também em Decisões até ser respondida.",
+  "decisions.alsoInChat": "Também mostrada na conversa dela.",
+  "decisions.allowOnce": "Permitir uma vez",
+  "decisions.focusEnter": "focar ⏎",
+  "decisions.outward.mail": "Enviar e-mail",
+  "decisions.outward.calendar": "Criar um evento na agenda",
+  "decisions.outward.post": "Enviar ou publicar",
+  "decisions.outward.publish": "Publicar",
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

@@ -475,6 +475,17 @@ export const ko = {
   "board.edit.newCards": "새 카드",
   "board.edit.rename": "이름 바꾸기",
   "board.edit.states": "맡을 상태…",
+  "board.edit.doneDays": "완료된 카드를 보드에 둘 기간:",
+  "board.edit.doneDays.1": "1일",
+  "board.edit.doneDays.7": "7일",
+  "board.edit.doneDays.30": "30일",
+  "board.done.today": "오늘",
+  "board.done.yesterday": "어제",
+  "board.done.week": "이번 주",
+  "board.done.earlier": "이전",
+  "board.archive": "보관함 ({n})",
+  "board.archive.search": "보관함 검색",
+  "board.archive.none": "일치하는 보관 카드가 없습니다.",
 };
 
 export const ja = {
@@ -626,6 +637,17 @@ export const ja = {
   "board.edit.newCards": "新しいカード",
   "board.edit.rename": "名前を変更",
   "board.edit.states": "担当する状態…",
+  "board.edit.doneDays": "完了したカードをボードに残す期間：",
+  "board.edit.doneDays.1": "1 日",
+  "board.edit.doneDays.7": "7 日",
+  "board.edit.doneDays.30": "30 日",
+  "board.done.today": "今日",
+  "board.done.yesterday": "昨日",
+  "board.done.week": "今週",
+  "board.done.earlier": "それ以前",
+  "board.archive": "アーカイブ（{n}）",
+  "board.archive.search": "アーカイブを検索",
+  "board.archive.none": "一致するアーカイブ済みカードはありません。",
 };
 
 export const zhHans = {
@@ -777,6 +799,17 @@ export const zhHans = {
   "board.edit.newCards": "新卡片",
   "board.edit.rename": "重命名",
   "board.edit.states": "接受的状态…",
+  "board.edit.doneDays": "已完成的卡片在看板上保留：",
+  "board.edit.doneDays.1": "1 天",
+  "board.edit.doneDays.7": "7 天",
+  "board.edit.doneDays.30": "30 天",
+  "board.done.today": "今天",
+  "board.done.yesterday": "昨天",
+  "board.done.week": "本周",
+  "board.done.earlier": "更早",
+  "board.archive": "归档 ({n})",
+  "board.archive.search": "搜索归档",
+  "board.archive.none": "没有匹配的归档卡片。",
 };
 
 export const zhHant = {
@@ -928,6 +961,17 @@ export const zhHant = {
   "board.edit.newCards": "新卡片",
   "board.edit.rename": "重新命名",
   "board.edit.states": "認領的狀態…",
+  "board.edit.doneDays": "已完成的卡片在看板上保留：",
+  "board.edit.doneDays.1": "1 天",
+  "board.edit.doneDays.7": "7 天",
+  "board.edit.doneDays.30": "30 天",
+  "board.done.today": "今天",
+  "board.done.yesterday": "昨天",
+  "board.done.week": "本週",
+  "board.done.earlier": "更早",
+  "board.archive": "封存（{n}）",
+  "board.archive.search": "搜尋封存",
+  "board.archive.none": "沒有符合的封存卡片。",
 };
 
 export const es = {
@@ -1079,6 +1123,17 @@ export const es = {
   "board.edit.newCards": "tarjetas nuevas",
   "board.edit.rename": "Renombrar",
   "board.edit.states": "Estados asignados…",
+  "board.edit.doneDays": "Mantener las tarjetas terminadas en el tablero durante:",
+  "board.edit.doneDays.1": "1 día",
+  "board.edit.doneDays.7": "7 días",
+  "board.edit.doneDays.30": "30 días",
+  "board.done.today": "Hoy",
+  "board.done.yesterday": "Ayer",
+  "board.done.week": "Esta semana",
+  "board.done.earlier": "Antes",
+  "board.archive": "Archivo ({n})",
+  "board.archive.search": "Buscar en el archivo",
+  "board.archive.none": "Ninguna tarjeta archivada coincide.",
 };
 
 export const fr = {
@@ -1230,6 +1285,17 @@ export const fr = {
   "board.edit.newCards": "nouvelles cartes",
   "board.edit.rename": "Renommer",
   "board.edit.states": "États associés…",
+  "board.edit.doneDays": "Garder les cartes terminées sur le tableau pendant :",
+  "board.edit.doneDays.1": "1 jour",
+  "board.edit.doneDays.7": "7 jours",
+  "board.edit.doneDays.30": "30 jours",
+  "board.done.today": "Aujourd’hui",
+  "board.done.yesterday": "Hier",
+  "board.done.week": "Cette semaine",
+  "board.done.earlier": "Plus tôt",
+  "board.archive": "Archives ({n})",
+  "board.archive.search": "Rechercher dans les archives",
+  "board.archive.none": "Aucune carte archivée ne correspond.",
 };
 
 export const pt = {
@@ -1381,6 +1447,17 @@ export const pt = {
   "board.edit.newCards": "cartões novos",
   "board.edit.rename": "Renomear",
   "board.edit.states": "Estados atribuídos…",
+  "board.edit.doneDays": "Manter cartões concluídos no quadro por:",
+  "board.edit.doneDays.1": "1 dia",
+  "board.edit.doneDays.7": "7 dias",
+  "board.edit.doneDays.30": "30 dias",
+  "board.done.today": "Hoje",
+  "board.done.yesterday": "Ontem",
+  "board.done.week": "Esta semana",
+  "board.done.earlier": "Antes",
+  "board.archive": "Arquivo ({n})",
+  "board.archive.search": "Buscar no arquivo",
+  "board.archive.none": "Nenhum cartão arquivado corresponde.",
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

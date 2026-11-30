@@ -450,6 +450,7 @@ export const ko = {
   'mw.clip.ask.other': '{name}이(가) {n}바이트를 클립보드에 복사하려고 합니다',
   'mw.term.paused': '입력 일시 중지 · 백그라운드 서비스에 다시 연결 중',
   'mw.keys.then': '다음',
+  'mw.ss.enterOpens': 'Enter를 누르면 첫 결과를 엽니다',
 };
 
 export const ja = {
@@ -599,6 +600,7 @@ export const ja = {
   'mw.clip.ask.other': '{name} が {n} バイトをクリップボードにコピーしようとしています',
   'mw.term.paused': '入力を一時停止 · バックグラウンドサービスに再接続中',
   'mw.keys.then': "次に",
+  'mw.ss.enterOpens': 'Enter で最初の結果を開く',
 };
 
 export const zhHans = {
@@ -748,6 +750,7 @@ export const zhHans = {
   'mw.clip.ask.other': '{name} 想将 {n} 字节复制到剪贴板',
   'mw.term.paused': '输入已暂停 · 正在重新连接后台服务',
   'mw.keys.then': '然后',
+  'mw.ss.enterOpens': '按 Enter 打开第一个结果',
 };
 
 export const zhHant = {
@@ -897,6 +900,7 @@ export const zhHant = {
   'mw.clip.ask.other': '{name} 想將 {n} 位元組複製到剪貼簿',
   'mw.term.paused': '輸入已暫停 · 正在重新連線背景服務',
   'mw.keys.then': '然後',
+  'mw.ss.enterOpens': '按 Enter 開啟第一個結果',
 };
 
 export const es = {
@@ -1046,6 +1050,7 @@ export const es = {
   'mw.clip.ask.other': '{name} quiere copiar {n} bytes al portapapeles',
   'mw.term.paused': 'Entrada en pausa · reconectando con el servicio en segundo plano',
   'mw.keys.then': 'luego',
+  'mw.ss.enterOpens': 'Enter abre el primer resultado',
 };
 
 export const fr = {
@@ -1195,6 +1200,7 @@ export const fr = {
   'mw.clip.ask.other': '{name} veut copier {n} octets dans le presse-papiers',
   'mw.term.paused': 'Saisie en pause · reconnexion au service d’arrière-plan',
   'mw.keys.then': 'puis',
+  'mw.ss.enterOpens': 'Entrée ouvre le premier résultat',
 };
 
 export const pt = {
@@ -1344,4 +1350,5 @@ export const pt = {
   'mw.clip.ask.other': '{name} quer copiar {n} bytes para a área de transferência',
   'mw.term.paused': 'Entrada pausada · reconectando ao serviço em segundo plano',
   'mw.keys.then': 'depois',
+  'mw.ss.enterOpens': 'Enter abre o primeiro resultado',
 };

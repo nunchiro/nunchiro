@@ -375,6 +375,11 @@ export const ko = {
   "widget.netOffTip": "이 아티팩트가 변경될 때까지 원격 이미지, 다른 호스트, fetch 및 WebSocket을 허용하려면 클릭",
   "widget.netOn": "네트워크 켜짐",
   "widget.netOff": "네트워크 꺼짐",
+  "palette.sessions.more": "세션으로 이동… · {n}",
+  "palette.scopes": "검색 범위",
+  "palette.scope.commands": "명령",
+  "palette.scope.sessions": "세션",
+  "palette.scope.settings": "설정",
 };
 
 export const ja = {
@@ -497,6 +502,11 @@ export const ja = {
   "widget.netOffTip": "変更されるまで、このアーティファクトのリモート画像、他のホスト、fetch、WebSocket を許可します",
   "widget.netOn": "ネットワークがオン",
   "widget.netOff": "ネットワークがオフ",
+  "palette.sessions.more": "セッションへ移動… · {n}",
+  "palette.scopes": "検索対象",
+  "palette.scope.commands": "コマンド",
+  "palette.scope.sessions": "セッション",
+  "palette.scope.settings": "設定",
 };
 
 export const zhHans = {
@@ -619,6 +629,11 @@ export const zhHans = {
   "widget.netOffTip": "允许此产物使用远程图像、其他主机、fetch 和 WebSocket，直到其更改",
   "widget.netOn": "网络开启",
   "widget.netOff": "网络关闭",
+  "palette.sessions.more": "前往会话… · {n}",
+  "palette.scopes": "搜索范围",
+  "palette.scope.commands": "命令",
+  "palette.scope.sessions": "会话",
+  "palette.scope.settings": "设置",
 };
 
 export const zhHant = {
@@ -741,6 +756,11 @@ export const zhHant = {
   "widget.netOffTip": "允許此產物的遠端圖片、其他主機、fetch 和 WebSocket，直到它發生變更",
   "widget.netOn": "網路開啟",
   "widget.netOff": "網路關閉",
+  "palette.sessions.more": "前往工作階段… · {n}",
+  "palette.scopes": "搜尋範圍",
+  "palette.scope.commands": "指令",
+  "palette.scope.sessions": "工作階段",
+  "palette.scope.settings": "設定",
 };
 
 export const es = {
@@ -863,6 +883,11 @@ export const es = {
   "widget.netOffTip": "Permitir imágenes remotas, otros hosts, fetch y WebSocket para este artefacto hasta que cambie",
   "widget.netOn": "Red activada",
   "widget.netOff": "Red desactivada",
+  "palette.sessions.more": "Ir a la sesión… · {n}",
+  "palette.scopes": "Buscar en",
+  "palette.scope.commands": "comandos",
+  "palette.scope.sessions": "sesiones",
+  "palette.scope.settings": "ajustes",
 };
 
 export const fr = {
@@ -985,6 +1010,11 @@ export const fr = {
   "widget.netOffTip": "Autoriser les images distantes, d’autres hôtes, fetch et WebSocket pour cet artefact jusqu’à ce qu’il change",
   "widget.netOn": "Réseau activé",
   "widget.netOff": "Réseau désactivé",
+  "palette.sessions.more": "Aller à la session… · {n}",
+  "palette.scopes": "Rechercher dans",
+  "palette.scope.commands": "commandes",
+  "palette.scope.sessions": "sessions",
+  "palette.scope.settings": "réglages",
 };
 
 export const pt = {
@@ -1107,6 +1137,11 @@ export const pt = {
   "widget.netOffTip": "Permitir imagens remotas, outros hosts, fetch e WebSocket para este artefato até que ele mude",
   "widget.netOn": "Rede ativada",
   "widget.netOff": "Rede desativada",
+  "palette.sessions.more": "Ir para a sessão… · {n}",
+  "palette.scopes": "Buscar em",
+  "palette.scope.commands": "comandos",
+  "palette.scope.sessions": "sessões",
+  "palette.scope.settings": "configurações",
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

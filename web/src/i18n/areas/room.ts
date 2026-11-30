@@ -142,6 +142,9 @@ export const ko = {
   'room.pinsDropped': '예전 고정 중 남기지 못한 것: {n}개',
   'room.role.lead': '리더',
   'room.role.worker': '워커',
+  'room.yesterday': '어제 {time}',
+  'room.delivered': '{time} 전달됨',
+  'room.waiting': '대기 중',
 };
 export const ja = {
   'room.tab': 'ルーム',
@@ -187,6 +190,9 @@ export const ja = {
   'room.pinsDropped': '残せなかった古い固定：{n} 件',
   'room.role.lead': 'リーダー',
   'room.role.worker': 'ワーカー',
+  'room.yesterday': '昨日 {time}',
+  'room.delivered': '{time}に配信',
+  'room.waiting': '待機中',
 };
 export const zhHans = {
   'room.tab': '聊天室',
@@ -232,6 +238,9 @@ export const zhHans = {
   'room.pinsDropped': '未能保留的旧固定：{n} 个',
   'room.role.lead': '负责人',
   'room.role.worker': '执行者',
+  'room.yesterday': '昨天 {time}',
+  'room.delivered': '已送达 {time}',
+  'room.waiting': '等待中',
 };
 export const zhHant = {
   'room.tab': '聊天室',
@@ -277,6 +286,9 @@ export const zhHant = {
   'room.pinsDropped': '未能保留的舊釘選：{n} 個',
   'room.role.lead': '負責人',
   'room.role.worker': '執行者',
+  'room.yesterday': '昨天 {time}',
+  'room.delivered': '{time} 已送達',
+  'room.waiting': '等待中',
 };
 export const es = {
   'room.tab': 'Sala',
@@ -322,6 +334,9 @@ export const es = {
   'room.pinsDropped': 'Fijados antiguos que no se pudieron conservar: {n}',
   'room.role.lead': 'líder',
   'room.role.worker': 'trabajador',
+  'room.yesterday': 'Ayer {time}',
+  'room.delivered': 'entregado {time}',
+  'room.waiting': 'en espera',
 };
 export const fr = {
   'room.tab': 'Salle',
@@ -367,6 +382,9 @@ export const fr = {
   'room.pinsDropped': 'Anciens épinglages non conservés : {n}',
   'room.role.lead': 'responsable',
   'room.role.worker': 'exécutant',
+  'room.yesterday': 'Hier {time}',
+  'room.delivered': 'remis {time}',
+  'room.waiting': 'en attente',
 };
 export const pt = {
   'room.tab': 'Sala',
@@ -412,4 +430,7 @@ export const pt = {
   'room.pinsDropped': 'Fixações antigas que não puderam ser mantidas: {n}',
   'room.role.lead': 'líder',
   'room.role.worker': 'executor',
+  'room.yesterday': 'Ontem {time}',
+  'room.delivered': 'entregue {time}',
+  'room.waiting': 'esperando',
 };

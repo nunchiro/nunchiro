@@ -121,6 +121,7 @@ export const ko = {
   'git.lineCafe': '{cli} CLI를 설치하고 터미널 탭에서 로그인하면 연결됩니다.',
   'git.lineCafeIn': '터미널 탭에서 {cli} CLI로 로그인합니다.',
   'git.lineBitbucket': 'Bitbucket은 CLI가 없습니다. Nunchiro는 자격 증명을 저장하지 않으므로 아직 지원하지 않습니다.',
+  'git.rootDesc': '기본값: ~/nunchiro/worktrees(자체 데이터 폴더를 쓰는 Nunchiro 사본은 그 옆 폴더를 씁니다). 다른 디스크를 쓰려면 여기서 폴더를 정하세요.',
 };
 
 export const ja = {
@@ -161,6 +162,7 @@ export const ja = {
   'git.lineCafe': '{cli} CLI をインストールし、ターミナルタブでログインしてください。',
   'git.lineCafeIn': 'ターミナルタブで {cli} CLI からログインします。',
   'git.lineBitbucket': 'Bitbucket には CLI がありません。Nunchiro は認証情報を保存しないため、まだ対応していません。',
+  'git.rootDesc': 'デフォルト：~/nunchiro/worktrees（独自のデータフォルダーを使う Nunchiro のコピーは、その隣のフォルダーを使います）。別のディスクを使うにはここでフォルダーを設定してください。',
 };
 
 export const zhHans = {
@@ -201,6 +203,7 @@ export const zhHans = {
   'git.lineCafe': '安装 {cli} CLI，然后在终端选项卡中登录。',
   'git.lineCafeIn': '在终端选项卡中用 {cli} CLI 登录。',
   'git.lineBitbucket': 'Bitbucket 没有 CLI。Nunchiro 不存储凭据，因此暂不支持。',
+  'git.rootDesc': '默认：~/nunchiro/worktrees（使用独立数据文件夹的 Nunchiro 副本会使用其旁边的文件夹）。在这里设置文件夹即可使用其他磁盘。',
 };
 
 export const zhHant = {
@@ -241,6 +244,7 @@ export const zhHant = {
   'git.lineCafe': '安裝 {cli} CLI，然後在終端選項卡中登入。',
   'git.lineCafeIn': '在終端選項卡中用 {cli} CLI 登入。',
   'git.lineBitbucket': 'Bitbucket 沒有 CLI。Nunchiro 不儲存憑證，因此尚不支援。',
+  'git.rootDesc': '預設：~/nunchiro/worktrees（使用自己資料夾的 Nunchiro 副本會使用旁邊的資料夾）。在這裡設定資料夾即可使用其他磁碟。',
 };
 
 export const es = {
@@ -281,6 +285,7 @@ export const es = {
   'git.lineCafe': 'Instala la CLI {cli} e inicia sesión desde una pestaña de terminal.',
   'git.lineCafeIn': 'Inicia sesión con la CLI {cli} en una pestaña de terminal.',
   'git.lineBitbucket': 'Bitbucket no tiene CLI. Nunchiro no guarda credenciales, así que aún no es compatible.',
+  'git.rootDesc': 'Predeterminado: ~/nunchiro/worktrees (una copia de Nunchiro con su propia carpeta de datos usa una carpeta junto a esa). Define aquí una carpeta para usar otro disco.',
 };
 
 export const fr = {
@@ -321,6 +326,7 @@ export const fr = {
   'git.lineCafe': 'Installez la CLI {cli}, puis connectez-vous depuis un onglet de terminal.',
   'git.lineCafeIn': 'Connectez-vous avec la CLI {cli} dans un onglet de terminal.',
   'git.lineBitbucket': 'Bitbucket n’a pas de CLI. Nunchiro ne stocke aucun identifiant, il n’est donc pas encore pris en charge.',
+  'git.rootDesc': 'Par défaut : ~/nunchiro/worktrees (une copie de Nunchiro sur son propre dossier de données utilise un dossier à côté de celui-ci). Définissez un dossier ici pour utiliser un autre disque.',
 };
 
 export const pt = {
@@ -361,4 +367,5 @@ export const pt = {
   'git.lineCafe': 'Instale a CLI {cli} e faça login em uma aba de terminal.',
   'git.lineCafeIn': 'Faça login com a CLI {cli} em uma aba de terminal.',
   'git.lineBitbucket': 'O Bitbucket não tem CLI. O Nunchiro não armazena credenciais, então ainda não é compatível.',
+  'git.rootDesc': 'Padrão: ~/nunchiro/worktrees (uma cópia do Nunchiro com a própria pasta de dados usa uma pasta ao lado dessa). Defina uma pasta aqui para usar outro disco.',
 };

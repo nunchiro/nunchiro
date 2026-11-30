@@ -355,6 +355,7 @@ export const ko = {
   "searchWords.termPadLeft": "왼쪽 여백, 여백, 간격",
   "searchWords.termPadTop": "위쪽 여백, 여백",
   "searchWords.termGpu": "그래픽 가속, 성능, 느림, 버벅임",
+  "searchWords.barsAutohide": "바 자동 숨기기, 아이콘 바 숨기기, 도구 막대 숨기기, 사이드바 아이콘",
 };
 
 export const ja = {
@@ -472,6 +473,7 @@ export const ja = {
   "searchWords.termPadLeft": "左の余白",
   "searchWords.termPadTop": "上の余白",
   "searchWords.termGpu": "GPU, 性能, 遅い",
+  "searchWords.barsAutohide": "バーを自動的に隠す, アイコンバーを隠す, ツールバーを隠す, サイドバーのアイコン",
 };
 
 export const zhHans = {
@@ -589,6 +591,7 @@ export const zhHans = {
   "searchWords.termPadLeft": "左边距, 内边距",
   "searchWords.termPadTop": "上边距",
   "searchWords.termGpu": "硬件加速, 性能, 卡顿",
+  "searchWords.barsAutohide": "自动隐藏栏, 隐藏图标栏, 隐藏工具栏, 侧边栏图标, auto-hide bars, toolbars",
 };
 
 export const zhHant = {
@@ -706,6 +709,7 @@ export const zhHant = {
   "searchWords.termPadLeft": "左邊距, 內距",
   "searchWords.termPadTop": "上邊距",
   "searchWords.termGpu": "硬體加速, 效能, 卡頓",
+  "searchWords.barsAutohide": "自動隱藏圖示欄, 隱藏圖示欄, 隱藏工具列, 側邊欄圖示",
 };
 
 export const es = {
@@ -823,6 +827,7 @@ export const es = {
   "searchWords.termPadLeft": "margen izquierdo, relleno",
   "searchWords.termPadTop": "margen superior",
   "searchWords.termGpu": "aceleración por hardware, rendimiento",
+  "searchWords.barsAutohide": "ocultar barras automáticamente, ocultar barras de iconos, ocultar barras de herramientas, iconos laterales",
 };
 
 export const fr = {
@@ -940,6 +945,7 @@ export const fr = {
   "searchWords.termPadLeft": "marge gauche",
   "searchWords.termPadTop": "marge haute",
   "searchWords.termGpu": "accélération matérielle, performances",
+  "searchWords.barsAutohide": "masquer automatiquement les barres, masquer les barres d’icônes, masquer les barres d’outils, icônes latérales",
 };
 
 export const pt = {
@@ -1057,4 +1063,5 @@ export const pt = {
   "searchWords.termPadLeft": "margem esquerda",
   "searchWords.termPadTop": "margem superior",
   "searchWords.termGpu": "aceleração de hardware, desempenho",
+  "searchWords.barsAutohide": "ocultar barras automaticamente, ocultar barras de ícones, ocultar barras de ferramentas, ícones da barra lateral",
 };

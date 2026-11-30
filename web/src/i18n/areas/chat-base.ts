@@ -370,6 +370,7 @@ export const ko = {
   "chat.row.imageFallback": "이미지",
   "chat.row.notLocal": "로컬 경로나 웹 주소가 아님",
   "chat.row.notReadable": "읽을 수 있는 폴더 외부",
+  "chat.empty.waitCard": "메시지 상자 위 카드에서 답하세요. 그다음 대화가 시작됩니다.",
 };
 
 export const ja = {
@@ -493,6 +494,7 @@ export const ja = {
   "chat.row.imageFallback": "画像",
   "chat.row.notLocal": "ローカルパスまたは Web アドレスではありません",
   "chat.row.notReadable": "読み取り可能なフォルダーの外にある",
+  "chat.empty.waitCard": "入力欄の上のカードで回答してください。その後に会話が始まります。",
 };
 
 export const zhHans = {
@@ -616,6 +618,7 @@ export const zhHans = {
   "chat.row.imageFallback": "图片",
   "chat.row.notLocal": "不是本地路径或网址",
   "chat.row.notReadable": "在可读文件夹之外",
+  "chat.empty.waitCard": "请在消息框上方的卡片中回答。之后对话才会开始。",
 };
 
 export const zhHant = {
@@ -739,6 +742,7 @@ export const zhHant = {
   "chat.row.imageFallback": "圖片",
   "chat.row.notLocal": "不是本機路徑或網址",
   "chat.row.notReadable": "在可讀資料夾之外",
+  "chat.empty.waitCard": "請在訊息框上方的卡片中回答。之後對話才會開始。",
 };
 
 export const es = {
@@ -862,6 +866,7 @@ export const es = {
   "chat.row.imageFallback": "imagen",
   "chat.row.notLocal": "no es una ruta local ni una dirección web",
   "chat.row.notReadable": "fuera de las carpetas legibles",
+  "chat.empty.waitCard": "Responde en la tarjeta sobre el cuadro de mensaje. La conversación empieza después.",
 };
 
 export const fr = {
@@ -985,6 +990,7 @@ export const fr = {
   "chat.row.imageFallback": "image",
   "chat.row.notLocal": "pas un chemin local ou une adresse Web",
   "chat.row.notReadable": "en dehors des dossiers lisibles",
+  "chat.empty.waitCard": "Répondez sur la carte au-dessus de la zone de saisie. La conversation commence ensuite.",
 };
 
 export const pt = {
@@ -1108,6 +1114,7 @@ export const pt = {
   "chat.row.imageFallback": "imagem",
   "chat.row.notLocal": "não é um caminho local ou endereço da web",
   "chat.row.notReadable": "fora das pastas legíveis",
+  "chat.empty.waitCard": "Responda no cartão acima da caixa de mensagem. A conversa começa depois disso.",
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

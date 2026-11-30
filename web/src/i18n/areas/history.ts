@@ -98,6 +98,19 @@ export const ko = {
   'history.none': '아직 끝난 세션이 없습니다',
   'history.noMatch': '맞는 끝난 세션이 없습니다',
   'history.searching': '대화 내용 검색 중…',
+  'history.project': '프로젝트',
+  'history.agent': '에이전트',
+  'history.sessions.one': '세션 {n}개',
+  'history.sessions.other': '세션 {n}개',
+  'history.len.sub': '<1분',
+  'history.len.m': '{m}분',
+  'history.len.hm': '{h}시간 {m}분',
+  'history.len.dh': '{d}일 {h}시간',
+  'history.noneHint': '세션이 끝나면 여기로 옵니다.',
+  'history.clear': '필터 지우기',
+  'history.outside': '터미널에서 시작됨',
+  'history.outsideOnly': 'Nunchiro 밖에서 시작됨',
+  'history.open': '기록 열기',
 };
 
 export const ja = {
@@ -121,6 +134,19 @@ export const ja = {
   'history.none': '終了したセッションはまだありません',
   'history.noMatch': '一致する終了したセッションはありません',
   'history.searching': '会話を検索中…',
+  'history.project': 'プロジェクト',
+  'history.agent': 'エージェント',
+  'history.sessions.one': '{n} 件のセッション',
+  'history.sessions.other': '{n} 件のセッション',
+  'history.len.sub': '<1 分',
+  'history.len.m': '{m} 分',
+  'history.len.hm': '{h} 時間 {m} 分',
+  'history.len.dh': '{d} 日 {h} 時間',
+  'history.noneHint': '終了したセッションはここに表示されます。',
+  'history.clear': 'フィルターをクリア',
+  'history.outside': 'ターミナルで開始',
+  'history.outsideOnly': 'Nunchiro の外で開始',
+  'history.open': '履歴を開く',
 };
 
 export const zhHans = {
@@ -144,6 +170,19 @@ export const zhHans = {
   'history.none': '还没有结束的会话',
   'history.noMatch': '没有匹配的已结束会话',
   'history.searching': '正在搜索对话…',
+  'history.project': '项目',
+  'history.agent': '代理',
+  'history.sessions.one': '{n} 个会话',
+  'history.sessions.other': '{n} 个会话',
+  'history.len.sub': '<1 分钟',
+  'history.len.m': '{m} 分钟',
+  'history.len.hm': '{h} 小时 {m} 分钟',
+  'history.len.dh': '{d} 天 {h} 小时',
+  'history.noneHint': '会话结束后会出现在这里。',
+  'history.clear': '清除筛选',
+  'history.outside': '在终端中启动',
+  'history.outsideOnly': '在 Nunchiro 之外启动',
+  'history.open': '打开历史',
 };
 
 export const zhHant = {
@@ -167,6 +206,19 @@ export const zhHant = {
   'history.none': '還沒有結束的工作階段',
   'history.noMatch': '沒有符合的已結束工作階段',
   'history.searching': '正在搜尋對話…',
+  'history.project': '專案',
+  'history.agent': '代理',
+  'history.sessions.one': '{n} 個工作階段',
+  'history.sessions.other': '{n} 個工作階段',
+  'history.len.sub': '<1 分',
+  'history.len.m': '{m} 分',
+  'history.len.hm': '{h} 小時 {m} 分',
+  'history.len.dh': '{d} 天 {h} 小時',
+  'history.noneHint': '工作階段結束後會出現在這裡。',
+  'history.clear': '清除篩選',
+  'history.outside': '在終端中啟動',
+  'history.outsideOnly': '在 Nunchiro 之外啟動',
+  'history.open': '開啟歷史',
 };
 
 export const es = {
@@ -190,6 +242,19 @@ export const es = {
   'history.none': 'Aún no hay sesiones terminadas',
   'history.noMatch': 'Ninguna sesión terminada coincide',
   'history.searching': 'Buscando en las conversaciones…',
+  'history.project': 'Proyecto',
+  'history.agent': 'Agente',
+  'history.sessions.one': '{n} sesión',
+  'history.sessions.other': '{n} sesiones',
+  'history.len.sub': '<1 min',
+  'history.len.m': '{m} min',
+  'history.len.hm': '{h} h {m} min',
+  'history.len.dh': '{d} d {h} h',
+  'history.noneHint': 'Las sesiones llegan aquí cuando terminan.',
+  'history.clear': 'Borrar filtros',
+  'history.outside': 'Iniciada en un terminal',
+  'history.outsideOnly': 'Iniciada fuera de Nunchiro',
+  'history.open': 'Abrir Historial',
 };
 
 export const fr = {
@@ -213,6 +278,19 @@ export const fr = {
   'history.none': 'Aucune session terminée pour le moment',
   'history.noMatch': 'Aucune session terminée ne correspond',
   'history.searching': 'Recherche dans les conversations…',
+  'history.project': 'Projet',
+  'history.agent': 'Agent',
+  'history.sessions.one': '{n} session',
+  'history.sessions.other': '{n} sessions',
+  'history.len.sub': '<1 min',
+  'history.len.m': '{m} min',
+  'history.len.hm': '{h} h {m} min',
+  'history.len.dh': '{d} j {h} h',
+  'history.noneHint': 'Les sessions arrivent ici quand elles se terminent.',
+  'history.clear': 'Effacer les filtres',
+  'history.outside': 'Démarrée dans un terminal',
+  'history.outsideOnly': 'Démarrées hors de Nunchiro',
+  'history.open': 'Ouvrir l’historique',
 };
 
 export const pt = {
@@ -236,6 +314,19 @@ export const pt = {
   'history.none': 'Ainda não há sessões terminadas',
   'history.noMatch': 'Nenhuma sessão terminada corresponde',
   'history.searching': 'Buscando nas conversas…',
+  'history.project': 'Projeto',
+  'history.agent': 'Agente',
+  'history.sessions.one': '{n} sessão',
+  'history.sessions.other': '{n} sessões',
+  'history.len.sub': '<1 min',
+  'history.len.m': '{m} min',
+  'history.len.hm': '{h} h {m} min',
+  'history.len.dh': '{d} d {h} h',
+  'history.noneHint': 'As sessões aparecem aqui quando terminam.',
+  'history.clear': 'Limpar filtros',
+  'history.outside': 'Iniciada em um terminal',
+  'history.outsideOnly': 'Iniciadas fora do Nunchiro',
+  'history.open': 'Abrir Histórico',
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

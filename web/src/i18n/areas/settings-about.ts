@@ -116,6 +116,7 @@ export const ko = {
   'about.licences.view': '라이선스 보기',
   'about.licences.filesDesc': '앱에 든 Rust와 npm 라이선스 파일.',
   'about.licences.reveal': 'Finder에서 보기',
+  'about.updates.off': '이 빌드는 스스로 업데이트하지 않습니다: 설치된 Nunchiro.app만 업데이트합니다. 테스트 빌드는 자체 홈을 쓰며 업데이트하지 않습니다.',
 };
 
 export const ja = {
@@ -154,6 +155,7 @@ export const ja = {
   'about.licences.view': 'ライセンスを表示',
   'about.licences.filesDesc': 'アプリに同梱の Rust と npm のライセンスファイル。',
   'about.licences.reveal': 'Finder で表示',
+  'about.updates.off': 'このビルドは自身をアップデートしません：アップデートするのはインストール済みの Nunchiro.app だけです。テストビルドは独自のホームを持ち、アップデートしません。',
 };
 
 export const zhHans = {
@@ -192,6 +194,7 @@ export const zhHans = {
   'about.licences.view': '查看许可证',
   'about.licences.filesDesc': '应用内附带的 Rust 和 npm 许可证文件。',
   'about.licences.reveal': '在访达中显示',
+  'about.updates.off': '此版本不会自行更新：只有已安装的 Nunchiro.app 会。测试版本使用自己的主目录，从不更新。',
 };
 
 export const zhHant = {
@@ -230,6 +233,7 @@ export const zhHant = {
   'about.licences.view': '檢視授權',
   'about.licences.filesDesc': 'App 內附的 Rust 與 npm 授權檔案。',
   'about.licences.reveal': '在 Finder 中顯示',
+  'about.updates.off': '此版本不會自行更新：只有已安裝的 Nunchiro.app 會。測試版本使用自己的主資料夾，且從不更新。',
 };
 
 export const es = {
@@ -268,6 +272,7 @@ export const es = {
   'about.licences.view': 'Ver licencias',
   'about.licences.filesDesc': 'Archivos de licencias de Rust y npm incluidos en la app.',
   'about.licences.reveal': 'Mostrar en Finder',
+  'about.updates.off': 'Esta compilación no se actualiza sola: solo lo hace el Nunchiro.app instalado. Una compilación de prueba conserva su propia carpeta de inicio y nunca se actualiza.',
 };
 
 export const fr = {
@@ -306,6 +311,7 @@ export const fr = {
   'about.licences.view': 'Voir les licences',
   'about.licences.filesDesc': 'Fichiers de licences Rust et npm fournis dans l’app.',
   'about.licences.reveal': 'Afficher dans le Finder',
+  'about.updates.off': 'Cette build ne se met pas à jour toute seule : seul le Nunchiro.app installé le fait. Une build de test garde son propre dossier et ne se met jamais à jour.',
 };
 
 export const pt = {
@@ -344,4 +350,5 @@ export const pt = {
   'about.licences.view': 'Ver licenças',
   'about.licences.filesDesc': 'Arquivos de licenças Rust e npm incluídos no app.',
   'about.licences.reveal': 'Mostrar no Finder',
+  'about.updates.off': 'Esta build não se atualiza sozinha: só o Nunchiro.app instalado se atualiza. Uma build de teste mantém a própria pasta de dados e nunca se atualiza.',
 };

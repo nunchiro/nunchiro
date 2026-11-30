@@ -72,6 +72,8 @@ export const ko = {
   'field.notifyFocused': '보고 있는 세션은 알리지 않기',
   'field.notifyDefault': '새 세션의 알림 수준',
   'field.onboarding': '온보딩 단계',
+  'settings.kbd.cmd.knock.open': '대기 중인 메시지 열기',
+  'settings.kbd.cmd.terminal.direct': '터미널에 입력 또는 완료',
 };
 export const ja = {
   'field.chatWidth': 'チャットの幅',
@@ -97,6 +99,8 @@ export const ja = {
   'field.notifyFocused': '表示中のセッションには通知しない',
   'field.notifyDefault': '新しいセッションの通知レベル',
   'field.onboarding': 'オンボーディングの手順',
+  'settings.kbd.cmd.knock.open': '待機中のメッセージを開く',
+  'settings.kbd.cmd.terminal.direct': 'ターミナルで入力、または完了',
 };
 export const zhHans = {
   'field.chatWidth': '聊天宽度',
@@ -122,6 +126,8 @@ export const zhHans = {
   'field.notifyFocused': '不提醒正在查看的会话',
   'field.notifyDefault': '新会话的通知级别',
   'field.onboarding': '新手引导步骤',
+  'settings.kbd.cmd.knock.open': '打开等待中的消息',
+  'settings.kbd.cmd.terminal.direct': '在终端中输入，或完成',
 };
 export const zhHant = {
   'field.chatWidth': '聊天寬度',
@@ -147,6 +153,8 @@ export const zhHant = {
   'field.notifyFocused': '不提醒正在檢視的工作階段',
   'field.notifyDefault': '新工作階段的通知層級',
   'field.onboarding': '新手引導步驟',
+  'settings.kbd.cmd.knock.open': '開啟等待中的訊息',
+  'settings.kbd.cmd.terminal.direct': '在終端中輸入，或完成',
 };
 export const es = {
   'field.chatWidth': 'Ancho del chat',
@@ -172,6 +180,8 @@ export const es = {
   'field.notifyFocused': 'No avisar de la sesión que estás viendo',
   'field.notifyDefault': 'Nivel de notificación de las sesiones nuevas',
   'field.onboarding': 'Pasos de Primeros pasos',
+  'settings.kbd.cmd.knock.open': 'Abrir el mensaje en espera',
+  'settings.kbd.cmd.terminal.direct': 'Escribir en el terminal, o Listo',
 };
 export const fr = {
   'field.chatWidth': "Largeur de la conversation",
@@ -197,6 +207,8 @@ export const fr = {
   'field.notifyFocused': 'Ne pas alerter pour la session affichée',
   'field.notifyDefault': 'Niveau de notification des nouvelles sessions',
   'field.onboarding': 'Étapes de la prise en main',
+  'settings.kbd.cmd.knock.open': 'Ouvrir le message en attente',
+  'settings.kbd.cmd.terminal.direct': 'Taper dans le terminal, ou Terminé',
 };
 export const pt = {
   'field.chatWidth': "Largura da conversa",
@@ -222,6 +234,8 @@ export const pt = {
   'field.notifyFocused': 'Não avisar sobre a sessão que você está vendo',
   'field.notifyDefault': 'Nível de notificação das novas sessões',
   'field.onboarding': 'Etapas de Primeiros passos',
+  'settings.kbd.cmd.knock.open': 'Abrir a mensagem em espera',
+  'settings.kbd.cmd.terminal.direct': 'Digitar no terminal, ou Concluído',
 };
 
 // V2.5-31 (needs 145): Settings > Orchestration. Functions, so the exports above can spread them before this line runs.

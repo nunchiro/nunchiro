@@ -121,6 +121,9 @@ export const ko = {
   "settings.kbd.layoutOnly": "시스템이 키보드 배열을 알려주지 않을 때만 보입니다.",
   "settings.kbd.drawing": "키보드 그림",
   "settings.kbd.drawingDesc": "파란 점 = 힌트 글자, 주황 점 = 종류 키. 키를 누르면 추가하거나 제거합니다.",
+  "settings.kbd.cmd.zoom.in": "확대",
+  "settings.kbd.cmd.zoom.out": "축소",
+  "settings.kbd.cmd.zoom.reset": "실제 크기",
 };
 
 export const ja = {
@@ -159,6 +162,9 @@ export const ja = {
   "settings.kbd.layoutOnly": "システムがキーボード配列を通知しないときだけ表示されます。",
   "settings.kbd.drawing": "キーボードの図",
   "settings.kbd.drawingDesc": "青い点 = ヒント文字、橙の点 = 種類キー。キーを押すと追加・削除します。",
+  "settings.kbd.cmd.zoom.in": "ズームイン",
+  "settings.kbd.cmd.zoom.out": "ズームアウト",
+  "settings.kbd.cmd.zoom.reset": "実際のサイズ",
 };
 
 export const zhHans = {
@@ -197,6 +203,9 @@ export const zhHans = {
   "settings.kbd.layoutOnly": "仅在系统未提供键盘布局时显示。",
   "settings.kbd.drawing": "键盘图",
   "settings.kbd.drawingDesc": "蓝点 = 提示字母，橙点 = 类别键。按键可添加或移除。",
+  "settings.kbd.cmd.zoom.in": "放大",
+  "settings.kbd.cmd.zoom.out": "缩小",
+  "settings.kbd.cmd.zoom.reset": "实际大小",
 };
 
 export const zhHant = {
@@ -235,6 +244,9 @@ export const zhHant = {
   "settings.kbd.layoutOnly": "僅在系統未提供鍵盤配置時顯示。",
   "settings.kbd.drawing": "鍵盤圖",
   "settings.kbd.drawingDesc": "藍點 = 提示字母，橘點 = 類別鍵。按鍵可加入或移除。",
+  "settings.kbd.cmd.zoom.in": "放大",
+  "settings.kbd.cmd.zoom.out": "縮小",
+  "settings.kbd.cmd.zoom.reset": "實際大小",
 };
 
 export const es = {
@@ -273,6 +285,9 @@ export const es = {
   "settings.kbd.layoutOnly": "Solo aparece cuando el sistema no informa de la distribución del teclado.",
   "settings.kbd.drawing": "Dibujo del teclado",
   "settings.kbd.drawingDesc": "Punto azul = letra de pista, punto naranja = tecla de tipo. Pulsa una tecla para añadirla o quitarla.",
+  "settings.kbd.cmd.zoom.in": "Ampliar",
+  "settings.kbd.cmd.zoom.out": "Reducir",
+  "settings.kbd.cmd.zoom.reset": "Tamaño real",
 };
 
 export const fr = {
@@ -311,6 +326,9 @@ export const fr = {
   "settings.kbd.layoutOnly": "Affiché seulement si le système n’indique pas la disposition du clavier.",
   "settings.kbd.drawing": "Dessin du clavier",
   "settings.kbd.drawingDesc": "Point bleu = lettre d’indice, point orange = touche de type. Appuyez sur une touche pour l’ajouter ou la retirer.",
+  "settings.kbd.cmd.zoom.in": "Zoom avant",
+  "settings.kbd.cmd.zoom.out": "Zoom arrière",
+  "settings.kbd.cmd.zoom.reset": "Taille réelle",
 };
 
 export const pt = {
@@ -349,4 +367,7 @@ export const pt = {
   "settings.kbd.layoutOnly": "Aparece só quando o sistema não informa o layout do teclado.",
   "settings.kbd.drawing": "Desenho do teclado",
   "settings.kbd.drawingDesc": "Ponto azul = letra de dica, ponto laranja = tecla de tipo. Pressione uma tecla para adicionar ou remover.",
+  "settings.kbd.cmd.zoom.in": "Ampliar",
+  "settings.kbd.cmd.zoom.out": "Reduzir",
+  "settings.kbd.cmd.zoom.reset": "Tamanho real",
 };

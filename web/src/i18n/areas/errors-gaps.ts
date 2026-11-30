@@ -111,6 +111,8 @@ export const ko = {
   'err.g.codexUpdateArg': "Nunchiro는 Codex 업데이트 화면을 꺼 두므로 Codex 인수에서 check_for_update_on_startup을 설정할 수 없습니다. 인수에서 제거하세요.",
   'err.g.answerRetry': "에이전트의 화면이 바뀌었습니다. 잠시 기다린 뒤 다시 답하세요.",
   'err.g.answerTerminal': "Nunchiro가 이 요청에 대신 답할 수 없습니다. 에이전트의 터미널에서 답하세요.",
+  'err.g.hostKeyRead': 'Nunchiro가 이 Mac의 SSH 호스트 키를 읽지 못했습니다. 시스템 설정 › 일반 › 공유에서 원격 로그인을 껐다 켠 뒤 이 Mac 공유를 다시 여세요.',
+  'err.g.homeSpace': '데이터 폴더 경로에 공백이 있으면 Nunchiro가 머신 링크를 쓸 수 없습니다. 대신 호스트, 사용자, 포트로 머신을 추가하세요.',
 };
 
 export const ja = {
@@ -146,6 +148,8 @@ export const ja = {
   'err.g.codexUpdateArg': "Nunchiro は Codex のアップデート画面をオフにしているため、Codex の引数で check_for_update_on_startup は設定できません。引数から外してください。",
   'err.g.answerRetry': "エージェントの画面が変わりました。少し待ってから、もう一度答えてください。",
   'err.g.answerTerminal': "Nunchiro はこの要求に代わって答えられません。エージェントのターミナルで答えてください。",
+  'err.g.hostKeyRead': 'Nunchiro はこの Mac の SSH ホストキーを読み取れませんでした。システム設定 › 一般 › 共有でリモートログインをオフにしてからオンにし、もう一度「この Mac を共有」を開いてください。',
+  'err.g.homeSpace': 'データフォルダーのパスに空白があるため、Nunchiro はマシンリンクを使えません。代わりにホスト、ユーザー、ポートでマシンを追加してください。',
 };
 
 export const zhHans = {
@@ -181,6 +185,8 @@ export const zhHans = {
   'err.g.codexUpdateArg': "Nunchiro 会关闭 Codex 的更新界面，因此 Codex 参数不能设置 check_for_update_on_startup。请从参数中删除它。",
   'err.g.answerRetry': "代理的屏幕已变化。请稍候片刻，然后重新回答。",
   'err.g.answerTerminal': "Nunchiro 无法代你回答此请求。请在代理的终端中回答。",
+  'err.g.hostKeyRead': 'Nunchiro 无法读取这台 Mac 的 SSH 主机密钥。请在“系统设置 › 通用 › 共享”中关闭再打开“远程登录”，然后重新打开“共享这台 Mac”。',
+  'err.g.homeSpace': 'Nunchiro 的数据文件夹路径包含空格时，无法使用机器链接。请改用主机、用户和端口添加机器。',
 };
 
 export const zhHant = {
@@ -216,6 +222,8 @@ export const zhHant = {
   'err.g.codexUpdateArg': "Nunchiro 會關閉 Codex 的更新畫面，因此 Codex 引數不能設定 check_for_update_on_startup。請從引數中移除它。",
   'err.g.answerRetry': "代理的畫面已變化。請稍候片刻，然後重新回答。",
   'err.g.answerTerminal': "Nunchiro 無法代你回答此要求。請在代理的終端中回答。",
+  'err.g.hostKeyRead': 'Nunchiro 無法讀取這台 Mac 的 SSH 主機金鑰。請在「系統設定 › 一般 › 共享」中關閉再開啟「遠端登入」，然後再次開啟「分享這台 Mac」。',
+  'err.g.homeSpace': 'Nunchiro 的資料夾路徑含有空格時，無法使用機器連結。請改用主機、使用者和連接埠新增機器。',
 };
 
 export const es = {
@@ -251,6 +259,8 @@ export const es = {
   'err.g.codexUpdateArg': "Nunchiro mantiene desactivada la pantalla de actualización de Codex, así que los argumentos de Codex no pueden fijar check_for_update_on_startup. Quítalo de los argumentos.",
   'err.g.answerRetry': "La pantalla del agente cambió. Espera un momento y responde de nuevo.",
   'err.g.answerTerminal': "Nunchiro no puede responder esto por ti. Responde en el terminal del agente.",
+  'err.g.hostKeyRead': 'Nunchiro no pudo leer la clave de host SSH de este Mac. Desactiva y vuelve a activar Sesión remota en Ajustes del Sistema › General › Compartir y luego abre de nuevo Compartir este Mac.',
+  'err.g.homeSpace': 'Nunchiro no puede usar un enlace de máquina mientras la ruta de su carpeta de datos tenga un espacio. Añade la máquina con su host, usuario y puerto.',
 };
 
 export const fr = {
@@ -286,6 +296,8 @@ export const fr = {
   'err.g.codexUpdateArg': "Nunchiro garde l’écran de mise à jour de Codex désactivé : les arguments de Codex ne peuvent pas définir check_for_update_on_startup. Retirez-le des arguments.",
   'err.g.answerRetry': "L’écran de l’agent a changé. Patientez un instant, puis répondez de nouveau.",
   'err.g.answerTerminal': "Nunchiro ne peut pas répondre à votre place. Répondez dans le terminal de l’agent.",
+  'err.g.hostKeyRead': 'Nunchiro n’a pas pu lire la clé d’hôte SSH de ce Mac. Désactivez puis réactivez Session à distance dans Réglages Système › Général › Partage, puis rouvrez Partager ce Mac.',
+  'err.g.homeSpace': 'Nunchiro ne peut pas utiliser de lien de machine tant que le chemin de son dossier de données contient une espace. Ajoutez plutôt la machine avec son hôte, son utilisateur et son port.',
 };
 
 export const pt = {
@@ -321,4 +333,6 @@ export const pt = {
   'err.g.codexUpdateArg': "O Nunchiro mantém a tela de atualização do Codex desativada, então os argumentos do Codex não podem definir check_for_update_on_startup. Remova-o dos argumentos.",
   'err.g.answerRetry': "A tela do agente mudou. Espere um instante e responda de novo.",
   'err.g.answerTerminal': "O Nunchiro não pode responder isto por você. Responda no terminal do agente.",
+  'err.g.hostKeyRead': 'O Nunchiro não conseguiu ler a chave de host SSH deste Mac. Desative e ative o Login Remoto em Ajustes do Sistema › Geral › Compartilhamento e abra Compartilhar este Mac de novo.',
+  'err.g.homeSpace': 'O Nunchiro não pode usar um link de máquina enquanto o caminho da pasta de dados dele tiver um espaço. Adicione a máquina com host, usuário e porta.',
 };

@@ -132,6 +132,8 @@ export const ko = {
   'browserPane.fullSizeOwn': "전체 크기로 열기",
   'browserPane.sideWidth': '사이드 폭으로 돌아가기',
   'browserPane.agentUsing': '에이전트가 이 페이지를 쓰고 있습니다. 페이지를 클릭하거나 키를 누르면 넘겨받습니다.',
+  'browserPane.annotateNoSession': '메모를 보내려면 세션을 여세요',
+  'browserPane.notesTo': '받는 대상: {name}',
 };
 
 export const ja = {
@@ -175,6 +177,8 @@ export const ja = {
   'browserPane.fullSizeOwn': "全体サイズで開く",
   'browserPane.sideWidth': 'サイド幅に戻す',
   'browserPane.agentUsing': 'エージェントがこのページを使用中です。ページをクリックするかキーを押すと引き継ぎます。',
+  'browserPane.annotateNoSession': 'メモを送るにはセッションを開いてください',
+  'browserPane.notesTo': '宛先：{name}',
 };
 
 export const zhHans = {
@@ -218,6 +222,8 @@ export const zhHans = {
   'browserPane.fullSizeOwn': "以完整尺寸打开",
   'browserPane.sideWidth': '恢复侧栏宽度',
   'browserPane.agentUsing': '代理正在使用此页面。在页面中点击或按键即可接管。',
+  'browserPane.annotateNoSession': '打开一个会话以发送笔记',
+  'browserPane.notesTo': '发给 {name}',
 };
 
 export const zhHant = {
@@ -261,6 +267,8 @@ export const zhHant = {
   'browserPane.fullSizeOwn': "以完整尺寸開啟",
   'browserPane.sideWidth': '恢復側邊面板寬度',
   'browserPane.agentUsing': '代理正在使用此頁面。在頁面中點按或按鍵即可接手。',
+  'browserPane.annotateNoSession': '開啟工作階段以傳送筆記',
+  'browserPane.notesTo': '給 {name}',
 };
 
 export const es = {
@@ -304,6 +312,8 @@ export const es = {
   'browserPane.fullSizeOwn': "Abrir a tamaño completo",
   'browserPane.sideWidth': 'Volver al ancho lateral',
   'browserPane.agentUsing': 'El agente está usando esta página. Un clic o una tecla en ella toma el control.',
+  'browserPane.annotateNoSession': 'Abre una sesión para enviar notas',
+  'browserPane.notesTo': 'Para {name}',
 };
 
 export const fr = {
@@ -347,6 +357,8 @@ export const fr = {
   'browserPane.fullSizeOwn': "Ouvrir en taille réelle",
   'browserPane.sideWidth': 'Revenir à la largeur latérale',
   'browserPane.agentUsing': "L’agent utilise cette page. Un clic ou une touche dans la page vous rend la main.",
+  'browserPane.annotateNoSession': 'Ouvrez une session pour envoyer des notes',
+  'browserPane.notesTo': 'À {name}',
 };
 
 export const pt = {
@@ -390,4 +402,6 @@ export const pt = {
   'browserPane.fullSizeOwn': "Abrir em tamanho completo",
   'browserPane.sideWidth': 'Voltar à largura lateral',
   'browserPane.agentUsing': 'O agente está usando esta página. Um clique ou tecla nela assume o controle.',
+  'browserPane.annotateNoSession': 'Abra uma sessão para enviar notas',
+  'browserPane.notesTo': 'Para {name}',
 };

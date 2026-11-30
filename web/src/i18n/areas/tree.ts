@@ -466,6 +466,15 @@ export const ko = {
   "tree.project.blockedWorktreeMerge": "작업 ‘{title}’이(가) 병합을 기다립니다. 이 워크트리를 제거하면 작업 내용이 사라집니다.",
   "tree.project.removeClose": "닫기",
   "tree.wtbase.notBranch": "‘{base}’은(는) 이 프로젝트의 브랜치가 아닙니다. 목록에서 고르거나 칸을 비워 두세요.",
+  "tree.cmd.clearFinished": "끝난 항목 지우기",
+  "tree.needYou": "내 답 대기 {n}",
+  "tree.workers.badge": "{n}명 작업 중",
+  "tree.workers.more": "▸ {n}명 더 작업 중",
+  "tree.workers.moreIdle": "▸ {n}명 더",
+  "tree.clearKept": "저장하지 않은 작업이 있는 워크트리는 남겼습니다: {names}",
+  "tree.project.blockedElsewhere": "자체 폴더에 있는 세션",
+  "tree.project.closeElsewhere": "끝난 행 닫기",
+  "tree.project.blockedElsewhereFix": "워크트리처럼 프로젝트 폴더 밖에 있는 세션입니다. 제거하면 이 세션을 닫고 기록을 삭제하므로, 먼저 여기서 멈추거나 닫으세요.",
 };
 
 export const ja = {
@@ -615,6 +624,15 @@ export const ja = {
   "tree.project.blockedWorktreeMerge": "タスク「{title}」はマージ待ちです。このワークツリーを削除すると、タスクの作業が失われます。",
   "tree.project.removeClose": "閉じる",
   "tree.wtbase.notBranch": "「{base}」はこのプロジェクトのブランチではありません。一覧から選ぶか、空欄のままにしてください。",
+  "tree.cmd.clearFinished": "完了したものをクリア",
+  "tree.needYou": "{n} 件が要対応",
+  "tree.workers.badge": "{n} 件が作業中",
+  "tree.workers.more": "▸ ほか {n} 件が作業中",
+  "tree.workers.moreIdle": "▸ ほか {n} 件",
+  "tree.clearKept": "未保存の作業があるワークツリーを残しました：{names}",
+  "tree.project.blockedElsewhere": "専用フォルダーのセッション",
+  "tree.project.closeElsewhere": "終了した行を閉じる",
+  "tree.project.blockedElsewhereFix": "これらはワークツリー内など、プロジェクトフォルダーの外にあります。削除すると閉じて履歴も消えるため、先にここで停止するか閉じてください。",
 };
 
 export const zhHans = {
@@ -764,6 +782,15 @@ export const zhHans = {
   "tree.project.blockedWorktreeMerge": "任务“{title}”正在等待合并：移除此工作树会丢失该任务的工作。",
   "tree.project.removeClose": "关闭",
   "tree.wtbase.notBranch": "‘{base}’ 不是此项目的分支。请从列表中选择，或将此栏留空。",
+  "tree.cmd.clearFinished": "清除已完成",
+  "tree.needYou": "{n} 个待你处理",
+  "tree.workers.badge": "{n} 个工作中",
+  "tree.workers.more": "▸ 另有 {n} 个工作中",
+  "tree.workers.moreIdle": "▸ 另有 {n} 个",
+  "tree.clearKept": "已保留有未保存工作的工作树：{names}",
+  "tree.project.blockedElsewhere": "位于自己文件夹中的会话",
+  "tree.project.closeElsewhere": "关闭已结束的行",
+  "tree.project.blockedElsewhereFix": "这些会话位于项目文件夹之外，例如在工作树中。移除会关闭它们并删除其历史：请先在这里停止或关闭它们。",
 };
 
 export const zhHant = {
@@ -913,6 +940,15 @@ export const zhHant = {
   "tree.project.blockedWorktreeMerge": "任務「{title}」正在等待合併：移除此工作樹會遺失該任務的工作。",
   "tree.project.removeClose": "關閉",
   "tree.wtbase.notBranch": "「{base}」不是此專案的分支。請從清單中選擇，或將此欄留空。",
+  "tree.cmd.clearFinished": "清除已完成",
+  "tree.needYou": "{n} 個需要你處理",
+  "tree.workers.badge": "{n} 個進行中",
+  "tree.workers.more": "▸ 另有 {n} 個進行中",
+  "tree.workers.moreIdle": "▸ 另有 {n} 個",
+  "tree.clearKept": "已保留有未儲存工作的工作樹：{names}",
+  "tree.project.blockedElsewhere": "位於自己資料夾中的工作階段",
+  "tree.project.closeElsewhere": "關閉已結束的列",
+  "tree.project.blockedElsewhereFix": "這些位於專案資料夾之外，例如在工作樹中。移除會關閉它們並刪除其歷史：請先在這裡停止或關閉它們。",
 };
 
 export const es = {
@@ -1062,6 +1098,15 @@ export const es = {
   "tree.project.blockedWorktreeMerge": "La tarea “{title}” espera una fusión: eliminar este árbol de trabajo descarta el trabajo de la tarea.",
   "tree.project.removeClose": "Cerrar",
   "tree.wtbase.notBranch": "“{base}” no es una rama de este proyecto. Elige una de la lista o deja el campo vacío.",
+  "tree.cmd.clearFinished": "Borrar las terminadas",
+  "tree.needYou": "{n} te necesitan",
+  "tree.workers.badge": "{n} trabajando",
+  "tree.workers.more": "▸ {n} más trabajando",
+  "tree.workers.moreIdle": "▸ {n} más",
+  "tree.clearKept": "Se conservaron los árboles de trabajo con trabajo sin guardar: {names}",
+  "tree.project.blockedElsewhere": "Sesiones en una carpeta propia",
+  "tree.project.closeElsewhere": "Cerrar las filas terminadas",
+  "tree.project.blockedElsewhereFix": "Están fuera de la carpeta del proyecto, por ejemplo en un árbol de trabajo. Quitar las cerraría y eliminaría su historial: detenlas o ciérralas aquí primero.",
 };
 
 export const fr = {
@@ -1211,6 +1256,15 @@ export const fr = {
   "tree.project.blockedWorktreeMerge": "La tâche « {title} » attend une fusion : retirer cet arbre de travail perd le travail de la tâche.",
   "tree.project.removeClose": "Fermer",
   "tree.wtbase.notBranch": "‘{base}’ n’est pas une branche de ce projet. Choisissez-en une dans la liste ou laissez le champ vide.",
+  "tree.cmd.clearFinished": "Effacer les terminées",
+  "tree.needYou": "{n} ont besoin de vous",
+  "tree.workers.badge": "{n} au travail",
+  "tree.workers.more": "▸ {n} autres au travail",
+  "tree.workers.moreIdle": "▸ {n} de plus",
+  "tree.clearKept": "Arbres de travail avec du travail non enregistré gardés : {names}",
+  "tree.project.blockedElsewhere": "Sessions dans un dossier à elles",
+  "tree.project.closeElsewhere": "Fermer les lignes terminées",
+  "tree.project.blockedElsewhereFix": "Elles sont hors du dossier du projet, par exemple dans un arbre de travail. Retirer les fermerait et supprimerait leur historique : arrêtez-les ou fermez-les d’abord ici.",
 };
 
 export const pt = {
@@ -1360,6 +1414,15 @@ export const pt = {
   "tree.project.blockedWorktreeMerge": "A tarefa “{title}” aguarda uma mesclagem: remover esta árvore de trabalho descarta o trabalho da tarefa.",
   "tree.project.removeClose": "Fechar",
   "tree.wtbase.notBranch": "‘{base}’ não é um branch deste projeto. Escolha um da lista ou deixe o campo vazio.",
+  "tree.cmd.clearFinished": "Limpar concluídas",
+  "tree.needYou": "{n} precisam de você",
+  "tree.workers.badge": "{n} trabalhando",
+  "tree.workers.more": "▸ mais {n} trabalhando",
+  "tree.workers.moreIdle": "▸ mais {n}",
+  "tree.clearKept": "As árvores de trabalho com trabalho não salvo foram mantidas: {names}",
+  "tree.project.blockedElsewhere": "Sessões em uma pasta própria",
+  "tree.project.closeElsewhere": "Fechar as linhas encerradas",
+  "tree.project.blockedElsewhereFix": "Estas estão fora da pasta do projeto, como em uma árvore de trabalho. Remover as fecharia e apagaria o histórico delas: pare-as ou feche-as aqui antes.",
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

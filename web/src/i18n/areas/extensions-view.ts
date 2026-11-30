@@ -200,6 +200,13 @@ export const ko = {
   'extView.hooksNunchiroNote': "읽기 전용입니다. 각 훅은 이벤트를 Nunchiro에 알리기만 하며, 그래서 줄에 작업 중, 대기 중, 내 차례가 표시됩니다. 세션의 동작은 바꾸지 않고, 2초가 지나면 포기합니다.",
   'extView.recommendedOn': "추천: 켜기",
   'extView.recommendedAll': "추천: 모두 켜기",
+  'extView.onAsk': '{name}을(를) 켜시겠습니까?',
+  'extView.onRuns': '에이전트 이벤트가 생기면 모든 새 세션 안에서 다음 명령을 실행합니다(hooks/hooks.json에서 가져온 목록):',
+  'extView.onRunsMore': '명령은 최대 32개까지, 각각 300자에서 잘려 표시되며 다른 종류의 훅은 표시되지 않습니다. 켜기 전에 편집으로 파일을 읽으세요.',
+  'extView.onOwn': '내가 직접 만든 항목입니다. 파일이 명령을 실행할 수 있습니다(플러그인 훅, MCP 서버). 켜기 전에 편집으로 읽으세요.',
+  'extView.onConfirm': '켜기',
+  'extView.claudeOnly': '여기서 추가한 스킬과 훅은 Claude 세션에만 적용됩니다. Codex 세션은 불러오지 않습니다.',
+  'extView.hooksCodex': 'Codex 세션은 내 Codex 폴더에 자체 훅이나 플러그인이 없고 Nunchiro가 아는 설정만 있을 때만 받습니다.',
 };
 
 export const ja = {
@@ -262,6 +269,13 @@ export const ja = {
   'extView.hooksNunchiroNote': "読み取り専用です。フックは Nunchiro にイベントを知らせるだけで、これにより行に「作業中」「待機中」「あなたの番」を表示できます。どのフックもセッションの動作は変えません。各フックは 2 秒で打ち切られます。",
   'extView.recommendedOn': "おすすめ：オン",
   'extView.recommendedAll': "おすすめ：すべてオン",
+  'extView.onAsk': '{name} をオンにしますか？',
+  'extView.onRuns': '新しいセッションごとに、エージェントのイベントで次のコマンドを実行します（hooks/hooks.json から一覧表示）：',
+  'extView.onRunsMore': '表示するコマンドは最大 32 件で、それぞれ 300 文字で切り詰められ、ほかの種類のフックは表示されません。オンにする前に「編集」でファイルを読んでください。',
+  'extView.onOwn': 'これはあなた自身の項目です。ファイルはコマンドを実行できます（プラグインのフック、MCP サーバー）。オンにする前に「編集」で読んでください。',
+  'extView.onConfirm': 'オンにする',
+  'extView.claudeOnly': 'ここで追加したスキルとフックは Claude セッションにのみ届きます。Codex セッションは読み込みません。',
+  'extView.hooksCodex': 'Codex セッションがこれらを受け取るのは、Codex のフォルダーに独自のフックやプラグインがなく、Nunchiro が把握している設定だけのときです。',
 };
 
 export const zhHans = {
@@ -324,6 +338,13 @@ export const zhHans = {
   'extView.hooksNunchiroNote': "只读。每个钩子只会把事件报告给 Nunchiro，这样一行就能显示工作中、等待中或轮到你。它们不会改变会话的行为，并且都会在 2 秒后放弃。",
   'extView.recommendedOn': "推荐：开启",
   'extView.recommendedAll': "推荐：全部开启",
+  'extView.onAsk': '开启 {name}？',
+  'extView.onRuns': '它会在代理事件发生时，在每个新会话中运行以下命令（来自其 hooks/hooks.json）：',
+  'extView.onRunsMore': '最多列出 32 条命令，每条截断为 300 个字符，其他类型的钩子不列出。开启前请用“编辑”阅读它的文件。',
+  'extView.onOwn': '这是你自己的项目。它的文件可以运行命令（插件钩子、MCP 服务器）。开启前请用“编辑”阅读它们。',
+  'extView.onConfirm': '开启',
+  'extView.claudeOnly': '在这里添加的技能和钩子只作用于 Claude 会话。Codex 会话不会加载它们。',
+  'extView.hooksCodex': '只有当你的 Codex 文件夹中没有自己的钩子或插件，且只有 Nunchiro 认识的设置时，Codex 会话才会获得它们。',
 };
 
 export const zhHant = {
@@ -386,6 +407,13 @@ export const zhHant = {
   'extView.hooksNunchiroNote': "唯讀。每個掛鉤只會把事件回報給 Nunchiro，這樣一列就能顯示工作中、等待中或輪到你。它們不會改變工作階段的行為，且都會在 2 秒後放棄。",
   'extView.recommendedOn': "建議：開啟",
   'extView.recommendedAll': "建議：全部開啟",
+  'extView.onAsk': '要開啟 {name} 嗎？',
+  'extView.onRuns': '它會在代理事件發生時，於每個新工作階段中執行以下指令（列自其 hooks/hooks.json）：',
+  'extView.onRunsMore': '最多列出 32 個指令，每個截斷於 300 個字元，其他種類的掛鉤不會列出。開啟前請用「編輯」閱讀它的檔案。',
+  'extView.onOwn': '這是你自己的項目。它的檔案可以執行指令（外掛掛鉤、MCP 伺服器）。開啟前請用「編輯」閱讀這些檔案。',
+  'extView.onConfirm': '開啟',
+  'extView.claudeOnly': '你在這裡新增的技能和掛鉤只會作用於 Claude 工作階段。Codex 工作階段不會載入它們。',
+  'extView.hooksCodex': '只有當你的 Codex 資料夾沒有自己的掛鉤或外掛，且只有 Nunchiro 認得的設定時，Codex 工作階段才會取得它們。',
 };
 
 export const es = {
@@ -448,6 +476,13 @@ export const es = {
   'extView.hooksNunchiroNote': "Solo lectura. Cada uno solo informa del evento a Nunchiro, para que una fila pueda mostrar trabajando, esperando o tu turno. Ninguno cambia lo que hace la sesión, y cada uno se detiene a los 2 segundos.",
   'extView.recommendedOn': "Recomendado: activado",
   'extView.recommendedAll': "Recomendado: todo activado",
+  'extView.onAsk': '¿Activar {name}?',
+  'extView.onRuns': 'Ejecuta estos comandos ante eventos del agente, dentro de cada sesión nueva, según su hooks/hooks.json:',
+  'extView.onRunsMore': 'Se muestran como máximo 32 comandos, cada uno cortado a 300 caracteres, y no se muestran otros tipos de hooks. Lee sus archivos con Editar antes de activarlo.',
+  'extView.onOwn': 'Este elemento es tuyo. Sus archivos pueden ejecutar comandos (hooks de plugins, servidores MCP). Léelos con Editar antes de activarlo.',
+  'extView.onConfirm': 'Activar',
+  'extView.claudeOnly': 'Las skills y los hooks que añadas aquí solo llegan a las sesiones de Claude. Las sesiones de Codex no los cargan.',
+  'extView.hooksCodex': 'Las sesiones de Codex los reciben solo cuando tus carpetas de Codex no tienen hooks ni plugins propios y solo los ajustes que Nunchiro conoce.',
 };
 
 export const fr = {
@@ -510,6 +545,13 @@ export const fr = {
   'extView.hooksNunchiroNote': "Lecture seule. Chacun ne fait que signaler l’événement à Nunchiro, pour qu’une ligne puisse afficher en cours, en attente ou à vous. Aucun ne change ce que fait la session, et chacun abandonne après 2 secondes.",
   'extView.recommendedOn': "Recommandé : activé",
   'extView.recommendedAll': "Recommandé : tout activé",
+  'extView.onAsk': 'Activer {name} ?',
+  'extView.onRuns': 'Il exécute ces commandes lors des événements de l’agent, dans chaque nouvelle session, d’après son hooks/hooks.json :',
+  'extView.onRunsMore': 'Au plus 32 commandes sont listées, chacune coupée à 300 caractères, et les autres types de hooks ne sont pas listés. Lisez ses fichiers avec Modifier avant de l’activer.',
+  'extView.onOwn': 'Cet élément est le vôtre. Ses fichiers peuvent exécuter des commandes (hooks de plugin, serveurs MCP). Lisez-les avec Modifier avant de l’activer.',
+  'extView.onConfirm': 'Activer',
+  'extView.claudeOnly': 'Les skills et hooks ajoutés ici n’atteignent que les sessions Claude. Les sessions Codex ne les chargent pas.',
+  'extView.hooksCodex': 'Les sessions Codex les reçoivent seulement si vos dossiers Codex ne contiennent ni hooks ni plugins à eux et seulement les réglages que Nunchiro connaît.',
 };
 
 export const pt = {
@@ -572,4 +614,11 @@ export const pt = {
   'extView.hooksNunchiroNote': "Somente leitura. Cada um só informa o evento ao Nunchiro, para que uma linha possa mostrar trabalhando, aguardando ou a sua vez. Nenhum muda o que a sessão faz, e cada um desiste após 2 segundos.",
   'extView.recommendedOn': "Recomendado: ativado",
   'extView.recommendedAll': "Recomendado: tudo ativado",
+  'extView.onAsk': 'Ativar {name}?',
+  'extView.onRuns': 'Ele executa estes comandos em eventos do agente, dentro de toda nova sessão, listados a partir do hooks/hooks.json dele:',
+  'extView.onRunsMore': 'No máximo 32 comandos são listados, cada um cortado em 300 caracteres, e outros tipos de hook não são listados. Leia os arquivos dele com Editar antes de ativá-lo.',
+  'extView.onOwn': 'Este é um item seu. Os arquivos dele podem executar comandos (hooks de plugin, servidores MCP). Leia-os com Editar antes de ativá-lo.',
+  'extView.onConfirm': 'Ativar',
+  'extView.claudeOnly': 'Skills e hooks que você adiciona aqui chegam só às sessões do Claude. As sessões do Codex não os carregam.',
+  'extView.hooksCodex': 'As sessões do Codex os recebem só quando suas pastas do Codex não têm hooks nem plugins próprios e só as configurações que o Nunchiro conhece.',
 };

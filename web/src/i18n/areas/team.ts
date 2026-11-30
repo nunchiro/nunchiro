@@ -108,6 +108,7 @@ export const ko = {
   'team.form': "팀원",
   'team.edit': "편집",
   'team.remove': "제거",
+  'field.place': '작업 방식',
 };
 export const ja = {
   'field.team': "チーム",
@@ -143,6 +144,7 @@ export const ja = {
   'team.form': "チームメイト",
   'team.edit': "編集",
   'team.remove': "削除",
+  'field.place': 'この場の仕組み',
 };
 export const zhHans = {
   'field.team': "团队",
@@ -178,6 +180,7 @@ export const zhHans = {
   'team.form': "队友",
   'team.edit': "编辑",
   'team.remove': "移除",
+  'field.place': '此处的工作方式',
 };
 export const zhHant = {
   'field.team': "團隊",
@@ -213,6 +216,7 @@ export const zhHant = {
   'team.form': "隊友",
   'team.edit': "編輯",
   'team.remove': "刪除",
+  'field.place': '此處的運作方式',
 };
 export const es = {
   'field.team': "Equipo",
@@ -248,6 +252,7 @@ export const es = {
   'team.form': "Compañero",
   'team.edit': "Editar",
   'team.remove': "Quitar",
+  'field.place': 'Cómo funciona este lugar',
 };
 export const fr = {
   'field.team': "Équipe",
@@ -283,6 +288,7 @@ export const fr = {
   'team.form': "Coéquipier",
   'team.edit': "Modifier",
   'team.remove': "Retirer",
+  'field.place': 'Fonctionnement de ce lieu',
 };
 export const pt = {
   'field.team': "Equipe",
@@ -318,4 +324,5 @@ export const pt = {
   'team.form': "Colega",
   'team.edit': "Editar",
   'team.remove': "Remover",
+  'field.place': 'Como este lugar funciona',
 };

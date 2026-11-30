@@ -241,6 +241,11 @@ export const ko = {
   'schedule.runLog': "실행 기록",
   'schedule.turnOn': "켜기",
   'home.brief.label': "{name}의 브리핑, {time}",
+  'schedule.card.title.trigger': '트리거가 실행됨',
+  'schedule.card.trigger': '시작',
+  'schedule.card.fromTrigger': '트리거 {name}',
+  'schedule.card.triggerOff': '이 트리거 끄기',
+  'schedule.result.held': '보류됨',
 };
 export const ja = {
   'schedule.title': "スケジュール",
@@ -317,6 +322,11 @@ export const ja = {
   'schedule.runLog': "実行ログ",
   'schedule.turnOn': "オンにする",
   'home.brief.label': "{name}のブリーフ、{time}",
+  'schedule.card.title.trigger': 'トリガーが作動しました',
+  'schedule.card.trigger': '開始',
+  'schedule.card.fromTrigger': 'トリガー {name}',
+  'schedule.card.triggerOff': 'このトリガーをオフにする',
+  'schedule.result.held': '保留',
 };
 export const zhHans = {
   'schedule.title': "定时任务",
@@ -393,6 +403,11 @@ export const zhHans = {
   'schedule.runLog': "运行记录",
   'schedule.turnOn': "开启",
   'home.brief.label': "{name}的简报，{time}",
+  'schedule.card.title.trigger': '触发器已触发',
+  'schedule.card.trigger': '开始',
+  'schedule.card.fromTrigger': '触发器 {name}',
+  'schedule.card.triggerOff': '关闭此触发器',
+  'schedule.result.held': '已暂缓',
 };
 export const zhHant = {
   'schedule.title': "排程",
@@ -469,6 +484,11 @@ export const zhHant = {
   'schedule.runLog': "執行記錄",
   'schedule.turnOn': "開啟",
   'home.brief.label': "{name}的簡報，{time}",
+  'schedule.card.title.trigger': '觸發條件已觸發',
+  'schedule.card.trigger': '開始',
+  'schedule.card.fromTrigger': '觸發條件 {name}',
+  'schedule.card.triggerOff': '關閉此觸發條件',
+  'schedule.result.held': '已暫緩',
 };
 export const es = {
   'schedule.title': "Programaciones",
@@ -545,6 +565,11 @@ export const es = {
   'schedule.runLog': "Registro de ejecuciones",
   'schedule.turnOn': "Activar",
   'home.brief.label': "Resumen de {name}, {time}",
+  'schedule.card.title.trigger': 'Se activó un disparador',
+  'schedule.card.trigger': 'Iniciar',
+  'schedule.card.fromTrigger': 'Disparador {name}',
+  'schedule.card.triggerOff': 'Desactivar este disparador',
+  'schedule.result.held': 'retenida',
 };
 export const fr = {
   'schedule.title': "Planifications",
@@ -621,6 +646,11 @@ export const fr = {
   'schedule.runLog': "Journal des exécutions",
   'schedule.turnOn': "Activer",
   'home.brief.label': "Point de {name}, {time}",
+  'schedule.card.title.trigger': 'Un déclencheur s’est activé',
+  'schedule.card.trigger': 'Démarrer',
+  'schedule.card.fromTrigger': 'Déclencheur {name}',
+  'schedule.card.triggerOff': 'Désactiver ce déclencheur',
+  'schedule.result.held': 'retenu',
 };
 export const pt = {
   'schedule.title': "Agendamentos",
@@ -697,5 +727,10 @@ export const pt = {
   'schedule.runLog': "Registro de execuções",
   'schedule.turnOn': "Ativar",
   'home.brief.label': "Resumo de {name}, {time}",
+  'schedule.card.title.trigger': 'Um gatilho disparou',
+  'schedule.card.trigger': 'Iniciar',
+  'schedule.card.fromTrigger': 'Gatilho {name}',
+  'schedule.card.triggerOff': 'Desligar este gatilho',
+  'schedule.result.held': 'retido',
 };
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

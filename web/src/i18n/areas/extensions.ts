@@ -124,6 +124,11 @@ export const ko = {
   'settings.extensions.skillDesc': '끌 때까지 켜져 있습니다.',
   'settings.extensions.skillName': 'Nunchiro 스킬',
   'settings.extensions.skillAbout': 'nunchiro CLI로 다른 코딩 에이전트를 시작하고, 지시하고, 기다리고, 읽는 방법입니다. Nunchiro에 기본 포함되어 있으며 읽기 전용입니다.',
+  'settings.extensions.mcpFor': '대상',
+  'settings.extensions.mcpForLabel': '서버를 받을 세션',
+  'settings.extensions.mcpAllProjects': '모든 프로젝트',
+  'settings.extensions.mcpOnly': '{project}만',
+  'settings.extensions.mcpAddedFor': '{name}을(를) 추가했습니다. 이제부터 {project}에서 시작하는 세션이 받습니다.',
 };
 export const ja = {
   'settings.page.extensions': 'スキル・フック',
@@ -162,6 +167,11 @@ export const ja = {
   'settings.extensions.skillDesc': 'オフにするまでオンのままです。',
   'settings.extensions.skillName': 'Nunchiro スキル',
   'settings.extensions.skillAbout': 'nunchiro CLI でほかのコーディングエージェントを起動し、指示し、待ち、読み取る方法です。Nunchiro に付属し、読み取り専用です。',
+  'settings.extensions.mcpFor': '対象',
+  'settings.extensions.mcpForLabel': 'サーバーを受け取るセッション',
+  'settings.extensions.mcpAllProjects': 'すべてのプロジェクト',
+  'settings.extensions.mcpOnly': '{project} のみ',
+  'settings.extensions.mcpAddedFor': '{name} を追加しました。今後 {project} で開始するセッションで使えます。',
 };
 export const zhHans = {
   'settings.page.extensions': '技能与钩子',
@@ -200,6 +210,11 @@ export const zhHans = {
   'settings.extensions.skillDesc': '在你关闭之前一直开启。',
   'settings.extensions.skillName': 'Nunchiro 技能',
   'settings.extensions.skillAbout': '如何用 nunchiro CLI 启动其他编码代理、向它们发送提示、等待并读取其输出。Nunchiro 自带，只读。',
+  'settings.extensions.mcpFor': '用于',
+  'settings.extensions.mcpForLabel': '获得该服务器的会话',
+  'settings.extensions.mcpAllProjects': '所有项目',
+  'settings.extensions.mcpOnly': '仅 {project}',
+  'settings.extensions.mcpAddedFor': '已添加 {name}。从现在起在 {project} 中启动的会话会获得它。',
 };
 export const zhHant = {
   'settings.page.extensions': '技能與掛鉤',
@@ -238,6 +253,11 @@ export const zhHant = {
   'settings.extensions.skillDesc': '在你關閉之前一直開啟。',
   'settings.extensions.skillName': 'Nunchiro 技能',
   'settings.extensions.skillAbout': '如何用 nunchiro CLI 啟動、提示、等待並讀取其他程式設計代理。隨 Nunchiro 內建，唯讀。',
+  'settings.extensions.mcpFor': '適用於',
+  'settings.extensions.mcpForLabel': '取得此伺服器的工作階段',
+  'settings.extensions.mcpAllProjects': '所有專案',
+  'settings.extensions.mcpOnly': '僅 {project}',
+  'settings.extensions.mcpAddedFor': '已新增 {name}。從現在起在 {project} 中啟動的工作階段會取得它。',
 };
 export const es = {
   'settings.page.extensions': 'Skills y hooks',
@@ -276,6 +296,11 @@ export const es = {
   'settings.extensions.skillDesc': 'Activado hasta que lo desactives.',
   'settings.extensions.skillName': 'Skill de Nunchiro',
   'settings.extensions.skillAbout': "Cómo iniciar, dar instrucciones, esperar y leer otros agentes de código con la CLI de nunchiro. Viene con Nunchiro y es de solo lectura.",
+  'settings.extensions.mcpFor': 'Para',
+  'settings.extensions.mcpForLabel': 'Sesiones que reciben el servidor',
+  'settings.extensions.mcpAllProjects': 'Todos los proyectos',
+  'settings.extensions.mcpOnly': 'solo {project}',
+  'settings.extensions.mcpAddedFor': 'Se añadió {name}. Las sesiones de {project} iniciadas a partir de ahora lo reciben.',
 };
 export const fr = {
   'settings.page.extensions': 'Skills et hooks',
@@ -314,6 +339,11 @@ export const fr = {
   'settings.extensions.skillDesc': 'Activé jusqu’à ce que vous le désactiviez.',
   'settings.extensions.skillName': 'Skill Nunchiro',
   'settings.extensions.skillAbout': "Comment lancer, guider, attendre et lire d’autres agents de code avec la CLI nunchiro. Fourni avec Nunchiro, en lecture seule.",
+  'settings.extensions.mcpFor': 'Pour',
+  'settings.extensions.mcpForLabel': 'Sessions qui reçoivent le serveur',
+  'settings.extensions.mcpAllProjects': 'Tous les projets',
+  'settings.extensions.mcpOnly': 'seulement {project}',
+  'settings.extensions.mcpAddedFor': '{name} ajouté. Les sessions de {project} démarrées à partir de maintenant le reçoivent.',
 };
 export const pt = {
   'settings.page.extensions': 'Skills e hooks',
@@ -352,4 +382,9 @@ export const pt = {
   'settings.extensions.skillDesc': "Ativado até você desativar.",
   'settings.extensions.skillName': 'Skill do Nunchiro',
   'settings.extensions.skillAbout': 'Como iniciar, instruir, aguardar e ler outros agentes de código com a CLI do nunchiro. Vem com o Nunchiro e é somente leitura.',
+  'settings.extensions.mcpFor': 'Para',
+  'settings.extensions.mcpForLabel': 'Sessões que recebem o servidor',
+  'settings.extensions.mcpAllProjects': 'Todos os projetos',
+  'settings.extensions.mcpOnly': 'só {project}',
+  'settings.extensions.mcpAddedFor': '{name} adicionado. As sessões em {project} iniciadas a partir de agora o recebem.',
 };

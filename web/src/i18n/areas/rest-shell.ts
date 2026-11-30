@@ -140,6 +140,8 @@ export const ko = {
   'rest.shell.strip.new': "새 항목 {n}",
   'rest.shell.strip.boardDecisions': "보드 결정",
   'rest.shell.strip.toCard': "카드로 이동 · 포커스된 카드에서 답변 키가 작동합니다",
+  'rest.shell.prefixHelp.prefixIs': '◆ = 접두 키({keys}), 그다음 키',
+  'rest.shell.prefixHelp.change': '설정 > 키보드에서 키 바꾸기',
 };
 
 export const ja = {
@@ -185,6 +187,8 @@ export const ja = {
   'rest.shell.strip.new': "新着 {n}",
   'rest.shell.strip.boardDecisions': "ボードの判断",
   'rest.shell.strip.toCard': "でカードへ · フォーカスしたカードで回答キーが使えます",
+  'rest.shell.prefixHelp.prefixIs': '◆ ＝ プレフィックス（{keys}）、続けてキー',
+  'rest.shell.prefixHelp.change': 'キーは設定 > キーボードで変更',
 };
 
 export const zhHans = {
@@ -230,6 +234,8 @@ export const zhHans = {
   'rest.shell.strip.new': "新 {n}",
   'rest.shell.strip.boardDecisions': "看板决策",
   'rest.shell.strip.toCard': "跳到卡片 · 回答键在聚焦的卡片上生效",
+  'rest.shell.prefixHelp.prefixIs': '◆ = 前缀 ({keys})，然后按键',
+  'rest.shell.prefixHelp.change': '在“设置 > 键盘”中更改按键',
 };
 
 export const zhHant = {
@@ -275,6 +281,8 @@ export const zhHant = {
   'rest.shell.strip.new': "新 {n}",
   'rest.shell.strip.boardDecisions': "看板決策",
   'rest.shell.strip.toCard': "跳到卡片 · 回答鍵在選取的卡片上生效",
+  'rest.shell.prefixHelp.prefixIs': '◆ = 前綴鍵（{keys}），接著按該按鍵',
+  'rest.shell.prefixHelp.change': '在「設定 > 鍵盤」中變更按鍵',
 };
 
 export const es = {
@@ -320,6 +328,8 @@ export const es = {
   'rest.shell.strip.new': "{n} nuevas",
   'rest.shell.strip.boardDecisions': "decisiones del tablero",
   'rest.shell.strip.toCard': "a una tarjeta · las teclas de respuesta funcionan en una tarjeta enfocada",
+  'rest.shell.prefixHelp.prefixIs': '◆ = el prefijo ({keys}) y luego la tecla',
+  'rest.shell.prefixHelp.change': 'Cambia las teclas en Ajustes > Teclado',
 };
 
 export const fr = {
@@ -365,6 +375,8 @@ export const fr = {
   'rest.shell.strip.new': "nouveau : {n}",
   'rest.shell.strip.boardDecisions': "décisions du tableau",
   'rest.shell.strip.toCard': "vers une carte · les touches de réponse agissent sur la carte active",
+  'rest.shell.prefixHelp.prefixIs': '◆ = le préfixe ({keys}), puis la touche',
+  'rest.shell.prefixHelp.change': 'Changez les touches dans Réglages > Clavier',
 };
 
 export const pt = {
@@ -410,4 +422,6 @@ export const pt = {
   'rest.shell.strip.new': "{n} novas",
   'rest.shell.strip.boardDecisions': "decisões do quadro",
   'rest.shell.strip.toCard': "para um cartão · as teclas de resposta funcionam no cartão em foco",
+  'rest.shell.prefixHelp.prefixIs': '◆ = o prefixo ({keys}), depois a tecla',
+  'rest.shell.prefixHelp.change': 'Altere as teclas em Configurações > Teclado',
 };

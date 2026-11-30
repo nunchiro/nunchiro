@@ -70,6 +70,9 @@ export const ko = {
   'pk.fastest': '한도를 가장 빨리 씀',
   'pk.ultracodeOn': 'Claude가 큰 작업을 이 수준에서 워크플로로 계획합니다.',
   'pk.notRead': '아직 못 읽음',
+  'pk.fastCooling': '빠른 모드 대기 중',
+  'pk.fastCooldown': '빠른 모드가 잠시 쉬는 중입니다.',
+  'pk.fastCooldownUntil': '{why} · {time}까지',
 };
 export const ja = {
   'pk.more': 'ほかのモデル',
@@ -90,6 +93,9 @@ export const ja = {
   'pk.fastest': '上限を最も早く使う',
   'pk.ultracodeOn': 'Claude が大きな作業をこのレベルでワークフローとして計画します。',
   'pk.notRead': 'まだ読めていません',
+  'pk.fastCooling': '高速モードのクールダウン中',
+  'pk.fastCooldown': '高速モードはクールダウン中です。',
+  'pk.fastCooldownUntil': '{why} · {time} まで',
 };
 export const zhHans = {
   'pk.more': '更多模型',
@@ -110,6 +116,9 @@ export const zhHans = {
   'pk.fastest': '最快用完额度',
   'pk.ultracodeOn': 'Claude 会以此程度把较大的任务规划为工作流。',
   'pk.notRead': '尚未读取',
+  'pk.fastCooling': '快速模式冷却中',
+  'pk.fastCooldown': '快速模式正在冷却。',
+  'pk.fastCooldownUntil': '{why} · 直到 {time}',
 };
 export const zhHant = {
   'pk.more': '更多模型',
@@ -130,6 +139,9 @@ export const zhHant = {
   'pk.fastest': '最快用完額度',
   'pk.ultracodeOn': 'Claude 會以此程度把較大的任務規劃為工作流程。',
   'pk.notRead': '尚未讀取',
+  'pk.fastCooling': '快速模式冷卻中',
+  'pk.fastCooldown': '快速模式正在冷卻。',
+  'pk.fastCooldownUntil': '{why} · 直到 {time}',
 };
 export const es = {
   'pk.more': 'Más modelos',
@@ -150,6 +162,9 @@ export const es = {
   'pk.fastest': 'gasta los límites más rápido',
   'pk.ultracodeOn': 'Claude planifica las tareas grandes como flujos de trabajo, con este nivel.',
   'pk.notRead': 'aún sin leer',
+  'pk.fastCooling': 'modo rápido en enfriamiento',
+  'pk.fastCooldown': 'El modo rápido se está enfriando.',
+  'pk.fastCooldownUntil': '{why} · hasta las {time}',
 };
 export const fr = {
   'pk.more': 'Autres modèles',
@@ -170,6 +185,9 @@ export const fr = {
   'pk.fastest': 'consomme les limites le plus vite',
   'pk.ultracodeOn': 'Claude planifie les grandes tâches en workflows, à ce niveau.',
   'pk.notRead': 'pas encore lu',
+  'pk.fastCooling': 'mode rapide en refroidissement',
+  'pk.fastCooldown': 'Le mode rapide refroidit.',
+  'pk.fastCooldownUntil': '{why} · jusqu’à {time}',
 };
 export const pt = {
   'pk.more': 'Mais modelos',
@@ -190,4 +208,7 @@ export const pt = {
   'pk.fastest': 'gasta os limites mais rápido',
   'pk.ultracodeOn': 'O Claude planeja tarefas grandes como fluxos de trabalho, neste nível.',
   'pk.notRead': 'ainda não lido',
+  'pk.fastCooling': 'modo rápido em pausa',
+  'pk.fastCooldown': 'O modo rápido está em pausa.',
+  'pk.fastCooldownUntil': '{why} · até {time}',
 };

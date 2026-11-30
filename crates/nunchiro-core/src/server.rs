@@ -91,9 +91,19 @@ fn call_with_token_by(
         return Err("request exceeds frame limit".into());
     }
     bytes.push(b'\n');
-    stream.write_all(&bytes).map_err(|e| e.to_string())?;
+    // A winding-down core answers NOT_SERVED and closes without waiting for a late request (`refuse_stopping`): the
+    // write then fails, but that answer is still there to read, and the CLI reruns the request on the next core.
+    let written = stream.write_all(&bytes);
+    if let Err(e) = &written
+        && !matches!(
+            e.kind(),
+            std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+        )
+    {
+        return Err(e.to_string());
+    }
     let mut line = String::new();
-    BufReader::new(
+    let read = BufReader::new(
         Until {
             stream,
             until,
@@ -101,8 +111,14 @@ fn call_with_token_by(
         }
         .take(8 * 1024 * 1024),
     )
-    .read_line(&mut line)
-    .map_err(|e| {
+    .read_line(&mut line);
+    // No answer behind a failed write: the write's error is the one to report.
+    if let Err(e) = written
+        && line.is_empty()
+    {
+        return Err(e.to_string());
+    }
+    read.map_err(|e| {
         if stopping
             && matches!(
                 e.kind(),
@@ -579,8 +595,9 @@ fn refuse_stopping(stream: &mut UnixStream, quit: bool) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
-    // A connect that sends nothing (the CLI's liveness probe) is not logged.
-    if stream.read(&mut [0; 4096]).is_ok_and(|n| n > 0) {
+    // A connect that closes at once (the CLI's liveness probe) is not logged; one whose request is late still gets the
+    // reply (the CLI reads it after its write fails) and is logged.
+    if !stream.read(&mut [0; 4096]).is_ok_and(|n| n == 0) {
         eprintln!("{NOT_SERVED_LOG}");
     }
     let response: Response = Err(if quit { NOT_SERVED_QUIT } else { NOT_SERVED }.into());

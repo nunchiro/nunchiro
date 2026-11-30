@@ -217,3 +217,27 @@ fn a_call_from_inside_a_judge_run_is_never_the_owner() {
     assert!(refused.is_err(), "{refused:?}");
     let _ = fs::remove_dir_all(dir);
 }
+
+/// A winding-down core answers NOT_SERVED and closes without reading a late request (`refuse_stopping`). The
+/// caller's write then fails with a broken pipe, but the answer is still read, so the CLI reruns the request on the
+/// next core instead of failing. A request larger than the socket buffer makes the write fail every time.
+#[test]
+fn an_answer_sent_before_the_request_was_read_is_still_the_reply() {
+    let dir = std::env::temp_dir().join(format!("srv-late-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(dir.join("core.sock")).unwrap();
+    let core = thread::spawn(move || {
+        let (mut peer, _) = listener.accept().unwrap();
+        let reply: Response = Err(NOT_SERVED.into());
+        writeln!(peer, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+    });
+    let big = "x".repeat(256 * 1024);
+    let request =
+        serde_json::from_value(serde_json::json!({"op": "send_text", "id": "s", "text": big}))
+            .unwrap();
+    let reply = call_with_token(&dir, "t", request);
+    core.join().unwrap();
+    assert_eq!(reply.unwrap_err(), NOT_SERVED);
+    let _ = fs::remove_dir_all(dir);
+}

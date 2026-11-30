@@ -32,21 +32,19 @@ pub(crate) fn staff_plan(
     if task.closed.is_some() {
         return Err(format!("task {} is closed", task.id));
     }
-    let mut role = crate::roles::Roles::open(home)
-            .get(role)
-            .ok_or_else(|| {
-                let have = crate::roles::Roles::open(home)
-                    .list()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|r| r.name)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!(
-                    "no role named {}; the roles are: {have} (propose a new one with `nunchiro role propose`)",
-                    role.trim()
-                )
-            })?;
+    let mut role = crate::roles::Roles::open(home).get(role).ok_or_else(|| {
+        let have = crate::roles::Roles::open(home)
+            .list()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| r.name)
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "no role named {}; the roles are: {have} (the user adds roles in Settings)",
+            role.trim()
+        )
+    })?;
     // Another agent for this seat (the core's Reviewer of another family): the role's own model is that of its agent.
     if let Some(kind) = asked_kind.filter(|k| *k != role.kind) {
         role.kind = kind;

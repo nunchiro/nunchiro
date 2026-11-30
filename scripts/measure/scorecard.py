@@ -359,7 +359,7 @@ def open_lanes():
     still show that lane's files as shared: worse, never better; compare their own commits pair by pair if it hides
     the real figure."""
     refs = [line.split(" ") for line in git("for-each-ref", "refs/heads", "--format=%(refname:short) %(objectname) %(committerdate:short) %(committerdate:iso-strict)").splitlines()]
-    r = subprocess.run(["gh", "pr", "list", "--repo", os.environ.get("MEASURE_REPO") or "develku/nunchiro", "--state", "all", "--limit", "300",
+    r = subprocess.run(["gh", "pr", "list", "--repo", os.environ.get("MEASURE_REPO") or "nunchiro/nunchiro", "--state", "all", "--limit", "300",
                         "--json", "state,headRefName,headRefOid,mergedAt"], capture_output=True, text=True)
     contains = lambda a, b: a == b or subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", a, b]).returncode == 0  # noqa: E731
     names = live_lanes([x for x in refs if git("rev-list", "-1", f"origin/main..{x[0]}").strip()], json.loads(r.stdout) if r.returncode == 0 else [],

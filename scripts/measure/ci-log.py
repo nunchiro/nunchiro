@@ -18,7 +18,11 @@ The log has times only and its readers start a new day when a time is earlier th
 midnight between two lines this script writes a "23:59:59" and a "00:00:00" line that repeat main's state (GREEN or
 RED of commit 0000...): the readers count the day and nothing else. Times are local.
 Read only on GitHub ("gh run list", and "gh api .../actions/runs/<id>/attempts/<n>" for the earlier attempts of a
-rerun: every attempt is a gate run of its own). MEASURE_REPO names the repository (default develku/nunchiro).
+rerun: every attempt is a gate run of its own). MEASURE_REPO names the repository (default nunchiro/nunchiro).
+
+A main tip whose red run .github/workflows/auto-revert.yml answered with a revert pull request (its body says "This
+reverts commit <sha>.") gets a "culprit <sha>" line at the pull request's opening: parse_deploys counts it as a landing
+that broke main, and reverts_landed lists the revert once it lands, so DP2 compares the two lists.
 
 Runs on main overlap, and parse_deploys ends a red episode at any GREEN line. So the GREEN of a commit older than the
 newest red commit of the open episode (an older tip that ended late, or its rerun) is held back and written right
@@ -34,7 +38,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scorecard  # noqa: E402  (where the log goes)
 
-REPO = os.environ.get("MEASURE_REPO") or "develku/nunchiro"
+REPO = os.environ.get("MEASURE_REPO") or "nunchiro/nunchiro"
 OUT = scorecard.CI_LOG
 INSTALLS = OUT.parent / "ci-installs.log"
 ZERO, FIRST = "0" * 40, ("", 0)
@@ -61,9 +65,10 @@ def end_of(text, start):
 attempts = scorecard.attempts  # shared with scripts/measure-dev-speed.py
 
 
-def build(old, start, runs, installs=(), since="0001-01-01"):
+def build(old, start, runs, installs=(), since="0001-01-01", reverts=()):
     """The whole log. old, start: the history log and the date of its first line; runs: one row per attempt
-    (attempts()); installs: the lines of ci-installs.log; since: runs created before it (local time, ISO) are left out."""
+    (attempts()); installs: the lines of ci-installs.log; since: runs created before it (local time, ISO) are left out;
+    reverts: revert pull requests (createdAt, body), each naming the main tip it reverts (culprits())."""
     at, red = end_of(old, start) if old.strip() else (None, False)
     rows = []  # (time, line, the run's creation time and id: a run is created by its push, so they order the commits on main)
     for r in runs:
@@ -75,6 +80,9 @@ def build(old, start, runs, installs=(), since="0001-01-01"):
             rows.append((local(r["updatedAt"]), f"GREEN {sha}" if c == "success" else
                          f"RED {sha}: Actions run {r['databaseId']}" if c in ("failure", "timed_out") else
                          f"red at {sha} with no named failure ({c}): infra or unnamed", commit))
+    for created, sha in culprits(reverts):
+        if local(created) >= datetime.datetime.fromisoformat(since):
+            rows.append((local(created), f"culprit {sha}", FIRST))
     for line in installs:
         ts, _, rest = line.partition(" ")
         rows.append((datetime.datetime.fromisoformat(ts), rest, FIRST))
@@ -96,6 +104,16 @@ def build(old, start, runs, installs=(), since="0001-01-01"):
         elif kind == "GREEN":
             red, held = False, []
     return "".join(f"{x}\n" for x in ([f"# first day {first_day:%Y-%m-%d}"] if first_day else []) + out)
+
+
+def culprits(reverts):
+    """(opened, sha) of each revert pull request whose body names a reverted commit, as git revert writes it."""
+    out = []
+    for r in reverts:
+        m = re.search(r"This reverts commit ([0-9a-f]{40})", r.get("body") or "")
+        if m:
+            out.append((r["createdAt"], m[1]))
+    return out
 
 
 def install_line(sha, rc, line, now):
@@ -139,10 +157,13 @@ def main():
     else:
         runs = json.loads(gh("run", "list", "--repo", REPO, "--workflow", "ci.yml", "--branch", "main", "--event", "push", "--limit", "500",
                              "--json", "databaseId,attempt,headSha,status,conclusion,createdAt,startedAt,updatedAt"))
+    # The auto-revert workflow's pull requests (head revert-<n>-<branch>); with --runs (a fixture) none are asked.
+    reverts = [] if a.runs else json.loads(gh("pr", "list", "--repo", REPO, "--state", "all", "--search", "head:revert-",
+                                              "--limit", "200", "--json", "createdAt,body"))
     runs = attempts(runs, lambda run, n: json.loads(gh("api", f"repos/{REPO}/actions/runs/{run}/attempts/{n}")))
     old = Path(a.history).read_text() if a.history else ""
     installs = [x for x in INSTALLS.read_text().splitlines() if x.strip()] if INSTALLS.is_file() else []
-    text = build(old, a.history_start and datetime.date.fromisoformat(a.history_start), runs, installs, a.since)
+    text = build(old, a.history_start and datetime.date.fromisoformat(a.history_start), runs, installs, a.since, reverts)
     tmp = OUT.with_suffix(".tmp")
     tmp.write_text(text)  # a reader never sees half a log
     tmp.replace(OUT)

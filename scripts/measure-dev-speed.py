@@ -7,7 +7,7 @@
 
 Read only. Sources:
 - pull requests into main (every landing is a merged one): one GitHub search of MEASURE_REPO (default
-  develku/nunchiro) through "gh api graphql", read only, or --prs FILE with the same fields as JSON: head branch,
+  nunchiro/nunchiro) through "gh api graphql", read only, or --prs FILE with the same fields as JSON: head branch,
   title, opening and merge times, first commit, the checks of the last commit and the auto-merge enable times.
 - the CI runs of ci.yml on pull requests ("gh api .../actions/workflows/ci.yml/runs", every attempt of a rerun through
   ".../attempts/<n>"), or --runs FILE: gate rejects, reruns and rework. When they cannot be read those figures are
@@ -48,7 +48,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts/measure"))
 import scorecard  # noqa: E402  (CI_LOG, its date and the red-episode parser of part p27)
 
-REPO = os.environ.get("MEASURE_REPO") or "develku/nunchiro"
+REPO = os.environ.get("MEASURE_REPO") or "nunchiro/nunchiro"
 REVERT = scorecard.REVERT_LANE  # an older revert lane name; GitHub's revert branch of a pull request
 REVERT_TITLE = re.compile(r'^Revert "(?!Revert ")(.*)"$')  # git's default subject; a revert of a revert lands it again
 RED = ("failure", "timed_out")

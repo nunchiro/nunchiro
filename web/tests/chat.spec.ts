@@ -141,7 +141,8 @@ test('must not break: opening and closing the side pane never writes to or resta
   sent.length = 0;
   const toggle = page.getByRole('button', { name: 'Terminal', exact: true });
   await toggle.click();
-  await expect(term).toBeVisible();
+  // The press opens the pane on the PTY and starts a shell that then takes it, so the PTY may be shown only for a moment.
+  await expect(page.locator('[data-side-pane]')).toBeVisible();
   await toggle.click();
   await expect(term).toHaveCount(0);
   await toggle.click();

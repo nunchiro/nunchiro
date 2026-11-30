@@ -592,7 +592,7 @@ impl Sessions {
             | Request::PrLiveSet { .. }
             | Request::PrWatch { .. }
             | Request::PrFront { .. } => Err("live PR status requires the window".into()),
-            Request::PrView { .. } | Request::PrList | Request::PrMerge { .. } => {
+            Request::PrView { .. } | Request::PrList { .. } | Request::PrMerge { .. } => {
                 Err("the PR view requires the window".into())
             }
             Request::PrBranch { .. } => Err("the PR view requires the window".into()), // ticket 373
@@ -600,9 +600,9 @@ impl Sessions {
             | Request::PrDraft { .. }
             | Request::PrCreate { .. }
             | Request::PrWrite { .. }
-            | Request::PrWriteCancel { .. } => {
-                Err("push requires the window".into())
-            }
+            | Request::PrWriteCancel { .. }
+            | Request::GitCommit { .. }
+            | Request::CommitDraft { .. } => Err("push requires the window".into()),
             Request::LibsResolve { .. } | Request::LibsEntry { .. } => {
                 Err("libraries require owner dispatch".into()) // the socket server answers after its owner check
             }

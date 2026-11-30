@@ -49,17 +49,19 @@ test('owner_screen_labels_match_the_table (shots)', async ({ app, core }) => {
   expect(by('Side chat')).toEqual(['e']);
   expect(by(/^Notifications for/)).toEqual(['r']);
   expect(by(/^Transcript view/)).toEqual([]); // ticket 473: an empty session has no view control
-  expect(got.filter((g) => g.kind === 'right').map((g) => g.label)).toEqual(['j', 'k', 'l', 'h', 'u', 'i', 'o', 'y', '1']); // 'y': the Schedules widget (ticket 993); '1': History (ticket 1022, 5217b82c7), as every letter is taken
-  expect(by(/^Permission mode/)).toEqual(['t']); // ticket 473: the next top letter, as the empty session has no view control
+  // The right bar's last two take digits, as every letter is taken: '1' Schedules, '2' Layout.
+  expect(got.filter((g) => g.kind === 'right').map((g) => g.label)).toEqual(['j', 'k', 'l', 'h', 'u', 'i', 'o', '1', '2']);
+  expect(by('Session actions')).toEqual(['t']); // the session's actions menu takes the next top letter
+  expect(by(/^Permission mode/)).toEqual(['y']);
   expect(by(/^Model:/)).toEqual(['n']);
   expect(by(/^Effort:/)).toEqual(['m']);
   // Dropped: the sidebar toggles, the bar edges, the tab strip's + (quiet), panes (quiet).
   for (const gone of ['Hide left sidebar', 'Show right sidebar', 'New session', 'Expand all']) expect(by(gone), gone).toEqual([]);
   expect(got.filter((g) => g.kind === 'pane')).toEqual([]);
-  // One-key labels: letters before digits, and none repeats. Ticket 1022's History icon is the one target past the 24 letters.
+  // One-key labels: letters before digits, and none repeats. The right bar's last two icons are the targets past the letters.
   const one = got.filter((g) => g.label.length === 1).map((g) => g.label);
   expect(new Set(one).size).toBe(one.length);
-  expect(one.filter((l) => !/[a-z]/.test(l))).toEqual(['1']);
+  expect(one.filter((l) => !/[a-z]/.test(l))).toEqual(['1', '2']);
   await app.screenshot({ path: path.join(SHOTS, `owner-screen-${test.info().project.name}.png`) });
   // Shift+O shows the quiet controls, lettered from a; p dims everything but p1 p2.
   await app.keyboard.press('Shift+KeyO');

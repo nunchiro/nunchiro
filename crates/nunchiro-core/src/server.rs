@@ -615,14 +615,9 @@ pub(crate) fn remote_from_owner(
             | Request::PrWatch { .. }
             | Request::PrFront { .. }
             | Request::PrView { .. } // V2.5-8/9
-            | Request::PrList
+            | Request::PrList { .. }
             | Request::PrMerge { .. }
             | Request::PrBranch { .. } // ticket 373
-            | Request::GitPush { .. } // pushes from this Mac's folder
-            | Request::PrDraft { .. }
-            | Request::PrCreate { .. }
-            | Request::PrWrite { .. }
-            | Request::PrWriteCancel { .. }
             | Request::FilesList { .. }
             | Request::FileRead { .. }
             | Request::FileWrite { .. } // ticket 820: a write on this Mac only
@@ -726,7 +721,9 @@ pub(crate) fn remote_from_owner(
             | Request::TokenList
             | Request::TokenRevoke { .. }
             | Request::WindowAuth // v1a-13: the window token never leaves this machine
-    ) {
+    ) || crate::git_write::form_op(&request)
+    // the Diff panel's git ops: this Mac's folder
+    {
         return Err("operation is local owner-only; remote forwarding is not permitted".into());
     }
     crate::machines::dispatch(sessions, home, true, token, machine, request, stopping)

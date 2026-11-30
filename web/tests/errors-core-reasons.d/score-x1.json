@@ -1,0 +1,3 @@
+{
+ "not a GitHub issue link": "guard: the window's Issues tab sends only the links of rows the core listed (pr/issues.rs `issue_url` checked them); a pull link takes the PR path"
+}

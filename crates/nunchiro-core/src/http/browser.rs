@@ -581,7 +581,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | PrWatch { .. }
         | PrFront { .. }
         | PrView { .. } // V2.5-8/9: owner items stay on the Mac
-        | PrList
+        | PrList { .. }
         | PrMerge { .. }
         | PrBranch { .. } // ticket 373: runs the user's gh on the Mac
         | GitPush { .. } // pushes as the user: the Mac window's confirm alone
@@ -753,7 +753,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | OutboxStage { .. } // ticket 1002
         | OutboxSpend { .. }
         | SessionTidy { .. } => false, // ticket 1113: local lead CLI only
-        FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } => false, // the app's window only
+        FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } | GitCommit { .. } | CommitDraft { .. } => false, // the app's window only
     }
 }
 

@@ -128,7 +128,7 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.noLimit': ["no usage limit with a reset time ahead is on this session's screen"],
   'err.h.nothingInterrupt': ['nothing to send now'],
   'err.h.signIn': ['glab reports no signed-in host'],
-  'err.h.ghAnswer': ['gh gave no squash message for this PR', 'gh output too large', 'gh output is not a PR', 'gh answered for another PR', 'gh gave no head commit', 'gh output is not a PR list', 'gh output is not JSON', 'gh output has no repository', 'gh failed: {}', 'gh answered something else: {}', 'gh answered something else'], // schedule/github.rs: a GitHub trigger's last fire
+  'err.h.ghAnswer': ['gh gave no squash message for this PR', 'gh output too large', 'gh output is not a PR', 'gh answered for another PR', 'gh gave no head commit', 'gh output is not a PR list', 'gh output is not JSON', 'gh output has no repository', 'gh failed: {}', 'gh answered something else: {}', 'gh answered something else', 'gh output is not an issue list', 'gh output is not an issue', 'gh answered another issue'], // schedule/github.rs: a GitHub trigger's last fire; pr/issues.rs: the Issues tab
   'err.h.checkFirst': [
     'this entry is identical to one in agents.toml and is not approved: press Run check on its row in Settings > Agents (an entry you typed here that matches the file counts as that entry)', 'check the command first', 'the command changed since it was checked; check it again', 'merge needs the confirmed head commit',
   ],

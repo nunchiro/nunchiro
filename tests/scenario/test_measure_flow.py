@@ -162,6 +162,14 @@ class CiLog(UtcClock):
         d = s.parse_deploys(cilog.build("", None, cilog.attempts(listed, lambda run_id, n: first)), datetime.date(2026, 11, 26))
         self.assertEqual((d["still_red"], d["episodes"], d["tested"]), (True, [], 3))
 
+    def test_a_revert_pull_request_names_its_culprit(self):
+        reverts = [dict(createdAt="2026-11-26T17:40:00Z", body=f"This reverts commit {C}.\n\nMain CI failed on it."),
+                   dict(createdAt="2026-11-26T17:45:00Z", body="A revert written by hand, naming no commit")]
+        text = cilog.build("", None, [self.RUNS[3]], reverts=reverts)
+        self.assertEqual(text.splitlines()[1:], [f"17:05:00 testing {C}", f"17:30:00 RED {C}: Actions run 7", f"17:40:00 culprit {C}"])
+        d = s.parse_deploys(text, datetime.date(2026, 11, 26))
+        self.assertEqual((d["culprits"], d["failures"], d["still_red"]), ([C[:9]], 1, True))
+
     def test_an_install_needs_the_full_commit(self):
         with self.assertRaises(SystemExit):
             cilog.install_line("abc1234", 0, "owner-install: installed", datetime.datetime(2026, 11, 26))

@@ -649,6 +649,7 @@ pub(super) fn remove_hooks(home: &Path, id: &str) -> Result<(), String> {
         home.join(format!("hooks-{id}.json")),
         ended_marker(home, id),
         crate::folder_grant::file(home, id), // the run's folder grants end with it
+        home.join("browser-shots").join(format!("{id}.png")), // its last `browser screenshot`
     ] {
         match fs::remove_file(path) {
             Ok(()) => {}

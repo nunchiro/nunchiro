@@ -117,7 +117,7 @@ impl Sessions {
             | Request::PrWatch { .. }
             | Request::PrFront { .. }
             | Request::PrView { .. } // V2.5-8/9: runs the user's gh; PrMerge merges as the user
-            | Request::PrList
+            | Request::PrList { .. }
             | Request::PrMerge { .. }
             | Request::PrBranch { .. } // ticket 373: runs the user's gh in a worktree folder
             | Request::GitPush { .. } // pushes as the user after the window's confirm
@@ -125,6 +125,8 @@ impl Sessions {
             | Request::PrCreate { .. } // pushes and runs the user's gh after the window's form
             | Request::PrWrite { .. } // runs the agent CLI on the session's account
             | Request::PrWriteCancel { .. }
+            | Request::GitCommit { .. } // commits as the user after the window's form
+            | Request::CommitDraft { .. }
             | Request::AccountList // v2-2a: agent config folders and their login
             | Request::AccountCheck { .. }
             | Request::AccountAdd { .. }

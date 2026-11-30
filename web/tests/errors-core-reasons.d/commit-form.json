@@ -1,0 +1,6 @@
+{
+ "commit needs the changes the form showed": "guard: the Commit form sends the fingerprint from commit_draft or its Write with AI and enables Commit only once it has one; only a hand-written request trips it",
+ "commit needs the head commit the form showed": "guard: the Commit form always sends the head it opened on (empty on an unborn branch); only a hand-written request trips it",
+ "committed, but the new commit could not be read": "guard: git's state unreadable right after a commit git just made; the raw text shows under Details",
+ "there are no changes to commit": "internal: wrapped before it reaches the window: the Commit form's Write with AI reply is \"Claude could not write it: ...\", the gitActions.ai.failed line"
+}

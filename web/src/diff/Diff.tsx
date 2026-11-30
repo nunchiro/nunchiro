@@ -5,7 +5,8 @@
 // only its files, a Branch scope compares with where the branch left origin's default branch, and an SSH session's
 // diff goes over the owner's Remote path. Refresh shape from artifacts-widget/Artifacts.tsx useChanges; behaviour
 // reference t3code apps/web/src/components/DiffPanel.tsx:500-504 and :678-700 (MIT).
-// Ticket 373: one header button (gitAction.ts) asks the session's agent to commit, push or open a PR, only when pressed.
+// Ticket 373: one header button (gitAction.ts) commits, pushes or opens a PR, only when pressed: by the app's own form
+// or strip, or by asking the session's agent.
 import { Icon } from '../icons/Icon';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { waitForBoot, type CoreClient } from '../api';
@@ -17,6 +18,7 @@ import { useFeatureSetting } from '../settings/useFeatureSetting';
 import type { Session } from '../types';
 import { agentLive, appAction, ASK_AGENT, gitAction, keepWay, ladder, promptKey, storedWay, type GitFacts, type Way } from './gitAction';
 import { createdText, PrForm } from './PrForm';
+import { CommitForm, committedText } from './CommitForm';
 import { prChipChanged } from '../chat/PrChip';
 import { PrView } from '../pr/PrView';
 import { PushStrip, pushedText, WayMenu } from './GitPush';
@@ -379,6 +381,22 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
           onPushed={(r) => {
             setStrip(null);
             setPushed({ session, text: pushedText(t, r) });
+            fresh.current = true;
+            setTick((n) => n + 1);
+          }}
+          t={t}
+        />
+      )}
+      {session && form === session && byApp && appAct?.ask === 'commit' && (
+        <CommitForm
+          core={core}
+          session={session}
+          writer={owner?.kind === 'claude' ? agent : undefined}
+          writerOff={owner?.kind === 'codex'}
+          onCancel={() => setForm(null)}
+          onCommitted={(c) => {
+            setForm(null);
+            setPushed({ session, text: committedText(t, c) });
             fresh.current = true;
             setTick((n) => n + 1);
           }}

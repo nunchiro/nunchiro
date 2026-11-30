@@ -108,9 +108,61 @@ fn wait(what: &str, mut done: impl FnMut() -> bool) {
     // 30 s, not 10: a hosted CI runner ran this in over 10 s where a Mac takes 2 s; the wait is on a condition.
     let until = Instant::now() + Duration::from_secs(30);
     while !done() {
-        assert!(Instant::now() < until, "{what}");
+        if Instant::now() >= until {
+            let said = DUMP.with(|d| d.borrow().as_ref().map(|d| d()).unwrap_or_default());
+            panic!("{what}\n{said}");
+        }
         thread::sleep(Duration::from_millis(20));
     }
+}
+/// What a failed wait prints, as in folders.rs; per test thread, since the tests in this file run side by side.
+type Dump = Box<dyn Fn() -> String>;
+thread_local! {
+    static DUMP: std::cell::RefCell<Option<Dump>> = const { std::cell::RefCell::new(None) };
+}
+fn on_failure(dump: Dump) {
+    DUMP.with(|d| *d.borrow_mut() = Some(dump));
+}
+/// The last `n` lines of a file, for a failure's report.
+fn tail(path: &Path, n: usize) -> String {
+    let text = fs::read_to_string(path).unwrap_or_else(|e| format!("({}: {e})", path.display()));
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+/// The core log's tail, then each session's row and the end of its screen.
+fn report(home: &Path, log: &Path) -> String {
+    let mut said = format!("--- core log (last 80 lines)\n{}\n", tail(log, 80));
+    let last = |s: &str, n: usize| {
+        s.chars()
+            .skip(s.chars().count().saturating_sub(n))
+            .collect::<String>()
+    };
+    // A send's content is a whole brief: its first 60 characters name it.
+    let sends = |v: &[nunchiro_core::delivery::Send]| -> Vec<String> {
+        v.iter()
+            .map(|s| {
+                let short: String = s.content.chars().take(60).collect();
+                format!(
+                    "{} {} {} at={} seq={} {short:?}",
+                    s.id, s.sender, s.status, s.at, s.completion_seq
+                )
+            })
+            .collect()
+    };
+    for r in rows(home) {
+        said += &format!(
+            "--- {} {} {:?}\nattention {:?}\npending {:?}\nsend_queue {:#?}\nsend_log {:#?}\nscreen (last 1500 chars, escaped)\n{:?}\n",
+            r.label,
+            r.id,
+            r.state,
+            r.attention,
+            r.pending,
+            sends(&r.send_queue),
+            sends(&r.send_log),
+            last(&output(home, &r.id), 1500)
+        );
+    }
+    said
 }
 fn raw(home: &Path, token: &str, request: Value) -> Value {
     let mut sock = std::os::unix::net::UnixStream::connect(home.join("core.sock")).unwrap();
@@ -1893,7 +1945,12 @@ fn leads_with(tag: &str, env: &[(&str, &str)]) -> Leads {
         ("CLAUDE_CONFIG_DIR", claude_home.as_str()),
     ];
     envs.extend_from_slice(env);
-    let core = home::spawn_serve(&home, &envs);
+    let log = home.join("test-core.log");
+    let core = home::spawn_serve_logged(&home, &envs, &log);
+    {
+        let home = home.clone();
+        on_failure(Box::new(move || report(&home, &log)));
+    }
     let (chief, main) = (token_of(&home, "Chief"), token_of(&home, "Main"));
     // The two once entries fired and stay listed (switched off); the tests start from an empty list.
     for e in schedules(&home) {

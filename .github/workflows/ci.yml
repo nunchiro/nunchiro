@@ -6,10 +6,12 @@
 # stablyai/orca 2fbb071e).
 # Rust runs on macOS only: nunchiro-core uses macOS APIs (libproc, LOCAL_PEERTOKEN, renameatx_np) and does not build for
 # Linux, so the tests are split over macOS runners from one nextest archive instead of over Linux runners.
-# Pull requests run only the Linux jobs; the macOS jobs run in the merge queue, on the tree that will land, and on main.
-# The free plan's 5 macOS runners cannot serve every push, and a pull request's own macOS run tested a tree that the queue
-# tests again, so it only delayed the queue. The `ready-ci` label still asks for a pull request's macOS run (to see a
-# failure before queueing); then `gate` waits for it. Nothing lands untested: the queue's run is required.
+# Pull requests run the Linux jobs, and the web job when they change window code, its tests, scripts or the scenario
+# tests (a failure there showed only in the merge queue, where it costs a rerun of the queue); the other macOS jobs run
+# in the merge queue, on the tree that will land, and on main. The free plan's 5 macOS runners cannot serve every push,
+# and a pull request's own macOS run tested a tree that the queue tests again, so it only delayed the queue. The
+# `ready-ci` label still asks for a pull request's whole macOS run (to see a failure before queueing); then `gate` waits
+# for it. Nothing lands untested: the queue's run is required.
 name: CI
 
 on:
@@ -86,16 +88,13 @@ jobs:
       - run: pnpm typecheck
         working-directory: web
 
-  # clippy, doctests and one build of every test binary; on pull requests the partitions below run the archive. A push
-  # to main runs the archive here instead: main runs fill most of the 5-job macOS queue and are never cancelled, so one
-  # job instead of three per main tip, and the `tests` output tells `gate` the tests ran.
+  # clippy, doctests and one build of every test binary; the partitions below run the archive, on main too (one job
+  # running every test made a main run take twice as long as a merge-queue run).
   rust-build:
     needs: changes
     if: needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'
     runs-on: macos-latest
     timeout-minutes: 75
-    outputs:
-      tests: ${{ steps.tests.outputs.ran }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
@@ -116,17 +115,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo nextest archive --workspace --config-file scripts/nextest.toml --archive-file nextest-archive.tar.zst
       - run: cargo test --workspace --doc
-      - if: github.event_name == 'push'
-        run: git config --global user.name ci && git config --global user.email ci@localhost
-      # The same archive and flags as rust-test, unpartitioned; `ran` is only set when every test passed.
-      - id: tests
-        if: github.event_name == 'push'
-        run: |
-          cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite \
-            --config-file scripts/nextest.toml --no-tests fail --test-threads 4
-          echo "ran=true" >> "$GITHUB_OUTPUT"
-      - if: github.event_name != 'push'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nextest-archive
           path: nextest-archive.tar.zst
@@ -135,7 +124,6 @@ jobs:
 
   rust-test:
     needs: rust-build
-    if: github.event_name != 'push' # a push runs the tests in rust-build
     runs-on: macos-latest
     timeout-minutes: 45
     # Two partitions at 4 test threads each, not three at the runner's 3: most tests wait on a spawned core or a timeout,
@@ -174,6 +162,7 @@ jobs:
       app: ${{ steps.app.outputs.needed }}
       docs_only: ${{ steps.docs.outputs.only }}
       web_only: ${{ steps.web.outputs.only }}
+      web: ${{ steps.webtests.outputs.needed }}
       ready: ${{ steps.ready.outputs.ready }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -211,6 +200,16 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
+      # A pull request runs the web job (window specs and the scenario tests) without the `ready-ci` label when it changes
+      # what those tests read most: web/, scripts/ or tests/scenario/. Fails open: only exit 0 (no such change) skips.
+      - id: webtests
+        run: |
+          needed=true
+          if [ "$EVENT" = pull_request ] && git diff --quiet "origin/$BASE...HEAD" -- web scripts tests/scenario; then needed=false; fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
       # Main and merge-queue runs are always ready; a pull request only with the `ready-ci` label. The event's pull request
       # is read as it is now, so a later push to a labelled pull request runs the full set too.
       - id: ready
@@ -245,7 +244,7 @@ jobs:
   # cli docs, the Python scenario suite and the Playwright core set: all three need the core binary.
   web:
     needs: changes
-    if: needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true'
+    if: (needs.changes.outputs.ready == 'true' || needs.changes.outputs.web == 'true') && needs.changes.outputs.docs_only != 'true'
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -283,9 +282,9 @@ jobs:
   # The one required check of the merge queue. `always()`: a skipped or cancelled job must still fail it (T3 Code
   # ci.yml:660-696; Orca pr.yml:1279). Add every new job to `needs`. The allowed skips: `app` when `changes` said no app
   # input changed, `rust-build`, `rust-test` and `web` when `changes` said only safe docs changed, and `rust-build` and
-  # `rust-test` when it said only window code and tests no Rust file reads changed, and `rust-test` when rust-build ran
-  # the tests itself (a push to main) and says so in its `tests` output, and the four macOS jobs on a pull request without
-  # the `ready-ci` label: the merge queue runs them on the tree that lands, and its run of this check is required.
+  # `rust-test` when it said only window code and tests no Rust file reads changed, and the macOS jobs on a pull request
+  # without the `ready-ci` label (`web` only when `changes` did not ask for it): the merge queue runs them on the tree
+  # that lands, and its run of this check is required.
   gate:
     if: always()
     needs: [lint, changes, rust-build, rust-test, app, web]
@@ -298,12 +297,11 @@ jobs:
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e '.changes.outputs.app as $app | .changes.outputs.docs_only as $docs
-            | .changes.outputs.web_only as $webonly | .["rust-build"].outputs.tests as $tests | all(to_entries[];
+            | .changes.outputs.web_only as $webonly | .changes.outputs.web as $web | all(to_entries[];
             .value.result == "success" or (.key == "app" and .value.result == "skipped" and $app == "false")
             or ((.key == "rust-build" or .key == "rust-test" or .key == "web") and .value.result == "skipped" and $docs == "true")
             or ((.key == "rust-build" or .key == "rust-test") and .value.result == "skipped" and $webonly == "true")
-            or (.key == "rust-test" and .value.result == "skipped" and $tests == "true")
-            or ((.key == "rust-build" or .key == "rust-test" or .key == "app" or .key == "web")
+            or ((.key == "rust-build" or .key == "rust-test" or .key == "app" or (.key == "web" and $web == "false"))
               and .value.result == "skipped" and $ready == "false" and $event == "pull_request"))' \
             --arg event "$EVENT" --arg ready "$(echo "$RESULTS" | jq -r '.changes.outputs.ready')" > /dev/null && exit 0
           exit 1

@@ -3308,6 +3308,25 @@
       ],
       "type": "object"
     },
+    "DraftHome": {
+      "additionalProperties": false,
+      "description": "Words that came home from an agent's box (sessions/home.rs) and when they left it (ms).",
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "words": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "words",
+        "at"
+      ],
+      "type": "object"
+    },
     "Envelope": {
       "properties": {
         "request": {
@@ -4304,6 +4323,137 @@
         "title",
         "modified_ms",
         "imported"
+      ],
+      "type": "object"
+    },
+    "Issue": {
+      "description": "One row of the Issues tab.",
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "comments": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "title",
+        "url",
+        "author",
+        "updated_at",
+        "labels",
+        "comments"
+      ],
+      "type": "object"
+    },
+    "IssueComment": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "who": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "who",
+        "text"
+      ],
+      "type": "object"
+    },
+    "IssueView": {
+      "description": "One issue as the view shows it.",
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "body": {
+          "description": "Cut to 8,000 characters.",
+          "type": "string"
+        },
+        "comments": {
+          "description": "The last 20, oldest first, each cut to 1,000 characters.",
+          "items": {
+            "$ref": "#/$defs/IssueComment"
+          },
+          "type": "array"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "number": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "description": "A known project folder whose `origin` remote is this repository; `None` when none is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repo": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "title",
+        "url",
+        "state",
+        "author",
+        "body",
+        "created_at",
+        "labels",
+        "comments"
       ],
       "type": "object"
     },
@@ -7179,6 +7329,14 @@
             "null"
           ]
         },
+        "judge_found": {
+          "description": "The project's own test command (`judge_default`), for Settings' Judge row. Reply only: never stored or read.",
+          "readOnly": true,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "one_heavy": {
           "description": "\"Heavy work on this Mac: One at a time\" (`task heavy one|auto`, auto): one heavy job of this place at a time.",
           "type": "boolean"
@@ -8893,6 +9051,47 @@
         },
         {
           "properties": {
+            "hint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "issues": {
+              "items": {
+                "$ref": "#/$defs/Issue"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "issue_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "issues"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "issue": {
+              "$ref": "#/$defs/IssueView"
+            },
+            "type": {
+              "const": "issue_view",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "issue"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "branch": {
               "type": "string"
             },
@@ -8960,6 +9159,70 @@
             "title",
             "body",
             "agent"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "changes": {
+              "type": "string"
+            },
+            "head": {
+              "type": "string"
+            },
+            "type": {
+              "const": "commit_draft",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "head",
+            "changes"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "changes": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "const": "commit_written",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "message",
+            "agent",
+            "changes"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "type": {
+              "const": "git_committed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "commit",
+            "subject"
           ],
           "type": "object"
         },
@@ -11705,6 +11968,9 @@
         },
         {
           "properties": {
+            "issues": {
+              "type": "boolean"
+            },
             "op": {
               "const": "pr_list",
               "type": "string"
@@ -11817,6 +12083,9 @@
         },
         {
           "properties": {
+            "commit": {
+              "type": "boolean"
+            },
             "op": {
               "const": "pr_write",
               "type": "string"
@@ -11845,6 +12114,52 @@
           "required": [
             "op",
             "session"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "commit_draft",
+              "type": "string"
+            },
+            "session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "session"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "properties": {
+            "changes": {
+              "default": "",
+              "type": "string"
+            },
+            "head": {
+              "default": "",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "op": {
+              "const": "git_commit",
+              "type": "string"
+            },
+            "session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "session",
+            "message"
           ],
           "type": "object",
           "x-stability": "window"
@@ -16868,6 +17183,11 @@
             "null"
           ]
         },
+        "at_box": {
+          "description": "The screen shows the agent's input box and nothing asks: letters typed in its terminal go to the window's composer\nunless the owner turned on Type in terminal. Set per snapshot, never saved.",
+          "readOnly": true,
+          "type": "boolean"
+        },
         "attention": {
           "$ref": "#/$defs/Attention",
           "default": {
@@ -16929,6 +17249,23 @@
         },
         "cwd": {
           "type": "string"
+        },
+        "design_first": {
+          "description": "Design first (project_notes.rs): this coordinator heard \"design it with me first\", and no seat of its place starts\nuntil the user approves a direction. Set per snapshot, never saved.",
+          "readOnly": true,
+          "type": "boolean"
+        },
+        "draft_home": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DraftHome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Words the core took out of the agent's box for the window's composer (the composer answers `draft_taken`). Set\nper snapshot, never saved in the session store (they live in `<home>/aside/<id>.json`).",
+          "readOnly": true
         },
         "effort": {
           "type": [
@@ -17130,6 +17467,14 @@
           },
           "type": "array"
         },
+        "send_waits": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Why each queued row waits, by send id: `turn`, `typing`, `terminal_text`, `later`, `attached`, `dialog`. Snapshot\nonly: never saved, never read from a store.",
+          "readOnly": true,
+          "type": "object"
+        },
         "side_chat": {
           "type": "boolean"
         },
@@ -17171,6 +17516,19 @@
         "state": {
           "$ref": "#/$defs/SessionState"
         },
+        "stopped_sends": {
+          "description": "Ticket 1121: queued rows the core will not paste again (their Enter dropped past the re-paste bound, or no clean\nbox read for CLEAN_WAIT); the composer says so. Snapshot only: never saved, never read from a store.",
+          "items": {
+            "type": "string"
+          },
+          "readOnly": true,
+          "type": "array"
+        },
+        "take_back": {
+          "description": "Another sender's message sits in the agent's box waiting for its Enter (pasted, or left after a dropped Enter):\n`take_back` clears it and puts the row back. Set per snapshot, never saved.",
+          "readOnly": true,
+          "type": "boolean"
+        },
         "teammate": {
           "description": "Ticket 990: the teammate (team.rs id) whose seat this session is, stored when the core opens the seat and kept\nby a resumed run. The lead of a place is found by it, so a lead outlives its session.",
           "type": [
@@ -17184,6 +17542,18 @@
             "string",
             "null"
           ]
+        },
+        "turnover": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Turnover"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The coordinator's turnover this session shows (team/turnover.rs): asked, a failed handoff check, or took over.\nSet per snapshot, never saved.",
+          "readOnly": true
         },
         "untested": {
           "type": "boolean"
@@ -18723,6 +19093,207 @@
       ],
       "type": "object"
     },
+    "Turnover": {
+      "description": "What the window shows for a session (`api::Session::turnover`). Kept in `FILE`, except an asked or held state\n(after a restart that coordinator is asked again).",
+      "oneOf": [
+        {
+          "description": "The old session was asked for its note (or to finish it) at `asked` (ms), at its turn `turn`; that turn runs.",
+          "properties": {
+            "asked": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "const": "asking",
+              "type": "string"
+            },
+            "turn": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "state",
+            "turn",
+            "asked"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The check failed at `at` (ms): the old session waits for the user's pick. `written`: when the note was written\n(ms), absent when it was not written after the ask. `missing`: the titles of the open tasks the note does not name.",
+          "properties": {
+            "asked": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "missing": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "note": {
+              "type": "string"
+            },
+            "state": {
+              "const": "failed",
+              "type": "string"
+            },
+            "turn": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "written": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "turn",
+            "asked",
+            "at",
+            "written",
+            "missing",
+            "note"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The fresh session's start is held by memory pressure: the old session keeps coordinating, and the start is tried\nagain until the hold ends.",
+          "properties": {
+            "asked": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "const": "held",
+              "type": "string"
+            },
+            "turn": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "state",
+            "turn",
+            "asked"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The note passed (or the user said Start anyway), but the fresh session could not start (`reason`): nothing is\nasked again until the user picks Retry or Keep this session.",
+          "properties": {
+            "anyway": {
+              "type": "boolean"
+            },
+            "asked": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "state": {
+              "const": "start_failed",
+              "type": "string"
+            },
+            "turn": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "state",
+            "turn",
+            "asked",
+            "at",
+            "reason",
+            "anyway"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The user named this session the coordinator when it was past its turn budget (`budget`) already: it hands over\nonce a turn ends after `turn`, unless the user keeps it.",
+          "properties": {
+            "budget": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "const": "past",
+              "type": "string"
+            },
+            "turn": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "state",
+            "turn",
+            "budget"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "On the new session: it took over from a session at turn `turn`. `anyway`: the user started it past a failed check.",
+          "properties": {
+            "anyway": {
+              "type": "boolean"
+            },
+            "note": {
+              "type": "string"
+            },
+            "notes_started": {
+              "description": "The project notes started with this handover (the first of the place): the line offers their Undo.",
+              "type": "boolean"
+            },
+            "state": {
+              "const": "took_over",
+              "type": "string"
+            },
+            "turn": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "state",
+            "turn",
+            "anyway",
+            "note"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "UsageLink": {
       "properties": {
         "status": {
@@ -18941,6 +19512,24 @@
             },
             "verb": {
               "const": "snapshot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A PNG of the current tab, the viewport or with `full` the whole page; the app writes it to its own file\n(`<home>/browser-shots/<space>.png`) and answers with the path, so no image crosses the socket.",
+          "properties": {
+            "full": {
+              "default": false,
+              "type": "boolean"
+            },
+            "verb": {
+              "const": "screenshot",
               "type": "string"
             }
           },

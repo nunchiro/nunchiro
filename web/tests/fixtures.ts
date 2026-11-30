@@ -30,6 +30,8 @@ const SCRATCH = path.join(REPO, '.scratch') + path.sep;
 // --add-dir folder inside one. From the passwd entry, not $HOME, so an env change cannot widen the guard.
 const SCENARIO_HOMES = path.join(os.userInfo().homedir, 'Library/Caches/nunchiro-scenario-homes') + path.sep;
 export const ORIGIN = `http://127.0.0.1:${process.env.NUNCHIRO_WEB_PORT ?? '4173'}`;
+/** The page this run serves: its own build, not web/dist (playwright.config.ts `dist`, same path). */
+export const DIST = path.join(REPO, '.scratch', `web-dist-${process.env.NUNCHIRO_WEB_PORT ?? '4173'}`);
 export const HANGUL = '눈치로 한글 입력 확인: 가나다 똠방각하 읽었어요';
 
 const HOOK = `const net = require('net'), fs = require('fs'), path = require('path'); const [h, id, event, payload = '{}'] = process.argv.slice(1);

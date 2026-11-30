@@ -645,9 +645,17 @@ class CapacityCancel(UtcClock):
 
     def test_a_cancel_that_ran_a_step_or_lacks_the_note_is_red(self):
         notes = lambda job: self.NOTE  # noqa: E731
-        self.assertFalse(cilog.capacity_only([dict(id=2, name="web", conclusion="cancelled", steps=[{}])], notes))
-        self.assertFalse(cilog.capacity_only([dict(id=2, name="web", conclusion="cancelled", steps=[])], lambda job: []))
-        self.assertFalse(cilog.capacity_only([dict(id=9, name="gate", conclusion="failure", steps=[{}])], notes))  # gate alone
+        self.assertFalse(cilog.capacity_only([dict(id=2, name="web", conclusion="cancelled", steps=[{}])], notes, {}))
+        self.assertFalse(cilog.capacity_only([dict(id=2, name="web", conclusion="cancelled", steps=[])], lambda job: [], {}))
+        self.assertFalse(cilog.capacity_only([dict(id=9, name="gate", conclusion="failure", steps=[{}])], notes, {}))  # gate alone
+
+    def test_a_skipped_job_counts_only_when_it_needs_a_job_with_no_runner(self):
+        needs = cilog.ci_needs((ROOT / ".github/workflows/ci.yml").read_text())
+        self.assertEqual(needs["rust-test"], ["rust-build"])
+        notes = lambda job: self.NOTE  # noqa: E731
+        lost = dict(id=2, name="rust-build", conclusion="cancelled", steps=[])
+        self.assertTrue(cilog.capacity_only([lost, dict(id=4, name="rust-test (1)", conclusion="skipped", steps=[])], notes, needs))
+        self.assertFalse(cilog.capacity_only([lost, dict(id=5, name="app", conclusion="skipped", steps=[])], notes, needs))  # needs changes
 
 
 if __name__ == "__main__":

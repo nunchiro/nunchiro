@@ -14,7 +14,7 @@ PR flow still count in "the last 30 runs"), then one "testing <sha>" line per ru
 A failed run whose only failures are GitHub capacity cancels (owner decision 2026-12-01, method) ends in
 "INFRA <sha>: Actions run <id> (runner not acquired)" instead of RED: every failed or cancelled job of the attempt
 except `gate` (which fails because of them) carries GitHub's annotation "The job was not acquired by Runner
-of type hosted even after multiple attempts" and ran 0 steps, and there is at least one. The scorecard counts such a run neither green nor red. Each failed attempt's jobs are read with
+of type hosted even after multiple attempts" and ran 0 steps, there is at least one, and every skipped job except `gate` needs one of them (ci.yml `needs`). The scorecard counts such a run neither green nor red. Each failed attempt's jobs are read with
 "gh api .../actions/runs/<id>/attempts/<n>/jobs" and each failed or cancelled job's annotations with
 "gh api .../check-runs/<job id>/annotations".
 
@@ -115,18 +115,38 @@ def build(old, start, runs, installs=(), since="0001-01-01", reverts=()):
     return "".join(f"{x}\n" for x in ([f"# first day {first_day:%Y-%m-%d}"] if first_day else []) + out)
 
 
-def capacity_only(jobs, notes):
+def ci_needs(text):
+    """{job key: the jobs it needs} from a workflow file (one-line `needs: x` or `needs: [x, y]`, as ci.yml writes them)."""
+    out, job = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^  ([\w-]+):\s*$", line)
+        if m:
+            job = m[1]
+        m = re.match(r"^    needs:\s*\[?([^\]#]*)\]?", line)
+        if m and job:
+            out[job] = [x.strip() for x in m[1].split(",") if x.strip()]
+    return out
+
+
+def capacity_only(jobs, notes, needs):
     """True when every failed or cancelled job but `gate` was never given a runner (GitHub's NOT_ACQUIRED annotation and
-    0 steps) and there is at least one. jobs: the REST jobs of one attempt; notes(job id): its annotation messages."""
+    0 steps), there is at least one, and every skipped job but `gate` needs one of them (so no job was skipped for
+    another reason, whose tests then never ran). jobs: the REST jobs of one attempt; notes(job id): its annotation
+    messages; needs: ci_needs() of ci.yml. A matrix job "rust-test (1)" is its key "rust-test"."""
+    key = lambda j: j.get("name", "").split(" (")[0]  # noqa: E731
     bad = [j for j in jobs if j.get("conclusion") in ("failure", "cancelled", "timed_out") and j.get("name") != "gate"]
-    return bool(bad) and all(not j.get("steps") and any(NOT_ACQUIRED in m for m in notes(j["id"])) for j in bad)
+    if not bad or not all(not j.get("steps") and any(NOT_ACQUIRED in m for m in notes(j["id"])) for j in bad):
+        return False
+    lost = {key(j) for j in bad}
+    return all(lost & set(needs.get(key(j), ())) for j in jobs if j.get("conclusion") == "skipped" and j.get("name") != "gate")
 
 
-def mark_infra(runs, jobs_of, notes):
+def mark_infra(runs, jobs_of, notes, needs=None):
     """runs with infra=True on each failed attempt that capacity_only() reads as a capacity cancel.
-    jobs_of(run id, attempt n): that attempt's jobs."""
+    jobs_of(run id, attempt n): that attempt's jobs; needs: default ci_needs() of this checkout's ci.yml."""
+    needs = ci_needs((Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()) if needs is None else needs
     return [dict(r, infra=True) if r["status"] == "completed" and r.get("conclusion") in ("failure", "timed_out")
-            and capacity_only(jobs_of(r["databaseId"], r.get("attempt") or 1), notes) else r for r in runs]
+            and capacity_only(jobs_of(r["databaseId"], r.get("attempt") or 1), notes, needs) else r for r in runs]
 
 
 def culprits(reverts):

@@ -323,13 +323,23 @@ def reverts_landed(main_subjects, subjects=None):
 
 
 # TR3 (p12): a merged pull request is a fix when its title has one of these words or its body a "Red first" line; it
-# shows red-first proof when the text from its first "Red first" mention to the next heading names a test and says it
-# failed (docs/measure/rubric.md p12).
+# shows red-first proof when the text from its first line that starts with "Red first" to the next heading names a test
+# and says it failed (docs/measure/rubric.md p12).
 FIX_TITLE = re.compile(r"\b(fix|fixes|fixed|fixing|flake|flakes|flaky|race|races)\b", re.I)
 RED_FIRST = re.compile(r"^\W*red[- ]first\b", re.I | re.M)
-RED_FIRST_PART = re.compile(r"\bred[- ]first\b.*?(?=^#|\Z)", re.I | re.M | re.S)
+RED_FIRST_PART = re.compile(r"^\W*red[- ]first\b.*?(?=^#|\Z)", re.I | re.M | re.S)
 TEST_NAME = re.compile(r"\btest_\w+|`[\w-]+[-_][\w-]+`|\b\w+\.(?:spec|test)\.[jt]sx?\b|\btests?/\S+|\b\w+::\w+")
-FAILED = re.compile(r"(?<!\b0 )\bfail(?:s|ed|ing)?\b|panicked|AssertionError", re.I)  # "0 failed" is a green summary
+FAILED = re.compile(r"\bfail(?:s|ed|ing)?\b|panicked|AssertionError", re.I)
+# A fail word right after one of these ("did not fail", "would fail", "0 tests failed") or before ": 0" says it passed.
+NOT_FAILED = re.compile(r"^(?:not|no|never|would|can|0|\w+n't)$", re.I)
+
+
+def failed_in(text):
+    for m in FAILED.finditer(text):
+        before = re.findall(r"[\w']+", text[:m.start()].rsplit("\n", 1)[-1])[-3:]
+        if not any(NOT_FAILED.match(w) for w in before) and not re.match(r"\s*:\s*0\b", text[m.end():]):
+            return True
+    return False
 
 
 def fix_prs(prs, n=10):
@@ -343,7 +353,7 @@ def fix_prs(prs, n=10):
 
 def red_first(body):
     m = RED_FIRST_PART.search(body)
-    return bool(m and TEST_NAME.search(m[0]) and FAILED.search(m[0]))
+    return bool(m and TEST_NAME.search(m[0]) and failed_in(m[0]))
 
 
 def fixprs_cmd(a):

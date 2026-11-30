@@ -82,6 +82,15 @@ class FixPrs(unittest.TestCase):
         self.assertTrue(s.red_first("Red first, with the fix off:\n```\ntest a::b ... FAILED\n```"))
         self.assertFalse(s.red_first("test_x failed once.\n\nRed first: none."))  # the failure is outside the part
         self.assertFalse(s.red_first("Red first: it failed.\n\n## Test\ntest_x"))  # no test named in the part
+        for body in ("Red first: test_x is not failing on main",
+                     "Red first: none, docs only. `check-app` did not fail.",
+                     "Red first: n/a (no test can fail here); ran test_all ok",
+                     "Red first: test_foo would fail without the fix (not run).",
+                     "Red first: tests/scenario/x.py passed; failed: 0",
+                     "Red first: 0 tests failed in tests/a.py",
+                     "This PR has no red-first test.\n\nVerified: `ci-log` never fails now."):
+            with self.subTest(body):
+                self.assertFalse(s.red_first(body))
 
 
 class Peer(unittest.TestCase):

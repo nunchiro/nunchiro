@@ -563,6 +563,7 @@ impl Sessions {
         let probe = spawn_probe(&self.probes, self.folder_probe, cwd)
             .ok()
             .map(|receiver| (std::time::Instant::now(), receiver));
+        let identified: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
         if start.kind == AgentKind::Codex && agent_session_id.is_none() {
             crate::identity::watch(
                 self.home.clone(),
@@ -571,6 +572,7 @@ impl Sessions {
                 pty.pid(),
                 cwd.into(),
                 pty.lifetime(),
+                identified.clone(),
             );
         }
         if let Some(old) = &resumed {
@@ -730,6 +732,7 @@ impl Sessions {
                     own_folder: (start.kind == AgentKind::Claude).then(std::time::Instant::now),
                     before_box: start.kind == AgentKind::Claude,
                     silent_since: Some(std::time::Instant::now()),
+                    identified,
                     ..Default::default()
                 },
                 input: crate::delivery::Input::default(),

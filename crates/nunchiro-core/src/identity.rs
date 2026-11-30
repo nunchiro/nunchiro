@@ -20,10 +20,12 @@ pub fn watch(
     pid: u32,
     cwd: PathBuf,
     alive: Arc<AtomicBool>,
+    identified: Arc<AtomicBool>,
 ) {
     thread::spawn(move || {
         let started = Instant::now();
-        while alive.load(Ordering::SeqCst) {
+        // Idle CPU: a hook that named the session id ends the watch; each look runs `ps -A` and `lsof`.
+        while alive.load(Ordering::SeqCst) && !identified.load(Ordering::SeqCst) {
             if let Some(agent_id) = discover(pid, &cwd) {
                 let request = Request::Hook {
                     id: session.clone(),

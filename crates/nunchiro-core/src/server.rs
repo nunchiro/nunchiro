@@ -1946,8 +1946,9 @@ pub(crate) fn token_equal(a: &[u8], b: &[u8]) -> bool {
 /// The registry tick: observers, delivery and the board run this often.
 const TICK: Duration = Duration::from_millis(50);
 /// S9 r3: the tick once nothing moved for ACTIVE: what it still finds then is an agent that ended without a last output
-/// (seen in the process table) or a clock (a stale mark, a limit resume), which this bounds.
-const IDLE_TICK: Duration = Duration::from_millis(250);
+/// (seen in the process table) or a clock (a stale mark, a limit resume), which this bounds. Idle CPU: twice a second
+/// keeps the once-a-second re-reads (a start question, a still screen) on time.
+const IDLE_TICK: Duration = Duration::from_millis(500);
 /// Idle CPU: the transcript observer's idle wait. Agents write their transcripts while they draw output, which
 /// ends the wait at once; a line written with no output (rare) is read within this.
 const OBSERVER_IDLE: Duration = Duration::from_secs(1);

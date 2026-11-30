@@ -247,8 +247,9 @@ pub(crate) const QUICK_WAIT: Duration = Duration::from_secs(2);
 const SLOW_WAIT: Duration = Duration::from_secs(15);
 /// How long an ended agent's last output may take to arrive before the session counts as ended.
 const TAIL_WAIT: Duration = Duration::from_secs(1);
-/// S9 r3: the slowest a live session's holder is asked `alive` when no event said its agent ended.
-const ALIVE_RECHECK: Duration = Duration::from_secs(1);
+/// S9 r3: the slowest a live session's holder is asked `alive` when no event said its agent ended. Idle CPU: an end
+/// is seen at the next tick by the closed link or the process table; this round trip only backs those up.
+const ALIVE_RECHECK: Duration = Duration::from_secs(10);
 const ATTACH_TRIES: u32 = 5;
 const ATTACH_GAP: Duration = Duration::from_millis(100);
 const CORE_HELD: &str = "holder already has its core";

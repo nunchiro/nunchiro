@@ -23,7 +23,7 @@ export type Daily = {
 
 /** digest.rs `group_of`: the group of an owner item that may be a line; null is always a card. */
 export const groupOf = (o: Decision['owner']): Group | null =>
-  !o ? null : o.type === 'stall' ? 'stalls' : o.type === 'schedule' && o.change === 'failed' ? 'schedules' : o.type === 'tidy' || o.type === 'loop' ? 'notes' : o.type === 'bot' || o.type === 'role' ? 'suggestions' : null;
+  !o ? null : o.type === 'stall' ? 'stalls' : o.type === 'schedule' && o.change === 'failed' ? 'schedules' : o.type === 'tidy' || o.type === 'loop' ? 'notes' : o.type === 'bot' ? 'suggestions' : null;
 export const inDigest = (d: Decision, modes: Modes) => {
   const g = groupOf(d.owner);
   return !!g && modes[g] !== 'card';

@@ -1368,7 +1368,7 @@ fn the_core_reviewer_runs_on_another_family() {
         Some((
             AgentKind::Claude,
             AgentKind::Claude,
-            "Same family: only Claude is signed in".into()
+            "Same family: Codex is not signed in".into()
         ))
     );
     let id = "0".repeat(8) + "-0000-4000-8000-0000000000c1";
@@ -1450,7 +1450,7 @@ fn the_reviewer_family_follows_the_latest_writers_stored_agent() {
         Some((
             AgentKind::Codex,
             AgentKind::Codex,
-            "Same family: only Codex is signed in (the latest of 2 writers, Builder · b)".into()
+            "Same family: Claude is not signed in (the latest of 2 writers, Builder · b)".into()
         ))
     );
 }

@@ -743,7 +743,7 @@ impl Sessions {
         }
         self.entry(id)?.input = input;
         if send.submit && send.keys.is_empty() {
-            self.submitted(id, &send.content);
+            self.submitted(id, &send.content, false);
         }
         if self.entry(id)?.meta.kind != AgentKind::Shell
             && (send.submit || send.keys.iter().any(|k| k.eq_ignore_ascii_case("enter")))

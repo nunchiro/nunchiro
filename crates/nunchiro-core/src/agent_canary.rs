@@ -17,6 +17,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+mod delivery;
+pub(crate) use delivery::{
+    check_failed, enter_not_taken, overdue, seat_waits, sent, tick, trust, watched,
+};
+
 const FILE: &str = "agent-canary.json";
 const READ_MAX: u64 = 64 << 10;
 /// How long the first session on a new version has to show its input box (and footer) to the core.
@@ -69,6 +74,14 @@ pub(crate) struct Record {
     pub started: bool,
     #[serde(default)]
     pub failed: Vec<String>,
+    /// VC1 part B (`delivery`): a typed message landed, Enter submitted it, its turn end was read. Kept for the same
+    /// agent version when another core build checks again: the delivery does not depend on Nunchiro's build.
+    #[serde(default)]
+    pub landed: bool,
+    #[serde(default)]
+    pub submitted: bool,
+    #[serde(default)]
+    pub turn_end: bool,
 }
 type State = BTreeMap<String, Record>;
 
@@ -86,6 +99,13 @@ struct Watch {
 struct Kept {
     state: State,
     watches: BTreeMap<String, Watch>,
+    /// The delivery watch per agent (`delivery`), and the agents a seat started on since their version was new.
+    deliveries: BTreeMap<String, delivery::Watch>,
+    spawned: std::collections::BTreeSet<String>,
+    /// Misses in a row per agent since its last pass or failure.
+    strikes: BTreeMap<String, u8>,
+    /// The check in progress per agent (`delivery::overdue`).
+    waited: BTreeMap<String, delivery::Waited>,
 }
 static KEPT: Mutex<BTreeMap<PathBuf, Kept>> = Mutex::new(BTreeMap::new());
 
@@ -141,18 +161,36 @@ pub(crate) fn version_seen(home: &Path, kind: AgentKind, version: &str) {
         return;
     }
     with(home, |kept| {
+        let hold = delivery::checks(home);
         if kept.state.get(k).is_some_and(|r| current(r, version)) {
+            if hold {
+                kept.spawned.insert(k.into());
+            }
             return;
         }
+        // The delivery steps of the same agent version carry over to another core build.
+        let same = kept.state.get(k).filter(|r| r.version == version);
+        let (landed, submitted, turn_end) = same.map_or((false, false, false), |r| {
+            (r.landed, r.submitted, r.turn_end)
+        });
         kept.state.insert(
             k.into(),
             Record {
                 version: version.into(),
                 build: build().into(),
+                landed,
+                submitted,
+                turn_end,
                 ..Default::default()
             },
         );
         kept.watches.remove(k);
+        kept.deliveries.remove(k);
+        kept.strikes.remove(k);
+        kept.waited.remove(k);
+        if hold {
+            kept.spawned.insert(k.into());
+        }
         save(home, &kept.state);
     });
 }

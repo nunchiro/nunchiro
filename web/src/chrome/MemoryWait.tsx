@@ -28,9 +28,9 @@ export function MemoryWait({ t, core, addTab, open, setNote }: Props) {
       if (n.outcome === 'started' && n.session && n.mine) addTab(n.session); // in the tree and the strip, the view stays
       setNote(
         n.outcome === 'started'
-          ? t('err.memWait.started', { agent: n.agent })
+          ? t(n.why === 'check' ? 'err.memWait.checkStarted' : 'err.memWait.started', { agent: n.agent })
           : n.outcome === 'dropped'
-            ? t('err.memWait.dropped', { agent: n.agent })
+            ? t(n.why === 'check' ? 'err.memWait.checkDropped' : 'err.memWait.dropped', { agent: n.agent })
             : errorNote(t('err.memWait.failed', { agent: n.agent, error: notePlain(t, n.error ?? '') }), n.error ?? ''),
       );
     }
@@ -38,6 +38,7 @@ export function MemoryWait({ t, core, addTab, open, setNote }: Props) {
   }, [wait]); // eslint-disable-line react-hooks/exhaustive-deps
   const entries = wait?.entries ?? [];
   const many = entries.length > 1;
+  const check = (e: MemoryWaitEntry) => e.why === 'check';
   useEffect(() => {
     if (!many) setShown(false);
   }, [many]);
@@ -71,16 +72,22 @@ export function MemoryWait({ t, core, addTab, open, setNote }: Props) {
       <button type="button" className="btn q" onClick={() => answer(e, false)}>
         {t('err.memWait.cancel')}
       </button>
+      {/* VC1: the new agent version's check holds it; the owner may trust the version (all its waiting seats then go). */}
+      {check(e) && (
+        <button type="button" className="btn q" onClick={() => void core.request({ op: 'problem_fix', id: '', fix: 'trust_version' }).then(() => {}, (err) => setNote(errorNote(t('err.memWait.failed', { agent: e.agent, error: notePlain(t, err) }), err)))}>
+          {t('err.trustVersion')}
+        </button>
+      )}
     </>
   );
   if (!many) {
     const e = entries[0];
     return (
-      <span className="memwait" role="status" data-tip={t('err.memWait.tip', { agent: e.agent })}>
+      <span className="memwait" role="status" data-tip={t(check(e) ? 'err.memWait.checkTip' : 'err.memWait.tip', { agent: e.agent })}>
         <span className="clk">
           <Icon name="clock" size={12} />
         </span>
-        <span className="memwait-t">{t('err.memWait.one', { agent: e.agent })}</span>
+        <span className="memwait-t">{t(check(e) ? 'err.memWait.checkOne' : 'err.memWait.one', { agent: e.agent })}</span>
         {buttons(e)}
       </span>
     );
@@ -95,22 +102,22 @@ export function MemoryWait({ t, core, addTab, open, setNote }: Props) {
         <span className="clk">
           <Icon name="clock" size={12} />
         </span>
-        {t('err.memWait.many', { n: entries.length })}
+        {t(entries.some(check) ? 'err.memWait.checkMany' : 'err.memWait.many', { n: entries.length })}
       </button>
       {shown && (
-        <div className="memwait-pop glass" role="dialog" aria-label={t('err.memWait.title')}>
+        <div className="memwait-pop glass" role="dialog" aria-label={t(entries.some(check) ? 'err.memWait.checkTitle' : 'err.memWait.title')}>
           <h4>
             <span className="clk">
               <Icon name="clock" size={14} />
             </span>
-            {t('err.memWait.title')}
+            {t(entries.some(check) ? 'err.memWait.checkTitle' : 'err.memWait.title')}
           </h4>
-          <p>{t('err.memWait.line')}</p>
+          <p>{t(entries.some(check) ? 'err.memWait.checkLine' : 'err.memWait.line')}</p>
           {entries.map((e) => (
             <div className="memwait-row" key={e.id}>
               <div className="n">
                 <b>{e.project ? `${e.agent} · ${e.project}` : e.agent}</b>
-                <small>{asked(e)}</small>
+                <small>{check(e) ? `${t('err.memWait.checkRow')} · ${asked(e)}` : asked(e)}</small>
               </div>
               {buttons(e)}
             </div>

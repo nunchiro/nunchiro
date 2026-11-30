@@ -477,7 +477,7 @@ const OWNER_KINDS: &[&str] = &[
     "setup",
     "codex_reset",
     "merge",
-    "role",
+    // "role": retired (m5 F2). A stored role proposal card is set aside on load, kept on disk and never shown.
     "goal",
     "schedule",
     "outward",
@@ -613,6 +613,9 @@ pub struct Attention {
     /// snapshot, never stored; left out while false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub input_blocked: bool,
+    /// Its `Bash` call waits for the Mac (`crate::governor`): its place in line, 1 next. Set per snapshot, never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac_wait: Option<u32>,
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct State {
@@ -4544,3 +4547,6 @@ mod type_something_tests;
 
 #[cfg(test)]
 mod activity_tests;
+
+#[cfg(test)]
+mod retired_tests;

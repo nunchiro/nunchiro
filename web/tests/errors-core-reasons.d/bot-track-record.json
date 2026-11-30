@@ -1,0 +1,3 @@
+{
+ "role proposals are retired: a role is a label on a Builder or Reviewer seat, which only the user adds in Settings; if one would help, say so to the user": "cli: only `nunchiro task|note|role ...` typed by a lead or a seat (or a CLI flag) sends this; the window's requests do not"
+}

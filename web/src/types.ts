@@ -39,11 +39,10 @@ export type OwnerAsk =
   | { type: 'codex_reset'; folder: string | null; account: string; reason: string }
   // Ticket 990 slice h: a lead asks to merge a reviewed task; `learned` (at most two) may each be kept as a note first.
   | { type: 'merge'; task: string; title: string; place: string; revision: string; learned?: Lesson[] }
-  // Ticket 990 slice i: a lead proposes a new role for the user's roles; `place` is where it was proposed.
+  // A bot offers the user a new bot; `place` is where it was offered.
   | { type: 'bot'; name: string; job: string; why: string; from: string; place: string }
   /** A project lead's proposed trigger (the core's `OwnerAsk::Trigger`): only the yes adds it, asking first. */
   | { type: 'trigger'; name: string; on: 'cli' | 'github'; github?: { repo: string; event: string; label?: string }; run: { kind: string; project: string; label: string; task?: string }; line: string; place: string }
-  | { type: 'role'; role: { name: string; job: string; kind: string; model?: string; effort?: string; writes: boolean }; why: string; place: string }
   // Home view change 4: the Home lead (`from`) asks to give the lead (teammate id) of `place` a goal; Send or Not now.
   | { type: 'goal'; place: string; lead: string; from: string; text: string }
   | { type: 'session_close'; from?: string; target: string; label: string; place: string; why: string } // ticket 1113
@@ -124,6 +123,8 @@ export interface Attention {
   asking?: boolean;
   /** v19-Q9-cx: the agent does not read its terminal; the last write to it was refused (pty.rs `input_blocked`). */
   input_blocked?: boolean;
+  /** Its `Bash` call waits for the Mac (governor.rs): its place in line, 1 next. Absent while it does not wait. */
+  mac_wait?: number;
 }
 
 export interface Session {
@@ -257,7 +258,7 @@ export interface Kid {
 }
 
 /** V2-5b: crates/nunchiro-core/src/problems.rs `Case`; `core_unreachable` is the window's own. */
-export type ProblemCase = 'not_installed' | 'logged_out' | 'usage_limit' | 'hook_trust' | 'machine_unreachable' | 'version_mismatch' | 'folder_permission' | 'holder_restart' | 'set_aside' | 'unexpected' | 'acp_no_answer' | 'acp_refused' | 'core_unreachable';
+export type ProblemCase = 'not_installed' | 'logged_out' | 'usage_limit' | 'hook_trust' | 'machine_unreachable' | 'version_mismatch' | 'folder_permission' | 'holder_restart' | 'set_aside' | 'unexpected' | 'acp_no_answer' | 'acp_refused' | 'core_unreachable' | 'agent_changed';
 export interface Problem {
   case: ProblemCase;
   cause: string;

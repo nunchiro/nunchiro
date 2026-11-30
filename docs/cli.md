@@ -206,6 +206,25 @@ Claude, Codex, OS), `settings.json` (known keys only; unknown keys and token-lik
 `status.json` (state files, including a set-aside one, and whether each holder process is alive). Redaction matches
 known secret shapes and registered tokens, so read the bundle before sharing it.
 
+### `nunchiro export <file>`
+Writes your own data to one new JSON file (0600; an existing file is never written over): the sessions and their names,
+the tree of projects and the layout, schedules, the rules in force (`ledger.json`), accepted notes, the bots' souls and
+memory (`team/`) and the decisions record (`project-notes/`). It reads files only and works with the core running or
+stopped. Tokens, account sign-ins and their folders, signing keys, webhook secrets, approvals, open cards and settings
+stay home; `left_out` in the file names each one with why, and every other file of the home as runtime state. Words
+shaped like a secret in every carried file but the tree and layout are replaced with `[redacted:…]` and counted in `masked`. A session row loses
+its account, its live record (session token hash, holder), the permission mode it ran in and what only a running
+session has; a running one is written
+as resumable (or exited when it has no conversation).
+
+### `nunchiro import <file>`
+Writes an export into a fresh home (`NUNCHIRO_HOME` set to a new folder): it refuses a home that already holds any of the
+carried files, any path an export does not carry, and a home a core runs on, and holds the core's lock while the files
+land. Every file is cleaned again as an export cleans it (a hand-made file is never trusted), each file is held
+to the export's size limit, and a failed import removes every path it made but the core's lock file. Schedules are signed again with the new home's key and come in switched off; sign in to your accounts again.
+Imported bot memory lines read as `from: unknown`, since this core did not write them. Past conversations of `claude`
+and `codex` come in through first-run Import instead.
+
 ## Accounts
 
 ### `nunchiro account list [--json]`
@@ -452,6 +471,15 @@ Ticket 1151: the card shows the call's input without its fields named like a sec
 and Claude would run the call with them. You are never asked to allow what the card does not show, so an outward
 Claude call with such a field is refused, not asked, as a Codex one is; the agent is told why and there is no
 "allow anyway". Calls that are not outward are unchanged.
+Heavy work waits its turn on this Mac. With Nunchiro's hooks on, every Claude session's `Bash` call passes
+`nunchiro hook mac` first: a build or test suite (`cargo build`, `test`, `check`, `clippy` and the like, `xcodebuild`,
+`swift build` or `test`, `tsc`, `playwright`, a package manager's `build` or `test`, not their `--version` or
+`--help`, and the exact command this Mac saw run for 90 seconds or more in the last 14 days) waits in one line, first in first out, for a free slot: one for every five cores, one under
+memory pressure. Reading, editing, chat and other commands never wait. The seat shows "Waiting for the Mac" and its
+place in line, and a seat that waits there is not stalled. Only the owner lets it go at once (Run now on its Team
+card, `mac_run_now`); the place's `heavy one` keeps it to one heavy job at a time. The hook never refuses a call: a
+core that is down, or an hour of waiting, lets it run. `nunchiro hook mac --done` (PostToolUse) frees the slot; a
+slot whose turn ended is freed too.
 Ticket 1149: Codex and ACP sessions ask too.
 - Codex: every Codex start (with or without your arguments, your own hooks or Nunchiro's other hooks) gets one
   PreToolUse hook, `nunchiro hook outward --codex`, as `-c` values: `features.hooks=true`, `hooks.PreToolUse` and a
@@ -1007,9 +1035,15 @@ and `progress.md`) are the only files of the project a clean check (the automati
   (Codex for work Claude wrote, Claude for Codex's) when one is signed in: the account picked for new sessions of that
   agent, or its own sign-in once checked. Else a fresh session of the writer's family reviews. A writer never reviews
   its own task.
+- `heavy auto|one` (auto): heavy work on this Mac. Every seat's builds and test suites already wait in one line for a
+  free slot (one per five cores, one under memory pressure); `one` also keeps this place to one such job at a time.
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
   card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
 - `turn-budget 100|150|300|none` (150) is stored now and used from the next update (the coordinator turnover).
+- `context-handover 70|80|90|none` (80): once the coordinator has used that share of its context (as Claude Code and
+  Codex report it), between turns, with no merge card waiting in the place, Nunchiro says so in the room and runs the
+  same turnover: it asks for the handoff note, checks it, and a fresh session takes over with the tasks and workers.
+  At most once in four hours per place.
 - `run-budget 10|25|50|none` (25) and `day-budget 20|40|none` (40): how much of each account's week one goal run, and
   everything in this project in one local day, may use. They count the weekly share each account reports (Claude's
   status line; Codex's own records, read when the window reads usage and every few minutes while a Codex agent runs),
@@ -1102,10 +1136,9 @@ again, and the coordinator hears it. The window's design-first line has the same
 The notes this session reads: about the user, its role's, and its project's (the owner's shell: every note). Notes
 are lessons the user accepted; only the user keeps, edits and removes them (the merge card, Settings > Notes).
 
-### `nunchiro role list | propose "<name>"`
-`nunchiro role list` prints the user's roles (Builder and Reviewer exist with no setup).
-`nunchiro role propose "<name>" --job "<what it does>" --why "<what you counted>" [--kind claude|codex] [--model M] [--reviews]`
-is for a place's lead: the user is asked on a card, and only a yes adds the role.
+### `nunchiro role list`
+`nunchiro role list` prints the user's roles (Builder and Reviewer exist with no setup). A role is a label on a
+Builder or Reviewer seat that only the user adds, in Settings; a lead's proposal of a new role is retired.
 
 ### `nunchiro bot offer "<name>" --job "<one sentence>" --why "<what you counted>"`
 For a bot's own session (the seat of a teammate, a lead included): when the same kind of work keeps coming back and

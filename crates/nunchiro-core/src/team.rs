@@ -632,10 +632,9 @@ impl Team {
         self.ensure_files(&mate)?;
         let project = mate.project.clone().unwrap_or_else(|| self.home());
         // The room is the project's: only teammates of the same scope can be reached from it.
-        let others: Vec<&Teammate> = all
-            .iter()
-            .filter(|t| t.id != mate.id && t.project == mate.project)
-            .collect();
+        // A lead reads each one by its track record (`track::line`), not by a job title (m5 F2).
+        let others = track::listed(self.dir.parent(), &all, &mate);
+        let others: Vec<&Teammate> = others.iter().collect();
         // A new bot's first chat, until it wrote its SOUL file (`bots::first`); a scheduled run is never one.
         let first = self.first(&mate.id);
         let over = first.as_ref().is_some_and(|f| f.wrote);
@@ -794,7 +793,7 @@ fn brief_text(
     last: &str,
     shell_unasked: bool,
 ) -> String {
-    // Ticket 990: who leads and who is led. A lead reads its team with each one's job; the others read who leads.
+    // Ticket 990: who leads and who is led. A lead reads its team with each one's record; the others read who leads.
     let lead = others.iter().find(|o| o.lead).map(|o| o.name.as_str());
     let role = if t.lead {
         let team = if others.is_empty() {
@@ -1530,22 +1529,6 @@ pub(crate) fn fresh_lead(
     Ok(opened)
 }
 
-/// The team as the window lists it: its teammates (`made`: the one just made), bots, home and coordinators.
-fn team_listed(
-    team: &Team,
-    home: &Path,
-    teammates: Vec<Teammate>,
-    made: Option<String>,
-) -> Result<Reply, String> {
-    Ok(Reply::Team {
-        teammates,
-        bots: team.bots()?,
-        home: team.home(),
-        made,
-        coordinators: crate::ledger::Ledger::open(home).coordinator_map(),
-        gone: crate::ledger::Ledger::open(home).coordinators_gone(),
-    })
-}
 /// The window's team ops.
 pub fn window(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
@@ -1553,7 +1536,7 @@ pub fn window(
     op: Op,
 ) -> Result<Reply, String> {
     let team = Team::open(home);
-    let listed_with = |teammates, made| team_listed(&team, home, teammates, made);
+    let listed_with = |teammates, made| track::team_reply(&team, home, teammates, made);
     let listed = |teammates: Vec<Teammate>| listed_with(teammates, None);
     match op {
         // Ticket 1130 C7: Quick setup on a Mac with no agent history starts the first session in this folder, before any
@@ -1755,6 +1738,7 @@ mod chief;
 pub(crate) mod guide;
 mod memory;
 mod quote;
+pub mod track;
 use quote::{quote, quote_cut, quote_text};
 pub mod turnover;
 pub(crate) use bots::offered;

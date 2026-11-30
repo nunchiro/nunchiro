@@ -30,8 +30,14 @@ declare module '../index' {
     'lead.rules.runBudgetNote': true;
     'lead.rules.dayBudget': true;
     'lead.rules.dayBudgetNote': true;
+    'lead.rules.heavy': true;
+    'lead.rules.heavyNote': true;
+    'lead.rules.heavyAuto': true;
+    'lead.rules.heavyOne': true;
     'lead.rules.budgetCounts': true;
     'lead.rules.turnsNote': true;
+    'lead.rules.contextAt': true;
+    'lead.rules.contextAtNote': true;
     'lead.rules.always': true;
     'lead.rules.alwaysText': true;
     'lead.rules.alwaysOff': true;
@@ -104,8 +110,14 @@ export const en = {
   'lead.rules.runBudgetNote': 'The share of your week one goal run may use, for each account. A card comes at 80%; at 100% the run stops cleanly.',
   'lead.rules.dayBudget': 'Daily budget',
   'lead.rules.dayBudgetNote': 'Everything in this project in one day. A card comes at 80%.',
+  'lead.rules.heavy': 'Heavy work on this Mac',
+  'lead.rules.heavyNote': 'Compiles and test suites wait in line when the Mac is busy. One at a time: one such job of this project at a time.',
+  'lead.rules.heavyAuto': 'Auto',
+  'lead.rules.heavyOne': 'One at a time',
   'lead.rules.budgetCounts': 'A budget counts the weekly usage each account reports. An account that reports none is shown as unknown and never stops a run.',
   'lead.rules.turnsNote': 'Then a fresh session takes over with a checked handoff. Used from the next update.',
+  'lead.rules.contextAt': 'Hand over at context',
+  'lead.rules.contextAtNote': 'When the coordinator has used this much of its context, a fresh session takes over the same way, between turns. At most once in four hours.',
   'lead.rules.always': 'Always on.',
   'lead.rules.alwaysText': 'An agent cannot change these rules, its permissions or the judge, and cannot approve for you.',
   'lead.rules.alwaysOff': 'Cannot be turned off',

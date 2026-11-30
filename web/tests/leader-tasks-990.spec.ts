@@ -31,15 +31,13 @@ const tasksOf = (project: string, s: Ids) => {
 };
 
 /** A lead with five seats; the socket answers `task` with the scene's tasks and shows tax waiting, search working. */
-const ROLE = { id: 'o-role', session_id: '', scope: '', kind: 'owner', text: 'add the role Frontend reviewer', choices: [], observed_at: min(2), actionable: true, owner: { type: 'role', role: { name: 'Frontend reviewer', job: 'Reviews web/ changes for style and accessibility.', kind: 'claude', model: 'sonnet', writes: false }, why: '3 of the last 5 reviews on web/ failed for style and accessibility.', place: '' } };
-async function taskScene(app: Page, core: Core, home = false, opts: { none?: boolean; role?: boolean; merge?: boolean; leadAsks?: boolean; leadPerm?: boolean; yes?: boolean; busy?: boolean } = {}) {
+async function taskScene(app: Page, core: Core, home = false, opts: { none?: boolean; merge?: boolean; leadAsks?: boolean; leadPerm?: boolean; yes?: boolean; busy?: boolean } = {}) {
   tokenClaude(core);
   const project = repo(core, 'demo-shop');
   mates(core, home ? [{ id: 'lead-main', name: 'Lead', lead: true }, { id: 'mate-inbox', name: 'Inbox' }] : [{ id: 'lead-main', name: 'Lead', project, lead: true }]);
   const ids = Object.fromEntries((['tax', 'disc', 'rev', 'search', 'probe'] as const).map((k) => [k, core.shell(project, k).id])) as Ids;
   const asked: { operation?: string; op?: string; text?: string; [k: string]: unknown }[] = [];
   const place = { way: 'team', seats: 'ask' };
-  let roleOpen = !!opts.role;
   let listed = ''; // the place the window asks the ledger about: a merge card names the same place
   let busyUntil = 0; // opts.busy: list reads before this time are refused as the core refuses one past MAX_JOBS
   await app.routeWebSocket(/\/ws$/, (ws) => {
@@ -47,11 +45,6 @@ async function taskScene(app: Page, core: Core, home = false, opts: { none?: boo
     ws.onMessage((m) => {
       const msg = typeof m === 'string' ? JSON.parse(m) : null;
       const r = msg?.request;
-      if (r?.op === 'answer' && r.item === ROLE.id) {
-        asked.push(r);
-        roleOpen = false;
-        return ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'ack' } } }));
-      }
       if (r?.op === 'role' && opts.none) return ws.send(JSON.stringify({ id: msg.id, response: { Ok: { roles: [{ name: 'Builder', job: 'Build the task in its worktree. Then report.', kind: 'claude', writes: true }, { name: 'Reviewer', job: 'Review the change. Edit nothing.', kind: 'codex', writes: false }] } } }));
       if (r?.op !== 'task') return server.send(m);
       if (r.operation === 'list' && Date.now() < busyUntil) return ws.send(JSON.stringify({ id: msg.id, response: { Err: 'too many requests in flight; try again' } }));
@@ -85,8 +78,6 @@ async function taskScene(app: Page, core: Core, home = false, opts: { none?: boo
           s.pending = [{ id: 'd-perm', session_id: s.id, scope: s.project, kind: 'permission', risky: false, text: 'Bash command\n\n  touch out', tool: 'Bash', choices: [], observed_at: min(1), actionable: true }];
         }
       }
-      // The core files a proposal under its lead's place (roles.rs `propose`): a project lead's is the project, Home's ''.
-      if (roleOpen) msg.owner_decisions = [...(msg.owner_decisions ?? []), { ...ROLE, owner: { ...ROLE.owner, place: home ? '' : project } }];
       if (opts.merge && listed) msg.owner_decisions = [...(msg.owner_decisions ?? []), { id: 'o-merge', session_id: '', scope: '', kind: 'owner', text: 'merge docs', choices: [], observed_at: min(1), actionable: true, owner: { type: 'merge', task: 't5', title: 'docs', place: listed, revision: 'c' } }];
       ws.send(JSON.stringify(msg));
     });
@@ -380,22 +371,6 @@ test('lead_way_head (1060, 1099): with a task the Team view head has no way pill
   await expect(sec.getByRole('combobox', { name: 'Project' })).toBeVisible();
   await sec.getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Build only' }).click();
   await expect.poll(() => asked.find((r) => r.operation === 'way')?.text).toBe('solo');
-});
-
-test('lead_role_card (990 i): a lead\'s role proposal is a card in Decisions with the role\'s face, job, reason, program and model, and "reviews, never edits"; Add the role is the confirmed yes', async ({ app, core }) => {
-  const { asked } = await taskScene(app, core, false, { role: true });
-  await app.locator('nav[data-bar] [data-icon="decisions"]').first().click();
-  const card = app.locator('.rcard[data-item="o-role"]');
-  await expect(card).toBeVisible();
-  await expect(card.locator('.mc-head')).toContainText('A new role is proposed');
-  await expect(card.locator('.rc-words')).toContainText('Frontend reviewer');
-  await expect(card.locator('.rc-words')).toContainText('3 of the last 5 reviews on web/ failed');
-  await expect(card.locator('.rc-pill')).toHaveText(['Claude sonnet', 'reviews, never edits']);
-  await expect(card).toContainText('A role has no memory of its own. What it learns is saved as notes (Settings > Notes).');
-  await card.getByRole('button', { name: 'Add the role' }).click();
-  await expect.poll(() => asked.find((r) => r.op === 'answer')).toMatchObject({ item: 'o-role', answer: { type: 'allow_once' }, confirmed: true });
-  // The item leaves with the core's next snapshot; until then the card takes no second answer.
-  await expect(card.getByRole('button', { name: 'Not now' })).toBeDisabled();
 });
 
 test('lead_tasks_home (990 g): a Home lead\'s Team view lists Home\'s tasks above its assistants, which stay as they were', async ({ app, core }) => {

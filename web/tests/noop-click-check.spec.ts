@@ -46,8 +46,8 @@ const SKIP = [
 // overlay states keep it: there a menu or the palette lies over the chrome, and a covered control is what they look for.
 // The session tabs (.zh) and the tree dock (aside.dock) differ per state, so they are clicked in every state.
 const CHROME = 'header.title, nav.ib, footer.status';
-/** Requests the window sends on its own timer, whatever is clicked. */
-const BACKGROUND = new Set(['queue_connect']);
+/** Requests the window sends on its own timer, whatever is clicked: the queue beat and the Board rail's count poll. */
+const BACKGROUND = new Set(['queue_connect', 'board_snapshot']);
 const WHOLE = new Set(['default', 'context-menu', 'palette']);
 // v25f: Settings and the Board are a modal; a control behind it takes no user click (the mouse lands on the modal), so it is not walked.
 // Written to match nothing inside the modal and nothing that contains it (the skip test also checks every ancestor).
@@ -234,10 +234,6 @@ test('noop_click_static_pressed_still_caught', async ({ page, chatCore }) => {
     document.getElementById('rb')!.onclick = () => (flip(document.getElementById('ra')!, 'aria-checked'), flip(document.getElementById('rb')!, 'aria-checked'));
     // RadioA has no handler of its own: it is skipped only because RadioB's click turned it off.
   });
-  // The window's heartbeat (queue_connect, and the Board rail's board_snapshot count poll; each about once a second) is not a click's effect: leave it out of the request count, or a dead click
-  // that lands on a beat reads as live.
-  const push = c.sent.push.bind(c.sent);
-  c.sent.push = (...m) => push(...m.filter((x) => x.op !== 'queue_connect' && x.op !== 'board_snapshot'));
   const found = await walk(c, '.never', async () => {});
   expect(found.map((l) => l.split('|')[1])).toEqual(['Static']);
 });

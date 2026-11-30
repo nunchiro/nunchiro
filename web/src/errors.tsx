@@ -38,6 +38,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^not pushed: there are no new commits to push$/, 'gitActions.err.nothing'],
   [/^not pushed: /, 'gitActions.err.failed', 'gitActions.err.failed.todo'],
   [/^not committed: there are no changes to commit/, 'gitActions.err.commitNothing'],
+  [/^not committed: the files changed since you opened this/, 'gitActions.err.commitChanged'],
+  [/^not committed: the branch changed after this was shown \(new head (?<head>\S+)\)/, 'gitActions.err.commitMoved'],
   [/^not committed: git needs your name and email/, 'gitActions.err.commitIdentity'],
   [/^not committed: /, 'gitActions.err.commitFailed', 'gitActions.err.failed.todo'],
   [/^a pull request for this branch already exists: #(?<pr>\d+)/, 'gitActions.err.exists'],

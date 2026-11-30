@@ -8790,7 +8790,30 @@
         },
         {
           "properties": {
+            "changes": {
+              "type": "string"
+            },
+            "head": {
+              "type": "string"
+            },
+            "type": {
+              "const": "commit_draft",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "head",
+            "changes"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "agent": {
+              "type": "string"
+            },
+            "changes": {
               "type": "string"
             },
             "message": {
@@ -8804,7 +8827,8 @@
           "required": [
             "type",
             "message",
-            "agent"
+            "agent",
+            "changes"
           ],
           "type": "object"
         },
@@ -11702,6 +11726,27 @@
         },
         {
           "properties": {
+            "op": {
+              "const": "commit_draft",
+              "type": "string"
+            },
+            "session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "session"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "properties": {
+            "changes": {
+              "default": "",
+              "type": "string"
+            },
             "head": {
               "default": "",
               "type": "string"

@@ -98,6 +98,8 @@ declare module '../index' {
     'gitActions.err.commitNothing': true;
     'gitActions.err.commitIdentity': true;
     'gitActions.err.commitFailed': true;
+    'gitActions.err.commitChanged': true;
+    'gitActions.err.commitMoved': true;
   }
 }
 
@@ -192,12 +194,14 @@ export const en = {
   'gitActions.label.askCommitPush': "Ask {agent} to commit & push",
   'gitActions.label.askCommitPushPr': "Ask {agent} to commit, push & open PR",
   'gitActions.commit.message': "Commit message",
-  'gitActions.commit.all': "Commits every change in this folder, new files too.",
+  'gitActions.commit.all': "Commits every change in this repository, new files too.",
   'gitActions.commit.going': "Committing…",
   'gitActions.commit.done': "Committed {commit}: {subject}",
   'gitActions.err.commitNothing': "Not committed: there are no changes to commit.",
   'gitActions.err.commitIdentity': "Not committed: git needs your name and email. Set user.name and user.email with git config.",
   'gitActions.err.commitFailed': "Not committed.",
+  'gitActions.err.commitChanged': "Not committed: the files changed since you opened this. Review them again.",
+  'gitActions.err.commitMoved': "Not committed: the branch changed after this was shown (new head {head}). Look again.",
 };
 export const ko = {
   'gitActions.label.commit': '커밋',

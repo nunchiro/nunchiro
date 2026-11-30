@@ -493,8 +493,9 @@ fn commit_takes_every_change_with_the_forms_message() {
     fs::write(w.join("kept.txt"), "two\n").unwrap();
     fs::write(w.join("new.txt"), "new\n").unwrap();
     let head = r.head();
+    let seen = git_write::changes(&w).unwrap();
     let message = "Stop the lexer at the end\n\nIt read past the last byte.";
-    let (commit, subject) = git_write::commit(&w, message, &head).unwrap();
+    let (commit, subject) = git_write::commit(&w, message, &head, &seen).unwrap();
     assert_eq!(commit, r.head());
     assert_eq!(subject, "Stop the lexer at the end");
     assert_eq!(git(&w, &["log", "-1", "--format=%B"]), message);
@@ -505,14 +506,17 @@ fn commit_takes_every_change_with_the_forms_message() {
     );
     // Nothing left to commit, a stale head, an empty subject: refused, nothing made.
     let now = r.head();
-    let e = git_write::commit(&w, "again", &now).unwrap_err();
+    let e = git_write::commit(&w, "again", &now, &seen).unwrap_err();
     assert!(e.starts_with("not committed: there are no changes"), "{e}");
     fs::write(w.join("new.txt"), "newer\n").unwrap();
-    let e = git_write::commit(&w, "again", &head).unwrap_err();
-    assert!(e.starts_with("nothing was sent: the branch changed"), "{e}");
-    let e = git_write::commit(&w, "\nbody only", &now).unwrap_err();
+    let seen = git_write::changes(&w).unwrap();
+    let e = git_write::commit(&w, "again", &head, &seen).unwrap_err();
+    assert!(e.starts_with("not committed: the branch changed"), "{e}");
+    let e = git_write::commit(&w, "again", &now, "").unwrap_err();
+    assert!(e.starts_with("commit needs the changes"), "{e}");
+    let e = git_write::commit(&w, "\nbody only", &now, &seen).unwrap_err();
     assert!(e.starts_with("not committed: the first line"), "{e}");
-    let e = git_write::commit(&w, "bell\u{7}", &now).unwrap_err();
+    let e = git_write::commit(&w, "bell\u{7}", &now, &seen).unwrap_err();
     assert!(e.starts_with("not committed: the message"), "{e}");
     // A failing pre-commit hook: the sentence with the hook's own line under it, HEAD unchanged.
     hook(
@@ -520,7 +524,7 @@ fn commit_takes_every_change_with_the_forms_message() {
         "pre-commit",
         "#!/bin/sh\necho 'lint failed' >&2\nexit 1\n",
     );
-    let e = git_write::commit(&w, "Newer", &now).unwrap_err();
+    let e = git_write::commit(&w, "Newer", &now, &seen).unwrap_err();
     assert!(e.starts_with("not committed: git commit failed"), "{e}");
     assert!(e.contains("lint failed"), "{e}");
     assert_eq!(r.head(), now);
@@ -532,16 +536,84 @@ fn commit_refuses_the_default_branch_and_a_detached_head() {
     let w = r.work();
     fs::write(w.join("a.txt"), "a\n").unwrap();
     let head = r.head();
-    let e = git_write::commit(&w, "On main", &head).unwrap_err();
+    let seen = git_write::changes(&w).unwrap();
+    let e = git_write::commit(&w, "On main", &head, &seen).unwrap_err();
     assert!(
         e.starts_with("not committed: this is the default branch"),
         "{e}"
     );
     git(&w, &["checkout", "-q", "--detach"]);
-    let e = git_write::commit(&w, "Detached", &head).unwrap_err();
+    let e = git_write::commit(&w, "Detached", &head, &seen).unwrap_err();
     assert!(
         e.starts_with("not committed: HEAD is not on a branch"),
         "{e}"
     );
     assert_eq!(r.head(), head);
+}
+
+/// A file written after the form opened (an agent's turn) changes the fingerprint: Commit refuses and nothing is
+/// staged or committed; a fresh look commits it. A new file's content counts, not only its name.
+#[test]
+fn commit_refuses_files_that_changed_after_the_form_opened() {
+    let r = Repo::new("commit-changed");
+    let w = r.work();
+    git(&w, &["config", "user.name", "t"]);
+    git(&w, &["config", "user.email", "t@example.com"]);
+    git(&w, &["checkout", "-q", "-b", "fix"]);
+    fs::write(w.join("seen.txt"), "seen\n").unwrap();
+    let head = r.head();
+    let seen = git_write::changes(&w).unwrap();
+    assert_eq!(
+        git_write::changes(&w).unwrap(),
+        seen,
+        "stable while nothing moves"
+    );
+    for late in [("seen.txt", "edited\n"), ("late.txt", "late\n")] {
+        fs::write(w.join(late.0), late.1).unwrap();
+        let e = git_write::commit(&w, "Add seen", &head, &seen).unwrap_err();
+        assert_eq!(
+            e,
+            "not committed: the files changed since you opened this; review again"
+        );
+        assert_eq!(r.head(), head);
+        assert!(
+            git(&w, &["diff", "--cached", "--name-only"]).is_empty(),
+            "nothing staged"
+        );
+    }
+    let again = git_write::changes(&w).unwrap();
+    assert_ne!(again, seen);
+    git_write::commit(&w, "Add seen and late", &head, &again).unwrap();
+    assert_eq!(
+        git(&w, &["show", "--name-only", "--format=", "HEAD"]),
+        "late.txt\nseen.txt"
+    );
+}
+
+/// From a session folder below the repository's top: the commit takes every change in the repository (as the form
+/// says and as the message input and the fingerprint read it), not only the subfolder's.
+#[test]
+fn commit_from_a_subfolder_takes_the_whole_repository() {
+    let r = Repo::new("commit-sub");
+    let w = r.work();
+    git(&w, &["config", "user.name", "t"]);
+    git(&w, &["config", "user.email", "t@example.com"]);
+    git(&w, &["checkout", "-q", "-b", "fix"]);
+    fs::create_dir_all(w.join("app/src")).unwrap();
+    fs::write(w.join("app/src/in.txt"), "in\n").unwrap();
+    fs::write(w.join("top.txt"), "top\n").unwrap();
+    let sub = w.join("app");
+    let head = r.head();
+    let seen = git_write::changes(&sub).unwrap();
+    assert_eq!(
+        seen,
+        git_write::changes(&w).unwrap(),
+        "one fingerprint per repository"
+    );
+    git_write::commit(&sub, "Add both", &head, &seen).unwrap();
+    assert_eq!(
+        git(&w, &["show", "--name-only", "--format=", "HEAD"]),
+        "app/src/in.txt\ntop.txt"
+    );
+    assert_eq!(git(&w, &["status", "--porcelain"]), "");
 }

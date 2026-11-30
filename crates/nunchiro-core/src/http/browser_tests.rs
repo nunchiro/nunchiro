@@ -522,6 +522,7 @@ fn browser_role_allowlist_table() {
         r#"{"id":1,"request":{"op":"pr_write","session":"s"}}"#,
         r#"{"id":1,"request":{"op":"pr_write","session":"s","commit":true}}"#,
         r#"{"id":1,"request":{"op":"git_commit","session":"s","message":"m"}}"#,
+        r#"{"id":1,"request":{"op":"commit_draft","session":"s"}}"#,
         r#"{"id":1,"request":{"op":"pr_create","session":"s","head":"0123456789abcdef0123456789abcdef01234567","title":"t","body":"b","base":"main"}}"#,
         // Ticket 264: the profile ops are the Mac window's alone, and no core request carries them.
         r#"{"id":1,"request":{"op":"browser_profiles"}}"#,
@@ -646,6 +647,7 @@ fn browser_role_allowlist_table() {
         "PrWrite",
         "PrWriteCancel",
         "GitCommit",
+        "CommitDraft",
     ] {
         assert!(
             names(no).iter().any(|n| n == refused),

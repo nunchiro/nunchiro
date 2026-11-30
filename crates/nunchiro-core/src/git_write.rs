@@ -746,13 +746,78 @@ pub fn check_message(message: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Commits every change in `dir` (`git add -A`, then `git commit`) with `message`, when HEAD is still `head` (empty on
-/// an unborn branch) and on a branch that is not the default one. The folder's hooks run, as for a commit in a
-/// terminal. The new commit and its subject.
-pub fn commit(dir: &Path, message: &str, head: &str) -> Result<(String, String), String> {
+/// What a commit of `dir`'s repository would take, as one fingerprint: `git status` at the repository's top folder
+/// and the bytes of every file it names (a link's target, not what it points to). The files are read directly, so no
+/// filter or diff driver runs and no cap cuts a large change. The Commit form takes it when it opens and when Write
+/// with AI reads its input; `commit` refuses when it differs, so a file an agent wrote meanwhile is never committed
+/// unseen. shortcut: a submodule's own new commits do not change it; hash `git submodule status` if that matters.
+pub fn changes(dir: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let unread = || "not committed: the changes could not be read".to_string();
+    let top =
+        std::path::PathBuf::from(text(dir, &["rev-parse", "--show-toplevel"]).ok_or_else(unread)?);
+    let status = crate::process::git_read(
+        &top,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        READ_TIMEOUT,
+    )
+    .map_err(|_| unread())?;
+    let mut h = Sha256::new();
+    h.update(&status);
+    let mut fields = status.split(|b| *b == 0);
+    while let Some(entry) = fields.next() {
+        if entry.len() < 4 {
+            continue; // the empty field after the last NUL
+        }
+        // `R`/`C` entries carry the old path as the next field; only the new path is on disk.
+        if matches!(entry[0], b'R' | b'C') {
+            fields.next();
+        }
+        let path = top.join(String::from_utf8_lossy(&entry[3..]).as_ref());
+        h.update([0]);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_symlink() => {
+                h.update(b"l");
+                h.update(
+                    std::fs::read_link(&path)
+                        .map_err(|_| unread())?
+                        .as_os_str()
+                        .as_encoded_bytes(),
+                );
+            }
+            Ok(m) if m.is_file() => {
+                h.update(m.len().to_le_bytes());
+                let mut f = std::fs::File::open(&path).map_err(|_| unread())?;
+                let mut buf = vec![0; 64 * 1024];
+                loop {
+                    match std::io::Read::read(&mut f, &mut buf).map_err(|_| unread())? {
+                        0 => break,
+                        n => h.update(&buf[..n]),
+                    }
+                }
+            }
+            Ok(_) => h.update(b"d"), // a folder (a submodule) or another kind: its status line says enough
+            Err(_) => h.update(b"-"),
+        }
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Commits every change in `dir`'s repository (`git add --all -- :/`, then `git commit`) with `message`, when HEAD is
+/// still `head` (empty on an unborn branch), the files are still `seen` (`changes`), and on a branch that is not the
+/// default one. The folder's hooks run, as for a commit in a terminal. The new commit and its subject.
+pub fn commit(
+    dir: &Path,
+    message: &str,
+    head: &str,
+    seen: &str,
+) -> Result<(String, String), String> {
     check_message(message)?;
     if !head.is_empty() && !diff::valid_sha(head) {
         return Err("commit needs the head commit the form showed".into());
+    }
+    if seen.is_empty() {
+        return Err("commit needs the changes the form showed".into());
     }
     let facts = diff::facts(dir).ok_or("not committed: git's state could not be read")?;
     if facts.branch.is_none() {
@@ -765,11 +830,14 @@ pub fn commit(dir: &Path, message: &str, head: &str) -> Result<(String, String),
     if now != head {
         let short = now.get(..7).unwrap_or(now);
         return Err(format!(
-            "nothing was sent: the branch changed after this was shown (new head {short})"
+            "not committed: the branch changed after this was shown (new head {short})"
         ));
     }
     if !facts.dirty {
         return Err("not committed: there are no changes to commit".into());
+    }
+    if changes(dir)? != seen {
+        return Err("not committed: the files changed since you opened this; review again".into());
     }
     let run = |args: &[&str]| {
         crate::process::git_write(dir, args, PUSH_TIMEOUT).map_err(|e| {
@@ -786,7 +854,7 @@ pub fn commit(dir: &Path, message: &str, head: &str) -> Result<(String, String),
         })
     };
     // A failed commit (a pre-commit hook) leaves the changes staged, as `git commit -a` in a terminal would.
-    run(&["add", "--all", "--", "."])?;
+    run(&["add", "--all", "--", ":/"])?;
     run(&["commit", "--quiet", &format!("--message={message}")])?;
     let commit = diff::facts(dir)
         .and_then(|f| f.head)
@@ -823,6 +891,7 @@ pub(crate) fn form_op(r: &Request) -> bool {
         r,
         Request::GitPush { .. }
             | Request::GitCommit { .. }
+            | Request::CommitDraft { .. }
             | Request::PrDraft { .. }
             | Request::PrCreate { .. }
             | Request::PrWrite { .. }
@@ -880,12 +949,23 @@ pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
                 pushed: made.pushed,
             })
         }
+        Request::CommitDraft { session } => {
+            let dir = folder(registry, &session)?;
+            let changes = changes(&dir)?;
+            let head = diff::facts(&dir)
+                .ok_or("not committed: git's state could not be read")?
+                .head
+                .unwrap_or_default();
+            Ok(Reply::CommitDraft { head, changes })
+        }
         Request::GitCommit {
             session,
             message,
             head,
+            changes,
         } => {
-            let (commit, subject) = commit(&folder(registry, &session)?, &message, &head)?;
+            let (commit, subject) =
+                commit(&folder(registry, &session)?, &message, &head, &changes)?;
             Ok(Reply::GitCommitted { commit, subject })
         }
         r @ (Request::PrWrite { .. } | Request::PrWriteCancel { .. }) => {

@@ -742,14 +742,22 @@ pub enum Request {
     PrWriteCancel {
         session: String,
     },
-    // The Diff panel's Commit form's Commit (its Write with AI is `PrWrite` with `commit`): commits every change in the
-    // session's folder with the message the form shows (`head`: the commit HEAD named when the form opened, empty on an
-    // unborn branch). Window only.
+    // The Diff panel's Commit form as it opens: the commit HEAD names and the fingerprint of the changes a commit would
+    // take (git_write.rs `changes`). Window only.
+    CommitDraft {
+        session: String,
+    },
+    // The Commit form's Commit (its Write with AI is `PrWrite` with `commit`): commits every change in the session's
+    // repository with the message the form shows (`head`: the commit HEAD named when the form opened, empty on an
+    // unborn branch; `changes`: the fingerprint from `CommitDraft` or the Write with AI that filled the message).
+    // Window only.
     GitCommit {
         session: String,
         message: String,
         #[serde(default)]
         head: String,
+        #[serde(default)]
+        changes: String,
     },
     PrCreate {
         session: String,

@@ -391,7 +391,6 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
         <CommitForm
           core={core}
           session={session}
-          head={list?.git?.head ?? ''}
           writer={owner?.kind === 'claude' ? agent : undefined}
           writerOff={owner?.kind === 'codex'}
           onCancel={() => setForm(null)}

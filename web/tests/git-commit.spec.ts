@@ -71,11 +71,14 @@ test('git commit: Write with AI fills the message, the person edits it, and the 
   await form.getByRole('button', { name: 'Write with AI' }).click();
   await expect(field).toHaveValue('Fix the login check\n\nIt compared the wrong field.');
   await expect(form).toContainText('Written by Claude from the diff.');
+  await expect(form).toContainText('Commits every change in this repository, new files too.');
   // The run read the uncommitted changes, the new file too, fenced as data.
   const stdin = fs.readFileSync(path.join(core.home, 'claude-stdin'), 'utf8');
   expect(stdin).toMatch(/^Write a git commit message/);
   expect(stdin).toContain('?? check.ts');
   expect(stdin).toContain('+export const a = 2;');
+  // The new file's opening, so the message can say what it adds.
+  expect(stdin).toMatch(/name="new files">\n--- check\.ts\nexport const b = 1;/);
   await shot(app, 'written');
   await field.fill('Fix the login check\n\nIt compared the wrong field; now it reads the user id.');
   await form.getByRole('button', { name: 'Commit', exact: true }).click();
@@ -88,7 +91,8 @@ test('git commit: Write with AI fills the message, the person edits it, and the 
   expect(git(s.cwd, 'status', '--porcelain')).toBe('');
   expect(git(s.cwd, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort()).toEqual(['check.ts', 'login.ts']);
   expect(sent.filter((r) => r.op === 'agent_prompt')).toEqual([]);
-  expect(sent.filter((r) => r.op === 'git_commit')).toMatchObject([{ session: s.id, head }]);
+  expect(sent.filter((r) => r.op === 'commit_draft')).toMatchObject([{ session: s.id }]);
+  expect(sent.filter((r) => r.op === 'git_commit')).toMatchObject([{ session: s.id, head, changes: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
   await shot(app, 'committed');
 });
 
@@ -105,10 +109,37 @@ test('git commit: a commit made after the form opened is refused; Esc cancels an
   await expect(form).toHaveCount(0);
   await button.click();
   await expect(form.getByRole('textbox', { name: 'Commit message' })).toHaveValue('Mine');
+  await expect(form.getByRole('button', { name: 'Commit', exact: true })).not.toHaveAttribute('aria-disabled', 'true');
   git(s.cwd, 'commit', '-q', '--allow-empty', '-m', 'made after the form opened');
   const now = git(s.cwd, 'rev-parse', 'HEAD');
   await form.getByRole('button', { name: 'Commit', exact: true }).click();
-  await expect(form).toContainText(`Nothing was sent: the branch changed after this was shown (new head ${now.slice(0, 7)}). Look again.`);
+  await expect(form).toContainText(`Not committed: the branch changed after this was shown (new head ${now.slice(0, 7)}). Look again.`);
   expect(git(s.cwd, 'rev-parse', 'HEAD')).toBe(now);
   expect(git(s.cwd, 'status', '--porcelain')).not.toBe('');
+});
+
+test('git commit: a file written after the form opened is refused, nothing staged; reopening takes it in', async ({ app, core }) => {
+  const s = setup(core);
+  const head = git(s.cwd, 'rev-parse', 'HEAD');
+  await openWindow(app);
+  await diffIcon(app).click();
+  const dock = app.getByRole('complementary', { name: 'Diff' });
+  const button = dock.getByRole('button', { name: 'Commit', exact: true });
+  await button.click();
+  const form = dock.getByRole('form', { name: 'Commit' });
+  await form.getByRole('textbox', { name: 'Commit message' }).fill('Fix the login check');
+  const commit = form.getByRole('button', { name: 'Commit', exact: true });
+  await expect(commit).not.toHaveAttribute('aria-disabled', 'true'); // the form has what it opened on
+  // An agent's turn writes a file the person never saw in this form.
+  fs.writeFileSync(path.join(s.cwd, 'agent.ts'), 'export const c = 1;\n');
+  await commit.click();
+  await expect(form).toContainText('Not committed: the files changed since you opened this. Review them again.');
+  expect(git(s.cwd, 'rev-parse', 'HEAD')).toBe(head);
+  expect(git(s.cwd, 'diff', '--cached', '--name-only')).toBe('');
+  await app.keyboard.press('Escape');
+  await button.click();
+  await expect(commit).not.toHaveAttribute('aria-disabled', 'true');
+  await commit.click();
+  await expect(dock.getByRole('status').filter({ hasText: 'Committed' })).toContainText(': Fix the login check');
+  expect(git(s.cwd, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort()).toEqual(['agent.ts', 'check.ts', 'login.ts']);
 });

@@ -39,10 +39,10 @@ pub const MAX_REPOS: usize = 10;
 pub const MAX_PINNED: usize = 100;
 /// Fields asked of each PR; titles and branch names are never asked, so they cannot reach the window.
 const FIELDS: &str = "number url state isDraft reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}";
-/// The user environment `gh` keeps: PATH to find it, HOME for its config and keychain lookup, GH_CONFIG_DIR when the
-/// user moved its config there. Everything else is cleared: tokens (gh's own login is the only auth), DO_NOT_TRACK
+/// The user environment `gh` keeps: PATH to find it, HOME for its config and keychain lookup, GH_CONFIG_DIR (and for
+/// glab GLAB_CONFIG_DIR) when the user moved its config there. Everything else is cleared: tokens (gh's own login is the only auth), DO_NOT_TRACK
 /// (telemetry is turned off explicitly instead), GH_HOST (tier-1 links are github.com only, pinned by `--hostname`).
-const KEPT: [&str; 3] = ["PATH", "HOME", "GH_CONFIG_DIR"];
+const KEPT: [&str; 4] = ["PATH", "HOME", "GH_CONFIG_DIR", "GLAB_CONFIG_DIR"];
 
 /// What the window gets for one PR.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -350,6 +350,12 @@ pub(crate) fn run_glab(args: &[String], timeout: Duration) -> Result<Vec<u8>, St
         return Err("glab is not logged in; run `glab auth login` in a terminal.".into());
     }
     Err(format!("glab failed: {}", crate::logs::excerpt(&err)))
+}
+
+/// The hosts glab is signed in to (Settings › Git's probe), with the environment glab runs get here.
+pub(crate) fn glab_hosts() -> Vec<String> {
+    let env = shared().env.clone();
+    crate::git_providers::glab_hosts(&env)
 }
 
 /// V2.5-8/9: the rebuilt link when `url` is a pull link the poller would accept.

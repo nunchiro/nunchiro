@@ -20,7 +20,8 @@ test('issue_brief: the issue goes to the agent as untrusted data, with the task 
 
 test('issues_tab_gitlab_project: a project whose origin is GitLab adds its open issues beside GitHub’s, read by glab only, and one opens with Start a session', async ({ page, chatCore }) => {
   const runs = shim(chatCore.home);
-  const glab = glabShim(chatCore.home);
+  const glabAll = glabShim(chatCore.home);
+  const glab = () => glabAll().filter((r) => r.startsWith('issue|'));
   const dir = chatCore.project('alpha');
   execFileSync('git', ['init', '-q', dir]);
   execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', 'git@gitlab.com:acme/tools/app.git']);
@@ -43,12 +44,13 @@ test('issues_tab_gitlab_project: a project whose origin is GitLab adds its open 
   const comments = dlg.getByRole('region', { name: 'Comments' });
   await expect(comments).toContainText('seen on staging');
   await expect(comments).not.toContainText('added ~gl-bug label'); // a system note is not a comment
-  expect(glab().at(-1)).toBe('issue|view|7|-R|https://gitlab.com/acme/tools/app|--comments|--output|json|');
+  expect(glab().at(-1)).toBe('issue|view|7|-R|https://gitlab.com/acme/tools/app|--comments|--per-page|100|--output|json|');
   await expect(dlg.getByRole('button', { name: 'Start a session on this issue' })).toBeVisible();
   await expect(dlg.getByRole('button', { name: 'Open on GitLab' })).toBeVisible();
   await dlg.screenshot({ path: test.info().outputPath('issue-view-gitlab.png') });
-  // Read only: glab ran only issue list and issue view, and gh never on the GitLab issue.
-  expect(glab().filter((r) => !/^issue\|(list|view)\|/.test(r))).toEqual([]);
+  // Read only: glab ran only its version and sign-in check, issue list and issue view; gh never on the GitLab issue.
+  expect(glabAll().filter((r) => !/^(issue\|(list|view)|auth\|status|--version)\|/.test(r))).toEqual([]);
+  expect(glabAll().some((r) => r.startsWith('auth|status|'))).toBe(true);
   expect(runs().filter((r) => r.includes('gitlab'))).toEqual([]);
 });
 

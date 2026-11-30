@@ -68,13 +68,13 @@ const GL_NOTES = [
   { id: 2, body: 'seen on staging', author: { username: 'dave' }, created_at: '2026-11-03T11:00:00.000Z', system: false },
 ];
 
-/** A fake `glab` on the core's PATH, logging every argv line as `shim` does for gh. */
+/** A fake `glab` on the core's PATH, signed in to gitlab.com only, logging every argv line as `shim` does for gh. */
 export function glabShim(home: string) {
   fs.writeFileSync(path.join(home, 'glab-issues'), JSON.stringify([GL_ISSUE]));
   fs.writeFileSync(path.join(home, 'glab-issue'), JSON.stringify({ ...GL_ISSUE, Notes: GL_NOTES }));
   fs.writeFileSync(
     path.join(home, 'bin/glab'),
-    `#!/bin/sh\nprintf '%s|' "$@" >> '${home}/glab-runs'\nprintf '\\n' >> '${home}/glab-runs'\ncase "$1 $2" in\n  'issue view') /bin/cat '${home}/glab-issue' ;;\n  'issue list') /bin/cat '${home}/glab-issues' ;;\n  *) exit 1 ;;\nesac\n`,
+    `#!/bin/sh\nprintf '%s|' "$@" >> '${home}/glab-runs'\nprintf '\\n' >> '${home}/glab-runs'\ncase "$1 $2" in\n  'auth status') echo '  ✓ Logged in to gitlab.com as carol' >&2 ;;\n  'issue view') /bin/cat '${home}/glab-issue' ;;\n  'issue list') /bin/cat '${home}/glab-issues' ;;\n  *) exit 1 ;;\nesac\n`,
     { mode: 0o700 },
   );
   return () => (fs.existsSync(path.join(home, 'glab-runs')) ? fs.readFileSync(path.join(home, 'glab-runs'), 'utf8').split('\n').filter(Boolean) : []);

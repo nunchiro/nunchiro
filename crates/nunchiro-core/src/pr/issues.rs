@@ -82,13 +82,11 @@ pub fn issue_url(url: &str) -> Option<(String, String, u64)> {
 /// GitLab projects listed at most, as the PR list's repositories.
 const GITLAB_MAX: usize = 10;
 
-/// A GitLab host: `gitlab.com` or a `gitlab.<domain>` name, plain DNS labels only (no user, port or IP).
-// shortcut: a self-managed GitLab under another name is not seen; read glab's signed-in hosts once someone has one.
-fn gitlab_host(host: &str) -> bool {
+/// A plain DNS host name (no user, port or IP form), as the GitLab remote's host must be.
+fn dns_host(host: &str) -> bool {
     let labels: Vec<&str> = host.split('.').collect();
     host.len() <= 253
         && labels.len() >= 2
-        && labels[0].eq_ignore_ascii_case("gitlab")
         && labels.iter().all(|l| {
             (1..=63).contains(&l.len())
                 && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -97,14 +95,38 @@ fn gitlab_host(host: &str) -> bool {
         })
 }
 
+/// The origins glab may read, and a hint for the rest: only hosts `glab auth status` reports signed in, because for any
+/// other host glab can send a root-level token from its config to whoever runs that host (an agent can set any
+/// `origin`). A `gitlab.*` host not signed in gets the hint; another host (github.com, …) is simply not GitLab here.
+fn readable(
+    origins: std::collections::BTreeSet<(String, String)>,
+    signed: &[String],
+) -> (Vec<(String, String)>, Option<String>) {
+    let mut hint = None;
+    let run = origins
+        .into_iter()
+        .filter(|(host, _)| {
+            let ok = signed.iter().any(|s| s.eq_ignore_ascii_case(host));
+            if !ok && (host == "gitlab.com" || host.starts_with("gitlab.")) {
+                hint = Some(format!(
+                    "glab is not logged in to {host}; run `glab auth login` in a terminal."
+                ));
+            }
+            ok
+        })
+        .take(GITLAB_MAX)
+        .collect();
+    (run, hint)
+}
+
 /// `(host lowercased, path)` when `path` is `group[/subgroup…]/project` of plain pieces on a GitLab host.
 fn gitlab_project(host: &str, path: &str) -> Option<(String, String)> {
     let pieces = path.split('/').count();
-    ((2..=20).contains(&pieces) && path.split('/').all(pr_live::piece) && gitlab_host(host))
+    ((2..=20).contains(&pieces) && path.split('/').all(pr_live::piece) && dns_host(host))
         .then(|| (host.to_ascii_lowercase(), path.into()))
 }
 
-/// `(host, path)` of a GitLab remote in its https, ssh or scp form; `None` for anything else.
+/// `(host, path)` of a remote in its https, ssh or scp form on a plain host; whether it is GitLab is `readable`'s call.
 pub fn gitlab_remote(remote: &str) -> Option<(String, String)> {
     let (host, rest) = match remote
         .strip_prefix("https://")
@@ -152,6 +174,8 @@ pub fn gitlab_list_argv(host: &str, path: &str) -> Vec<String> {
 
 pub fn gitlab_view_argv(host: &str, path: &str, number: u64) -> Vec<String> {
     let (repo, n) = (format!("https://{host}/{path}"), number.to_string());
+    // glab --comments reads the oldest notes first, one page.
+    // shortcut: past 100 notes the newest are not read; page once someone needs it
     [
         "issue",
         "view",
@@ -159,6 +183,8 @@ pub fn gitlab_view_argv(host: &str, path: &str, number: u64) -> Vec<String> {
         "-R",
         &repo,
         "--comments",
+        "--per-page",
+        "100",
         "--output",
         "json",
     ]
@@ -223,7 +249,8 @@ pub fn parse_gitlab_list(host: &str, path: &str, stdout: &[u8]) -> Result<Vec<Is
         .collect())
 }
 
-/// `gitlab_view_argv`'s stdout for `url`: the issue asked for, its user comments (no system notes) the last 20.
+/// `gitlab_view_argv`'s stdout for `url`: the issue asked for and the newest 20 of its user comments (no system notes)
+/// among the notes glab read, oldest first.
 pub fn parse_gitlab_view(url: &str, stdout: &[u8]) -> Result<IssueView, String> {
     super::too_big(stdout)?;
     let r: GlIssue = serde_json::from_slice(stdout).map_err(|_| "glab output is not an issue")?;
@@ -375,12 +402,18 @@ pub fn parse_view(url: &str, stdout: &[u8]) -> Result<IssueView, String> {
 
 /// The open issues of every repository the PR list shows, and of every GitLab project that is a known project's origin.
 pub(crate) fn list(projects: &[PathBuf]) -> (Vec<Issue>, Option<String>) {
-    let (mut issues, mut hint) = (vec![], None);
-    let gitlab: std::collections::BTreeSet<_> = projects
+    let mut issues = vec![];
+    let origins: std::collections::BTreeSet<_> = projects
         .iter()
         .filter_map(|p| origin(p).and_then(|o| gitlab_remote(&o)))
         .collect();
-    for (host, path) in gitlab.into_iter().take(GITLAB_MAX) {
+    let signed = if origins.is_empty() {
+        vec![]
+    } else {
+        pr_live::glab_hosts()
+    };
+    let (gitlab, mut hint) = readable(origins, &signed);
+    for (host, path) in gitlab {
         match pr_live::run_glab(&gitlab_list_argv(&host, &path), TIMEOUT)
             .and_then(|out| parse_gitlab_list(&host, &path, &out))
         {
@@ -410,6 +443,12 @@ pub(crate) fn view(url: &str, projects: &[PathBuf]) -> Result<IssueView, String>
                     .is_some_and(|(h, r)| h == host && r.eq_ignore_ascii_case(&path))
             })
             .ok_or("no project here has this GitLab project as its origin")?;
+        let origin = [(host.clone(), path.clone())].into_iter().collect();
+        if let (run, hint) = readable(origin, &pr_live::glab_hosts())
+            && run.is_empty()
+        {
+            return Err(hint.unwrap_or_else(|| format!("glab is not logged in to {host}")));
+        }
         let out = pr_live::run_glab(&gitlab_view_argv(&host, &path, number), TIMEOUT)?;
         let mut issue = parse_gitlab_view(url, &out)?;
         issue.project = Some(project.display().to_string());
@@ -511,6 +550,10 @@ mod tests {
                 ("gitlab.example.org", "acme/app"),
             ),
             ("https://GitLab.com/Acme/App/", ("gitlab.com", "Acme/App")),
+            (
+                "https://code.corp.example/team/app.git",
+                ("code.corp.example", "team/app"),
+            ),
         ] {
             assert_eq!(
                 gitlab_remote(remote),
@@ -519,7 +562,6 @@ mod tests {
             );
         }
         for bad in [
-            "https://github.com/acme/app.git",
             "https://gitlab.com/app",
             "https://gitlab.com/acme/../app",
             "https://gitlab.com/acme/-/app",
@@ -529,13 +571,43 @@ mod tests {
             "https://gitlab.com/acme/app?x=1",
             "https://gitlab.com/acme app/x",
             "http://gitlab.com/acme/app",
-            "https://notgitlab.com/acme/app",
             "https://gitlab.-x.com/acme/app",
             "https://gitlab/acme/app",
             "git@gitlab.com:--upload-pack=x/app",
         ] {
             assert_eq!(gitlab_remote(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn glab_runs_only_for_hosts_it_is_signed_in_to() {
+        let o = |h: &str, p: &str| (h.to_string(), p.to_string());
+        let origins = [
+            o("gitlab.com", "acme/app"),
+            o("gitlab.attacker.tld", "a/b"),
+            o("code.corp.example", "team/app"),
+            o("github.com", "x/y"),
+        ];
+        let signed = ["gitlab.com".to_string(), "Code.Corp.Example".to_string()];
+        let (run, hint) = readable(origins.into_iter().collect(), &signed);
+        assert_eq!(
+            run,
+            [
+                o("code.corp.example", "team/app"),
+                o("gitlab.com", "acme/app")
+            ],
+            "an origin glab is not signed in to is never read"
+        );
+        assert!(
+            hint.as_deref()
+                .is_some_and(|h| h.contains("gitlab.attacker.tld") && h.contains("not logged in")),
+            "{hint:?}"
+        );
+        let (run, hint) = readable([o("github.com", "x/y")].into_iter().collect(), &[]);
+        assert!(
+            run.is_empty() && hint.is_none(),
+            "a GitHub origin is not a GitLab one"
+        );
     }
 
     #[test]
@@ -554,7 +626,6 @@ mod tests {
             "https://gitlab.com/app/-/issues/7",
             "https://gitlab.com/acme/../-/issues/7",
             "http://gitlab.com/acme/app/-/issues/7",
-            "https://evil.com/acme/app/-/issues/7",
             "https://github.com/acme/app/issues/7",
         ] {
             assert_eq!(gitlab_issue_url(bad), None, "{bad}");
@@ -653,6 +724,8 @@ mod tests {
                 "-R",
                 "https://gitlab.com/acme/app",
                 "--comments",
+                "--per-page",
+                "100",
                 "--output",
                 "json"
             ]

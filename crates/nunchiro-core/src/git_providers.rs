@@ -147,6 +147,14 @@ fn logout_words(id: Id, env: &[(OsString, OsString)]) -> Result<Vec<String>, Str
     Ok(words.iter().map(|w| w.to_string()).collect())
 }
 
+/// The hosts `glab auth status` reports signed in, with `env` filtered as every probe's.
+pub(crate) fn glab_hosts(env: &[(OsString, OsString)]) -> Vec<String> {
+    CLIS.iter()
+        .find(|c| c.id == Id::Gitlab)
+        .map(|cli| probe(cli, env, TIMEOUT).hosts)
+        .unwrap_or_default()
+}
+
 fn start_tab(
     registry: &Mutex<Sessions>,
     stopping: Option<&AtomicBool>,

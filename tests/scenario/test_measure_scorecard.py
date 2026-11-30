@@ -59,6 +59,31 @@ class MainLog(unittest.TestCase):
         self.assertEqual((i["n"], i["installed"], i["skipped"], i["failed"], i["landed_pct"]), (3, 1, 2, 0, 33.3))
 
 
+class FixPrs(unittest.TestCase):
+    """TR3 reads the last 10 merged fix pull requests and counts their red-first proof."""
+    PROOF = "## Checks\n\nRed first: `tests/scenario/test_x.py` test_x failed at abc1234.\n\n## Notes\nnone"
+
+    def prs(self):
+        rows = [dict(number=n, title=f"Fix thing {n}", mergedAt=f"2026-11-{n:02d}T10:00:00Z",
+                     body=self.PROOF if n % 4 else "Fixes it. Checked: 12 passed, 0 failed.") for n in range(1, 13)]
+        rows += [dict(number=40, title="Add a panel", mergedAt="2026-11-30T10:00:00Z", body="A prefix and fixtures."),
+                 dict(number=41, title="Flaky spec waits", mergedAt=None, body=self.PROOF),  # not merged
+                 dict(number=42, title="Link chips", mergedAt="2026-11-29T10:00:00Z",
+                      body="- Red first: `pr_link` reproduced the missing chip.\n- Green: 3 passed")]  # names a test, no failure
+        return rows
+
+    def test_picks_the_10_newest_fixes_and_counts_red_first(self):
+        rows = s.fix_prs(self.prs())
+        self.assertEqual([r["number"] for r in rows], [42, 12, 11, 10, 9, 8, 7, 6, 5, 4])
+        self.assertEqual([r["number"] for r in rows if not r["red_first"]], [42, 12, 8, 4])
+        self.assertEqual(sum(r["red_first"] for r in rows), 6)  # below the 8 of 10 pass line
+
+    def test_proof_needs_a_named_test_that_failed_in_the_red_first_part(self):
+        self.assertTrue(s.red_first("Red first, with the fix off:\n```\ntest a::b ... FAILED\n```"))
+        self.assertFalse(s.red_first("test_x failed once.\n\nRed first: none."))  # the failure is outside the part
+        self.assertFalse(s.red_first("Red first: it failed.\n\n## Test\ntest_x"))  # no test named in the part
+
+
 class Peer(unittest.TestCase):
     """Rubric v2: a cell counts only when driven in the running app; the score is the lower of steps and seconds."""
     RUN = "2026-11-27"
@@ -469,31 +494,6 @@ class Stream8Verdict(unittest.TestCase):
     def test_throttled_frames_or_a_skipped_repeat_refuse(self):
         self.assertIn("frames throttled", s.stream8_verdict(dict(self.ROW, frames_valid=False))[1])
         self.assertIn("1 repeats not run", s.stream8_verdict(dict(self.ROW, skipped_repeats=1))[1])
-
-
-class FixPrs(unittest.TestCase):
-    """TR3 reads the last 10 merged fix pull requests and counts their red-first proof."""
-    PROOF = "## Checks\n\nRed first: `tests/scenario/test_x.py` test_x failed at abc1234.\n\n## Notes\nnone"
-
-    def prs(self):
-        rows = [dict(number=n, title=f"Fix thing {n}", mergedAt=f"2026-11-{n:02d}T10:00:00Z",
-                     body=self.PROOF if n % 4 else "Fixes it. Checked: 12 passed, 0 failed.") for n in range(1, 13)]
-        rows += [dict(number=40, title="Add a panel", mergedAt="2026-11-30T10:00:00Z", body="A prefix and fixtures."),
-                 dict(number=41, title="Flaky spec waits", mergedAt=None, body=self.PROOF),  # not merged
-                 dict(number=42, title="Link chips", mergedAt="2026-11-29T10:00:00Z",
-                      body="- Red first: `pr_link` reproduced the missing chip.\n- Green: 3 passed")]  # names a test, no failure
-        return rows
-
-    def test_picks_the_10_newest_fixes_and_counts_red_first(self):
-        rows = s.fix_prs(self.prs())
-        self.assertEqual([r["number"] for r in rows], [42, 12, 11, 10, 9, 8, 7, 6, 5, 4])
-        self.assertEqual([r["number"] for r in rows if not r["red_first"]], [42, 12, 8, 4])
-        self.assertEqual(sum(r["red_first"] for r in rows), 6)  # below the 8 of 10 pass line
-
-    def test_proof_needs_a_named_test_that_failed_in_the_red_first_part(self):
-        self.assertTrue(s.red_first("Red first, with the fix off:\n```\ntest a::b ... FAILED\n```"))
-        self.assertFalse(s.red_first("test_x failed once.\n\nRed first: none."))  # the failure is outside the part
-        self.assertFalse(s.red_first("Red first: it failed.\n\n## Test\ntest_x"))  # no test named in the part
 
 
 if __name__ == "__main__":

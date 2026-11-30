@@ -1570,10 +1570,9 @@ def main():
         a.args = sys.argv[sys.argv.index(a.cmd) + 1:]
     elif rest:
         ap.error("unrecognized arguments: " + " ".join(rest))
-    {"run": run_cmd, "ops": ops_cmd, "dev": dev_cmd, "merge": merge_cmd, "check": check_cmd, "page": page_cmd,
+    {"run": run_cmd, "ops": ops_cmd, "dev": dev_cmd, "merge": merge_cmd, "check": check_cmd, "page": page_cmd, "fixprs": fixprs_cmd,
      "tests": tests_cmd, "weigh": weigh_cmd, "accuracy": accuracy_cmd, "waits": waits_cmd,
-     "record": record_cmd, "bottasks": bottasks_cmd, "chatopen": chatopen_cmd, "stream8": stream8_cmd,
-     "fixprs": fixprs_cmd}[a.cmd](a)
+     "record": record_cmd, "bottasks": bottasks_cmd, "chatopen": chatopen_cmd, "stream8": stream8_cmd}[a.cmd](a)
 
 
 if __name__ == "__main__":

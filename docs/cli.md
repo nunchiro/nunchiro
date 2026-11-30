@@ -1323,6 +1323,14 @@ are capped: title 200 characters, address 1,000, field value 200, a select's fir
 the row or answer budget the first 80% and the last 20% of rows are listed and `N more elements in the middle not listed`
 counts the rest. In `--tree` every quoted string is one line with its quotes escaped.
 
+### `nunchiro browser screenshot [--full] [--out FILE]`
+Saves a PNG of the current tab as drawn (the viewport; `--full` the whole page, cut at 8,000 px tall, and then says so)
+and prints the tab line inside the fence and, after it, `screenshot: <path> (W x H px, N bytes)`. The app writes the
+image to `<home>/browser-shots/<session>.png` (each screenshot replaces the session's last one, and the file is deleted
+when the session closes); `--out FILE` copies it to `FILE` and prints that path. A picture over 16 million pixels (a
+tall page on a Retina screen) is drawn narrower to fit, and an image over 20 MB is refused. A reading verb: it changes nothing on the page, though
+`--full` lays the page out at its full height for the moment of the picture.
+
 ### `nunchiro browser click <n>`
 Clicks element `n` with a native mouse click at its centre (pages see a trusted event), after scrolling it into view.
 Refused when another element covers that point, and with `ref_stale` or `page_moved` as above.

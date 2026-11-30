@@ -47,6 +47,12 @@ pub enum Verb {
         #[serde(default)]
         full: bool,
     },
+    /// A PNG of the current tab, the viewport or with `full` the whole page; the app writes it to its own file
+    /// (`<home>/browser-shots/<space>.png`) and answers with the path, so no image crosses the socket.
+    Screenshot {
+        #[serde(default)]
+        full: bool,
+    },
     Click {
         index: u32,
     },

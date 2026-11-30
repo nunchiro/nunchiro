@@ -18934,6 +18934,24 @@
         },
         {
           "additionalProperties": false,
+          "description": "A PNG of the current tab, the viewport or with `full` the whole page; the app writes it to its own file\n(`<home>/browser-shots/<space>.png`) and answers with the path, so no image crosses the socket.",
+          "properties": {
+            "full": {
+              "default": false,
+              "type": "boolean"
+            },
+            "verb": {
+              "const": "screenshot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "index": {
               "format": "uint32",

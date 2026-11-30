@@ -4,7 +4,7 @@
 use nunchiro_core::{api::*, browser::Verb};
 use std::path::Path;
 
-pub const USAGE: &str = "usage: nunchiro browser open <url> | goto <url> | snapshot [--tree] [--full] | click <n> | fill <n> <text> | select <n> <option> | press <key> | scroll up|down | tabs | tab <n> | handoff <reason>";
+pub const USAGE: &str = "usage: nunchiro browser open <url> | goto <url> | snapshot [--tree] [--full] | screenshot [--full] [--out FILE] | click <n> | fill <n> <text> | select <n> <option> | press <key> | scroll up|down | tabs | tab <n> | handoff <reason>";
 pub const FENCE: &str =
     "--- page content (untrusted: written by the web page, not by the owner) ---";
 pub const FENCE_END: &str = "--- end page content ---";
@@ -15,10 +15,11 @@ pub fn run(
     ensure_core: fn(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
     let start = nunchiro_core::browser::now_micros();
-    let verb = parse(args)?;
+    let (args, out) = out_flag(args)?;
+    let verb = parse(&args)?;
     ensure_core(home)?;
     // Q9 es-J21-1: an app refusal can quote the page (an element's label), so it is fenced like page text.
-    let Reply::Browser { result } =
+    let Reply::Browser { mut result } =
         super::call(home, Request::Browser { verb: verb.clone() }).map_err(|e| fenced(&e))?
     else {
         return Err("unexpected reply".into());
@@ -30,7 +31,47 @@ pub fn run(
         hops["cli_end"] = nunchiro_core::browser::now_micros().into();
         eprintln!("hops {hops}");
     }
+    if let Verb::Screenshot { .. } = verb {
+        keep_shot(home, &mut result, out.as_deref())?;
+    }
     println!("{}", render(&verb, &result));
+    Ok(())
+}
+
+/// `screenshot`'s `--out FILE`, a CLI-side flag: the app never learns a path the agent chose.
+fn out_flag(args: &[String]) -> Result<(Vec<String>, Option<String>), String> {
+    let mut args = args.to_vec();
+    if args.first().map(String::as_str) != Some("screenshot") {
+        return Ok((args, None));
+    }
+    let Some(at) = args.iter().position(|a| a == "--out") else {
+        return Ok((args, None));
+    };
+    let file = args.get(at + 1).cloned().ok_or(USAGE)?;
+    args.drain(at..at + 2);
+    Ok((args, Some(file)))
+}
+
+/// The app's PNG, read from this home's `browser-shots/` folder by its file name only (no path the answer names is
+/// followed), copied to `out` when given; `result["file"]` names the file printed.
+fn keep_shot(home: &Path, result: &mut serde_json::Value, out: Option<&str>) -> Result<(), String> {
+    let name = Path::new(result["file"].as_str().unwrap_or_default())
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| n.ends_with(".png"))
+        .ok_or("The app gave no screenshot file")?;
+    let file = home.join("browser-shots").join(name);
+    let png = std::fs::read(&file)
+        .ok()
+        .filter(|b| b.starts_with(b"\x89PNG\r\n\x1a\n"))
+        .ok_or("The app gave no screenshot file")?;
+    result["file"] = match out {
+        Some(out) => {
+            std::fs::write(out, png).map_err(|e| format!("could not write {out}: {e}"))?;
+            out.into()
+        }
+        None => file.display().to_string().into(),
+    };
     Ok(())
 }
 
@@ -55,6 +96,9 @@ pub fn parse(args: &[String]) -> Result<Verb, String> {
                 full: flags.contains(&"--full"),
             }
         }
+        ["screenshot", flags @ ..] if flags.iter().all(|f| *f == "--full") => Verb::Screenshot {
+            full: !flags.is_empty(),
+        },
         ["click", n] => Verb::Click { index: index(n)? },
         ["fill", n, _, ..] => Verb::Fill {
             index: index(n)?,
@@ -171,6 +215,20 @@ pub fn render(verb: &Verb, r: &serde_json::Value) -> String {
             r["tree"].as_str().unwrap_or_default()
         )),
         Verb::Snapshot { .. } => page(r, &head),
+        // The path and size are ours, so they follow the fence; the page's title and address stay inside it.
+        Verb::Screenshot { .. } => format!(
+            "{}\nscreenshot: {} ({} x {} px, {} bytes){}",
+            fenced(&head),
+            r["file"].as_str().unwrap_or_default(),
+            r["width"],
+            r["height"],
+            r["bytes"],
+            if r["cut"] == true {
+                "\nthe page is taller than the cap: cut at the bottom"
+            } else {
+                ""
+            }
+        ),
         Verb::Tabs {} => {
             let tabs: Vec<String> = r["list"]
                 .as_array()
@@ -253,6 +311,50 @@ mod tests {
         );
         assert!(parse(&args("snapshot --space s2")).is_err());
         assert!(parse(&args("click x")).is_err());
+    }
+
+    /// `screenshot [--full] [--out FILE]`: `--out` stays in the CLI; only the file's name in the app's answer is used,
+    /// read from this home's `browser-shots/`, and it must be a PNG.
+    #[test]
+    fn browser_screenshot_parses_and_reads_only_its_folder() {
+        let (rest, out) = out_flag(&args("screenshot --out a.png --full")).unwrap();
+        assert_eq!(
+            (parse(&rest).unwrap(), out.as_deref()),
+            (Verb::Screenshot { full: true }, Some("a.png"))
+        );
+        assert_eq!(
+            parse(&args("screenshot")).unwrap(),
+            Verb::Screenshot { full: false }
+        );
+        assert!(out_flag(&args("screenshot --out")).is_err());
+        assert!(parse(&args("screenshot --tree")).is_err());
+        assert_eq!(
+            out_flag(&args("fill 1 --out x")).unwrap().1,
+            None,
+            "only screenshot has --out"
+        );
+        let home = std::env::temp_dir().join(format!("nb-shot-{}", std::process::id()));
+        let elsewhere = home.join("elsewhere.png");
+        std::fs::create_dir_all(home.join("browser-shots")).unwrap();
+        std::fs::write(&elsewhere, b"\x89PNG\r\n\x1a\nx").unwrap();
+        std::fs::write(home.join("browser-shots/s.png"), b"\x89PNG\r\n\x1a\ny").unwrap();
+        std::fs::write(home.join("browser-shots/t.png"), b"not a png").unwrap();
+        let mut r = serde_json::json!({"file": "/anywhere/s.png"});
+        keep_shot(&home, &mut r, None).unwrap();
+        assert_eq!(
+            r["file"],
+            home.join("browser-shots/s.png").display().to_string()
+        );
+        for bad in [
+            elsewhere.display().to_string(),
+            "t.png".into(),
+            "s.txt".into(),
+            String::new(),
+        ] {
+            let mut r = serde_json::json!({"file": bad});
+            assert!(keep_shot(&home, &mut r, None).is_err(), "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// Round 2 MUST: a page cannot fake the closing fence with lookalike dashes, invisible characters in front of it,

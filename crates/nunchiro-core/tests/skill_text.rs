@@ -210,14 +210,23 @@ fn skill_teaches_only_slash_commands_a_session_token_may_send() {
     assert!(r.unwrap_err().contains("only /clear and /compact"));
 }
 
-// v1b-19
+// v1b-19. The widgets part is a reference file the skill sends an agent to (`nunchiro skill get nunchiro --file
+// widgets.md`), so it stays out of every session's context.
 #[test]
 fn skill_widgets_section_matches_the_core() {
-    let text = skill();
+    assert!(
+        skill().contains("`widgets.md`"),
+        "the skill names its widgets file"
+    );
+    let text = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../nunchiro/guides/nunchiro/widgets.md"
+    ))
+    .unwrap();
     let section = text
         .split("## Widgets\n")
         .nth(1)
-        .expect("SKILL.md has a Widgets section")
+        .expect("widgets.md has a Widgets section")
         .split("\n## ")
         .next()
         .unwrap();

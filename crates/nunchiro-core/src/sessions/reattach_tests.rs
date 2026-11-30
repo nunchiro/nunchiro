@@ -902,3 +902,25 @@ fn a_pre_lock_home_seat_behind_a_refusing_holder_ends_at_start() {
     let _ = agent.wait();
     let _ = fs::remove_dir_all(home);
 }
+
+// VC1: a canary turn a stopped core left comes back as a live row with no thread to close it. The next core's open
+// closes it before the canary cleans its folder, and the gone folder files no project in the tree.
+#[test]
+fn a_canary_turn_left_by_a_stopped_core_is_closed_at_open() {
+    let home = scratch("canary");
+    let dir = home.join("canary").join("turn-claude-left");
+    fs::create_dir_all(&dir).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let session = shell(&mut core, &dir, &["/bin/sh", "-c", "exec /bin/cat"]);
+    core.leave().unwrap();
+    drop(core);
+    fs::remove_dir_all(&dir).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let back = snapshot(&mut core, &session.id);
+    assert_ne!(back.state, SessionState::Running, "closed at open");
+    let added = &core.tree.as_ref().unwrap().added;
+    assert!(added.is_empty(), "no project filed: {added:?}");
+    let _ = core.handle(Request::Stop);
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}

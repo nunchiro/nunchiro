@@ -153,6 +153,24 @@ impl Sessions {
             && e.meta.send_log.is_empty()
             && e.meta.send_queue.is_empty()
     }
+    /// VC1: a canary turn a stopped core left (`agent_canary/turn.rs`) has no thread left to close it; it is closed at
+    /// the next core's open, before the canary's first use removes its folder under the agent.
+    pub(super) fn close_canary_turns(&mut self) {
+        let turns: Vec<String> = self
+            .entries
+            .values()
+            .filter(|e| {
+                e.meta.state != SessionState::Closed
+                    && crate::agent_canary::turn_folder(&self.home, &e.meta.project)
+            })
+            .map(|e| e.meta.id.clone())
+            .collect();
+        for id in turns {
+            if let Err(e) = self.close(&id, true, false) {
+                eprintln!("agent check: {id}: left by the last core, not closed: {e}");
+            }
+        }
+    }
     /// Ends session `id`. V2-1b: the queue is closed only once the agent is stopped (a refused close leaves its
     /// waiting items as they are). For the owner, an agent whose holder no longer answers is ended by the core
     /// itself, only as the recorded process (an agent could stop its own holder to keep a close failing).
@@ -206,7 +224,11 @@ impl Sessions {
             .entries
             .values()
             .any(|e| e.meta.project == project && e.meta.state != SessionState::Closed);
-        if added || live || crate::team::Team::open(&self.home).home() == project {
+        if added
+            || live
+            || crate::team::Team::open(&self.home).home() == project
+            || crate::agent_canary::turn_folder(&self.home, project)
+        {
             return;
         }
         let add = crate::tree::TreeEdit::Add {

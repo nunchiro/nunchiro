@@ -222,6 +222,23 @@ pub enum Reply {
         body: String,
         agent: String,
     },
+    // `commit_draft`: what the Commit form opens on.
+    CommitDraft {
+        head: String,
+        changes: String,
+    },
+    // `pr_write` with `commit`: the agent's commit message for the form, which agent wrote it, and the fingerprint of
+    // the changes it read (`commit_draft`'s `changes`).
+    CommitWritten {
+        message: String,
+        agent: String,
+        changes: String,
+    },
+    // `git_commit`: the new commit and its subject.
+    GitCommitted {
+        commit: String,
+        subject: String,
+    },
     // `pr_create`: the new PR, and how many commits were pushed first.
     PrCreated {
         url: String,

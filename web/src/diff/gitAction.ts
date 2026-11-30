@@ -1,5 +1,6 @@
-// Ticket 373: the Diff header's one git button. Nothing runs until it is pressed; a press sends one fixed prompt to the
-// session's agent through `agent_prompt`, and the agent does the git work (the app adds no commit, push or PR op).
+// Ticket 373: the Diff header's one git button. Nothing runs until it is pressed. The app runs a commit, a push and a
+// PR itself (git_write.rs, behind its own form or strip); the button's menu can instead send one fixed prompt to the
+// session's agent through `agent_prompt`, and the agent does the git work.
 //
 // `ladder` is ported from T3 Code's resolveQuickAction (apps/web/src/components/GitActionsControl.logic.ts:187-337,
 // MIT, Copyright (c) 2026 T3 Tools Inc.): T3's rungs and hints, with each run_action kind turned into a fixed prompt.
@@ -82,8 +83,10 @@ export function ladder(g: GitFacts, openPr: boolean): Action {
   return off(COMMIT, 'gitActions.why.upToDate');
 }
 
-/** The asks the app runs itself, behind its own confirm (git_write.rs); every other ask goes to the agent. */
-const APP_ASKS: readonly Ask[] = ['push', 'push_pr', 'create_pr'];
+/** The asks the app runs itself, behind its own confirm (git_write.rs); every other ask goes to the agent. A commit
+ *  rung is the app's Commit form alone: once committed, the next rung (Push, Push & PR) is the app's next step. */
+const APP_ASKS: readonly Ask[] = ['commit', 'commit_push', 'commit_push_pr', 'push', 'push_pr', 'create_pr'];
+const COMMITS: readonly Ask[] = ['commit', 'commit_push', 'commit_push_pr'];
 /** How a press of an ask both can do goes: the app runs it, or the agent is asked. The last pick is kept. */
 export type Way = 'app' | 'agent';
 export const WAY_KEY = 'nunchiro.diffGitWay';
@@ -108,13 +111,19 @@ export function appAction(git: GitFacts | null, openPr: boolean): Action | null 
   if (!git) return null;
   const next = ladder(git, openPr);
   if (!next.ask || !APP_ASKS.includes(next.ask)) return null;
-  if (git.is_default) return { label: next.label, ask: null, why: 'gitActions.why.defaultBranch' };
-  if (!git.push_to || !git.head) return { label: next.label, ask: null, why: 'gitActions.why.noPushRemote' };
+  const commit = COMMITS.includes(next.ask);
+  const label = commit ? COMMIT : next.label;
+  if (git.is_default) return { label, ask: null, why: 'gitActions.why.defaultBranch' };
+  if (commit) return { label, ask: 'commit' };
+  if (!git.push_to || !git.head) return { label, ask: null, why: 'gitActions.why.noPushRemote' };
   return next;
 }
 
 /** The agent path's label for an ask the app also runs. */
 export const ASK_AGENT: Partial<Record<Ask, Key>> = {
+  commit: 'gitActions.label.askCommit',
+  commit_push: 'gitActions.label.askCommitPush',
+  commit_push_pr: 'gitActions.label.askCommitPushPr',
   push: 'gitActions.label.askPush',
   push_pr: 'gitActions.label.askPushPr',
   create_pr: 'gitActions.label.askCreatePr',

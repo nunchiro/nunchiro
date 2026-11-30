@@ -8962,6 +8962,70 @@
         },
         {
           "properties": {
+            "changes": {
+              "type": "string"
+            },
+            "head": {
+              "type": "string"
+            },
+            "type": {
+              "const": "commit_draft",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "head",
+            "changes"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "changes": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "const": "commit_written",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "message",
+            "agent",
+            "changes"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            },
+            "type": {
+              "const": "git_committed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "commit",
+            "subject"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "number": {
               "format": "uint64",
               "minimum": 0,
@@ -11800,6 +11864,9 @@
         },
         {
           "properties": {
+            "commit": {
+              "type": "boolean"
+            },
             "op": {
               "const": "pr_write",
               "type": "string"
@@ -11828,6 +11895,52 @@
           "required": [
             "op",
             "session"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "commit_draft",
+              "type": "string"
+            },
+            "session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "session"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "properties": {
+            "changes": {
+              "default": "",
+              "type": "string"
+            },
+            "head": {
+              "default": "",
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "op": {
+              "const": "git_commit",
+              "type": "string"
+            },
+            "session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "session",
+            "message"
           ],
           "type": "object",
           "x-stability": "window"

@@ -599,9 +599,9 @@ impl Sessions {
             | Request::PrDraft { .. }
             | Request::PrCreate { .. }
             | Request::PrWrite { .. }
-            | Request::PrWriteCancel { .. } => {
-                Err("push requires the window".into())
-            }
+            | Request::PrWriteCancel { .. }
+            | Request::GitCommit { .. }
+            | Request::CommitDraft { .. } => Err("push requires the window".into()),
             Request::LibsResolve { .. } | Request::LibsEntry { .. } => {
                 Err("libraries require owner dispatch".into()) // the socket server answers after its owner check
             }

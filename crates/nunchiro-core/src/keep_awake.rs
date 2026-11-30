@@ -127,12 +127,8 @@ pub(crate) fn spawn_ticker(
             let mut state = KeepAwake::default();
             let mut assertion = Assertion::new();
             while !stopping.load(Ordering::SeqCst) {
-                // One tick a second, slept in slices so a stop is seen within 50 ms, not after the rest of the tick
-                // (every core exit waited that out).
-                let tick = Instant::now() + Duration::from_millis(1000);
-                while Instant::now() < tick && !stopping.load(Ordering::SeqCst) {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
+                // One tick a second; the core's stop ends the wait at once (every core exit waited out the tick).
+                crate::stop::wait_stop(&stopping, Duration::from_millis(1000));
                 let Ok((enabled, working)) = registry.lock().map(|s| s.keep_awake_view()) else {
                     break;
                 };

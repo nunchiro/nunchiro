@@ -65,9 +65,11 @@ impl Sessions {
             return vec![];
         }
         let had = meta.folders.clone();
-        let named = folder_grant::named(text, &self.settings.user_home, &self.home);
         // A program the owner names is a send command for this run: its runs go through an Outbox card.
         let commands = crate::send_command::named(text, &self.settings.user_home);
+        // Its folder (or one holding it) is not granted: a send command in a folder the run can write is refused.
+        let mut named = folder_grant::named(text, &self.settings.user_home, &self.home);
+        named.retain(|f| !commands.iter().any(|c| c.starts_with(f)));
         if !commands.is_empty() {
             let mut grants = folder_grant::load(&self.home, id);
             grants.start = Some(std::fs::canonicalize(&meta.cwd).unwrap_or(meta.cwd.clone()));

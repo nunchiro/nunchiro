@@ -274,12 +274,23 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
     // Not named yet: a plain shell command, which asks as before; no card.
     assert_eq!(hook("ask", &line), "ask");
     assert!(cards().is_empty());
-    // The owner names it as the way to send, in a message typed in the window.
+    // The owner names it as the way to send, and the drafts folder, in a message typed in the window.
     let offered = window(
         &home,
-        json!({"op":"folder_offer","id":seat.id,"text":format!("Draft a reply. {} is the only way to send from here.", send.display())}),
+        json!({"op":"folder_offer","id":seat.id,"text":format!("Draft a reply in {}/. {} is the only way to send from here.", work.join("drafts").display(), send.display())}),
     );
     assert!(offered["Err"].is_null(), "{offered}");
+    // The drafts folder is granted; the send command's own folder is not, or the command would sit in a folder the
+    // conversation can write and never send through a card.
+    assert_eq!(
+        offered["Ok"]["folders"],
+        json!([work.join("drafts")]),
+        "{offered}"
+    );
+    let granted: Vec<PathBuf> = serde_json::from_value(offered["Ok"]["folders"].clone()).unwrap();
+    let folders = nunchiro_core::send_command::seat_folders(&home, Some(&alpha), &granted);
+    let called = nunchiro_core::send_command::call(&line, None, &folders);
+    assert!(called.is_ok(), "{called:?}");
     // Now its run without a card is refused with the way to stage it; the hook stages nothing itself.
     assert_eq!(hook("ask", &line), "deny");
     assert!(cards().is_empty());

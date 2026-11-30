@@ -905,3 +905,22 @@ fn snapshot_script_rules() {
         assert!(!SCRIPT.contains(bad), "{bad}");
     }
 }
+
+/// `screenshot` writes only `<home>/browser-shots/<space>.png`: a space that is not a plain file name gets no file, and
+/// a reading verb passes the takeover gate.
+#[test]
+fn screenshot_file_stays_in_its_folder() {
+    assert_eq!(shot::file_name("s-1a2b_3").as_deref(), Some("s-1a2b_3.png"));
+    for bad in ["", "..", "../x", "a/b", "you:1", "a.png"] {
+        assert!(shot::file_name(bad).is_none(), "{bad:?}");
+    }
+    let parsed: Verb = serde_json::from_value(json!({"verb": "screenshot", "full": true})).unwrap();
+    assert_eq!(parsed, Verb::Screenshot { full: true });
+    let space = "test-shot-gate";
+    with_space(space, |s| s.moved = Some(2));
+    assert!(moved_gate(space, &Verb::Screenshot { full: true }).is_ok());
+    assert!(
+        moved_gate(space, &Verb::Click { index: 1 }).is_err(),
+        "the note stays for the next action"
+    );
+}

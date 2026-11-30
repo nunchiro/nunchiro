@@ -6,6 +6,8 @@
 mod home;
 use home::cli;
 use nunchiro_core::browser::{Job, Verb};
+
+const FENCE_END: &str = "--- end page content ---";
 use std::{
     collections::BTreeMap,
     fs,
@@ -47,6 +49,9 @@ fn owner(home: &Path) -> String {
         .to_string()
 }
 
+/// A PNG's signature and a little more: the CLI takes only a file that starts like one.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot-a-real-image";
+
 /// The app's poll loop with the owner token: records every job and answers with the space it was given.
 struct FakeApp {
     jobs: Arc<Mutex<Vec<Job>>>,
@@ -69,8 +74,16 @@ impl FakeApp {
                     }
                     continue;
                 };
-                let answer = serde_json::json!({"done": "ok", "title": job.space, "url": "u",
+                let mut answer = serde_json::json!({"done": "ok", "title": job.space, "url": "u",
                     "list": [{"tab": 1, "title": job.space, "url": "u"}]});
+                // As the app: the PNG goes to its own file and only the path comes back.
+                if let Verb::Screenshot { full } = job.verb {
+                    let file = h.join("browser-shots").join(format!("{}.png", job.space));
+                    fs::create_dir_all(file.parent().unwrap()).unwrap();
+                    fs::write(&file, PNG).unwrap();
+                    answer = serde_json::json!({"title": "Shot", "url": "u", "tab": 1, "tabs": 1,
+                        "file": file, "width": 2, "height": if full { 9 } else { 1 }, "bytes": PNG.len(), "cut": full});
+                }
                 let done = serde_json::json!({"op": "browser_done", "id": job.id, "result": {"Ok": answer}});
                 raw(&h, &token, &done.to_string());
                 j.lock().unwrap().push(job);
@@ -111,6 +124,40 @@ fn session(home: &Path, name: &str, script: &str) -> String {
 
 fn out(home: &Path, name: &str) -> String {
     fs::read_to_string(home.join(format!("{name}.out"))).unwrap_or_default()
+}
+
+/// `screenshot` prints the app's PNG path after the fence; `--out` copies the PNG there. A file the answer names
+/// outside this home's `browser-shots/` folder is never read.
+#[test]
+fn browser_screenshot_saves_the_png() {
+    let core = home::spawn_serve(&home::short("bs"), &[]);
+    let _app = FakeApp::start(&core.home);
+    let id = session(
+        &core.home,
+        "shots",
+        "probe a \"$CLI\" browser screenshot\nprobe b \"$CLI\" browser screenshot --full --out \"$H/mine.png\"\nprobe c \"$CLI\" browser screenshot --out",
+    );
+    let shot = core.home.join("browser-shots").join(format!("{id}.png"));
+    let a = out(&core.home, "a");
+    assert!(a.contains("exit=0"), "{a}");
+    assert!(
+        a.contains(&format!(
+            "{FENCE_END}\nscreenshot: {} (2 x 1 px, {} bytes)",
+            shot.display(),
+            PNG.len()
+        )),
+        "{a}"
+    );
+    let b = out(&core.home, "b");
+    assert!(
+        b.contains("mine.png (2 x 9 px") && b.contains("cut at the bottom"),
+        "{b}"
+    );
+    assert_eq!(fs::read(core.home.join("mine.png")).unwrap(), PNG);
+    assert!(
+        out(&core.home, "c").contains("usage:"),
+        "--out needs a file"
+    );
 }
 
 #[test]
@@ -248,7 +295,15 @@ fn browser_verbs_cannot_grant() {
                     || name.ends_with(".sh")
                     || name.ends_with(".log")
                     || ["core.sock", "ready", "go"].contains(&name.as_str())
-                    || ["sessions", "logs", "scrollback", "holders", "run"].contains(&name.as_str())
+                    || [
+                        "sessions",
+                        "logs",
+                        "scrollback",
+                        "holders",
+                        "run",
+                        "browser-shots",
+                    ]
+                    .contains(&name.as_str())
                 {
                     continue;
                 }
@@ -266,6 +321,8 @@ fn browser_verbs_cannot_grant() {
         "goto http://127.0.0.1:9/",
         "snapshot",
         "snapshot --tree --full",
+        "screenshot",
+        "screenshot --full",
         "click 1",
         "fill 1 text",
         "select 1 Bug",

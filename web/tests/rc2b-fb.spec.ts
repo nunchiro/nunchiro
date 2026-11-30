@@ -37,7 +37,8 @@ test('resume_bar_dismiss: no resume bar after a core restart or a reload, so not
 
 // Every session.* and tab.* command row on the Keys page names its action with a verb; the three the owner confused differ.
 // The ticket 290 New tab rows (session.new.terminal, .claude, .codex, tab.new.browser) are titled "New <thing> ..." on purpose, as the popover rows are.
-const VERB_EN = /^(Create|Go|Move|Close|Rename|Stop|Open|Copy|New|Reopen) /;
+// The coordinator rows (Coordinate from this session, Hand over now, Give it a bot…) lead with their own verbs.
+const VERB_EN = /^(Create|Go|Move|Close|Rename|Stop|Open|Copy|New|Reopen|Coordinate|Hand|Give) /;
 const SAY_EN: Record<string, string> = {
   'session.new': 'New session…',
   'session.next': 'Go to the next tab',

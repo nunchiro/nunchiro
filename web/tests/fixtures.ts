@@ -259,7 +259,10 @@ export class Core {
     }
     if (this.proc.exitCode === null && this.proc.signalCode === null) {
       const exited = new Promise<void>((resolve) => this.proc.once('exit', () => resolve()));
-      this.proc.kill('SIGKILL');
+      // `serve stop` answers before the core exits; its exit ends the account probes still running (stop_probes). A
+      // SIGKILL before that orphans a hung probe, and a fake agent's probe loops forever, slowing every later test.
+      const gone = await Promise.race([exited.then(() => true), new Promise<false>((r) => setTimeout(() => r(false), 10_000))]);
+      if (!gone) this.proc.kill('SIGKILL');
       await exited; // the core must stop writing before its home is removed
     }
     const leaked = leakedWorktrees(this.home); // read before the home goes

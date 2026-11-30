@@ -24,6 +24,7 @@ import * as leader from '../src/i18n/areas/leader'; // lead.freshStuck and lead.
 import * as projectNotes from '../src/i18n/areas/project-notes'; // pnotes.err.*: the project notes' refusals
 import * as turnover from '../src/i18n/areas/turnover'; // turnover.err.*: the coordinator turnover's refusals
 import * as leadRules from '../src/i18n/areas/lead-rules'; // lead.rules.cardChanged: the playbook card's refusal
+import * as goalRun from '../src/i18n/areas/goal-run'; // goal.card.* and budget.card.*: the goal and budget cards' refusals
 import { openRow } from './accounts-rows';
 import { expect, grantClipboard, openWindow, REPO, test } from './fixtures';
 import { enable, freePort, phone } from './web-access-shared';
@@ -396,7 +397,7 @@ test('errors_plain_known_all_languages: each KNOWN line has its own words and it
   const schedule = await import('../src/i18n/areas/schedule');
   const levels = await import('../src/i18n/areas/levels'); // level.customOn: the line of team.rs's custom-model refusal
   const gitActions = await import('../src/i18n/areas/git-actions'); // gitActions.err.*: the Diff panel's Push refusals
-  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, leader, gitActions, projectNotes, turnover, leadRules }) as unknown as Record<string, Record<string, string>>;
+  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, leader, gitActions, projectNotes, turnover, leadRules, goalRun }) as unknown as Record<string, Record<string, string>>;
   expect(KNOWN.length).toBeGreaterThan(30);
   const missing: string[] = [];
   for (const lang of ALL_LANGS) {

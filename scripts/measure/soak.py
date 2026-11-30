@@ -1,21 +1,27 @@
-"""The 24 h soak of docs/measure/rubric.md ("Owner-run steps", 24 h soak; anchors soak_clean_hours of p08 and
-mem_growth_24h_ratio of p33). An RC core on its own NUNCHIRO_HOME (a fresh folder under lib.SCENARIO_HOMES, the core
-binary copied into it so a day-long run reads nothing off an external disk) holds --sessions real Claude seats on the
-owner's sign-ins (haiku, the cheapest model, no MCP server) in a folder Claude already trusts, inside the config guard of
-scripts/scenario/v1b-full.sh. Every --every seconds (10 min) each seat gets a heartbeat prompt (`agent prompt`,
-`reply ok #<n>`); then the core is checked alive, every seat still listed and running, and the footprint of the core
-and its holders (the app; the agents' own footprint beside it) is sampled. Minute 2 is the base sample.
+"""The soak of docs/measure/rubric.md ("Owner-run steps", soak; anchors soak_clean_hours of p08 and
+mem_growth_24h_ratio of p33): a day's work, sped up. An RC core on its own NUNCHIRO_HOME (a fresh folder under
+lib.SCENARIO_HOMES, the core binary copied into it so the run reads nothing off an external disk) holds --sessions real
+Claude seats on the owner's sign-ins (haiku, the cheapest model, no MCP server) in a folder Claude already trusts,
+inside the config guard of scripts/scenario/v1b-full.sh. Every --every seconds (100 s) each seat gets a heartbeat
+prompt (`agent prompt`, `reply ok #<n>`); then the core is checked alive, every seat still listed and running, and the
+footprint of the core and its holders (the app; the agents' own footprint beside it) is sampled. Minute 2 is the base
+sample. The work is a day's: 144 heartbeats per seat (24 h at one per 10 min), here in 4 h (owner decision 2026-11-30).
 
-The run ends at --hours or at the first failure: the core gone (crash), a heartbeat whose exact text is not above the
-agent's input box within 30 s (stuck terminal), or a seat no longer running (lost session). Each sample is appended to
-the raw file at once, so `--report FILE` gives the figures of a stopped run too. Figures (`figures`, pure, tested by
-tests/scenario/test_measure_soak.py): soak_clean_hours (hours to the first failure, 24 for a clean day; only from a
-day of exactly 20 sessions, the step's size) and mem_growth_24h_ratio (the app's footprint at the end over minute 2;
-only from a clean day of exactly 5 sessions, its anchor's size: a day with another count gives neither figure). Only those reached are written into docs/measure/manual-<date>.json.
+The run ends after --hours * 3600 / --every heartbeat rounds or at the first failure: the core gone (crash), a heartbeat
+whose exact text is not above the agent's input box within 30 s (stuck terminal), or a seat no longer running (lost
+session). Each sample is appended to the raw file at once, so `--report FILE` gives the figures of a stopped run too.
+Figures (`figures`, pure, tested by tests/scenario/test_measure_soak.py), from a run that planned the 144 rounds:
+- soak_clean_hours: work-equivalent hours, 24 x the rounds every seat finished before the first failure / 144 (24 for a
+  clean run); only from a run of exactly 20 sessions, the step's size.
+- mem_growth_24h_ratio: the worse (larger) of the app's footprint after the 144 rounds over minute 2, and the 24 h
+  extrapolation (base + slope x 24 h) / base of its least-squares slope over the samples after hour 1, so a leak that
+  grows with time, not work, still shows as a day's; only from a clean run of exactly 5 sessions, its anchor's size.
+A run with another count or fewer rounds planned gives neither. Only those reached are written into
+docs/measure/manual-<date>.json. Not seen: failures that only wall-clock time brings (sign-in expiry, sleep, day change).
 
-Usage: soak.py --nunchiro BIN [--sessions 5] [--hours 24] [--every 600] [--project-root DIR] [--out FILE]
+Usage: soak.py --nunchiro BIN [--sessions 5] [--hours 4] [--every 100] [--project-root DIR] [--out FILE]
        soak.py --self-test --nunchiro BIN   (the fixture agent of accuracy.py on a throwaway HOME, 2 seats, 4 min,
-                                             a heartbeat every 30 s; never written)
+                                             4 heartbeat rounds 30 s apart; never written)
        soak.py --report FILE
 A seat the core holds for memory pressure is never started with --anyway: the start is retried every 10 min for
 --start-within hours, with nothing kept from the held try. Stops only the PIDs it started (the core, and the holders and agents of its own sessions). Stdlib only."""
@@ -31,10 +37,26 @@ import lib  # noqa: E402
 
 BASE_S = 120  # minute 2, the soak bar's base (measurelib.GROWTH_AT)
 STEP_SESSIONS, ANCHOR_SESSIONS, DAY_H = 20, 5, 24  # rubric: the step's 20 sessions; the memory anchor's 5; a day
+DAY_BEATS = 144  # a day's heartbeats per seat: 24 h at one per 10 min
+
+
+def rounds_planned(head):
+    return round(head["hours"] * 3600 / head["every"])
+
+
+def slope_ratio(ticks, base):
+    """(base + slope x 24 h) / base, slope by least squares over the samples after hour 1; None with fewer than 2."""
+    pts = [(l["t"], l["app"]) for l in ticks if l["t"] > 3600]
+    if len(pts) < 2:
+        return None
+    mt, ma = sum(t for t, _ in pts) / len(pts), sum(a for _, a in pts) / len(pts)
+    slope = sum((t - mt) * (a - ma) for t, a in pts) / sum((t - mt) ** 2 for t, _ in pts)
+    return round((base["app"] + slope * DAY_H * 3600) / base["app"], 3)
 
 
 def figures(lines):
-    """Figures of a run's raw lines (pure): the head, then one line per sample, then an end line when it ended."""
+    """Figures of a run's raw lines (pure): the head, then one line per sample (minute 2, then one per heartbeat round),
+    then an end line when it ended."""
     head, ticks = lines[0], [l for l in lines[1:] if "app" in l]
     fail = next((l for l in ticks if not l["core"] or l["lost"] or l["stuck"]), None)
     at = lambda l: round(l["t"] / 3600, 1)  # noqa: E731
@@ -43,28 +65,35 @@ def figures(lines):
                         f"stuck terminal {', '.join(fail['stuck'])}") + f" at {at(fail)} h"
     last = ticks[-1] if ticks else None
     base = next((l for l in ticks if l["t"] >= BASE_S), None)
-    growth = round(last["app"] / base["app"], 3) if base and last is not base else None
-    day = bool(last) and last["t"] >= DAY_H * 3600
-    clean = at(fail) if fail else (min(DAY_H, at(last)) if last else 0)
+    # rounds every seat finished: the samples after the base, the failing round not counted
+    done = max(0, (ticks.index(fail) if fail else len(ticks)) - 1)
+    work = round(last["app"] / base["app"], 3) if base and last is not base else None
+    by_time = slope_ratio(ticks, base) if base else None
+    growth = max((r for r in (work, by_time) if r is not None), default=None)
+    full = done >= DAY_BEATS
+    clean = round(DAY_H * min(done, DAY_BEATS) / DAY_BEATS, 1)
     written, why = {}, []
     if head["self_test"]:
         why.append("self-test on the fixture agent")
+    elif rounds_planned(head) < DAY_BEATS:
+        why.append(f"planned {rounds_planned(head)} heartbeats per seat, a day's work is {DAY_BEATS}")
     else:
         if head["sessions"] != ANCHOR_SESSIONS:
             why.append(f"mem_growth_24h_ratio needs exactly {ANCHOR_SESSIONS} sessions, ran {head['sessions']}")
         elif fail:
             why.append(f"mem_growth_24h_ratio: the run failed at {at(fail)} h")
-        elif not day or growth is None:
-            why.append(f"mem_growth_24h_ratio: stopped at {at(last) if last else 0} h of {DAY_H}")
+        elif not full or work is None or by_time is None:
+            why.append(f"mem_growth_24h_ratio: stopped after {done} of {DAY_BEATS} heartbeats")
         else:
             written["mem_growth_24h_ratio"] = growth
         if head["sessions"] != STEP_SESSIONS:
             why.append(f"soak_clean_hours needs exactly {STEP_SESSIONS} sessions, ran {head['sessions']}")
-        elif not fail and not day:
-            why.append(f"soak_clean_hours: stopped at {at(last) if last else 0} h with no failure")
+        elif not fail and not full:
+            why.append(f"soak_clean_hours: stopped after {done} of {DAY_BEATS} heartbeats with no failure")
         else:
-            written["soak_clean_hours"] = DAY_H if not fail else clean
-    return dict(clean_hours=clean, failure=failure, growth=growth, samples=len(ticks), written=written, not_written=why,
+            written["soak_clean_hours"] = clean
+    return dict(clean_hours=clean, rounds=done, failure=failure, growth=growth, growth_work=work, growth_time=by_time,
+                samples=len(ticks), written=written, not_written=why,
                 app_mib=[(round(l["t"] / 60), round(l["app"] / 2**20, 1)) for l in ticks])
 
 
@@ -188,12 +217,13 @@ def run(a, raw):
                    self_test=a.self_test, agent=f"claude {version} --model {acc.CLAUDE_MODEL}", core_pid=s.core.pid,
                    home=str(s.home), project=str(s.project)))
         began = True
-        t0, k = time.monotonic(), 0
+        t0, k, rounds = time.monotonic(), 0, 0
         due = BASE_S
         while True:
             time.sleep(max(0, due - (time.monotonic() - t0)))
             stuck = []
             if due > BASE_S:
+                rounds += 1
                 for label in s.seats:
                     beats += 1
                     if not s.heartbeat(label, k):
@@ -201,7 +231,7 @@ def run(a, raw):
                     k += 1
             line = s.sample(time.monotonic() - t0, stuck)
             write(line)
-            if not line["core"] or line["lost"] or stuck or line["t"] >= a.hours * 3600:
+            if not line["core"] or line["lost"] or stuck or rounds >= rounds_planned(vars(a)):
                 break
             due += a.every
     finally:
@@ -227,9 +257,10 @@ def report(raw, out=None):
         base = next(l for l in ticks if l["t"] >= BASE_S)
         scorecard.write_manual(out, f["written"], (
             f"soak.py {head['start']} to {end.get('end', 'not ended')}: {head['sessions']} real seats ({head['agent']}) on an "
-            f"RC core with its own NUNCHIRO_HOME, a heartbeat every {head['every'] // 60} min ({end.get('heartbeats')} sent); "
-            f"failure: {f['failure'] or 'none'}; clean hours {f['clean_hours']}; footprint of core + holders minute 2 "
-            f"{round(base['app'] / 2**20, 1)} MiB, end {round(ticks[-1]['app'] / 2**20, 1)} MiB (ratio {f['growth']}); the agents' "
+            f"RC core with its own NUNCHIRO_HOME, a heartbeat round every {head['every']} s ({end.get('heartbeats')} sent, {f['rounds']} rounds of {DAY_BEATS}); "
+            f"failure: {f['failure'] or 'none'}; work-equivalent clean hours {f['clean_hours']}; footprint of core + holders "
+            f"minute 2 {round(base['app'] / 2**20, 1)} MiB, end {round(ticks[-1]['app'] / 2**20, 1)} MiB (ratio "
+            f"{f['growth_work']}, 24 h slope extrapolation {f['growth_time']}, the worse {f['growth']}); the agents' "
             f"own {round(base['agents'] / 2**20, 1)} to {round(ticks[-1]['agents'] / 2**20, 1)} MiB; config guard: "
             f"{end.get('guard_problems') or 'clean'}; raw {raw.name}"))
     else:
@@ -238,11 +269,11 @@ def report(raw, out=None):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="soak", description="the 24 h soak; see docs/measure/rubric.md")
+    ap = argparse.ArgumentParser(prog="soak", description="the soak (a day's work in 4 h); see docs/measure/rubric.md")
     ap.add_argument("--nunchiro", help="an RC nunchiro (NUNCHIRO_BUILD=1 cargo build --release -p nunchiro)")
     ap.add_argument("--sessions", type=int, default=ANCHOR_SESSIONS)
-    ap.add_argument("--hours", type=float, default=DAY_H)
-    ap.add_argument("--every", type=int, default=600)
+    ap.add_argument("--hours", type=float, default=4)
+    ap.add_argument("--every", type=int, default=100)
     ap.add_argument("--project-root", help="a folder here that Claude already trusts (default: lib.TRUSTED_CWD)")
     ap.add_argument("--start-within", type=float, default=8, help="hours to keep retrying a start the core holds "
                     "for memory pressure, every 10 min (default 8)")
@@ -257,7 +288,7 @@ def main(argv=None):
         ap.error("--nunchiro is required")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # a stop still closes the seats and the core
     if a.self_test:
-        a.sessions, a.hours, a.every = 2, 4 / 60, 30
+        a.sessions, a.hours, a.every = 2, 2 / 60, 30  # 4 rounds, about 4 min
     else:
         import release as rel
         free = rel.memory_free_pct()

@@ -14,7 +14,8 @@ PR flow still count in "the last 30 runs"), then one "testing <sha>" line per ru
 A failed run whose only failures are GitHub capacity cancels (owner decision 2026-12-01, method) ends in
 "INFRA <sha>: Actions run <id> (runner not acquired)" instead of RED: every failed or cancelled job of the attempt
 except `gate` (which fails because of them) carries GitHub's annotation "The job was not acquired by Runner
-of type hosted even after multiple attempts" and ran 0 steps, there is at least one, and every skipped job except `gate` needs one of them (ci.yml `needs`). The scorecard counts such a run neither green nor red. Each failed attempt's jobs are read with
+of type hosted even after multiple attempts" and ran 0 steps, there is at least one, and every skipped job except `gate` needs one of them or needs only jobs that succeeded
+(ci.yml `needs`). The scorecard counts such a run neither green nor red. Each failed attempt's jobs are read with
 "gh api .../actions/runs/<id>/attempts/<n>/jobs" and each failed or cancelled job's annotations with
 "gh api .../check-runs/<job id>/annotations".
 
@@ -130,15 +131,18 @@ def ci_needs(text):
 
 def capacity_only(jobs, notes, needs):
     """True when every failed or cancelled job but `gate` was never given a runner (GitHub's NOT_ACQUIRED annotation and
-    0 steps), there is at least one, and every skipped job but `gate` needs one of them (so no job was skipped for
-    another reason, whose tests then never ran). jobs: the REST jobs of one attempt; notes(job id): its annotation
-    messages; needs: ci_needs() of ci.yml. A matrix job "rust-test (1)" is its key "rust-test"."""
+    0 steps), there is at least one, and every skipped job but `gate` either needs one of them or needs only jobs that
+    all succeeded (a skip by its own condition, as the merge queue skips `app`). jobs: the REST jobs of one attempt;
+    notes(job id): its annotation messages; needs: ci_needs() of ci.yml. A matrix job "rust-test (1)" is its key
+    "rust-test"; a key passes only when every one of its jobs succeeded."""
     key = lambda j: j.get("name", "").split(" (")[0]  # noqa: E731
     bad = [j for j in jobs if j.get("conclusion") in ("failure", "cancelled", "timed_out") and j.get("name") != "gate"]
     if not bad or not all(not j.get("steps") and any(NOT_ACQUIRED in m for m in notes(j["id"])) for j in bad):
         return False
     lost = {key(j) for j in bad}
-    return all(lost & set(needs.get(key(j), ())) for j in jobs if j.get("conclusion") == "skipped" and j.get("name") != "gate")
+    ok = {key(j) for j in jobs} - {key(j) for j in jobs if j.get("conclusion") != "success"}
+    return all(lost & set(needs.get(key(j), ())) or set(needs.get(key(j), ())) <= ok
+               for j in jobs if j.get("conclusion") == "skipped" and j.get("name") != "gate")
 
 
 def mark_infra(runs, jobs_of, notes, needs=None):

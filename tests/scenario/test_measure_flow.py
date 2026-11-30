@@ -654,8 +654,14 @@ class CapacityCancel(UtcClock):
         self.assertEqual(needs["rust-test"], ["rust-build"])
         notes = lambda job: self.NOTE  # noqa: E731
         lost = dict(id=2, name="rust-build", conclusion="cancelled", steps=[])
-        self.assertTrue(cilog.capacity_only([lost, dict(id=4, name="rust-test (1)", conclusion="skipped", steps=[])], notes, needs))
-        self.assertFalse(cilog.capacity_only([lost, dict(id=5, name="app", conclusion="skipped", steps=[])], notes, needs))  # needs changes
+        rust_test = dict(id=4, name="rust-test (1)", conclusion="skipped", steps=[])
+        app = dict(id=5, name="app", conclusion="skipped", steps=[])
+        changes = dict(id=6, name="changes", conclusion="success", steps=[{}])
+        self.assertTrue(cilog.capacity_only([lost, rust_test, changes], notes, needs))  # skipped behind the lost runner
+        self.assertTrue(cilog.capacity_only([lost, rust_test, changes, app], notes, needs))  # app skipped by its own condition
+        broken = dict(changes, conclusion="failure")  # app's need failed for real
+        self.assertFalse(cilog.capacity_only([lost, rust_test, broken, app], lambda job: self.NOTE if job == 2 else [], needs))
+        self.assertFalse(cilog.capacity_only([lost, app], notes, needs))  # changes did not run: app's skip is not explained
 
 
 if __name__ == "__main__":

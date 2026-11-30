@@ -386,7 +386,7 @@ ST1, ST2, AC1, AC2, AC3, DS3, DS4, DE3, DE4, IN2. The checks of p06, p16 and p22
 - TR3 Fixes are proven red first: 8 or more of the last 10 merged fix pull requests on nunchiro/nunchiro show red-first
   proof. A merged pull request is a fix when its title has the word fix, fixes, fixed, fixing, flake, flakes, flaky,
   race or races, or its body has a line that starts with "Red first" or "red-first". It shows red-first proof when the
-  text from the first "Red first" (or "red-first") in its body to the next heading names a test (test_..., a::b, a
+  text from its first line that begins with "Red first" (or "red-first") to the next heading names a test (test_..., a::b, a
   .spec or .test file, a tests/ path, or a test name in backticks) and says that test failed (fail, fails, failed,
   failing, panicked or AssertionError; "0 failed" does not count). Evidence: `python3 -B scripts/measure/scorecard.py
   fixprs` (read only) lists the 10 pull requests and the count; the judge reads the bodies it marks.
@@ -710,7 +710,8 @@ Where v2 differs from the audit's proposal, and why:
   stays RED. Anchors and thresholds unchanged.
 - Owner decision 2026-12-01 (method): TR3 (p12) reads the last 10 merged fix pull requests instead of the last 10
   closed tickets: the ticket folder stopped changing at the PR-flow cutover, so its last 10 no longer move. The fix
-  rule and the proof rule are in the TR3 text; pass rule unchanged (8 of 10).
+  rule and the proof rule are in the TR3 text; pass rule unchanged (8 of 10). The proof part starts at the first line
+  that begins with "Red first", so a passing mention elsewhere in the body is not read as proof.
 
 Not changed in v2 (the audit's lower-priority list, outside the approval of 2026-11-26): the weight of the default
 permission in Security, the time-to-restore anchor, three runs per skill trial, and the samples the judge picks in

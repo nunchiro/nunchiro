@@ -55,8 +55,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
   const release = () => !inside.current.pointer && !inside.current.focus && setHeld(latest.current);
   const session = held?.id === focused?.id ? focused : held;
   const root = session?.id ?? null;
-  // Ticket 374: Files is not forwarded over SSH yet (server.rs refuses it on purpose): a plain state, no listing.
-  const ssh = !!session?.machine;
+  const machine = session?.machine;
   const t = useContext(Tr);
   const expanded = useMemo(() => (root && allExpanded[root]) || [], [root, allExpanded]);
   const [dirs, setDirs] = useState<{ root: string | null; map: Map<string, Listing> }>({ root, map: new Map() });
@@ -73,11 +72,11 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
   const seq = useRef({ next: 0, shown: new Map<string, number>() });
   const load = useCallback(
     async (paths: string[]) => {
-      if (!root || ssh) return;
+      if (!root) return;
       const n = ++seq.current.next;
       const got = await Promise.all(
         paths.map((p) =>
-          listDir(core, root, p).then(
+          listDir(core, root, p, machine).then(
             (e): [string, Listing] => [p, e],
             (e): [string, Listing] => [p, { error: rawError(e) }],
           ),
@@ -93,7 +92,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
         return { root, map: next };
       });
     },
-    [core, root, ssh],
+    [core, root, machine],
   );
 
   // The root and every open folder, now and every few seconds unless the pointer or focus is inside.
@@ -165,8 +164,6 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
   const top = map.get('');
   const message = !session
     ? t('files.noSession')
-    : ssh
-      ? t('diff.ssh.unavailable')
     : top && 'error' in top
       ? isGone(top.error)
         ? t('rest.pf.tree.gone')
@@ -190,7 +187,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
           {/* One child: .empty spreads its children apart, which would drop the button to the bottom. */}
           <span>
             {message}
-            {session && !ssh && top && 'error' in top && !isGone(top.error) && <ErrorDetails t={t} details={top.error} />}
+            {session && top && 'error' in top && !isGone(top.error) && <ErrorDetails t={t} details={top.error} />}
             {!session && (
               <>
                 {' '}

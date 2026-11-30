@@ -773,7 +773,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
         {roomOpen && !teamTab && <RoomView core={core} t={t} project={project} sessions={sessions} byId={byId} messages={room.messages} pins={room.pins} names={room.names} delivery={room.delivery} dropped={room.dropped} toggle={room.toggle} refresh={room.refresh} open={open} />}
         {tabs.filter((id) => isFileTab(id) && everShown(id)).map((id) => {
           const f = fileOfTab(id)!;
-          return <FileView key={id} core={core} file={f} cwd={byId.get(f.root)?.cwd} visible={active === id} jump={jumps[id]} />;
+          return <FileView key={id} core={core} file={f} cwd={byId.get(f.root)?.cwd} machine={byId.get(f.root)?.machine} visible={active === id} jump={jumps[id]} />;
         })}
       </div>
       {paneSession && <SidePane core={core} session={paneSession} all={sessions} term={paneTerm} insert={insertQuote(composer)} t={t} />}

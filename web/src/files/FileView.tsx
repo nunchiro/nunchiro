@@ -76,11 +76,13 @@ interface Props {
   file: FileRef;
   /** The session's folder, for Reveal in Finder; absent once the session is gone. */
   cwd?: string;
+  /** Integrations M1: the SSH machine the session runs on; its reads go there and the file is read-only here. */
+  machine?: string;
   visible: boolean;
   jump?: { line: number; at: number };
 }
 
-export function FileView({ core, file, cwd, visible, jump }: Props) {
+export function FileView({ core, file, cwd, machine, visible, jump }: Props) {
   const [shown, setShown] = useState<FileContent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [next, setNext] = useState<FileContent | null>(null);
@@ -109,7 +111,7 @@ export function FileView({ core, file, cwd, visible, jump }: Props) {
     const n = ++seq.current.next;
     const newest = () => n > seq.current.done && ((seq.current.done = n), true);
     try {
-      const c = await readFile(core, file.root, file.path);
+      const c = await readFile(core, file.root, file.path, machine);
       if (!newest()) return;
       setMissing(false);
       setError(null);
@@ -121,7 +123,7 @@ export function FileView({ core, file, cwd, visible, jump }: Props) {
       if (shownRef.current && isGone(e)) setMissing(true);
       else if (!shownRef.current) setError(rawError(e));
     }
-  }, [core, file.root, file.path]);
+  }, [core, file.root, file.path, machine]);
 
   // Re-read when the tab becomes visible and every 3 s while it stays visible.
   useEffect(() => {
@@ -132,12 +134,13 @@ export function FileView({ core, file, cwd, visible, jump }: Props) {
   }, [visible, check]);
 
   const name = baseName(file.path);
-  const view = shown ? viewOf(shown) : null;
+  // A remote HTML file shows its source: the app's sandbox (`artifact_open`) reads through this Mac's core only.
+  const view = shown ? (machine && viewOf(shown) === 'html' ? 'text' : viewOf(shown)) : null;
   const reload = () => {
     if (next) setShown(next);
     setNext(null);
   };
-  const canEdit = !!shown?.hash && shown.size <= MAX_EDIT && (view === 'text' || view === 'markdown');
+  const canEdit = !machine && !!shown?.hash && shown.size <= MAX_EDIT && (view === 'text' || view === 'markdown');
   const dirty = draft !== null && draft !== shown?.text;
   useEffect(() => {
     const id = fileTabId(file);
@@ -242,7 +245,7 @@ export function FileView({ core, file, cwd, visible, jump }: Props) {
             {words('rest.pf.fv.loading', { name })}
           </div>
         ) : (
-          <Body file={file} c={shown} view={view!} name={name} cwd={cwd} source={source} jump={jump} onFind={(open) => setOpenFind(() => open)} edit={edit} wrap={wrap} />
+          <Body file={file} c={shown} view={view!} name={name} cwd={machine ? undefined : cwd} source={source} jump={jump} onFind={(open) => setOpenFind(() => open)} edit={edit} wrap={wrap} />
         )}
       </div>
     </div>

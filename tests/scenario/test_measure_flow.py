@@ -558,6 +558,14 @@ class DevSpeed(UtcClock):
         s = d["seat_use"]
         self.assertEqual((s["enter_dropped"], s["send_dropped_requeued"], s["send_dropped_not_requeued"]), (2, 1, 1))
 
+    def test_longest_permission_spell_keeps_one_decimal(self):
+        at = lambda t: speed.iso("2026-11-27T" + t + "Z") * 1000  # noqa: E731
+        core = [dict(type="session_started", at=at("00:00:00"), session="s1", state="working"),
+                dict(type="state", at=at("00:10:00"), session="s1", state="permission"),
+                dict(type="state", at=at("00:20:24"), session="s1", state="working"),  # 624 s
+                dict(type="session_ended", at=at("01:00:00"), session="s1")]
+        self.assertEqual(self.measure(core)["owner"]["permission_wait_max_min"], 10.4)
+
     def test_core_events_reads_the_journal_and_ends(self):
         seen = []
 

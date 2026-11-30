@@ -678,7 +678,7 @@ def measure(days, record_path=None, log_path=scorecard.CI_LOG, now=None, project
                  core_cards=sum(1 for x in stalls if x["kind"] == "card"),
                  permission_waits=len(perm) if journal == "read" and states else None,
                  permission_wait_min=round(sum(perm.values()) / 60) if journal == "read" and states else None,
-                 permission_wait_max_min=round(max((x for _, x in spells), default=0) / 60) if journal == "read" and states else None,
+                 permission_wait_max_min=round(max((x for _, x in spells), default=0) / 60, 1) if journal == "read" and states else None,
                  core_events_from=stamp(min((e["at"] / 1000 for e in core if e.get("at")), default=None)),
                  chat_messages_by_day=dict(sorted(chat.items())))
 

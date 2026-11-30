@@ -10,8 +10,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const SHELL: &str = "env > \"$NUNCHIRO_HOME/env.tmp-$NUNCHIRO_SESSION\" && mv \"$NUNCHIRO_HOME/env.tmp-$NUNCHIRO_SESSION\" \"$NUNCHIRO_HOME/env-$NUNCHIRO_SESSION\"; exec sleep 60";
@@ -79,11 +78,11 @@ impl Core {
     /// The recorded file `<prefix>-<id>`, once the fake agent wrote it.
     fn wait_file(&self, prefix: &str, id: &str) -> String {
         let path = self.home.join(format!("{prefix}-{id}"));
-        let until = Instant::now() + Duration::from_secs(15);
-        while !path.exists() {
-            assert!(Instant::now() < until, "{id} never wrote {prefix}");
-            thread::sleep(Duration::from_millis(20));
-        }
+        crate::home::wait_for(
+            &format!("{id} to write {prefix}"),
+            Duration::from_secs(15),
+            || path.exists(),
+        );
         fs::read_to_string(path).unwrap()
     }
     fn token(&self, id: &str) -> String {

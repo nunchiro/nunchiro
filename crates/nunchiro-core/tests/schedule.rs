@@ -2803,12 +2803,8 @@ fn waiting_list(home: &Path) -> Vec<Value> {
         .unwrap_or_else(|| panic!("{list}"))
         .clone()
 }
-fn wait_long(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(60);
-    while !done() {
-        assert!(Instant::now() < until, "{what}");
-        thread::sleep(Duration::from_millis(20));
-    }
+fn wait_long(what: &str, done: impl FnMut() -> bool) {
+    crate::home::wait_for(what, Duration::from_secs(60), done)
 }
 
 /// A lead's `team open` held at warning waits, and the seat opens by itself once memory is free: it gets its brief,

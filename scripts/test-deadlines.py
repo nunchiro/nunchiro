@@ -10,7 +10,19 @@ Test files: .rs under a crate's tests/ folder, or a src/ file named tests.rs or 
 import re, subprocess, sys
 from pathlib import Path
 
-DEADLINE = re.compile(r"Instant::now\(\)\s*\+")
+HELPER = "crates/nunchiro-core/tests/fixtures/home.rs"  # the shared helper's own loop is not a hand-written one
+COMMENT = re.compile(r"//.*")  # shortcut: a `//` inside a string literal is cut too, so that line may count low
+DIRECT = re.compile(r"Instant::now\(\)\s*(\+|\.checked_add\()|\.elapsed\(\)\s*>=?")
+BINDING = re.compile(r"let\s+(?:mut\s+)?(\w+)\s*(?::\s*Instant\s*)?=\s*Instant::now\(\)\s*;")
+
+
+def deadlines(text):
+    """`Instant::now() + d`, `.checked_add(`, `x.elapsed() >= d`, and `+`/`checked_add` on a `let x = Instant::now();`."""
+    text = COMMENT.sub("", text)
+    n = len(DIRECT.findall(text))
+    for name in set(BINDING.findall(text)):
+        n += len(re.findall(rf"\b{name}\s*(?:\+|\.checked_add\()", text))
+    return n
 TEST_FILE = re.compile(r"^crates/[^/]+/(tests/.*|src/(.*/)?(tests/.*|\w*tests))\.rs$")
 
 
@@ -21,8 +33,8 @@ def counts(root):
     out = {}
     for p in files:
         f = Path(root, p)
-        if TEST_FILE.match(p) and f.is_file():
-            n = len(DEADLINE.findall(f.read_text(errors="replace")))
+        if TEST_FILE.match(p) and p != HELPER and f.is_file():
+            n = deadlines(f.read_text(errors="replace"))
             if n:
                 out[p] = n
     return out

@@ -18,7 +18,7 @@ Exit 0 pass, 1 a ratchet failed, 2 usage or no such base commit.
    keeps its cap: an unlisted long function is accepted when the base had a function of the same name over the limit
    at another path that is gone there in the head, at most that entry's cap; each base entry is claimed once. The
    baseline's entry may move with it in the same change (renamed to the new path, the old one gone).
-4. The total of hand-written deadlines in Rust tests (scripts/test-deadlines.py: `Instant::now() + ...`) does not rise
+4. The total of hand-written deadlines in Rust tests (scripts/test-deadlines.py: `Instant::now() + ...`, `checked_add`, `elapsed() >= ...`) does not rise
    above the larger of scripts/test-deadlines.baseline and the base commit's own total. New waits use the shared
    `wait_until`/`wait_for` in crates/nunchiro-core/tests/fixtures/home.rs.
 Self-test (no repository needed): python3 -B .github/scripts/ratchets.py --self-test
@@ -83,7 +83,22 @@ def fn_verdicts(listed, base_fns, head_fns, listed_head, head_all=None):
     return bad
 
 
+def deadline_verdicts(head_d, base_d, allowed):
+    if sum(head_d.values()) <= allowed:
+        return []
+    rose = [f"{p} {n} (was {base_d.get(p, 0)})" for p, n in sorted(head_d.items()) if n > base_d.get(p, 0)]
+    return [f"test deadlines: {sum(head_d.values())} hand-written deadlines (`Instant::now() +`, `checked_add`, "
+            f"`elapsed() >=`) in tests, allowed {allowed}; rose in: {', '.join(rose)}"]
+
+
 def self_test():
+    # test deadlines: a rise fails and names the file; an equal or lower count passes
+    d = {"a.rs": 2, "b.rs": 1}
+    rise = deadline_verdicts({"a.rs": 3, "b.rs": 1}, d, 3)
+    assert len(rise) == 1 and "a.rs 3 (was 2)" in rise[0] and "b.rs" not in rise[0], rise
+    assert deadline_verdicts({"a.rs": 2, "b.rs": 1, "new.rs": 1}, d, 3) and "new.rs 1 (was 0)" in \
+        deadline_verdicts({"a.rs": 2, "b.rs": 1, "new.rs": 1}, d, 3)[0]
+    assert deadline_verdicts(d, d, 3) == [] and deadline_verdicts({"a.rs": 1, "b.rs": 1}, d, 3) == []
     base = {"big.rs::serve": 300, "big.rs::other": 150}
     listed = dict(base)
     # moved, same size, baseline entry moved too: passes
@@ -194,10 +209,7 @@ def main():
             head_d, base_d = deadlines(Path(".")), deadlines(base)
             total = lambda text: int((lines(text) or ["0"])[0])  # noqa: E731
             allowed = max(total(read(base / DEADLINES)), sum(base_d.values()))
-            if sum(head_d.values()) > allowed:
-                rose = [f"{p} {n} (was {base_d.get(p, 0)})" for p, n in sorted(head_d.items()) if n > base_d.get(p, 0)]
-                bad.append(f"test deadlines: {sum(head_d.values())} hand-written `Instant::now() +` deadlines in "
-                           f"tests, allowed {allowed}; rose in: {', '.join(rose)}")
+            bad += deadline_verdicts(head_d, base_d, allowed)
             if total(read(DEADLINES)) > allowed:
                 bad.append(f"{DEADLINES} raised to {total(read(DEADLINES))}, allowed {allowed}")
     for b in bad:

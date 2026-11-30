@@ -14,8 +14,13 @@ sign-ins; it does not call a model itself.
 
 ## How it is built today
 
-It builds and runs on macOS from source, signed on your own Mac (`scripts/local-signing.sh`: self-signed, or ad hoc
-when that identity is missing; no Apple Developer ID). There is no download and no automatic update yet.
+Download `Nunchiro.dmg` from the [Releases page](https://github.com/nunchiro/nunchiro/releases) (Apple silicon only),
+open it and drag Nunchiro to Applications. Release builds are signed with a Developer ID and notarized by Apple. An
+installed release build checks the Releases page for a newer version and updates itself (see
+[docs/first-run.md](docs/first-run.md#update)).
+
+You can also build and run it from source, signed on your own Mac (`scripts/local-signing.sh`: self-signed, or ad hoc
+when that identity is missing). A build from source does not update from the Releases page.
 
 ## Requirements
 

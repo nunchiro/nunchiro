@@ -123,15 +123,18 @@ again.
 
 How you update depends on how the app was built.
 
+- **A release build** (`Nunchiro.dmg` from the Releases page, installed in Applications) checks the latest release for
+  a newer `latest.json` when it starts and every 10 minutes after, or when you run "Check for updates" in the command
+  palette. The update is verified (signature and version) before it shows. When one is ready, the status bar shows
+  "New build <version> ready". "Install and restart" checks the new bundle, swaps it in, replaces the core and
+  relaunches the window. Sessions keep running. If any step fails, the old app and core come back. You can also
+  install a new release by hand: download the new `Nunchiro.dmg` and replace the app.
 - **A build from the update folder** updates itself. Set the folder in Settings > About ("Update folder"): it holds a
   built `Nunchiro.app` and its `nunchiro-build.json` stamp. When the folder has a newer build, the status bar shows
-  "New build <version> ready". "Install and restart" checks the new bundle, swaps it in, replaces the core and relaunches
-  the window. Sessions keep running. If any step fails, the old app and core come back. Only a build made with
-  `NUNCHIRO_UPDATE_REPO` set can install; any other build refuses.
+  "New build <version> ready", and "Install and restart" works as above. Only a build made with `NUNCHIRO_UPDATE_REPO`
+  set can install; any other build refuses.
 - **A build you made from source** (README "Install from source") is replaced by hand: run `nunchiro serve stop --yes`
   and quit the app, pull `main`, then repeat Install.
-
-There is no public download and no update from the internet yet.
 
 ## Uninstall
 

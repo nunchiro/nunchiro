@@ -20,7 +20,7 @@ review time is the limit: a small pull request with a clear reason gets in faste
   [CHANGELOG.md](CHANGELOG.md) when users can see the change.
 - **Strings:** new interface text is English only for now; the other languages are filled in one pass before a release.
 - **Keep files within their size limits** (`scripts/file-size-ratchet.sh`) and do not raise a ratchet baseline to make
-  a check pass.
+  a check pass. `git config core.hooksPath .githooks` runs the CI ratchets against the newest main before each push.
 
 ## What happens next
 

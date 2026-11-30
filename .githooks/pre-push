@@ -1,0 +1,6 @@
+#!/bin/sh
+# The CI ratchets against the newest main before a push, so a size cap that main moved under shows here, not in review.
+# Enable once per clone: git config core.hooksPath .githooks
+set -e
+git fetch origin main
+python3 -B .github/scripts/ratchets.py origin/main

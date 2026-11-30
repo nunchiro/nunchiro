@@ -1,6 +1,6 @@
 ---
 name: orchestration
-description: Split a task across Nunchiro worker sessions in their own worktrees, then review and merge. Use for parallel lanes, Nunchiro workers, another agent kind or isolated worktrees; not for a quick lookup or small edit.
+description: Split a task across Nunchiro worker sessions in their own worktrees, then review and merge. Use when the task needs parallel lanes, Nunchiro workers, another agent kind or isolated worktrees. Not for a quick lookup or small edit.
 ---
 
 # Nunchiro orchestration

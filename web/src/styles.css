@@ -1855,10 +1855,9 @@ button:disabled {
   background: var(--raised);
   border: 0; /* ticket 1041: a solid dialog over the scrim, floating on its shadow (owner 15.1 item 6) */
   border-radius: var(--dialog-r); /* design book, dialogs: --raised, radius 14 */
-  box-shadow: var(--shadow-float);}
-.modal::backdrop {
-  background: var(--scrim);
+  box-shadow: var(--shadow-float);
 }
+.modal::backdrop { background: var(--scrim); }
 .modal h2 {
   margin: 0 0 6px;
   font-size: var(--fs-14);

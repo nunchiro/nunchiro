@@ -169,36 +169,46 @@ fn an_orphan_whose_home_comes_back_is_kept() {
 }
 
 // Q9 fr-J8-2: an ALIVE answer "ended" that never reached its core (the link broke while the holder replied) does not
-// count as collected: the holder waits for the next core, which still gets the end and its exit code. The core's link
-// is filled by agent output it does not read, so the reply waits behind that output and fails when the link closes.
+// count as collected: the holder waits for the next core, which still gets the end and its exit code. The agent ends
+// on its own, its last output read; the holder is parked after reading the ALIVE until the core's link is closed, so
+// its answer fails to go out.
 #[test]
 fn an_end_whose_answer_was_lost_is_kept_for_the_next_core() {
-    use super::frame::{ALIVE, SPAWN, SPAWNED, read_frame, write_frame};
+    use super::frame::{ALIVE, EOF, SPAWN, SPAWNED, read_frame, write_frame};
     *super::ORPHAN_WAIT_TEST.lock().unwrap() = Some(WAIT);
     let home = std::env::temp_dir().join(format!("ns-stop-lost-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
     let (mut link, record) = super::start(&home, "s-stop-lost").unwrap();
-    let spawn = super::encode(&CommandBuilder::new("/usr/bin/yes"), &[]);
-    write_frame(&mut link, SPAWN, &spawn).unwrap();
-    let agent = loop {
+    let mut cmd = CommandBuilder::new("/bin/sh");
+    cmd.args(["-c", "exit 7"]);
+    write_frame(&mut link, SPAWN, &super::encode(&cmd, &[])).unwrap();
+    let mut agent = None;
+    loop {
         match read_frame(&mut link).unwrap() {
-            (SPAWNED, p) => break u32::from_be_bytes([p[0], p[1], p[2], p[3]]),
-            _ => continue,
+            (SPAWNED, p) => agent = Some(u32::from_be_bytes([p[0], p[1], p[2], p[3]])),
+            (EOF, _) => break,
+            _ => {}
         }
-    };
-    // Unread output fills the link; the agent then ends.
-    thread::sleep(Duration::from_millis(300));
-    signal(agent, libc::SIGKILL);
-    thread::sleep(Duration::from_millis(200));
+    }
+    let agent = agent.expect("no SPAWNED before the end of output");
+    wait("the agent exits", || {
+        !crate::peer::running_since(agent, None)
+    });
+    let (reached_tx, reached) = std::sync::mpsc::channel();
+    let (go_tx, go) = std::sync::mpsc::channel();
+    *super::BEFORE_ALIVE_ANSWER.lock().unwrap() =
+        Some((home.to_string_lossy().into_owned(), reached_tx, go));
     write_frame(&mut link, ALIVE, &[]).unwrap();
-    // The holder has read the ALIVE before the link closes under its reply.
-    thread::sleep(Duration::from_millis(300));
+    reached
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the holder did not read the ALIVE");
     drop(link);
+    go_tx.send(()).unwrap();
     let Attach::Attached(mut core) = Pty::attach_retrying(&record, QUICK_WAIT) else {
         panic!("the holder left with the end uncollected")
     };
     wait("the next core sees the end", || !core.alive().unwrap());
-    assert!(core.exit_code().is_some(), "the exit code was lost");
+    assert_eq!(core.exit_code(), Some(7), "the exit code was lost");
     let _ = std::fs::remove_dir_all(&home);
 }

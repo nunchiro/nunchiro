@@ -383,7 +383,13 @@ ST1, ST2, AC1, AC2, AC3, DS3, DS4, DE3, DE4, IN2. The checks of p06, p16 and p22
 ### p12 Test reliability (rubric part)
 - TR1 Quarantined or skipped tests: 5 or fewer = pass, 20 or fewer = partial.
 - TR2 The last full nightly web run had 0 failed and 0 flaky.
-- TR3 Fixes are proven red first: 8 or more of the last 10 closed tickets name a test that was red before.
+- TR3 Fixes are proven red first: 8 or more of the last 10 merged fix pull requests on nunchiro/nunchiro show red-first
+  proof. A merged pull request is a fix when its title has the word fix, fixes, fixed, fixing, flake, flakes, flaky,
+  race or races, or its body has a line that starts with "Red first" or "red-first". It shows red-first proof when the
+  text from the first "Red first" (or "red-first") in its body to the next heading names a test (test_..., a::b, a
+  .spec or .test file, a tests/ path, or a test name in backticks) and says that test failed (fail, fails, failed,
+  failing, panicked or AssertionError; "0 failed" does not count). Evidence: `python3 -B scripts/measure/scorecard.py
+  fixprs` (read only) lists the 10 pull requests and the count; the judge reads the bodies it marks.
 
 ### p17 Docs accuracy
 - DA1 The CLI reference is checked against the CLI by a script.
@@ -694,6 +700,17 @@ Where v2 differs from the audit's proposal, and why:
   the first failure / 144); a run that planned fewer heartbeats writes nothing (scripts/measure/soak.py `figures`,
   tests/scenario/test_measure_soak.py). Not seen: failures that only come from wall-clock time (sign-in expiry,
   sleep, day change); the 1-day field figures cover those.
+- Owner decision 2026-12-01 (method): a main CI run that failed only because GitHub gave a job no runner is
+  infrastructure, not red. ci-log.py writes it as "INFRA <sha>: Actions run <id> (runner not acquired)" when every
+  failed or cancelled job of the attempt except `gate` has GitHub's annotation "The job was not acquired by Runner of
+  type hosted even after multiple attempts" and ran 0 steps, and there is at least one such job. The gate figures
+  (p08, p12) and the change failure rate (p27) count it neither green nor red nor as a tested tip; the card shows the
+  INFRA count on its own line. Reason: `gate` uses always(), so a capacity cancel of a macOS job failed the run and
+  read as a broken landing. Narrow on purpose: a run with any other failed job, or a cancelled job that ran a step,
+  stays RED. Anchors and thresholds unchanged.
+- Owner decision 2026-12-01 (method): TR3 (p12) reads the last 10 merged fix pull requests instead of the last 10
+  closed tickets: the ticket folder stopped changing at the PR-flow cutover, so its last 10 no longer move. The fix
+  rule and the proof rule are in the TR3 text; pass rule unchanged (8 of 10).
 
 Not changed in v2 (the audit's lower-priority list, outside the approval of 2026-11-26): the weight of the default
 permission in Security, the time-to-restore anchor, three runs per skill trial, and the samples the judge picks in

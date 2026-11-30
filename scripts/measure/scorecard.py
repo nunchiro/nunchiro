@@ -61,6 +61,9 @@ Usage:
       Supply chain: lockfiles tracked, audit and outdated tools present (nothing is fetched: an audit that needs the
       network is reported as not run), an SBOM, and two clean clones of origin/main (scripts/update-clone.sh from a
       local bare copy) built with --locked --offline, whose nunchiro binaries are compared. Writes ops-<date>.json.
+  scorecard.py fixprs [--prs FILE]
+      Read only, evidence for TR3 (p12): the last 10 merged fix pull requests (gh pr list) by the rubric's rule, each
+      with whether its body shows red-first proof (a named test and that test failing), and the count.
   scorecard.py merge OUT RUN...
       One results file from several runs: every value kept, median and range over all repeats (the reported range).
   scorecard.py check FIRST SECOND
@@ -182,12 +185,18 @@ def parse_main_log(text, runs=30, installs=20):
     """Gate runs ("testing <sha>" then "GREEN|RED <sha>") with their minutes, and what became of each of the last
     `installs` green runs on the owner's app: installed when an owner install of its commit is recorded, failed when
     only a failed one is, skipped otherwise (a wait, or nobody tried). landed_pct needs all `installs` green runs.
-    A run that crosses midnight adds 24 h. Lines of other kinds are ignored."""
+    A run that crosses midnight adds 24 h. An INFRA run (ci-log.py: no runner was given) is neither green nor red, only
+    counted in infra. Lines of other kinds are ignored."""
     def secs(hms):
         h, m, s = map(int, hms.split(":"))
         return h * 3600 + m * 60 + s
-    gates, pending, inst = [], {}, {}
+    gates, pending, inst, infra = [], {}, {}, 0
     for line in text.splitlines():
+        m = re.match(r"^\d\d:\d\d:\d\d INFRA ([0-9a-f]{40})\b", line)
+        if m:
+            pending.pop(m[1], None)
+            infra += 1
+            continue
         m = re.match(r"^(\d\d:\d\d:\d\d) testing ([0-9a-f]{40})$", line)
         if m:
             pending[m[2]] = secs(m[1])
@@ -204,7 +213,7 @@ def parse_main_log(text, runs=30, installs=20):
     last = gates[-runs:]
     li = [inst.get(g["commit"], "skipped") for g in gates if g["verdict"] == "GREEN"][-installs:]
     green = sum(g["verdict"] == "GREEN" for g in last)
-    return dict(runs=len(last), green=green, green_pct=round(100 * green / len(last), 1) if last else None,
+    return dict(runs=len(last), green=green, infra=infra, green_pct=round(100 * green / len(last), 1) if last else None,
                 median_min=statistics.median([g["minutes"] for g in last]) if last else None,
                 min_min=min((g["minutes"] for g in last), default=None), max_min=max((g["minutes"] for g in last), default=None),
                 installs=dict(n=len(li), installed=li.count("installed"), skipped=li.count("skipped"), failed=li.count("failed"),
@@ -225,15 +234,15 @@ def parse_deploys(text, start=None):
     """Red episodes on main from the main CI log: from the first RED after green to the next GREEN. The log has times
     only; a time earlier than the one before it starts a new day (shortcut: a gap of more than a day is not seen; the
     log is read in one sitting by its owner's loop, so gaps are hours). Infra reds ("red at ... no named failure") are
-    not change failures."""
-    day, last, tested, episodes, open_, culprits = 0, None, 0, [], None, set()
+    not change failures, and an INFRA run (no runner was given) is not a tested tip either: counted in infra only."""
+    day, last, tested, episodes, open_, culprits, infra = 0, None, 0, [], None, set(), 0
     import datetime
     label = lambda d, hh, mm: f"{(start + datetime.timedelta(days=d)).isoformat() if start else f'day {d}'} {hh}:{mm}"  # noqa: E731
     for line in text.splitlines():
         c = re.match(r"^\d\d:\d\d:\d\d culprit ([0-9a-f]{40})", line)
         if c:
             culprits.add(c[1][:9])
-        m = re.match(r"^(\d\d):(\d\d):(\d\d) (testing|GREEN|RED) ([0-9a-f]{40})", line)
+        m = re.match(r"^(\d\d):(\d\d):(\d\d) (testing|GREEN|RED|INFRA) ([0-9a-f]{40})", line)
         if not m:
             continue
         t = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
@@ -243,6 +252,8 @@ def parse_deploys(text, start=None):
         at = day * 86400 + t
         if m[4] == "testing":
             tested += 1
+        elif m[4] == "INFRA":
+            tested, infra = tested - 1, infra + 1
         elif m[4] == "RED" and open_ is None:
             open_ = dict(sha=m[5][:9], red_at=label(day, m[1], m[2]), t=at)
         elif m[4] == "GREEN" and open_ is not None:
@@ -252,7 +263,7 @@ def parse_deploys(text, start=None):
     mins = [e["minutes"] for e in episodes]
     # A change failure is a landing that broke main: a culprit lane, or a red episode with none named.
     failures = max(len(episodes) + (open_ is not None), len(culprits))
-    return dict(tested=tested, episodes=episodes, still_red=open_ is not None, culprits=sorted(culprits), failures=failures,
+    return dict(tested=tested, infra=infra, episodes=episodes, still_red=open_ is not None, culprits=sorted(culprits), failures=failures,
                 change_failure_pct=round(100 * failures / tested, 1) if tested else None,
                 restore_median_min=statistics.median(mins) if mins else None, restore_max_min=max(mins, default=None))
 
@@ -270,7 +281,7 @@ def attempts(runs, fetch):
     for r in runs:
         for n in range(1, r.get("attempt") or 1):
             a = fetch(r["databaseId"], n)
-            out.append(dict(r, status=a["status"], conclusion=a["conclusion"], startedAt=a["run_started_at"], updatedAt=a["updated_at"]))
+            out.append(dict(r, attempt=n, status=a["status"], conclusion=a["conclusion"], startedAt=a["run_started_at"], updatedAt=a["updated_at"]))
         out.append(r)
     return out
 
@@ -309,6 +320,40 @@ def reverts_landed(main_subjects, subjects=None):
         if m and revert_of(m[1], (subjects or {}).get(m[1], ())) is not None or not m and REVERT_SUBJECT.match(s):
             out.append(m[1] if m else s)
     return out
+
+
+# TR3 (p12): a merged pull request is a fix when its title has one of these words or its body a "Red first" line; it
+# shows red-first proof when the text from its first "Red first" mention to the next heading names a test and says it
+# failed (docs/measure/rubric.md p12).
+FIX_TITLE = re.compile(r"\b(fix|fixes|fixed|fixing|flake|flakes|flaky|race|races)\b", re.I)
+RED_FIRST = re.compile(r"^\W*red[- ]first\b", re.I | re.M)
+RED_FIRST_PART = re.compile(r"\bred[- ]first\b.*?(?=^#|\Z)", re.I | re.M | re.S)
+TEST_NAME = re.compile(r"\btest_\w+|`[\w-]+[-_][\w-]+`|\b\w+\.(?:spec|test)\.[jt]sx?\b|\btests?/\S+|\b\w+::\w+")
+FAILED = re.compile(r"(?<!\b0 )\bfail(?:s|ed|ing)?\b|panicked|AssertionError", re.I)  # "0 failed" is a green summary
+
+
+def fix_prs(prs, n=10):
+    """The last n merged fix pull requests (gh pr list --json number,title,body,mergedAt), newest first, each with
+    red_first: its "Red first" part names a test and says it failed."""
+    fixes = sorted((p for p in prs if p.get("mergedAt") and (FIX_TITLE.search(p["title"]) or RED_FIRST.search(p.get("body") or ""))),
+                   key=lambda p: p["mergedAt"], reverse=True)[:n]
+    return [dict(number=p["number"], title=p["title"], mergedAt=p["mergedAt"],
+                 red_first=red_first(p.get("body") or "")) for p in fixes]
+
+
+def red_first(body):
+    m = RED_FIRST_PART.search(body)
+    return bool(m and TEST_NAME.search(m[0]) and FAILED.search(m[0]))
+
+
+def fixprs_cmd(a):
+    prs = json.loads(Path(a.prs).read_text()) if a.prs else json.loads(subprocess.run(
+        ["gh", "pr", "list", "--repo", os.environ.get("MEASURE_REPO") or "nunchiro/nunchiro", "--state", "merged",
+         "--limit", "300", "--json", "number,title,body,mergedAt"], capture_output=True, text=True, check=True).stdout)
+    rows = fix_prs(prs)
+    for r in rows:
+        print(f"#{r['number']} {r['mergedAt'][:10]} {'red-first' if r['red_first'] else 'NO proof '} {r['title']}")
+    print(f"TR3: {sum(r['red_first'] for r in rows)} of {len(rows)} show red-first proof (pass: 8 of 10)")
 
 
 def largest(paths_lines, limit=2000):
@@ -1137,6 +1182,7 @@ def render(res, parts, tasks, results_name, dev=None, manual=None, tests=None):
         devsec += (f"<h2>Deploy stability and supply chain (scorecard.py ops, {e(ops['date'])}, origin/main {e(ops['commit'])})</h2><ul>"
                    f"<li>Tested main tips: {d['tested']}; landings that broke main (culprit lanes): {d['failures']}; red episodes: {len(d['episodes'])}{' (main is red now)' if d['still_red'] else ''}; "
                    f"change failure rate {d['change_failure_pct']} %; minutes red: median {d['restore_median_min']}, max {d['restore_max_min']}</li>"
+                   + f"<li>Infrastructure runs (no runner given; neither green nor red): {d.get('infra', 0)}</li>"
                    + "".join(f"<li>{e(x['sha'])}: red {e(x['red_at'])}, green {e(x['green_at'])}, {x['minutes']} min</li>" for x in d["episodes"])
                    + f"<li>Reverts landed: {e(', '.join(d['reverts_landed'] or []))}</li>"
                    f"<li>Supply: {e(json.dumps({k: v for k, v in sp.items() if k != 'not_run'}))}</li><li>{e(sp['not_run'])}</li></ul>")
@@ -1199,6 +1245,7 @@ names scores 0 ({unmeasured} figures here), and a check that rests on a test cou
 <table><tr><th>Figure</th><th>Median</th><th>Range (all repeats)</th><th>Run medians (run-to-run spread)</th><th>n</th></tr>{numtab}</table>
 <div class=n>1-min load per run: {e(json.dumps(res.get('run_loads') or [res['load']]))}</div>
 <div class=n>Gate on main, last {(res.get('main_log') or {}).get('runs')} runs: {e(json.dumps(res.get('main_log'), ensure_ascii=False))}<br>
+Infrastructure runs on main (no runner given; neither green nor red): {(res.get('main_log') or {}).get('infra', 0)}<br>
 Locale: {e(json.dumps(res.get('locale'), ensure_ascii=False))}<br>Owner check: {e(json.dumps(res['owner_check']))}</div>
 </body></html>
 """
@@ -1514,6 +1561,8 @@ def main():
     st = sub.add_parser("stream8", help="p33 streaming: 8 fake agents stream 20 MiB each into headless WebKit")
     st.add_argument("--no-build", action="store_true")
     st.add_argument("--out")
+    fp = sub.add_parser("fixprs", help="TR3 evidence: the last 10 merged fix pull requests and their red-first proof")
+    fp.add_argument("--prs", help='a file with the JSON of "gh pr list --json number,title,body,mergedAt" (default: ask gh)')
     a, rest = ap.parse_known_args()
     if a.cmd in ("accuracy", "waits", "record", "bottasks"):
         # accuracy.py's own options, --help too, in the order given: parse_known_args splits "--days 7" into
@@ -1523,7 +1572,8 @@ def main():
         ap.error("unrecognized arguments: " + " ".join(rest))
     {"run": run_cmd, "ops": ops_cmd, "dev": dev_cmd, "merge": merge_cmd, "check": check_cmd, "page": page_cmd,
      "tests": tests_cmd, "weigh": weigh_cmd, "accuracy": accuracy_cmd, "waits": waits_cmd,
-     "record": record_cmd, "bottasks": bottasks_cmd, "chatopen": chatopen_cmd, "stream8": stream8_cmd}[a.cmd](a)
+     "record": record_cmd, "bottasks": bottasks_cmd, "chatopen": chatopen_cmd, "stream8": stream8_cmd,
+     "fixprs": fixprs_cmd}[a.cmd](a)
 
 
 if __name__ == "__main__":

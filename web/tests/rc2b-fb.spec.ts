@@ -85,7 +85,8 @@ test('keymap_labels_say_the_verb: session and tab rows say create, go to or move
   for (const [id, title] of Object.entries(SAY_KO)) expect(ko[id], id).toBe(title);
   // No session or tab row is left in English; ticket 473 translated the per-session "Go to <name> (<project>)" rows too.
   // owner 11-21 (ticket 1035): a new string is English only until the one pass before the release; these rows wait for it.
-  const ENGLISH_UNTIL_1035 = ['session.new.worktree']; // ticket 1130 B-L1, src/i18n/areas/first-use-1123.ts (en only)
+  // session.new.worktree: src/i18n/areas/first-use-1123.ts; the coordinator rows: lead-rules.ts and turnover.ts (en only).
+  const ENGLISH_UNTIL_1035 = ['session.new.worktree', 'session.coordinate', 'session.handover', 'session.give-bot'];
   for (const [id, title] of Object.entries(ko)) expect(title, id).toMatch(ENGLISH_UNTIL_1035.includes(id) ? new RegExp(`^${en[id]}$`) : /[가-힣]/);
 });
 

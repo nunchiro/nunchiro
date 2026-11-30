@@ -24,6 +24,8 @@ const HEAD_MAX: usize = 16 * 1024;
 const LIVE_MAX: usize = 8;
 /// One request, head and body, is read within this or dropped.
 const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
+/// How long a refused request's unread rest is read away before the close (`refuse`).
+const LINGER: Duration = Duration::from_secs(1);
 /// Slack's replay window: a request whose signed timestamp is further from now is refused (docs.slack.dev).
 const SLACK_WINDOW_SECS: u64 = 300;
 /// Linear's replay window: a body whose `webhookTimestamp` (unix ms) is further from now is refused (Linear's docs).
@@ -135,11 +137,26 @@ fn answer_text(mut s: &TcpStream, status: &str, text: &str) {
     } else {
         "Content-Type: text/plain\r\n"
     };
-    let _ = write!(
-        s,
-        "HTTP/1.1 {status}\r\n{kind}Content-Length: {}\r\nConnection: close\r\n\r\n{text}",
-        text.len()
+    // One write: `write!` on the stream sends each piece on its own, and the system holds the later small pieces back.
+    let _ = s.write_all(
+        format!(
+            "HTTP/1.1 {status}\r\n{kind}Content-Length: {}\r\nConnection: close\r\n\r\n{text}",
+            text.len()
+        )
+        .as_bytes(),
     );
+}
+/// An answer given before the body is read. A close with the body still unread sends a reset, which drops the part
+/// of the answer not yet sent (the sender read only "HTTP/1.1 "); so the answer ends with a FIN and what is still
+/// coming is read away (at most `BODY_MAX`, for at most `LINGER`) before the close.
+fn refuse(s: &TcpStream, status: &str) {
+    answer(s, status);
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    let rest = Deadline {
+        stream: s,
+        until: std::time::Instant::now() + LINGER,
+    };
+    let _ = std::io::copy(&mut rest.take(BODY_MAX as u64), &mut std::io::sink());
 }
 
 fn serve(stream: TcpStream, registry: &Mutex<Sessions>, stopping: &AtomicBool, home: &Path) {
@@ -158,7 +175,7 @@ fn serve(stream: TcpStream, registry: &Mutex<Sessions>, stopping: &AtomicBool, h
             Ok(0) | Err(_) => return,
             Ok(_) if line == "\r\n" || line == "\n" => break,
             Ok(n) if head.iter().map(String::len).sum::<usize>() + n > HEAD_MAX => {
-                return answer(&stream, "431 Request Header Fields Too Large");
+                return refuse(&stream, "431 Request Header Fields Too Large");
             }
             Ok(_) => head.push(line.trim_end().to_string()),
         }
@@ -178,19 +195,19 @@ fn serve(stream: TcpStream, registry: &Mutex<Sessions>, stopping: &AtomicBool, h
         .strip_prefix("/hooks/")
         .filter(|n| crate::approval::valid_name(n))
     else {
-        return answer(&stream, "404 Not Found");
+        return refuse(&stream, "404 Not Found");
     };
     if method != "POST" {
-        return answer(&stream, "405 Method Not Allowed");
+        return refuse(&stream, "405 Method Not Allowed");
     }
     let Some((secret, provider)) = super::triggers::secret(home, name) else {
-        return answer(&stream, "404 Not Found");
+        return refuse(&stream, "404 Not Found");
     };
     let length = header("content-length")
         .and_then(|l| l.parse::<usize>().ok())
         .unwrap_or(0);
     if length > BODY_MAX {
-        return answer(&stream, "413 Payload Too Large");
+        return refuse(&stream, "413 Payload Too Large");
     }
     let mut body = vec![0; length];
     if reader.read_exact(&mut body).is_err() {

@@ -196,6 +196,15 @@ pub enum Reply {
     PrMerged {
         url: String,
     },
+    // The Issues tab: the open issues of the same repositories, unsorted; `hint` is the last repository's error.
+    IssueList {
+        issues: Vec<crate::pr::issues::Issue>,
+        hint: Option<String>,
+    },
+    // `PrView` of an issue link: the issue, and the local project whose `origin` is its repository (for a session).
+    IssueView {
+        issue: crate::pr::issues::IssueView,
+    },
     // `git_push`: how many commits went to which remote branch.
     GitPushed {
         pushed: u64,

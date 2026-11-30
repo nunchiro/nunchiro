@@ -117,7 +117,7 @@ impl Sessions {
             | Request::PrWatch { .. }
             | Request::PrFront { .. }
             | Request::PrView { .. } // V2.5-8/9: runs the user's gh; PrMerge merges as the user
-            | Request::PrList
+            | Request::PrList { .. }
             | Request::PrMerge { .. }
             | Request::PrBranch { .. } // ticket 373: runs the user's gh in a worktree folder
             | Request::GitPush { .. } // pushes as the user after the window's confirm

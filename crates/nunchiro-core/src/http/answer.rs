@@ -386,7 +386,7 @@ pub(super) fn off_loop(request: &Request) -> bool {
         request,
         Request::Plugin { .. }
             | Request::PrView { .. }
-            | Request::PrList
+            | Request::PrList { .. }
             | Request::PrMerge { .. }
             | Request::PrBranch { .. }
     )

@@ -354,6 +354,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     // v1b-11: `diff.open <path>` for other widgets; from the palette or a key it opens the list.
     { id: 'diff.open', title: t('settings.kbd.cmd.diff.open'), run: (path?: string) => (foldOf('diff') && fold.unfold(foldOf('diff')!), openDiff(path)) },
     { id: 'pr.list', title: t('prChecks.openList'), run: () => openPrList(t) }, // ticket 373: no chip or session needed
+    { id: 'issues.list', title: t('issues.openList'), run: () => openPrList(t, 'issues') }, // the open issues of the PR list's repositories
     // system4: the path and message menus hand their `data-menu-arg` here (a string: clipboard or opener only). Run without one (palette) they do nothing.
     { id: 'path.copy', title: t('shell.menu.pathCopy'), enabled: false, enabledFor: ({ arg }) => !!arg, run: (arg) => arg && void copyText(arg) },
     { id: 'path.reveal', title: t('shell.menu.pathReveal'), enabled: false, enabledFor: ({ arg }) => !!arg && arg.startsWith('/') && '__TAURI_INTERNALS__' in window, run: (arg) => arg && arg.startsWith('/') && '__TAURI_INTERNALS__' in window && void import('@tauri-apps/plugin-opener').then((o) => o.revealItemInDir(arg)).catch(() => {}) },

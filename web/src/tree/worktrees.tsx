@@ -21,7 +21,7 @@ import { openInEditor } from '../files/open'; // ticket 375
 import { basename, listedFact, listedName, type ListedWorktree, type WorktreeFact } from '../tree';
 import { agentState, noCheckout, type Session } from '../types';
 import { push as pushUndo } from '../undo/store';
-import type { SetupStatus } from '../approval/types';
+import { setupGate } from './setupGate';
 import { enT, plural, type T } from './state';
 import { sessionName } from '../Sidebar';
 import { askHand } from '../bots/bots';
@@ -107,9 +107,6 @@ export interface Worktrees {
   undo: () => void;
 }
 
-// Ticket 259: how often and how long start-an-agent asks whether the setup tab finished.
-const SETUP_POLL_MS = 1000;
-const SETUP_WAIT_MS = 30 * 60_000;
 const prNumber = (url: string) => Number(/\/pull\/(\d+)$/.exec(url)?.[1] ?? 0);
 
 /** The core's `text_slug` (worktree_clean.rs), for the preview: ASCII text is lowercase words joined by "-" (48 at most);
@@ -377,17 +374,7 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
       if (reply.session.state === 'running') onStarted?.(reply.session);
       return reply.session;
     },
-    setupGate: async (path, cancelled) => {
-      const until = Date.now() + SETUP_WAIT_MS;
-      for (;;) {
-        if (cancelled?.()) return false;
-        // An older core or a folder it does not know: nothing to wait for.
-        const agent = await core.request({ op: 'setup_status', path }).then((r) => (r as { status: SetupStatus }).status.agent, () => 'start' as const);
-        if (agent === 'start') return true;
-        if (agent === 'user' || Date.now() > until) return (say(t('setupScripts.agentLeft')), false);
-        await new Promise((r) => window.setTimeout(r, SETUP_POLL_MS));
-      }
-    },
+    setupGate: (path, cancelled) => setupGate(core, path, () => say(t('setupScripts.agentLeft')), cancelled),
     prompt: async (id, text) => {
       try { await core.request({ op: 'agent_prompt', id, text }); }
       // Even a refusal can follow text and Enter reaching the PTY before the final store write fails.

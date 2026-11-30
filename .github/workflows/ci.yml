@@ -132,10 +132,15 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo nextest archive --workspace --config-file scripts/nextest.toml --archive-file nextest-archive.tar.zst
       - run: cargo test --workspace --doc
+      # The stamped core that holder.rs core_swap_keeps_sessions_and_the_window installs over the running one: here every
+      # dependency is built, so only the nunchiro crate compiles; on a test runner it was a build from nothing (~4 min).
+      - run: NUNCHIRO_BUILD=2 cargo build --locked -p nunchiro && mkdir -p core-swap-stamped && cp target/debug/nunchiro core-swap-stamped/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nextest-archive
-          path: nextest-archive.tar.zst
+          path: |
+            nextest-archive.tar.zst
+            core-swap-stamped/nunchiro
           retention-days: 1
           compression-level: 0 # already zstd
 
@@ -160,11 +165,12 @@ jobs:
         with:
           name: nextest-archive
       - run: git config --global user.name ci && git config --global user.email ci@localhost
-      # holder.rs core_swap_keeps_sessions_and_the_window builds a stamped core with `cargo build --offline --locked`;
-      # the archive carries no crate sources, so the registry is filled here (ticket 1142).
-      - run: cargo fetch --locked
+      # The artifact drops the execute bit.
+      - run: chmod +x core-swap-stamped/nunchiro
       # Extracted over the checkout, so target/debug/nunchiro sits where the core tests look for it (tests/fixtures/cli.rs).
       - name: cargo nextest run (partition ${{ matrix.partition }}/${{ strategy.job-total }})
+        env:
+          NUNCHIRO_STAMPED_CORE: ${{ github.workspace }}/core-swap-stamped/nunchiro
         run: >-
           cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite
           --config-file scripts/nextest.toml --no-tests fail --test-threads 4 --partition count:${{ matrix.partition }}/${{ strategy.job-total }}

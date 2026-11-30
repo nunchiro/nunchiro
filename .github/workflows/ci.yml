@@ -21,6 +21,9 @@ on:
     types: [checks_requested]
   push:
     branches: [main]
+  # .github/workflows/auto-revert.yml starts it on a revert branch: a pull request opened with a workflow's token starts
+  # no run of its own. Every job runs, as on main.
+  workflow_dispatch:
 
 permissions:
   contents: read

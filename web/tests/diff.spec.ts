@@ -63,10 +63,11 @@ test('diff: lists exactly the changed and untracked files against the start comm
   await expect(first.locator('td.del.c')).toContainText('self.reap(pid)?;');
   await expect(first.locator('td.add.c')).toContainText('self.retire_group(pgid)?;');
   await shot(app, 'split');
-  // Read only: nothing in the widget stages or reverts. Ticket 373's one git button only asks an agent; a shell has none.
+  // Read only: nothing in the widget stages or reverts. The app's own Commit works in a terminal session too, but stays
+  // off on the default branch, which this fixture's session is on (git names it main or master per machine).
   await expect(dock.getByRole('button', { name: /stage|revert|accept|reject/i })).toHaveCount(0);
   await expect(dock.getByRole('button', { name: /commit/i })).toHaveAttribute('aria-disabled', 'true');
-  await expect(dock.getByRole('button', { name: /commit/i })).toHaveAttribute('data-tip', 'A terminal session has no agent to ask.');
+  await expect(dock.getByRole('button', { name: /commit/i })).toHaveAttribute('data-tip', /^Not available on the default branch \(\w+\)\. Work in a worktree\.$/);
 });
 
 test('diff: a session in a non-git folder shows an empty state, not an error', async ({ app, core }) => {

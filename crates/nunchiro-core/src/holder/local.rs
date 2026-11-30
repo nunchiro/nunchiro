@@ -340,13 +340,20 @@ impl Local {
         self.ring.clone()
     }
     pub fn alive(&mut self) -> Result<bool, String> {
+        self.alive_judging(group_has_no_live_members)
+    }
+    /// `no_live_members` as in `stop_judging`.
+    fn alive_judging(&mut self, no_live_members: impl FnMut(i32) -> bool) -> Result<bool, String> {
         if self.stopped {
             return Ok(false);
         }
         match ended(self.pid) {
             Ok(false) => Ok(true),
             Ok(true) => {
-                self.stop()?;
+                // The agent ended whatever the group's clean-up says: on a loaded host the look that tells Darwin's
+                // EPERM for a zombie leader from a live member can miss its bound, and that made an exit an error
+                // (the session then counted as failed). `stopped` is set, so later calls answer the same.
+                let _ = self.stop_judging(no_live_members);
                 Ok(false)
             }
             Err(e) => {
@@ -936,5 +943,21 @@ mod tests {
         assert_eq!(stopped, Ok(()));
         assert!(looks > 2);
         assert!(group_has_no_live_members(pgid));
+    }
+    #[test]
+    fn an_ended_agent_reads_ended_when_its_group_look_misses_its_bound() {
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args(["-c", "exit 3"]);
+        let mut pty = Local::spawn(command, &[], quiet()).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !crate::process::exited(pty.pid).unwrap() {
+            assert!(std::time::Instant::now() < until);
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // The unreaped zombie leader makes the group signal answer EPERM; a look that never confirms stands in for a
+        // `ps` too slow for its bound.
+        assert_eq!(pty.alive_judging(|_| false), Ok(false));
+        assert_eq!(pty.exit_code(), Some(3));
+        assert_eq!(pty.alive(), Ok(false));
     }
 }

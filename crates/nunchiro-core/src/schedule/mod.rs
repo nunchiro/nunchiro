@@ -918,6 +918,23 @@ pub(crate) fn key(path: &Path) -> Result<Vec<u8>, String> {
     Ok(key)
 }
 
+/// Data import (`export`): another home's schedules, each switched off and signed with this home's key, so nothing
+/// runs unattended until the owner turns it on here. The written file must load, or it is removed again.
+pub(crate) fn restore(home: &Path, bytes: &[u8]) -> Result<usize, String> {
+    let mut stored: Stored = serde_json::from_slice(bytes).map_err(|e| format!("{FILE}: {e}"))?;
+    let key = key(&home.join(KEY))?;
+    for e in &mut stored.schedules {
+        e.paused = true;
+        e.mac = mac_of(&key, e);
+    }
+    let path = home.join(FILE);
+    let bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
+    crate::store::atomic_write(&path, &bytes)?;
+    read(&path, &key).map(|all| all.len()).inspect_err(|_| {
+        let _ = std::fs::remove_file(&path);
+    })
+}
+
 fn read(path: &Path, key: &[u8]) -> Result<Vec<Entry>, String> {
     let Some(bytes) = read_file(path)? else {
         return Ok(vec![]);

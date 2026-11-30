@@ -417,19 +417,19 @@ fn a_seat_is_read_only_by_its_launch_and_a_resume_keeps_one_writer() {
     let place = home.join("p");
     let l = Ledger::open(&home);
     let (t, _) = l.make(&place, Some("lead"), "keys", &[], false, 1).unwrap();
-    l.seat_as(&t.id, "b1", "Builder", None, 2, &|_| true, false)
+    l.seat_as(&t.id, "b1", "Builder", None, 2, &|_| true, false, None)
         .unwrap();
     // A "review" name launched with no restriction is a second writer.
     assert!(
-        l.seat_as(&t.id, "r1", "review-keys", None, 3, &|_| true, false)
+        l.seat_as(&t.id, "r1", "review-keys", None, 3, &|_| true, false, None)
             .is_err()
     );
     let t = l
-        .seat_as(&t.id, "r2", "review-keys", None, 3, &|_| true, true)
+        .seat_as(&t.id, "r2", "review-keys", None, 3, &|_| true, true, None)
         .unwrap();
     assert_eq!(t.seats.iter().filter(|s| s.writes).count(), 1);
     // b1 ended and b2 writes now: b1's resume is refused; with b2 ended it may take its seat back.
-    l.seat_as(&t.id, "b2", "Builder", None, 4, &|s| s == "r2", false)
+    l.seat_as(&t.id, "b2", "Builder", None, 4, &|s| s == "r2", false, None)
         .unwrap();
     let no = l
         .resume_free(&["b1".into()], &|s| s == "b2", false)
@@ -457,7 +457,7 @@ fn a_seat_is_read_only_by_its_launch_and_a_resume_keeps_one_writer() {
         .unwrap();
     assert!(t.seats.iter().any(|s| s.session == "r3" && s.writes));
     // A run whose every seat was read-only resumes read-only (`Sessions::spawn` puts its args back); a writer does not.
-    l.seat_as(&t.id, "r4", "review-keys", None, 6, &|_| false, true)
+    l.seat_as(&t.id, "r4", "review-keys", None, 6, &|_| false, true, None)
         .unwrap();
     assert!(l.seats_read_only(&["r4".into()]));
     assert!(!l.seats_read_only(&["r3".into()]));
@@ -954,6 +954,8 @@ fn a_task_with_no_package_prints_as_before() {
             briefed: true,
             worktree: None,
             at: 1,
+            bot: None,
+            family: None,
             kind: None,
         }],
         told: vec![],
@@ -977,6 +979,9 @@ fn a_task_with_no_package_prints_as_before() {
         released: vec![],
         created: 1,
         updated: 2,
+        fixes: 0,
+        fixers: vec![],
+        kind: None,
     };
     let v = view(task, &|_| SeatNow::default(), vec![], "r");
     let before = "t3 [approved] Tax in cents\n  accept: tests pass\n  worktree: /p/w\n  seat: builder · Builder · tax (s1, ended)\n  review by Reviewer · tax: pass: fine\n    second\n";
@@ -1369,4 +1374,44 @@ fn the_coordinator_line_says_the_turn_budget_and_nothing_without_one() {
     };
     let line = ops::coordinator_line("nunchiro", &none, Path::new("/p"));
     assert!(!line.contains("turn budget"), "{line}");
+}
+
+/// A writer never reviews its own task: a reviewer seat that is the same bot as a writer seat is refused.
+#[test]
+fn a_bot_never_reviews_its_own_task() {
+    let seat = |session: &str, writes: bool, bot: Option<&str>| Seat {
+        session: session.into(),
+        name: session.into(),
+        role: if writes { "builder" } else { "reviewer" }.into(),
+        writes,
+        briefed: false,
+        worktree: None,
+        at: 1,
+        bot: bot.map(Into::into),
+        family: None,
+        kind: None,
+    };
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-ownwork-{}",
+        crate::store::new_id().unwrap()
+    ));
+    std::fs::create_dir_all(&home).unwrap();
+    let (mut t, _) = Ledger::open(&home)
+        .make(&home, None, "own", &[], false, 1)
+        .unwrap();
+    let core = crate::sessions::Sessions::open(&home).unwrap();
+    t.seats = vec![
+        seat("b", true, Some("mina")),
+        seat("r1", false, Some("mina")),
+        seat("r2", false, Some("ori")),
+    ];
+    assert!(super::record::own_work(&t, &t.seats[1], &core));
+    assert!(!super::record::own_work(&t, &t.seats[2], &core));
+    // A seat from before bots were recorded carries none: it is no bot's work.
+    assert!(!super::record::own_work(
+        &t,
+        &seat("r3", false, None),
+        &core
+    ));
+    let _ = std::fs::remove_dir_all(home);
 }

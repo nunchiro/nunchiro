@@ -477,7 +477,7 @@ const OWNER_KINDS: &[&str] = &[
     "setup",
     "codex_reset",
     "merge",
-    "role",
+    // "role": retired (m5 F2). A stored role proposal card is set aside on load, kept on disk and never shown.
     "goal",
     "schedule",
     "outward",
@@ -4547,3 +4547,6 @@ mod type_something_tests;
 
 #[cfg(test)]
 mod activity_tests;
+
+#[cfg(test)]
+mod retired_tests;

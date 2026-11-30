@@ -16,8 +16,12 @@ pub mod budget;
 mod coordinate;
 pub mod goal;
 mod ops;
+pub(crate) mod record;
 pub(crate) use ops::under;
-mod staff;
+mod defaults;
+mod staff; // a place's defaults and their serde helpers
+pub use defaults::{SAFETY_LIMIT, TURN_BUDGETS};
+use defaults::{budget_default, card, is_budget_default, is_card, is_on, on};
 mod writers; // one writer per task and the hidden safety limit
 pub(crate) use ops::*;
 use staff::known_account;
@@ -101,6 +105,13 @@ pub struct Task {
     pub released: Vec<String>,
     pub created: u64,
     pub updated: u64,
+    /// Reviews that asked for changes and the sessions that gave them (`record::fixed`); what it touched (`kind_of`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fixes: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 /// Ticket 1004: a task's check-ins. A check-in is a seat's turn that ended and was told to its lead (sessions/wake.rs).
@@ -366,6 +377,11 @@ pub struct Seat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<PathBuf>,
     pub at: u64,
+    /// The bot and model family the core knew the session as when it sat (`seated_as`), never the seat's own word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
     /// The seat's agent when it started (`seat_kind`); absent on a seat recorded before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<crate::api::AgentKind>,
@@ -467,6 +483,12 @@ pub struct Place {
     /// Read through `Ledger::coordinator_turn_budget`.
     #[serde(default = "budget_default", skip_serializing_if = "is_budget_default")]
     pub turn_budget: u32,
+    /// Percent of its context at which a coordinator hands over the same way (`turnover::CONTEXT_HANDOVERS`; 0 off).
+    #[serde(
+        default = "crate::team::turnover::context_default",
+        skip_serializing_if = "crate::team::turnover::is_context_default"
+    )]
+    pub context_handover: u32,
     /// A goal run's budget: percent of each account's week (`budget::RUN_BUDGETS`; 0 none). The user's alone.
     #[serde(
         default = "budget::run_default",
@@ -493,58 +515,6 @@ pub struct Place {
     /// The project's own test command (`judge_default`), for Settings' Judge row. Reply only: never stored or read.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub judge_found: Option<String>,
-}
-/// The choices of `Place.turn_budget` (0: no budget), and its default.
-pub const TURN_BUDGETS: [u32; 4] = [100, 150, 300, 0];
-const TURN_BUDGET: u32 = 150;
-fn budget_default() -> u32 {
-    TURN_BUDGET
-}
-fn is_budget_default(b: &u32) -> bool {
-    *b == TURN_BUDGET
-}
-fn card() -> String {
-    "card".into()
-}
-fn is_card(u: &String) -> bool {
-    u == "card"
-}
-/// The hidden safety limit: the live seats of one place (its tasks' seats and leads) past which no seat opens, the
-/// lead's nor the core's. A stop against runaway loops, not a speed setting: no user setting, no agent op. How much
-/// runs at once comes from one writer per task (`writer_free`).
-pub const SAFETY_LIMIT: usize = 16;
-fn on() -> bool {
-    true
-}
-fn is_on(auto: &bool) -> bool {
-    *auto
-}
-impl Default for Place {
-    fn default() -> Self {
-        Self {
-            way: "team".into(),
-            seats: "ask".into(),
-            auto: true,
-            account: None,
-            ask_merge: false,
-            ask_main: true,
-            coordinator: None,
-            coordinator_gone: None,
-            judge: None,
-            review_paths: vec![],
-            unattended: card(),
-            small_fixes: true,
-            one_heavy: false,
-            reviewer_family: true,
-            turn_budget: TURN_BUDGET,
-            run_budget: budget::run_default(),
-            day_budget: budget::day_default(),
-            day: None,
-            direction: None,
-            trusted: None,
-            judge_found: None,
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -858,6 +828,9 @@ impl Ledger {
                 released: vec![],
                 created: now,
                 updated: now,
+                fixes: 0,
+                fixers: vec![],
+                kind: None,
             };
             s.next += 1;
             s.tasks.push(task.clone());
@@ -1099,12 +1072,12 @@ impl Ledger {
         now: u64,
         live: &dyn Fn(&str) -> bool,
     ) -> Result<Task, String> {
-        self.seat_as(id, session, name, worktree, now, live, true)
+        self.seat_as(id, session, name, worktree, now, live, true, None)
     }
 
     /// Records a seat on a named task. Its name says its role ("Reviewer · tax", by the user's roles), but a seat
     /// counts as read-only only when its launch is (`read_only`, `roles::launched_read_only`): a name never dodges
-    /// one writer per task.
+    /// one writer per task. `known`: the bot and model family the core knows the session as (`Sessions::seat_bot`).
     #[allow(clippy::too_many_arguments)]
     pub fn seat_as(
         &self,
@@ -1115,12 +1088,17 @@ impl Ledger {
         now: u64,
         live: &dyn Fn(&str) -> bool,
         read_only: bool,
+        known: Option<(Option<String>, String)>,
     ) -> Result<Task, String> {
         let (role, writes) = crate::roles::of(self.file.parent().unwrap_or(Path::new("")), name);
         let writes = writes || !read_only;
         self.change(|s| {
-            // A session sits on one task.
-            for t in s.tasks.iter_mut().filter(|t| t.id != id) {
+            // A session sits on one open task; a closed task keeps its seats (its record: `team::track`).
+            for t in s
+                .tasks
+                .iter_mut()
+                .filter(|t| t.closed.is_none() && t.id != id)
+            {
                 t.seats.retain(|s| s.session != session);
             }
             let t = s
@@ -1152,6 +1130,8 @@ impl Ledger {
                 briefed: false,
                 worktree: worktree.map(Into::into),
                 at: now,
+                bot: known.as_ref().and_then(|k| k.0.clone()),
+                family: known.map(|k| k.1),
                 kind: None,
             });
             t.updated = now;
@@ -1237,24 +1217,6 @@ impl Ledger {
             }
             t.updated = now;
             Ok((true, true))
-        })
-    }
-
-    /// The review of what the worktrees hold now. A later review replaces it.
-    pub fn review(&self, id: &str, review: Review) -> Result<Task, String> {
-        self.change(|s| {
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            t.updated = review.at;
-            t.merge = None; // the yes was for the earlier review's files
-            t.review = Some(Review {
-                note: note(&review.note),
-                ..review
-            });
-            Ok((t.clone(), true))
         })
     }
 
@@ -1373,42 +1335,6 @@ impl Ledger {
                 }
                 _ => Ok(((), false)),
             }
-        })
-    }
-
-    pub fn close(&self, id: &str, how: &str, now: u64) -> Result<Task, String> {
-        self.change(|s| {
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id)
-                .ok_or_else(|| format!("no task {id}"))?;
-            if t.closed.is_some() {
-                return Ok((t.clone(), false));
-            }
-            t.closed = Some(Closed {
-                at: now,
-                how: how.into(),
-            });
-            t.updated = now;
-            let closed = t.clone();
-            // A task the core made for a new worktree, dropped before anyone sat on it, leaves no row (real-app look
-            // 11-17: a lead made its worktrees, then its own tasks, and the view read "2 dropped today").
-            if how == "dropped"
-                && closed.auto
-                // Its waiters read it as dropped and ask; gone, they would start as if it had landed.
-                && !s.tasks.iter().any(|w| w.closed.is_none() && w.after.contains(&closed.id))
-                && closed.seats.is_empty()
-                && closed.told.is_empty()
-                && closed.review.is_none()
-                // Ticket 1095: a package the lead filled keeps its task's row.
-                && self.file.parent().is_some_and(|home| {
-                    Packages::open(home).get(id).is_ok_and(|p| p.is_empty())
-                })
-            {
-                s.tasks.retain(|t| t.id != id);
-            }
-            Ok((closed, true))
         })
     }
 }

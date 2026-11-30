@@ -435,10 +435,11 @@ export function share<T>(prev: T[], next: T[]): T[] {
   return out.length === prev.length && out.every((x, i) => x === prev[i]) ? prev : out;
 }
 
-/** A start waiting for memory (pressure.rs `wait::Shown`): who asked (`you`, a `session` named `by`, a `schedule`), when (ms). */
-export type MemoryWaitEntry = { id: string; agent: string; project: string; asker: 'you' | 'session' | 'schedule'; by?: string; at: number };
+/** A start waiting for memory (pressure.rs `wait::Shown`): who asked (`you`, a `session` named `by`, a `schedule`), when (ms);
+ *  `why` `check`: it waits for a new agent version's delivery check instead (agent_canary/delivery.rs). */
+export type MemoryWaitEntry = { id: string; agent: string; project: string; asker: 'you' | 'session' | 'schedule'; by?: string; at: number; why?: 'memory' | 'check' };
 /** A waiting start that left by itself: `n` counts up; `mine`: the owner asked, so it opens as a background tab. */
-export type MemoryWaitNote = { n: number; agent: string; outcome: 'started' | 'dropped' | 'failed'; session?: string; mine: boolean; error?: string };
+export type MemoryWaitNote = { n: number; agent: string; outcome: 'started' | 'dropped' | 'failed'; session?: string; mine: boolean; error?: string; why?: 'memory' | 'check' };
 export type MemoryWait = { entries: MemoryWaitEntry[]; notes: MemoryWaitNote[] };
 
 export class CoreClient {

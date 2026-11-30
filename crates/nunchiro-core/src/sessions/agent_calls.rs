@@ -555,6 +555,29 @@ impl Sessions {
         }
         Ok(())
     }
+    /// A child started in a task's worktree takes its seat on that task, with the bot and model family the core knows
+    /// it as (`team::track`), in one write; none when no task uses the folder.
+    fn seat_child(
+        &self,
+        ledger: &crate::ledger::Ledger,
+        cwd: &Path,
+        child: &Session,
+        read_only: bool,
+    ) -> Option<Result<crate::ledger::Task, String>> {
+        let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+        let t = ledger.of_worktree(cwd)?;
+        let (now, label, known) = (queue::now_ms(), &child.label, self.seat_bot(&child.id));
+        Some(ledger.seat_as(
+            &t.id,
+            &child.id,
+            label,
+            Some(cwd),
+            now,
+            &live,
+            read_only,
+            known,
+        ))
+    }
     /// A start takes a staffing note (`take_staffed`) only from a session this core holds, the one that planned it: a
     /// caller the core does not hold (the user, an outside token, a session relayed from another Mac) never takes one.
     pub(super) fn start_takes_note(&self, task: &str, launch: &Launch, caller: &str) -> bool {
@@ -673,11 +696,7 @@ impl Sessions {
         }
         let mut child = self.start(launch)?;
         if let Some(cwd) = &seat_in {
-            let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
-            let seated = ledger.of_worktree(cwd).map(|t| {
-                let (now, label) = (queue::now_ms(), &child.label);
-                ledger.seat_as(&t.id, &child.id, label, Some(cwd), now, &live, read_only)
-            });
+            let seated = self.seat_child(&ledger, cwd, &child, read_only);
             match seated {
                 Some(Ok(task)) => {
                     if let Err(e) = ledger.seat_kind(&child.id, child.kind) {

@@ -90,7 +90,6 @@ export function plan(d: Decision, session: Session | undefined, t: T): Plan {
     if (d.owner?.type === 'approval' || d.owner?.type === 'setup' || d.owner?.type === 'stall') return { acts: [dismiss], terminal: [] }; // ticket 259: setup too; ticket 1004: a stalled task's card
     // Ticket 990 slice h: the yes keeps the chosen lessons first, so it is given only on the card in Decisions.
     if (d.owner?.type === 'merge') return { acts: [{ ...dismiss, label: t('notes.merge.notYet') }], terminal: [], note: t('notes.merge.onCard') };
-    if (d.owner?.type === 'role') return { acts: [{ ...dismiss, label: t('lead.roleCard.notNow') }], terminal: [], note: t('lead.roleCard.onCard') };
     // Ticket 993: the yes changes the schedules, so it is given only on the card, with the whole task to read first.
     if (d.owner?.type === 'schedule') return { acts: [d.owner.change === 'failed' ? dismiss : { ...dismiss, label: t('lead.roleCard.notNow') }], terminal: [], note: t('schedule.card.onCard') };
     // Ticket 1113: the yes closes another session, so it is given only on the card, with the reason to read first.

@@ -115,6 +115,8 @@ export function ProblemCard({ t, core, session, connected, onReplaced, onOpen }:
     folder_permission: null,
     holder_restart: null,
     set_aside: null,
+    // VC1: an agent version Nunchiro no longer reads right, or whose delivery check failed; the owner can trust it.
+    agent_changed: { label: t('err.trustVersion'), run: async () => void (await core.request({ op: 'problem_fix', id: '', fix: 'trust_version' })) },
     // A shell is started again by hand: a login tab's account folder is not on its row.
     unexpected: agent && !session?.side_chat ? { label: t('problem.restart'), run: fix('restart') } : null,
     // The app's page load starts the core again when it is not running (ensure_core) and reads a fresh window token.

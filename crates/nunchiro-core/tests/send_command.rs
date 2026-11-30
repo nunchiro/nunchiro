@@ -291,6 +291,29 @@ fn a_named_send_command_runs_only_through_its_outbox_card() {
     let folders = nunchiro_core::send_command::seat_folders(&home, Some(&alpha), &granted);
     let called = nunchiro_core::send_command::call(&line, None, &folders);
     assert!(called.is_ok(), "{called:?}");
+    // A later message naming the send command's folder does not grant it either.
+    let later = window(
+        &home,
+        json!({"op":"folder_offer","id":seat.id,"text":format!("Keep notes in {}/.", work.join("bin").display())}),
+    );
+    assert_eq!(later["Ok"]["folders"], json!([]), "{later}");
+    // Nor does a message naming the folder of a send command set in Settings.
+    fs::create_dir_all(work.join("tools")).unwrap();
+    let mail = work.join("tools/mail-out");
+    fs::write(&mail, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&mail, fs::Permissions::from_mode(0o755)).unwrap();
+    let settings_path = home.join("settings.json");
+    let mut settings: Value = fs::read(&settings_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| json!({}));
+    settings["features"][nunchiro_core::send_command::KEY] = json!([mail]);
+    fs::write(&settings_path, settings.to_string()).unwrap();
+    let set = window(
+        &home,
+        json!({"op":"folder_offer","id":seat.id,"text":format!("Keep notes in {}/.", work.join("tools").display())}),
+    );
+    assert_eq!(set["Ok"]["folders"], json!([]), "{set}");
     // Now its run without a card is refused with the way to stage it; the hook stages nothing itself.
     assert_eq!(hook("ask", &line), "deny");
     assert!(cards().is_empty());

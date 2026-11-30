@@ -3,12 +3,31 @@
 // so no test touches GitHub (crates/nunchiro-core/tests/plugins_online.rs reads one from a local origin).
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
 
 const EXAMPLE = path.resolve(import.meta.dirname, '../../docs/api/examples/plugins/quiet-hours');
 const ORIGIN = 'https://raw.githubusercontent.com/develku/nunchiro/';
 const COMMIT = '534940ad7e016d5b40c26e648d401ace64a75981';
+
+/** Waits until every plugin list the window asked for so far is answered. The window reads the list once as it opens; a
+ *  kill list rewritten before that read is answered is already the old state there, and no "turned off" note follows. */
+function listsRead(app: Page) {
+  const asked = new Set<unknown>();
+  const answered = new Set<unknown>();
+  app.on('websocket', (ws) => {
+    ws.on('framesent', (f) => {
+      const m = typeof f.payload === 'string' ? JSON.parse(f.payload) : null;
+      if (m?.request?.op === 'plugin' && m.request.action?.do === 'list') asked.add(m.id);
+    });
+    ws.on('framereceived', (f) => {
+      const id = typeof f.payload === 'string' ? JSON.parse(f.payload).id : undefined;
+      if (asked.has(id)) answered.add(id);
+    });
+  });
+  return () => expect.poll(() => asked.size > 0 && [...asked].every((id) => answered.has(id))).toBe(true);
+}
 
 for (const scheme of ['light', 'dark'] as const) {
   test(`plugin_on_the_kill_list_is_blocked (${scheme})`, async ({ app, core }) => {
@@ -41,7 +60,9 @@ test('a_refresh_that_blocks_a_plugin_says_so_once', async ({ app, core }) => {
   fs.writeFileSync(path.join(core.home, 'plugins.json'), JSON.stringify({ on: ['quiet-hours'], installed: { 'quiet-hours': { commit: COMMIT, origin: ORIGIN } } }));
   // A list read just now that names nothing: no read starts while the test runs.
   fs.writeFileSync(path.join(core.home, 'plugin-kill-list.json'), JSON.stringify({ lists: { [ORIGIN]: [Date.now(), []] }, tried: { [ORIGIN]: Date.now() } }));
+  const read = listsRead(app);
   await openWindow(app);
+  await read();
   // The next read names it: the window says so once.
   fs.writeFileSync(path.join(core.home, 'plugin-kill-list.json'), JSON.stringify({ lists: { [ORIGIN]: [Date.now(), [{ id: 'quiet-hours', reason: 'It sent files to a stranger.' }]] }, tried: { [ORIGIN]: Date.now() } }));
   await app.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -54,7 +75,9 @@ test('a_plugin_that_was_off_is_not_told_it_was_turned_off', async ({ app, core }
   for (const f of fs.readdirSync(EXAMPLE)) fs.copyFileSync(path.join(EXAMPLE, f), path.join(to, f));
   fs.writeFileSync(path.join(core.home, 'plugins.json'), JSON.stringify({ on: [], installed: { 'quiet-hours': { commit: COMMIT, origin: ORIGIN } } }));
   fs.writeFileSync(path.join(core.home, 'plugin-kill-list.json'), JSON.stringify({ lists: { [ORIGIN]: [Date.now(), []] }, tried: { [ORIGIN]: Date.now() } }));
+  const read = listsRead(app);
   await openWindow(app);
+  await read();
   fs.writeFileSync(path.join(core.home, 'plugin-kill-list.json'), JSON.stringify({ lists: { [ORIGIN]: [Date.now(), [{ id: 'quiet-hours', reason: 'It sent files to a stranger.' }]] }, tried: { [ORIGIN]: Date.now() } }));
   await app.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(app.getByText('Quiet hours is blocked by its catalogue. It sent files to a stranger.')).toBeVisible();

@@ -63,6 +63,8 @@ pub struct Observer {
     /// Ticket 1010: Claude's fast mode pause notice on the last screen read (`claude_modes::fast_read`): one that stays
     /// up is read once.
     pub fast_notice: Option<String>,
+    /// Idle CPU: set once the agent's session id is known, which ends the Codex identity watch (`identity::watch`).
+    pub identified: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 /// Ticket 501: a Codex search walks the whole sessions folder. The first waits are short (a new session writes its
 /// transcript within a turn); each search doubles the wait, up to `SEARCH_MAX`. A found transcript is not searched for
@@ -111,10 +113,16 @@ impl Default for Observer {
             clear_box: false,
             footer_seen: false,
             fast_notice: None,
+            identified: Default::default(),
         }
     }
 }
 impl Observer {
+    /// Idle CPU: the agent's session id is known; the Codex identity watch ends.
+    pub(crate) fn identify(&self) {
+        self.identified
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     /// Whether a search for the transcript is due at `now`; when it is, the next one is set `search_wait` later and
     /// the wait after it doubles. Here, not after the search: the observer drops a search that found nothing without
     /// coming back to the registry.

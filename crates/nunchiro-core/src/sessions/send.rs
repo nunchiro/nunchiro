@@ -9,6 +9,11 @@ pub(super) fn typed_error(error: String, uncertain: bool) -> String {
         error
     }
 }
+/// The agents whose input box the core follows: keys or words typed there by hand mark it edited (`Input::edited`)
+/// until the owner's Enter, and a dropped prompt is never pasted behind them.
+pub(super) fn hand_edits(kind: AgentKind) -> bool {
+    matches!(kind, AgentKind::Claude | AgentKind::Codex)
+}
 impl Sessions {
     /// Ticket 1059: the Context widget's Show breakdown types /context through the send queue, as the user's own text
     /// (sender `user`; delivery.rs refuses it to a session token, and `check_agent` refuses the op to one).

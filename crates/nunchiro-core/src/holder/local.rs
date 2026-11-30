@@ -353,7 +353,12 @@ impl Local {
                 // The agent ended whatever the group's clean-up says: on a loaded host the look that tells Darwin's
                 // EPERM for a zombie leader from a live member can miss its bound, and that made an exit an error
                 // (the session then counted as failed). `stopped` is set, so later calls answer the same.
-                let _ = self.stop_judging(no_live_members);
+                if let Err(e) = self.stop_judging(no_live_members) {
+                    eprintln!(
+                        "holder: agent {} ended; its group {} clean-up unconfirmed: {e}",
+                        self.pid, self.pgid
+                    );
+                }
                 Ok(false)
             }
             Err(e) => {
@@ -956,6 +961,11 @@ mod tests {
         }
         // The unreaped zombie leader makes the group signal answer EPERM; a look that never confirms stands in for a
         // `ps` too slow for its bound.
+        assert_eq!(unsafe { libc::killpg(pty.pgid, 0) }, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::EPERM)
+        );
         assert_eq!(pty.alive_judging(|_| false), Ok(false));
         assert_eq!(pty.exit_code(), Some(3));
         assert_eq!(pty.alive(), Ok(false));

@@ -105,6 +105,7 @@ class Fixture:
         for m in ("crates/nunchiro/Cargo.toml", "crates/nunchiro-core/Cargo.toml", "app/src-tauri/Cargo.toml"):
             put(os.path.join(self.repo, m), "[package]\n")
         put(os.path.join(self.repo, "pnpm-lock.yaml"), "")
+        put(os.path.join(self.repo, "CHANGELOG.md"), "# Changelog\n\n## 0.1.0\n\n- First pre-release.\n")
         put(os.path.join(self.repo, ".gitignore"), ".scratch/\n")
         git(self.repo, "init", "-q")
         git(self.repo, "add", "-A")
@@ -123,10 +124,10 @@ class Fixture:
                    STUB_TARGET=os.path.join(self.repo, ".scratch", "release", "target"),
                    REAL_GIT=shutil.which("git"))
         self.env = env
-        self.dest = os.path.join(self.repo, ".scratch", "release", "prerelease")
+        self.dest = os.path.join(self.repo, ".scratch", "release", "release")
 
     def run(self, *args):
-        return subprocess.run(["sh", "scripts/build-release.sh", "prerelease", *args], cwd=self.repo, env=self.env,
+        return subprocess.run(["sh", "scripts/build-release.sh", "release", *args], cwd=self.repo, env=self.env,
                               capture_output=True, text=True, timeout=120)
 
     def log(self):
@@ -271,6 +272,16 @@ class FailClosed(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("pnpm --version: exit 24: version-failed", r.stderr)
         self.assertEqual(self.signed_or_uploaded(fx.log()), [])
+
+    def test_prerelease_publish_is_refused(self):
+        """The app reads only the latest release, so a GitHub pre-release would reach nobody: refused before any build."""
+        fx = Fixture()
+        self.addCleanup(fx.close)
+        r = subprocess.run(["sh", "scripts/build-release.sh", "prerelease", "--publish"], cwd=fx.repo, env=fx.env,
+                           capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("a prerelease build is not published", r.stderr + r.stdout)
+        self.assertFalse(any(l.startswith(("cargo build", "gh release")) for l in fx.log()), fx.log())
 
     def test_shellcheck_clean(self):
         """Security review: SC2115 at the DMG cleanup; both release scripts stay ShellCheck clean."""

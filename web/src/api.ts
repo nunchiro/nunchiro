@@ -342,6 +342,7 @@ export interface PrBranch {
 /** V2.5-9: one row of the PR list (`Item`). */
 /** The PR dialog's Issues tab (pr/issues.rs `Issue`): an open issue of a repository the PR list shows. Outside text. */
 export interface IssueItem {
+  source: 'github' | 'gitlab';
   repo: string;
   number: number;
   title: string;
@@ -353,6 +354,7 @@ export interface IssueItem {
 }
 /** pr/issues.rs `IssueView`; `project`: the known project whose origin is this repository, for a session on it. */
 export interface IssueView {
+  source: 'github' | 'gitlab';
   repo: string;
   number: number;
   title: string;

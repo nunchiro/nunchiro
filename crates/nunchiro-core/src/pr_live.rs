@@ -28,6 +28,7 @@ pub const BACKOFF: Duration = Duration::from_secs(300);
 /// focus edge and a window kept in front would otherwise never re-check it.
 pub const RECHECK_CLOSED: Duration = Duration::from_secs(600);
 const GH: &str = "gh";
+const GLAB: &str = "glab";
 const HOST: &str = "github.com";
 const PULL_HEAD: &str = "https://github.com/";
 /// shortcut: PRs past this many per repository are not polled; raise it if someone pins more.
@@ -255,19 +256,20 @@ fn gh_output_in(
     args: &[String],
     timeout: Duration,
 ) -> Result<std::process::Output, String> {
-    gh_output_with(dir, env, args, timeout, None)
+    gh_output_with(GH, dir, env, args, timeout, None)
 }
 /// `gh_output_in` with `input` on gh's stdin (`--body-file -`).
 fn gh_output_with(
+    cli: &str,
     dir: Option<&Path>,
     env: &[(OsString, OsString)],
     args: &[String],
     timeout: Duration,
     input: Option<Vec<u8>>,
 ) -> Result<std::process::Output, String> {
-    let program = crate::process::resolve_program(GH, crate::process::env_path(env));
+    let program = crate::process::resolve_program(cli, crate::process::env_path(env));
     let mut c = crate::process::command(program);
-    std::os::unix::process::CommandExt::arg0(&mut c, GH); // argv[0] stays the bare name
+    std::os::unix::process::CommandExt::arg0(&mut c, cli); // argv[0] stays the bare name
     if let Some(dir) = dir {
         c.current_dir(dir);
     }
@@ -280,6 +282,12 @@ fn gh_output_with(
         .env("GH_TELEMETRY", "0")
         .env("NO_COLOR", "1")
         .stdin(Stdio::null());
+    if cli == GLAB {
+        // glab's own: no prompt, no update check, and its usage telemetry off as gh's.
+        c.env("GLAB_NO_PROMPT", "1")
+            .env("GLAB_CHECK_UPDATE", "false")
+            .env("GLAB_SEND_TELEMETRY", "false");
+    }
     match input {
         Some(bytes) => crate::process::output_with_input(c, timeout, bytes),
         None => crate::process::output(c, timeout),
@@ -307,7 +315,7 @@ pub(crate) fn run_gh_with(
     input: Option<Vec<u8>>,
 ) -> Result<Vec<u8>, String> {
     let env = shared().env.clone();
-    let out = gh_output_with(dir, &env, args, timeout, input).map_err(|e| {
+    let out = gh_output_with(GH, dir, &env, args, timeout, input).map_err(|e| {
         if e.contains("os error 2") {
             "gh was not found on PATH; the PR view needs the GitHub CLI.".to_string()
         } else {
@@ -322,6 +330,26 @@ pub(crate) fn run_gh_with(
         return Err("gh is not logged in; run `gh auth login` in a terminal.".into());
     }
     Err(format!("gh failed: {}", crate::logs::excerpt(&err)))
+}
+
+/// `run_gh` for `glab` (the Issues tab's GitLab source): stdout, or the error text.
+pub(crate) fn run_glab(args: &[String], timeout: Duration) -> Result<Vec<u8>, String> {
+    let env = shared().env.clone();
+    let out = gh_output_with(GLAB, None, &env, args, timeout, None).map_err(|e| {
+        if e.contains("os error 2") {
+            "glab was not found on PATH; GitLab issues need the GitLab CLI.".to_string()
+        } else {
+            e
+        }
+    })?;
+    if out.status.success() {
+        return Ok(out.stdout);
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    if err.contains("glab auth login") {
+        return Err("glab is not logged in; run `glab auth login` in a terminal.".into());
+    }
+    Err(format!("glab failed: {}", crate::logs::excerpt(&err)))
 }
 
 /// V2.5-8/9: the rebuilt link when `url` is a pull link the poller would accept.

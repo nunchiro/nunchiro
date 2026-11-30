@@ -693,6 +693,51 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     assert!(saved["Err"].is_null(), "{saved}");
     let roles = raw(&home, owner, json!({"op":"role","operation":"list"}));
     assert_eq!(roles["Ok"]["roles"].as_array().unwrap().len(), 4, "{roles}");
+    // Lead structure m5 F3: the Digest. Only the user moves a kind between a card and the Digest; a lead is refused
+    // (and reads no Digest: only the user and the Home lead do). The user's switch holds.
+    for ask in [
+        json!({"operation":"digest-group","text":"suggestions digest"}),
+        json!({"operation":"digest-shows","text":"off"}),
+        json!({"operation":"daily","text":"0"}),
+    ] {
+        let r = task(&lead, ask.clone());
+        assert!(r["Err"].is_string(), "{ask}: {r}");
+    }
+    let refused = task(
+        &lead,
+        json!({"operation":"digest-group","text":"stalls card"}),
+    );
+    assert!(
+        refused["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("only the user moves a kind between a card and the Digest")),
+        "{refused}"
+    );
+    let daily = task(owner, json!({"operation":"daily","text":"0"}));
+    assert_eq!(
+        daily["Ok"]["digest"]["modes"]["suggestions"], "digest",
+        "{daily}"
+    );
+    let set = task(
+        owner,
+        json!({"operation":"digest-group","text":"suggestions card"}),
+    );
+    assert_eq!(set["Ok"]["digest"]["modes"]["suggestions"], "card", "{set}");
+    assert!(
+        task(
+            owner,
+            json!({"operation":"digest-group","text":"outbox digest"})
+        )["Err"]
+            .is_string()
+    );
+    let set = task(
+        owner,
+        json!({"operation":"digest-group","text":"suggestions digest"}),
+    );
+    assert_eq!(
+        set["Ok"]["digest"]["modes"]["suggestions"], "digest",
+        "{set}"
+    );
     // Lead structure m5 F4: no seat number to set or to ask for. `cap` and `ask-cap` are gone for the lead and the user
     // alike, no card comes, and the place carries no cap.
     for (token, ask) in [

@@ -1,5 +1,6 @@
 use super::wait::REPLY_WAIT;
 use super::*;
+use std::time::Instant;
 
 /// Q9 en-a-J5-1: a connection thread that panics leaves no count behind, so a stop's wait still ends.
 #[test]

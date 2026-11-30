@@ -477,3 +477,71 @@ fn the_push_url_key_holds_no_password() {
     );
     assert_ne!(shown(&r.work()).key, a);
 }
+
+/// The Commit form's Commit: every change (new, changed, deleted) goes into one commit with the form's message, on the
+/// head the form showed; the folder's pre-commit hook runs and its refusal is a sentence.
+#[test]
+fn commit_takes_every_change_with_the_forms_message() {
+    let r = Repo::new("commit");
+    let w = r.work();
+    git(&w, &["config", "user.name", "t"]);
+    git(&w, &["config", "user.email", "t@example.com"]);
+    fs::write(w.join("kept.txt"), "one\n").unwrap();
+    git(&w, &["add", "kept.txt"]);
+    git(&w, &["commit", "-q", "-m", "add kept"]);
+    git(&w, &["checkout", "-q", "-b", "lexer-fix"]);
+    fs::write(w.join("kept.txt"), "two\n").unwrap();
+    fs::write(w.join("new.txt"), "new\n").unwrap();
+    let head = r.head();
+    let message = "Stop the lexer at the end\n\nIt read past the last byte.";
+    let (commit, subject) = git_write::commit(&w, message, &head).unwrap();
+    assert_eq!(commit, r.head());
+    assert_eq!(subject, "Stop the lexer at the end");
+    assert_eq!(git(&w, &["log", "-1", "--format=%B"]), message);
+    assert_eq!(git(&w, &["status", "--porcelain"]), "");
+    assert_eq!(
+        git(&w, &["show", "--name-only", "--format=", "HEAD"]),
+        "kept.txt\nnew.txt"
+    );
+    // Nothing left to commit, a stale head, an empty subject: refused, nothing made.
+    let now = r.head();
+    let e = git_write::commit(&w, "again", &now).unwrap_err();
+    assert!(e.starts_with("not committed: there are no changes"), "{e}");
+    fs::write(w.join("new.txt"), "newer\n").unwrap();
+    let e = git_write::commit(&w, "again", &head).unwrap_err();
+    assert!(e.starts_with("nothing was sent: the branch changed"), "{e}");
+    let e = git_write::commit(&w, "\nbody only", &now).unwrap_err();
+    assert!(e.starts_with("not committed: the first line"), "{e}");
+    let e = git_write::commit(&w, "bell\u{7}", &now).unwrap_err();
+    assert!(e.starts_with("not committed: the message"), "{e}");
+    // A failing pre-commit hook: the sentence with the hook's own line under it, HEAD unchanged.
+    hook(
+        &w.join(".git/hooks"),
+        "pre-commit",
+        "#!/bin/sh\necho 'lint failed' >&2\nexit 1\n",
+    );
+    let e = git_write::commit(&w, "Newer", &now).unwrap_err();
+    assert!(e.starts_with("not committed: git commit failed"), "{e}");
+    assert!(e.contains("lint failed"), "{e}");
+    assert_eq!(r.head(), now);
+}
+
+#[test]
+fn commit_refuses_the_default_branch_and_a_detached_head() {
+    let r = Repo::new("commit-default");
+    let w = r.work();
+    fs::write(w.join("a.txt"), "a\n").unwrap();
+    let head = r.head();
+    let e = git_write::commit(&w, "On main", &head).unwrap_err();
+    assert!(
+        e.starts_with("not committed: this is the default branch"),
+        "{e}"
+    );
+    git(&w, &["checkout", "-q", "--detach"]);
+    let e = git_write::commit(&w, "Detached", &head).unwrap_err();
+    assert!(
+        e.starts_with("not committed: HEAD is not on a branch"),
+        "{e}"
+    );
+    assert_eq!(r.head(), head);
+}

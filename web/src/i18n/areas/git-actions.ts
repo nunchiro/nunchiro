@@ -88,6 +88,16 @@ declare module '../index' {
     'gitActions.err.nothing': true;
     'gitActions.err.failed': true;
     'gitActions.err.failed.todo': true;
+    'gitActions.label.askCommit': true;
+    'gitActions.label.askCommitPush': true;
+    'gitActions.label.askCommitPushPr': true;
+    'gitActions.commit.message': true;
+    'gitActions.commit.all': true;
+    'gitActions.commit.going': true;
+    'gitActions.commit.done': true;
+    'gitActions.err.commitNothing': true;
+    'gitActions.err.commitIdentity': true;
+    'gitActions.err.commitFailed': true;
   }
 }
 
@@ -178,6 +188,16 @@ export const en = {
   'gitActions.ai.claudeOnly': "Write with AI runs in Claude sessions only for now.",
   'gitActions.err.url': "Nothing was sent: the push URL of {remote} changed after this was shown. Look again.",
   'gitActions.linked': "Linked from {agent}'s output",
+  'gitActions.label.askCommit': "Ask {agent} to commit",
+  'gitActions.label.askCommitPush': "Ask {agent} to commit & push",
+  'gitActions.label.askCommitPushPr': "Ask {agent} to commit, push & open PR",
+  'gitActions.commit.message': "Commit message",
+  'gitActions.commit.all': "Commits every change in this folder, new files too.",
+  'gitActions.commit.going': "Committing…",
+  'gitActions.commit.done': "Committed {commit}: {subject}",
+  'gitActions.err.commitNothing': "Not committed: there are no changes to commit.",
+  'gitActions.err.commitIdentity': "Not committed: git needs your name and email. Set user.name and user.email with git config.",
+  'gitActions.err.commitFailed': "Not committed.",
 };
 export const ko = {
   'gitActions.label.commit': '커밋',

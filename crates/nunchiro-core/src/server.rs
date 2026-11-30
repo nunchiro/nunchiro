@@ -616,7 +616,7 @@ pub(crate) fn remote_from_owner(
             | Request::PrDraft { .. }
             | Request::PrCreate { .. }
             | Request::PrWrite { .. }
-            | Request::PrWriteCancel { .. }
+            | Request::PrWriteCancel { .. } | Request::GitCommit { .. } // commits in this Mac's folder
             | Request::FilesList { .. }
             | Request::FileRead { .. }
             | Request::FileWrite { .. } // ticket 820: a write on this Mac only

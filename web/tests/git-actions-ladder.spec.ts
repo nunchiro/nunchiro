@@ -1,6 +1,6 @@
 // Ticket 373 round 2: the Diff git button's ladder as a table, from facts to label, prompt and disabled reason. Pure, no page.
 import { expect, test } from '@playwright/test';
-import { gitAction, ladder, type Ask, type GitFacts } from '../src/diff/gitAction';
+import { appAction, gitAction, ladder, type Ask, type GitFacts } from '../src/diff/gitAction';
 import type { Key } from '../src/i18n';
 import type { Session } from '../src/types';
 
@@ -57,4 +57,15 @@ test('git_actions_session: each disabled reason sends nothing', () => {
   ];
   for (const [name, s, g, label, why] of rows) expect(gitAction(s, g, false), name).toEqual({ label, ask: null, why });
   expect(gitAction(session(), dirty, false)).toEqual({ label: L('commitPushPr'), ask: 'commit_push_pr' });
+});
+
+test('git_actions_app: every commit rung is the app\'s Commit; the default branch stays off', () => {
+  const commit = { label: L('commit'), ask: 'commit' };
+  for (const f of [{ dirty: true }, { dirty: true, gh: false }, { dirty: true, has_remote: false }, { dirty: true, upstream_unknown: true }]) expect(appAction(facts(f), false), JSON.stringify(f)).toEqual(commit);
+  expect(appAction(facts({ dirty: true }), true)).toEqual(commit);
+  // A commit needs no push remote and no head (an unborn branch).
+  expect(appAction(facts({ dirty: true, push_to: null, head: null }), false)).toEqual(commit);
+  expect(appAction(facts({ dirty: true, is_default: true, branch: 'main' }), false)).toEqual({ label: L('commit'), ask: null, why: W('defaultBranch') });
+  expect(appAction(facts({ dirty: true, branch: null }), false)).toBeNull();
+  expect(appAction(facts({ upstream: true, behind: 1 }), false)).toBeNull();
 });

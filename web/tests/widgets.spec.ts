@@ -23,6 +23,8 @@ function widget(core: Core, name: string, script: string, extra = '') {
   fs.writeFileSync(path.join(dir, 'run.sh'), script);
   return dir;
 }
+/** Where a widget's run writes `$NUNCHIRO_CACHE/marker`: its cache lives under the home, outside its approved folder. */
+const marker = (core: Core, name: string) => path.join(core.home, 'cache/widgets', name, 'marker');
 function allow(core: Core, name: string) {
   core.run(['widget', 'allow', name, '--read']);
 }
@@ -60,14 +62,14 @@ test('gallery lists user widgets, hot-reloads a new folder within 1 s and marks 
 });
 
 test('setting off: a placed widget says so and nothing spawns', async ({ app, core }) => {
-  const dir = widget(core, 'demo', 'echo ran > "$NUNCHIRO_CACHE/marker"\n');
+  widget(core, 'demo', 'echo ran > "$NUNCHIRO_CACHE/marker"\n');
   allow(core, 'demo');
   await open(app, core);
   await layout(app, core, 'split right widget:demo --zone terminal');
   await expect(view(app, 'demo')).toContainText('script widgets are off; turn on in Settings › Layout › Script widgets');
   await expect(view(app, 'demo').getByRole('button', { name: 'Open setting' })).toBeVisible(); // ticket 872
   await app.waitForTimeout(1500);
-  expect(fs.existsSync(path.join(dir, 'cache/marker'))).toBe(false);
+  expect(fs.existsSync(marker(core, 'demo'))).toBe(false);
 });
 
 test('first use opens the permission sheet; after Allow it runs and shows text as text', async ({ app, core }) => {
@@ -79,13 +81,13 @@ test('first use opens the permission sheet; after Allow it runs and shows text a
   await expect(sheet).toBeVisible();
   await expect(sheet.locator('[data-field="command"]')).toHaveText('/bin/sh run.sh');
   await expect(view(app, 'demo')).toContainText('not allowed yet');
-  expect(fs.existsSync(path.join(dir, 'cache/marker'))).toBe(false);
+  expect(fs.existsSync(marker(core, 'demo'))).toBe(false);
   await shot(app, 'permission-sheet');
   await sheet.getByRole('button', { name: 'Allow read only' }).click();
   const out = view(app, 'demo').locator('.uw-text');
   await expect(out).toHaveText('빨강 🎉 <b>not bold</b>\n');
   await expect(view(app, 'demo').locator('b', { hasText: 'not bold' })).toHaveCount(0);
-  expect(fs.existsSync(path.join(dir, 'cache/marker'))).toBe(true);
+  expect(fs.existsSync(marker(core, 'demo'))).toBe(true);
   await shot(app, 'text-output', view(app, 'demo'));
   // A change asks again: nothing runs until it is reviewed.
   fs.writeFileSync(path.join(dir, 'run.sh'), 'echo changed\n');
@@ -133,7 +135,7 @@ test('a missing or deleted widget shows a placeholder where it is placed', async
 
 test('a hidden placement (an inactive tab) does not run until shown', async ({ app, core }) => {
   await enable(core);
-  const dir = widget(core, 'demo', 'echo ran > "$NUNCHIRO_CACHE/marker"\necho visible\n');
+  widget(core, 'demo', 'echo ran > "$NUNCHIRO_CACHE/marker"\necho visible\n');
   allow(core, 'demo');
   // The widget is the second tab of the terminal zone; the terminal tab shows.
   fs.writeFileSync(
@@ -143,10 +145,10 @@ test('a hidden placement (an inactive tab) does not run until shown', async ({ a
   await open(app, core);
   await expect(app.getByRole('tab', { name: 'demo' })).toBeVisible();
   await app.waitForTimeout(2000);
-  expect(fs.existsSync(path.join(dir, 'cache/marker'))).toBe(false);
+  expect(fs.existsSync(marker(core, 'demo'))).toBe(false);
   await app.getByRole('tab', { name: 'demo' }).click();
   await expect(view(app, 'demo').locator('.uw-text')).toHaveText('visible\n');
-  expect(fs.existsSync(path.join(dir, 'cache/marker'))).toBe(true);
+  expect(fs.existsSync(marker(core, 'demo'))).toBe(true);
 });
 
 test('the timeout and the posix_spawn limit show on the widget', async ({ app, core }) => {

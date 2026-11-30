@@ -206,6 +206,25 @@ Claude, Codex, OS), `settings.json` (known keys only; unknown keys and token-lik
 `status.json` (state files, including a set-aside one, and whether each holder process is alive). Redaction matches
 known secret shapes and registered tokens, so read the bundle before sharing it.
 
+### `nunchiro export <file>`
+Writes your own data to one new JSON file (0600; an existing file is never written over): the sessions and their names,
+the tree of projects and the layout, schedules, the rules in force (`ledger.json`), accepted notes, the bots' souls and
+memory (`team/`) and the decisions record (`project-notes/`). It reads files only and works with the core running or
+stopped. Tokens, account sign-ins and their folders, signing keys, webhook secrets, approvals, open cards and settings
+stay home; `left_out` in the file names each one with why, and every other file of the home as runtime state. Words
+shaped like a secret in every carried file but the tree and layout are replaced with `[redacted:…]` and counted in `masked`. A session row loses
+its account, its live record (session token hash, holder), the permission mode it ran in and what only a running
+session has; a running one is written
+as resumable (or exited when it has no conversation).
+
+### `nunchiro import <file>`
+Writes an export into a fresh home (`NUNCHIRO_HOME` set to a new folder): it refuses a home that already holds any of the
+carried files, any path an export does not carry, and a home a core runs on, and holds the core's lock while the files
+land. Every file is cleaned again as an export cleans it (a hand-made file is never trusted), each file is held
+to the export's size limit, and a failed import removes every path it made but the core's lock file. Schedules are signed again with the new home's key and come in switched off; sign in to your accounts again.
+Imported bot memory lines read as `from: unknown`, since this core did not write them. Past conversations of `claude`
+and `codex` come in through first-run Import instead.
+
 ## Accounts
 
 ### `nunchiro account list [--json]`
@@ -250,6 +269,12 @@ reviewers, remote (`--machine`) callers and ACP sessions stay on their own accou
 default. Run outside a session it is your own switch; run from inside a session, `on` puts a card in the Decisions
 widget and waits for your yes, and `off` is refused.
 
+### `nunchiro account version-check on|off`
+
+Whether the core checks a new Claude Code or Codex version with one short turn of its own on your default account
+(on by default; see New agent versions under Agents). Stored as `agents.version_check_turn` in `settings.json`
+`features`, by the same owner-only write as `leads-any`.
+
 ## Agents
 
 An `<agent>` is a session id or label. A label that matches two sessions is refused as ambiguous; use the id.
@@ -271,6 +296,21 @@ with what it asks in `pending`, and stderr says `agent_blocked: ...`. Per verb:
 
 `nunchiro agent` alone, or any agent verb with `--help` among its options (before `--`), prints every agent and room
 verb's usage and exits 0; it starts nothing and sends nothing.
+
+New agent versions: when the core first sees a Claude Code or Codex version, seats that sessions start on it wait
+until a typed message is seen to land, Enter to submit it and its turn end to be read. The core checks this itself
+once per version: it starts one session on your default account in a throwaway folder under `$NUNCHIRO_HOME/canary`,
+at the lightest level through launch arguments (Claude `--model haiku --tools "" --strict-mcp-config
+--permission-mode manual`, so none of your MCP servers or connectors and never Skip permissions; Codex low effort, a
+read-only sandbox and that folder trusted for this run only), types `Reply with the single word ok. Use no tools.`,
+reads the three steps, closes the session and removes the folder. One line goes to the Home room, such as `Checked
+Claude Code 2.1.400: delivery ok`. A step not seen there is a failure: the agent-version card names it and the
+seats keep waiting (Start anyway, or Trust this version on the card). No answer in 5 minutes leaves the check to the
+first message one of your sessions gets on that version; a core that stops during the turn writes no line and closes
+the turn's session when it starts again. Claude records the temporary folder's trust in its own config and keeps a
+transcript of the turn, as it does for Home folders. The version is recorded in `agent-canary.json` (the last 8 per
+agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off` turns this turn off; the seats then wait
+for your own session's first message. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
 
 ### `nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
@@ -1021,6 +1061,10 @@ and `progress.md`) are the only files of the project a clean check (the automati
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
   card for the owner's Start (`card`), or the run starts at once and the direction is its report (`act`).
 - `turn-budget 100|150|300|none` (150) is stored now and used from the next update (the coordinator turnover).
+- `context-handover 70|80|90|none` (80): once the coordinator has used that share of its context (as Claude Code and
+  Codex report it), between turns, with no merge card waiting in the place, Nunchiro says so in the room and runs the
+  same turnover: it asks for the handoff note, checks it, and a fresh session takes over with the tasks and workers.
+  At most once in four hours per place.
 - `run-budget 10|25|50|none` (25) and `day-budget 20|40|none` (40): how much of each account's week one goal run, and
   everything in this project in one local day, may use. They count the weekly share each account reports (Claude's
   status line; Codex's own records, read when the window reads usage and every few minutes while a Codex agent runs),
@@ -1113,10 +1157,9 @@ again, and the coordinator hears it. The window's design-first line has the same
 The notes this session reads: about the user, its role's, and its project's (the owner's shell: every note). Notes
 are lessons the user accepted; only the user keeps, edits and removes them (the merge card, Settings > Notes).
 
-### `nunchiro role list | propose "<name>"`
-`nunchiro role list` prints the user's roles (Builder and Reviewer exist with no setup).
-`nunchiro role propose "<name>" --job "<what it does>" --why "<what you counted>" [--kind claude|codex] [--model M] [--reviews]`
-is for a place's lead: the user is asked on a card, and only a yes adds the role.
+### `nunchiro role list`
+`nunchiro role list` prints the user's roles (Builder and Reviewer exist with no setup). A role is a label on a
+Builder or Reviewer seat that only the user adds, in Settings; a lead's proposal of a new role is retired.
 
 ### `nunchiro bot offer "<name>" --job "<one sentence>" --why "<what you counted>"`
 For a bot's own session (the seat of a teammate, a lead included): when the same kind of work keeps coming back and
@@ -1567,6 +1610,13 @@ Nunchiro reads and starts it; an older Nunchiro starts no one-project entry.
 `~/.claude`. For Codex, copy the file by hand into the skills folder of your own Codex setup.
 
 ## Skills
+
+### `nunchiro skill get nunchiro [--file <name>] [--full]`
+Prints a reference file of the `nunchiro` skill compiled into this binary: `dialogs.md` by default, one file with
+`--file` (`dialogs.md`, `workers.md`, `widgets.md`, `browser.md`; any other name is refused), or every file with
+`--full`. The skill every Claude session loads stays short (what Nunchiro adds to each agent's context is kept under
+4 KB) and names these files for an agent to read when its task needs one. The user's folder
+`$NUNCHIRO_HOME/skills/nunchiro/` overrides a file by name, as for orchestration below. Needs no core.
 
 ### `nunchiro skill get orchestration [--file <name>] [--full]`
 Prints the orchestration guide compiled into this binary: `guide.md` by default, one file with `--file`

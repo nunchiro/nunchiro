@@ -139,6 +139,7 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
         ("small-fixes", "off"),
         ("reviewer-family", "off"),
         ("turn-budget", "none"),
+        ("context-handover", "none"),
         ("run-budget", "50"),
         ("day-budget", "none"),
         ("playbook-file", ""),
@@ -188,6 +189,27 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
             .as_str()
             .is_some_and(|e| e.contains("10, 25 or 50")),
         "{wrong}"
+    );
+    // The context handover: 80 by default, the listed shares only, and the user's choice written.
+    assert_eq!(place()["context_handover"], Value::Null, "80 by default");
+    assert_eq!(
+        user("context-handover", "70")["Ok"]["place"]["context_handover"],
+        json!(70)
+    );
+    let odd = task(
+        owner,
+        json!({"operation":"context-handover","project":proj,"text":"75"}),
+    );
+    assert!(
+        odd["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("70, 80 or 90")),
+        "{odd}"
+    );
+    assert!(
+        fs::read_to_string(proj.join(".nunchiro/playbook.toml"))
+            .unwrap()
+            .contains("coordinator_context_handover = 70")
     );
     // "Reviewer from another model family" is on by default, and the user's off is kept and written.
     assert_eq!(place()["reviewer_family"], Value::Null, "on by default");

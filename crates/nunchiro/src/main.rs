@@ -27,7 +27,7 @@ mod worktree;
 use nunchiro_core::{
     accounts::{SignedIn, agent_name},
     api::*,
-    server,
+    export, server,
 };
 use std::{
     env,
@@ -111,13 +111,12 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let home = home()?;
-    // v1a-06
-    if args.first().map(String::as_str) == Some("machine") {
-        return machine::run(&home, &args[1..]);
-    }
-    // v2-1a: a session's PTY holder, started by the core (internal).
-    if args.first().map(String::as_str) == Some("hold") {
-        return nunchiro_core::holder::main(&home, &args[1..]);
+    // v1a-06 machine, v2-1a hold (a session's PTY holder, internal); export and import need no core.
+    match args.first().map(String::as_str) {
+        Some("machine") => return machine::run(&home, &args[1..]),
+        Some("hold") => return nunchiro_core::holder::main(&home, &args[1..]),
+        Some(v @ ("export" | "import")) => return export::run(&home, v, &args[1..]),
+        _ => {}
     }
     if args == ["serve"] && env::var_os("NUNCHIRO_MACHINE").is_none() {
         let user_home = env::var_os("HOME").map(PathBuf::from);
@@ -139,12 +138,11 @@ fn run() -> Result<(), String> {
             "nunchiro serve [stop [--yes]]\nnunchiro serve status [--json]\nnunchiro session start --kind claude|codex|shell --project DIR [--worktree] [--label TEXT] [--model MODEL] [--effort LEVEL] [--resume ID] [--account LABEL] [--env KEY=VALUE]... [-- ARGS...]\nnunchiro session start --agent acp:NAME --project DIR [--worktree] [--label TEXT] [--resume ID]\nnunchiro session list|read|send-text|send-keys|close|label|resize\nnunchiro snapshot --json\nnunchiro widget new NAME\nnunchiro widget allow NAME --read|--act\nnunchiro permission-answers on|off [--project DIR]\nNUNCHIRO_HOME defaults to ~/.nunchiro (a debug build: nunchiro-home beside its binary); settings.json supports disable_hook_injection and worktrees_dir.\nread emits JSON byte replay; send-text writes exact text, send-keys enter submits.\nWaiting detection, queue and HTTP are reserved for later tickets."
         );
         println!(
-            "nunchiro agent start|prompt|send|wait|read|get|list|send-keys|cancel|ask|reply|check\nnunchiro events [--project DIR] [--since ID]\nnunchiro agent thread read THREAD\nnunchiro worktree create|open|list|remove\nnunchiro layout <command> (see nunchiro layout --help)\nnunchiro session open --project DIR -- COMMAND\nnunchiro serve restart\nnunchiro serve update\nnunchiro diagnose\nnunchiro account list [--json]\nnunchiro account codex-reset [--reason TEXT] [--account ID] [--yes]\nnunchiro account leads-any on|off\nnunchiro browser open|goto|snapshot|click|fill|select|press|scroll|tabs|tab|handoff ARGS (inside a session)"
+            "nunchiro agent start|prompt|send|wait|read|get|list|send-keys|cancel|ask|reply|check\nnunchiro events [--project DIR] [--since ID]\nnunchiro agent thread read THREAD\nnunchiro worktree create|open|list|remove\nnunchiro layout <command> (see nunchiro layout --help)\nnunchiro session open --project DIR -- COMMAND\nnunchiro serve restart\nnunchiro serve update\nnunchiro diagnose\nnunchiro account list [--json]\nnunchiro account codex-reset [--reason TEXT] [--account ID] [--yes]\nnunchiro account leads-any on|off\nnunchiro account version-check on|off\nnunchiro browser open|goto|snapshot|click|fill|select|press|scroll|tabs|tab|handoff ARGS (inside a session)"
         );
         println!(
-            "nunchiro --machine <m> ...\nnunchiro machine status [<label>]\nnunchiro --version\nnunchiro hold <session-id> (internal: a session's PTY holder, started by the core)"
-        ); // v1a-06, v2-1a
-        println!("nunchiro skill get orchestration [--file NAME] [--full]"); // V2.5-31
+            "nunchiro --machine <m> ...\nnunchiro machine status [<label>]\nnunchiro --version\nnunchiro hold <session-id> (internal: a session's PTY holder, started by the core)\nnunchiro export FILE (your data, never tokens or sign-ins)\nnunchiro import FILE (into a fresh home)\nnunchiro skill get nunchiro [--file NAME] [--full]\nnunchiro skill get orchestration [--file NAME] [--full]"
+        ); // v1a-06, v2-1a, V2.5-31
         println!(
             "nunchiro mcp -- a stdio MCP server: the agent, worktree and room verbs as tools\nnunchiro token create --scope read|supervised|full|trigger [--project DIR] [--expires 30m|12h|7d]\nnunchiro token list|revoke [--json] [ID]\nnunchiro api schema -- the local API as JSON Schema (docs/api.md)\nnunchiro plugin new|check|list|on|off|allow|run|remove|catalog|install ARGS (docs/plugins.md)\nnunchiro trigger add|provider|list|fire|pause|resume|remove|propose ARGS (docs/triggers.md)"
         ); // ticket 573
@@ -300,10 +298,10 @@ fn run() -> Result<(), String> {
     if args.first().map(String::as_str) == Some("outbox") {
         return outbox::run(&home, &args[1..]);
     }
-    // Ticket 990 slice i: the user's roles; a lead proposes one on a card.
+    // Ticket 990 slice i: the user's roles (m5 F2: a lead's proposal of a new one is retired).
     if args.first().map(String::as_str) == Some("role") {
-        let usage = "usage: nunchiro role list | propose \"<name>\" --job \"<what it does>\" --why \"<what you counted>\" [--kind claude|codex] [--model M] [--reviews]";
-        let mut request = Request::Role {
+        let usage = "usage: nunchiro role list";
+        let request = Request::Role {
             operation: args.get(1).cloned().unwrap_or_default(),
             role: None,
             name: None,
@@ -311,52 +309,10 @@ fn run() -> Result<(), String> {
         };
         match args.get(1).map(String::as_str) {
             Some("list") if args.len() == 2 => {}
-            Some("propose") => {
-                let name = args.get(2).ok_or(usage)?.clone();
-                let (mut job, mut why, mut kind, mut model, mut writes) =
-                    (String::new(), None, AgentKind::Claude, None, true);
-                let mut words = args[3..].iter();
-                while let Some(word) = words.next() {
-                    let mut value = || words.next().cloned().ok_or(usage);
-                    match word.as_str() {
-                        "--job" => job = value()?,
-                        "--why" => why = Some(value()?),
-                        "--model" => model = Some(value()?),
-                        "--reviews" => writes = false,
-                        "--kind" => {
-                            kind = match value()?.as_str() {
-                                "claude" => AgentKind::Claude,
-                                "codex" => AgentKind::Codex,
-                                _ => return Err(usage.into()),
-                            }
-                        }
-                        _ => return Err(usage.into()),
-                    }
-                }
-                request = Request::Role {
-                    operation: "propose".into(),
-                    role: Some(nunchiro_core::roles::Role {
-                        name,
-                        job,
-                        kind,
-                        model,
-                        effort: None,
-                        writes,
-                    }),
-                    name: None,
-                    why,
-                };
-            }
             _ => return Err(usage.into()),
         }
-        let proposed = args.get(1).map(String::as_str) == Some("propose");
         ensure_core(&home)?;
         match call(&home, request)? {
-            Reply::Roles { .. } if proposed => {
-                println!(
-                    "The user is asked on a card. End your turn; the answer arrives as a room message."
-                )
-            }
             Reply::Roles { roles } => {
                 for r in roles {
                     let does = if r.writes {
@@ -1331,6 +1287,9 @@ fn account(home: &Path, args: &[String]) -> Result<(), String> {
     if args.first().map(String::as_str) == Some("leads-any") {
         return leads_any(home, &args[1..]);
     }
+    if args.first().map(String::as_str) == Some("version-check") {
+        return version_check(home, &args[1..]);
+    }
     let json = match args {
         [list] if list == "list" => false,
         [list, flag] if list == "list" && flag == "--json" => true,
@@ -1359,27 +1318,43 @@ fn account(home: &Path, args: &[String]) -> Result<(), String> {
 /// Owner 2026-11-25: `nunchiro account leads-any on|off`, "Leads may use any of my accounts". The owner's write; from
 /// inside a session `on` waits for the owner's card and `off` is refused (the core's owner-only settings write).
 fn leads_any(home: &Path, args: &[String]) -> Result<(), String> {
-    let on = match args {
-        [w] if w == "on" => true,
-        [w] if w == "off" => false,
-        _ => return Err("usage: nunchiro account leads-any on|off".into()),
-    };
+    let on = on_off(args, "usage: nunchiro account leads-any on|off")?;
+    let value = on.then_some(serde_json::Value::Bool(true));
+    let said = "leads may use any of your accounts";
+    owner_switch(home, nunchiro_core::accounts::LEADS_ANY, value, said, on)
+}
+/// VC1: `nunchiro account version-check on|off`, the core's own delivery turn on your default account when a new
+/// Claude Code or Codex version appears (on unless set off).
+fn version_check(home: &Path, args: &[String]) -> Result<(), String> {
+    let on = on_off(args, "usage: nunchiro account version-check on|off")?;
+    let value = (!on).then_some(serde_json::Value::Bool(false));
+    let said = "new agent versions checked on your default account";
+    owner_switch(home, "agents.version_check_turn", value, said, on)
+}
+fn on_off(args: &[String], usage: &str) -> Result<bool, String> {
+    match args {
+        [w] if w == "on" => Ok(true),
+        [w] if w == "off" => Ok(false),
+        _ => Err(usage.into()),
+    }
+}
+/// One owner-only `features` switch (`None` removes the key, its default).
+fn owner_switch(
+    home: &Path,
+    key: &str,
+    value: Option<serde_json::Value>,
+    said: &str,
+    on: bool,
+) -> Result<(), String> {
     ensure_core(home)?;
-    let value = if on {
-        serde_json::Value::Bool(true)
-    } else {
-        serde_json::Value::Null
-    };
+    let value = value.unwrap_or(serde_json::Value::Null);
     let patch = LifetimePatch {
-        features: Some([(nunchiro_core::accounts::LEADS_ANY.to_string(), value)].into()),
+        features: Some([(key.to_string(), value)].into()),
         ..Default::default()
     };
     match call(home, Request::QuitSettings { patch })? {
         Reply::Waiting { .. } => println!("{WAITING}"),
-        Reply::QuitSettings { .. } => println!(
-            "leads may use any of your accounts: {}",
-            if on { "on" } else { "off" }
-        ),
+        Reply::QuitSettings { .. } => println!("{said}: {}", if on { "on" } else { "off" }),
         _ => return Err("unexpected reply".into()),
     }
     Ok(())

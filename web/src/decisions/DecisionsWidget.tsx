@@ -17,7 +17,6 @@ import { NightTidyCard } from '../bots/NightTidyCard';
 import type { CoreClient } from '../api';
 import { MergeCard } from '../notes/MergeCard';
 import { DesignAsk, RoadmapCard } from '../projectnotes/NotesCards'; // lead structure F5
-import { RoleCard } from '../lead/RoleCard';
 import { BotOfferCard } from '../bots/BotOfferCard';
 import { GoalCard } from '../lead/GoalCard';
 import { OutboxCard } from '../lead/OutboxCard';
@@ -288,7 +287,6 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const resets = owner.filter((d) => d.owner?.type === 'codex_reset');
   const merges = owner.filter((d) => d.owner?.type === 'merge');
   const byId = withResumed(new Map(sessions.map((s) => [s.id, s])), sessions); // a merge card filed before its lead's Resume
-  const roles = owner.filter((d) => d.owner?.type === 'role');
   const offers = owner.filter((d) => d.owner?.type === 'bot');
   const proposed = owner.filter((d) => d.owner?.type === 'trigger');
   const goals = owner.filter((d) => d.owner?.type === 'goal');
@@ -308,9 +306,6 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           {count > 0 && <p className="dw-count">{t('decisions.waiting', { count })}</p>}
           {merges.map((d) => (
             <MergeCard key={d.id} d={d} core={core} onAnswer={onAnswer} t={t} who={((s) => s && whoOf(s))(byId.get(d.session_id))} />
-          ))}
-          {roles.map((d) => (
-            <RoleCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
           ))}
           {offers.map((d) => (
             <BotOfferCard key={d.id} d={d} home={home} onAnswer={onAnswer} t={t} />

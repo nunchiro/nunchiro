@@ -1,0 +1,4 @@
+# GitHub Pages builds this folder with its default Jekyll setup (.github/workflows/docs-site.yml).
+title: Nunchiro
+description: A Mac app for working with coding agents.
+theme: jekyll-theme-primer

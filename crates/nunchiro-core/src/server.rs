@@ -196,6 +196,15 @@ pub fn serve_recording(home: &Path) -> Result<(), String> {
     serve_with(home, true)
 }
 
+/// Each tick, off the registry lock: what starts work of its own.
+fn off_lock_watches(sessions: &Arc<Mutex<Sessions>>) {
+    // Ticket 1002 lane 2: an Outbox card past its undo time wakes the Home lead to send it, off the lock.
+    crate::team::wake_goals(sessions);
+    // A coordinator past its turn budget hands over, on a thread of its own.
+    crate::team::turnover::watch(sessions);
+    // VC1: a new agent version's own delivery turn, on a thread of its own.
+    crate::agent_canary::turn_watch(sessions);
+}
 fn serve_with(home: &Path, record: bool) -> Result<(), String> {
     let sock = home.join("core.sock");
     let len = sock.as_os_str().len();
@@ -230,6 +239,9 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
         .ok();
     crate::accounts::check_own_rows_soon(home); // the Reviewer's family pick reads them (never in tests)
     let result = serve_locked(home);
+    // Here, not in serve_locked: its early `?` returns would skip it. A status command still running (a hung
+    // one) would outlive the core in its own process group.
+    crate::accounts::stop_probes();
     if let Err(e) = &result {
         eprintln!("core stopped: {e}");
     }
@@ -390,10 +402,7 @@ fn serve_locked(home: &Path) -> Result<(), String> {
                 }
                 registry.scrollback_pending()
             };
-            // Ticket 1002 lane 2: an Outbox card past its undo time wakes the Home lead to send it, off the lock.
-            crate::team::wake_goals(&sessions);
-            // A coordinator past its turn budget hands over, on a thread of its own.
-            crate::team::turnover::watch(&sessions);
+            off_lock_watches(&sessions);
             // V1A-74 follow-up: exited sessions' scrollback is masked and written on its own thread, off the
             // registry lock and off this loop, so neither accepts nor the next tick wait for it.
             if pending && !draining.swap(true, Ordering::SeqCst) {

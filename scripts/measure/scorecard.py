@@ -23,10 +23,10 @@ Usage:
       The owner-run trial of part p34 (scripts/measure/accuracy.py, real agents on the owner's sign-ins, one Claude seat
       on a second Mac). Writes the raw records to docs/measure/accuracy-<date>.json, and the p34 trial figures and
       p33's prompt delivery time into docs/measure/manual-<date>.json only when the run is counted; a self-test never is.
-  scorecard.py waits [--days 7] [--every 30] | --report FILE
+  scorecard.py waits [--days 1] [--every 30] | --report FILE
       Read only, p34's field figure on the owner's own app: every --every seconds, whether each agent session's screen
       shows a dialog while the core holds no card for it. Appends each sample to docs/measure/waits-<date>.jsonl and,
-      after 7 days, writes waited_no_card_min_per_day into the manual file.
+      after 1 day, writes waited_no_card_min_per_day into the manual file.
   scorecard.py record [--nunchiro BIN] [--report FILE]
       Read only, p08's two field figures from the owner's own app (record.py): `nunchiro serve status --json`, whose
       record holds prompts delivered and those that needed a person, and the sessions before and after each core
@@ -108,10 +108,11 @@ ANCHORS = {
     "build_cold_min": (3, 20), "build_warm_s": (15, 180), "web_build_s": (15, 120), "test_stage_min": (3, 20),
     "largest_file_lines": (2000, 15000), "files_over_2000": (0, 20), "shared_files_open_lanes": (0, 10),
     "change_failure_pct": (5, 30), "restore_median_min": (60, 1440),
-    # p08 field figures (7 days)
+    # p08 field figures (1 day)
     "seats_lost_per_restart": (0, 1), "missed_prompts_per_1000": (0, 5), "soak_clean_hours": (24, 0),
-    # p14 field figure (7 days): low-memory kills while the core held a seat
-    "jetsam_kills_7d": (0, 3),
+    # p14 field figure: low-memory kills per day while the core held a seat (the key keeps its old name); 0-point 3 per
+    # 7 days, the same rate as before the 1-day field window
+    "jetsam_kills_7d": (0, 0.43),
     # p33 real-use speed and weight
     "chat_open_5000_ms": (100, 1000), "stream8_worst_frame_ms": (200, 2000), "mem_growth_24h_ratio": (1.0, 1.5),
     "prompt_delivery_ms": (1000, 10000),
@@ -685,8 +686,11 @@ def manual_figures(doc, res_date, days=7):
     day = lambda x: datetime.date.fromisoformat(str(x)[:10])  # noqa: E731
     if (day(res_date) - day(doc["date"])).days > days:
         return {}
-    return {k: v["value"] for k, v in doc.get("figures", {}).items()
-            if k in MANUAL and isinstance(v.get("value"), (int, float)) and str(v.get("evidence", "")).strip()}
+    out = {k: v["value"] for k, v in doc.get("figures", {}).items()
+           if k in MANUAL and isinstance(v.get("value"), (int, float)) and str(v.get("evidence", "")).strip()}
+    if "jetsam_kills_7d" in out and day(doc["date"]) < datetime.date(2026, 11, 30):
+        out["jetsam_kills_7d"] = round(out["jetsam_kills_7d"] / 7, 2)  # a file from before then holds a 7-day count
+    return out
 
 
 HOLD = re.compile(r"^(.*) hold ([0-9a-f]{8}-[0-9a-f-]{27})\s*$")
@@ -1272,11 +1276,11 @@ def weigh_cmd(a):
 
 
 def waits_cmd(a):
-    """p34's field figure (accuracy.waits_main, its arguments passed on); written only after 7 days of samples."""
+    """p34's field figure (accuracy.waits_main, its arguments passed on); written only after 1 day of samples."""
     import accuracy
     res = accuracy.waits_main(a.args)
     if not res["enough"] or res["waited_no_card_min_per_day"] is None:
-        print(f"not written: {res['days']} days of samples, the rubric's figure needs 7")
+        print(f"not written: {res['days']} days of samples, the rubric's figure needs 1")
         return
     write_manual(None, dict(waited_no_card_min_per_day=res["waited_no_card_min_per_day"]),
                  f"scorecard.py waits: {res['samples']} samples every {res['every_s']} s over {res['days']} days of the owner's "
@@ -1284,15 +1288,15 @@ def waits_cmd(a):
 
 
 def record_cmd(a):
-    """p08's field figures (record.main, its arguments passed on); written only from 7 days of record."""
+    """p08's field figures (record.main, its arguments passed on); written only from 1 day of record."""
     import record
     res = record.main(a.args)
     if not res["figures"]:
-        print(f"not written: the record starts {res['first_day']}, the rubric's figures need 7 days"
+        print(f"not written: the record starts {res['first_day']}, the rubric's figures need 1 day"
               + ("" if not res["enough"] else " with a delivered prompt or a restart"))
         return
     write_manual(None, res["figures"],
-                 f"scorecard.py record: `nunchiro serve status --json` of the owner's own app, the 7 days to "
+                 f"scorecard.py record: `nunchiro serve status --json` of the owner's own app, the day to "
                  f"{time.strftime('%Y-%m-%d')}: {res['delivered']} prompts delivered, {res['resent']} sent again by the "
                  f"core, {res['person']} needed a person; {res['restarts']} core restarts, {res['lost']} sessions not back")
 

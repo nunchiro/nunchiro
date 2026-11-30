@@ -53,14 +53,6 @@ impl Sessions {
             let id = meta.artifacts.as_deref().unwrap_or(&meta.id);
             unloaded(fs::canonicalize(home.join("artifacts").join(id)).ok()?)
         }
-        /// Look 11-17 C7: the Home folder the core made for Home teammates, when the session runs in it and it holds
-        /// nothing Claude would load: Claude's folder-trust question about it is the core's to answer.
-        fn own_home(home: &Path, meta: &crate::api::Session) -> Option<PathBuf> {
-            let folder = crate::team::Team::open(home).home();
-            (fs::canonicalize(&meta.cwd).ok()? == folder)
-                .then_some(folder)
-                .and_then(unloaded)
-        }
         fn unloaded(folder: PathBuf) -> Option<PathBuf> {
             [
                 ".claude",
@@ -147,7 +139,7 @@ impl Sessions {
                     && !text.contains("Adding a new directory");
                 let adding = starting && text.contains("Adding a new directory") || trusting;
                 let folder = if trusting {
-                    own_home(&self.home, &entry.meta)
+                    own_home(&self.home, &entry.meta).and_then(unloaded)
                 } else {
                     adding
                         .then(|| own_artifacts(&self.home, &entry.meta))
@@ -604,4 +596,13 @@ pub(super) fn auto_title(prompt: &str) -> Option<String> {
         "{}…",
         words.trim_end_matches([' ', ',', '.', ':', ';'])
     ))
+}
+
+/// Look 11-17 C7: the Home folder the core made for Home teammates, when the session runs in it (and, checked by the
+/// caller, it holds nothing Claude would load): Claude's folder-trust question about it is the core's to answer. VC1:
+/// so is the throwaway folder of the agent canary's own turn.
+fn own_home(home: &Path, meta: &crate::api::Session) -> Option<PathBuf> {
+    let cwd = fs::canonicalize(&meta.cwd).ok()?;
+    let canary = crate::agent_canary::turn_folder(home, &cwd);
+    (canary || cwd == crate::team::Team::open(home).home()).then_some(cwd)
 }

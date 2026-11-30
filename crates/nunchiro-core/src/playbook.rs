@@ -44,6 +44,9 @@ struct Rules {
     /// 0: none.
     #[serde(skip_serializing_if = "Option::is_none")]
     coordinator_turn_budget: Option<u32>,
+    /// Percent of the coordinator's context; 0: off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coordinator_context_handover: Option<u32>,
     /// Percent of each account's week; 0: none.
     #[serde(skip_serializing_if = "Option::is_none")]
     goal_run_budget: Option<u8>,
@@ -65,6 +68,7 @@ fn rules_of(p: &Place) -> Rules {
         seats: Some(p.seats.clone()),
         live_seats: None,
         coordinator_turn_budget: Some(p.turn_budget),
+        coordinator_context_handover: Some(p.context_handover),
         goal_run_budget: Some(p.run_budget),
         daily_budget: Some(p.day_budget),
     }
@@ -75,7 +79,7 @@ pub(crate) fn render(p: &Place) -> String {
     format!(
         "# How this place works (Settings > Team > How this place works). Only you change these rules.\n\
          # An edit made here outside Settings comes to Decisions first; until you say yes the old rules hold.\n\
-         # judge: absent is the project's test command, \"\" is none. coordinator_turn_budget, goal_run_budget and daily_budget: 0 is none.\n\n{}",
+         # judge: absent is the project's test command, \"\" is none. coordinator_turn_budget, coordinator_context_handover, goal_run_budget and daily_budget: 0 is none.\n\n{}",
         toml::to_string(&rules_of(p)).unwrap_or_default()
     )
 }
@@ -109,6 +113,10 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
             "turn-budget",
             if v == 0 { "none".into() } else { v.to_string() },
         )?;
+    }
+    if let Some(v) = r.coordinator_context_handover {
+        let v = if v == 0 { "none".into() } else { v.to_string() };
+        set("context-handover", v)?;
     }
     let share = |v: u8| if v == 0 { "none".into() } else { v.to_string() };
     if let Some(v) = r.goal_run_budget {

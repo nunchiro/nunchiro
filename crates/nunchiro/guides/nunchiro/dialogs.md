@@ -1,0 +1,23 @@
+# Nunchiro: dialogs, permission prompts and questions
+
+A new worker can open a dialog before it accepts a prompt (folder trust, hook review). `agent prompt` is refused with
+`agent_blocked` while one is open. A session token may answer a dialog with Esc (deny) only:
+
+1. `nunchiro agent read <name>` and read the dialog.
+2. Run `nunchiro agent send-keys <name> esc`. Any other keys are refused (`agent_blocked: unverified answer keys` or
+   `dialog choices are terminal-only`); do not try option numbers or `down enter`.
+3. Esc can end the worker. When `nunchiro agent get <name> --json` shows `exited`, start it again in a folder the user
+   already trusts.
+4. When the dialog has no option that Esc can answer, stop and tell the user what it asks. Choosing an option that saves
+   trust or changes settings is the user's decision, made in the Nunchiro window or in the terminal.
+5. `nunchiro agent read <name>` again to confirm the composer is ready, then prompt.
+
+A worker's permission prompt (tool approval) is the user's to answer. You may press Esc (deny) and report what the worker
+asked. Only when the user has turned on permission answering for the project may you allow it, and then only with a
+"this time only" option; with it off, no allow is accepted. A worker's question is the user's to answer too. Report what
+the worker asks and that it is blocked.
+
+## Slash commands
+
+A prompt or composer line that starts with `/` is refused unless it is `/clear` or `/compact`. Put the instruction in
+plain words instead of a slash command.

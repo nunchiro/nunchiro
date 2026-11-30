@@ -224,6 +224,47 @@ const PROBE_RUNS: usize = 2;
 /// (each Claude status run is a full Node start).
 const PROBES_AT_ONCE: usize = 8;
 static PROBES: ProbeQueue = ProbeQueue::new();
+/// The process groups of the status commands running now, ended by `stop_probes` when the core exits.
+static LIVE_PROBES: ProbeGroups = ProbeGroups::new();
+/// Process groups of running status commands. A status command (or a fake of one) can hang: the time limit ends it
+/// only while the core runs, so the core's exit ends every group still here, and any run started after it at once.
+pub(crate) struct ProbeGroups(Mutex<(bool, Vec<u32>)>);
+impl ProbeGroups {
+    pub(crate) const fn new() -> Self {
+        Self(Mutex::new((false, Vec::new())))
+    }
+    /// `process::output` with the run's group recorded from its start until just before its reap.
+    fn run(&self, command: Command, limit: Duration) -> Result<std::process::Output, String> {
+        let mine = std::cell::Cell::new(None);
+        crate::process::output_tracked(command, limit, &|pid| {
+            let mut live = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            match pid {
+                Some(pid) if live.0 => end_group(pid),
+                Some(pid) => {
+                    mine.set(Some(pid));
+                    live.1.push(pid);
+                }
+                None => {
+                    let gone = mine.take();
+                    live.1.retain(|p| Some(*p) != gone);
+                }
+            }
+        })
+    }
+    fn stop(&self) {
+        let mut live = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        live.0 = true;
+        live.1.drain(..).for_each(end_group);
+    }
+}
+fn end_group(pid: u32) {
+    // The run is not reaped while its id is recorded, so the group id is still this run's.
+    unsafe { libc::killpg(pid as i32, libc::SIGKILL) };
+}
+/// Called as the core exits: ends every running status command's process group, and any one started after.
+pub(crate) fn stop_probes() {
+    LIVE_PROBES.stop();
+}
 /// "Your own" is probed only when the owner asks, at most once a minute per agent: the status command writes into the
 /// owner's live config, which the owner's own sessions write too.
 const OWN_CHECK_EVERY: Duration = Duration::from_secs(60);
@@ -1593,7 +1634,7 @@ fn probe_runs(
     command: impl Fn() -> Command,
 ) -> (SignedIn, Option<String>) {
     for _ in 0..PROBE_RUNS {
-        if let Ok(out) = crate::process::output(command(), limit)
+        if let Ok(out) = LIVE_PROBES.run(command(), limit)
             // Round 2: killed by a signal before it printed anything is no answer either (seen under load), so it is
             // run once more too; a run that printed before it was killed is kept as it is.
             && (out.status.code().is_some() || !out.stdout.is_empty() || !out.stderr.is_empty())

@@ -16,6 +16,11 @@ export type Bot = {
   v1?: { project?: string; effort?: string; level?: string; level_max?: string; next_level?: string };
 };
 
+/** A bot's track record (team/track.rs): counted by the core per model family x task kind; no request writes it. A row
+ *  under five tasks is a small sample, shown so and never used to pick. */
+export type TrackRow = { kind: string; family: string; done: number; passed: number; dropped: number; small: boolean };
+export type TrackRecord = { since?: number | null; tasks: number; places: number; passed: number; reviews: number; found: number; families: Record<string, number>; rows: TrackRow[] };
+
 /** What a face's eyes say: closed (resting), down and reading (working), on you (needs you). */
 export type Eyes = 'rest' | 'work' | 'look';
 /** The bot's state is its seat's: the session it sits in waits for the person, works, or neither (no seat runs: resting). */

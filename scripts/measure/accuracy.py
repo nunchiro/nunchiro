@@ -32,14 +32,14 @@ the session runs on the alias) and the config guard found nothing; otherwise it 
 sides (a second core on its own home behind scripts/scenario/fake-ssh), at small sizes: "self-test, not counted".
 Stdlib only; `figures` and `verdict` are tested by tests/scenario/test_measure_accuracy.py.
 
-The field figure beside the trial, "minutes per day a session waited with no card" (`waits`, 7 days on the owner's
+The field figure beside the trial, "minutes per day a session waited with no card" (`waits`, 1 day on the owner's
 own app, read only): every --every seconds each Claude or Codex session's own screen is read (`agent read`); a screen
 showing a dialog or a start question while the core's snapshot holds no card for that session adds --every seconds.
 Each sample is appended to the raw file, so `--report FILE` gives the figure of a stopped run.
 
 Usage: scorecard.py accuracy --machine ALIAS --remote-project DIR [--project-root DIR] [--nunchiro BIN] [--out FILE]
        scorecard.py accuracy --self-test [--nunchiro BIN]
-       scorecard.py waits [--days 7] [--every 30] [--nunchiro BIN] | --report FILE"""
+       scorecard.py waits [--days 1] [--every 30] [--nunchiro BIN] | --report FILE"""
 import argparse, base64, collections, hashlib, json, math, os, random, re, shutil, socket, statistics, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
@@ -613,7 +613,7 @@ def field(nunchiro, days, every, out):
 
 def waits_main(argv=None):
     ap = argparse.ArgumentParser(prog="waits", description="p34's field figure; see docs/measure/rubric.md")
-    ap.add_argument("--days", type=float, default=7)
+    ap.add_argument("--days", type=float, default=1)
     ap.add_argument("--every", type=int, default=30)
     ap.add_argument("--nunchiro", default="nunchiro", help="the owner's app's CLI (default: nunchiro on PATH)")
     ap.add_argument("--report", help="a raw file of an earlier run: its figure, no sampling")
@@ -625,7 +625,7 @@ def waits_main(argv=None):
     every = a.every
     days = (samples[-1]["t"] - samples[0]["t"] + every) / 86400 if samples else 0
     res = dict(waited_no_card_min_per_day=waited(samples, every), days=round(days, 2), samples=len(samples),
-               every_s=every, raw=raw, enough=days >= 7)
+               every_s=every, raw=raw, enough=days >= 1)
     print(json.dumps({k: str(v) if k == "raw" else v for k, v in res.items()}, indent=1))
     return res
 

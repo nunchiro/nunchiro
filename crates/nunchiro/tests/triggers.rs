@@ -896,13 +896,13 @@ fn an_answer_over_64_kb_still_finds_the_failed_checks() {
         "checks_failed",
         &["--auto", "--any-author"],
     );
-    std::thread::sleep(Duration::from_secs(3));
+    // The poller runs gh one read at a time: a second read asked means the first (the starting point) was taken.
+    let asked = || std::fs::read_to_string(gh.join("asked")).unwrap_or_default();
+    wait_for("the first read done", || {
+        asked().matches("pr list --repo o/r").count() >= 2
+    });
     assert!(started(&c).is_empty());
-    assert!(
-        !std::fs::read_to_string(gh.join("asked"))
-            .unwrap()
-            .contains("--author")
-    );
+    assert!(!asked().contains("--author"));
     std::fs::write(gh.join("answer"), pulls(1, 50, 8, &[42])).unwrap();
     let first = wait_started(&c, 1).remove(0);
     assert!(first.contains("https://github.com/o/r/pull/42"), "{first}");

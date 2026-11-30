@@ -228,6 +228,7 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
     let journal = crate::events::journal(home)
         .map_err(|e| eprintln!("event journal: {e}"))
         .ok();
+    crate::accounts::check_own_rows_soon(home); // the Reviewer's family pick reads them (never in tests)
     let result = serve_locked(home);
     if let Err(e) = &result {
         eprintln!("core stopped: {e}");
@@ -810,6 +811,10 @@ fn hold_session_start(
     let key =
         serde_json::to_string(&(&caller.id, &session, &folder, &start_env)).unwrap_or_default();
     let project = crate::pressure::place_name(&session.project);
+    // VC1: held for a new agent version's delivery check, or for memory (`pressure::check_start`).
+    let why = crate::pressure::Why::of(session.kind);
+    // Released only once both clear: memory, and the check when it holds the seat too.
+    let check = crate::agent_canary::seat_waits(session.kind).then_some(session.kind);
     let (caller, token, name) = (caller.clone(), token.to_string(), agent.clone());
     let go: crate::pressure::Go = Box::new(move |registry, stopping, done| {
         use crate::pressure::Done;
@@ -829,7 +834,7 @@ fn hold_session_start(
             }),
             Done::Cancelled | Done::Dropped => Err(String::new()),
         };
-        let line = crate::pressure::session_line(&name, done, &result);
+        let line = crate::pressure::session_line(&name, done, &result, why);
         if let Ok(mut sessions) = registry.lock()
             && let Err(e) = sessions.memory_line(&caller.id, line)
         {
@@ -837,15 +842,16 @@ fn hold_session_start(
         }
         result
     });
-    crate::pressure::hold(
+    crate::pressure::hold_check(
         key,
         agent,
         project,
         crate::pressure::Asker::Session(asker),
         2,
+        check,
         go,
     );
-    crate::pressure::WAITING_SESSION.to_string()
+    why.waiting_session().to_string()
 }
 
 fn connection(

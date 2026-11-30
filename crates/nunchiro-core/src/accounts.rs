@@ -519,9 +519,68 @@ fn rename_own(
         .map(|_| ())
 }
 
-/// The last check of `agent`'s "Your own" row found it signed in (a core that has not checked it says no).
-pub(crate) fn own_signed_in(agent: Agent) -> bool {
-    own_checked(agent).is_some_and(|e| e.state == SignedIn::Yes)
+/// `agent`'s "Your own" row for a choice the core makes itself (the Reviewer's family), never waiting: the window's last
+/// check, else the core's own (`check_own_soon`), else `Unknown` while that one runs on its own thread (started here
+/// when neither could tell, and at core start). With real probes off (tests and scenarios) nothing is checked and an
+/// unchecked row is `No`. The core's checks keep their own record and take no probe slot: the window's checks
+/// (`check_own`) answer and wait exactly as before.
+pub(crate) fn own_state_now(home: &Path, agent: Agent) -> SignedIn {
+    let window = own_checked(agent).map(|e| e.state);
+    let last = match window {
+        Some(SignedIn::Yes | SignedIn::No) => window,
+        _ => CORE_CHECKS.lock().ok().and_then(|c| c[agent as usize]),
+    };
+    own_or_soon(last, probes_on(home), || check_own_soon(home, agent))
+}
+/// The core's own "Your own" answers (`check_own_soon`), apart from the window's (`OWN_CHECKS`).
+static CORE_CHECKS: Mutex<[Option<SignedIn>; 2]> = Mutex::new([None, None]);
+fn own_or_soon(last: Option<SignedIn>, probes: bool, soon: impl FnOnce()) -> SignedIn {
+    match last {
+        Some(SignedIn::Yes) => SignedIn::Yes,
+        Some(SignedIn::No) => SignedIn::No,
+        _ if probes => {
+            soon();
+            SignedIn::Unknown
+        }
+        _ => SignedIn::No,
+    }
+}
+/// Whether this core may run the agents' own status commands for itself. Off in every cargo test and scenario, which
+/// set `NUNCHIRO_KEYCHAIN` (`.cargo/config.toml`), so a test core never runs the real `claude` or `codex` on PATH.
+fn probes_on(home: &Path) -> bool {
+    !cfg!(test)
+        && std::env::var_os("NUNCHIRO_KEYCHAIN").is_none()
+        // A core started by hand on a temp home (as `machines::channel` reads it) is a test's or a scenario's too.
+        && !crate::start_secrets::temp_home(home)
+}
+/// Both "Your own" rows, checked off the core's start path.
+pub(crate) fn check_own_rows_soon(home: &Path) {
+    check_own_soon(home, Agent::Claude);
+    check_own_soon(home, Agent::Codex);
+}
+/// Checks `agent`'s "Your own" row on its own thread, one at a time per agent, into `CORE_CHECKS`.
+pub(crate) fn check_own_soon(home: &Path, agent: Agent) {
+    static RUNNING: [std::sync::atomic::AtomicBool; 2] = [
+        std::sync::atomic::AtomicBool::new(false),
+        std::sync::atomic::AtomicBool::new(false),
+    ];
+    let flag = &RUNNING[agent as usize];
+    if !probes_on(home) || flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        // The flag clears on a panic too, so a later pick starts the check again.
+        let state = std::panic::catch_unwind(|| {
+            probe_runs(agent, PROBE_TIMEOUT, || {
+                probe_command(agent, None, |key| std::env::var_os(key))
+            })
+            .0
+        });
+        if let (Ok(state), Ok(mut c)) = (state, CORE_CHECKS.lock()) {
+            c[agent as usize] = Some(state);
+        }
+        flag.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
 }
 fn own_checked(agent: Agent) -> Option<OwnEntry> {
     OWN_CHECKS.entries.lock().ok()?[agent as usize].clone()

@@ -640,7 +640,9 @@ impl Sessions {
         crate::advance::Facts {
             live: e.agent_live(),
             working: s.attention.working,
-            waits: s.attention.asking || crate::delivery::blocked(&s.pending),
+            waits: s.attention.asking
+                || s.attention.mac_wait.is_some()
+                || crate::delivery::blocked(&s.pending),
             last: s.attention.last_activity,
             since: s.attention.working_since,
             queued: e
@@ -760,6 +762,44 @@ impl Sessions {
         Ok(status(self).as_deref() != Some("canceled"))
     }
     /// Ticket 990 slice g: what the registry knows about a session now, for a task's state word.
+    /// A seat recorded on a ledger task: the level `task staff` opened it at, when it named one.
+    pub(crate) fn seated(
+        &mut self,
+        session: &str,
+        level: Option<crate::team::Level>,
+    ) -> Result<(), String> {
+        level.map_or(Ok(()), |level| self.role_seat_level(session, level))
+    }
+    /// `id` was started, at any depth, by one of `of`: a child a writer seat's session started. A chain longer than
+    /// 32 counts as started by them (fails closed); one whose starter left the registry ends there.
+    /// `bots`: a starter that is a seat of one of these bots counts too, as when the bot's next seat adopted the child.
+    pub(crate) fn started_under(&self, id: &str, of: &[String], bots: &[String]) -> bool {
+        let Some(mut meta) = self.entries.get(id).map(|e| &e.meta) else {
+            return false;
+        };
+        for _ in 0..32 {
+            let Some(parent) = meta.parent.as_ref() else {
+                return false;
+            };
+            if of.contains(parent) {
+                return true;
+            }
+            match self.entries.get(parent) {
+                Some(e) if e.meta.teammate.as_ref().is_some_and(|t| bots.contains(t)) => {
+                    return true;
+                }
+                Some(e) => meta = &e.meta,
+                None => return false,
+            }
+        }
+        true
+    }
+    /// The bot (a teammate id) and model family the core knows session `id` as, for its ledger seat (`team::track`).
+    pub(crate) fn seat_bot(&self, id: &str) -> Option<(Option<String>, String)> {
+        let m = &self.entries.get(id)?.meta;
+        let family = crate::team::track::family(m.kind, m.acp_agent.as_deref());
+        Some((m.teammate.clone(), family))
+    }
     pub(crate) fn seat_now(&self, id: &str) -> crate::ledger::SeatNow {
         let Some(e) = self.entries.get(id) else {
             return Default::default();
@@ -938,17 +978,6 @@ impl Sessions {
             crate::notes::Notes::open(&self.home).for_seat(Some(&task.place), Some(&seat.role));
         head += &crate::notes::quote(&notes);
         format!("{head}\n{text}")
-    }
-    /// Ticket 990 slice i: a lead's proposal of a new role, as a card for the owner.
-    pub(crate) fn ask_role(
-        &mut self,
-        session: &str,
-        role: crate::roles::Role,
-        why: String,
-        place: PathBuf,
-    ) -> Result<String, String> {
-        self.queue
-            .ask_owner(session, queue::OwnerAsk::Role { role, why, place })
     }
     /// A bot offers the user a new bot, as a card for the owner. Only the session the core itself marked as a bot's
     /// seat may: a worker says it to its lead, and a session that only carries a bot's name is no seat.

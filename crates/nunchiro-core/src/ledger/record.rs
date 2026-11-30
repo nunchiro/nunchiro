@@ -1,0 +1,153 @@
+//! What a task's track record (`team::track`) reads off the ledger that the core alone writes: the bot and model family
+//! of each seat, as the core knew its session, and what the task touched.
+use super::{Ledger, Review, SEATS_KEPT, Seat, Task};
+
+impl Ledger {
+    /// The review of what the worktrees hold now. A later review replaces it.
+    pub fn review(&self, id: &str, review: Review) -> Result<Task, String> {
+        let kind = self.kind(id);
+        self.change(|s| {
+            let t = s
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == id && t.closed.is_none())
+                .ok_or_else(|| format!("no open task {id}"))?;
+            t.updated = review.at;
+            t.merge = None; // the yes was for the earlier review's files
+            fixed(t, &review);
+            t.kind = kind.clone().or(t.kind.take());
+            t.review = Some(Review {
+                note: super::note(&review.note),
+                ..review
+            });
+            Ok((t.clone(), true))
+        })
+    }
+
+    /// Closes task `id` and keeps what it touched, for its record.
+    pub fn close(&self, id: &str, how: &str, now: u64) -> Result<Task, String> {
+        let kind = self.kind(id);
+        self.change(|s| {
+            let t = s
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == id)
+                .ok_or_else(|| format!("no task {id}"))?;
+            if t.closed.is_some() {
+                return Ok((t.clone(), false));
+            }
+            t.closed = Some(super::Closed {
+                at: now,
+                how: how.into(),
+            });
+            t.kind = t.kind.take().or(kind.clone());
+            t.updated = now;
+            let closed = t.clone();
+            // A task the core made for a new worktree, dropped before anyone sat on it, leaves no row (real-app look
+            // 11-17: a lead made its worktrees, then its own tasks, and the view read "2 dropped today").
+            if how == "dropped"
+                && closed.auto
+                // Its waiters read it as dropped and ask; gone, they would start as if it had landed.
+                && !s.tasks.iter().any(|w| w.closed.is_none() && w.after.contains(&closed.id))
+                && closed.seats.is_empty()
+                && closed.told.is_empty()
+                && closed.review.is_none()
+                // Ticket 1095: a package the lead filled keeps its task's row.
+                && self.file.parent().is_some_and(|home| {
+                    super::Packages::open(home).get(id).is_ok_and(|p| p.is_empty())
+                })
+            {
+                s.tasks.retain(|t| t.id != id);
+            }
+            Ok((closed, true))
+        })
+    }
+
+    /// What open or closed task `id` touched now (`team::track::kind_of`), when its worktrees can be read.
+    pub(super) fn kind(&self, id: &str) -> Option<String> {
+        let task = self.list().ok()?.into_iter().find(|t| t.id == id)?;
+        crate::team::track::kind_of(&super::ops::changed(&task))
+    }
+
+    /// Marks the seat of `session` as bot `bot` (a teammate id, or none) running on model family `family`: the tests'
+    /// way to set what the core records with a seat (`seat_as`'s `known`). No request carries these words.
+    #[cfg(test)]
+    pub(crate) fn seated_as(
+        &self,
+        session: &str,
+        bot: Option<&str>,
+        family: &str,
+    ) -> Result<(), String> {
+        self.change(|s| {
+            let mut changed = false;
+            for seat in s
+                .tasks
+                .iter_mut()
+                .flat_map(|t| t.seats.iter_mut())
+                .filter(|seat| seat.session == session)
+            {
+                seat.bot = bot.map(Into::into);
+                seat.family = Some(family.into());
+                changed = true;
+            }
+            Ok(((), changed))
+        })
+    }
+}
+
+/// A review landed on `task`: one that asked for changes is a fix round, and its reviewer is kept as one who asked.
+pub(super) fn fixed(task: &mut Task, review: &Review) {
+    if review.pass {
+        return;
+    }
+    task.fixes += 1;
+    if !task.fixers.contains(&review.by) && task.fixers.len() < SEATS_KEPT {
+        task.fixers.push(review.by.clone());
+    }
+}
+
+/// `seat` reviewing `task` would be its writer's own work: it is the same bot as a writer seat, or its session was
+/// started (at any depth) by a writer seat's session, as a builder's own `review…` child is.
+pub(crate) fn own_work(task: &Task, seat: &Seat, sessions: &crate::sessions::Sessions) -> bool {
+    let writers: Vec<String> = task
+        .seats
+        .iter()
+        .filter(|w| w.writes)
+        .map(|w| w.session.clone())
+        .collect();
+    let bots: Vec<String> = task
+        .seats
+        .iter()
+        .filter(|w| w.writes)
+        .filter_map(|w| w.bot.clone())
+        .collect();
+    (seat.bot.is_some() && task.seats.iter().any(|w| w.writes && w.bot == seat.bot))
+        || sessions.started_under(&seat.session, &writers, &bots)
+}
+
+/// `own_work`, with the registry locked for the check; a registry that cannot be read refuses (fails closed).
+pub(super) fn own_work_now<G: std::ops::Deref<Target = crate::sessions::Sessions>>(
+    task: &Task,
+    seat: &Seat,
+    lock: &dyn Fn() -> Result<G, String>,
+) -> bool {
+    lock().map_or(true, |sessions| own_work(task, seat, &sessions))
+}
+
+/// For a seat being recorded: the task's running seats, and the bot and model family the core knows `session` as.
+pub(super) fn seat_facts(
+    sessions: &crate::sessions::Sessions,
+    task: &Task,
+    session: &str,
+) -> (
+    std::collections::BTreeSet<String>,
+    Option<(Option<String>, String)>,
+) {
+    let running = task
+        .seats
+        .iter()
+        .filter(|s| sessions.seat_now(&s.session).live)
+        .map(|s| s.session.clone())
+        .collect();
+    (running, sessions.seat_bot(session))
+}

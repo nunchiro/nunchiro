@@ -17,10 +17,12 @@ import { basename } from '../tree';
 import type { Session } from '../types';
 import { setPlace, useTasks, type Place, type PlaceOp } from './tasks';
 import { openInEditor } from '../files/open';
+import { PLAIN } from '../plainText';
 
 const WAYS = ['solo', 'team', 'strict'] as const;
 const SEATS = ['ask', 'edits'] as const;
 const BUDGETS = ['100', '150', '300', '0'] as const; // ledger.rs TURN_BUDGETS, 0 none
+const CONTEXT_AT = ['70', '80', '90', '0'] as const; // team/turnover.rs CONTEXT_HANDOVERS, percent, 0 off
 const RUN_SHARES = ['10', '25', '50', '0'] as const; // ledger/budget.rs RUN_BUDGETS, percent of the week, 0 none
 const DAY_SHARES = ['20', '40', '0'] as const; // ledger/budget.rs DAY_BUDGETS
 /** The section's field key: the palette's settings.team.place and the deep link's target. */
@@ -79,6 +81,7 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
   const reset = (label: string, changed: boolean, operation: PlaceOp, text: string) => <Reset t={t} label={label} show={!!place && changed} run={() => set(operation, text)} />;
   const failed = err === 'other' && <p className="place-err" role="status">{t('lead.way.failed')}</p>;
   const budget = String(place?.turn_budget ?? 150);
+  const contextAt = String(place?.context_handover ?? 80);
   const runShare = String(place?.run_budget ?? 25);
   const dayShare = String(place?.day_budget ?? 40);
   const share = (n: string) => [n, n === '0' ? t('lead.rules.none') : `${n}%`] as [string, string];
@@ -198,6 +201,12 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         control={<Seg name="place-turns" value={place ? budget : null} label={t('lead.rules.turns')} onChange={(v) => set('turn-budget', v === '0' ? 'none' : v)} options={BUDGETS.map((n) => [n, n === '0' ? t('lead.rules.none') : n])} />}
         why={failed}
       />
+      <Row
+        label={t('lead.rules.contextAt')}
+        desc={t('lead.rules.contextAtNote')}
+        reset={reset(t('lead.rules.contextAt'), contextAt !== '80', 'context-handover', '80')}
+        control={<Seg name="place-context" value={place ? contextAt : null} label={t('lead.rules.contextAt')} onChange={(v) => set('context-handover', v === '0' ? 'none' : v)} options={CONTEXT_AT.map((n) => [n, n === '0' ? t('lead.rules.none') : `${n}%`])} />}
+      />
       <Grp>{t('lead.rules.atOnce')}</Grp>
       {/* Lead structure m5 F4: no seat number to set. One writer per task is a core rule with no switch. */}
       <Row
@@ -209,6 +218,12 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
             {t('lead.rules.writersOn')}
           </span>
         }
+      />
+      <Row
+        label={t('lead.rules.heavy')}
+        desc={t('lead.rules.heavyNote')}
+        reset={reset(t('lead.rules.heavy'), !!place?.one_heavy, 'heavy', 'auto')}
+        control={<Seg name="place-heavy" value={place ? (place.one_heavy ? 'one' : 'auto') : null} label={t('lead.rules.heavy')} onChange={(v) => set('heavy', v)} options={[['auto', t('lead.rules.heavyAuto')], ['one', t('lead.rules.heavyOne')]]} />}
       />
       {/* The hidden safety limit (ledger.rs SAFETY_LIMIT): read only, under Advanced, never a speed setting. */}
       <details className="place-adv">
@@ -259,7 +274,7 @@ function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabl
         </span>
       ))}
       {adding ? (
-        <input
+        <input {...PLAIN}
           autoFocus
           className="place-path-in"
           aria-label={t('lead.rules.pathField')}
@@ -285,7 +300,7 @@ function Paths({ t, paths, disabled, onChange }: { t: T; paths: string[]; disabl
 function JudgeField({ t, start, done }: { t: T; start: string; done: (text: string | null) => void }) {
   const [text, setText] = useState(start);
   return (
-    <input
+    <input {...PLAIN}
       autoFocus
       className="place-judge-in"
       aria-label={t('lead.rules.judge')}

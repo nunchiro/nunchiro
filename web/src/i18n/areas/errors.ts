@@ -87,6 +87,15 @@ declare module '../index' {
     'err.memWait.dropped': true;
     'err.memWait.failed': true;
     'err.memWait.gone': true;
+    'err.trustVersion': true;
+    'err.memWait.checkOne': true;
+    'err.memWait.checkTip': true;
+    'err.memWait.checkMany': true;
+    'err.memWait.checkTitle': true;
+    'err.memWait.checkLine': true;
+    'err.memWait.checkRow': true;
+    'err.memWait.checkStarted': true;
+    'err.memWait.checkDropped': true;
     'err.pluginRefusedSend': true;
     'err.pluginRefusedSend.todo': true;
     'err.pluginCatalogBad': true;
@@ -184,6 +193,15 @@ export const en = {
   'err.memWait.dropped': '{agent} was not started: your Mac stayed low on memory for 30 minutes.',
   'err.memWait.failed': '{agent} was not started: {error}',
   'err.memWait.gone': 'This start is no longer waiting: it started or was dropped meanwhile.',
+  'err.trustVersion': 'Trust this version',
+  'err.memWait.checkOne': '{agent} waits for the new agent version’s check.',
+  'err.memWait.checkTip': 'This agent version is new to Nunchiro. {agent} starts by itself once a message you send reaches a session on it.',
+  'err.memWait.checkMany': '{n} sessions waiting to start',
+  'err.memWait.checkTitle': 'Waiting to start',
+  'err.memWait.checkLine': 'Some wait for a new agent version’s check: they start by themselves once a message you send reaches a session on it.',
+  'err.memWait.checkRow': 'new agent version',
+  'err.memWait.checkStarted': 'The new agent version delivered a message, so {agent} was started.',
+  'err.memWait.checkDropped': '{agent} was not started: no message reached a session on the new agent version for 30 minutes.',
   'err.pluginRefusedSend': 'Not sent: the plugin {name} refused it.',
   'err.pluginRefusedSend.todo': 'Its reason is under Details. Change the message, or turn the plugin off in Settings > Plugins.',
   'err.pluginCatalogBad': 'The online plugin list has a problem, so nothing was installed.',

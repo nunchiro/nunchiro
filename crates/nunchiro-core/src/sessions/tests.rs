@@ -10681,7 +10681,9 @@ mod gap_tests; // the gap rule
 mod home_lock_tests;
 mod home_tests; // text left in the terminal comes home
 mod lock_followups_tests; // S-m1, Q9 en-b-J7-2, ticket 1002
+mod mac_tests; // the Mac's line for heavy work
 mod memory_tests;
+mod own_review_tests; // a builder's own review child is its own work
 mod staff_note_tests; // a staffing note is taken only by its planner's own start // a bot's memory marks
 // Ticket 39: a core that starts stopping after the first decision (set by the hook) refuses the hand-off under
 // the lock, before it starts a target or writes any text, both when the target would be reused and when it
@@ -10949,7 +10951,16 @@ fn a_resumed_reviewer_stays_read_only_beside_the_live_builder() {
         .make(&core.home, Some("main"), "Tax in cents", &[], false, 1)
         .unwrap();
     ledger
-        .seat_as(&task.id, &builder.id, "Builder", None, 1, &|_| true, false)
+        .seat_as(
+            &task.id,
+            &builder.id,
+            "Builder",
+            None,
+            1,
+            &|_| true,
+            false,
+            None,
+        )
         .unwrap();
     let mut resume = |core: &mut Sessions, seat: &crate::grants::Caller, read_only: bool| {
         let conversation = store::new_id().unwrap();
@@ -10967,6 +10978,7 @@ fn a_resumed_reviewer_stays_read_only_beside_the_live_builder() {
                 2,
                 &|_| false,
                 read_only,
+                None,
             )
             .unwrap();
         core.handle(Request::Close {
@@ -11013,7 +11025,16 @@ fn a_resumed_reviewer_stays_read_only_beside_the_live_builder() {
     meta.kind = AgentKind::Claude;
     meta.agent_session_id = Some(conversation.clone());
     ledger
-        .seat_as(&task.id, &prior, "review-tax", None, 3, &|_| false, true)
+        .seat_as(
+            &task.id,
+            &prior,
+            "review-tax",
+            None,
+            3,
+            &|_| false,
+            true,
+            None,
+        )
         .unwrap();
     let gate = core.resume_gate(
         &StartSession {

@@ -67,8 +67,8 @@ open questions and the review.
    `--level deep` for a hard task, `--level light` for routine work; `--effort <effort>` sets the effort itself; a role
    with its own model keeps it), and its
    first prompt opens with the role, the task, its acceptance conditions and the user's notes, then the task's package in
-   full (the quotes, your background, the lines the user will see, the links); the prompt is kept as the seat's brief. A role the work needs and the user
-   does not have is proposed, never made: `nunchiro role propose "<name>" --job "..." --why "<what you counted>"`.
+   full (the quotes, your background, the lines the user will see, the links); the prompt is kept as the seat's brief. A role is the user's label on a
+   Builder or Reviewer seat; when the work needs one the user does not have, say so to the user (only the user adds it).
    The user's Worker models setting (Settings > Team) may fix the level of every Builder and Reviewer seat or cap it:
    then `--level` is clamped and `task staff` prints a line saying so. A Reviewer never opens below its Builder's level.
 

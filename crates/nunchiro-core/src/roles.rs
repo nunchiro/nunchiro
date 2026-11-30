@@ -280,7 +280,7 @@ pub(crate) fn serve(
     operation: String,
     role: Option<Role>,
     name: Option<String>,
-    why: Option<String>,
+    _why: Option<String>, // the retired proposal's
 ) -> crate::api::Response {
     let lock = || {
         registry
@@ -305,20 +305,9 @@ pub(crate) fn serve(
             roles.remove(name.as_deref().ok_or("name the role")?)?;
         }
         "save" | "remove" => return Err("only the user changes roles".into()),
+        // m5 F2: a seat is a Builder or a Reviewer, so a new role has no place to stand; the user's roles stay as labels.
         "propose" => {
-            let (Some(session), true) = (&who.session, who.decides) else {
-                return Err("only the lead of a place proposes a role".into());
-            };
-            let role = checked(role.ok_or("a role to propose")?)?;
-            if roles.get(&role.name).is_some() {
-                return Err(format!("the role {} already exists", role.name));
-            }
-            let why = line(why.as_deref().unwrap_or_default(), JOB_MAX);
-            if why.is_empty() {
-                return Err("say why in a line: what you counted (--why)".into());
-            }
-            let place = who.place.clone().ok_or("no place for this session")?;
-            lock()?.ask_role(session, role, why, place)?;
+            return Err("role proposals are retired: a role is a label on a Builder or Reviewer seat, which only the user adds in Settings; if one would help, say so to the user".into());
         }
         _ => return Err("unknown role operation".into()),
     }

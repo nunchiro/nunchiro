@@ -76,6 +76,30 @@ declare module '../index' {
     'bots.tpl.peer.job': true;
     'bots.tpl.docs': true;
     'bots.tpl.docs.job': true;
+    'bots.track': true;
+    'bots.track.note': true;
+    'bots.track.empty': true;
+    'bots.track.done': true;
+    'bots.track.passed': true;
+    'bots.track.reviews': true;
+    'bots.track.of': true;
+    'bots.track.small': true;
+    'bots.track.means': true;
+    'bots.track.none': true;
+    'bots.track.noTask': true;
+    'bots.track.tasks': true;
+    'bots.track.tasksOne': true;
+    'bots.track.since': true;
+    'bots.track.ranFirst': true;
+    'bots.track.ranMore': true;
+    'bots.new.notes': true;
+    'bots.new.notesPh': true;
+    'bots.tpl.lead.set': true;
+    'bots.tpl.reviewer.set': true;
+    'bots.tpl.notes.set': true;
+    'bots.tpl.chief.set': true;
+    'bots.tpl.peer.set': true;
+    'bots.tpl.docs.set': true;
     'bots.first.tag': true;
     'bots.first.wrote': true;
     'bots.first.lines.one': true;
@@ -214,4 +238,28 @@ export const en = {
   'bots.hand.new': 'New bot',
   'lead.note.bot_yes': 'You made the bot {name}',
   'lead.note.bot_no': 'You said not now to the bot {name}',
+  'bots.track': "Track record",
+  'bots.track.note': "counted by Nunchiro from the recent task list \u00b7 the bot cannot edit it",
+  'bots.track.empty': "No finished task yet.",
+  'bots.track.done': "tasks done",
+  'bots.track.passed': "passed first review",
+  'bots.track.reviews': "reviews given",
+  'bots.track.of': "{n} of {all}",
+  'bots.track.small': "small sample",
+  'bots.track.means': "Passed = merged with its review passing and no fix round. As Reviewer: {n} reviews, {found} sent a task back for a fix. Fewer than 5 tasks is a small sample and is not used to pick.",
+  'bots.track.none': "No task with you yet",
+  'bots.track.noTask': "no finished task yet",
+  'bots.track.tasks': "{n} recent tasks in {places} projects",
+  'bots.track.tasksOne': "{n} recent tasks in 1 project",
+  'bots.track.since': "With you since {date}",
+  'bots.track.ranFirst': "ran on {family} {n} times",
+  'bots.track.ranMore': "on {family} {n}",
+  'bots.new.notes': "Starting notes: what it should know first (its SOUL.md begins with them)",
+  'bots.new.notesPh': "What should it know from the start? It writes the rest itself.",
+  'bots.tpl.lead.set': "Notes for leading",
+  'bots.tpl.reviewer.set': "Notes for reviewing",
+  'bots.tpl.notes.set': "Notes for release notes",
+  'bots.tpl.chief.set': "Notes for the office",
+  'bots.tpl.peer.set': "Notes for peer watch",
+  'bots.tpl.docs.set': "Notes for docs",
 };

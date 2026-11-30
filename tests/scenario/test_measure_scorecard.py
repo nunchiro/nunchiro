@@ -497,6 +497,20 @@ class Kills(unittest.TestCase):
         self.assertEqual(s.kills_per_day([dict(t=0, seats=1)] * 1 + [dict(t=86340, seats=0)], 60, {"a": 10.0})[:2],
                          (1.0, ["a"]))
 
+    def test_a_held_sample_counts_up_to_the_next_sample(self):
+        # ps and lsof stalled: the next sample came 150 s later, not 60; the last held sample counts up to `every`
+        samples = [dict(t=0, seats=1), dict(t=150, seats=0), dict(t=300, seats=1)]
+        reports = {"gap.ips": 100.0, "free.ips": 200.0, "last.ips": 350.0, "after.ips": 361.0}
+        self.assertEqual(s.kills_per_day(samples, 60, reports)[1], ["gap.ips", "last.ips"])
+
+    def test_a_longer_run_takes_the_worst_day(self):
+        day = 86400
+        samples = [dict(t=t, seats=1) for t in range(0, 3 * day, 60)]
+        self.assertEqual(s.kills_per_day(samples, 60, {"a": 1000.0})[0], 1)  # one kill in 3 days is still 1, not 0.33
+        two = {"a": 1000.0, "b": 1000.0 + day - 1, "c": 2.5 * day}
+        self.assertEqual(s.kills_per_day(samples, 60, two)[:2], (2, ["a", "b", "c"]))
+        self.assertEqual(s.kills_per_day(samples, 60, {})[0], 0)
+
     def test_no_samples_gives_no_figure(self):
         self.assertEqual(s.kills_per_day([], 60, {"a": 1.0}), (None, [], 0))
 

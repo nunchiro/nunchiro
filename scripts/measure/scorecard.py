@@ -23,13 +23,16 @@ Usage:
       The same reading on an RC of its own, for when the owner's app does not hold 5 agents: the RC bundle's core on a
       fresh NUNCHIRO_HOME with its window open, 5 real Claude seats (haiku, no MCP server, a folder Claude trusts, the
       owner's sign-ins through the real HOME, inside the config guard of v1b-full.sh) waiting at their prompts. Writes
-      the two figures only when 5 seats run a Claude process and the guard stayed clean; --self-test (fixture agent,
-      throwaway HOME) never writes.
+      rc_idle_mib_5 and rc_idle_cpu_pct_5 only when 5 seats run a Claude process, the window drew its main workspace
+      and the guard stayed clean. These keys are a lower bound for checking, not the rubric figure: the scorecard does
+      not score them (idle_mib_5 and idle_cpu_pct_5 come only from `weigh` on the owner's app). --self-test (fixture
+      agent, throwaway HOME) never writes.
   scorecard.py kills [--days 1] [--every 60] [--home DIR] | --report FILE
       Read only, p14's memory-pressure kills by the rubric's method: every --every s whether the owner's core holds a
       seat (ps and lsof; a holder with a Claude or Codex process), samples in docs/measure/kills-<date>.jsonl; then the
-      JetsamEvent reports in /Library/Logs/DiagnosticReports whose time falls in a held sample. After 1 day writes
-      jetsam_kills_7d (kills per day). --home samples another core and never writes.
+      JetsamEvent reports in /Library/Logs/DiagnosticReports whose time falls from a held sample to the next. After
+      1 day writes jetsam_kills_7d: the kills in the worst 1-day window. The raw file keeps --every, so --report uses
+      the run's own interval. --home samples another core and never writes.
   scorecard.py paint [--no-build] [--out FILE]
       p15's terminal key to paint as its anchor names it: paint.py --only echo --engines webkit --repeats 5 on the
       measure core of stream8 (3 busy fake sessions, headless WebKit, no window, no dialog). Writes term_paint_p95_ms
@@ -1336,11 +1339,19 @@ def weigh_rc(a):
             raise SystemExit(f"memory free {free} % (< 25 %): not starting {WEIGH_SEATS} real seats")
         project, mcp = Path(lib.TRUSTED_CWD), ["--", "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}']
     project.mkdir(parents=True, exist_ok=True)
+
+    def seated():  # a stop inside the reading still reports the config guard below
+        try:
+            return weigh_rc_seats(a, extra, project, mcp)
+        except (Exception, SystemExit) as e:
+            return e
     try:
-        res, problems = (weigh_rc_seats(a, extra, project, mcp), None) if a.self_test else \
-            acc.guarded(lambda: weigh_rc_seats(a, extra, project, mcp))
+        res, problems = (seated(), None) if a.self_test else acc.guarded(seated)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    if isinstance(res, BaseException):
+        print(json.dumps(dict(config_guard=problems or "clean"), indent=1))
+        raise res
     print(json.dumps(dict(res, config_guard=problems or "clean"), indent=1))
     if a.self_test or res["agent_sessions"] < WEIGH_SEATS or problems:
         print("not written: " + ("self-test on the fixture agent" if a.self_test else
@@ -1348,18 +1359,22 @@ def weigh_rc(a):
                                  f"{res['agent_sessions']} of {WEIGH_SEATS} seats run a Claude process"))
         return
     split = ", ".join(f"{g} {v} %" for g, v in res["cpu_pct_by_group"].items())
-    write_manual(a.out, dict(idle_mib_5=res["idle_mib"], idle_cpu_pct_5=res["idle_cpu_pct"]), (
-        f"scorecard.py weigh --rc {time.strftime('%Y-%m-%d %H:%M')}: the RC bundle's core on its own NUNCHIRO_HOME, window open, "
+    # Own keys, never scored (not in MANUAL): a fresh RC home is a lower bound of the owner's app, not the rubric figure.
+    write_manual(a.out, dict(rc_idle_mib_5=res["idle_mib"], rc_idle_cpu_pct_5=res["idle_cpu_pct"]), (
+        f"scorecard.py weigh --rc {time.strftime('%Y-%m-%d %H:%M')} (a lower bound for checking, not the rubric figure): "
+        f"the RC bundle's core on its own NUNCHIRO_HOME, window open on the main workspace, "
         f"{res['sessions']} real seats ({res['agent']}) waiting at their prompts; {res['processes']} processes (core, window, "
         f"helpers, holders) over {a.secs} s after {a.settle} s settled; by group: {split}; config guard clean; 1-min load {res['load']}"))
 
 
 def weigh_rc_seats(a, extra, project, mcp):
-    """weigh_rc's reading: core and window, the seats at their prompts, then weigh_app. Stops only what it started."""
+    """weigh_rc's reading: the core, the seats at their prompts, then the window on the main workspace, then weigh_app.
+    Stops only what it started."""
     import accuracy as acc
     import lib
     import peers
     import release as rel
+    import startup as su
     clean = rel.clean_env
     rel.clean_env = lambda e=None: clean(dict(e or {}, **extra))
     try:
@@ -1369,7 +1384,6 @@ def weigh_rc_seats(a, extra, project, mcp):
     seats = []
     cli = lambda *args, t=90: subprocess.run([str(rel.CORE), *args], env=arm.env, capture_output=True, text=True, timeout=t)  # noqa: E731
     try:
-        arm.open()
         for i in range(WEIGH_SEATS):
             r = cli("agent", "start", f"weigh-c{i}", "--kind", "claude", "--project", str(project), "--model", acc.CLAUDE_MODEL, *mcp)
             if r.returncode:  # a memory hold too: never --anyway
@@ -1382,6 +1396,14 @@ def weigh_rc_seats(a, extra, project, mcp):
                     raise SystemExit(f"{sid}: a trust dialog shows (never answered here)")
                 return READY.search(text)
             acc.until(ready, 120, f"seat {sid} at its prompt")
+        # The seats exist before the window opens: web/src/App.tsx opens onboarding only on an empty first snapshot and
+        # prints DRAWN once that first snapshot has drawn, so DRAWN with the seats held means the main workspace shows.
+        listed = len(arm.call({"op": "snapshot"})["sessions"])
+        if listed < WEIGH_SEATS:
+            raise SystemExit(f"the core lists {listed} sessions before the window opens, needs {WEIGH_SEATS}; not read")
+        arm.open()
+        acc.until(lambda: su.DRAWN in (arm.home / "app.log").read_bytes(), su.WAIT_S,
+                  "the window's first snapshot drawn on the main workspace; not read")
         time.sleep(a.settle)
         table = peers.ps_table()
         held = holder_pids(ps_args(), ids=set(seats))
@@ -1394,7 +1416,10 @@ def weigh_rc_seats(a, extra, project, mcp):
         held = holder_pids(ps_args(), ids=set(seats))
         kids = [p for h in held for p in lib.descendants(h)]
         for sid in seats:
-            cli("session", "close", sid, t=30)
+            try:  # a stuck close must not skip the stops below
+                cli("session", "close", sid, t=30)
+            except (OSError, subprocess.SubprocessError) as e:
+                print(f"session close {sid}: {e}", file=sys.stderr)
         arm.stop()
         rel.kill_pids([*held, *kids])  # only this run's own holders and agents
 
@@ -1417,12 +1442,19 @@ def jetsam_times(folder=JETSAM):
 
 
 def kills_per_day(samples, every, reports):
-    """(kills per day or None, the reports counted, days sampled): reports whose time falls in [t, t + every) of a sample
-    in which the core held at least one seat; the days as `waits` counts them."""
-    held = [x["t"] for x in samples if x["seats"]]
-    hits = sorted(n for n, at in reports.items() if any(t <= at < t + every for t in held))
+    """(kills per day or None, the reports counted, days sampled): reports whose time falls from a sample in which the
+    core held at least one seat up to the next sample (the last one up to `every`), since ps and lsof can stall past
+    `every` under pressure. From 1 day on, the figure is the worst 1-day window (a kill is never diluted by a longer
+    run); shorter runs give the rate. The days as `waits` counts them."""
+    spans = [(x["t"], nxt["t"] if nxt else x["t"] + every)
+             for x, nxt in zip(samples, [*samples[1:], None]) if x["seats"]]
+    hit = {n: at for n, at in reports.items() if any(a <= at < b for a, b in spans)}
     days = (samples[-1]["t"] - samples[0]["t"] + every) / 86400 if samples else 0
-    return (round(len(hits) / days, 2) if days else None), hits, round(days, 2)
+    if days >= 1:
+        value = max((sum(t <= at < t + 86400 for at in hit.values()) for t in hit.values()), default=0)
+    else:
+        value = round(len(hit) / days, 2) if days else None
+    return value, sorted(hit), round(days, 2)
 
 
 def seats_held(home):
@@ -1445,12 +1477,13 @@ def kills_cmd(a):
         end = time.time() + a.days * 86400
         while True:
             with raw.open("a") as f:
-                f.write(json.dumps(dict(t=round(time.time()), seats=seats_held(home))) + "\n")
+                f.write(json.dumps(dict(t=round(time.time()), seats=seats_held(home), every=a.every)) + "\n")
             if time.time() + a.every > end:
                 break
             time.sleep(a.every)
     samples = [json.loads(x) for x in raw.read_text().splitlines() if x.strip()]
-    value, hits, days = kills_per_day(samples, a.every, jetsam_times())
+    every = next((x["every"] for x in samples if "every" in x), a.every)  # the run's own interval, not today's flag
+    value, hits, days = kills_per_day(samples, every, jetsam_times())
     held = sum(bool(x["seats"]) for x in samples)
     print(json.dumps(dict(kills_per_day=value, reports=hits, days=days, samples=len(samples), held_samples=held,
                           raw=str(raw)), indent=1))
@@ -1458,8 +1491,9 @@ def kills_cmd(a):
         print(f"not written: {days} days of samples, the rubric's figure needs 1" if days < 1 else "not written: not the owner's app")
         return
     write_manual(a.out, dict(jetsam_kills_7d=value), (
-        f"scorecard.py kills: {len(samples)} samples every {a.every} s over {days} days of the owner's own app (a seat held "
-        f"in {held}); JetsamEvent reports in {JETSAM} inside a held sample: {', '.join(hits) or 'none'}; raw {raw.name}"))
+        f"scorecard.py kills: {len(samples)} samples every {every} s over {days} days of the owner's own app (a seat held "
+        f"in {held}); JetsamEvent reports in {JETSAM} from a held sample to the next: {', '.join(hits) or 'none'}; the "
+        f"figure is the worst 1-day window; raw {raw.name}"))
 
 
 def waits_cmd(a):
@@ -1729,7 +1763,8 @@ def main():
     w = sub.add_parser("weigh")
     w.add_argument("--secs", type=int, default=60)
     w.add_argument("--out")
-    w.add_argument("--rc", action="store_true", help="an RC of its own with 5 real Claude seats, not the owner's app")
+    w.add_argument("--rc", action="store_true", help="an RC of its own with 5 real Claude seats; writes rc_idle_mib_5 and "
+                   "rc_idle_cpu_pct_5, a lower bound for checking, not the rubric figure (never scored)")
     w.add_argument("--self-test", action="store_true", help="with --rc: the fixture agent, never written")
     w.add_argument("--settle", type=int, default=60, help="with --rc: seconds the seats wait at their prompts first")
     w.add_argument("--no-build", action="store_true")

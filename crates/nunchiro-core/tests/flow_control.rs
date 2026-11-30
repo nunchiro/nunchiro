@@ -31,6 +31,7 @@ const SCRIPT: &str = r#"$|=1; <STDIN>; my $b=""; for my $i (0..LINES-1) { $b.=sp
 
 /// One core at a time in this binary (V1A-80): each test pushes about 10 MB through a debug core, and nine of them
 /// at once starve each other's readers until the core drops a window that stopped reading for `WRITE_TIMEOUT`.
+/// This lock covers `cargo test`; under nextest (one process per test) the `flow-control` group in scripts/nextest.toml.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 struct Core {

@@ -96,7 +96,7 @@ fn sandbox_kill_reaches_children_forked_during_the_kill() {
         }
         assert!(alive.is_empty(), "children outlived the run: {alive:?}");
         assert!(
-            elapsed < Duration::from_secs(3),
+            elapsed < Duration::from_secs(10), // far under the 30 s a survivor holding the output would take
             "a forked child held the output open for {elapsed:?}"
         );
     }

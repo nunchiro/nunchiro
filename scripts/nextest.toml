@@ -13,3 +13,17 @@ path = "junit.xml"
 [profile.trial]
 retries = 0
 fail-fast = false
+
+# nextest runs every test in its own process, so flow_control.rs's in-binary lock cannot keep its cores apart: each
+# pushes about 10 MB through a debug core, and side by side they starve each other's readers until the core drops a
+# window that stopped reading for its write timeout. One at a time, in both profiles.
+[test-groups]
+flow-control = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'package(nunchiro-core) & binary(flow_control)'
+test-group = 'flow-control'
+
+[[profile.trial.overrides]]
+filter = 'package(nunchiro-core) & binary(flow_control)'
+test-group = 'flow-control'

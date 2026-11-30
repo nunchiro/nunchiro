@@ -84,6 +84,11 @@ fn logs_fixture_child() {
         let home = home.clone();
         thread::spawn(move || server::serve_recording(&home))
     };
+    // "serve": the parent waits for the core itself and may stop it before a wait here saw it ready.
+    if mode == "serve" {
+        core.join().unwrap().unwrap();
+        return;
+    }
     wait_for("core", || {
         home.join("window.json").exists()
             && matches!(
@@ -156,12 +161,7 @@ fn logs_fixture_child() {
         eprintln!("after rotation");
         assert!(thread::spawn(|| panic!("rotated panic")).join().is_err());
     }
-    if mode != "serve" {
-        server::call(&home, Request::Stop).unwrap();
-        core.join().unwrap().unwrap();
-        return;
-    }
-    // "serve": the parent drives the core and stops it.
+    server::call(&home, Request::Stop).unwrap();
     core.join().unwrap().unwrap();
 }
 

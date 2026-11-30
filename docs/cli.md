@@ -1326,8 +1326,9 @@ counts the rest. In `--tree` every quoted string is one line with its quotes esc
 ### `nunchiro browser screenshot [--full] [--out FILE]`
 Saves a PNG of the current tab as drawn (the viewport; `--full` the whole page, cut at 8,000 px tall, and then says so)
 and prints the tab line inside the fence and, after it, `screenshot: <path> (W x H px, N bytes)`. The app writes the
-image to `<home>/browser-shots/<session>.png` (each screenshot replaces the session's last one); `--out FILE` copies it
-to `FILE` and prints that path. An image over 20 MB is refused. A reading verb: it changes nothing on the page, though
+image to `<home>/browser-shots/<session>.png` (each screenshot replaces the session's last one, and the file is deleted
+when the session closes); `--out FILE` copies it to `FILE` and prints that path. A picture over 16 million pixels (a
+tall page on a Retina screen) is drawn narrower to fit, and an image over 20 MB is refused. A reading verb: it changes nothing on the page, though
 `--full` lays the page out at its full height for the moment of the picture.
 
 ### `nunchiro browser click <n>`

@@ -924,3 +924,45 @@ fn screenshot_file_stays_in_its_folder() {
         "the note stays for the next action"
     );
 }
+
+/// A tall page on a Retina screen is drawn narrower to stay within the pixel budget; a small one as it is.
+#[test]
+fn screenshot_fits_the_pixel_budget() {
+    assert_eq!(shot::fit_width(1200.0, 800.0, 2.0), None);
+    let w = shot::fit_width(1200.0, shot::FULL_MAX, 2.0).unwrap();
+    assert!(w < 1200.0 && w > 300.0, "{w}");
+    // The picture drawn at that width (height scales with it) is within the budget.
+    let px = (w * 2.0) * (shot::FULL_MAX * w / 1200.0 * 2.0);
+    assert!(px <= shot::PIXELS_MAX, "{px}");
+}
+
+/// The PNG is written through a new `.part` file and never through a link: a linked folder is refused, a link left at
+/// the `.part` name is replaced, not followed.
+#[test]
+fn screenshot_save_follows_no_link() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let base = std::env::temp_dir().join(format!("shot-save-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let (dir, outside) = (base.join("browser-shots"), base.join("outside"));
+    std::fs::create_dir(&outside).unwrap();
+    symlink(&outside, &dir).unwrap();
+    assert!(shot::save(&dir, "s.png", b"png").is_err());
+    assert!(
+        std::fs::read_dir(&outside).unwrap().next().is_none(),
+        "nothing written through the link"
+    );
+    std::fs::remove_file(&dir).unwrap();
+    let target = base.join("target");
+    std::fs::write(&target, "keep").unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    symlink(&target, dir.join(".s.png.part")).unwrap();
+    let file = shot::save(&dir, "s.png", b"png").unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"png");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+    assert_eq!(
+        std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

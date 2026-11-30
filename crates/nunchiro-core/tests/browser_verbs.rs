@@ -158,6 +158,22 @@ fn browser_screenshot_saves_the_png() {
         out(&core.home, "c").contains("usage:"),
         "--out needs a file"
     );
+    // The session's screenshot goes when the session closes; `--out` copies are the agent's own.
+    let r = raw(
+        &core.home,
+        &owner(&core.home),
+        &serde_json::json!({"op": "close", "id": id}).to_string(),
+    );
+    assert!(r.get("Ok").is_some(), "{r}");
+    let until = Instant::now() + Duration::from_secs(10);
+    while shot.exists() {
+        assert!(
+            Instant::now() < until,
+            "the shot is deleted with its session"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(core.home.join("mine.png").exists());
 }
 
 #[test]

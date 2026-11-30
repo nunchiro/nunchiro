@@ -107,6 +107,7 @@ pub mod notes; // ticket 990 slice h: accepted notes
 mod playbook; // the user's rules as a file in the project; an agent's edit waits for the user
 pub mod roles; // ticket 990 slice i: the user's roles
 // v2-5a
+pub mod export; // the user's data out to one file and into a fresh home
 pub mod firstrun;
 pub mod import; // V2.5-12
 // v2-5b

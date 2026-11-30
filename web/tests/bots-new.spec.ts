@@ -54,12 +54,13 @@ test('new_bot_one_step: a name and one sentence make a bot with the face shown, 
   expect(second, 'a press gives another face').not.toEqual(first);
   await expect(dlg, 'the band takes the tile of the face').toHaveAttribute('data-tile', second.tile);
   await expect(dlg.locator('.nb-hint')).toHaveText('Click the face for another one');
-  expect(await dlg.locator('.nb-tpl button').allTextContents()).toEqual(['Lead', 'Reviewer', 'Release notes', 'Chief', 'Peer watch', 'Docs']);
+  // m5 F2: the six templates are starting-note sets, not job titles.
+  expect(await dlg.locator('.nb-tpl button').allTextContents()).toEqual(['Notes for leading', 'Notes for reviewing', 'Notes for release notes', 'Notes for the office', 'Notes for peer watch', 'Notes for docs']);
   await expect(dlg.locator('[data-new-runs] span')).toHaveText('Runs on Claude Code · follows its newest model');
   const create = dlg.locator('[data-new-create]');
   await expect(create).toBeDisabled();
   // A template fills the sentence and is on while the sentence is its own.
-  const job = dlg.getByRole('textbox', { name: 'What this bot is for, in one sentence' });
+  const job = dlg.getByRole('textbox', { name: 'Starting notes: what it should know first (its SOUL.md begins with them)' });
   await dlg.locator('[data-template="notes"]').click();
   await expect(job).toHaveValue(NOTES);
   await expect(dlg.locator('[data-template="notes"]')).toHaveAttribute('aria-pressed', 'true');

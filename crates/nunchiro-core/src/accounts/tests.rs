@@ -277,6 +277,42 @@ fn probe_retries_once_after_a_silent_kill() {
         fs::remove_dir_all(&dir).unwrap();
     }
 }
+// A status command that never ends (a shell looping on `sleep`, as an orphaned fake did) is ended with its whole
+// process group when the core stops its probes, and a run started after that is ended at once.
+#[test]
+fn stopped_probes_end_a_hanging_status_command() {
+    let groups = ProbeGroups::new();
+    let started = Instant::now();
+    let hang = || {
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", "while :; do sleep 0.1; done"]);
+        c
+    };
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| groups.run(hang(), Duration::from_secs(60)));
+        let pid = loop {
+            if let Some(pid) = groups.0.lock().unwrap().1.first().copied() {
+                break pid;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        groups.stop();
+        assert!(run.join().unwrap().is_err());
+        // The group is gone: its `sleep` children too, not only the shell (an orphan's reap by launchd can lag).
+        let gone = Instant::now() + Duration::from_secs(10);
+        while unsafe { libc::killpg(pid as i32, 0) } == 0 && Instant::now() < gone {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(unsafe { libc::killpg(pid as i32, 0) }, -1);
+    });
+    assert!(groups.run(hang(), Duration::from_secs(60)).is_err());
+    assert!(groups.0.lock().unwrap().1.is_empty());
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
+    );
+}
 /// Round 3: a fake "Your own" probe the test drives: it says when it started, then answers what the test sends.
 #[allow(clippy::type_complexity)] // a test helper's three-part handle
 fn driven(

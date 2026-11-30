@@ -819,8 +819,8 @@ pub(crate) fn serve(
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
         op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended" | "heavy"
-        | "small-fixes" | "reviewer-family" | "turn-budget" | "run-budget" | "day-budget"
-        | "playbook-file") => {
+        | "small-fixes" | "reviewer-family" | "turn-budget" | "context-handover"
+        | "run-budget" | "day-budget" | "playbook-file") => {
             if who.session.is_some() {
                 return Err(RULES_USER_ONLY.into());
             }
@@ -1102,15 +1102,9 @@ pub(crate) fn serve(
                 }
             }
             let worktree = task.worktrees.iter().find(|w| **w == cwd).cloned();
-            let running: std::collections::BTreeSet<String> = {
-                let sessions = lock()?;
-                task.seats
-                    .iter()
-                    .filter(|s| sessions.seat_now(&s.session).live)
-                    .map(|s| s.session.clone())
-                    .collect()
-            };
-            // One writer per task: the record refuses a second live writer (`Ledger::seat_as`).
+            // The running seats, and the bot and model family the core knows the session as (what the track record
+            // counts), read in one lock. One writer per task: the record refuses a second live writer (`Ledger::seat_as`).
+            let (running, known) = super::record::seat_facts(&*lock()?, &task, session);
             let seated = ledger.seat_as(
                 &task.id,
                 session,
@@ -1119,11 +1113,10 @@ pub(crate) fn serve(
                 now,
                 &|s| running.contains(s),
                 read_only,
+                known,
             )?;
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
-            if let Some(level) = ask.level {
-                lock()?.role_seat_level(session, level)?;
-            }
+            lock()?.seated(session, ask.level)?;
             vec![kept_kind(&ledger, &mut *lock()?, session, seated)?]
         }
         verdict @ ("pass" | "changes") => {
@@ -1140,10 +1133,11 @@ pub(crate) fn serve(
                 None => "user".to_string(),
                 Some(session) => {
                     let seat = task.seats.iter().find(|s| s.session == *session);
-                    if seat.is_none_or(|s| s.writes) {
+                    if seat.is_none_or(|s| s.writes || super::record::own_work_now(&task, s, &lock))
+                    {
                         return Err(format!(
-                            "only a reviewer seat of task {} reviews it (a read-only seat: \
-                             `nunchiro task staff <id> Reviewer` starts one)",
+                            "only a reviewer seat of task {} that is not the bot that wrote it reviews it (a \
+                             read-only seat: `nunchiro task staff <id> Reviewer` starts one)",
                             task.id
                         ));
                     }
@@ -1530,6 +1524,14 @@ pub(super) fn touched(task: &Task, paths: &[String]) -> Vec<String> {
     if paths.is_empty() {
         return vec![];
     }
+    changed(task)
+        .into_iter()
+        .filter(|f| under(f, paths))
+        .collect()
+}
+
+/// The task's changed files: each worktree since where it left the project's checkout.
+pub(super) fn changed(task: &Task) -> Vec<String> {
     let read = |dir: &Path, args: &[&str]| {
         crate::process::git_read(dir, args, std::time::Duration::from_secs(10))
             .ok()
@@ -1542,7 +1544,6 @@ pub(super) fn touched(task: &Task, paths: &[String]) -> Vec<String> {
         .iter()
         .filter_map(|w| read(w, &["diff", "--name-only", &format!("{base}...HEAD")]))
         .flat_map(|out| out.lines().map(String::from).collect::<Vec<_>>())
-        .filter(|f| under(f, paths))
         .collect()
 }
 
@@ -1705,6 +1706,7 @@ pub(crate) fn rule(
             }
             p.turn_budget = b;
         }
+        "context-handover" => p.context_handover = crate::team::turnover::context_choice(text)?,
         "run-budget" | "day-budget" => {
             let share = super::budget::choice(op, text)?;
             if op == "run-budget" {

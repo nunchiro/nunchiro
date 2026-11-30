@@ -27,7 +27,7 @@ mod worktree;
 use nunchiro_core::{
     accounts::{SignedIn, agent_name},
     api::*,
-    server,
+    export, server,
 };
 use std::{
     env,
@@ -111,13 +111,12 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let home = home()?;
-    // v1a-06
-    if args.first().map(String::as_str) == Some("machine") {
-        return machine::run(&home, &args[1..]);
-    }
-    // v2-1a: a session's PTY holder, started by the core (internal).
-    if args.first().map(String::as_str) == Some("hold") {
-        return nunchiro_core::holder::main(&home, &args[1..]);
+    // v1a-06 machine, v2-1a hold (a session's PTY holder, internal); export and import need no core.
+    match args.first().map(String::as_str) {
+        Some("machine") => return machine::run(&home, &args[1..]),
+        Some("hold") => return nunchiro_core::holder::main(&home, &args[1..]),
+        Some(v @ ("export" | "import")) => return export::run(&home, v, &args[1..]),
+        _ => {}
     }
     if args == ["serve"] && env::var_os("NUNCHIRO_MACHINE").is_none() {
         let user_home = env::var_os("HOME").map(PathBuf::from);
@@ -142,7 +141,7 @@ fn run() -> Result<(), String> {
             "nunchiro agent start|prompt|send|wait|read|get|list|send-keys|cancel|ask|reply|check\nnunchiro events [--project DIR] [--since ID]\nnunchiro agent thread read THREAD\nnunchiro worktree create|open|list|remove\nnunchiro layout <command> (see nunchiro layout --help)\nnunchiro session open --project DIR -- COMMAND\nnunchiro serve restart\nnunchiro serve update\nnunchiro diagnose\nnunchiro account list [--json]\nnunchiro account codex-reset [--reason TEXT] [--account ID] [--yes]\nnunchiro account leads-any on|off\nnunchiro browser open|goto|snapshot|click|fill|select|press|scroll|tabs|tab|handoff ARGS (inside a session)"
         );
         println!(
-            "nunchiro --machine <m> ...\nnunchiro machine status [<label>]\nnunchiro --version\nnunchiro hold <session-id> (internal: a session's PTY holder, started by the core)"
+            "nunchiro --machine <m> ...\nnunchiro machine status [<label>]\nnunchiro --version\nnunchiro hold <session-id> (internal: a session's PTY holder, started by the core)\nnunchiro export FILE (your data, never tokens or sign-ins)\nnunchiro import FILE (into a fresh home)"
         ); // v1a-06, v2-1a
         println!("nunchiro skill get orchestration [--file NAME] [--full]"); // V2.5-31
         println!(
@@ -300,10 +299,10 @@ fn run() -> Result<(), String> {
     if args.first().map(String::as_str) == Some("outbox") {
         return outbox::run(&home, &args[1..]);
     }
-    // Ticket 990 slice i: the user's roles; a lead proposes one on a card.
+    // Ticket 990 slice i: the user's roles (m5 F2: a lead's proposal of a new one is retired).
     if args.first().map(String::as_str) == Some("role") {
-        let usage = "usage: nunchiro role list | propose \"<name>\" --job \"<what it does>\" --why \"<what you counted>\" [--kind claude|codex] [--model M] [--reviews]";
-        let mut request = Request::Role {
+        let usage = "usage: nunchiro role list";
+        let request = Request::Role {
             operation: args.get(1).cloned().unwrap_or_default(),
             role: None,
             name: None,
@@ -311,52 +310,10 @@ fn run() -> Result<(), String> {
         };
         match args.get(1).map(String::as_str) {
             Some("list") if args.len() == 2 => {}
-            Some("propose") => {
-                let name = args.get(2).ok_or(usage)?.clone();
-                let (mut job, mut why, mut kind, mut model, mut writes) =
-                    (String::new(), None, AgentKind::Claude, None, true);
-                let mut words = args[3..].iter();
-                while let Some(word) = words.next() {
-                    let mut value = || words.next().cloned().ok_or(usage);
-                    match word.as_str() {
-                        "--job" => job = value()?,
-                        "--why" => why = Some(value()?),
-                        "--model" => model = Some(value()?),
-                        "--reviews" => writes = false,
-                        "--kind" => {
-                            kind = match value()?.as_str() {
-                                "claude" => AgentKind::Claude,
-                                "codex" => AgentKind::Codex,
-                                _ => return Err(usage.into()),
-                            }
-                        }
-                        _ => return Err(usage.into()),
-                    }
-                }
-                request = Request::Role {
-                    operation: "propose".into(),
-                    role: Some(nunchiro_core::roles::Role {
-                        name,
-                        job,
-                        kind,
-                        model,
-                        effort: None,
-                        writes,
-                    }),
-                    name: None,
-                    why,
-                };
-            }
             _ => return Err(usage.into()),
         }
-        let proposed = args.get(1).map(String::as_str) == Some("propose");
         ensure_core(&home)?;
         match call(&home, request)? {
-            Reply::Roles { .. } if proposed => {
-                println!(
-                    "The user is asked on a card. End your turn; the answer arrives as a room message."
-                )
-            }
             Reply::Roles { roles } => {
                 for r in roles {
                     let does = if r.writes {

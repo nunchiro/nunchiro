@@ -178,6 +178,11 @@ class RubricV2(unittest.TestCase):
         self.assertEqual(s.manual_figures(doc, "2026-12-09 10:00"), {})  # older than the 7 days before the run
         self.assertEqual(s.manual_figures(None, "2026-11-28"), {})
 
+    def test_kills_are_per_day_and_an_old_seven_day_count_is_divided(self):
+        kills = lambda date, n: {"date": date, "figures": {"jetsam_kills_7d": {"value": n, "evidence": "reports"}}}  # noqa: E731
+        self.assertEqual(s.manual_figures(kills("2026-11-29", 7), "2026-11-30"), {"jetsam_kills_7d": 1.0})
+        self.assertEqual(s.manual_figures(kills("2026-11-30", 1), "2026-11-30"), {"jetsam_kills_7d": 1})
+
     def test_the_delivery_record_reader(self):
         import record
         record.self_test()

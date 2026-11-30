@@ -230,6 +230,9 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
         .ok();
     crate::accounts::check_own_rows_soon(home); // the Reviewer's family pick reads them (never in tests)
     let result = serve_locked(home);
+    // Here, not in serve_locked: its early `?` returns would skip it. A status command still running (a hung
+    // one) would outlive the core in its own process group.
+    crate::accounts::stop_probes();
     if let Err(e) = &result {
         eprintln!("core stopped: {e}");
     }

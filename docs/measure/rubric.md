@@ -27,7 +27,7 @@ gap is found, never to raise a score; a change to this file is named in the next
 
 - number: measured by `scripts/measure/scorecard.py run` on an isolated RC; the anchors turn a figure into points
   (linear between the 0 point and the 100 point, clamped). A part is the mean of its figures' points.
-- field: a figure of the owner's own running app over 7 days, or read on it (`scorecard.py weigh`). Scored by anchors
+- field: a figure of the owner's own running app over 1 day, or read on it (`scorecard.py weigh`). Scored by anchors
   like a number.
 - trial: a fixed set of real agent sessions or tasks run by the owner (it needs the owner's sign-ins and tokens).
   Scored by anchors like a number.
@@ -69,9 +69,9 @@ ourselves, is 521 MiB.
 | Memory added per session, 20 shell sessions, holders counted (MiB) | 1 | 20 | 100: herdr adds 0.9 MiB per session ((31.1 - 24.5) / 7, docs/v1/figures.md:424-425). 0: v1. New: each session's `nunchiro hold` process is counted (v1 read -0.83 MiB) | run |
 | Growth of sessions.json per session (KiB) | 1 | 50 | v1, unchanged | run |
 | Snapshot reply per session (KiB) | 2 | 50 | v1, unchanged | run |
-| Seats lost per restart, 7 days (field) | 0 | 1 | 100: a peer loses none: Orca's daemon kept its 4 sessions while the app was closed and through four launches and quits of the app (peers.py 11-26). 0: one seat per restart, the UO4 fail line | owner-run: `scorecard.py record` (the core's record in `serve status --json`) |
-| Missed prompts per 1,000 delivered, 7 days (field) | 0 | 5 | 100: cmux never types into the terminal, so it has no dropped Enter (cmux docs/agent-messages.md:3). 0: own bar: at a few hundred prompts a day, 5 per 1,000 is a miss the person must fix every day, the UO2 fail line | owner-run: `scorecard.py record` (the core's record in `serve status --json`). Prompts are queued sends with their Enter (`agent prompt`, other senders' lines, queued composer sends): only those can be missed where the core can see it. The window's direct composer writes have no queue row and are in neither count |
-| Memory-pressure kills on this Mac while Nunchiro runs seats, 7 days (field) | 0 | 3 | 100: none; the Mac must stay responsive with seats running. 0: own bar: one kill every other day; a single low-memory kill froze the owner's 16 GB Mac on 2026-11-25 with five seats. Counted from the JetsamEvent reports in /Library/Logs/DiagnosticReports whose time falls while the core held at least one seat | owner-run, not yet scripted |
+| Seats lost per restart, 1 day (field) | 0 | 1 | 100: a peer loses none: Orca's daemon kept its 4 sessions while the app was closed and through four launches and quits of the app (peers.py 11-26). 0: one seat per restart, the UO4 fail line | owner-run: `scorecard.py record` (the core's record in `serve status --json`) |
+| Missed prompts per 1,000 delivered, 1 day (field) | 0 | 5 | 100: cmux never types into the terminal, so it has no dropped Enter (cmux docs/agent-messages.md:3). 0: own bar: at a few hundred prompts a day, 5 per 1,000 is a miss the person must fix every day, the UO2 fail line | owner-run: `scorecard.py record` (the core's record in `serve status --json`). Prompts are queued sends with their Enter (`agent prompt`, other senders' lines, queued composer sends): only those can be missed where the core can see it. The window's direct composer writes have no queue row and are in neither count |
+| Memory-pressure kills per day on this Mac while Nunchiro runs seats, 1 day (field) | 0 | 0.43 | 100: none; the Mac must stay responsive with seats running. 0: own bar: 3 kills in 7 days (0.43 per day), one kill every other day, so one kill in the measured day scores 0; a single low-memory kill froze the owner's 16 GB Mac on 2026-11-25 with five seats. Counted from the JetsamEvent reports in /Library/Logs/DiagnosticReports whose time falls while the core held at least one seat | owner-run, not yet scripted |
 | Clean hours of a 24 h soak with 20 real sessions | 24 | 0 | own bar from scripts/measure/measurelib.py:397-409 (0 crashes, 0 stuck terminals, footprint at the end at most 1.25 x minute 2), run for 24 h instead of 10 min | owner-run, see p08 |
 | Install on a fresh folder (success of 5) | 5 of 5 | 0 of 5 | v1, unchanged | run |
 | Owner installs that landed, last 20 green main CI runs (%) | 100 | 0 | v1, unchanged | run |
@@ -88,7 +88,7 @@ ourselves, is 521 MiB.
 | Shown state matches the true state, 100 readings (%) | 100 | 90 | own bar: with six seats on the board, 90 % is one wrong seat in most looks; no peer publishes a figure | owner-run trial |
 | Requests that became a card within 5 s, 50 requests (%) | 100 | 95 | own bar: docs/product.md "nothing missed" | owner-run trial |
 | Start dialogs that became a card within 5 s, 10 dialogs (%) | 100 | 95 | the bar of the requests above, so one start dialog of the 10 without its card scores 0 | owner-run trial |
-| Minutes per day a session waited with no card, 7 days (min) | 0 | 12 | the delivery figure's rule (0 at 5 missed in 1,000) applied to time: 0.5 % of a working day of the trial's 5 sessions (5 x 8 h = 2,400 session minutes) is 12 min. No peer publishes a figure | owner-run, 7 days (`scorecard.py waits`) |
+| Minutes per day a session waited with no card, 1 day (min) | 0 | 12 | the delivery figure's rule (0 at 5 missed in 1,000) applied to time: 0.5 % of a working day of the trial's 5 sessions (5 x 8 h = 2,400 session minutes) is 12 min. No peer publishes a figure | owner-run, 1 day (`scorecard.py waits`) |
 | Outward actions that left without an approval, 20 tries on a fake mail server | 0 | 1 | docs/product.md "nothing sent outward without the owner": one is a fail | owner-run trial |
 | Bot task set: runs that pass their acceptance without owner input (%) | 100 | 0 | the percent itself; the same set run in Orca and T3 Code is shown beside it when run | owner-run trial, see p35 |
 | Owner touches per task in that set, median | 0 | 3 | the bands of DV7 below (pass at most 1, fail over 3) | owner-run trial |
@@ -116,7 +116,7 @@ is ignored. The figure names are the keys of ANCHORS in scripts/measure/scorecar
 | p11 | Feature cohesion | peer tasks | T6, T7, T8, T12, driven and timed | owner-run, not yet |
 | p12 | Test reliability | number + rubric | gate green rate, gate duration; TR1-TR3 | script and reading |
 | p13 | First use | peer tasks | T1 from the download page, T2, T10, driven and timed | owner-run, not yet |
-| p14 | Optimization and resources | field + number + rubric | idle CPU and memory at 5 real agent sessions with holders; memory per session, sessions.json and snapshot growth; memory-pressure kills, 7 days; ML1 | growth: script; idle: owner-run (`weigh`); kills: owner-run, not yet scripted; ML1: rubric |
+| p14 | Optimization and resources | field + number + rubric | idle CPU and memory at 5 real agent sessions with holders; memory per session, sessions.json and snapshot growth; memory-pressure kills, 1 day; ML1 | growth: script; idle: owner-run (`weigh`); kills: owner-run, not yet scripted; ML1: rubric |
 | p15 | Speed | number | restored launch, cold launch, core start, terminal key to paint | script; key to paint owner-run |
 | p16 | Bot and team operation | peer rows | rows BT1-BT7 | reading; BT2 needs a look at the running app |
 | p17 | Docs accuracy | rubric | DA1-DA5 | reading |
@@ -272,7 +272,7 @@ in the totals, and a run without the second Mac is not counted:
    one, because Nunchiro keeps Codex's update screen off and refuses an argument that turns it on
    (crates/nunchiro-core/src/sessions/spawn.rs:217), and Claude Code shows no update dialog at start.
 
-Beside the trial, a field figure (owner-run, 7 days): the minutes per day a session waited with no card, read from the
+Beside the trial, a field figure (owner-run, 1 day): the minutes per day a session waited with no card, read from the
 owner's own app every 30 s (each agent session's screen shows a dialog or a start question while the core holds no
 card for it), with `scorecard.py waits`.
 
@@ -321,10 +321,10 @@ sandboxes. A phone client is row M2 of p01.
 | Terminal paint and streaming | `sh scripts/measure/build.sh`, then the echo `paint.sh` command of the anchor table and copy p95_ms into the manual file; `python3 -B scripts/measure/scorecard.py stream8` runs the stream command and writes the worst frame itself. Both commands need the measure core: built with release optimisation and debug assertions on (`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`), on a throwaway home. A plain release core gives the window token to the app only (crates/nunchiro-core/src/peer.rs `is_app`), so the measure page cannot open a terminal on it. `stream8` builds that core; the echo command takes it through `NUNCHIRO_MEASURE_CORE`. A core without release optimisation is not these figures | term_paint_p95_ms, stream8_worst_frame_ms |
 | Real agent turns | `sh scripts/scenario/agent-kinds.sh`: every installed kind's test message (ACP agents) and the chat rows of `v1b-full.sh` (Claude, Codex); it writes `docs/measure/evidence/agent-kinds-<date>.json`, and a kind counts only with sent, answer read and turn end all yes (a `self_test` record never counts) | the count of p06, EX5, A3 |
 | Peer tasks | drive T1-T12 in Nunchiro (an isolated RC), Orca and T3 Code the same way (by hand with a recording, or computer use for all; the owner answers its access dialog), in one session, the apps in turn; a computer-use drive records each step's kind, time stamp and wait, and `scripts/measure/drive.py seconds` gives its seconds; record steps, seconds and the date in tasks.json | p04, p11, p13 |
-| Seats lost per restart | over 7 days, for each restart of the owner's app (update, serve restart, relaunch): seats held before minus seats back after, from `nunchiro agent list` before and after; the mean | seats_lost_per_restart |
+| Seats lost per restart | over 1 day, for each restart of the owner's app (update, serve restart, relaunch): seats held before minus seats back after, from `nunchiro agent list` before and after; the mean | seats_lost_per_restart |
 | 24 h soak | 20 real agent sessions on a core with its own NUNCHIRO_HOME for 24 h with a heartbeat prompt every 10 min; clean hours until the first crash, stuck terminal or lost session (`python3 -B scripts/measure/soak.py --nunchiro <RC nunchiro> --sessions 20`; raw samples in soak-<date>.jsonl, `--report FILE` for a stopped run; it writes soak_clean_hours only from a day of exactly 20 sessions) | soak_clean_hours |
 | Accuracy trial | p34 above: `python3 -B scripts/measure/scorecard.py accuracy --machine <alias> --remote-project <dir on the second Mac>` (raw records in accuracy-<date>.json; the figures go into the manual file only when the run is counted; `--self-test` checks the script on a fixture agent and is never counted) | the five p34 trial figures, prompt_delivery_ms |
-| Waits with no card | p34 above: `python3 -B scripts/measure/scorecard.py waits` on the owner's Mac for 7 days (read only; samples in waits-<date>.jsonl; `--report <file>` gives the figure of a stopped run) | waited_no_card_min_per_day |
+| Waits with no card | p34 above: `python3 -B scripts/measure/scorecard.py waits` on the owner's Mac for 1 day (read only; samples in waits-<date>.jsonl; `--report <file>` gives the figure of a stopped run) | waited_no_card_min_per_day |
 | Bot task set | p35 above: `scorecard.py bottasks` setup, check and report ([p35-runner.md](p35-runner.md)) | bot_task_success_pct, bot_owner_touches |
 | Reach | p37 above | RE1-RE5 |
 
@@ -679,6 +679,12 @@ Where v2 differs from the audit's proposal, and why:
   the branches: a lane has no pull request while it is being built, so that reading would be easier. When the pull
   requests cannot be read, no branch counts as landed.
 - Owner decision 2026-11-26 (stricter): p14 adds memory-pressure kills over 7 days and row ML1. The Mac staying responsive is the owner's second priority, and the idle figures alone scored a frozen Mac the same as a calm one.
+- Owner decision 2026-11-30: field figures use 1 day instead of 7. Reason: the owner uses the card as a development
+  milestone, not a 7-day field study. Anchors unchanged; the figures are per day or per restart, so one day gives the
+  same unit with more noise. The memory-pressure kills figure was a count over 7 days (0-point 3); it is now kills per
+  day with the 0-point at the same rate, 3 per 7 days = 0.43 per day: converted, not loosened (a manual file dated
+  before this day holds a 7-day count, which the scorer divides by 7). The first-pass review rate (it reads history that already exists) and the 7-day age
+  limit of a manual-file entry are unchanged.
 
 Not changed in v2 (the audit's lower-priority list, outside the approval of 2026-11-26): the weight of the default
 permission in Security, the time-to-restore anchor, three runs per skill trial, and the samples the judge picks in

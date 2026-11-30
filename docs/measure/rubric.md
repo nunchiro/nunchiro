@@ -193,7 +193,9 @@ Rows: A1 Claude Code, A2 Codex, A3 other agents (ACP and named CLIs), A4 several
 agent delegates to child agents, C4 agent binary path, args and env, S3 model per session, S4 reasoning effort, S5
 plan mode, VC1 (below). Count: kinds of the standard set (Claude Code, Codex) that completed a real turn in this run
 (best: 2, the owner's standard set of 12-01; more kinds join the set only by owner decision). Ours: Claude and Codex
-count when `sh scripts/scenario/v1b-full.sh` passed its chat rows in this run. Other kinds with a real agent turn on
+count when `sh scripts/scenario/v1b-full.sh` passed its chat rows in this run. Write ours as the ids from
+docs/measure/evidence/agent-kinds-<date>.json whose sent, answer_read and turn_end are all true, for example
+["claude","codex"]. Other kinds with a real agent turn on
 record (a prompt sent, an answer read, the turn end seen, never with tests/fixtures/acp/fake_agent.py) may be listed
 on the page as a note; they do not change the score. Note beside the count: the peer catalogue, Orca 45 launch ids
 (src/shared/agent-launch/catalog/tui-agent.ts:2-46; T3 Code adds any agent of the ACP registry,
@@ -697,7 +699,8 @@ Where v2 differs from the audit's proposal, and why:
   sleep, day change); the 1-day field figures cover those.
 - Owner decision 2026-12-01 (method): the p06 count is scored against a standard set of two agent kinds, Claude Code
   and Codex: ours is the kinds of that set with a real turn in this run, best 2 (parts.json `set`; scorecard.py
-  `count_of` counts only the ids of the set). Old anchor: best peer Orca 45 launch ids on the log scale, so 2 of 45 =
+  `count_of` counts only the ids of the set). The judge writes ours as the ids from agent-kinds-<date>.json whose
+  sent, answer_read and turn_end are all true; a number there is refused. Old anchor: best peer Orca 45 launch ids on the log scale, so 2 of 45 =
   29; new: 2 of 2 = 100, 1 of 2 = 63. This raises the possible p06 breadth. The real-turn rule is unchanged; other
   kinds may be listed as a note and do not change the score; Orca's 45 stays on the page as a note. More kinds may join
   the set later by owner decision.

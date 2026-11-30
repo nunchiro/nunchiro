@@ -620,12 +620,16 @@ ROW = {"yes": 1, "partial": 0.5, "no": 0}
 
 
 def count_of(c, us="Nunchiro"):
-    """Our value of one count: a number, or with a standard set the ids of the set in our list (a number then says
-    nothing about which kinds ran, so it counts 0)."""
-    v = c.get(us) or 0
+    """Our value of one count: a number, or with a standard set the ids of the set in our list. With a set, None or a
+    missing value counts 0 and any other non-list (a number names no kind) raises, so a judge's number is not lost."""
     if "set" in c:
-        return len(set(c["set"]) & set(v)) if isinstance(v, list) else 0
-    return v
+        v = c.get(us)
+        if v is None:
+            return 0
+        if not isinstance(v, list):
+            raise ValueError('p06 count: write the ids of the set, e.g. ["claude","codex"]')
+        return len(set(c["set"]) & set(v))
+    return c.get(us) or 0
 
 
 def rows_score(rows, peers, counts=(), us="Nunchiro"):

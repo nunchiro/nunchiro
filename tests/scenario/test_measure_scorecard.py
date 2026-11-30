@@ -141,7 +141,10 @@ class RubricV2(unittest.TestCase):
         self.assertEqual(s.rows_score(rows, ["Orca"], std(["claude", "codex"]))[2], 100)
         self.assertEqual(s.rows_score(rows, ["Orca"], std(["codex"]))[2], round(100 * math.log2(2) / math.log2(3)))  # 63
         self.assertEqual(s.rows_score(rows, ["Orca"], std(["codex", "opencode"]))[2], 63)  # a third kind changes nothing
-        self.assertEqual(s.rows_score(rows, ["Orca"], std(2))[2], 0)  # a bare number names no kind
+        self.assertEqual(s.rows_score(rows, ["Orca"], std([]))[2], 0)
+        self.assertEqual(s.rows_score(rows, ["Orca"], std(None))[2], 0)
+        with self.assertRaises(ValueError):
+            s.rows_score(rows, ["Orca"], std(2))  # a bare number names no kind
         p06 = next(c for p in json.loads((s.ROOT / "docs/measure/parts.json").read_text())["parts"] if p["id"] == "p06" for c in p["counts"])
         self.assertEqual((p06["best"], p06["set"]), (2, ["claude", "codex"]))
 

@@ -19,6 +19,21 @@ Usage:
       (core, window, WebKit helpers, holders) by ps and footprint, with the number of Claude and Codex sessions it
       holds. Opens no file of the owner's home and sends the core nothing. Writes its two figures into
       docs/measure/manual-<date>.json. Run it while the agents wait at their prompts.
+  scorecard.py weigh --rc [--settle 60] [--secs 60] [--no-build] [--self-test]
+      The same reading on an RC of its own, for when the owner's app does not hold 5 agents: the RC bundle's core on a
+      fresh NUNCHIRO_HOME with its window open, 5 real Claude seats (haiku, no MCP server, a folder Claude trusts, the
+      owner's sign-ins through the real HOME, inside the config guard of v1b-full.sh) waiting at their prompts. Writes
+      the two figures only when 5 seats run a Claude process and the guard stayed clean; --self-test (fixture agent,
+      throwaway HOME) never writes.
+  scorecard.py kills [--days 1] [--every 60] [--home DIR] | --report FILE
+      Read only, p14's memory-pressure kills by the rubric's method: every --every s whether the owner's core holds a
+      seat (ps and lsof; a holder with a Claude or Codex process), samples in docs/measure/kills-<date>.jsonl; then the
+      JetsamEvent reports in /Library/Logs/DiagnosticReports whose time falls in a held sample. After 1 day writes
+      jetsam_kills_7d (kills per day). --home samples another core and never writes.
+  scorecard.py paint [--no-build] [--out FILE]
+      p15's terminal key to paint as its anchor names it: paint.py --only echo --engines webkit --repeats 5 on the
+      measure core of stream8 (3 busy fake sessions, headless WebKit, no window, no dialog). Writes term_paint_p95_ms
+      only when all 5 repeats ran with unthrottled frames; exit 1 otherwise.
   scorecard.py accuracy --machine ALIAS --remote-project DIR [--project-root DIR] | --self-test
       The owner-run trial of part p34 (scripts/measure/accuracy.py, real agents on the owner's sign-ins, one Claude seat
       on a second Mac). Writes the raw records to docs/measure/accuracy-<date>.json, and the p34 trial figures and
@@ -714,8 +729,8 @@ def ps_args():
 
 # ---------------------------------------------------------------- run (needs the RC build and macOS)
 
-def owner_core_pid():
-    sock = OWNER_HOME / "core.sock"
+def owner_core_pid(home=OWNER_HOME):
+    sock = home / "core.sock"
     if not sock.exists():
         return None
     out = subprocess.run(["lsof", "-t", str(sock)], capture_output=True, text=True).stdout.split()
@@ -1239,40 +1254,212 @@ def weigh_cpu(groups, secs, cputime, sleep=time.sleep, clock=time.monotonic):
     return round(sum(delta[g] for g in WEIGHED) / dt * 100, 2), {g: round(d / dt * 100, 2) for g, d in delta.items()}
 
 
-def weigh_cmd(a):
+def agent_holders(table, holders):
+    """(holders with a Claude or Codex process under them, every process under the holders) from peers.ps_table()."""
+    import peers
+    under = {h: peers.tree(table, h)[1:] for h in holders}
+    agents = [h for h, kids in under.items() if any(os.path.basename(table[p][1]).startswith(("claude", "codex")) for p in kids)]
+    return agents, [p for ks in under.values() for p in ks]
+
+
+def weigh_app(core, window, holders, kids, secs):
+    """(MiB, idle_cpu_pct, CPU % per group, process count) of core + window + its helpers (WebKit, by responsible pid) +
+    holders, over `secs`; the agents' own CPU (`kids`) is a group beside it, never in the figure."""
     import baseline as bl
     import measurelib as ml
+    import release as rel
+    procs = ml.parse_ps(subprocess.run(["ps", "-A", "-o", "pid=,comm="], capture_output=True, text=True).stdout)
+    helpers = ml.attribute(procs, {p: ml.responsible_pid(p) for p in procs}, window, set(holders) | set(kids) | {core})[0]
+    pids = [core, window, *helpers, *holders]
+    mib = rel.mib(sum(rel.footprint(pids).values()))
+    cpu, by_group = weigh_cpu(dict(core=[core], window=[window], helpers=helpers, holders=holders, agents=kids), secs, bl.cputime)
+    return mib, cpu, by_group, len(pids)
+
+
+def weigh_cmd(a):
+    if a.rc:
+        return weigh_rc(a)
     import peers
     import release as rel
     core = owner_core_pid() or []
     if len(core) != 1:
         raise SystemExit(f"needs the owner's Nunchiro running: one process on {OWNER_HOME / 'core.sock'}, found {core}")
-    core, args, table = int(core[0]), ps_args(), peers.ps_table()
+    core, table = int(core[0]), peers.ps_table()
     exe = table[core][1]
-    holders = holder_pids(args, exe=exe)
-    under = {h: [p for p in peers.tree(table, h)[1:]] for h in holders}
-    agents = [h for h, kids in under.items() if any(os.path.basename(table[p][1]).startswith(("claude", "codex")) for p in kids)]
+    holders = holder_pids(ps_args(), exe=exe)
+    agents, kids = agent_holders(table, holders)
     window = [p for p, (_, cmd) in table.items() if cmd == exe + "-app"]
     if len(window) != 1:
         raise SystemExit(f"needs the owner's window open: one {exe}-app, found {window}")
-    procs = {p: cmd for p, (_, cmd) in table.items()}
-    helpers = ml.attribute(procs, {p: ml.responsible_pid(p) for p in procs}, window[0], set(holders) | {core})[0]
-    pids, kids = [core, window[0], *helpers, *holders], [p for ks in under.values() for p in ks]
-    mib = rel.mib(sum(rel.footprint(pids).values()))
-    groups = dict(core=[core], window=[window[0]], helpers=helpers, holders=holders, agents=kids)
-    cpu, by_group = weigh_cpu(groups, a.secs, bl.cputime)
-    agent_cpu = by_group["agents"]
+    mib, cpu, by_group, n = weigh_app(core, window[0], holders, kids, a.secs)
     now = time.strftime("%Y-%m-%d %H:%M")
     split = ", ".join(f"{g} {v} %" for g, v in by_group.items())
     evidence = (f"scorecard.py weigh {now}: the owner's running app ({exe}), window open, {len(holders)} sessions held, {len(agents)} with a "
-                f"Claude or Codex process; {len(pids)} processes (core, window, {len(helpers)} helpers, holders); the agents' own CPU in the "
-                f"same {a.secs} s was {agent_cpu} % (idle means near 0); by group: {split}; 1-min load {rel.load()}")
-    print(json.dumps(dict(idle_mib=mib, idle_cpu_pct=cpu, sessions=len(holders), agent_sessions=len(agents), agents_cpu_pct=agent_cpu,
-                          cpu_pct_by_group=by_group), indent=1))
+                f"Claude or Codex process; {n} processes (core, window, helpers, holders); the agents' own CPU in the "
+                f"same {a.secs} s was {by_group['agents']} % (idle means near 0); by group: {split}; 1-min load {rel.load()}")
+    print(json.dumps(dict(idle_mib=mib, idle_cpu_pct=cpu, sessions=len(holders), agent_sessions=len(agents),
+                          agents_cpu_pct=by_group["agents"], cpu_pct_by_group=by_group), indent=1))
     if len(agents) < 5:
         print(f"not written: the rubric's figure needs at least 5 Claude or Codex sessions, this app holds {len(agents)}")
         return
     write_manual(a.out, dict(idle_mib_5=mib, idle_cpu_pct_5=cpu), evidence)
+
+
+WEIGH_SEATS = 5  # the anchor's "5 real agent sessions waiting"
+READY = re.compile(r"for shortcuts|mode on|context left|^❯ ", re.M | re.I)  # soak.py's: a Claude seat at its prompt
+
+
+def weigh_rc(a):
+    """`weigh --rc`: the same reading on an RC of its own instead of the owner's app. The RC bundle's core on a fresh
+    NUNCHIRO_HOME with its window open (own bundle id), 5 Claude seats (haiku, no MCP server, in lib.TRUSTED_CWD) on the
+    real HOME's sign-ins inside the config guard of v1b-full.sh, waiting at their prompts; --settle s, then --secs of
+    reading. --self-test: the fixture agent of accuracy.py on a throwaway HOME, never written."""
+    import accuracy as acc
+    import lib
+    import release as rel
+    import startup as su
+    app = su.BUILD / su.NAME if a.no_build else su.build()
+    rel.CORE, rel.APP = app / "Contents/MacOS/nunchiro", app
+    if not rel.CORE.is_file():
+        raise SystemExit(f"no build at {app}; run without --no-build")
+    tmp, extra, mcp = Path(tempfile.mkdtemp(prefix="ns-wr-")), {}, []
+    if a.self_test:
+        (tmp / "bin").mkdir()
+        shutil.copy(acc.FAKE, tmp / "bin/claude")
+        os.chmod(tmp / "bin/claude", 0o700)
+        extra = dict(PATH=f"{tmp / 'bin'}:/usr/bin:/bin", HOME=str(tmp), CLAUDE_CONFIG_DIR=str(tmp / "claude-data"),
+                     NUNCHIRO_LOGIN_PATH="off", NUNCHIRO_KEYCHAIN="")
+        project = tmp / "proj"
+    else:
+        free = rel.memory_free_pct()
+        if free is not None and free < 25:
+            raise SystemExit(f"memory free {free} % (< 25 %): not starting {WEIGH_SEATS} real seats")
+        project, mcp = Path(lib.TRUSTED_CWD), ["--", "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}']
+    project.mkdir(parents=True, exist_ok=True)
+    try:
+        res, problems = (weigh_rc_seats(a, extra, project, mcp), None) if a.self_test else \
+            acc.guarded(lambda: weigh_rc_seats(a, extra, project, mcp))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print(json.dumps(dict(res, config_guard=problems or "clean"), indent=1))
+    if a.self_test or res["agent_sessions"] < WEIGH_SEATS or problems:
+        print("not written: " + ("self-test on the fixture agent" if a.self_test else
+                                 f"config guard: {problems}" if problems else
+                                 f"{res['agent_sessions']} of {WEIGH_SEATS} seats run a Claude process"))
+        return
+    split = ", ".join(f"{g} {v} %" for g, v in res["cpu_pct_by_group"].items())
+    write_manual(a.out, dict(idle_mib_5=res["idle_mib"], idle_cpu_pct_5=res["idle_cpu_pct"]), (
+        f"scorecard.py weigh --rc {time.strftime('%Y-%m-%d %H:%M')}: the RC bundle's core on its own NUNCHIRO_HOME, window open, "
+        f"{res['sessions']} real seats ({res['agent']}) waiting at their prompts; {res['processes']} processes (core, window, "
+        f"helpers, holders) over {a.secs} s after {a.settle} s settled; by group: {split}; config guard clean; 1-min load {res['load']}"))
+
+
+def weigh_rc_seats(a, extra, project, mcp):
+    """weigh_rc's reading: core and window, the seats at their prompts, then weigh_app. Stops only what it started."""
+    import accuracy as acc
+    import lib
+    import peers
+    import release as rel
+    clean = rel.clean_env
+    rel.clean_env = lambda e=None: clean(dict(e or {}, **extra))
+    try:
+        arm = rel.Nunchiro()
+    finally:
+        rel.clean_env = clean
+    seats = []
+    cli = lambda *args, t=90: subprocess.run([str(rel.CORE), *args], env=arm.env, capture_output=True, text=True, timeout=t)  # noqa: E731
+    try:
+        arm.open()
+        for i in range(WEIGH_SEATS):
+            r = cli("agent", "start", f"weigh-c{i}", "--kind", "claude", "--project", str(project), "--model", acc.CLAUDE_MODEL, *mcp)
+            if r.returncode:  # a memory hold too: never --anyway
+                raise SystemExit(f"agent start weigh-c{i}: {(r.stderr or r.stdout).strip()}")
+            seats.append(json.loads(r.stdout.splitlines()[-1])["session"]["id"])
+        for sid in seats:
+            def ready(sid=sid):
+                text = cli("agent", "read", sid, "--lines", "60", t=20).stdout
+                if acc.TRUST.search(text):
+                    raise SystemExit(f"{sid}: a trust dialog shows (never answered here)")
+                return READY.search(text)
+            acc.until(ready, 120, f"seat {sid} at its prompt")
+        time.sleep(a.settle)
+        table = peers.ps_table()
+        held = holder_pids(ps_args(), ids=set(seats))
+        agents, kids = agent_holders(table, held)
+        mib, cpu, by_group, n = weigh_app(arm.core.pid, arm.app.pid, held, kids, a.secs)
+        version = subprocess.run(["claude", "--version"], env=arm.env, capture_output=True, text=True).stdout.strip()
+        return dict(idle_mib=mib, idle_cpu_pct=cpu, sessions=len(held), agent_sessions=len(agents), processes=n,
+                    agent=f"claude {version} --model {acc.CLAUDE_MODEL}", cpu_pct_by_group=by_group, load=rel.load())
+    finally:
+        held = holder_pids(ps_args(), ids=set(seats))
+        kids = [p for h in held for p in lib.descendants(h)]
+        for sid in seats:
+            cli("session", "close", sid, t=30)
+        arm.stop()
+        rel.kill_pids([*held, *kids])  # only this run's own holders and agents
+
+
+JETSAM = Path("/Library/Logs/DiagnosticReports")  # the rubric's source of memory-pressure kills
+
+
+def jetsam_times(folder=JETSAM):
+    """{report name: epoch seconds} of the JetsamEvent reports, from each report's first line (its JSON header)."""
+    import datetime
+    out = {}
+    for f in folder.glob("JetsamEvent-*.ips"):
+        try:
+            with f.open() as fh:
+                stamp = json.loads(fh.readline())["timestamp"]
+            out[f.name] = datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S.%f %z").timestamp()
+        except (OSError, ValueError, KeyError):
+            continue
+    return out
+
+
+def kills_per_day(samples, every, reports):
+    """(kills per day or None, the reports counted, days sampled): reports whose time falls in [t, t + every) of a sample
+    in which the core held at least one seat; the days as `waits` counts them."""
+    held = [x["t"] for x in samples if x["seats"]]
+    hits = sorted(n for n, at in reports.items() if any(t <= at < t + every for t in held))
+    days = (samples[-1]["t"] - samples[0]["t"] + every) / 86400 if samples else 0
+    return (round(len(hits) / days, 2) if days else None), hits, round(days, 2)
+
+
+def seats_held(home):
+    """Seats (holders with a Claude or Codex process) of the core on home/core.sock, by ps and lsof; 0 when none runs."""
+    import peers
+    core = owner_core_pid(home) or []
+    if len(core) != 1:
+        return 0
+    table = peers.ps_table()
+    exe = table.get(int(core[0]), (0, ""))[1]
+    return len(agent_holders(table, holder_pids(ps_args(), exe=exe))[0]) if exe else 0
+
+
+def kills_cmd(a):
+    """p14's memory-pressure kills, the rubric's method: every --every s whether the core holds a seat (read only), then
+    the JetsamEvent reports whose time falls in a held sample; written after 1 day as kills per day."""
+    home = Path(a.home) if a.home else OWNER_HOME
+    raw = Path(a.report) if a.report else Path(a.raw) if a.raw else OUT_DIR / f"kills-{time.strftime('%Y-%m-%d')}.jsonl"
+    if not a.report:
+        end = time.time() + a.days * 86400
+        while True:
+            with raw.open("a") as f:
+                f.write(json.dumps(dict(t=round(time.time()), seats=seats_held(home))) + "\n")
+            if time.time() + a.every > end:
+                break
+            time.sleep(a.every)
+    samples = [json.loads(x) for x in raw.read_text().splitlines() if x.strip()]
+    value, hits, days = kills_per_day(samples, a.every, jetsam_times())
+    held = sum(bool(x["seats"]) for x in samples)
+    print(json.dumps(dict(kills_per_day=value, reports=hits, days=days, samples=len(samples), held_samples=held,
+                          raw=str(raw)), indent=1))
+    if days < 1 or home != OWNER_HOME:
+        print(f"not written: {days} days of samples, the rubric's figure needs 1" if days < 1 else "not written: not the owner's app")
+        return
+    write_manual(a.out, dict(jetsam_kills_7d=value), (
+        f"scorecard.py kills: {len(samples)} samples every {a.every} s over {days} days of the owner's own app (a seat held "
+        f"in {held}); JetsamEvent reports in {JETSAM} inside a held sample: {', '.join(hits) or 'none'}; raw {raw.name}"))
 
 
 def waits_cmd(a):
@@ -1382,9 +1569,9 @@ def stream8_verdict(row):
     return (None, "; ".join(why)) if why else (statistics.median(row["worst_frame_ms"]), None)
 
 
-def stream8_cmd(a):
-    """p33's streaming figure: paint.py's stream phase as the anchor table names it (`--only stream --sizes 8
-    --engines webkit --no-record`, fake agents on an RC core, headless WebKit), its row read back into the manual file."""
+def measure_core_paint(no_build, *args):
+    """(result.json of paint.py, its folder): paint.py with `args` and --no-record on the measure core (release
+    optimisation with debug assertions, MEASURE_TARGET + "-assert"), detached from any Nunchiro holder."""
     import interact_window as iw
     os.environ.setdefault("CARGO_BUILD_JOBS", "2")
     # The page takes its window token straight from the core, which a release core gives only to the app (peer.rs
@@ -1392,7 +1579,7 @@ def stream8_cmd(a):
     # in a target of its own.
     target = iw.TARGET.with_name(iw.TARGET.name + "-assert")
     core = target / "release/nunchiro"
-    if not a.no_build:
+    if not no_build:
         subprocess.run(["cargo", "build", "--release", "--locked", "-p", "nunchiro"], cwd=ROOT, check=True,
                        env=dict(os.environ, CARGO_TARGET_DIR=str(target), NUNCHIRO_BUILD="1",
                                 CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS="true"))
@@ -1402,13 +1589,19 @@ def stream8_cmd(a):
     before = set(runs.glob("*-paint")) if runs.is_dir() else set()
     env = {k: v for k, v in os.environ.items() if not k.startswith("NUNCHIRO_")}
     # Detached, as `tests` runs: no Nunchiro holder above the run.
-    secs, rc, log = outside_holder([sys.executable, "-B", str(HERE / "paint.py"), "--only", "stream", "--sizes", "8",
-                                    "--engines", "webkit", "--no-record"], dict(env, NUNCHIRO_MEASURE_CORE=str(core)))
+    secs, rc, log = outside_holder([sys.executable, "-B", str(HERE / "paint.py"), *args, "--no-record"],
+                                   dict(env, NUNCHIRO_MEASURE_CORE=str(core)))
     print(log[-3000:])
     if rc:
         raise SystemExit(f"paint.py ended {rc} after {secs} s; nothing written")
     out = max(set(runs.glob("*-paint")) - before)
-    res = json.loads((out / "result.json").read_text())
+    return json.loads((out / "result.json").read_text()), out
+
+
+def stream8_cmd(a):
+    """p33's streaming figure: paint.py's stream phase as the anchor table names it (`--only stream --sizes 8
+    --engines webkit --no-record`, fake agents on an RC core, headless WebKit), its row read back into the manual file."""
+    res, out = measure_core_paint(a.no_build, "--only", "stream", "--sizes", "8", "--engines", "webkit")
     row = res["rows"]["stream-8-webkit"]
     value, why = stream8_verdict(row)
     if why:
@@ -1420,6 +1613,37 @@ def stream8_cmd(a):
                  f"{row.get('browser')}); worst frame per repeat {row['worst_frame_ms']} ms, the median written; stalls "
                  f"{row['stalls']}, probe max {row['probe_max_ms']} ms, wall {row['wall_s']} s; 1-min load "
                  f"{res['load_start']} to {res['load_end']}; raw {out.relative_to(ROOT)}/result.json")
+
+
+PAINT_REPEATS = 5  # the anchor table's `--repeats 5`
+
+
+def paint_verdict(row, repeats=PAINT_REPEATS):
+    """(term_paint_p95_ms, why it is not written or None) from paint.py's paint-busy3-webkit row: its p95 (a missed key
+    is judged as the 2 s miss inside it), written only when all `repeats` ran with unthrottled frames."""
+    if row.get("not_run"):
+        return None, row["not_run"]
+    ran = len(row.get("p95_per_repeat", []))
+    why = ([f"{repeats - ran} repeats not run"] if ran != repeats else []) + \
+          (["frames throttled (idle rAF under the floor), frame figures invalid"] if not row["frames_valid"] else [])
+    return (None, "; ".join(why)) if why else (row["p95_ms"], None)
+
+
+def paint_cmd(a):
+    """p15's terminal key to paint as the anchor table names it (`paint.sh --only echo --engines webkit --repeats 5
+    --no-record`: 3 busy fake sessions, headless WebKit) on the measure core, its row read back into the manual file."""
+    res, out = measure_core_paint(a.no_build, "--only", "echo", "--engines", "webkit", "--repeats", str(PAINT_REPEATS))
+    row = res["rows"]["paint-busy3-webkit"]
+    value, why = paint_verdict(row)
+    if why:
+        print(f"not written: {why}; see {out / 'result.json'}")
+        sys.exit(1)
+    write_manual(a.out, dict(term_paint_p95_ms=value),
+                 f"scorecard.py paint {time.strftime('%Y-%m-%d %H:%M')}: paint.py --only echo --engines webkit --repeats 5 on the RC "
+                 f"core built with release optimisation and debug assertions (fake agents, 3 busy sessions, headless WebKit "
+                 f"{row.get('browser')}); n {row['n']}, misses {row['misses']}, p50 {row['p50_ms']} ms, p95 {row['p95_ms']} ms, "
+                 f"max {row['max_ms']} ms, p95 per repeat {row['p95_per_repeat']}; 1-min load {res['load_start']} to "
+                 f"{res['load_end']}; raw {out.relative_to(ROOT)}/result.json")
 
 
 def write_manual(out, values, evidence):
@@ -1505,6 +1729,20 @@ def main():
     w = sub.add_parser("weigh")
     w.add_argument("--secs", type=int, default=60)
     w.add_argument("--out")
+    w.add_argument("--rc", action="store_true", help="an RC of its own with 5 real Claude seats, not the owner's app")
+    w.add_argument("--self-test", action="store_true", help="with --rc: the fixture agent, never written")
+    w.add_argument("--settle", type=int, default=60, help="with --rc: seconds the seats wait at their prompts first")
+    w.add_argument("--no-build", action="store_true")
+    k = sub.add_parser("kills")
+    k.add_argument("--days", type=float, default=1)
+    k.add_argument("--every", type=int, default=60)
+    k.add_argument("--report", help="a raw file of an earlier run: its figure, no sampling")
+    k.add_argument("--raw", help="where the samples go (default docs/measure/kills-<date>.jsonl)")
+    k.add_argument("--home", help="a NUNCHIRO_HOME other than the owner's (a check run; never written)")
+    k.add_argument("--out")
+    pt = sub.add_parser("paint", help="p15 key to paint: 3 busy fake sessions into headless WebKit, 5 repeats")
+    pt.add_argument("--no-build", action="store_true")
+    pt.add_argument("--out")
     co = sub.add_parser("chatopen", help="p33 long-chat open; the measure app's window shows and takes the front "
                                          "for about a minute")
     co.add_argument("--repeats", type=int, default=10)
@@ -1523,7 +1761,8 @@ def main():
         ap.error("unrecognized arguments: " + " ".join(rest))
     {"run": run_cmd, "ops": ops_cmd, "dev": dev_cmd, "merge": merge_cmd, "check": check_cmd, "page": page_cmd,
      "tests": tests_cmd, "weigh": weigh_cmd, "accuracy": accuracy_cmd, "waits": waits_cmd,
-     "record": record_cmd, "bottasks": bottasks_cmd, "chatopen": chatopen_cmd, "stream8": stream8_cmd}[a.cmd](a)
+     "record": record_cmd, "bottasks": bottasks_cmd, "chatopen": chatopen_cmd, "stream8": stream8_cmd,
+     "kills": kills_cmd, "paint": paint_cmd}[a.cmd](a)
 
 
 if __name__ == "__main__":

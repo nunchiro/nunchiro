@@ -673,8 +673,7 @@ impl Sessions {
             return Err("skipped: the seat's token was revoked".into());
         }
         let ledger = crate::ledger::Ledger::open(&self.home);
-        // The lead key is a Lead bot's id, or the session itself when the user made it a coordinator (`team_lead_of`).
-        let coordinator = ledger.coordinators().iter().any(|c| c == id);
+        // The lead key is a Lead bot's id, or the session itself while the user has it coordinate the task's place.
         ledger
             .list()?
             .iter()
@@ -682,7 +681,8 @@ impl Sessions {
             .filter(|t| {
                 t.seats.iter().any(|s| s.session == id)
                     || t.lead.as_deref().is_some_and(|l| {
-                        meta.teammate.as_deref() == Some(l) || coordinator && l == id
+                        meta.teammate.as_deref() == Some(l)
+                            || l == id && ledger.coordinator(&t.place).as_deref() == Some(id)
                     })
             })
             .any(|t| t.place.is_dir() && ledger.place(&t.place).auto)

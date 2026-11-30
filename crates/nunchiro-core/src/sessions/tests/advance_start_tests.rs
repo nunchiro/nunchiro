@@ -320,6 +320,44 @@ fn a_coordinator_session_lead_gets_its_reviewer_started() {
     end_handoff(registry, home);
 }
 
+// A session no longer the place's coordinator (the role cleared, or a bot made lead) gets nothing from the gate.
+#[test]
+fn a_former_coordinator_gets_no_reviewer_started() {
+    let home = fs::canonicalize(scratch("advance-coordinator-gone")).unwrap();
+    approve_fake_claude(&home, &[]);
+    let mut core = Sessions::open(&home).unwrap();
+    let lead = cat_as(&mut core, &home, AgentKind::Claude);
+    let ledger = Ledger::open(&home);
+    ledger.set_place(&home, Some("team"), None, None).unwrap();
+    let set = |who: Option<String>| {
+        ledger
+            .set_rule(&home, |p| {
+                p.coordinator = who;
+                Ok(())
+            })
+            .unwrap()
+    };
+    set(Some(lead.clone()));
+    let task = ledger
+        .make(&home, Some(&lead), "tax", &[], false, 1)
+        .unwrap()
+        .0;
+    assert!(
+        core.core_may(&lead).is_ok(),
+        "the coordinator may be acted for"
+    );
+    set(None);
+    let refused = core.core_may(&lead).unwrap_err();
+    assert!(refused.contains("no open task"), "{refused}");
+    let registry = std::sync::Mutex::new(core);
+    let before = registry.lock().unwrap().entries.len();
+    let refused = start(&registry, &task, &lead).unwrap_err();
+    assert!(refused.starts_with("skipped: "), "{refused}");
+    assert!(!refused.contains("token"), "{refused}");
+    assert_eq!(registry.lock().unwrap().entries.len(), before);
+    end_handoff(registry, home);
+}
+
 // Review NIT: the lead's token revoked after the plan: the core starts no Reviewer with its authority.
 #[test]
 fn a_revoked_lead_gets_no_reviewer_started() {

@@ -1,0 +1,45 @@
+# Nunchiro: workers in more detail
+
+## Start several workers
+
+Start every worker first. A prompt without `--wait` returns once delivered, so the workers run in parallel. Then wait on each:
+
+```bash
+nunchiro agent start w1 --kind claude --project "$PWD" --model haiku
+nunchiro agent start w2 --kind claude --project "$PWD" --model haiku
+nunchiro agent prompt w1 "Task for one"
+nunchiro agent prompt w2 "Task for two"
+nunchiro agent wait w1 --until done --timeout 300000
+nunchiro agent wait w2 --until done --timeout 300000
+nunchiro agent read w1 --lines 40
+nunchiro agent read w2 --lines 40
+```
+
+## Busy workers and the send queue
+
+A prompt sent to a working agent waits in its visible "send when ready" queue and is delivered once when it is ready.
+It shows in `nunchiro agent get <name> --json` under `send_queue`. Remove it with
+`nunchiro agent cancel <name> <send-id>`. Prompts that fail with `agent_prompt_stalled` reached an agent that showed no
+activity within 5 seconds: read the worker and decide.
+
+## Read results
+
+- `agent read <name> --lines N` is the visible screen, the quickest check.
+- `agent read <name> --source transcript` is the agent's own record of the turn; use it when the screen scrolled past
+  the answer.
+- `agent get <name> --json` gives `status` (`working`, `idle`, `done`, `blocked`, `failed`, `exited`) and
+  `completion_seq`, which grows by one per finished turn. Compare it before and after a prompt to know a new turn finished.
+- `nunchiro snapshot --json` lists every session you can see.
+
+## Workers on another machine
+
+`nunchiro --machine <alias> <command>` runs a command on a second Mac. As a session you may start, prompt, read, wait on
+and close your own remote workers, with `--project` set to the remote folder the user mapped for your project (any other
+folder is refused). Nothing else is reachable remotely: no other sessions, no `serve` commands. Dialogs and slash
+commands follow the same rules as local workers. After a timeout the remote action may still have happened; read the
+worker before repeating a prompt.
+
+## Commands outside this guide
+
+`session list|send-text|send-keys|label`, `worktree create|open|list|remove` and `session open` are in the CLI
+reference at `docs/cli.md` of the Nunchiro repository, and in `nunchiro --help`.

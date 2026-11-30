@@ -657,7 +657,7 @@ impl Sessions {
     }
     /// Ticket 1081 (security look 2): the one check an auto-advance line passes, before it is written now and again
     /// before its queued row is written. The line is the core's, sent under no seat's or token's identity, so it goes
-    /// only to a live session that is a seat (or the lead's seat) of an open task, in a place that still exists with
+    /// only to a live session that is a seat (or the lead's seat, a Lead bot's or the coordinator session) of an open task, in a place that still exists with
     /// auto-advance on, and whose own token (or the token it was started under) is not revoked.
     pub(crate) fn core_may(&self, id: &str) -> Result<(), String> {
         let meta = &self
@@ -673,13 +673,17 @@ impl Sessions {
             return Err("skipped: the seat's token was revoked".into());
         }
         let ledger = crate::ledger::Ledger::open(&self.home);
+        // The lead key is a Lead bot's id, or the session itself when the user made it a coordinator (`team_lead_of`).
+        let coordinator = ledger.coordinators().iter().any(|c| c == id);
         ledger
             .list()?
             .iter()
             .filter(|t| t.closed.is_none())
             .filter(|t| {
                 t.seats.iter().any(|s| s.session == id)
-                    || t.lead.is_some() && t.lead == meta.teammate
+                    || t.lead.as_deref().is_some_and(|l| {
+                        meta.teammate.as_deref() == Some(l) || coordinator && l == id
+                    })
             })
             .any(|t| t.place.is_dir() && ledger.place(&t.place).auto)
             .then_some(())

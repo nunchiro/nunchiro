@@ -285,6 +285,41 @@ fn an_act_whose_facts_changed_since_the_plan_does_nothing() {
     }
 }
 
+// A session the user made the place's coordinator is its lead (`coordinator_key`): the core starts its Reviewer as
+// it does a Lead bot seat's, and a seat that is no lead of the task still gets nothing.
+#[test]
+fn a_coordinator_session_lead_gets_its_reviewer_started() {
+    let home = fs::canonicalize(scratch("advance-coordinator")).unwrap();
+    approve_fake_claude(&home, &[]);
+    let mut core = Sessions::open(&home).unwrap();
+    let lead = cat_as(&mut core, &home, AgentKind::Claude);
+    let other = cat_as(&mut core, &home, AgentKind::Claude);
+    let ledger = Ledger::open(&home);
+    ledger.set_place(&home, Some("team"), None, None).unwrap();
+    ledger
+        .set_rule(&home, |p| {
+            p.coordinator = Some(lead.clone());
+            Ok(())
+        })
+        .unwrap();
+    let task = ledger
+        .make(&home, Some(&lead), "tax", &[], false, 1)
+        .unwrap()
+        .0;
+    assert!(core.core_may(&other).is_err(), "not the task's lead");
+    let registry = std::sync::Mutex::new(core);
+    let Ok(Reply::Started { session }) = start(&registry, &task, &lead) else {
+        panic!("the coordinator's Reviewer did not start");
+    };
+    let core = registry.lock().unwrap();
+    assert_eq!(
+        core.entries[&session.id].meta.parent.as_deref(),
+        Some(lead.as_str())
+    );
+    drop(core);
+    end_handoff(registry, home);
+}
+
 // Review NIT: the lead's token revoked after the plan: the core starts no Reviewer with its authority.
 #[test]
 fn a_revoked_lead_gets_no_reviewer_started() {

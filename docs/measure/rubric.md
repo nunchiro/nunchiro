@@ -706,7 +706,9 @@ Where v2 differs from the audit's proposal, and why:
   type hosted even after multiple attempts" and ran 0 steps, and there is at least one such job. The gate figures
   (p08, p12) and the change failure rate (p27) count it neither green nor red nor as a tested tip; the card shows the
   INFRA count on its own line. Reason: `gate` uses always(), so a capacity cancel of a macOS job failed the run and
-  read as a broken landing. Narrow on purpose: a run with any other failed job, or a cancelled job that ran a step,
+  read as a broken landing. A skipped job other than `gate` keeps the run INFRA only when
+  it needs a job that got no runner or every job it needs succeeded (a skip by its own condition); any other skipped
+  job makes it RED. Narrow on purpose: a run with any other failed job, or a cancelled job that ran a step,
   stays RED. Anchors and thresholds unchanged.
 - Owner decision 2026-12-01 (method): TR3 (p12) reads the last 10 merged fix pull requests instead of the last 10
   closed tickets: the ticket folder stopped changing at the PR-flow cutover, so its last 10 no longer move. The fix

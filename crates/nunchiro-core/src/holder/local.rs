@@ -410,14 +410,22 @@ impl Local {
         let bound = if paste { 1500 } else { 100 };
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(bound);
         let mut sent = 0;
+        // Bytes taken after the input queue was full: the agent is reading, only slowly (a long typed brief on a
+        // loaded host stopped at 5731 of 8020 bytes). Its rest is queued like a paste's; an agent that reads nothing
+        // never sets this, so its write still fails within the bound.
+        let (mut full, mut reading) = (false, false);
         while sent < data.len() {
             match writer.write(&data[sent..]) {
                 Ok(0) => return Err(format!("terminal closed after {sent} bytes")),
-                Ok(n) => sent += n,
+                Ok(n) => {
+                    sent += n;
+                    reading |= full;
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    full = true;
                     if std::time::Instant::now() >= deadline {
-                        if paste {
+                        if paste || reading {
                             backlog.extend_from_slice(&data[sent..]);
                             let (input, ring, pid) =
                                 (self.writer.clone(), self.ring.clone(), self.pid);
@@ -835,6 +843,28 @@ mod tests {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while out.lock().unwrap().len() < want.len() {
             assert!(std::time::Instant::now() < until, "the paste never arrived");
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(*out.lock().unwrap() == want, "bytes lost or out of order");
+        pty.stop().unwrap();
+    }
+    // A long typed (not pasted) send to an agent that reads slowly, as a seat's first brief on a loaded host: the
+    // agent kept reading, so past the bound the rest goes to the background writer instead of failing half-written,
+    // and a later write follows it, in order. An agent that reads nothing still fails (`stalled_terminal_input_…`).
+    #[test]
+    fn a_long_typed_send_to_a_slow_reader_arrives_whole_with_later_input_after_it() {
+        let (mut pty, out) =
+            raw("while :; do dd bs=256 count=1 2>/dev/null || exit; sleep 0.02; done");
+        let text: Vec<u8> = (0..8020)
+            .map(|i| b'a' + (i % 26) as u8)
+            .chain(*b"\r")
+            .collect();
+        pty.write(&text).unwrap();
+        pty.write(b"AFTER\r").unwrap();
+        let want = [&b"\x1b[8;50;160tREADY"[..], &text, b"AFTER\r"].concat();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while out.lock().unwrap().len() < want.len() {
+            assert!(std::time::Instant::now() < until, "the send never arrived");
             thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(*out.lock().unwrap() == want, "bytes lost or out of order");

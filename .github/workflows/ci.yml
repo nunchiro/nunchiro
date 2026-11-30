@@ -1,9 +1,12 @@
 # The merge gate (ticket 1134): pull requests run it, the merge queue runs it on the merged tree, and the one required
-# check is the `gate` job. A push to main runs the whole gate again (ticket 1148): with no merge queue it is the run that
-# tests every main tip after it lands, and scripts/measure/ci-log.py reads these runs for the scorecard. It is also the
-# only run that saves build caches: caches written on main can be read by every pull request and merge-queue run, caches
-# written there cannot (GitHub cache scoping; Orca warms main the same way, .github/workflows/ci-cache-warmup.yml:89 at
-# stablyai/orca 2fbb071e).
+# check is the `gate` job. A push to main runs the gate again, and scripts/measure/ci-log.py reads these runs for the
+# scorecard. A main tip that the merge queue already tested (a passed `gate` in a merge_group run of this very commit)
+# runs only the Linux jobs: the queue's run was the full check of the same tree. A main tip the queue did not test (a
+# bypass), or one that changes a cache key (Cargo files, the toolchain, pnpm-lock.yaml) or finds a Rust cache missing,
+# runs every job as before. Main is the only run that saves build caches: caches written on main can be read by every
+# pull request and merge-queue run, caches written there cannot (GitHub cache scoping; Orca warms main the same way,
+# .github/workflows/ci-cache-warmup.yml:89 at stablyai/orca 2fbb071e). A cache is saved only when its key is new
+# (rust-cache, setup-node and actions/cache skip a full match), so a main run with unchanged keys saved nothing.
 # Rust runs on macOS only: nunchiro-core uses macOS APIs (libproc, LOCAL_PEERTOKEN, renameatx_np) and does not build for
 # Linux, so the tests are split over macOS runners from one nextest archive instead of over Linux runners.
 # Pull requests run the Linux jobs, and the web job when they change window code, its tests, scripts or the scenario
@@ -92,7 +95,9 @@ jobs:
   # running every test made a main run take twice as long as a merge-queue run).
   rust-build:
     needs: changes
-    if: needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'
+    if: >-
+      needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'
+      && needs.changes.outputs.tested != 'true'
     runs-on: macos-latest
     timeout-minutes: 75
     steps:
@@ -152,13 +157,19 @@ jobs:
           cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite
           --config-file scripts/nextest.toml --no-tests fail --test-threads 4 --partition count:${{ matrix.partition }}/${{ strategy.job-total }}
 
-  # Pull requests skip the app check when no app input changed (scripts/check-app.sh APP_INPUTS), and the Rust and web
-  # jobs when only safe docs changed (scripts/docs-only.sh); each saves macOS runners, of which the free plan has 5.
-  # Main and merge-queue runs always run every job (main saves the caches, and scripts/measure/ci-log.py reads its runs).
+  # Pull requests and merge-queue runs skip the app check when no app input changed (scripts/check-app.sh APP_INPUTS),
+  # the Rust and web jobs when only safe docs changed (scripts/docs-only.sh), and the Rust jobs when only window code
+  # changed (scripts/web-only.sh); each saves macOS runners, of which the free plan has 5. A merge-queue entry is compared
+  # with main as it is now: its merge base with main is the queue's base, so the diff holds every pull request of the
+  # group up to this entry. Push runs on main skip the macOS jobs only when `tested` (step `queued` below).
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # step `queued` reads the merge-queue run of the pushed commit and the cache list
     outputs:
+      tested: ${{ steps.queued.outputs.tested }}
       app: ${{ steps.app.outputs.needed }}
       docs_only: ${{ steps.docs.outputs.only }}
       web_only: ${{ steps.web.outputs.only }}
@@ -168,11 +179,38 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # The base branch as it is now (a merge-queue checkout may not carry it).
+      - if: github.event_name != 'push'
+        run: git fetch --no-tags origin "refs/heads/$BASE:refs/remotes/origin/$BASE"
+        env:
+          BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
+      # A push to main of a commit whose merge-queue run passed `gate`, that changes no cache key and finds both Rust
+      # caches on main: the macOS jobs are skipped. Fails open: an API or git error, a first push (no `before`) or a
+      # commit the queue did not test gives false, and every job runs.
+      - id: queued
+        if: github.event_name == 'push'
+        run: |
+          tested=false
+          ok=false
+          for id in $(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$SHA" --jq '.workflow_runs[].id' || true); do
+            gh api "repos/$REPO/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "gate") | .conclusion' | grep -qx success && ok=true
+          done
+          if [ "$ok" = true ] && git diff --quiet "$BEFORE" "$SHA" -- '*Cargo.toml' '*Cargo.lock' rust-toolchain.toml .cargo '*pnpm-lock.yaml'; then
+            keys=$(gh api "repos/$REPO/actions/caches?ref=refs/heads/main&key=v0-rust-macos-&per_page=100" --jq '.actions_caches[].key' || true)
+            case $keys in *v0-rust-macos-dev-*) case $keys in *v0-rust-macos-app-*) tested=true ;; esac ;; esac
+          fi
+          echo "merge-queue gate passed: $ok; tested: $tested"
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          BEFORE: ${{ github.event.before }}
       - id: app
         run: |
           # Only exit 1 means "unchanged"; any other failure (a bad ref, a broken script) fails this job and so gate.
           needed=true
-          if [ "$EVENT" = pull_request ]; then
+          if [ "$EVENT" != push ]; then
             rc=0
             scripts/check-app.sh --needed "origin/$BASE" || rc=$?
             case $rc in 0) ;; 1) needed=false ;; *) echo "check-app.sh --needed exited $rc" >&2; exit 1 ;; esac
@@ -180,26 +218,26 @@ jobs:
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
+          BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
       - id: docs
         run: |
           # Fails open to running everything: only exit 0 skips; 1, a bad ref or a broken script all give false.
           only=false
-          if [ "$EVENT" = pull_request ] && scripts/docs-only.sh "origin/$BASE"; then only=true; fi
+          if [ "$EVENT" != push ] && scripts/docs-only.sh "origin/$BASE"; then only=true; fi
           echo "only=$only" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
+          BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
       - id: web
         run: |
           # Window code and tests no Rust file reads (scripts/web-only.sh): the web job still compiles the core and runs
           # every window and scenario test, so only the Rust build and test jobs are skipped. Fails open like docs above.
           only=false
-          if [ "$EVENT" = pull_request ] && scripts/web-only.sh "origin/$BASE"; then only=true; fi
+          if [ "$EVENT" != push ] && scripts/web-only.sh "origin/$BASE"; then only=true; fi
           echo "only=$only" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
+          BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
       # A pull request runs the web job (window specs and the scenario tests) without the `ready-ci` label when it changes
       # what those tests read most: web/, scripts/ or tests/scenario/. Fails open: only exit 0 (no such change) skips.
       - id: webtests
@@ -220,7 +258,7 @@ jobs:
 
   app:
     needs: changes
-    if: needs.changes.outputs.ready == 'true' && needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.ready == 'true' && needs.changes.outputs.app == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -244,7 +282,9 @@ jobs:
   # cli docs, the Python scenario suite and the Playwright core set: all three need the core binary.
   web:
     needs: changes
-    if: (needs.changes.outputs.ready == 'true' || needs.changes.outputs.web == 'true') && needs.changes.outputs.docs_only != 'true'
+    if: >-
+      (needs.changes.outputs.ready == 'true' || needs.changes.outputs.web == 'true') && needs.changes.outputs.docs_only != 'true'
+      && needs.changes.outputs.tested != 'true'
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -284,7 +324,8 @@ jobs:
   # input changed, `rust-build`, `rust-test` and `web` when `changes` said only safe docs changed, and `rust-build` and
   # `rust-test` when it said only window code and tests no Rust file reads changed, and the macOS jobs on a pull request
   # without the `ready-ci` label (`web` only when `changes` did not ask for it): the merge queue runs them on the tree
-  # that lands, and its run of this check is required.
+  # that lands, and its run of this check is required. On a push to main every macOS job may be skipped when `changes`
+  # said `tested`: the merge queue's passed run of this same commit.
   gate:
     if: always()
     needs: [lint, changes, rust-build, rust-test, app, web]
@@ -296,12 +337,14 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e '.changes.outputs.app as $app | .changes.outputs.docs_only as $docs
+          echo "$RESULTS" | jq -e '.changes.outputs.app as $app | .changes.outputs.docs_only as $docs | .changes.outputs.tested as $tested
             | .changes.outputs.web_only as $webonly | .changes.outputs.web as $web | all(to_entries[];
             .value.result == "success" or (.key == "app" and .value.result == "skipped" and $app == "false")
             or ((.key == "rust-build" or .key == "rust-test" or .key == "web") and .value.result == "skipped" and $docs == "true")
             or ((.key == "rust-build" or .key == "rust-test") and .value.result == "skipped" and $webonly == "true")
             or ((.key == "rust-build" or .key == "rust-test" or .key == "app" or (.key == "web" and $web == "false"))
-              and .value.result == "skipped" and $ready == "false" and $event == "pull_request"))' \
+              and .value.result == "skipped" and $ready == "false" and $event == "pull_request")
+            or ((.key == "rust-build" or .key == "rust-test" or .key == "app" or .key == "web")
+              and .value.result == "skipped" and $tested == "true" and $event == "push"))' \
             --arg event "$EVENT" --arg ready "$(echo "$RESULTS" | jq -r '.changes.outputs.ready')" > /dev/null && exit 0
           exit 1

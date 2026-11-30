@@ -1,4 +1,5 @@
-//! V2.5-31 (needs 145): `nunchiro skill get <name> [--file <f>] [--full]` prints a guide compiled into this binary.
+//! V2.5-31 (needs 145): `nunchiro skill get <name> [--file <f>] [--full]` prints a guide compiled into this binary:
+//! `orchestration`, or `nunchiro`, the files the short nunchiro skill sends an agent to when a task needs them.
 //! A file of the same name in `<home>/skills/<name>/` replaces the built-in one. That folder is the user's: this
 //! command only reads it, and only the listed names, never through a link, and never more than `MAX_BYTES`.
 use std::{fs, io::Read, path::Path};
@@ -23,6 +24,13 @@ const ORCHESTRATION: [(&str, &str); 5] = [
         include_str!("../guides/orchestration/levels.md"),
     ),
 ];
+/// The nunchiro skill's reference files (plugin/skills/nunchiro/SKILL.md, "More, on demand"); the first is the default.
+const NUNCHIRO: [(&str, &str); 4] = [
+    ("dialogs.md", include_str!("../guides/nunchiro/dialogs.md")),
+    ("workers.md", include_str!("../guides/nunchiro/workers.md")),
+    ("widgets.md", include_str!("../guides/nunchiro/widgets.md")),
+    ("browser.md", include_str!("../guides/nunchiro/browser.md")),
+];
 
 pub(crate) fn run(skills: &Path, args: &[String]) -> Result<(), String> {
     print!("{}", get(skills, args)?);
@@ -31,18 +39,19 @@ pub(crate) fn run(skills: &Path, args: &[String]) -> Result<(), String> {
 
 fn get(skills: &Path, args: &[String]) -> Result<String, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let usage = "usage: nunchiro skill get orchestration [--file NAME] [--full]";
+    let usage = "usage: nunchiro skill get orchestration|nunchiro [--file NAME] [--full]";
     let (name, rest) = match args.as_slice() {
         ["get", name, rest @ ..] => (*name, rest),
         _ => return Err(usage.into()),
     };
     let files = match name {
-        "orchestration" => &ORCHESTRATION,
+        "orchestration" => &ORCHESTRATION[..],
+        "nunchiro" => &NUNCHIRO[..],
         _ => return Err(format!("unknown skill: {name}")),
     };
     let dir = skills.join(name);
     match rest {
-        [] => file(&dir, files, "guide.md"),
+        [] => file(&dir, files, files[0].0),
         ["--file", f] => file(&dir, files, f),
         ["--full"] => {
             let mut out = String::new();

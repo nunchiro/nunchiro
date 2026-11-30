@@ -694,6 +694,12 @@ Where v2 differs from the audit's proposal, and why:
   the first failure / 144); a run that planned fewer heartbeats writes nothing (scripts/measure/soak.py `figures`,
   tests/scenario/test_measure_soak.py). Not seen: failures that only come from wall-clock time (sign-in expiry,
   sleep, day change); the 1-day field figures cover those.
+- Owner decision 2026-11-30 (method): main CI runs are read from each main tip's merge-queue run (every attempt)
+  instead of its push run, and only runs whose Rust jobs ran count (scripts/measure/ci-log.py `main_runs`); a tip the
+  queue did not test keeps its push run under the same rule. "Last 30 main CI runs" are the last 30 full test runs of
+  main tips. Reason: a push run of a commit the merge queue already tested no longer runs the tests, so it would read
+  green and fast without testing anything (p12, p08 gate green rate; p26 gate duration). Limit: a queue run that
+  landed is green by construction, so red comes only from failed earlier attempts.
 
 Not changed in v2 (the audit's lower-priority list, outside the approval of 2026-11-26): the weight of the default
 permission in Security, the time-to-restore anchor, three runs per skill trial, and the samples the judge picks in

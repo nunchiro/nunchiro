@@ -1,6 +1,6 @@
 # The merge gate (ticket 1134): pull requests run it, the merge queue runs it on the merged tree, and the one required
-# check is the `gate` job. A push to main runs the gate again, and scripts/measure/ci-log.py reads these runs for the
-# scorecard. A main tip that the merge queue already tested (a passed `gate` in a merge_group run of this very commit)
+# check is the `gate` job. A push to main runs the gate again; scripts/measure/ci-log.py reads each main tip's
+# merge-queue run for the scorecard (its push run when the queue did not test it). A main tip that the merge queue already tested (a passed `gate` in a merge_group run of this very commit)
 # runs only the Linux jobs: the queue's run was the full check of the same tree. A main tip the queue did not test (a
 # bypass), or one that changes a cache key (Cargo files, the toolchain, pnpm-lock.yaml) or finds a Rust cache missing,
 # runs every job as before. Main is the only run that saves build caches: caches written on main can be read by every
@@ -197,9 +197,19 @@ jobs:
           done
           if [ "$ok" = true ] && git diff --quiet "$BEFORE" "$SHA" -- '*Cargo.toml' '*Cargo.lock' rust-toolchain.toml .cargo '*pnpm-lock.yaml'; then
             keys=$(gh api "repos/$REPO/actions/caches?ref=refs/heads/main&key=v0-rust-macos-&per_page=100" --jq '.actions_caches[].key' || true)
-            case $keys in *v0-rust-macos-dev-*) case $keys in *v0-rust-macos-app-*) tested=true ;; esac ;; esac
+            # An old key's cache does not count: since the last change to a Rust cache key, a push run of main must
+            # have built both caches (rust-build and app passed). Not the cache's date: an edit that leaves the key as
+            # it was saves no new cache, and its date would then force every later push to run in full.
+            last=$(git log -1 --format=%H "$SHA" -- '*Cargo.toml' '*Cargo.lock' rust-toolchain.toml .cargo)
+            warm=false
+            for run in $(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=push&branch=main&per_page=100" --jq '.workflow_runs[] | "\(.id):\(.head_sha)"' || true); do
+              git merge-base --is-ancestor "$last" "${run#*:}" 2>/dev/null || continue
+              built=$(gh api "repos/$REPO/actions/runs/${run%%:*}/jobs" --jq '[.jobs[] | select((.name == "rust-build" or .name == "app") and .conclusion == "success")] | length' || true)
+              if [ "$built" = 2 ]; then warm=true; break; fi
+            done
+            case $keys in *v0-rust-macos-dev-*) case $keys in *v0-rust-macos-app-*) tested=$warm ;; esac ;; esac
           fi
-          echo "merge-queue gate passed: $ok; tested: $tested"
+          echo "merge-queue gate passed: $ok; caches built since the last key change: ${warm:-not checked}; tested: $tested"
           echo "tested=$tested" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}

@@ -58,6 +58,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+      # Leaked secrets in the new commits: a pull request's own commits (its checkout is the merge commit, HEAD^ the
+      # base), the squash commit of a merge-queue run, or every commit a push to main added. gitleaks with the default
+      # rules and the allowlist in .gitleaks.toml (ci-guard holds changes to it for review); --redact prints rule, file,
+      # line and commit but never the value. The release binary is checked against its published SHA-256.
+      - name: Secret scan (gitleaks over the new commits)
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          t="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$t" "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/$t"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$t" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$t" -C "$RUNNER_TEMP" gitleaks
+          base=HEAD^
+          if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then base=$BEFORE; fi
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="$base..HEAD" .
       # The one scenario test that reads the docs scripts/docs-only.sh lets skip the web job (every exported *.md), so it
       # runs here on every run too.
       - run: python3 -B -m unittest tests/scenario/test_export_links.py

@@ -57,10 +57,12 @@ test('git actions: a worktree session runs nothing until pressed; a press puts t
   fs.writeFileSync(path.join(s.cwd, 'login.ts'), 'export const a = 2;\n');
   const head = git(s.cwd, 'rev-parse', 'HEAD');
   const prompts = spy(app);
+  // The agent path (the app's own Commit is git-commit.spec.ts): the last pick, kept by the window.
+  await app.addInitScript(() => localStorage.setItem('nunchiro.diffGitWay', 'agent'));
   await openWindow(app);
   await diffIcon(app).click();
   const dock = app.getByRole('complementary', { name: 'Diff' });
-  const button = dock.getByRole('button', { name: 'Commit, push & PR', exact: true });
+  const button = dock.getByRole('button', { name: 'Ask Claude to commit, push & open PR', exact: true });
   await expect(button).toBeVisible();
   await expect(button).not.toHaveAttribute('aria-disabled');
   await shot(app, 'ladder');
@@ -105,7 +107,8 @@ test('git actions: on the default branch the button is disabled with a reason an
   const prompts = spy(app);
   await openWindow(app);
   await diffIcon(app).click();
-  const button = app.getByRole('complementary', { name: 'Diff' }).getByRole('button', { name: 'Commit, push & PR', exact: true });
+  // The app's own Commit is the default path; on the default branch it is off too.
+  const button = app.getByRole('complementary', { name: 'Diff' }).getByRole('button', { name: 'Commit', exact: true });
   await expect(button).toHaveAttribute('aria-disabled', 'true');
   await expect(button).toHaveAttribute('data-tip', 'Not available on the default branch (main). Work in a worktree.');
   await button.click({ force: true });

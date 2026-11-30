@@ -352,8 +352,19 @@ impl Sessions {
     /// current coordinator, and the start line's Undo only until the next write to the project notes.
     fn turnover_shown(&self, meta: &mut Session, live: bool) {
         meta.turnover = crate::team::turnover::shown(&self.home, &meta.id);
+        // Idle CPU: the place is a canonicalize per row and snapshot, so only for a row that reads it below.
+        let reads_place = live
+            || matches!(
+                &meta.turnover,
+                Some(crate::team::turnover::Turnover::TookOver {
+                    notes_started: true,
+                    ..
+                })
+            );
         // Design first is the place's: its current coordinator shows the line.
-        let place = self.session_place(&meta.id).ok();
+        let place = reads_place
+            .then(|| self.session_place(&meta.id).ok())
+            .flatten();
         meta.design_first = live
             && place.as_ref().is_some_and(|p| {
                 crate::project_notes::designing(&self.home, p)

@@ -618,11 +618,6 @@ pub(crate) fn remote_from_owner(
             | Request::PrList { .. }
             | Request::PrMerge { .. }
             | Request::PrBranch { .. } // ticket 373
-            | Request::GitPush { .. } // pushes from this Mac's folder
-            | Request::PrDraft { .. }
-            | Request::PrCreate { .. }
-            | Request::PrWrite { .. }
-            | Request::PrWriteCancel { .. }
             | Request::FilesList { .. }
             | Request::FileRead { .. }
             | Request::FileWrite { .. } // ticket 820: a write on this Mac only
@@ -726,7 +721,9 @@ pub(crate) fn remote_from_owner(
             | Request::TokenList
             | Request::TokenRevoke { .. }
             | Request::WindowAuth // v1a-13: the window token never leaves this machine
-    ) {
+    ) || crate::git_write::form_op(&request)
+    // the Diff panel's git ops: this Mac's folder
+    {
         return Err("operation is local owner-only; remote forwarding is not permitted".into());
     }
     crate::machines::dispatch(sessions, home, true, token, machine, request, stopping)
@@ -1949,8 +1946,9 @@ pub(crate) fn token_equal(a: &[u8], b: &[u8]) -> bool {
 /// The registry tick: observers, delivery and the board run this often.
 const TICK: Duration = Duration::from_millis(50);
 /// S9 r3: the tick once nothing moved for ACTIVE: what it still finds then is an agent that ended without a last output
-/// (seen in the process table) or a clock (a stale mark, a limit resume), which this bounds.
-const IDLE_TICK: Duration = Duration::from_millis(250);
+/// (seen in the process table) or a clock (a stale mark, a limit resume), which this bounds. Idle CPU: twice a second
+/// keeps the once-a-second re-reads (a start question, a still screen) on time.
+const IDLE_TICK: Duration = Duration::from_millis(500);
 /// Idle CPU: the transcript observer's idle wait. Agents write their transcripts while they draw output, which
 /// ends the wait at once; a line written with no output (rare) is read within this.
 const OBSERVER_IDLE: Duration = Duration::from_secs(1);

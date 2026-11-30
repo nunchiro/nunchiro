@@ -5,6 +5,7 @@
 // until the user presses Start here (a user-only op). Under "Act, then report" the card is the run's report.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CoreClient } from '../api';
+import { rawError } from '../errors';
 import type { T } from '../i18n';
 import { KeyChip } from '../KeyChip';
 import { PLAIN } from '../plainText';
@@ -109,7 +110,8 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
       await core.request({ op: 'task', operation: 'direction-start', project: session.project, id: String(d.at), all: true, text: f.goal, accept: f.done.split('\n').map((x) => x.trim()).filter(Boolean), due: f.stop, why: f.judge });
       setEditing(false);
     } catch (e) {
-      setFailed(String(e).includes('changed the direction') ? 'redrafted' : String(e).includes('checkout moved since this card') ? 'moved' : String(e).includes('could not be read when this card was drafted') ? 'unread' : String(e).includes('used its daily budget') ? 'dayout' : true);
+      const raw = rawError(e);
+      setFailed(raw.includes('changed the direction') ? 'redrafted' : raw.includes('checkout moved since this card') ? 'moved' : raw.includes('could not be read when this card was drafted') ? 'unread' : raw.includes('used its daily budget') ? 'dayout' : true);
     } finally {
       setBusy(false);
     }

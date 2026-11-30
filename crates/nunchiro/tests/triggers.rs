@@ -325,7 +325,8 @@ fn a_webhook_takes_only_its_secret_or_a_github_signature() {
     }
     assert!(post(c.port, "ci", &[("X-Nunchiro-Secret", "wrong")], b"{}").contains("401"));
     assert!(post(c.port, "ci", &[], b"{}").contains("401"));
-    assert!(post(c.port, "nope", &[("X-Nunchiro-Secret", secret)], b"{}").contains("404"));
+    let line = post(c.port, "nope", &[("X-Nunchiro-Secret", secret)], b"{}");
+    assert!(line.contains("404"), "{line:?}");
     assert!(
         post(
             c.port,

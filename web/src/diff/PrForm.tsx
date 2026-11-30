@@ -3,7 +3,7 @@
 // repository's PR template) and stay editable; Into picks the base; Draft is a tick. The button pushes first when commits
 // are ahead (the line under the fields says so), then `gh pr create` runs with the body on stdin. Mockup
 // docs/design/git-actions-m2 panel 3. Titles, bodies and branch names are outside text: drawn as text only.
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
@@ -19,6 +19,45 @@ type Text = { title: string; body: string; base: string; draft: boolean };
 /** The edited text per session, kept while the window lives (closing the panel or a refusal keeps it; never on disk). */
 const KEPT = new Map<string, Text>();
 
+/** Write with AI for a form (text_gen.rs): `pr_write` runs the session's agent once (`commit`: for a commit message), `apply` puts its answer in the fields.
+ *  `writer`: the agent that runs it (Claude), none for any other kind; `writerOff`: say it runs in Claude only. The row
+ *  is the button, Stop while it runs, and who wrote the text. */
+export function useWriteWithAi(core: CoreClient, session: string, commit: boolean, busy: boolean, apply: (r: Record<string, string>) => void, t: T, writer?: string, writerOff?: boolean): { writing: boolean; row: ReactNode } {
+  const [writing, setWriting] = useState(false);
+  const [written, setWritten] = useState(false);
+  const [aiError, setAiError] = useState<unknown>(null);
+  const write = () => {
+    if (writing || busy) return;
+    setWriting(true);
+    setAiError(null);
+    core.request({ op: 'pr_write', session, ...(commit ? { commit: true } : {}) }).then(
+      (r) => (setWriting(false), setWritten(true), apply(r as Record<string, string>)),
+      (e: unknown) => (setWriting(false), /: cancelled$/.test(rawError(e)) || setAiError(e)),
+    );
+  };
+  const stop = () => void core.request({ op: 'pr_write_cancel', session }).catch(() => {});
+  const row = (
+    <>
+      {writer && (
+        <div className="drow">
+          <button type="button" className="btn sm" disabled={writing || busy} onClick={write}>
+            {writing ? t('gitActions.ai.writing') : t(written ? 'gitActions.ai.again' : 'gitActions.ai.write')}
+          </button>
+          {writing && (
+            <button type="button" className="btn q sm" onClick={stop}>
+              {t('gitActions.ai.stop')}
+            </button>
+          )}
+          {written && !writing && <span className="dfact">{t('gitActions.ai.written', { agent: writer })}</span>}
+        </div>
+      )}
+      {writerOff && <p className="dfact">{t('gitActions.ai.claudeOnly')}</p>}
+      <ErrorLine t={t} error={aiError} className="dpush-err" />
+    </>
+  );
+  return { writing, row };
+}
+
 /** `onOpen`: open a PR in the PR view (after a create, or the one that already exists). `writer`: the session's agent
  *  that Write with AI runs (Claude or Codex); none for an ACP agent or a terminal, which get no button. */
 export function PrForm({ core, session, writer, writerOff, onCreated, onCancel, onOpen, t }: { core: CoreClient; session: string; writer?: string; writerOff?: boolean; onCreated: (c: Created) => void; onCancel: () => void; onOpen: (url: string) => void; t: T }) {
@@ -26,10 +65,6 @@ export function PrForm({ core, session, writer, writerOff, onCreated, onCancel, 
   const [text, setText] = useState<Text | null>(KEPT.get(session) ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  // Write with AI: running, and whether the fields now hold the agent's text.
-  const [writing, setWriting] = useState(false);
-  const [written, setWritten] = useState(false);
-  const [aiError, setAiError] = useState<unknown>(null);
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let live = true;
@@ -59,21 +94,7 @@ export function PrForm({ core, session, writer, writerOff, onCreated, onCancel, 
       KEPT.set(session, next);
       return next;
     });
-  const write = () => {
-    if (writing || busy) return;
-    setWriting(true);
-    setAiError(null);
-    core.request({ op: 'pr_write', session }).then(
-      (r) => {
-        const w = r as { title: string; body: string };
-        setWriting(false);
-        setWritten(true);
-        edit({ title: w.title, body: w.body });
-      },
-      (e: unknown) => (setWriting(false), /: cancelled$/.test(rawError(e)) || setAiError(e)),
-    );
-  };
-  const stop = () => void core.request({ op: 'pr_write_cancel', session }).catch(() => {});
+  const { writing, row } = useWriteWithAi(core, session, false, busy, (w) => edit({ title: w.title, body: w.body }), t, writer, writerOff);
   const n = draft?.push.ahead ?? 0;
   const off = !draft || !text || busy || writing || !!draft.gh_why || !text.title.trim() || !draft.bases.includes(text.base);
   const go = () => {
@@ -126,21 +147,7 @@ export function PrForm({ core, session, writer, writerOff, onCreated, onCancel, 
               <input type="checkbox" checked={text.draft} disabled={busy} onChange={(e) => edit({ draft: e.target.checked })} /> {t('gitActions.pr.draft')}
             </label>
           </div>
-          {writer && (
-            <div className="drow">
-              <button type="button" className="btn sm" disabled={writing || busy} onClick={write}>
-                {writing ? t('gitActions.ai.writing') : t(written ? 'gitActions.ai.again' : 'gitActions.ai.write')}
-              </button>
-              {writing && (
-                <button type="button" className="btn q sm" onClick={stop}>
-                  {t('gitActions.ai.stop')}
-                </button>
-              )}
-              {written && !writing && <span className="dfact">{t('gitActions.ai.written', { agent: writer })}</span>}
-            </div>
-          )}
-          {writerOff && <p className="dfact">{t('gitActions.ai.claudeOnly')}</p>}
-          <ErrorLine t={t} error={aiError} className="dpush-err" />
+          {row}
           <p className="dfact">
             {t(draft.template ? 'gitActions.pr.fromTemplate' : 'gitActions.pr.filled', { n: draft.commits })}
             {n > 0 && <> {t(n === 1 ? 'gitActions.pr.pushFirst.one' : 'gitActions.pr.pushFirst.other', { n, remote: draft.push.remote, branch: draft.push.branch, head: draft.head.slice(0, 7) })}</>}

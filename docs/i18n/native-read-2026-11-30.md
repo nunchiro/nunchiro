@@ -102,6 +102,20 @@ catalogue was made to use one (the last change counts above include those).
 - Gate (board stage) is `Verificação`; Stuck is `Sem progresso` (stale stays `parado`); Seat `posto`; Worker `executor`;
   usage resets `redefine`; skill masculine.
 
+
+## Lines added after the merge with main
+
+Main added twelve English lines for the Diff panel's own commit (the Commit buttons that ask an agent, the commit
+message box, the progress and result lines, and five "Not committed" errors). Each is translated in all seven
+languages with the words the same panel already uses:
+
+- Commit stays the Git word of each catalogue: ko `커밋`, ja `コミット`, zh `提交`, es/fr/pt `commit` (es `hacer commit`,
+  fr `faire un commit`, pt `fazer commit`).
+- "Not committed: …" follows the "Not pushed: …" lines beside it (ko `커밋하지 않음:`, ja `コミットされませんでした：`,
+  zh `未提交：`, es `No se hizo commit:`, fr `Commit non effectué :`, pt `Commit não feito:`).
+- The branch-moved error copies the push version's head word and "Look again" ending in each language.
+- Repository is the catalogue's word: `저장소`, `リポジトリ`, `仓库`, `儲存庫`, `repositorio`, `dépôt`, `repositório`.
+
 ## Left for later
 
 - Translations were read as text, not on screen: long lines (for example the Japanese and French names of the Phone

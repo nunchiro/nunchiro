@@ -340,13 +340,25 @@ impl Local {
         self.ring.clone()
     }
     pub fn alive(&mut self) -> Result<bool, String> {
+        self.alive_judging(group_has_no_live_members)
+    }
+    /// `no_live_members` as in `stop_judging`.
+    fn alive_judging(&mut self, no_live_members: impl FnMut(i32) -> bool) -> Result<bool, String> {
         if self.stopped {
             return Ok(false);
         }
         match ended(self.pid) {
             Ok(false) => Ok(true),
             Ok(true) => {
-                self.stop()?;
+                // The agent ended whatever the group's clean-up says: on a loaded host the look that tells Darwin's
+                // EPERM for a zombie leader from a live member can miss its bound, and that made an exit an error
+                // (the session then counted as failed). `stopped` is set, so later calls answer the same.
+                if let Err(e) = self.stop_judging(no_live_members) {
+                    eprintln!(
+                        "holder: agent {} ended; its group {} clean-up unconfirmed: {e}",
+                        self.pid, self.pgid
+                    );
+                }
                 Ok(false)
             }
             Err(e) => {
@@ -398,14 +410,22 @@ impl Local {
         let bound = if paste { 1500 } else { 100 };
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(bound);
         let mut sent = 0;
+        // Bytes taken after the input queue was full: the agent is reading, only slowly (a long typed brief on a
+        // loaded host stopped at 5731 of 8020 bytes). Its rest is queued like a paste's; an agent that reads nothing
+        // never sets this, so its write still fails within the bound.
+        let (mut full, mut reading) = (false, false);
         while sent < data.len() {
             match writer.write(&data[sent..]) {
                 Ok(0) => return Err(format!("terminal closed after {sent} bytes")),
-                Ok(n) => sent += n,
+                Ok(n) => {
+                    sent += n;
+                    reading |= full;
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    full = true;
                     if std::time::Instant::now() >= deadline {
-                        if paste {
+                        if paste || reading {
                             backlog.extend_from_slice(&data[sent..]);
                             let (input, ring, pid) =
                                 (self.writer.clone(), self.ring.clone(), self.pid);
@@ -828,6 +848,28 @@ mod tests {
         assert!(*out.lock().unwrap() == want, "bytes lost or out of order");
         pty.stop().unwrap();
     }
+    // A long typed (not pasted) send to an agent that reads slowly, as a seat's first brief on a loaded host: the
+    // agent kept reading, so past the bound the rest goes to the background writer instead of failing half-written,
+    // and a later write follows it, in order. An agent that reads nothing still fails (`stalled_terminal_input_…`).
+    #[test]
+    fn a_long_typed_send_to_a_slow_reader_arrives_whole_with_later_input_after_it() {
+        let (mut pty, out) =
+            raw("while :; do dd bs=256 count=1 2>/dev/null || exit; sleep 0.02; done");
+        let text: Vec<u8> = (0..8020)
+            .map(|i| b'a' + (i % 26) as u8)
+            .chain(*b"\r")
+            .collect();
+        pty.write(&text).unwrap();
+        pty.write(b"AFTER\r").unwrap();
+        let want = [&b"\x1b[8;50;160tREADY"[..], &text, b"AFTER\r"].concat();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while out.lock().unwrap().len() < want.len() {
+            assert!(std::time::Instant::now() < until, "the send never arrived");
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(*out.lock().unwrap() == want, "bytes lost or out of order");
+        pty.stop().unwrap();
+    }
     // W20-G: a queued paste to an agent that reads nothing is never dropped while the agent lives; a write that
     // would overfill the backlog fails at once, whole; only the agent's end discards the backlog.
     #[test]
@@ -936,5 +978,26 @@ mod tests {
         assert_eq!(stopped, Ok(()));
         assert!(looks > 2);
         assert!(group_has_no_live_members(pgid));
+    }
+    #[test]
+    fn an_ended_agent_reads_ended_when_its_group_look_misses_its_bound() {
+        let mut command = CommandBuilder::new("/bin/sh");
+        command.args(["-c", "exit 3"]);
+        let mut pty = Local::spawn(command, &[], quiet()).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !crate::process::exited(pty.pid).unwrap() {
+            assert!(std::time::Instant::now() < until);
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // The unreaped zombie leader makes the group signal answer EPERM; a look that never confirms stands in for a
+        // `ps` too slow for its bound.
+        assert_eq!(unsafe { libc::killpg(pty.pgid, 0) }, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::EPERM)
+        );
+        assert_eq!(pty.alive_judging(|_| false), Ok(false));
+        assert_eq!(pty.exit_code(), Some(3));
+        assert_eq!(pty.alive(), Ok(false));
     }
 }

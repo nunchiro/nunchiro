@@ -1054,18 +1054,13 @@ fn serve(
                         let job = answer::job(registry, home, frame.request.unwrap());
                         jobs.spawn(frame.id, job)
                     }
-                    // The Diff panel's Push runs git for up to 120 s, Write with AI the agent CLI up to 60 s: off this loop.
+                    // The Diff panel's Push and Commit run git for up to 120 s, Write with AI the agent CLI up to 60 s:
+                    // off this loop.
                     Ok(frame)
-                        if matches!(
-                            frame.request,
-                            Some(
-                                Request::GitPush { .. }
-                                    | Request::PrDraft { .. }
-                                    | Request::PrCreate { .. }
-                                    | Request::PrWrite { .. }
-                                    | Request::PrWriteCancel { .. }
-                            )
-                        ) =>
+                        if frame
+                            .request
+                            .as_ref()
+                            .is_some_and(crate::git_write::form_op) =>
                     {
                         let registry = registry.clone();
                         let request = frame.request.unwrap();

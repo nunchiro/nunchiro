@@ -56,7 +56,7 @@ mod schedules;
 mod screen;
 mod seats;
 mod send;
-use send::typed_error;
+use send::{hand_edits, typed_error};
 mod settings;
 mod spawn;
 mod start;
@@ -80,11 +80,6 @@ pub(crate) use spawn::*;
 pub(crate) use start::*;
 pub(crate) use worktrees::*;
 
-/// The agents whose input box the core follows: keys or words typed there by hand mark it edited (`Input::edited`)
-/// until the owner's Enter, and a dropped prompt is never pasted behind them.
-fn hand_edits(kind: AgentKind) -> bool {
-    matches!(kind, AgentKind::Claude | AgentKind::Codex)
-}
 #[derive(Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
@@ -557,7 +552,8 @@ impl Sessions {
             self.leave()?;
             return Ok(Reply::Ack);
         }
-        if !matches!(request, Request::Close { .. }) {
+        // Idle CPU: the window's once-a-second heartbeat only stamps the queue's clock; no pass over the sessions.
+        if !matches!(request, Request::Close { .. } | Request::QueueConnect) {
             self.refresh()?;
             self.observe()?;
         }
@@ -599,9 +595,9 @@ impl Sessions {
             | Request::PrDraft { .. }
             | Request::PrCreate { .. }
             | Request::PrWrite { .. }
-            | Request::PrWriteCancel { .. } => {
-                Err("push requires the window".into())
-            }
+            | Request::PrWriteCancel { .. }
+            | Request::GitCommit { .. }
+            | Request::CommitDraft { .. } => Err("push requires the window".into()),
             Request::LibsResolve { .. } | Request::LibsEntry { .. } => {
                 Err("libraries require owner dispatch".into()) // the socket server answers after its owner check
             }
@@ -1282,6 +1278,7 @@ impl Sessions {
                             return Err("Claude session id changed".into());
                         }
                         entry.meta.agent_session_id = Some(agent_id.into());
+                        entry.observer.identify();
                         self.save()?;
                     }
                 }

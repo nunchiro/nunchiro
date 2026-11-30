@@ -88,6 +88,18 @@ declare module '../index' {
     'gitActions.err.nothing': true;
     'gitActions.err.failed': true;
     'gitActions.err.failed.todo': true;
+    'gitActions.label.askCommit': true;
+    'gitActions.label.askCommitPush': true;
+    'gitActions.label.askCommitPushPr': true;
+    'gitActions.commit.message': true;
+    'gitActions.commit.all': true;
+    'gitActions.commit.going': true;
+    'gitActions.commit.done': true;
+    'gitActions.err.commitNothing': true;
+    'gitActions.err.commitIdentity': true;
+    'gitActions.err.commitFailed': true;
+    'gitActions.err.commitChanged': true;
+    'gitActions.err.commitMoved': true;
   }
 }
 
@@ -178,6 +190,18 @@ export const en = {
   'gitActions.ai.claudeOnly': "Write with AI runs in Claude sessions only for now.",
   'gitActions.err.url': "Nothing was sent: the push URL of {remote} changed after this was shown. Look again.",
   'gitActions.linked': "Linked from {agent}'s output",
+  'gitActions.label.askCommit': "Ask {agent} to commit",
+  'gitActions.label.askCommitPush': "Ask {agent} to commit & push",
+  'gitActions.label.askCommitPushPr': "Ask {agent} to commit, push & open PR",
+  'gitActions.commit.message': "Commit message",
+  'gitActions.commit.all': "Commits every change in this repository, new files too.",
+  'gitActions.commit.going': "Committing…",
+  'gitActions.commit.done': "Committed {commit}: {subject}",
+  'gitActions.err.commitNothing': "Not committed: there are no changes to commit.",
+  'gitActions.err.commitIdentity': "Not committed: git needs your name and email. Set user.name and user.email with git config.",
+  'gitActions.err.commitFailed': "Not committed.",
+  'gitActions.err.commitChanged': "Not committed: the files changed since you opened this. Review them again.",
+  'gitActions.err.commitMoved': "Not committed: the branch changed after this was shown (new head {head}). Look again.",
 };
 export const ko = {
   'gitActions.label.commit': '커밋',
@@ -266,6 +290,18 @@ export const ko = {
   'gitActions.ai.claudeOnly': 'AI로 작성은 지금은 Claude 세션에서만 됩니다.',
   'gitActions.err.url': '아무것도 보내지 않았습니다: 표시한 뒤 {remote}의 푸시 URL이 바뀌었습니다. 다시 확인하세요.',
   'gitActions.linked': '{agent}의 출력에서 연결됨',
+  'gitActions.label.askCommit': '{agent}에게 커밋 요청',
+  'gitActions.label.askCommitPush': '{agent}에게 커밋과 푸시 요청',
+  'gitActions.label.askCommitPushPr': '{agent}에게 커밋, 푸시와 PR 열기 요청',
+  'gitActions.commit.message': '커밋 메시지',
+  'gitActions.commit.all': '이 저장소의 모든 변경 사항을 새 파일까지 포함해 커밋합니다.',
+  'gitActions.commit.going': '커밋하는 중…',
+  'gitActions.commit.done': '{commit} 커밋함: {subject}',
+  'gitActions.err.commitNothing': '커밋하지 않음: 커밋할 변경 사항이 없습니다.',
+  'gitActions.err.commitIdentity': '커밋하지 않음: Git에 이름과 이메일이 필요합니다. git config로 user.name과 user.email을 설정하세요.',
+  'gitActions.err.commitFailed': '커밋하지 않았습니다.',
+  'gitActions.err.commitChanged': '커밋하지 않음: 이 창을 연 뒤 파일이 바뀌었습니다. 다시 검토하세요.',
+  'gitActions.err.commitMoved': '커밋하지 않음: 표시한 뒤 브랜치가 바뀌었습니다(새 헤드 {head}). 다시 확인하세요.',
 };
 export const ja = {
   'gitActions.label.commit': 'コミット',
@@ -354,6 +390,18 @@ export const ja = {
   'gitActions.ai.claudeOnly': '「AI で作成」は今のところ Claude セッションでのみ動作します。',
   'gitActions.err.url': '何も送信されませんでした：表示後に {remote} のプッシュ URL が変わりました。もう一度確認してください。',
   'gitActions.linked': '{agent} の出力からリンク',
+  'gitActions.label.askCommit': '{agent} にコミットを依頼',
+  'gitActions.label.askCommitPush': '{agent} にコミットとプッシュを依頼',
+  'gitActions.label.askCommitPushPr': '{agent} にコミット、プッシュと PR 作成を依頼',
+  'gitActions.commit.message': 'コミットメッセージ',
+  'gitActions.commit.all': 'このリポジトリのすべての変更を、新しいファイルも含めてコミットします。',
+  'gitActions.commit.going': 'コミット中…',
+  'gitActions.commit.done': '{commit} をコミットしました：{subject}',
+  'gitActions.err.commitNothing': 'コミットされませんでした：コミットする変更はありません。',
+  'gitActions.err.commitIdentity': 'コミットされませんでした：Git に名前とメールアドレスが必要です。git config で user.name と user.email を設定してください。',
+  'gitActions.err.commitFailed': 'コミットされませんでした。',
+  'gitActions.err.commitChanged': 'コミットされませんでした：これを開いた後にファイルが変わりました。もう一度確認してください。',
+  'gitActions.err.commitMoved': 'コミットされませんでした：表示後にブランチが変わりました（新しい先頭 {head}）。もう一度確認してください。',
 };
 export const zhHans = {
   'gitActions.label.commit': '提交',
@@ -442,6 +490,18 @@ export const zhHans = {
   'gitActions.ai.claudeOnly': '“用 AI 撰写”目前只在 Claude 会话中运行。',
   'gitActions.err.url': '未发送任何内容：显示之后 {remote} 的推送 URL 有变化。请重新查看。',
   'gitActions.linked': '链接自 {agent} 的输出',
+  'gitActions.label.askCommit': '让 {agent} 提交',
+  'gitActions.label.askCommitPush': '让 {agent} 提交并推送',
+  'gitActions.label.askCommitPushPr': '让 {agent} 提交、推送并创建 PR',
+  'gitActions.commit.message': '提交信息',
+  'gitActions.commit.all': '提交此仓库中的所有更改，包括新文件。',
+  'gitActions.commit.going': '正在提交…',
+  'gitActions.commit.done': '已提交 {commit}：{subject}',
+  'gitActions.err.commitNothing': '未提交：没有可提交的更改。',
+  'gitActions.err.commitIdentity': '未提交：Git 需要你的姓名和邮箱。请用 git config 设置 user.name 和 user.email。',
+  'gitActions.err.commitFailed': '未提交。',
+  'gitActions.err.commitChanged': '未提交：打开之后文件有变化。请重新检查。',
+  'gitActions.err.commitMoved': '未提交：显示之后分支有变化（新的头部 {head}）。请重新查看。',
 };
 export const zhHant = {
   'gitActions.label.commit': '提交',
@@ -530,6 +590,18 @@ export const zhHant = {
   'gitActions.ai.claudeOnly': '「用 AI 撰寫」目前只能在 Claude 工作階段中執行。',
   'gitActions.err.url': '未傳送任何內容：顯示之後 {remote} 的推送 URL 已變更。請重新查看。',
   'gitActions.linked': '連結自 {agent} 的輸出',
+  'gitActions.label.askCommit': '請 {agent} 提交',
+  'gitActions.label.askCommitPush': '請 {agent} 提交並推送',
+  'gitActions.label.askCommitPushPr': '請 {agent} 提交、推送並建立 PR',
+  'gitActions.commit.message': '提交訊息',
+  'gitActions.commit.all': '提交此儲存庫中的所有變更，包括新檔案。',
+  'gitActions.commit.going': '正在提交…',
+  'gitActions.commit.done': '已提交 {commit}：{subject}',
+  'gitActions.err.commitNothing': '未提交：沒有可提交的變更。',
+  'gitActions.err.commitIdentity': '未提交：Git 需要你的姓名和電子郵件。請用 git config 設定 user.name 和 user.email。',
+  'gitActions.err.commitFailed': '未提交。',
+  'gitActions.err.commitChanged': '未提交：開啟之後檔案已變更。請重新檢查。',
+  'gitActions.err.commitMoved': '未提交：顯示之後分支已變更（新的最新提交 {head}）。請重新查看。',
 };
 export const es = {
   'gitActions.label.commit': 'Commit',
@@ -618,6 +690,18 @@ export const es = {
   'gitActions.ai.claudeOnly': 'Escribir con IA solo funciona en sesiones de Claude por ahora.',
   'gitActions.err.url': 'No se envió nada: la URL de push de {remote} cambió después de mostrarse esto. Vuelve a mirarlo.',
   'gitActions.linked': 'Enlazado desde la salida de {agent}',
+  'gitActions.label.askCommit': 'Pedir commit a {agent}',
+  'gitActions.label.askCommitPush': 'Pedir a {agent} commit y push',
+  'gitActions.label.askCommitPushPr': 'Pedir a {agent} commit, push y un PR',
+  'gitActions.commit.message': 'Mensaje del commit',
+  'gitActions.commit.all': 'Hace commit de todos los cambios de este repositorio, también de los archivos nuevos.',
+  'gitActions.commit.going': 'Haciendo commit…',
+  'gitActions.commit.done': 'Commit {commit} hecho: {subject}',
+  'gitActions.err.commitNothing': 'No se hizo commit: no hay cambios.',
+  'gitActions.err.commitIdentity': 'No se hizo commit: Git necesita tu nombre y correo. Configura user.name y user.email con git config.',
+  'gitActions.err.commitFailed': 'No se hizo commit.',
+  'gitActions.err.commitChanged': 'No se hizo commit: los archivos cambiaron desde que abriste esto. Vuelve a revisarlos.',
+  'gitActions.err.commitMoved': 'No se hizo commit: la rama cambió después de mostrarse esto (nueva cabecera {head}). Vuelve a mirarlo.',
 };
 export const fr = {
   'gitActions.label.commit': 'Commit',
@@ -706,6 +790,18 @@ export const fr = {
   'gitActions.ai.claudeOnly': 'Rédiger avec l’IA ne fonctionne pour l’instant que dans les sessions Claude.',
   'gitActions.err.url': 'Rien n’a été envoyé : l’URL de push de {remote} a changé après l’affichage. Vérifiez à nouveau.',
   'gitActions.linked': 'Lié depuis la sortie de {agent}',
+  'gitActions.label.askCommit': 'Demander à {agent} de faire un commit',
+  'gitActions.label.askCommitPush': 'Demander à {agent} de faire un commit et le push',
+  'gitActions.label.askCommitPushPr': 'Demander à {agent} de faire un commit, le push et d’ouvrir une PR',
+  'gitActions.commit.message': 'Message de commit',
+  'gitActions.commit.all': 'Inclut dans le commit toutes les modifications de ce dépôt, nouveaux fichiers compris.',
+  'gitActions.commit.going': 'Commit en cours…',
+  'gitActions.commit.done': 'Commit {commit} effectué : {subject}',
+  'gitActions.err.commitNothing': 'Commit non effectué : il n’y a aucune modification.',
+  'gitActions.err.commitIdentity': 'Commit non effectué : Git a besoin de votre nom et de votre e-mail. Définissez user.name et user.email avec git config.',
+  'gitActions.err.commitFailed': 'Commit non effectué.',
+  'gitActions.err.commitChanged': 'Commit non effectué : les fichiers ont changé depuis l’ouverture. Vérifiez-les à nouveau.',
+  'gitActions.err.commitMoved': 'Commit non effectué : la branche a changé après l’affichage (nouvelle tête {head}). Vérifiez à nouveau.',
 };
 export const pt = {
   'gitActions.label.commit': 'Commit',
@@ -794,4 +890,16 @@ export const pt = {
   'gitActions.ai.claudeOnly': 'Escrever com IA funciona só em sessões do Claude por enquanto.',
   'gitActions.err.url': 'Nada foi enviado: a URL de push de {remote} mudou depois que isto foi mostrado. Confira de novo.',
   'gitActions.linked': 'Vinculado a partir da saída do {agent}',
+  'gitActions.label.askCommit': 'Pedir ao {agent} para fazer commit',
+  'gitActions.label.askCommitPush': 'Pedir ao {agent} para fazer commit e push',
+  'gitActions.label.askCommitPushPr': 'Pedir ao {agent} para fazer commit, push e abrir PR',
+  'gitActions.commit.message': 'Mensagem do commit',
+  'gitActions.commit.all': 'Faz commit de todas as alterações deste repositório, incluindo arquivos novos.',
+  'gitActions.commit.going': 'Fazendo commit…',
+  'gitActions.commit.done': 'Commit {commit} feito: {subject}',
+  'gitActions.err.commitNothing': 'Commit não feito: não há alterações.',
+  'gitActions.err.commitIdentity': 'Commit não feito: o Git precisa do seu nome e e-mail. Defina user.name e user.email com git config.',
+  'gitActions.err.commitFailed': 'Commit não feito.',
+  'gitActions.err.commitChanged': 'Commit não feito: os arquivos mudaram depois que isto foi aberto. Revise-os de novo.',
+  'gitActions.err.commitMoved': 'Commit não feito: o branch mudou depois que isto foi mostrado (novo topo {head}). Confira de novo.',
 };

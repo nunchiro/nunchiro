@@ -261,7 +261,8 @@ function result() {
       if (req.watch) watch();
       // The document's name and address: another key after an action means another page (B6).
       return { ...page(), key: DOC + ' ' + location.href, ready: document.readyState, shown: !document.hidden,
-        idle: S.last ? performance.now() - S.last : null }; // ms since the last change seen, null: none since `watch`
+        idle: S.last ? performance.now() - S.last : null, // ms since the last change seen, null: none since `watch`
+        ...(req.height ? { height: document.documentElement.scrollHeight } : {}) }; // `screenshot --full`'s page height
     case 'point': {
       // Geometry is read just before input: the element is brought into view, then hit-tested at its centre.
       const e = node(req.i);

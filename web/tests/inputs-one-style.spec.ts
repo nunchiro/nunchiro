@@ -354,6 +354,7 @@ test('inputs_one_style_unopened_drift: each of the six components still draws it
 // of them than listed, or an unlisted file, fails.
 const WALKED: Record<string, { count: number; by: string }> = {
   'board/CardEditor.tsx': { count: 3, by: 'inputs_one_style: card editor' },
+  'bots/BotMemory.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the memory box opens on Edit in a bot\'s Memory tab; tests/bot-memory.spec.ts bot_memory_tab fills it)' },
   'bots/BotsView.tsx': { count: 1, by: 'inputs_one_style_unopened: bot soul box (opens on Edit)' },
   'bots/FirstChat.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the SOUL card of a bot\'s first chat opens it on Edit; tests/bots-new.spec.ts first_chat_cards fills it)' },
   'bots/HandBot.tsx': { count: 1, by: 'exception: the Hand to a bot dialog\'s box (EXCEPTIONS); tests/bots-new.spec.ts hand_worktree_to_bot fills it' },
@@ -361,6 +362,7 @@ const WALKED: Record<string, { count: number; by: string }> = {
   'board/EditPanel.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (the Done days select of the board edit panel, ticket 1066; named by its label)' },
   'chat/ComposerWidget.tsx': { count: 1, by: 'exception: the chat composer (EXCEPTIONS)' },
   'chat/HandoffChip.tsx': { count: 1, by: 'inputs_one_style_chat' },
+  'diff/CommitForm.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the Commit form opens in the Diff panel with changes to commit; its message box takes the Create PR form\'s .dprform look and is named by its wrapping label)' },
   'diff/PrForm.tsx': { count: 2, by: 'the shared :where(textarea) and :where(select) rules; not walked (the Create PR form, #87, opens in the Diff panel only for a branch with a remote; its body box and base select are named by their wrapping labels)' },
   'features/extension-files.tsx': { count: 1, by: 'inputs_one_style: settings extension file' },
   'features/extensions.tsx': { count: 1, by: 'inputs_one_style: settings extensions (the MCP form\'s For select)' },
@@ -369,6 +371,7 @@ const WALKED: Record<string, { count: number; by: string }> = {
   'features/wt-files.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the sparse-checkout box needs a project chosen in Git & Worktrees)' },
   'history/HistoryView.tsx': { count: 1, by: 'exception: the project filter pill (EXCEPTIONS); tests/history-rail-1029.spec.ts history_filter_row picks from it' },
   'pairing/BrowserApp.tsx': { count: 1, by: 'inputs_one_style_unopened: phone reply box' },
+  'lead/goal.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the done lines box of the goal card opens on Edit; named by its aria-label)' },
   'pane/browser/annotate/Annotate.tsx': { count: 1, by: 'inputs_one_style_browser: annotation note' },
   'pane/browser/view/BrowserView.tsx': { count: 2, by: 'inputs_one_style_browser: the space picker; inputs_one_style_unopened: the profile picker' },
   'pr/PrView.tsx': { count: 1, by: 'inputs_one_style_unopened: merge-method select' },

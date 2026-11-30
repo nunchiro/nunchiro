@@ -26,6 +26,7 @@ use tauri::{
 use super::{control, view};
 // Ticket 1162: two parts with their own job moved out; each child says its own in one `//!` line.
 mod settle;
+mod shot;
 mod workers;
 use settle::*;
 use workers::*;
@@ -113,6 +114,10 @@ enum Verb {
     Snapshot {
         #[serde(default)]
         tree: bool,
+        #[serde(default)]
+        full: bool,
+    },
+    Screenshot {
         #[serde(default)]
         full: bool,
     },
@@ -742,6 +747,7 @@ fn handle(app: &AppHandle, turn: &control::Turn, verb: Verb) -> Result<Value, St
             place(space, wv.label(), &mut r);
             Ok(r)
         }
+        Verb::Screenshot { full } => shot::verb(app, space, full),
         Verb::Click { index } => {
             let wv = current(app, space)?;
             let p = point(space, &wv, index)?;
@@ -848,19 +854,7 @@ fn handle(app: &AppHandle, turn: &control::Turn, verb: Verb) -> Result<Value, St
                 ),
             )
         }
-        Verb::Tabs {} => {
-            let (labels, cur) = with_space(space, |s| (s.tabs.clone(), s.current));
-            let list: Vec<Value> = labels
-                .iter()
-                .enumerate()
-                .map(|(i, l)| {
-                    let info = app.get_webview(l).and_then(|wv| js(&wv, json!({"op": "info"})).ok());
-                    json!({"tab": i + 1, "current": i == cur,
-                        "title": info.as_ref().map(|v| v["title"].clone()), "url": info.map(|v| v["url"].clone())})
-                })
-                .collect();
-            Ok(json!({"list": list}))
-        }
+        Verb::Tabs {} => Ok(space_tabs(app, space)),
         Verb::Tab { tab } => {
             let n = with_space(space, |s| s.tabs.len());
             if tab == 0 || tab as usize > n {
@@ -884,6 +878,21 @@ fn handle(app: &AppHandle, turn: &control::Turn, verb: Verb) -> Result<Value, St
             Ok(json!({"done": format!("the owner has the browser for: {reason}")}))
         }
     }
+}
+
+/// The space's tabs with their titles and addresses, the current one marked.
+fn space_tabs(app: &AppHandle, space: &str) -> Value {
+    let (labels, cur) = with_space(space, |s| (s.tabs.clone(), s.current));
+    let list: Vec<Value> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let info = app.get_webview(l).and_then(|wv| js(&wv, json!({"op": "info"})).ok());
+            json!({"tab": i + 1, "current": i == cur,
+                "title": info.as_ref().map(|v| v["title"].clone()), "url": info.map(|v| v["url"].clone())})
+        })
+        .collect();
+    json!({"list": list})
 }
 
 /// The owner has the browser until pressing Hand back; the chip shows the reason. The `handoff` verb, a sign-in and a site's
@@ -1469,18 +1478,18 @@ mod mac {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    struct Point {
-        x: f64,
-        y: f64,
+    pub(super) struct Point {
+        pub(super) x: f64,
+        pub(super) y: f64,
     }
     unsafe impl Encode for Point {
         const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
     }
     #[repr(C)]
     #[derive(Clone, Copy)]
-    struct Rect {
-        origin: Point,
-        size: Point,
+    pub(super) struct Rect {
+        pub(super) origin: Point,
+        pub(super) size: Point,
     }
     unsafe impl Encode for Rect {
         const ENCODING: Encoding = Encoding::Struct(
@@ -1756,7 +1765,7 @@ mod mac {
         }
     }
 
-    unsafe fn error_text(error: *mut AnyObject) -> String {
+    pub(super) unsafe fn error_text(error: *mut AnyObject) -> String {
         unsafe {
             let info: *mut AnyObject = msg_send![error, userInfo];
             let message: *mut AnyObject = if info.is_null() {

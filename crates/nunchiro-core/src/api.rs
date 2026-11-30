@@ -736,12 +736,32 @@ pub enum Request {
     },
     // The form's Create PR: checked and pushed as `GitPush`, then `gh pr create` with the body on stdin. Window only.
     // The form's Write with AI: one separate run of the session's agent CLI that answers a title and a description;
-    // its Cancel stops that run alone. Window only.
+    // its Cancel stops that run alone. Window only. `commit`: the Commit form's, the same run over the uncommitted
+    // changes, answering a commit message.
     PrWrite {
         session: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        commit: bool,
     },
     PrWriteCancel {
         session: String,
+    },
+    // The Diff panel's Commit form as it opens: the commit HEAD names and the fingerprint of the changes a commit would
+    // take (git_write.rs `changes`). Window only.
+    CommitDraft {
+        session: String,
+    },
+    // The Commit form's Commit (its Write with AI is `PrWrite` with `commit`): commits every change in the session's
+    // repository with the message the form shows (`head`: the commit HEAD named when the form opened, empty on an
+    // unborn branch; `changes`: the fingerprint from `CommitDraft` or the Write with AI that filled the message).
+    // Window only.
+    GitCommit {
+        session: String,
+        message: String,
+        #[serde(default)]
+        head: String,
+        #[serde(default)]
+        changes: String,
     },
     PrCreate {
         session: String,

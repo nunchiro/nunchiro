@@ -14,7 +14,6 @@ import { makeT, type Lang, type T } from './i18n';
 import { ErrorDetails, errorNote, heldNote, isHeld, notePlain, plainError, startOp, type Note, rawError } from './errors';
 import { agentName } from './chat/conversation';
 import { sessionName } from './Sidebar';
-import type { WithLog } from './picker/Picker';
 import type { AgentKind, Session } from './types';
 import { setPendingStart, startText, takePendingStart } from './board/startFromCard';
 import { setDraft } from './composer-drafts';
@@ -31,10 +30,10 @@ import { AgentLogo } from './tree/AgentLogo';
 import { Icon as WidgetIcon } from './layout/icons';
 import { queueBrowserGo } from './tree/browserGo';
 import { useClosed } from './chrome/closedTabs';
-import { currentFeature, defineSetting, useFeatureSetting } from './settings/useFeatureSetting';
+import { defineSetting, useFeatureSetting } from './settings/useFeatureSetting';
 import { DEFAULT_AGENT } from './settings/onboarding/state';
-import { AGENTS_OFF, agentOff, isOff, leadAgent, MODELS_OFF, newDefaults } from './settings/agents/newDefaults';
-import { efforts } from './picker/catalog';
+import { AGENTS_OFF, agentOff, leadAgent } from './settings/agents/newDefaults';
+import { likeNew } from './likeNew';
 import './tree/newtab.css';
 import './search/search.css'; // Q7 point 1: the place choice is the Search scope toggle (.sscopes)
 
@@ -56,18 +55,7 @@ export const askStop = (id: string) => window.dispatchEvent(new CustomEvent(STOP
  * folder (`<data>/accounts/<agent>/<id>`): that folder is no project (Settings > Accounts owns it, as the tree does). */
 export const knownProjects = (ordered: Session[]) => [...new Set([...ordered].reverse().filter((s) => !isAccountTab(s)).map((s) => s.project))];
 
-/** Model and effort as V1A-10's `startLike`: what Settings > Agents set for this project (ticket 223), else the current
- * session's when it is this agent, else those of the newest session of this agent in the folder, else the agent's own. */
-export function likeNew(current: Session | null, ordered: Session[], kind: AgentKind, project: string) {
-  const s = (current?.kind === kind ? current : [...ordered].reverse().find((x) => x.kind === kind && x.project === project)) as WithLog | undefined;
-  const set = newDefaults(kind, project);
-  // Ticket 357: a model turned off is not inherited from an earlier session; a stored default keeps working until changed.
-  const off = isOff(currentFeature(MODELS_OFF), kind, s?.model);
-  const model = set.model ?? (off ? null : (s?.model ?? null));
-  const effort = set.effort ?? (set.model || off ? null : (s?.effort ?? null));
-  // An inherited effort may not exist on a model from the settings.
-  return { model, effort: efforts(kind, model).some((e) => e.value === effort) ? effort : null, ...(set.args ? { args: set.args } : {}) };
-}
+export { likeNew };
 
 /** Ticket 322: the account the owner picked for new sessions of this agent (ticket 358: signed out, it falls back to the CLI's
  * own login; an unknown state keeps it); else V2-2b: the account last used in this project by this agent, while it is still

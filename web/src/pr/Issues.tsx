@@ -9,7 +9,7 @@ import type { T } from '../i18n';
 import { openExternal } from '../sandbox/link';
 import { ErrorLine, OwnWords, rawError, startOp } from '../errors';
 import { setDraft } from '../composer-drafts';
-import { likeNew } from '../NewSession';
+import { likeNew } from '../likeNew';
 import { currentFeature } from '../settings/useFeatureSetting';
 import { DEFAULT_AGENT } from '../settings/onboarding/state';
 import { agentOff } from '../settings/agents/newDefaults';

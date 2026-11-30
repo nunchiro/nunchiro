@@ -33,8 +33,8 @@ export const ko = {
   'sidePane.terminals': "터미널",
   'sidePane.closeShell': "{name} 닫기",
   'sidePane.needsInput': "여기서 답이 필요합니다: 채팅에 표시할 수 없는 질문입니다",
-  'sidePane.inSplit': "분할 보기에 표시 중",
-  'sidePane.termInSplit': "이 세션의 터미널이 분할 보기에 있습니다",
+  'sidePane.inSplit': '분할 창에 표시 중',
+  'sidePane.termInSplit': '이 세션의 터미널이 분할 창에 있습니다',
   'sidePane.insert': "입력창에 삽입",
 };
 

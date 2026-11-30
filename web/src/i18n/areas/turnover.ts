@@ -101,7 +101,7 @@ export const ko = {
   'turnover.handNote': '인계 노트를 쓰고, 노트가 확인을 통과하면 새 세션이 이어받습니다.',
   'turnover.err.ended': '인계가 끝나기 전에 {name}의 이전 세션이 끝나 새 세션을 시작하지 않았습니다.',
   'turnover.err.noSession': '{name}에 인계할 열린 세션이 없습니다.',
-  'turnover.err.stopped': '인계가 멈췄습니다: 메모리 부족으로 새 세션이 대기하는 동안 이전 세션이 끝나거나 코어가 멈췄습니다.',
+  'turnover.err.stopped': '인계가 멈췄습니다: 메모리 부족으로 새 세션이 대기하는 동안 이전 세션이 끝나거나 백그라운드 서비스가 멈췄습니다.',
   'turnover.err.notStarted': '새 세션이 시작하지 않아 이전 세션이 계속 조정합니다.',
 };
 
@@ -169,7 +169,7 @@ export const zhHans = {
   'turnover.handNote': '它会写交接说明；说明通过检查后由新会话接手。',
   'turnover.err.ended': '{name} 的旧会话在交接完成前结束了，因此没有启动新会话。',
   'turnover.err.noSession': '{name} 没有可交接的打开会话。',
-  'turnover.err.stopped': '交接已停止：在内存压力搁置新会话期间，旧会话结束或核心停止了。',
+  'turnover.err.stopped': '交接已停止：在内存压力暂缓新会话期间，旧会话已结束或后台服务已停止。',
   'turnover.err.notStarted': '新会话没有启动，因此旧会话继续协调。',
 };
 

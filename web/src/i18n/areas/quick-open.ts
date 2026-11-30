@@ -46,7 +46,7 @@ export const ja = {
   "quickOpen.searchText": "ファイルの内容は {key} で検索します",
   "quickOpen.noFolder": "セッションを開くと、そのフォルダーのファイルを探せます",
   "quickOpen.more": "ほかにも一致するファイルがあります。名前をもっと入力してください",
-  "quickOpen.failed": "ファイル名を読み込めませんでした。もう一度お試しください",
+  "quickOpen.failed": "ファイル名を読み込めませんでした。もう一度試してください",
 };
 
 export const zhHans = {

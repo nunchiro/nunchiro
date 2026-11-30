@@ -4,7 +4,7 @@
 // language's own translated lines never do. A raw catalogue key (a missing line) is a fault in every language.
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { EN, TABLES, pendingWords } from './i18n-tables';
+import { EN, TABLES } from './i18n-tables';
 
 const LANGS = ['ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt'] as const;
 type L = (typeof LANGS)[number];
@@ -80,7 +80,7 @@ async function texts(page: Page, root: string): Promise<string[]> {
 }
 
 /** The English words (and raw keys) in one view, as `word (text)`. */
-function english(lang: L, lines: string[], pending = pendingWords(lang) /* English-only lines until ticket 1035; the self-test passes none */): string[] {
+function english(lang: L, lines: string[]): string[] {
   const mine = own(lang);
   const latin = ['es', 'fr', 'pt'].includes(lang);
   const out: string[] = [];
@@ -94,7 +94,7 @@ function english(lang: L, lines: string[], pending = pendingWords(lang) /* Engli
     const plain = text.replace(/\S*[/.~$=#_@]\S*/g, ' ');
     for (const w of plain.match(/\p{L}+/gu) ?? []) {
       const lw = w.toLowerCase();
-      if (!/^[A-Za-z]{3,}$/.test(w) || KEEP.has(lw) || pending.has(lw) || (latin && mine.has(lw))) continue;
+      if (!/^[A-Za-z]{3,}$/.test(w) || KEEP.has(lw) || (latin && mine.has(lw))) continue;
       if (latin && !EN_WORDS.has(lw)) continue;
       out.push(`${w} (${from})`);
     }
@@ -146,11 +146,11 @@ for (const lang of LANGS) {
 
 test('six_languages_scan_flags_english_910: a line left in English and a raw key are found in every language', () => {
   for (const lang of LANGS) {
-    expect(english(lang, [EN['settings.keys.kind_left' as keyof typeof EN]], new Set()), lang).not.toEqual([]);
-    expect(english(lang, ['settings.keys.kind_left'], new Set()), lang).not.toEqual([]);
-    expect(english(lang, ['Nunchiro · Claude · GitHub'], new Set()), lang).toEqual([]);
+    expect(english(lang, [EN['settings.keys.kind_left' as keyof typeof EN]]), lang).not.toEqual([]);
+    expect(english(lang, ['settings.keys.kind_left']), lang).not.toEqual([]);
+    expect(english(lang, ['Nunchiro · Claude · GitHub']), lang).toEqual([]);
     // Review r1 SHOULD 1: a word that some CJK line writes in Latin is still English on a CJK screen.
-    if (!['es', 'fr', 'pt'].includes(lang)) expect(english(lang, ['Check for update'], new Set()), lang).toHaveLength(3);
+    if (!['es', 'fr', 'pt'].includes(lang)) expect(english(lang, ['Check for update']), lang).toHaveLength(3);
   }
 });
 

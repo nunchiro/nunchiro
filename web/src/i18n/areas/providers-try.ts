@@ -155,7 +155,7 @@ export const zhHant = {
 export const es = {
   'providersTry.title': 'Prueba',
   'providersTry.sends': 'Envía “Reply with the one word: ready.” en una carpeta vacía.',
-  'providersTry.costs': 'Usa un poco de tu cuota de {agent}. Se rechaza todo lo que el agente pida con permiso.',
+  'providersTry.costs': 'Usa un poco de tu cuota de {agent}. Se rechaza cualquier permiso que pida el agente.',
   'providersTry.send': 'Enviar un mensaje de prueba',
   'providersTry.again': 'Volver a enviar',
   'providersTry.waiting': 'Esperando a que {agent} responda…',

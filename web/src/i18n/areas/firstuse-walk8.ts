@@ -139,7 +139,7 @@ export const zhHans = {
   'walk8.tip.checksFail': '检查失败 · PR #{n}',
   'walk8.tip.stale': '{age}无输出',
   'walk8.tip.prOpen': 'PR #{n} 已打开',
-  'walk8.tip.new': '新建 · 尚无会话',
+  'walk8.tip.new': '新 · 尚无会话',
   'walk8.why.checking': '{text} · 检查中',
   'walk8.why.question': '代理请你选择。',
   'walk8.why.risky': '有风险：它可能删除文件、访问文件夹之外的内容、使用网络，或者 Nunchiro 无法读取该请求。',
@@ -148,7 +148,7 @@ export const zhHans = {
   'walk8.kind.stale': '停滞',
   'walk8.kind.background': '任务运行中',
   'walk8.kind.board': '看板决策',
-  'walk8.kind.owner': '需要你处理',
+  'walk8.kind.owner': '待你处理',
   'walk8.who.acp': 'ACP 代理',
 };
 

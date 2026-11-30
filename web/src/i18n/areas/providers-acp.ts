@@ -38,7 +38,7 @@ export const ko = {
   'acpLogin.signing': '로그인 중',
   'acpLogin.signed': '로그인됨',
   'acpLogin.failed': '로그인이 끝나지 않았습니다.',
-  'acpLogin.timedOut': '로그인 시간이 지났습니다.',
+  'acpLogin.timedOut': '로그인 시간이 초과되었습니다.',
   'acpLogin.checkFailed': '로그인 상태를 읽지 못했습니다. 이 행을 다시 열어 확인하세요.',
   'acpLogin.badLink': '에이전트가 보낸 로그인 링크를 Nunchiro가 열 수 없습니다.',
 };
@@ -95,7 +95,7 @@ export const es = {
   'acpLogin.signed': 'Sesión iniciada',
   'acpLogin.failed': 'El inicio de sesión no terminó.',
   'acpLogin.timedOut': 'El inicio de sesión caducó.',
-  'acpLogin.checkFailed': 'No se pudo leer el estado de la sesión. Abre esta fila otra vez para reintentar.',
+  'acpLogin.checkFailed': 'No se pudo leer el estado del inicio de sesión. Abre esta fila otra vez para reintentar.',
   'acpLogin.badLink': 'El agente envió un enlace de inicio de sesión que Nunchiro no puede abrir.',
 };
 

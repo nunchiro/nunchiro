@@ -23,13 +23,13 @@ export const ko = {
 
 export const ja = {
   'tidy.title': '{name} の {file} が長すぎます',
-  'tidy.why': '指示書が引用する 6 KB を超えているため、残りは {name} に届きません。{name} に整理してもらいますか？',
+  'tidy.why': 'ブリーフが引用する 6 KB を超えているため、残りは {name} に届きません。{name} に整理してもらいますか？',
   'tidy.yes': '整理する',
 };
 
 export const zhHans = {
   'tidy.title': '{name} 的 {file} 太长',
-  'tidy.why': '它超过了任务说明引用的 6 KB，因此其余部分到不了 {name}。让 {name} 整理它？',
+  'tidy.why': '它超过了任务说明引用的 6 KB 上限，因此超出部分不会传给 {name}。让 {name} 整理它？',
   'tidy.yes': '整理',
 };
 

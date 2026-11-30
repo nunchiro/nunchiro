@@ -13,7 +13,7 @@ export const en = {
 
 export const ko = {
   'gitRows.prefixExample': "새 워크트리의 브랜치는 {branch}이(가) 됩니다",
-  'gitRows.prefixBad': "Git이 브랜치 이름에 허용하지 않는 글자입니다(공백, 점 두 개, ~ ^ : ? * [ \\ 중 하나). 저장하지 않습니다.",
+  'gitRows.prefixBad': 'Git이 브랜치 이름에 허용하지 않는 글자입니다(공백, 점 두 개, ~ ^ : ? * [ \\ 중 하나). 저장하지 않았습니다.',
 };
 
 export const ja = {
@@ -38,10 +38,10 @@ export const es = {
 
 export const fr = {
   'gitRows.prefixExample': "La branche d’un nouvel arbre de travail serait {branch}",
-  'gitRows.prefixBad': "Git refuse cela dans un nom de branche (une espace, deux points consécutifs ou l’un de ~ ^ : ? * [ \\). Ce n’est pas enregistré.",
+  'gitRows.prefixBad': 'Git refuse cela dans un nom de branche (une espace, deux points consécutifs ou l’un de ~ ^ : ? * [ \\). Rien n’a été enregistré.',
 };
 
 export const pt = {
   'gitRows.prefixExample': "O branch de uma nova árvore de trabalho seria {branch}",
-  'gitRows.prefixBad': "O Git recusa isto em um nome de branch (um espaço, dois pontos finais seguidos (..) ou um de ~ ^ : ? * [ \\). Não é salvo.",
+  'gitRows.prefixBad': 'O Git não permite isto em um nome de branch: um espaço, dois pontos seguidos (..) ou um dos caracteres ~ ^ : ? * [ \\. Nada foi salvo.',
 };

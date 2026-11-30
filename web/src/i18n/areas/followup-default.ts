@@ -54,8 +54,8 @@ export const es = {
   'field.followupDefault': 'Mensaje de seguimiento',
   'followup.queue': 'En cola',
   'followup.steer': 'Interrumpir',
-  'followup.queueDesc': 'Mientras un agente trabaja, Enter añade tu mensaje a la cola. La tecla de enviar ahora ({key} por defecto) envía ese mensaje de inmediato.',
-  'followup.steerDesc': 'Mientras un agente trabaja, Enter detiene el turno y envía tu mensaje ya. La tecla de enviar ahora ({key} por defecto) añade ese mensaje a la cola en su lugar.',
+  'followup.queueDesc': 'Mientras un agente trabaja, Enter añade tu mensaje a la cola. La tecla de enviar ahora ({key}) envía ese mensaje de inmediato.',
+  'followup.steerDesc': 'Mientras un agente trabaja, Enter detiene el turno y envía tu mensaje ya. La tecla de enviar ahora ({key}) añade ese mensaje a la cola en su lugar.',
   'followup.hintQueue': 'a la cola',
 };
 export const fr = {
@@ -70,7 +70,7 @@ export const pt = {
   'field.followupDefault': 'Mensagem de acompanhamento',
   'followup.queue': 'Fila',
   'followup.steer': 'Interromper',
-  'followup.queueDesc': 'Quando um agente está trabalhando, Enter coloca sua mensagem na fila. A tecla de enviar agora ({key} por padrão) envia só essa mensagem na hora.',
-  'followup.steerDesc': 'Quando um agente está trabalhando, Enter interrompe o turno e envia sua mensagem na hora. A tecla de enviar agora ({key} por padrão) coloca só essa mensagem na fila.',
+  'followup.queueDesc': 'Quando um agente está trabalhando, Enter coloca sua mensagem na fila. A tecla de enviar agora ({key}) envia só essa mensagem na hora.',
+  'followup.steerDesc': 'Quando um agente está trabalhando, Enter interrompe o turno e envia sua mensagem na hora. A tecla de enviar agora ({key}) coloca só essa mensagem na fila.',
   'followup.hintQueue': 'para a fila',
 };

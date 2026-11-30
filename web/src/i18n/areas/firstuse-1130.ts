@@ -44,6 +44,6 @@ export const fr = {
 };
 
 export const pt = {
-  'firstUse1130.homeLine': 'Nenhum projeto ainda: isto executa em Assistentes.',
+  'firstUse1130.homeLine': 'Nenhum projeto ainda: isto é executado em Assistentes.',
   'firstUse1130.homeLineEnd': 'para trabalhar em código.',
 };

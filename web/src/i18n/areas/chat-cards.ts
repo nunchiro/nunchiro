@@ -22,15 +22,15 @@ export const en = {
 
 export const ko = {
   'cards.moreFiles': '파일 {n}개 더',
-  'cards.fewer': '줄여 보기',
+  'cards.fewer': '접기',
   'cards.oneFile': '이번 턴에 파일 1개 변경, {added}줄 추가, {removed}줄 삭제',
   'cards.fold': '미리보기 접기',
-  'cards.unfold': '미리보기 보기',
+  'cards.unfold': '미리보기 펼치기',
   'cards.teamUpdate': '팀 업데이트',
 };
 
 export const ja = {
-  'cards.moreFiles': 'あと {n} ファイル',
+  'cards.moreFiles': 'ほか {n} 件のファイル',
   'cards.fewer': '表示を減らす',
   'cards.oneFile': 'このターンで 1 ファイル変更、{added} 追加、{removed} 削除',
   'cards.fold': 'プレビューを折りたたむ',

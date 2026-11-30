@@ -291,7 +291,7 @@ export const ja = {
   'shell.rail.cutOff': 'ウィンドウの高さで隠れています',
   'shell.rail.removeLeft': '左バーから{name}を外す',
   'shell.rail.removeRight': '右バーから{name}を外す',
-  "shell.boot.fail.start": "Nunchiro はバックグラウンドサービスを起動または更新できませんでした。再試行するか、Nunchiro を終了してもう一度開いてください。",
+  "shell.boot.fail.start": 'Nunchiro はバックグラウンドサービスを起動またはアップデートできませんでした。再試行するか、Nunchiro を終了してもう一度開いてください。',
   'shell.boot.fail.cli': 'Nunchiro は自身のコマンドラインツールを実行できませんでした。繰り返す場合は Nunchiro を再インストールしてください。',
   "shell.boot.fail.refused": "バックグラウンドサービスがこのウィンドウを拒否しました。Nunchiro を終了してもう一度開いてください。",
   "shell.boot.fail.timeout": "バックグラウンドサービスが時間内に応答しませんでした。再試行するか、Nunchiro を終了してもう一度開いてください。",
@@ -328,7 +328,7 @@ export const zhHans = {
   'shell.menu.messageCopy': '复制',
   // system5 (ticket 196): the icon bar icon's menu.
   'shell.menu.iconHide': '隐藏',
-  'shell.menu.iconMove': '移到另一侧的栏',
+  'shell.menu.iconMove': '移到另一侧图标栏',
   'shell.menu.iconSplit': "在拆分中打开",
   // system5 (ticket 196): tooltips of the status line's two counts.
   'shell.status.staleTip': '跳到停滞的会话',
@@ -385,8 +385,8 @@ export const zhHans = {
   'shell.context.none': '当前没有显示会话。',
   'shell.context.agent': '不可用：此代理不报告上下文。',
   'shell.context.remote': '不可用：不读取另一台机器上会话的上下文。',
-  'shell.context.noTurn': '还没有数字：代理第一次回复后才会出现。',
-  'shell.context.noWindow': '没有数字：{model} 没有报告其上下文窗口。',
+  'shell.context.noTurn': '暂无数据：代理首次回复后才会显示。',
+  'shell.context.noWindow': '无数据：{model} 未报告其上下文窗口。',
   'shell.context.show': '显示明细',
   'shell.context.refresh': '刷新',
   'shell.context.reading': '正在读取…',
@@ -409,7 +409,7 @@ export const zhHant = {
   // system5 (ticket 196): the icon bar icon's menu.
   'shell.menu.iconHide': '隱藏',
   'shell.menu.iconMove': '移到另一側的圖示欄',
-  'shell.menu.iconSplit': '在分割視窗中開啟',
+  'shell.menu.iconSplit': '以分割畫面開啟',
   // system5 (ticket 196): tooltips of the status line's two counts.
   'shell.status.staleTip': '跳到停滯的工作階段',
   // V2.5-54 A12: the rails, their tooltips and the zone tab strip follow the language (English kind ids stay searchable).
@@ -481,7 +481,7 @@ export const zhHant = {
 export const es = {
   'shell.scope.all': 'Todos los proyectos',
   // needs 157 (2): the Tree card's line in Layout's widget library (placement item 2, mockup m2).
-  'shell.tree.card': "siempre en la disposición; puedes moverlo",
+  'shell.tree.card': 'Siempre en la disposición; puedes moverlo',
   // system4: the path and message menus (data-menu-arg is the text).
   'shell.menu.pathCopy': 'Copiar ruta',
   'shell.menu.pathReveal': 'Mostrar en Finder',
@@ -561,7 +561,7 @@ export const es = {
 export const fr = {
   'shell.scope.all': 'Tous les projets',
   // needs 157 (2): the Tree card's line in Layout's widget library (placement item 2, mockup m2).
-  'shell.tree.card': "toujours dans la disposition ; vous pouvez le déplacer",
+  'shell.tree.card': 'Toujours dans la disposition ; vous pouvez le déplacer',
   // system4: the path and message menus (data-menu-arg is the text).
   'shell.menu.pathCopy': 'Copier le chemin',
   'shell.menu.pathReveal': "Afficher dans le Finder",

@@ -90,8 +90,8 @@ export const ko = {
   'history.search': '대화 내용, 세션 이름, 브랜치 검색…',
   'history.filters': '기록 필터',
   'history.allProjects': '모든 프로젝트',
-  'history.stoppedOrFailed': '멈춤 또는 실패',
-  'history.stopped': '멈춤',
+  'history.stoppedOrFailed': '중지됨 또는 실패',
+  'history.stopped': '중지됨',
   'history.view': '대화 보기',
   'history.continue': '이어서 하기',
   'history.changes': '변경 보기',
@@ -115,7 +115,7 @@ export const ko = {
 
 export const ja = {
   'history.title': '履歴',
-  'history.chip': '今日終了: {n}。表示',
+  'history.chip': '今日終了：{n}。表示',
   'history.tip': '終了 {n} · 今日',
   'history.just': '終了したばかり · {age}',
   'history.popHead': '{name} · 終了 {n}',

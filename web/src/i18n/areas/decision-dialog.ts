@@ -76,7 +76,7 @@ export const zhHant = {
 
 export const es = {
   "decisions.kindDialog": "pregunta en el terminal",
-  "decisions.dialogWhy": "Responde a esta pregunta en el terminal de la sesión: esta tarjeta no envía ninguna de sus opciones.",
+  "decisions.dialogWhy": "Responde a esta pregunta en el terminal de la sesión. Esta tarjeta no puede enviar ninguna de sus opciones.",
   "decisions.openTerminal": "Abrir terminal",
   "decisions.openTerminalTip": "Muestra el terminal de esta sesión, con el foco en la pregunta",
   "decisions.dialogEsc": "Esc: {effect}",

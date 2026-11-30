@@ -82,7 +82,7 @@ export const zhHant = {
   'problem.cause.signedOut': "{name} 未登入。",
   'problem.cause.limit': "{name} 已達到使用上限。",
   'problem.cause.limitReset': "{name} 已達到使用上限。據 {name} 表示，將在 {at} 重置。",
-  'problem.cause.hookTrust': "{name} 拒絕了 Nunchiro 掛鉤。",
+  'problem.cause.hookTrust': '{name} 拒絕了 Nunchiro 的掛鉤。',
   'problem.cause.missing': "{name} 未安裝。",
   'problem.cause.unexpected': "工作階段意外結束。",
   'problem.cause.unexpectedCode': "工作階段意外結束（結束碼 {code}）。",
@@ -126,7 +126,7 @@ export const fr = {
 export const pt = {
   'problem.cause.signedOut': "{name} está sem login.",
   'problem.cause.limit': "{name} atingiu o limite de uso.",
-  'problem.cause.limitReset': "{name} atingiu o limite de uso. Reinicia {at}, segundo {name}.",
+  'problem.cause.limitReset': '{name} atingiu o limite de uso. Redefine {at}, segundo {name}.',
   'problem.cause.hookTrust': "{name} recusou os hooks do Nunchiro.",
   'problem.cause.missing': "{name} não está instalado.",
   'problem.cause.unexpected': "A sessão terminou de forma inesperada.",

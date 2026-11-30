@@ -208,7 +208,7 @@ export const zhHant = {
   'err.g.pathProject': "該資料夾不在任何專案內。請先新增它所屬的專案，或開啟專案內的資料夾。",
   'err.g.updNotInstalled': "該工具未安裝在此處，無法更新。請先安裝。",
   'err.g.updBusy': "更新已在執行。請等它結束後再試一次。",
-  'err.g.updManual': "Nunchiro 無法更新此安裝。請用你當初安裝的方式更新。",
+  'err.g.updManual': 'Nunchiro 無法更新這個安裝版本。請用你當初的安裝方式更新。',
   'err.g.notApproved': "它尚未核准，或在你核准後發生了變化。請檢視後重新核准。",
   'err.g.diffNoBase': "沒有可比較的分支。請確認專案有主分支，然後再試一次。",
   'err.nameTaken': "這裡已有名為 {name} 的隊友。請換一個名字。",

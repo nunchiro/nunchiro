@@ -102,8 +102,8 @@ export const es = {
 };
 
 export const fr = {
-  'selfUpdate.item': 'Nouvelle build {version} prête · Installer et redémarrer',
-  'selfUpdate.ready': 'Nouvelle build {version} prête',
+  'selfUpdate.item': 'Nouveau build {version} prêt · Installer et redémarrer',
+  'selfUpdate.ready': 'Nouveau build {version} prêt',
   'selfUpdate.install': 'Installer et redémarrer',
   'selfUpdate.yes': 'Installer',
   'selfUpdate.working': '{n} sessions sont au travail. Elles continuent pendant la mise à jour.',

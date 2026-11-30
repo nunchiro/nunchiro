@@ -62,8 +62,8 @@ export const ja = {
   'searchWords.envInheritShell': "環境変数, シェル環境, ログインシェル, env",
   // Ticket 1008: awaiting a native read.
   'field.envStripSecrets': "秘密情報らしい変数をエージェントに渡さない",
-  'userEnv.stripDesc': "Claude と Codex のセッション、およびエージェントが開始したシェルは、名前に KEY、TOKEN、SECRET、PASSWORD、AUTH などの語を含む変数なしで開始します。自分で開いたシェルタブには渡されます。各エージェントは自分のサインイン用の変数を受け取ります。",
-  'userEnv.leftOut': "現在除外中: {names}。",
+  'userEnv.stripDesc': 'Claude と Codex のセッション、およびエージェントが開始したシェルは、名前に KEY、TOKEN、SECRET、PASSWORD、AUTH などの語を含む変数なしで開始します。自分で開いたシェルタブには残ります。各エージェントは自分のログイン用の変数を受け取ります。',
+  'userEnv.leftOut': '現在除外中：{names}。',
   'field.envKeepSecrets': "エージェントに渡す変数",
   'userEnv.keepDesc': "正確な名前をスペースで区切って入力します。保存されるのは名前だけで、値は保存されません。",
   'searchWords.envStripSecrets': "秘密情報, API キー, トークン, パスワード, 環境変数, env",
@@ -72,7 +72,7 @@ export const ja = {
 export const zhHans = {
   'userEnv.title': "Shell 环境",
   'field.envInheritShell': "使用我的登录 Shell 环境",
-  'userEnv.inheritDesc': "Claude、Codex 和 Shell 选项卡会获得登录 Shell 设置的变量。更改后启动的会话生效。",
+  'userEnv.inheritDesc': 'Claude、Codex 和 Shell 选项卡会获得登录 Shell 设置的变量。对更改后启动的会话生效。',
   'field.envNames': "从 Shell 传递的变量",
   'userEnv.namesDesc': "变量名以空格分隔。PATH、区域设置和 SSH_AUTH_SOCK 始终会传递。",
   'userEnv.failed': "无法读取登录 Shell 的环境（{error}），因此会话使用 Nunchiro 自身的环境。",

@@ -33,7 +33,7 @@ class Wired(unittest.TestCase):
     def job(name):
         """One job's text of ci.yml, up to the next job."""
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        return re.split(r"\n  [a-z-]+:\n", ci.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
+        return re.split(r"\n  [a-z0-9-]+:\n", ci.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
 
     @staticmethod
     def steps(job):
@@ -105,7 +105,50 @@ class Wired(unittest.TestCase):
     # The QUEUE_MAC_JOBS switch: the two merge-queue jobs a self-hosted MacBook may take, each with the step list of its
     # GitHub-hosted twin (a YAML alias).
     MAC = {"rust-build-mac": ("build", "rust-build", "rust_build_steps"), "web-mac": ("web", "web", "web_steps")}
-    GATE_NEEDS = ["lint", "changes", "route", "watch-build", "watch-web", "rust-build", "rust-test", "app", "web"]
+    GATE_NEEDS = ["lint", "changes", "route", "watch-build", "watch-web", "rust-build", "rust-test", "app", "web",
+                  "runner-1", "rust-build-2", "rust-test-2", "app-2", "web-2",
+                  "runner-2", "rust-build-3", "rust-test-3", "app-3", "web-3"]
+    # The macOS jobs with copies for a job that got no runner: the judge's output name and the shared step list.
+    RETRY = {"rust-build": ("build", "rust_build_steps"), "rust-test": ("test", "rust_test_steps"),
+             "app": ("app", "app_steps"), "web": ("web", "web_steps")}
+
+    def test_a_macos_job_that_got_no_runner_runs_again_at_most_twice(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        names = re.findall(r"^  ([a-z0-9-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)
+        needs = {name: "".join(re.findall(r"^    needs: (.*)$", self.job(name), re.M)) for name in names}
+        for base, (slot, steps) in self.RETRY.items():
+            self.assertIn(f"\n    steps: &{steps}\n", self.job(base))
+            self.assertNotIn(f"{base}-4", names, "two more tries, no third")
+            for n, judge in ((2, "runner-1"), (3, "runner-2")):
+                copy = self.job(f"{base}-{n}")
+                # the same steps on the same runner, only when its judge saw the try before get no runner
+                self.assertIn(f"\n    steps: *{steps}\n", copy)
+                self.assertIn("\n    runs-on: macos-latest\n", copy)
+                self.assertTrue(self.cond(copy).startswith(f"${{{{ !cancelled() && needs.{judge}.outputs.{slot} == 'true'"),
+                                self.cond(copy))
+                self.assertIn(judge, needs[f"{base}-{n}"])
+        # the tests of a copied build run after that copy; a copy's partitions are the judge's list, of the same two
+        for n, judge in ((2, "runner-1"), (3, "runner-2")):
+            self.assertEqual(self.cond(self.job(f"rust-test-{n}")),
+                             f"${{{{ !cancelled() && needs.{judge}.outputs.test == 'true'"
+                             f" && (needs.rust-build-{n}.result == 'success' || needs.rust-build-{n}.result == 'skipped') }}}}")
+            self.assertIn(f"partition: ${{{{ fromJSON(needs.{judge}.outputs.parts || '[1]') }}}}\n", self.job(f"rust-test-{n}"))
+        self.assertRegex(self.job("rust-test"), r"\n        partition: \[1, 2\](?: #.*)?\n")
+        self.assertIn("--partition count:${{ matrix.partition }}/2\n", self.job("rust-test"))
+        # each judge waits for every job it judges, and runs only when one of them was cancelled
+        self.assertEqual(needs["runner-1"], "[lint, changes, rust-build, rust-test, app, web]")
+        self.assertEqual(needs["runner-2"], "[runner-1, rust-build-2, rust-test-2, app-2, web-2]")
+        self.assertEqual(self.cond(self.job("runner-1")), "${{ !cancelled() && contains(needs.*.result, 'cancelled') }}")
+        self.assertEqual(self.cond(self.job("runner-2")),
+                         "${{ !cancelled() && needs.runner-1.outputs.any == 'true' && contains(needs.*.result, 'cancelled') }}")
+        for judge, suffix in (("runner-1", "''"), ("runner-2", "-2")):
+            job = self.job(judge)
+            self.assertIn(f"\n        run: .github/scripts/no-runner.sh {suffix}\n", job)
+            self.assertIn("\n    runs-on: ubuntu-latest\n", job)
+            # reads only: the job list and its annotations; never a write, so it cannot re-run, approve or dispatch
+            self.assertEqual(re.search(r"\n    permissions:\n((?:      .*\n)+)", job).group(1).split("\n")[:3],
+                             ["      contents: read", "      actions: read # this run's jobs",
+                              "      checks: read # their annotations (the job's id is its check run's)"])
 
     @staticmethod
     def cond(job):
@@ -147,7 +190,7 @@ class Wired(unittest.TestCase):
 
     def test_only_the_two_merge_queue_twins_run_on_the_macbook(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        names = re.findall(r"^  ([a-z-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)
+        names = re.findall(r"^  ([a-z0-9-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)
         self.assertLessEqual(set(self.MAC) | set(self.GATE_NEEDS), set(names))
         for name in names:
             job = self.job(name)
@@ -190,7 +233,7 @@ class Wired(unittest.TestCase):
 
     def test_the_gate_never_waits_for_the_macbook(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        names = re.findall(r"^  ([a-z-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)
+        names = re.findall(r"^  ([a-z0-9-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)
         needs = {name: "".join(re.findall(r"^    needs: (.*)$", self.job(name), re.M)) for name in names}
         self.assertEqual(needs["gate"], "[%s]" % ", ".join(self.GATE_NEEDS))
         # a job the MacBook does not pick up stays queued for 24 hours: nothing may need one, so nothing the gate needs can
@@ -210,7 +253,7 @@ class Wired(unittest.TestCase):
                                        "ready": "true", "tested": "", **changes}
         for name, result in dict(results).items():
             result, output = result if isinstance(result, tuple) else (result, None)
-            needs[name] = {"result": result, "outputs": {"result": output} if output else {}}
+            needs[name] = {"result": result, "outputs": output if isinstance(output, dict) else {"result": output} if output else {}}
         r = subprocess.run(["bash", "-eo", "pipefail", "-c", script], capture_output=True, text=True, timeout=30,
                            env={"PATH": os.environ["PATH"], "RESULTS": json.dumps(needs), "EVENT": event})
         self.assertIn(r.returncode, (0, 1), r.stderr)
@@ -246,6 +289,38 @@ class Wired(unittest.TestCase):
         self.assertFalse(self.gate({"watch-web": fallback, "web": "failure"}))
         for result in ("failure", "cancelled", "skipped"):
             self.assertFalse(self.gate({"watch-build": ok, "rust-build": "skipped", "rust-test": result}), result)
+
+    def test_the_gate_passes_a_job_that_got_no_runner_only_on_its_green_copy(self):
+        def judged(**flags):
+            return ("success", {"build": "false", "app": "false", "web": "false", "test": "false", **flags})
+        for base, (slot, _) in self.RETRY.items():
+            first = {base: "cancelled", "runner-1": judged(**{slot: "true"})}
+            self.assertTrue(self.gate(first), base)
+            # the copy must pass: failed, cancelled or skipped is red
+            for result in ("failure", "cancelled", "skipped"):
+                self.assertFalse(self.gate({**first, f"{base}-2": result}), f"{base}-2 {result}")
+            # the third try, only when the second judge also saw no runner
+            second = {**first, f"{base}-2": "cancelled", "runner-2": judged(**{slot: "true"})}
+            self.assertTrue(self.gate(second), base)
+            self.assertFalse(self.gate({**second, "runner-2": judged()}), base)
+            for result in ("failure", "cancelled", "skipped"):
+                self.assertFalse(self.gate({**second, f"{base}-3": result}), f"{base}-3 {result}")
+            # without the judge's word for this very job, a cancel is red as before
+            self.assertFalse(self.gate({base: "cancelled"}), base)
+            self.assertFalse(self.gate({base: "cancelled", "runner-1": judged()}), base)
+            other = next(s for s, _ in self.RETRY.values() if s != slot)
+            self.assertFalse(self.gate({base: "cancelled", "runner-1": judged(**{other: "true"})}), base)
+            # a job that failed (it ran steps) is red whatever a judge wrote: only a cancel can stand for no runner
+            self.assertFalse(self.gate({base: "failure", "runner-1": judged(**{slot: "true"})}), base)
+        # a build that got no runner skipped its tests; both pass only through their copies
+        both = {"rust-build": "cancelled", "rust-test": "skipped", "runner-1": judged(build="true", test="true")}
+        self.assertTrue(self.gate(both))
+        self.assertFalse(self.gate({**both, "rust-test-2": "skipped"}))
+        self.assertFalse(self.gate({**both, "runner-1": judged(build="true")}))
+        # the judges and the copies pass with any result: they are judged through the job they stand in for
+        for result in ("failure", "cancelled", "skipped"):
+            self.assertTrue(self.gate({name: result for name in self.GATE_NEEDS if name.startswith("runner-")
+                                       or name[-2:] in ("-2", "-3")}), result)
 
 
 class Ratchets(unittest.TestCase):

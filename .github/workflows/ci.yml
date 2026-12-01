@@ -216,8 +216,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        partition: [1, 2]
-    steps:
+        partition: [1, 2] # the step below splits by 2: the copies (rust-test-2, -3) run some of these two
+    steps: &rust_test_steps
       # Stops a stale merge-queue job (see rust-build).
       - name: Stop when this queue entry is gone
         if: github.event_name == 'merge_group'
@@ -247,12 +247,12 @@ jobs:
       # The artifact drops the execute bit.
       - run: chmod +x core-swap-stamped/nunchiro
       # Extracted over the checkout, so target/debug/nunchiro sits where the core tests look for it (tests/fixtures/cli.rs).
-      - name: cargo nextest run (partition ${{ matrix.partition }}/${{ strategy.job-total }})
+      - name: cargo nextest run (partition ${{ matrix.partition }}/2)
         env:
           NUNCHIRO_STAMPED_CORE: ${{ github.workspace }}/core-swap-stamped/nunchiro
         run: >-
           cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite
-          --config-file scripts/nextest.toml --no-tests fail --test-threads 4 --partition count:${{ matrix.partition }}/${{ strategy.job-total }}
+          --config-file scripts/nextest.toml --no-tests fail --test-threads 4 --partition count:${{ matrix.partition }}/2
 
   # Pull requests and merge-queue runs skip the app check when no app input changed (scripts/check-app.sh APP_INPUTS),
   # the Rust and web jobs when only safe docs changed (scripts/docs-only.sh), and the Rust jobs when only window code
@@ -381,7 +381,7 @@ jobs:
     if: needs.changes.outputs.ready == 'true' && needs.changes.outputs.app == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: macos-latest
     timeout-minutes: 45
-    steps:
+    steps: &app_steps
       # Stops a stale merge-queue job (see rust-build).
       - name: Stop when this queue entry is gone
         if: github.event_name == 'merge_group'
@@ -581,6 +581,120 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
           DECIDED_AT: ${{ needs.route.outputs.decided_at }}
 
+  # A macOS job that got no runner: GitHub cancels a job it could not place after about 45 minutes, with 0 steps run and
+  # the annotation "The job was not acquired by Runner of type hosted even after multiple attempts". Without a copy that
+  # cancel failed `gate` and the queue dropped its entry (33 entries in one day of 12-01). `runner-1` reads this run's
+  # jobs and their annotations (.github/scripts/no-runner.sh, read-only token) and names the jobs that got no runner,
+  # only when no job of the run failed for real; their copies (`-2`) run the same steps. `runner-2` judges the copies
+  # the same way, and `-3` is the last try. `gate` needs all of them, so it reports only after the last copy is decided.
+  # In-graph and not a re-run: the queue drops an entry when `gate` fails, before a `workflow_run` workflow could start,
+  # and a re-run needs a token that can write to Actions.
+  runner-1:
+    needs: [lint, changes, rust-build, rust-test, app, web]
+    if: ${{ !cancelled() && contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # this run's jobs
+      checks: read # their annotations (the job's id is its check run's)
+    outputs: &judge_outputs
+      build: ${{ steps.judge.outputs.build }}
+      test: ${{ steps.judge.outputs.test }}
+      parts: ${{ steps.judge.outputs.parts }}
+      app: ${{ steps.judge.outputs.app }}
+      web: ${{ steps.judge.outputs.web }}
+      any: ${{ steps.judge.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: judge
+        run: .github/scripts/no-runner.sh ''
+        env: &judge_env
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+
+  rust-build-2:
+    needs: [route, runner-1]
+    if: ${{ !cancelled() && needs.runner-1.outputs.build == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps: *rust_build_steps
+
+  rust-test-2:
+    needs: [watch-build, runner-1, rust-build-2]
+    if: ${{ !cancelled() && needs.runner-1.outputs.test == 'true' && (needs.rust-build-2.result == 'success' || needs.rust-build-2.result == 'skipped') }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(needs.runner-1.outputs.parts || '[1]') }}
+    steps: *rust_test_steps
+
+  app-2:
+    needs: [runner-1]
+    if: ${{ !cancelled() && needs.runner-1.outputs.app == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps: *app_steps
+
+  web-2:
+    needs: [changes, route, runner-1]
+    if: ${{ !cancelled() && needs.runner-1.outputs.web == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps: *web_steps
+
+  runner-2:
+    needs: [runner-1, rust-build-2, rust-test-2, app-2, web-2]
+    if: ${{ !cancelled() && needs.runner-1.outputs.any == 'true' && contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # this run's jobs
+      checks: read # their annotations (the job's id is its check run's)
+    outputs: *judge_outputs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: judge
+        run: .github/scripts/no-runner.sh -2
+        env: *judge_env
+
+  rust-build-3:
+    needs: [route, runner-2]
+    if: ${{ !cancelled() && needs.runner-2.outputs.build == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps: *rust_build_steps
+
+  rust-test-3:
+    needs: [watch-build, runner-2, rust-build-3]
+    if: ${{ !cancelled() && needs.runner-2.outputs.test == 'true' && (needs.rust-build-3.result == 'success' || needs.rust-build-3.result == 'skipped') }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(needs.runner-2.outputs.parts || '[1]') }}
+    steps: *rust_test_steps
+
+  app-3:
+    needs: [runner-2]
+    if: ${{ !cancelled() && needs.runner-2.outputs.app == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps: *app_steps
+
+  web-3:
+    needs: [changes, route, runner-2]
+    if: ${{ !cancelled() && needs.runner-2.outputs.web == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps: *web_steps
+
   # The one required check of the merge queue. `always()`: a skipped or cancelled job must still fail it (T3 Code
   # ci.yml:660-696; Orca pr.yml:1279). Add every new job to `needs`, with one exception: NEVER add `rust-build-mac` or
   # `web-mac`, here or to the `needs` of a job listed here. A job the MacBook does not pick up stays queued for 24 hours
@@ -593,9 +707,13 @@ jobs:
   # without the `ready-ci` label (`web` only when `changes` did not ask for it): the merge queue runs them on the tree
   # that lands, and its run of this check is required. On a push to main every macOS job may be skipped when `changes`
   # said `tested`: the merge queue's passed run of this same commit.
+  # A macOS job that got no runner: `rust-build`, `rust-test`, `app` or `web` may be cancelled (`rust-test` also skipped,
+  # when its build got none) only when `runner-1` named that very job and its copy `-2` passed, or `runner-2` named the
+  # copy too and `-3` passed. The judges and the copies pass with any result: each is judged through the job it stands in
+  # for, so a copy that fails, is cancelled or never runs leaves that job red.
   gate:
     if: always()
-    needs: [lint, changes, route, watch-build, watch-web, rust-build, rust-test, app, web]
+    needs: [lint, changes, route, watch-build, watch-web, rust-build, rust-test, app, web, runner-1, rust-build-2, rust-test-2, app-2, web-2, runner-2, rust-build-3, rust-test-3, app-3, web-3]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -606,9 +724,15 @@ jobs:
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e '.changes.outputs.app as $app | .changes.outputs.docs_only as $docs | .changes.outputs.tested as $tested
             | .changes.outputs.web_only as $webonly | .changes.outputs.web as $web
-            | ."watch-build".outputs.result as $macbuild | ."watch-web".outputs.result as $macweb | all(to_entries[];
+            | ."watch-build".outputs.result as $macbuild | ."watch-web".outputs.result as $macweb
+            | ."runner-1".outputs as $r1 | ."runner-2".outputs as $r2 | . as $n
+            | {"rust-build": "build", "rust-test": "test", "app": "app", "web": "web"} as $slot | all(to_entries[];
             .value.result == "success" or (.key == "app" and .value.result == "skipped" and $app == "false")
             or .key == "route" or .key == "watch-build" or .key == "watch-web"
+            or .key == "runner-1" or .key == "runner-2" or (.key | test("^(rust-build|rust-test|app|web)-[23]$"))
+            or (($slot[.key] // "") as $s | $s != "" and $r1[$s] == "true"
+              and (.value.result == "cancelled" or (.key == "rust-test" and .value.result == "skipped"))
+              and ($n[.key + "-2"].result == "success" or ($r2[$s] == "true" and $n[.key + "-3"].result == "success")))
             or (.key == "rust-build" and .value.result == "skipped" and $macbuild == "ok")
             or (.key == "web" and .value.result == "skipped" and $macweb == "ok")
             or ((.key == "rust-build" or .key == "rust-test" or .key == "web") and .value.result == "skipped" and $docs == "true")

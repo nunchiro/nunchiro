@@ -69,6 +69,8 @@ fn setup() {
         // SAFETY: every test calls setup() before it starts a core or any other thread of its own, and Once makes
         // the others wait until these writes are done.
         unsafe {
+            // Never the owner's `~/.codex`: `Core::new` lists each test's project here.
+            std::env::set_var("CODEX_HOME", bin.join("codex-home"));
             std::env::set_var("NUNCHIRO_TEST_FIXTURES", &fixtures);
             std::env::set_var(
                 "PATH",
@@ -92,6 +94,8 @@ impl Core {
         setup();
         let home = home::short(&format!("wa-{tag}"));
         fs::create_dir_all(home.join("p/proj")).unwrap();
+        // A Codex seat in the project takes its first message at once (a folder Codex's config lists as trusted).
+        home::codex_lists(&bin().join("codex-home"), &home.join("p/proj"));
         fs::write(home.join("settings.json"), settings).unwrap();
         let path = home.clone();
         let task = thread::spawn(move || server::serve_recording(&path));

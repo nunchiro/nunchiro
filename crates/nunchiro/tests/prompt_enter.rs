@@ -29,15 +29,7 @@ impl Harness {
         let home = home::short("enter");
         // Codex's config lists the project (this home) as trusted, as a folder the owner works in is: a Codex seat
         // there asks no folder question and takes its first message at once. `unlist` takes the entry away.
-        fs::create_dir_all(home.join("codex-data")).unwrap();
-        fs::write(
-            home.join("codex-data/config.toml"),
-            format!(
-                "[projects.{:?}]\ntrust_level = \"trusted\"\n",
-                home.to_str().unwrap()
-            ),
-        )
-        .unwrap();
+        home::codex_lists(&home.join("codex-data"), &home);
         let mut command = Self::env(
             home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro")),
             &home,

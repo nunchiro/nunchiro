@@ -29,11 +29,13 @@ impl Harness {
         for dir in [".claude", ".codex", "claude-data", "codex-data"] {
             fs::create_dir_all(user.join(dir)).unwrap();
         }
-        // Existing agent config the nudge must leave byte-identical (Codex hooks need CODEX_HOME without config).
+        // Existing agent config the nudge must leave byte-identical (Codex hooks need CODEX_HOME with no config but
+        // what Codex writes itself: the folder entry, so a Codex seat here takes its first message at once).
         fs::write(user.join(".claude/settings.json"), "{\"model\":\"x\"}").unwrap();
         fs::write(user.join(".codex/config.toml"), "model = \"x\"\n").unwrap();
         fs::write(user.join("claude-data/settings.json"), "{}").unwrap();
         fs::write(user.join("codex-data/auth-fixture.txt"), "fixture").unwrap();
+        home::codex_lists(&user.join("codex-data"), &home);
         let core = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
             .env("NUNCHIRO_HOME", &home)
             .env("HOME", &user)

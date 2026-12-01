@@ -16,7 +16,8 @@
   "Doubts, not applied (the judge may not change checks): RR1 passes on a script with no recorded signed build; MD3 reached 39 lines by a cut aimed at the threshold (part blank lines); CQ2 counts the two i18n catalogues (4 files; 2 without them, which would pass); the 1162 splits that moved CQ2 were pure moves; TR1 leaves out the 21 @shots tests because full.yml runs them weekly at this commit, although the public default branch has not run that job yet; UO4 rests on one install with 4 sessions; UO5's night landings come from bin/land, not the product; DP3's last install follows a gate run marked contaminated; mib_per_session reads -0.42 MiB with holders counted (the empty window's idle0 sample is higher than the window with 20 sessions), so the figure still does not see a session's cost and scores 100; p22's count follows its own rule (rows not no = 5) while the general rule wants each kind proven in this run; XO3 reads the theme gallery as not an extension catalogue; peer rows Orca has outside the rows (Slack and Linear triggers, crew view) are not added.",
   "Not carried over (rule 1): devspeed of 11-25 for DV5, DV7, DV9 and UO1-UO3; the v1 peer task step counts (tasks.json, no cell driven); the v1 idle figures.",
   "v2 judge 12-01 at 28eda6e6 (two independent judges, by reading: no test, measure command or app was run; the lines dated 11-26 stay as that run's record): every rubric check and every Nunchiro row cell of p01-p03, p06-p10, p12, p14, p16-p29, p31, p32, p36 and p37 re-read with file:line on public main; peer cells kept as they were. p14 gets its check ML1, which the rubric added after 11-26. Not applied, waiting for a ruling on the source (the files these seven checks read are kept out of the public tree, where the judges read fail or partial; their 11-26 verdicts and evidence stand until the owner rules which source the rubric reads): RR5, DA4, DA5, MD3, PD4, PD5, SC3. Not written by this pass: the checks only a script of the run measures (MD2, SC5, DV1-DV9, UO2, UO3, RE2, RE3) and every verdict that waits for a step of the run.",
-  "v2 judge 12-02 at 98806b5e (one judge; a re-read of only the checks and rows that a step of the 12-02 run or a change on main since 28eda6e6 touches; the judge ran no test, build or app; the run's kept output is docs/measure/evidence/p36-examples-, p01-integrations-, p32-unattended- and reach-2026-12-02.txt and agent-kinds-2026-12-02.json): raised RR4, AC4, UO4, RE1 and RE2 to pass and XO1-XO5, A3 and EX5 to yes; the p06 count is 2 of 2 (claude, codex). Same verdict with newer evidence: the p01 rows G2, G3, G6, X1, X8, T10, M1, M2 and the p01 count, EX1-EX4 and the p22 count, DE4, UO1, UO2, RE4. Not raised although the run's scripts printed more: the p01 count stays 1 (GitLab was shown only against a fake glab), M1 and M2 stay partial, UO2 stays fail (no measured day). Not touched: B1, B2, UO3, UO5, RE3 and every check outside this list. Rule 3 in that run (scorecard.py tests at 98806b5e): 10 of 12 commands green; not green were crash-screen.spec.ts (ST2: the browser-role case failed on both engines, in the run and again by hand) and the two empty-states specs (DE4: one case failed once under load and passed by hand, which rule 3 does not count)."
+  "v2 judge 12-02 at 98806b5e (one judge; a re-read of only the checks and rows that a step of the 12-02 run or a change on main since 28eda6e6 touches; the judge ran no test, build or app; the run's kept output is docs/measure/evidence/p36-examples-, p01-integrations-, p32-unattended- and reach-2026-12-02.txt and agent-kinds-2026-12-02.json): raised RR4, AC4, UO4, RE1 and RE2 to pass and XO1-XO5, A3 and EX5 to yes; the p06 count is 2 of 2 (claude, codex). Same verdict with newer evidence: the p01 rows G2, G3, G6, X1, X8, T10, M1, M2 and the p01 count, EX1-EX4 and the p22 count, DE4, UO1, UO2, RE4. Not raised although the run's scripts printed more: the p01 count stays 1 (GitLab was shown only against a fake glab), M1 and M2 stay partial, UO2 stays fail (no measured day). Not touched: B1, B2, UO3, UO5, RE3 and every check outside this list. Rule 3 in that run (scorecard.py tests at 98806b5e): 10 of 12 commands green; not green were crash-screen.spec.ts (ST2: the browser-role case failed on both engines, in the run and again by hand) and the two empty-states specs (DE4: one case failed once under load and passed by hand, which rule 3 does not count).",
+  "Rule pass 12-02 (two owner rulings of 2026-12-02 on the method; one judge, by reading, on the 12-02 verdicts above; no test of the product, build or app was run). Rule 6, proven only against a fake is partial, now holds for every part: lowered from yes or pass to partial were the p01 rows G2, G3, G6, X1 and X8 (a fake gh, a fake claude), VC1 of p06 (unit tests on fixture screens), BT3 and BT7 of p16 (fake agents, a gh shim) and XO4 of p36 (a script in GitHub's place and the fixture agent); the p01 count went from 1 to 0 (GitHub was shown only against a fake gh, as GitLab only against a fake glab). Each names the real evidence it lacks. Kept with real evidence named: A1, A2, A3, EX5, XO3, UO4, RR1, RE1, RE2, RE4, RE5. Borderline and left, with the reason: ML1 (the rubric's own text names a faked pressure reading as its evidence, and what the test shows is the app's own hold; a real reading on record would need an owner change to the check), RR3 (the check asks for an update path that a test covers; the real update between two releases is RE3, which is fail), SE3 (the gate is the app's own hook; real agents meeting it is p34's outward figure), T10 and EX1 to EX4 (adding, switching and editing are the app's own surfaces; a real agent loading the added server was not shown), DS5 (its test is the app's own round trip), CT1 and the p06 rows A4, A5, C4, S3, S4, S5 and p16 rows BT1, BT4, BT5, BT6 (read in the code with no run: no stand-in is their proof, so the ruling's re-judging does not reach them). p34 and p35: the fake mail server and the fixture mails, calendar and bare remote are stand-ins the method names for safety; they do not lower those figures and prove nothing about a real account. The other ruling: in p35 a stopped wait counts as one owner touch (rubric.md p35, p35-runner.md, bottasks.py)."
  ],
  "parts": [
   {
@@ -39,6 +40,7 @@
     "M2 partial (was partial): web/src/pairing/BrowserApp.tsx:1-3 (a paired browser can watch and answer only); crates/nunchiro-core/src/http/browser.rs:503 `allowed`; docs/measure/evidence/p01-integrations-2026-12-02.txt (M2: a device paired, the window allowed it, its socket listed the sessions; loopback stands in for a phone's network) | Unchanged files. The run shows that pairing works, which was never the doubt: another device can still only watch and answer, and there is no phone app in the repository. | Judged 2026-12-02 at 98806b5e.",
     "T10 yes (was yes): crates/nunchiro-core/src/api.rs:1285 ExtensionsMcpAdd; crates/nunchiro-core/src/extensions.rs:100-102 (a server for one project), :510 mcp_add; web/tests/mcp-one-project.spec.ts:14,44 | An MCP server is added in the app, for all projects or one. | Judged 2026-12-01 at 28eda6e6.",
     "Shown on a core of this run (docs/measure/evidence/p01-integrations-2026-12-02.txt, 2026-12-02 at 98806b5e): G2, G3, G6, X1, X8 and T10 each done by the core through the window's own requests, with stand-ins for gh, claude and the remote (fixed answers, a local bare repository); their verdicts stay yes. B1 and B2 cannot be shown on a core and the script prints `no` for them, which is not a finding: B1 stays yes by reading and B2 stays partial, because the live drive of the app (tests/scenario/browser_tasks.py) was not run in this run.",
+    "Rule 6 (owner ruling 2026-12-02: proven only against a fake is partial, one rule for every part), judged 2026-12-02 on the verdicts above, by reading; nothing was run. Each of these rows claims the app works with something outside it, and its only proof is a stand-in (the run's own header: a fake gh with fixed JSON, a fake claude with a fixed answer; every test on main puts a shim in place of gh). G2 partial (was yes): the push ran the real git to a local bare repository, but the pull request was created only through the fake gh. Missing for yes: one pull request created by the app through the real gh on a real GitHub repository, recorded. G3 partial (was yes): the checks were read only from the gh fixture. Missing for yes: one pull request's checks read through the real gh (the by-hand test crates/nunchiro-core/src/pr/mod.rs real_gh_output_parses run and its output kept, or a core of the run reading a real pull request). G6 partial (was yes): Write with AI ran only against the fake claude. Missing for yes: one commit message or pull request text written by a real `claude -p` run, recorded. X1 partial (was yes): the issue list and view came only from the fake gh. Missing for yes: one list and one view of a real repository's issues through the real gh in the run. X8 partial (was yes): the pull request list came only from the gh fixture. Missing for yes: one list of a real repository's pull requests through the real gh in the run. Left as they were: B1 yes (the pane is the app's own web view; no stand-in is its proof), T10 yes (the row asks that a server or skill is added in the app, which is the app's own configuration; that a real agent then loads the server was shown only with the fake claude and is not what the row words), B2, M1 and M2 already partial (M1's proof is also a stand-in for SSH, M2's a loopback for the phone's network: each needs the real thing beside its missing features).",
     "Limit: coding-tool integrations only (GitHub, PRs, browser, SSH, phone). Assistant-type integrations (mail, calendar, chat apps) are not in these rows.",
     "Peer cells: Orca and T3 Code cells kept from docs/peers/inventory-1115.md with the 1170 audit's corrections (Orca X8 and T10 yes). The best peer (Orca, 10 of 10) is unchanged by any T3 Code cell. Rows Orca has that are not rows (Slack and Linear triggers, a native phone app) are not added: the judge may not change checks (doubt in notes)."
    ],
@@ -48,27 +50,27 @@
    ],
    "rows": {
     "G2": {
-     "Nunchiro": "yes",
+     "Nunchiro": "partial",
      "Orca": "yes",
      "T3 Code": "yes"
     },
     "G3": {
-     "Nunchiro": "yes",
+     "Nunchiro": "partial",
      "Orca": "yes",
      "T3 Code": "yes"
     },
     "G6": {
-     "Nunchiro": "yes",
+     "Nunchiro": "partial",
      "Orca": "yes",
      "T3 Code": "yes"
     },
     "X1": {
-     "Nunchiro": "yes",
+     "Nunchiro": "partial",
      "Orca": "yes",
      "T3 Code": "no"
     },
     "X8": {
-     "Nunchiro": "yes",
+     "Nunchiro": "partial",
      "Orca": "yes",
      "T3 Code": "yes"
     },
@@ -101,10 +103,10 @@
    "counts": [
     {
      "id": "issue and task sources with a page in the app",
-     "Nunchiro": 1,
+     "Nunchiro": 0,
      "best": 4,
      "best_app": "Orca",
-     "source": "Orca src/renderer/src/components/task-page/{github,gitlab,jira,linear} at 00910c0495 (GitHub issues and PRs, GitLab, Jira, Linear). Nunchiro: 1, GitHub (pull requests in web/src/pr/PrView.tsx and issues in web/src/pr/Issues.tsx: one source, as Orca's GitHub is one), shown in this run on a core: the Issues tab's list and view (X1) and the PR list (X8) in docs/measure/evidence/p01-integrations-2026-12-02.txt, with a gh stand-in, the kind of proof the last pass asked for; a read of the real gh is a by-hand test (crates/nunchiro-core/src/pr/mod.rs:918-921). GitLab issues are on main now (crates/nunchiro-core/src/pr/issues.rs:6,159,175; web/src/pr/Issues.tsx:5,20; web/tests/issue-view.spec.ts:21) and the same run listed and opened one, but only against a fake glab with fixed JSON, and the change that added the source says it was never run against a real glab or GitLab server (the JSON shape is taken from glab's source). Ours counts only what was proven in this run, and a source that has only ever met a fake is not proven: the count stays 1. Missing for 2: one list and one view of a real GitLab project through a signed-in glab in the run. Judged 2026-12-02 at 98806b5e."
+     "source": "Orca src/renderer/src/components/task-page/{github,gitlab,jira,linear} at 00910c0495 (GitHub issues and PRs, GitLab, Jira, Linear). Nunchiro: 1, GitHub (pull requests in web/src/pr/PrView.tsx and issues in web/src/pr/Issues.tsx: one source, as Orca's GitHub is one), shown in this run on a core: the Issues tab's list and view (X1) and the PR list (X8) in docs/measure/evidence/p01-integrations-2026-12-02.txt, with a gh stand-in, the kind of proof the last pass asked for; a read of the real gh is a by-hand test (crates/nunchiro-core/src/pr/mod.rs:918-921). GitLab issues are on main now (crates/nunchiro-core/src/pr/issues.rs:6,159,175; web/src/pr/Issues.tsx:5,20; web/tests/issue-view.spec.ts:21) and the same run listed and opened one, but only against a fake glab with fixed JSON, and the change that added the source says it was never run against a real glab or GitLab server (the JSON shape is taken from glab's source). Ours counts only what was proven in this run, and a source that has only ever met a fake is not proven: the count stays 1. Missing for 2: one list and one view of a real GitLab project through a signed-in glab in the run. Judged 2026-12-02 at 98806b5e. Rule 6 (owner ruling 2026-12-02, one rule for every part; judged 2026-12-02 by reading, nothing run): 0 (was 1). The reason that kept GitLab out holds for GitHub in the same way: its list, view and pull request list were shown in the run only against a fake gh with fixed JSON, every test on main uses a gh shim, and the one read of the real gh is a by-hand test with no kept output (crates/nunchiro-core/src/pr/mod.rs real_gh_output_parses). A count has no partial, so a source proven only against a fake is not counted. Missing for 1: one list and one view of a real GitHub repository's issues, and its pull request list, through the real gh on a core of the run, with the output kept; for 2, the same for GitLab through a signed-in glab."
     }
    ]
   },
@@ -231,14 +233,15 @@
     "S3 yes (was yes): web/src/picker/Picker.tsx:1-3 (model chip, switch_model) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
     "S4 yes (was yes): web/src/picker/Picker.tsx:36 (effort menu) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
     "S5 yes (was yes): web/src/chat/perm-chip.ts; web/src/chat/PermChip.tsx; web/src/queue/answer.ts (plan approval answers) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
+    "Rule 6 (owner ruling 2026-12-02: proven only against a fake is partial, one rule for every part), judged 2026-12-02 on the verdicts above, by reading; nothing was run. VC1 partial (was yes): see the check below. Kept: A1 and A2 yes, each with a real turn in this run (the count's evidence, agent-kinds-2026-12-02.json: claude, codex); A3 yes, with the real ACP turns of opencode and hermes in the same file (none of them a self_test record). Not under the ruling's re-judging: A4, A5, C4, S3, S4 and S5 rest on reading the code with no run, so no stand-in is their proof; whether S3 to S5 (model, effort and plan mode of a real agent) need a real switch on record is open.",
     "Count: 2 of 2. docs/measure/evidence/agent-kinds-2026-12-02.json: claude (Claude Code 2.1.333) and codex (codex-cli 0.161.0) each have sent, answer read and turn end true, set by the chat rows of scripts/scenario/v1b_full.py that agent-kinds.sh runs; the run's two receipts read by the judge: check v1b-full, rows chat-claude and chat-codex each pass, exit 0, no leftover process, config_problems empty (the config guard found the sign-in folders' configuration unchanged). opencode and hermes are listed too, as the rubric allows; they are outside the standard set and do not change the score. Limits: one turn per kind on the cheapest models; for Claude and Codex the three flags are set together from the row's exit, not read one by one; the receipts stay in the run's scratch folder and are not in the repository. Judged 2026-12-02 at 98806b5e.",
     "VC1 yes (was partial): crates/nunchiro-core/src/agent_canary/delivery.rs:1-15 (on a new Claude Code or Codex version the first message is watched: landed, Enter submitted, turn end read), :331 seat_waits, :504 (test: seats wait until delivery is seen); crates/nunchiro-core/src/pressure.rs:338-348 (the hold, with the owner's Start anyway); crates/nunchiro-core/src/agent_canary/turn.rs (one turn of its own per new version, one miss fails); crates/nunchiro-core/src/agent_canary.rs:1-12 (input box and footer read) | A check runs on each new version, holds seats until it passes and raises a card on a miss: the rubric's yes. Proven by unit tests; no record on main of a real new version passing it. | Judged 2026-12-01 at 28eda6e6."
    ],
    "checks": [
     {
      "id": "VC1",
-     "verdict": "pass",
-     "evidence": "crates/nunchiro-core/src/agent_canary/delivery.rs:1-15 (on a new Claude Code or Codex version the first message is watched: landed, Enter submitted, turn end read), :331 seat_waits, :504 (test: seats wait until delivery is seen); crates/nunchiro-core/src/pressure.rs:338-348 (the hold, with the owner's Start anyway); crates/nunchiro-core/src/agent_canary/turn.rs (one turn of its own per new version, one miss fails); crates/nunchiro-core/src/agent_canary.rs:1-12 (input box and footer read) | A check runs on each new version, holds seats until it passes and raises a card on a miss: the rubric's yes. Proven by unit tests; no record on main of a real new version passing it. | Judged 2026-12-01 at 28eda6e6."
+     "verdict": "partial",
+     "evidence": "crates/nunchiro-core/src/agent_canary/delivery.rs:1-15 (on a new Claude Code or Codex version the first message is watched: landed, Enter submitted, turn end read), :331 seat_waits, :504 (test: seats wait until delivery is seen); crates/nunchiro-core/src/pressure.rs:338-348 (the hold, with the owner's Start anyway); crates/nunchiro-core/src/agent_canary/turn.rs (one turn of its own per new version, one miss fails); crates/nunchiro-core/src/agent_canary.rs:1-12 (input box and footer read) | A check runs on each new version, holds seats until it passes and raises a card on a miss: the rubric's yes. Proven by unit tests; no record on main of a real new version passing it. | Judged 2026-12-01 at 28eda6e6. | Rule 6 (owner ruling 2026-12-02), judged 2026-12-02 by reading: partial (was pass, row yes). The check claims to work with a new version of Claude Code or Codex, and its only proof is unit tests on fixture screens. Missing for pass: the record of one real new Claude Code or Codex version taking the check (its journal lines or the canary's result: delivery seen, turn end read, seats released)."
     }
    ],
    "peers": [
@@ -292,7 +295,7 @@
      "T3 Code": "yes"
     },
     "VC1": {
-     "Nunchiro": "yes"
+     "Nunchiro": "partial"
     }
    },
    "counts": [
@@ -585,7 +588,7 @@
      "Nunchiro": "partial"
     },
     "BT3": {
-     "Nunchiro": "yes"
+     "Nunchiro": "partial"
     },
     "BT4": {
      "Nunchiro": "yes"
@@ -598,7 +601,7 @@
      "Orca": "yes"
     },
     "BT7": {
-     "Nunchiro": "yes",
+     "Nunchiro": "partial",
      "T3 Code": "yes"
     }
    },
@@ -613,7 +616,8 @@
     "BT4 yes (was yes): crates/nunchiro-core/src/schedule/mod.rs:1-5 (a schedule fires without the owner; a missed time fires once within 2 h) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
     "BT5 yes (was yes): crates/nunchiro-core/src/team.rs:1378 fresh_lead; crates/nunchiro-core/src/team/handover.rs:83-84; web/tests/seat-new-conversation-1130.spec.ts | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
     "BT6 yes (was no): crates/nunchiro-core/src/ledger.rs:99 (a task's `after` list), :262-283 (what a task still waits for, who waits for it), :287-345 check_after (open tasks of the place only, no cycle); crates/nunchiro/src/task.rs:6 (task after); crates/nunchiro-core/src/advance/tests.rs:816 (a landing frees its waiter once); web/tests/task-deps.spec.ts:1-5 (the Team board shows what a card waits for; in web/tests/core-set.txt:98); review and merge gates per place (ledger.rs:451) | Tasks now have dependencies the core enforces (a waiting task holds its writer back and is freed when its blocker lands), beside the review and merge gates: the old 'no' is closed. | Judged 2026-12-01 at 28eda6e6.",
-    "BT7 yes (was partial): crates/nunchiro-core/src/schedule/github.rs:1-6,50-51 (a GitHub trigger reads the repository with the user's gh and fires once per pull request whose checks failed or whose review asked for changes); docs/triggers.md:33-45 (--event checks_failed|changes_requested; --auto starts the run without asking); crates/nunchiro/tests/triggers.rs:869 a_github_trigger_starts_once_when_checks_turn_failed | An agent run starts by itself when a watched pull request's checks fail or a review asks for changes (asking first unless --auto). gh is a shim in the tests. | Judged 2026-12-01 at 28eda6e6."
+    "BT7 yes (was partial): crates/nunchiro-core/src/schedule/github.rs:1-6,50-51 (a GitHub trigger reads the repository with the user's gh and fires once per pull request whose checks failed or whose review asked for changes); docs/triggers.md:33-45 (--event checks_failed|changes_requested; --auto starts the run without asking); crates/nunchiro/tests/triggers.rs:869 a_github_trigger_starts_once_when_checks_turn_failed | An agent run starts by itself when a watched pull request's checks fail or a review asks for changes (asking first unless --auto). gh is a shim in the tests. | Judged 2026-12-01 at 28eda6e6.",
+    "Rule 6 (owner ruling 2026-12-02: proven only against a fake is partial, one rule for every part), judged 2026-12-02 on the verdicts above, by reading; nothing was run. BT3 partial (was yes): a lead seat is an agent, and the turnover was proven with fake agents only; no real-seat turnover is on record. Missing for yes: the record of one real lead seat replaced at its budget whose tasks and workers the fresh session took over (the core's journal lines of it). BT7 partial (was yes): the trigger reads GitHub through gh, and gh is a shim in every test. Missing for yes: one trigger fired by a real pull request whose checks failed or whose review asked for changes, read through the real gh, recorded. Left as they were: BT1, BT4, BT5 and BT6 yes (seats and their room, schedules, a fresh conversation, the task graph: the core's own logic, read in the code; no stand-in for an outside thing is their proof), BT2 already partial."
    ]
   },
   {
@@ -1312,7 +1316,7 @@
      "Nunchiro": "yes"
     },
     "XO4": {
-     "Nunchiro": "yes",
+     "Nunchiro": "partial",
      "Orca": "yes",
      "T3 Code": "yes"
     },
@@ -1326,6 +1330,7 @@
     "XO1 yes (was partial): docs/measure/evidence/p36-examples-2026-12-02.txt (XO1: the sample plugin docs/api/examples/plugins/quiet-hours copied in, approved and turned on at a core of this run; its command `status` ran; its check refused a trigger's agent start); docs/plugins.md:1-11, :254-262; crates/nunchiro-core/src/plugins.rs:1-6; docs/api/plugin.schema.json | A documented plugin API, and in this run the sample plugin was loaded and seen adding a command and refusing an action: the rubric's condition for yes. Limit: the sample is the project's own; no plugin by another author is on record. | Judged 2026-12-02 at 98806b5e.",
     "XO3 yes (was partial): docs/measure/evidence/p36-examples-2026-12-02.txt (XO3: `plugin catalog` listed the catalogue read from GitHub and `plugin install quiet-hours` wrote its 5 files, each matching its SHA-256); the window's Browse plugins sends the same core request as the CLI (web/src/plugins/api.ts:59-60 `{op: 'plugin'}`; web/src/features/plugins.tsx; web/tests/plugins-browse.spec.ts); docs/plugins.md:372-378; crates/nunchiro-core/src/plugins_online.rs:1-5 | A catalogue lists extensions and one was installed from it in this run, through the request the app's own page sends. Limits: the install was made with the CLI, not by pressing Install in the window; the catalogue has one entry, the project's own example, and no way for others to submit yet (docs/plugins.md:393-398). | Judged 2026-12-02 at 98806b5e.",
     "XO4 yes (was partial): docs/measure/evidence/p36-examples-2026-12-02.txt (XO4: a check_suite event with a valid GitHub signature posted to the core's webhook answered 202 and started a Claude session with the task and the event as data; a wrong signature answered 401); docs/triggers.md:1-5; crates/nunchiro-core/src/schedule/webhook.rs:1-8,225,239; docs/cli.md:1496-1526 | A trigger others can call was fired at an isolated core in this run and started agent work: the rubric's condition for yes. Limits: the event was signed and posted by the script, not sent by GitHub; the webhook listens on loopback, so a real delivery needs the user's own forwarder; the session ran the fixture agent. | Judged 2026-12-02 at 98806b5e.",
+    "Rule 6 (owner ruling 2026-12-02: proven only against a fake is partial, one rule for every part), judged 2026-12-02 on the verdicts above, by reading; nothing was run. XO4 partial (was yes): the row is an event from GitHub, Slack or Linear that starts agent work, and both outside ends were stand-ins: the event was signed and posted by the script, not sent by GitHub, and the session it started ran the fixture agent. The working example the row asks for was made, so it is not lower than partial. Missing for yes: one event delivered by GitHub itself (through the user's forwarder to the loopback webhook) that starts a session of a real agent, recorded. Left as they were: XO1 and XO2 yes (the plugin loaded and the starter made are real ones, and the API is the app's own), XO3 yes (the catalogue was read from GitHub itself in the run and the install's five files matched their SHA-256: a real read), XO5 yes (the app's own API, called by a real client).",
     "XO5 yes (was partial): docs/measure/evidence/p36-examples-2026-12-02.txt (XO5: docs/api/examples/agents.py ran against a core of this run and listed its agents; every session of a raw agent_list answer had exactly the fields of $defs.Session in the schema); docs/api.md:1-6; docs/api/nunchiro-api.schema.json (JSON Schema 2020-12, written from the core's types by a test); docs/cli.md:1443 `nunchiro api schema`; crates/nunchiro/tests/api_schema.rs | The local API is published as a schema and the example client ran against it in this run. | Judged 2026-12-02 at 98806b5e.",
     "XO2 yes (was partial): docs/measure/evidence/p36-examples-2026-12-02.txt (XO2: `plugin new hello` made a starter and `plugin check hello` ended 0 with every part ok); docs/cli.md:1455-1459; docs/plugins.md:20-25, :114-118 (docs/api/plugin.schema.json, generated from the core's types, named by the starter's #:schema line); crates/nunchiro/tests/plugins_cli.rs:80 | One command made a plugin that passes its check in this run, with a schema for its fields. Note: docs/plugins.md:30 still shows the schema address under the old owner name. | Judged 2026-12-02 at 98806b5e."
    ]

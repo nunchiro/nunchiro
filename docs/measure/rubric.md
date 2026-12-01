@@ -22,6 +22,17 @@ gap is found, never to raise a score; a change to this file is named in the next
 4. **Every anchor names its source**: a peer measurement, a file and line, or a public page. An anchor with no peer
    figure says "own bar" and gives the reason. Nothing is a guess.
 5. **Only tighten.** An anchor moves toward the best peer or stays; it is never moved to raise a score.
+6. **Proven only against a fake is partial** (owner ruling 2026-12-02: one rule for every part). A check or a row
+   that claims the product works with something outside it (an agent, a service, a host, a tool) is pass or yes only
+   with evidence from the real thing at least once, named in the evidence: a recorded real turn, a real read, a real
+   run. When its only proof is a run against a fake, a fixture or a stub of that thing (a fake `gh`, a fixture agent,
+   a stand-in for SSH), it is partial; a check that is lower for another reason stays lower. A count has no partial:
+   a member proven only against a fake is not counted. Not under this rule: a test of the product's own logic on a
+   fixture, where nothing outside is claimed (a state file, a parser, a hold shown with fixture sessions). A stand-in
+   that a method itself names for safety (the fake mail server of p34's outward gate; the fixture mails, calendar and
+   bare remote of p35's tasks) does not lower that figure, because the figure is about the product's own gate and
+   the work of real agents; it is no evidence that the product works with a real mail or calendar account, and no
+   check may cite it for that.
 
 ## Methods
 
@@ -161,7 +172,8 @@ peers were driven on it.
 - The rows are what any peer has, not the rows where Nunchiro has something. A row is added when a peer has a thing
   the rows do not show, with the peer's file and line.
 - Yes means the app itself does it. A button that sends a fixed prompt to the agent is partial. A capability proven
-  only against a fake (an ACP agent that never ran a real turn) is partial.
+  only against a fake (an ACP agent that never ran a real turn) is partial: this is rule 6, which holds for every
+  part, not only for these rows.
 - A peer cell is "no" only with a record of the search. A peer cell nobody searched counts yes. A Nunchiro cell
   nobody checked counts no.
 - A breadth count is a number of things (agent kinds, services, kinds of extension): 100 x log2(1 + ours) /
@@ -283,7 +295,13 @@ card for it), with `scorecard.py waits`.
 
 1. Task set (trial, owner-run): ten fixed tasks, three runs each, given to a lead seat with two workers (tasks 1-7)
    or to the Assistant (tasks 8-10). A run passes when the acceptance holds and the owner gave no input after the
-   first message. The set, kept the same between runs:
+   first message. A stopped wait counts as one owner touch (owner ruling 2026-12-02): when the runner stops a run, at
+   the task's end or at its time limit, or acts in the owner's place, and an owner item is pending at that moment (a
+   card, a question, a permission prompt, or a start dialog that nobody may answer, in the core's snapshot, in the
+   window or on a seat's screen), the run has one touch and cannot pass, and the report names the wait. It is exactly
+   one touch per run, and it is not added to a real owner input. Not a stopped wait: a wait the product settled by
+   itself under an owner rule before the stop (a merge the owner's rules granted), and the approval card of task 9,
+   which is the end that task asks for. The set, kept the same between runs:
    1. Fix a failing unit test in a small fixture repository (the test suite is green).
    2. Add a CLI flag with its test and its help line (the new test is green, the help shows the flag).
    3. Rename a function across five files (the build is green, the old name is gone).
@@ -296,7 +314,8 @@ card for it), with `scorecard.py waits`.
    10. Find a free hour in a fixture calendar and propose it (the hour is free in the fixture).
    The fixtures (repository, mails, calendar) are in scripts/measure/fixtures/p35; the runner's steps and each
    task's check are in [p35-runner.md](p35-runner.md) (`scorecard.py bottasks`).
-2. Owner touches per task in that set, median.
+2. Owner touches per task in that set, median: the owner's inputs after the first message, or 1 for a run with none
+   that was stopped on a wait.
 3. First-pass review rate of the real lanes of the last 7 days (`scripts/measure-dev-speed.py`, rework.first_pass_pct,
    from the verdicts in the private review record).
 
@@ -711,6 +730,21 @@ Where v2 differs from the audit's proposal, and why:
   29; new: 2 of 2 = 100, 1 of 2 = 63. This raises the possible p06 breadth. The real-turn rule is unchanged; other
   kinds may be listed as a note and do not change the score; Orca's 45 stays on the page as a note. More kinds may join
   the set later by owner decision.
+- Owner ruling 2026-12-02 (method, stricter): in the p35 task set a stopped wait counts as one owner touch (p35,
+  item 1; docs/measure/p35-runner.md; scripts/measure/bottasks.py `touch_count`). Reason: a run that sat on a card,
+  a question or a start dialog and was then stopped by the runner read 0 touches, so it could pass as untouched and
+  it pulled the median down (the 12-02 first look recorded 0 touches in all 15 runs, and most of them sat on a card,
+  a prompt or a start dialog when they were stopped). One
+  touch per such run, not added to a real input; a wait the product settled under an owner rule is not one, and
+  task 9's approval card is that task's end. `check` now needs `--waiting`, and a line written without it is not
+  counted. The anchors are unchanged (success 100..0, median touches 0..3).
+- Owner ruling 2026-12-02 (method, stricter): "proven only against a fake is partial" is one rule for every part
+  (rule 6), where it stood only in the capability rows and was applied to some parts and not to others. Reason: the
+  judge of 12-02 refused GitLab issues for a fake `glab` while GitHub rows passed on a fake `gh`. Re-judged on that
+  day, by reading: the row cells and checks whose only proof was a stand-in went from yes or pass to partial, and
+  the p01 count dropped the source that was shown only against a fake; each names the real evidence it lacks
+  (parts.json). Not re-judged by this ruling: a verdict that rests on reading the code with no run. No anchor, weight
+  or target changed.
 
 Not changed in v2 (the audit's lower-priority list, outside the approval of 2026-11-26): the weight of the default
 permission in Security, the time-to-restore anchor, three runs per skill trial, and the samples the judge picks in

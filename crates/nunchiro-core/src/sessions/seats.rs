@@ -517,6 +517,26 @@ impl Sessions {
         let a = self.queue.attention(id);
         a.working || a.waiting
     }
+    /// Ticket 1191: the agent process of this seat makes no progress: it is stopped (kill -STOP, a tracer). Read
+    /// from the kernel, so a slow agent that still runs (silent, waiting on the network) is never stuck. Read live, not
+    /// kept: a stopped agent draws nothing, and the window's snapshot is built each `SNAPSHOT_FORCE` (1 s) anyway.
+    /// shortcut: only the stopped state; a process that runs but is hung (no output and no CPU while a prompt waits)
+    /// still reads idle. Add that reading if a drive shows such a hang.
+    pub(crate) fn seat_stuck(&self, id: &str) -> bool {
+        self.agent_pid(id).is_some_and(crate::peer::stopped)
+    }
+    /// The agent process of a live local seat (its terminal's, or an ACP agent's); none for a remote one.
+    pub(crate) fn agent_pid(&self, id: &str) -> Option<u32> {
+        let e = self.entries.get(id)?;
+        (e.meta.state == SessionState::Running && e.meta.machine.is_none() && !e.agent_ended).then(
+            || {
+                e.pty
+                    .as_ref()
+                    .map(|p| p.pid())
+                    .or_else(|| e.acp.as_ref().map(|a| a.pid()))
+            },
+        )?
+    }
     /// Ticket 1130 B-L3 round 2: ends a seat for a new conversation; its row always stays (History). A seat whose run
     /// ended a moment ago is left as it is: `close` takes the two-phase path for such a row (`close_later`), and the
     /// row with its conversation id would be gone ten seconds later.

@@ -55,7 +55,7 @@ export function SenderFace({ who, t, size = 16 }: { who: Who; t: T; size?: numbe
 }
 
 const PREVIEW = 300;
-const WHY = ['typing', 'turn', 'direct', 'terminal_text', 'later', 'attached'];
+const WHY = ['typing', 'turn', 'direct', 'terminal_text', 'later', 'attached', 'stuck'];
 const whyOf = (t: T, wait?: string) => t(`knock.why.${wait && WHY.includes(wait) ? wait : 'turn'}` as 'knock.why.turn');
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 

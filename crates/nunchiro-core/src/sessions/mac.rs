@@ -105,6 +105,7 @@ impl Sessions {
         a.mac_wait = (crate::governor::waiting(&self.home, id, queue::now_ms()))
             .filter(|_| live)
             .map(|(n, _)| n as u32);
+        a.stuck = self.seat_stuck(id); // ticket 1191: shown only, as `mac_wait`
         a
     }
 }

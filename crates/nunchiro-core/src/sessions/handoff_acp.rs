@@ -515,6 +515,11 @@ impl Sessions {
     }
     /// A queued send may go now: an ACP agent takes a prompt between turns, other agents by `delivery::ready`.
     pub(super) fn send_ready(&mut self, id: &str, snapshot: &Session) -> Result<bool, String> {
+        // Ticket 1191: nothing goes into a stopped agent: it would read as delivered and wait unseen in its input. The
+        // rows stay queued (the snapshot says "stuck") and go once it runs again, or the owner cancels them.
+        if self.seat_stuck(id) {
+            return Ok(false);
+        }
         let entry = self.entry(id)?;
         Ok(match &entry.acp {
             Some(acp) => acp.ready() && !crate::delivery::blocked(&snapshot.pending),
@@ -532,7 +537,8 @@ impl Sessions {
     /// Whether an answer to an async question can go in while the turn runs: the screen is current and shows the input
     /// box (so no dialog), and no request waits (a permission's hook is known before its dialog draws).
     pub(super) fn steer_ready(&mut self, id: &str) -> Result<bool, String> {
-        let blocked = crate::delivery::blocked(&self.queue.items_of(id));
+        // Ticket 1191: a stopped agent takes nothing, as in `send_ready`.
+        let blocked = crate::delivery::blocked(&self.queue.items_of(id)) || self.seat_stuck(id);
         let entry = self.entry(id)?;
         Ok(!blocked
             && !entry.observer.behind

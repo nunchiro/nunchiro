@@ -58,7 +58,11 @@ TRUST = ".claude.json:trust:"
 # Codex's own bundled skills. Each Codex binary deletes and rewrites the whole folder at its start when the folder's
 # marker (.codex-system-skills.marker) is not its own, so a host with two Codex versions (the CLI and the Codex
 # app's managed app-server daemon) flips it whenever one of them starts (seen 2026-12-01: 49 files born in one second).
-FOREIGN_PATHS = (".codex/skills/.system",)
+# The Claude desktop app's synced skills (.claude/skills/synced/<account>_<org>/...): the app rewrites them and their
+# manifest.json when the account's skills change, whatever runs on the Mac (seen 2026-12-02: 8 files of the bundled
+# docx, pptx and xlsx skills changed during a 4 h soak; owner ruling of that day). A file there that names one of
+# ours stays a problem, and .claude/skills beside it is the user's own.
+FOREIGN_PATHS = (".codex/skills/.system", ".claude/skills/synced")
 
 
 def foreign_line(line, ours, home=lib.HOME):
@@ -136,8 +140,8 @@ def manifest(home=lib.HOME):
 def manifest_diff(before, after, ours, home=lib.HOME):
     """(problems, foreign). Any added, removed or changed manifest file is a problem, except config.toml (diffed by
     lib.guard_check, which tells ours from foreign), trust flags (granted to one of `ours` = problem, else foreign:
-    the user's Claude Code app and other agents on this host write ~/.claude.json) and Codex's own bundled skills
-    (foreign_line; `home` is where it reads the changed file)."""
+    the user's Claude Code app and other agents on this host write ~/.claude.json) and another program's own skills
+    (FOREIGN_PATHS, foreign_line; `home` is where it reads the changed file)."""
     problems, foreign = [], []
     for when, snap in (("before", before), ("after", after)):
         problems += [f"{k}: unreadable ({when}): {v}" for k, v in snap.items() if v.startswith("ERROR")]
@@ -152,7 +156,7 @@ def manifest_diff(before, after, ours, home=lib.HOME):
         elif os.path.basename(k) == "config.toml":
             foreign.append(f"{k} {what} (diffed by the v1a guard: a change naming our paths or trust is a problem there)")
         elif foreign_line(f"{k} {what}", ours, home):
-            foreign.append(f"{k} {what} (Codex's own bundled skills, rewritten by a Codex start)")
+            foreign.append(f"{k} {what} (another program's own skills: Codex's bundled ones or the Claude desktop app's synced ones)")
         else:
             problems.append(f"{k} {what}")
     return problems, foreign

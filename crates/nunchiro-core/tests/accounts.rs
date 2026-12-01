@@ -161,16 +161,13 @@ impl Core {
         }
     }
     fn wait(&self, name: &str) -> String {
-        let until = Instant::now() + Duration::from_secs(15);
-        loop {
-            if let Ok(text) = fs::read_to_string(self.home.join(name))
-                && text.ends_with('\n')
-            {
-                return text;
+        crate::home::wait_until(name, Duration::from_secs(15), || {
+            match fs::read_to_string(self.home.join(name)) {
+                Ok(text) if text.ends_with('\n') => Ok(text),
+                Ok(text) => Err(format!("partial line: {text:?}")),
+                Err(e) => Err(e.to_string()),
             }
-            assert!(Instant::now() < until, "{name} never appeared");
-            thread::sleep(Duration::from_millis(20));
-        }
+        })
     }
     /// The fake login's last step: its marker in the folder it was pointed at.
     fn logged_in(&self, account: &Value) {

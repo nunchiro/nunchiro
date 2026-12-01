@@ -60,6 +60,13 @@ class WebOnly(unittest.TestCase):
                 self.commit(p)
                 self.assertEqual(self.detect(), 1)
 
+    def test_folder_rust_walks_runs(self):
+        for p in ("web/src/widgets/new.tsx", "web/src/webwidgets/new.ts"):
+            with self.subTest(p):
+                self.git("checkout", "-q", "-B", "pr", "main")
+                self.commit(p)
+                self.assertEqual(self.detect(), 1)
+
     def test_mixed_with_rust_runs(self):
         self.commit("web/src/a.css", "src/lib.rs")
         self.assertEqual(self.detect(), 1)

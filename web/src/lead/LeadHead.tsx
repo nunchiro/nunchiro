@@ -15,6 +15,7 @@ import { useRoles, type Place, type Seat, type TaskView } from './tasks';
 import { homeCount, type Digest } from './HomeParts';
 import { daySentence, openPlace } from './place';
 import { TaskBoard, WaitFor, type Peek } from './TaskBoard';
+import { useWentWrong } from '../digest/digest';
 import './lead.css';
 
 type Wt = NonNullable<WindowCtx['wt']>;
@@ -149,6 +150,7 @@ export function TaskRows({ t, tasks, sessions, open, openWt, menu, decide, other
     if (s) open(s.id);
     else if (task.worktrees?.[0]) openWt?.(task.worktrees[0]);
   };
+  const wrong = useWentWrong();
   const today = startOfToday();
   const closed = tasks.filter((x) => x.closed && x.closed.at >= today).sort((a, b) => b.closed!.at - a.closed!.at);
   const row = (task: TaskView) => {
@@ -168,7 +170,13 @@ export function TaskRows({ t, tasks, sessions, open, openWt, menu, decide, other
           </b>
           <span className="lead-who">{sayOf(t, task, byId, inWt(task))}</span>
           <span className="lead-tm" data-seen={seen > 0 || undefined}>{seen > 0 ? seenAgo(t, Date.now() - seen) : ago(t, Date.now() - task.updated)}</span>
-          {stalled.length > 0 && (
+          {/* Lead structure m5 F3: a stall that went to the Digest (after the one nudge) is red on its task. */}
+          {wrong.has(task.id) && (
+            <span className="lead-stall dg-task-wrong" data-went-wrong>
+              {t('digest.taskWrong')}
+            </span>
+          )}
+          {stalled.length > 0 && !wrong.has(task.id) && (
             <span className="lead-stall" data-stalled title={stalled.map((s) => t('lead.task.stalledWhy', { name: s.name, why: s.why })).join('\n')}>
               {t('lead.task.stalled')}
             </span>

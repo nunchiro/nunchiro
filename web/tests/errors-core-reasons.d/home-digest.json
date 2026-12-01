@@ -1,0 +1,5 @@
+{
+ "only the user and the Home lead read the Digest": "agent: only a project session's `task daily` request gets it; the window reads the Digest as the owner",
+ "say a group ({}) and card or digest": "guard: Settings > General > What comes to you sends only its six groups and card or digest (digest/DigestSettings.tsx)",
+ "the Digest shows first, morning or off": "guard: Settings > General > What comes to you sends only first, morning or off (digest/DigestSettings.tsx)"
+}

@@ -16,9 +16,13 @@ pub(super) fn reply_wait(request: &Request) -> Duration {
         Request::Remote { request, .. } | Request::StartAnyway { start: request } => {
             reply_wait(request)
         }
-        Request::Start { .. } | Request::TeamOpen { .. } | Request::SwitchModel { .. } => {
-            START_REPLY_WAIT
-        }
+        // An auto trigger's fire starts its agent before it replies.
+        Request::Start { .. }
+        | Request::TeamOpen { .. }
+        | Request::SwitchModel { .. }
+        | Request::Trigger {
+            action: crate::schedule::triggers::Action::Fire { .. },
+        } => START_REPLY_WAIT,
         // A merge into main with no card, and a goal run's end, wait for the user's judge (`judge::LIMIT`).
         Request::Task { operation, .. } if operation == "merge" || operation == "goal-done" => {
             crate::judge::LIMIT + Duration::from_secs(150)

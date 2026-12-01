@@ -44,7 +44,9 @@ pub use hooks::{HOLD_MS, SESSION_ALLOW};
 use once::once_per_place;
 use owner::OWNER_KINDS;
 pub use owner::OwnerAsk;
-use screen::{asked_on_screen, other_prompt, own_request, redrawn, unprovable};
+use screen::{
+    another_request, asked_on_screen, other_prompt, own_frame, own_request, redrawn, unprovable,
+};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1484,10 +1486,12 @@ impl Queue {
             // that request in the prompt region (`own_request`); those become what a late answer is checked against.
             // While its hook still waits, other frames are ignored (the hook answers for its own request); after
             // that, any other frame ends the item as before, so a replaced prompt can never inherit this card.
+            // Question card id: a question's hook item had no such rule, so the first frame of its own dialog gave the
+            // card a second id a moment after the hook's. `own_frame` pairs a Claude question with the frames of its
+            // dialog (`question_redrawn`); a permission is matched by `own_request` as before.
             let mut other = false;
             if source == "screen" && !item.reconciled && item.sources.contains("hook") {
-                if item.kind == kind && !choices.is_empty() && own_request(agent, &text, &item.text)
-                {
+                if own_frame(agent, &kind, &text, &choices, item) {
                     item.sources.insert(source.into());
                     item.choices = choices;
                     item.screen_text = screen_text;
@@ -1530,6 +1534,7 @@ impl Queue {
             if item.reconciled
                 || other
                 || foreign
+                || another_request(source, &kind, &text, item) // Question card id
                 || (source == "screen" && item.screen_text.as_ref().is_some_and(|old| *old != text))
                 || (source == "screen" && item.kind != kind)
                 || (hook.is_some() && item.hook_event_id.is_some() && hook != item.hook_event_id)
@@ -1838,13 +1843,14 @@ fn holds(items: &[Decision], stacked: &BTreeSet<String>) -> bool {
 
 /// v1a-71: a screen-only item that can keep its id through a resize redraw: actionable, unreconciled and never
 /// hook-backed (a hook item keeps its id through `own_request`).
+/// Question card id: a question stays one after its hook item took its dialog's frame (`question_redrawn`, which
+/// proves no frame of another width), as it was while that frame re-filed it as a screen-only item.
 fn redrawable(i: &Decision) -> bool {
     matches!(i.kind, Kind::Permission | Kind::Question | Kind::Dialog)
         && i.actionable
         && !i.reconciled
         && i.sources.contains("screen")
-        && !i.sources.contains("hook")
-        && i.hook_event_id.is_none()
+        && (i.kind == Kind::Question || !i.sources.contains("hook") && i.hook_event_id.is_none())
         && i.screen_text.is_some()
 }
 
@@ -1890,6 +1896,8 @@ mod turn_ends;
 
 #[cfg(test)]
 mod order_tests;
+#[cfg(test)]
+mod question_id_tests;
 #[cfg(test)]
 mod resize_tests;
 

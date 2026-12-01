@@ -117,7 +117,8 @@ class Wired(unittest.TestCase):
     # The QUEUE_MAC_JOBS switch: the two merge-queue jobs a self-hosted MacBook may take, each with the step list of its
     # GitHub-hosted twin (a YAML alias).
     MAC = {"rust-build-mac": ("build", "rust-build", "rust_build_steps"), "web-mac": ("web", "web", "web_steps")}
-    GATE_NEEDS = ["lint", "changes", "route", "watch-build", "watch-web", "rust-build", "rust-test", "app", "web",
+    GATE_NEEDS = ["lint", "changes", "route", "watch-build", "watch-web", "watch-idle", "watch-test",
+                  "rust-build", "rust-test", "rust-test-back", "app", "web",
                   "runner-1", "rust-build-2", "rust-test-2", "app-2", "web-2",
                   "runner-2", "rust-build-3", "rust-test-3", "app-3", "web-3"]
     # The macOS jobs with copies for a job that got no runner: the judge's output name and the shared step list.
@@ -161,11 +162,13 @@ class Wired(unittest.TestCase):
             # a condition on a job's result reads nothing unless that job is needed
             self.assertIn(f"rust-build-{n}", needs[f"rust-test-{n}"])
             self.assertIn(f"partition: ${{{{ fromJSON(needs.{judge}.outputs.parts || '[1]') }}}}\n", self.job(f"rust-test-{n}"))
-        self.assertRegex(self.job("rust-test"), r"\n        partition: \[1, 2\](?: #.*)?\n")
+        # both partitions, but for those `watch-idle` gave to the MacBook (the switch names rust-test and a runner is idle)
+        self.assertRegex(self.job("rust-test"),
+                         r"\n        partition: \$\{\{ fromJSON\(needs\.watch-idle\.outputs\.hosted \|\| '\[1, 2\]'\) \}\}(?: #.*)?\n")
         self.assertIn("--partition count:${{ matrix.partition }}/2\n", self.job("rust-test"))
         # each judge waits for every job it judges, and runs only when one of them was cancelled or abandoned: a job that
         # got no runner reads `abandoned` in `needs` (the gate logs of the runs in REAL_NEEDS), `cancelled` in the REST API
-        self.assertEqual(needs["runner-1"], "[lint, changes, rust-build, rust-test, app, web]")
+        self.assertEqual(needs["runner-1"], "[lint, changes, rust-build, rust-test, rust-test-back, app, web]")
         self.assertEqual(needs["runner-2"], "[runner-1, rust-build-2, rust-test-2, app-2, web-2]")
         ended = "(contains(needs.*.result, 'abandoned') || contains(needs.*.result, 'cancelled'))"
         self.assertEqual(self.cond(self.job("runner-1")), f"${{{{ !cancelled() && {ended} }}}}")
@@ -214,6 +217,14 @@ class Wired(unittest.TestCase):
                    + minutes("runner-1") + minutes("runner-2") + minutes("gate"))
         self.assertEqual(longest, 335)
         self.assertLessEqual(longest, 360)
+        # The switch names rust-test: the chain of the same length in which the first build runs to its 75 minutes and
+        # passes (its copy `rust-build-3` then never runs) gains the idle check and the test watcher to their limits,
+        # before the partition's GitHub twin gets no runner. 355 minutes.
+        with_tests = longest + minutes("watch-idle") + minutes("watch-test")
+        self.assertEqual(limit["rust-build"], limit["rust-build-3"])
+        self.assertEqual(with_tests, 355)
+        self.assertLessEqual(with_tests, 360)
+        self.assertEqual(minutes("rust-test-back"), limit["rust-test"])
 
     def test_an_intel_test_copy_never_runs_an_arm64_build_s_archive(self):
         # one archive name per architecture: an Intel job uploads and downloads `-x64`, an arm64 job never does
@@ -344,6 +355,8 @@ class Wired(unittest.TestCase):
             job = self.job(name)
             (runs_on,) = re.findall(r"^    runs-on: (.*)$", job, re.M)
             # a fixed runner, never an expression: no event, fork or variable can turn another job to the MacBook
+            if name == "rust-test-mac":  # the third: test_the_macbook_takes_a_test_partition_only_in_a_merge_queue_run
+                continue
             if name not in self.MAC:
                 first_copy = name in {base + "-2" for base in self.RETRY}
                 self.assertIn(runs_on, ("ubuntu-latest", self.INTEL if first_copy else self.ARM), name)
@@ -390,9 +403,156 @@ class Wired(unittest.TestCase):
             self.assertNotRegex(listed, r"-mac\b", name)
         self.assertIn("&& needs.watch-build.outputs.result != 'ok'", self.cond(self.job("rust-build")))
         self.assertIn("&& needs.watch-web.outputs.result != 'ok'", self.cond(self.job("web")))
-        self.assertEqual(self.cond(self.job("rust-test")),
-                         "${{ !cancelled() && needs.changes.outputs.queued != 'true'"
-                         " && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok') }}")
+        # the condition from before, and one term: no hosted partition is left when the MacBook was given both
+        tests = ("!cancelled() && needs.changes.outputs.queued != 'true'"
+                 " && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok')")
+        self.assertEqual(self.cond(self.job("rust-test")), f"${{{{ {tests} && needs.watch-idle.outputs.hosted != '[]' }}}}")
+
+    def test_the_macbook_takes_a_test_partition_only_in_a_merge_queue_run(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        mac, idle, watch, back = (self.job(n) for n in ("rust-test-mac", "watch-idle", "watch-test", "rust-test-back"))
+        # the MacBook job: its own label, a fixed runner, the merge queue only, never an `||`, the hosted step list
+        self.assertIn("\n    runs-on: [self-hosted, macOS, ARM64, nunchiro-queue-mac, nunchiro-queue-mac-test]\n", "\n" + mac)
+        offered = ("github.event_name == 'merge_group' && needs.route.outputs.test == 'true' && !cancelled()"
+                   " && needs.watch-idle.outputs.any == 'true'")
+        self.assertEqual(self.cond(mac), offered)
+        self.assertEqual(self.cond(watch), offered, "the watcher runs exactly when the MacBook job does")
+        self.assertTrue(mac.startswith("    name: rust-test-${{ matrix.partition }}-mac\n    needs: [changes, route, watch-build, watch-idle]\n"))
+        self.assertIn("\n    continue-on-error: true", mac)
+        self.assertIn("\n    steps: *rust_test_steps\n", mac)
+        self.assertIn("\n        partition: ${{ fromJSON(needs.watch-idle.outputs.mac || '[1]') }}\n", mac)
+        self.assertIn("\n        partition: ${{ fromJSON(needs.watch-idle.outputs.mac || '[1]') }}\n", watch)
+        self.assertEqual(ci.count("self-hosted, macOS"), 3, "three MacBook jobs, no fourth")
+        # the judge of jobs that got no runner leaves a MacBook job out by its name's end (no-runner.sh), the idle check
+        # and the watcher by their names' start
+        self.assertIn('select(.name | test("-mac$|^route$|^watch-|^runner-") | not)', (ROOT / ".github/scripts/no-runner.sh").read_text())
+        # the idle check: after the build, only when the switch names rust-test; a Linux job that reads job lists
+        self.assertEqual(self.cond(idle), "github.event_name == 'merge_group' && !cancelled() && needs.route.outputs.test == 'true'"
+                         " && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok')")
+        self.assertIn("\n        run: .github/scripts/mac-idle.sh\n", idle)
+        for job in (idle, watch):
+            self.assertIn("\n    runs-on: ubuntu-latest\n", job)
+            self.assertEqual([l.split(" #")[0] for l in re.search(r"\n    permissions:\n((?:      .*\n)+)", job).group(1).splitlines()],
+                             ["      contents: read", "      actions: read"])
+        # the watcher: the 180 s rule, a 15 minute cap two minutes below its own limit, the MacBook job's limit the same
+        pickup, cap = re.search(r'\n        run: \.github/scripts/mac-watch\.sh "rust-test-\$PART-mac" (\d+) (\d+) "p\$PART"\n', watch).groups()
+        self.assertEqual((pickup, cap), ("180", "900"))
+        self.assertLessEqual(int(cap) + 120, int(re.search(r"^    timeout-minutes: (\d+)$", watch, re.M).group(1)) * 60)
+        self.assertIn("\n    timeout-minutes: 15\n", mac)
+        self.assertIn("DECIDED_AT: ${{ needs.watch-idle.outputs.decided_at }}", watch)
+        for n in (1, 2):
+            self.assertIn(f"\n      p{n}: ${{{{ steps.watch.outputs.p{n} }}}}\n", watch)
+        # the shared step list: the MacBook-only steps frame it as in the build's, counted from the idle check's clock
+        steps = self.steps(self.job("rust-test"))
+        self.assertTrue(steps[1].startswith("name: Still wanted"))
+        self.assertIn("DECIDED_AT: ${{ needs.watch-idle.outputs.decided_at }}", steps[1])
+        self.assertIn("[ $(( $(date +%s) - DECIDED_AT )) -le 150 ]", steps[1])
+        # a runner started from an agent's seat would hand the tests the owner's real Nunchiro home: refused before any work
+        self.assertIn('[ -z "${NUNCHIRO_HOME:-}${NUNCHIRO_TOKEN:-}${NUNCHIRO_SESSION:-}" ]', steps[1])
+        # `git config --global` of a later step must not write the owner's own ~/.gitconfig
+        self.assertIn('echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"', steps[1])
+        self.assertTrue(steps[2].startswith("uses: actions/checkout@"), "no work before the check")
+        self.assertTrue(steps[-1].startswith("name: mac-done"))
+        for step in (steps[1], steps[-1]):
+            self.assertIn("\n        if: runner.environment == 'self-hosted'\n", step)
+        # the archive of whichever build ran, on the MacBook as on GitHub (both arm64)
+        self.assertIn("needs.watch-build.outputs.result == 'ok' && '-mac' || '' }}\n", self.job("rust-test"))
+        # the GitHub twin of a partition the MacBook did not finish green: the same steps on macos-latest, under the
+        # partition's hosted name (so the no-runner judge and its copies treat it as that partition), every partition
+        # offered but those whose watcher said `ok`
+        self.assertTrue(back.startswith("    name: rust-test (${{ matrix.partition }})\n    needs: [changes, watch-build, watch-idle, watch-test]\n"))
+        self.assertEqual(self.cond(back), "!cancelled() && needs.watch-idle.outputs.any == 'true' && !(needs.watch-test.outputs.p1 == 'ok'"
+                         " && (needs.watch-idle.outputs.mac == '[1]' || needs.watch-test.outputs.p2 == 'ok'))")
+        self.assertIn("\n        partition: ${{ fromJSON(needs.watch-test.outputs.p1 == 'ok' && '[2]' || needs.watch-test.outputs.p2 == 'ok'"
+                      " && '[1]' || needs.watch-idle.outputs.mac || '[1]') }}\n", back)
+        self.assertIn("\n    runs-on: macos-latest\n", back)
+        self.assertIn("\n    steps: *rust_test_steps\n", back)
+        self.assertNotIn("continue-on-error", back)
+
+    IDLE = {"none": ("success", {"mac": "[]", "hosted": "[1,2]", "any": "false"}),
+            "one": ("success", {"mac": "[1]", "hosted": "[2]", "any": "true"}),
+            "both": ("success", {"mac": "[1,2]", "hosted": "[]", "any": "true"})}
+
+    def test_the_gate_takes_a_macbook_test_result_only_from_its_watcher(self):
+        def watched(**parts):
+            return ("success", parts)
+        skipped = {"rust-test-back": "skipped"}
+        # the switch names no tests, or no runner was idle: as before, and the twin has nothing to run
+        for idle in ("skipped", "failure", "cancelled", self.IDLE["none"]):
+            self.assertTrue(self.gate({"watch-idle": idle, "watch-test": "skipped", **skipped}), idle)
+            self.assertFalse(self.gate({"watch-idle": idle, "watch-test": "skipped", **skipped, "rust-test": "skipped"}), idle)
+            self.assertFalse(self.gate({"watch-idle": idle, "watch-test": "skipped", **skipped, "rust-test": "failure"}), idle)
+        # the MacBook's tests passed: partition 1 there and partition 2 on GitHub, or both there (then no hosted partition)
+        one, both = {"watch-idle": self.IDLE["one"]}, {"watch-idle": self.IDLE["both"]}
+        self.assertTrue(self.gate({**one, "watch-test": watched(p1="ok"), **skipped}))
+        self.assertTrue(self.gate({**both, "watch-test": watched(p1="ok", p2="ok"), **skipped, "rust-test": "skipped"}))
+        # the hosted partition is still judged
+        for result in ("failure", "cancelled", "skipped"):
+            self.assertFalse(self.gate({**one, "watch-test": watched(p1="ok"), **skipped, "rust-test": result}), result)
+        # one MacBook partition failed for real, or the MacBook was away (not picked up in 180 s), or its watcher died:
+        # green only through the GitHub twin that ran that partition in full
+        for p1 in ("fallback", "", None):
+            lost = {**one, "watch-test": watched(p1=p1) if p1 is not None else "failure"}
+            self.assertTrue(self.gate(lost), p1)
+            for result in ("failure", "cancelled", "skipped"):
+                self.assertFalse(self.gate({**lost, "rust-test-back": result}), f"{p1} {result}")
+        for parts in ({"p1": "ok", "p2": "fallback"}, {"p1": "fallback", "p2": "ok"}, {"p1": "ok"}, {"p2": "ok"}, {}):
+            lost = {**both, "watch-test": watched(**parts), "rust-test": "skipped"}
+            self.assertTrue(self.gate(lost), parts)
+            self.assertFalse(self.gate({**lost, **skipped}), parts)
+            self.assertFalse(self.gate({**lost, "rust-test-back": "failure"}), parts)
+        # a watcher's `ok` for a partition that was not offered proves nothing
+        self.assertFalse(self.gate({**one, "watch-test": watched(p1="ok", p2="ok"), **skipped, "rust-test": "skipped"}))
+        self.assertFalse(self.gate({"watch-idle": self.IDLE["none"], "watch-test": watched(p1="ok", p2="ok"), "rust-test": "skipped"}))
+        # the twin got no runner: as for rust-test, green only on the judge's word and the copy that ran its partition
+        judged = ("success", {"build": "false", "app": "false", "web": "false", "test": "true"})
+        gone = {**one, "watch-test": watched(p1="fallback"), "rust-test-back": "abandoned"}
+        self.assertFalse(self.gate(gone))
+        self.assertTrue(self.gate({**gone, "runner-1": judged}))
+        self.assertFalse(self.gate({**gone, "runner-1": judged, "rust-test-2": "failure"}))
+        self.assertTrue(self.gate({**gone, "runner-1": judged, "rust-test-2": "abandoned", "runner-2": judged}))
+        self.assertFalse(self.gate({**gone, "runner-1": judged, "rust-test-2": "abandoned", "runner-2": judged, "rust-test-3": "failure"}))
+
+    def test_the_run_says_where_each_macos_job_ran_and_for_how_long(self):
+        # after `gate`, never needed by it: the required check gains no token and no way to fail
+        where = self.job("where")
+        self.assertIn("\n    needs: [gate]\n", "\n" + where)
+        self.assertEqual(self.cond(where), "always() && github.event_name == 'merge_group'")
+        self.assertIn('\n      - run: .github/scripts/job-times.sh | tee -a "$GITHUB_STEP_SUMMARY"\n', where)
+        self.assertNotIn("permissions", self.job("gate"))
+        jobs = {"jobs": [
+            {"name": "lint", "status": "completed", "conclusion": "success", "labels": ["ubuntu-latest"], "runner_name": "GitHub Actions 1",
+             "created_at": "2026-01-01T10:00:00Z", "started_at": "2026-01-01T10:00:05Z", "completed_at": "2026-01-01T10:02:00Z"},
+            {"name": "rust-build-mac", "status": "completed", "conclusion": "success", "runner_name": "owners-macbook",
+             "labels": ["self-hosted", "macOS", "ARM64", "nunchiro-queue-mac", "nunchiro-queue-mac-build"],
+             "created_at": "2026-01-01T10:00:10Z", "started_at": "2026-01-01T10:00:14Z", "completed_at": "2026-01-01T10:13:20Z"},
+            {"name": "rust-test-1-mac", "status": "completed", "conclusion": "failure", "runner_name": "owners-macbook",
+             "labels": ["self-hosted", "macOS", "ARM64", "nunchiro-queue-mac", "nunchiro-queue-mac-test"],
+             "created_at": "2026-01-01T10:14:00Z", "started_at": "2026-01-01T10:14:03Z", "completed_at": "2026-01-01T10:20:03Z"},
+            {"name": "rust-test (2)", "status": "completed", "conclusion": "success", "labels": ["macos-latest"], "runner_name": "GitHub Actions 9",
+             "created_at": "2026-01-01T10:14:00Z", "started_at": "2026-01-01T10:21:30Z", "completed_at": "2026-01-01T10:30:00Z"},
+            {"name": "web-mac", "status": "queued", "conclusion": None, "runner_name": "", "created_at": "2026-01-01T10:00:10Z",
+             "labels": ["self-hosted", "macOS", "ARM64", "nunchiro-queue-mac", "nunchiro-queue-mac-web"], "started_at": None, "completed_at": None},
+            {"name": "app", "status": "completed", "conclusion": "skipped", "labels": [], "runner_name": None,
+             "created_at": "2026-01-01T10:00:10Z", "started_at": "2026-01-01T10:00:10Z", "completed_at": "2026-01-01T10:00:10Z"}]}
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "gh").write_text("#!/bin/sh\necho \"$*\" > \"$CALLS\"\ncat \"$REPLY\"\n")
+            Path(d, "gh").chmod(0o755)
+            Path(d, "reply").write_text(json.dumps(jobs))
+            env = {"PATH": f"{d}{os.pathsep}{os.environ['PATH']}", "REPLY": f"{d}/reply", "CALLS": f"{d}/calls",
+                   "REPO": "o/r", "RUN_ID": "7", "ATTEMPT": "2", "GH_TOKEN": "t"}
+            r = subprocess.run([str(ROOT / ".github/scripts/job-times.sh")], capture_output=True, text=True, timeout=30, env=env)
+            self.assertEqual((r.returncode, Path(d, "calls").read_text()), (0, "api repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100\n"))
+            self.assertEqual(r.stdout.splitlines()[2:], [
+                "| rust-build-mac | MacBook | 4 | 786 | success |",
+                "| rust-test-1-mac | MacBook | 3 | 360 | failure |",
+                "| rust-test (2) | macos-latest | 450 | 510 | success |",
+                "| web-mac | MacBook | - | - | queued: no runner took it |"])
+            self.assertNotIn("owners-macbook", r.stdout, "the runner's own name stays out of the summary")
+            # a failed read prints no table and fails nothing
+            Path(d, "reply").write_text("not json")
+            r = subprocess.run([str(ROOT / ".github/scripts/job-times.sh")], capture_output=True, text=True, timeout=30, env=env)
+            self.assertEqual((r.returncode, r.stdout.count("|")), (0, 0))
 
     def test_main_runs_only_the_jobs_that_save_a_cache_after_its_queue_run_passed(self):
         changes = self.job("changes")

@@ -1,7 +1,8 @@
 #!/bin/sh
-# ci.yml jobs `watch-build` and `watch-web`: did the MacBook's job of this run finish green?
-# Usage: mac-watch.sh <job name> <pick-up seconds> <cap seconds>. Writes one line to $GITHUB_OUTPUT, result=ok or
-# result=fallback, and always exits 0. `ok` only when the job is completed with conclusion success and its step named
+# ci.yml jobs `watch-build`, `watch-web` and `watch-test`: did the MacBook's job of this run finish green?
+# Usage: mac-watch.sh <job name> <pick-up seconds> <cap seconds> [output name]. Writes one line to $GITHUB_OUTPUT,
+# result=ok or result=fallback (under <output name> when given: a matrix leg writes its own, p1 or p2), and always
+# exits 0. `ok` only when the job is completed with conclusion success and its step named
 # `mac-done` passed. `fallback` (the GitHub-hosted job runs) when the job ended any other way, when it is still waiting
 # for a runner more than <pick-up> seconds after the routing decision, when more than <cap> seconds have passed since
 # the decision, or when 5 reads in a row failed or did not list the job. A watcher that is stopped writes nothing,
@@ -52,5 +53,6 @@ case ${DECIDED_AT:-} in '' | *[!0-9]*) ;; *)
   ;;
 esac
 echo "$result: $why"
-echo "result=$result" >> "$GITHUB_OUTPUT"
+case ${4:-} in p[12]) out=$4 ;; *) out=result ;; esac
+echo "$out=$result" >> "$GITHUB_OUTPUT"
 exit 0

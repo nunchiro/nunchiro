@@ -19,6 +19,8 @@
 # The switch: the repository variable QUEUE_MAC_JOBS. Unset or `off`, every macOS job runs on macos-latest. `rust-build`,
 # `web` or both: a merge-queue run offers that job to the self-hosted MacBook, and a watcher starts the same job on
 # macos-latest unless the MacBook's was running within 180 s and finished green. `gate` never needs a MacBook job.
+# A third word, `rust-test`: after the build, `watch-idle` gives a test partition to the MacBook for each of its runners
+# that is idle at that moment (the others start on macos-latest at once), under the same 180 s rule.
 name: CI
 
 on:
@@ -221,8 +223,8 @@ jobs:
   # only the Intel build's archive (`rust-build-2`); `rust-test-3` is on macos-latest again.
   # On a push to main after the queue's passed run of the same commit (`queued`), the tests would only repeat it.
   rust-test:
-    needs: [changes, rust-build, watch-build]
-    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok') }}
+    needs: [changes, rust-build, watch-build, watch-idle]
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok') && needs.watch-idle.outputs.hosted != '[]' }}
     runs-on: macos-latest
     timeout-minutes: 45
     # Two partitions at 4 test threads each, not three at the runner's 3: most tests wait on a spawned core or a timeout,
@@ -231,7 +233,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        partition: [1, 2] # the step below splits by 2: the copies (rust-test-2, -3) run some of these two
+        partition: ${{ fromJSON(needs.watch-idle.outputs.hosted || '[1, 2]') }} # the step below splits by 2: the copies (rust-test-2, -3) run some of these two
     steps: &rust_test_steps
       # Stops a stale merge-queue job (see rust-build).
       - name: Stop when this queue entry is gone
@@ -250,6 +252,16 @@ jobs:
             echo "::error::this queue entry was removed, rebuilt or already merged; its result is not used"
             exit 1
           fi
+      - name: Still wanted (picked up within 150 s of the offer), and apart from the owner's own settings
+        # On the MacBook only (see rust-build); the clock is `watch-idle`'s. The tests run as the runner's user: a runner
+        # started from an agent's seat (its Nunchiro home in the environment) is refused, and ~/.gitconfig is not written.
+        if: runner.environment == 'self-hosted'
+        run: |
+          [ $(( $(date +%s) - DECIDED_AT )) -le 150 ]
+          [ -z "${NUNCHIRO_HOME:-}${NUNCHIRO_TOKEN:-}${NUNCHIRO_SESSION:-}" ]
+          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
+        env:
+          DECIDED_AT: ${{ needs.watch-idle.outputs.decided_at }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
@@ -269,6 +281,9 @@ jobs:
         run: >-
           cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite
           --config-file scripts/nextest.toml --no-tests fail --test-threads 4 --partition count:${{ matrix.partition }}/2
+      - name: mac-done # the watcher (.github/scripts/mac-watch.sh) reads this step's name: do not rename
+        if: runner.environment == 'self-hosted'
+        run: 'true'
 
   # Pull requests and merge-queue runs skip the app check when no app input changed (scripts/check-app.sh APP_INPUTS),
   # the Rust and web jobs when only safe docs changed (scripts/docs-only.sh), and the Rust jobs when only window code
@@ -517,6 +532,7 @@ jobs:
     outputs:
       build: ${{ steps.pick.outputs.build }}
       web: ${{ steps.pick.outputs.web }}
+      test: ${{ steps.pick.outputs.test }}
       decided_at: ${{ steps.pick.outputs.decided_at }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -594,6 +610,99 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
           DECIDED_AT: ${{ needs.route.outputs.decided_at }}
 
+  # The switch's third word, `rust-test`. The tests start when the build ends, so the offer is decided then, and by
+  # what is free then (.github/scripts/mac-idle.sh, from the job lists of the open merge-queue runs): `mac` holds as
+  # many partitions as MacBook runners are idle, `hosted` the others, which start on macos-latest at once. No idle
+  # runner, a MacBook that is away, or a failed read: both partitions run as before, after this job's seconds.
+  watch-idle:
+    needs: [changes, route, rust-build, watch-build]
+    if: >-
+      github.event_name == 'merge_group' && !cancelled() && needs.route.outputs.test == 'true'
+      && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: read # the jobs of this repository's open merge-queue runs
+    outputs:
+      mac: ${{ steps.idle.outputs.mac }}
+      hosted: ${{ steps.idle.outputs.hosted }}
+      any: ${{ steps.idle.outputs.any }}
+      decided_at: ${{ steps.idle.outputs.decided_at }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: idle
+        run: .github/scripts/mac-idle.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+
+  # The MacBook twin of a test partition: the steps of `rust-test`, the archive of whichever build ran. Its name ends
+  # in `-mac` (the watcher and the no-runner judge read it). Nothing may need it (see `gate`).
+  rust-test-mac:
+    name: rust-test-${{ matrix.partition }}-mac
+    needs: [changes, route, watch-build, watch-idle]
+    if: >-
+      github.event_name == 'merge_group' && needs.route.outputs.test == 'true' && !cancelled()
+      && needs.watch-idle.outputs.any == 'true'
+    runs-on: [self-hosted, macOS, ARM64, nunchiro-queue-mac, nunchiro-queue-mac-test]
+    continue-on-error: true
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(needs.watch-idle.outputs.mac || '[1]') }}
+    steps: *rust_test_steps
+
+  # One watcher per offered partition; each leg writes its own output (p1, p2): `ok` or `fallback`, as `watch-build`.
+  watch-test:
+    needs: [route, watch-idle]
+    if: >-
+      github.event_name == 'merge_group' && needs.route.outputs.test == 'true' && !cancelled()
+      && needs.watch-idle.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(needs.watch-idle.outputs.mac || '[1]') }}
+    outputs:
+      p1: ${{ steps.watch.outputs.p1 }}
+      p2: ${{ steps.watch.outputs.p2 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: watch
+        run: .github/scripts/mac-watch.sh "rust-test-$PART-mac" 180 900 "p$PART"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          DECIDED_AT: ${{ needs.watch-idle.outputs.decided_at }}
+          PART: ${{ matrix.partition }}
+
+  # The GitHub twin of an offered partition whose watcher did not say `ok` (not picked up in 180 s, a failed test, a
+  # lost runner, the cap): the same partition from its first step on macos-latest, and `gate` judges this job. A real
+  # test failure is red here again; only a failure of the MacBook itself turns green, through this full run. Its legs
+  # carry the hosted partition's name: one that gets no runner is judged and copied as that partition (`rust-test-2`).
+  rust-test-back:
+    name: rust-test (${{ matrix.partition }})
+    needs: [changes, watch-build, watch-idle, watch-test]
+    if: >-
+      !cancelled() && needs.watch-idle.outputs.any == 'true' && !(needs.watch-test.outputs.p1 == 'ok'
+      && (needs.watch-idle.outputs.mac == '[1]' || needs.watch-test.outputs.p2 == 'ok'))
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(needs.watch-test.outputs.p1 == 'ok' && '[2]' || needs.watch-test.outputs.p2 == 'ok' && '[1]' || needs.watch-idle.outputs.mac || '[1]') }}
+    steps: *rust_test_steps
+
   # A macOS job that got no runner: GitHub ends a job it could not place after 15 minutes (45 before), with 0 steps run and
   # the annotation "The job was not acquired by Runner of type hosted even after multiple attempts". Its result in
   # `needs` is `abandoned` (the REST API says `cancelled`), also for a matrix where another partition failed, so only the
@@ -610,7 +719,7 @@ jobs:
   # `rust-build-3` builds an arm64 archive only when the run has none (the first build got no runner). An Intel job
   # reads no arm64 cache and saves none (see rust-build), so it starts cold: its limits are longer.
   runner-1:
-    needs: [lint, changes, rust-build, rust-test, app, web]
+    needs: [lint, changes, rust-build, rust-test, rust-test-back, app, web]
     if: ${{ !cancelled() && (contains(needs.*.result, 'abandoned') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -644,7 +753,7 @@ jobs:
     steps: *rust_build_steps
 
   rust-test-2:
-    needs: [changes, watch-build, runner-1, rust-build-2]
+    needs: [changes, watch-build, watch-idle, runner-1, rust-build-2]
     if: ${{ !cancelled() && needs.runner-1.outputs.test == 'true' && needs.changes.outputs.queued != 'true' && needs.rust-build-2.result == 'success' }}
     runs-on: macos-15-intel
     timeout-minutes: 45
@@ -694,7 +803,7 @@ jobs:
     steps: *rust_build_steps
 
   rust-test-3:
-    needs: [changes, watch-build, runner-2, rust-build-3]
+    needs: [changes, watch-build, watch-idle, runner-2, rust-build-3]
     if: ${{ !cancelled() && needs.runner-2.outputs.test == 'true' && needs.changes.outputs.queued != 'true' && (needs.rust-build-3.result == 'success' || needs.rust-build-3.result == 'skipped') }}
     runs-on: macos-latest
     timeout-minutes: 45
@@ -736,9 +845,13 @@ jobs:
   # copy too and `-3` passed. The judges and the copies pass with any result: each is judged through the job it stands in
   # for, so a copy that fails, is cancelled or never runs leaves that job red. The Intel copy (`-2`) counts like an
   # arm64 one; the step's second command prints which runner each try had, into the run's summary too.
+  # The MacBook's tests (never add `rust-test-mac` either): `watch-idle` and `watch-test` pass with any result. A
+  # partition `watch-idle` offered counts as passed only on its own watcher's `ok`; otherwise `rust-test-back` ran it on
+  # macos-latest and is judged like `rust-test` (its copies are `rust-test-2` and `-3`). So `rust-test-back` may be
+  # skipped only when every offered partition has its `ok`, and `rust-test` only when both partitions were offered.
   gate:
     if: always()
-    needs: [lint, changes, route, watch-build, watch-web, rust-build, rust-test, app, web, runner-1, rust-build-2, rust-test-2, app-2, web-2, runner-2, rust-build-3, rust-test-3, app-3, web-3]
+    needs: [lint, changes, route, watch-build, watch-web, watch-idle, watch-test, rust-build, rust-test, rust-test-back, app, web, runner-1, rust-build-2, rust-test-2, app-2, web-2, runner-2, rust-build-3, rust-test-3, app-3, web-3]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -757,13 +870,17 @@ jobs:
             | .changes.outputs.queued as $queued | .changes.outputs.web_repeat as $webrepeat
             | ."watch-build".outputs.result as $macbuild | ."watch-web".outputs.result as $macweb
             | ."runner-1".outputs as $r1 | ."runner-2".outputs as $r2 | . as $n
-            | {"rust-build": "build", "rust-test": "test", "app": "app", "web": "web"} as $slot | all(to_entries[];
+            | ."watch-idle".outputs as $idle | ."watch-test".outputs as $part
+            | ($idle.any != "true" or ($part.p1 == "ok" and ($idle.mac == "[1]" or $part.p2 == "ok"))) as $mactests
+            | {"rust-build": "build", "rust-test": "test", "rust-test-back": "test", "app": "app", "web": "web"} as $slot | all(to_entries[];
             .value.result == "success" or (.key == "app" and .value.result == "skipped" and $app == "false")
-            or .key == "route" or .key == "watch-build" or .key == "watch-web"
+            or .key == "route" or .key == "watch-build" or .key == "watch-web" or .key == "watch-idle" or .key == "watch-test"
             or .key == "runner-1" or .key == "runner-2" or (.key | test("^(rust-build|rust-test|app|web)-[23]$"))
-            or (($slot[.key] // "") as $s | $s != "" and $r1[$s] == "true"
+            or (($slot[.key] // "") as $s | (.key | sub("-back$"; "")) as $base | $s != "" and $r1[$s] == "true"
               and (.value.result == "abandoned" or .value.result == "cancelled" or (.key == "rust-test" and .value.result == "skipped"))
-              and ($n[.key + "-2"].result == "success" or ($r2[$s] == "true" and $n[.key + "-3"].result == "success")))
+              and ($n[$base + "-2"].result == "success" or ($r2[$s] == "true" and $n[$base + "-3"].result == "success")))
+            or (.key == "rust-test" and .value.result == "skipped" and $idle.any == "true" and $idle.mac == "[1,2]" and $idle.hosted == "[]")
+            or (.key == "rust-test-back" and .value.result == "skipped" and $mactests)
             or (.key == "rust-build" and .value.result == "skipped" and $macbuild == "ok")
             or (.key == "web" and .value.result == "skipped" and $macweb == "ok")
             or ((.key == "rust-build" or .key == "rust-test" or .key == "web") and .value.result == "skipped" and $docs == "true")
@@ -776,3 +893,22 @@ jobs:
             or (.key == "web" and .value.result == "skipped" and $webrepeat == "true" and $event == "push"))' \
             --arg event "$EVENT" --arg ready "$(echo "$RESULTS" | jq -r '.changes.outputs.ready')" > /dev/null && exit 0
           exit 1
+
+  # The measure of the QUEUE_MAC_JOBS trial, in a merge-queue run's summary: where each Rust, web and app job ran and
+  # for how long (queued seconds, run seconds). After `gate`, needed by nothing: the required check stays tokenless.
+  where:
+    needs: [gate]
+    if: always() && github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read # this run's jobs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: .github/scripts/job-times.sh | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}

@@ -14,6 +14,13 @@ pub(super) fn typed_error(error: String, uncertain: bool) -> String {
 pub(super) fn hand_edits(kind: AgentKind) -> bool {
     matches!(kind, AgentKind::Claude | AgentKind::Codex)
 }
+/// A cursor position report (`CSI row ; col R`): the terminal's answer to an agent's question, never a key the owner
+/// answers a dialog with (xterm sends F3 with a modifier in this shape; it then counts as no typing).
+pub(super) fn cursor_report(text: &str) -> bool {
+    text.strip_prefix("\x1b[")
+        .and_then(|t| t.strip_suffix('R'))
+        .is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit() || b == b';'))
+}
 impl Sessions {
     /// Ticket 1059: the Context widget's Show breakdown types /context through the send queue, as the user's own text
     /// (sender `user`; delivery.rs refuses it to a session token, and `check_agent` refuses the op to one).

@@ -10684,10 +10684,10 @@ mod home_tests; // text left in the terminal comes home
 mod idle_tests; // work the core skips while idle
 mod internal_launch_tests; // every internal launch: its mode, no MCP server
 mod lock_followups_tests; // S-m1, Q9 en-b-J7-2, ticket 1002
-mod mac_tests; // the Mac's line for heavy work
-mod memory_tests;
+mod mac_tests; // the Mac's line for heavy workmod memory_tests;
 mod own_review_tests; // a builder's own review child is its own work
 mod staff_note_tests; // a staffing note is taken only by its planner's own start // a bot's memory marks
+mod start_dialog_report_tests; // a terminal report never answers a dialog
 // Ticket 39: a core that starts stopping after the first decision (set by the hook) refuses the hand-off under
 // the lock, before it starts a target or writes any text, both when the target would be reused and when it
 // would start. (The check before the first decision: `http_handoff_refused_while_stopping`.)

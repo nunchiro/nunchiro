@@ -19,8 +19,9 @@
 # The switch: the repository variable QUEUE_MAC_JOBS. Unset or `off`, every macOS job runs on macos-latest. `rust-build`,
 # `web` or both: a merge-queue run offers that job to the self-hosted MacBook, and a watcher starts the same job on
 # macos-latest unless the MacBook's was running within 180 s and finished green. `gate` never needs a MacBook job.
-# A third word, `rust-test`: after the build, `watch-idle` gives a test partition to the MacBook for each of its runners
-# that is idle at that moment (the others start on macos-latest at once), under the same 180 s rule.
+# `rust-build` counts only together with a third word, `rust-test`: a test binary holds its build machine's paths, so the
+# MacBook's archive runs only in test jobs on the MacBook. The hosted build then runs beside the MacBook's, and after the
+# MacBook's green build `watch-idle` gives a test partition to each of its runners that is idle at that moment.
 name: CI
 
 on:
@@ -138,14 +139,14 @@ jobs:
 
   # clippy, doctests and one build of every test binary; the partitions below run the archive, on main too (one job
   # running every test made a main run take twice as long as a merge-queue run).
-  # `!cancelled()`: `route` and `watch-build` are skipped unless the switch sent this run's build to the MacBook, and a
-  # skipped need would otherwise skip this job. It runs unless the watcher said the MacBook's build finished green.
+  # `!cancelled()`: `route` is skipped unless the switch is on, and a skipped need would otherwise skip this job. It
+  # runs also when the MacBook builds: a test binary holds its build machine's paths, so the MacBook's archive runs
+  # only in test jobs on the MacBook, and every hosted test job needs this build's (or a hosted copy's) archive.
   rust-build:
-    needs: [changes, route, watch-build]
+    needs: [changes, route]
     if: >-
       !cancelled() && needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true'
       && needs.changes.outputs.web_only != 'true' && needs.changes.outputs.tested != 'true'
-      && needs.watch-build.outputs.result != 'ok'
     runs-on: macos-latest
     timeout-minutes: 75
     # One list for this job and `rust-build-mac`; the two steps with `runner.environment == 'self-hosted'` run on the
@@ -218,13 +219,12 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: 'true'
 
-  # On macos-latest, with the archive of whichever job built it: the hosted `rust-build`, or the MacBook's when
-  # its watcher said `ok` (then the hosted build is skipped). Its Intel copy `rust-test-2` shares these steps and takes
-  # only the Intel build's archive (`rust-build-2`); `rust-test-3` is on macos-latest again.
+  # On macos-latest, always with the hosted `rust-build`'s archive, never the MacBook's. Its Intel copy `rust-test-2`
+  # shares these steps and takes only the Intel build's archive (`rust-build-2`); `rust-test-3` is on macos-latest again.
   # On a push to main after the queue's passed run of the same commit (`queued`), the tests would only repeat it.
   rust-test:
-    needs: [changes, rust-build, watch-build, watch-idle]
-    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok') && needs.watch-idle.outputs.hosted != '[]' }}
+    needs: [changes, rust-build, watch-idle]
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' && needs.rust-build.result == 'success' && needs.watch-idle.outputs.hosted != '[]' }}
     runs-on: macos-latest
     timeout-minutes: 45
     # Two partitions at 4 test threads each, not three at the runner's 3: most tests wait on a spawned core or a timeout,
@@ -269,8 +269,9 @@ jobs:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          # The archive of this runner's own architecture: on Intel only the Intel build's (`rust-build-2`).
-          name: nextest-archive${{ runner.arch == 'X64' && '-x64' || needs.watch-build.outputs.result == 'ok' && '-mac' || '' }}
+          # The archive built on this job's own kind of runner, by the upload's own expression: the MacBook's only on
+          # the MacBook, the Intel build's (`rust-build-2`) only on Intel, the hosted arm64 build's only there.
+          name: nextest-archive${{ runner.environment == 'self-hosted' && '-mac' || runner.arch == 'X64' && '-x64' || '' }}
       - run: git config --global user.name ci && git config --global user.email ci@localhost
       # The artifact drops the execute bit.
       - run: chmod +x core-swap-stamped/nunchiro
@@ -583,6 +584,7 @@ jobs:
       - id: watch
         run: .github/scripts/mac-watch.sh rust-build-mac 180 1500
         env:
+          RIVAL: rust-build # the hosted build runs beside it; once that has ended, the hosted tests do not wait
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
@@ -610,15 +612,16 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
           DECIDED_AT: ${{ needs.route.outputs.decided_at }}
 
-  # The switch's third word, `rust-test`. The tests start when the build ends, so the offer is decided then, and by
-  # what is free then (.github/scripts/mac-idle.sh, from the job lists of the open merge-queue runs): `mac` holds as
-  # many partitions as MacBook runners are idle, `hosted` the others, which start on macos-latest at once. No idle
-  # runner, a MacBook that is away, or a failed read: both partitions run as before, after this job's seconds.
+  # The switch's third word, `rust-test` (it counts only with `rust-build`). Only when the MacBook's build finished
+  # green, and before the hosted build: the offer is decided then, by what is free then (.github/scripts/mac-idle.sh,
+  # from the job lists of the open merge-queue runs). `mac` holds as many partitions as MacBook runners are idle,
+  # `hosted` the others, which run on macos-latest after the hosted build as before. This job never waits for that
+  # build, and the hosted tests wait for this one no longer than the hosted build itself (`RIVAL` in `watch-build`).
   watch-idle:
-    needs: [changes, route, rust-build, watch-build]
+    needs: [changes, route, watch-build]
     if: >-
       github.event_name == 'merge_group' && !cancelled() && needs.route.outputs.test == 'true'
-      && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok')
+      && needs.watch-build.outputs.result == 'ok'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -638,11 +641,11 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
 
-  # The MacBook twin of a test partition: the steps of `rust-test`, the archive of whichever build ran. Its name ends
+  # The MacBook twin of a test partition: the steps of `rust-test`, the MacBook build's archive. Its name ends
   # in `-mac` (the watcher and the no-runner judge read it). Nothing may need it (see `gate`).
   rust-test-mac:
     name: rust-test-${{ matrix.partition }}-mac
-    needs: [changes, route, watch-build, watch-idle]
+    needs: [changes, route, watch-idle]
     if: >-
       github.event_name == 'merge_group' && needs.route.outputs.test == 'true' && !cancelled()
       && needs.watch-idle.outputs.any == 'true'
@@ -691,9 +694,10 @@ jobs:
   # carry the hosted partition's name: one that gets no runner is judged and copied as that partition (`rust-test-2`).
   rust-test-back:
     name: rust-test (${{ matrix.partition }})
-    needs: [changes, watch-build, watch-idle, watch-test]
+    needs: [changes, rust-build, watch-idle, watch-test]
     if: >-
-      !cancelled() && needs.watch-idle.outputs.any == 'true' && !(needs.watch-test.outputs.p1 == 'ok'
+      !cancelled() && needs.rust-build.result == 'success'
+      && needs.watch-idle.outputs.any == 'true' && !(needs.watch-test.outputs.p1 == 'ok'
       && (needs.watch-idle.outputs.mac == '[1]' || needs.watch-test.outputs.p2 == 'ok'))
     runs-on: macos-latest
     timeout-minutes: 45
@@ -753,7 +757,7 @@ jobs:
     steps: *rust_build_steps
 
   rust-test-2:
-    needs: [changes, watch-build, watch-idle, runner-1, rust-build-2]
+    needs: [changes, watch-idle, runner-1, rust-build-2]
     if: ${{ !cancelled() && needs.runner-1.outputs.test == 'true' && needs.changes.outputs.queued != 'true' && needs.rust-build-2.result == 'success' }}
     runs-on: macos-15-intel
     timeout-minutes: 45
@@ -803,7 +807,7 @@ jobs:
     steps: *rust_build_steps
 
   rust-test-3:
-    needs: [changes, watch-build, watch-idle, runner-2, rust-build-3]
+    needs: [changes, watch-idle, runner-2, rust-build-3]
     if: ${{ !cancelled() && needs.runner-2.outputs.test == 'true' && needs.changes.outputs.queued != 'true' && (needs.rust-build-3.result == 'success' || needs.rust-build-3.result == 'skipped') }}
     runs-on: macos-latest
     timeout-minutes: 45
@@ -832,8 +836,8 @@ jobs:
   # `web-mac`, here or to the `needs` of a job listed here. A job the MacBook does not pick up stays queued for 24 hours
   # and would hold this check that long; the watchers stand in for them. `route`, `watch-build` and `watch-web` pass with
   # any result: they only choose where a job runs, and when one fails the hosted job runs and is judged here.
-  # `rust-build` may be skipped when `watch-build` said `ok`, and `web` when `watch-web` did (the MacBook's job finished
-  # green); `rust-test` is never skipped for that. The other allowed skips: `app` when `changes` said no app
+  # `web` may be skipped when `watch-web` said `ok` (the MacBook's job finished green); `rust-build` never for the
+  # MacBook's build: the hosted tests need the hosted archive. The other allowed skips: `app` when `changes` said no app
   # input changed, `rust-build`, `rust-test` and `web` when `changes` said only safe docs changed, and `rust-build` and
   # `rust-test` when it said only window code and tests no Rust file reads changed, and the macOS jobs on a pull request
   # without the `ready-ci` label (`web` only when `changes` did not ask for it): the merge queue runs them on the tree
@@ -868,7 +872,7 @@ jobs:
           echo "$RESULTS" | jq -e '.changes.outputs.app as $app | .changes.outputs.docs_only as $docs | .changes.outputs.tested as $tested
             | .changes.outputs.web_only as $webonly | .changes.outputs.web as $web
             | .changes.outputs.queued as $queued | .changes.outputs.web_repeat as $webrepeat
-            | ."watch-build".outputs.result as $macbuild | ."watch-web".outputs.result as $macweb
+            | ."watch-web".outputs.result as $macweb
             | ."runner-1".outputs as $r1 | ."runner-2".outputs as $r2 | . as $n
             | ."watch-idle".outputs as $idle | ."watch-test".outputs as $part
             | ($idle.any != "true" or ($part.p1 == "ok" and ($idle.mac == "[1]" or $part.p2 == "ok"))) as $mactests
@@ -877,11 +881,10 @@ jobs:
             or .key == "route" or .key == "watch-build" or .key == "watch-web" or .key == "watch-idle" or .key == "watch-test"
             or .key == "runner-1" or .key == "runner-2" or (.key | test("^(rust-build|rust-test|app|web)-[23]$"))
             or (($slot[.key] // "") as $s | (.key | sub("-back$"; "")) as $base | $s != "" and $r1[$s] == "true"
-              and (.value.result == "abandoned" or .value.result == "cancelled" or (.key == "rust-test" and .value.result == "skipped"))
+              and (.value.result == "abandoned" or .value.result == "cancelled" or ($base == "rust-test" and .value.result == "skipped"))
               and ($n[$base + "-2"].result == "success" or ($r2[$s] == "true" and $n[$base + "-3"].result == "success")))
             or (.key == "rust-test" and .value.result == "skipped" and $idle.any == "true" and $idle.mac == "[1,2]" and $idle.hosted == "[]")
             or (.key == "rust-test-back" and .value.result == "skipped" and $mactests)
-            or (.key == "rust-build" and .value.result == "skipped" and $macbuild == "ok")
             or (.key == "web" and .value.result == "skipped" and $macweb == "ok")
             or ((.key == "rust-build" or .key == "rust-test" or .key == "web") and .value.result == "skipped" and $docs == "true")
             or ((.key == "rust-build" or .key == "rust-test") and .value.result == "skipped" and $webonly == "true")

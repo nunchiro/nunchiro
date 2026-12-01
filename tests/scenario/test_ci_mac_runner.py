@@ -66,13 +66,20 @@ class Route(Scripts):
         return out["build"], out["web"], out["test"]
 
     def test_the_jobs_the_switch_names_are_offered_to_the_macbook(self):
-        self.assertEqual(self.route("rust-build web"), ("true", "true", "false"))
-        self.assertEqual(self.route("rust-build"), ("true", "false", "false"))
         self.assertEqual(self.route("web"), ("false", "true", "false"))
-        self.assertEqual(self.route("web\nrust-build"), ("true", "true", "false"))
-        # the third word: the test partitions (`watch-idle` then asks whether a runner is idle)
-        self.assertEqual(self.route("rust-test"), ("false", "false", "true"))
-        self.assertEqual(self.route("rust-build web rust-test"), ("true", "true", "true"))
+        # the build and the tests only together (`watch-idle` then asks whether a runner is idle for the tests)
+        self.assertEqual(self.route("rust-build rust-test"), ("true", "false", "true"))
+        self.assertEqual(self.route("rust-test\nweb\nrust-build"), ("true", "true", "true"))
+
+    def test_the_build_and_the_tests_go_to_the_macbook_only_together(self):
+        # A test binary holds its build machine's paths (queue run 46748721084: the MacBook built, and every test of
+        # agent_grants.rs failed on the hosted runners with NotFound). So a MacBook build that only hosted jobs could
+        # test is not offered, nor MacBook tests that would have no archive of their own machine to run.
+        self.assertEqual(self.route("rust-build"), ("false", "false", "false"))
+        self.assertEqual(self.route("rust-test"), ("false", "false", "false"))
+        self.assertEqual(self.route("rust-build web"), ("false", "true", "false"))
+        self.assertEqual(self.route("web rust-test"), ("false", "true", "false"))
+        self.assertEqual(self.route("rust-build rust-tests"), ("false", "false", "false"))
 
     def test_a_word_the_switch_does_not_name_stays_hosted(self):
         # whole words only: no part of a longer word, no glob
@@ -153,6 +160,23 @@ class Watch(Scripts):
         for decided in ("", "soon", "1; touch x", "a[$(touch x)]"):
             self.assertEqual(self.watch(GREEN, DECIDED_AT=decided), "fallback", decided)
             self.assertEqual(self.calls(), [])
+
+    def test_the_hosted_build_ending_first_ends_the_wait_for_the_macbook_s(self):
+        def both(mac, hosted, conclusion=None):
+            reply = job(mac, "success" if mac == "completed" else None)
+            reply["jobs"].append({"name": "rust-build", "status": hosted, "conclusion": conclusion, "steps": []})
+            return reply
+        # the hosted tests wait for this watcher: never longer than for their own build
+        for conclusion in ("success", "failure", "cancelled"):
+            for mac in ("in_progress", "queued"):
+                self.assertEqual(self.watch(both(mac, "completed", conclusion), GREEN, RIVAL="rust-build"), "fallback", mac)
+                self.assertEqual(len(self.calls()), 1, "at the first read that shows it")
+        # still building on both: it waits on; the MacBook's green counts even when the hosted build is done as well
+        self.assertEqual(self.watch(both("in_progress", "in_progress"), both("in_progress", "queued"), GREEN, RIVAL="rust-build"), "ok")
+        self.assertEqual(self.watch(both("completed", "completed", "success"), RIVAL="rust-build"), "ok")
+        # only the job named as the rival, and only when one is named (the web and test watchers name none)
+        self.assertEqual(self.watch(both("in_progress", "completed", "success"), GREEN), "ok")
+        self.assertEqual(self.watch(both("in_progress", "completed", "success"), GREEN, RIVAL="web"), "ok")
 
     def partition(self, n, *replies, age=0):
         """The watcher of test partition n: its result under the output name p<n>, and nothing under another name."""

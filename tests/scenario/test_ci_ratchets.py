@@ -47,38 +47,50 @@ class Wired(unittest.TestCase):
         types = re.search(r"^    types: \[(.*)\]$", on, re.M).group(1).split(", ")
         self.assertEqual(types, ["opened", "synchronize", "reopened", "labeled"])
 
-    def test_an_unready_pull_request_runs_playwright_only_when_what_it_reads_changed(self):
+    # What a pull request without `ready-ci` must change to run the macOS web job: window code, the core's protocol (its
+    # API types, the published schema, the window's HTTP server) and the browser ratchets' baselines and check scripts.
+    PR_WEB_PATHS = ["web", "crates/nunchiro-core/src/api.rs", "crates/nunchiro-core/src/api", "crates/nunchiro-core/src/http",
+                    "docs/api", "scripts/dead-click.baseline", "scripts/dead-click-check.sh", "scripts/overlap.baseline",
+                    "scripts/overlap-check.sh"]
+
+    def test_an_unready_pull_request_runs_the_macos_web_job_only_when_what_its_specs_read_changed(self):
         changes = self.job("changes")
-        self.assertIn("playwright: ${{ steps.webtests.outputs.playwright }}", changes)
         webtests = next(s for s in self.steps(changes) if s.startswith("id: webtests"))
-        self.assertIn('echo "playwright=$playwright" >> "$GITHUB_OUTPUT"', webtests)
-        self.assertIn("READY: ${{ contains(github.event.pull_request.labels.*.name, 'ready-ci') }}", webtests)
-        pw = re.search(r'\[ "\$READY" != true \] && git diff --quiet "origin/\$BASE\.\.\.HEAD" -- (.*?); then playwright=false',
-                       webtests, re.S).group(1).replace("\\\n", " ").split()
-        self.assertEqual(pw, ["web", "scripts/dead-click.baseline", "scripts/dead-click-check.sh",
-                              "scripts/overlap.baseline", "scripts/overlap-check.sh"])
-        # only the three lint-only baselines, by name: a new baseline still starts the job
         needed = re.search(r'git diff --quiet "origin/\$BASE\.\.\.HEAD" -- (.*?); then needed=false',
                            webtests, re.S).group(1).replace("\\\n", " ").split()
-        self.assertEqual(needed, ["web", "scripts", "tests/scenario", "':(exclude)scripts/file-sizes.baseline'",
-                                  "':(exclude)scripts/fn-sizes.baseline'", "':(exclude)scripts/test-deadlines.baseline'"])
-        # fails open: both start true and narrow only for a pull request, each in one place
+        self.assertEqual(needed, self.PR_WEB_PATHS)
+        for path in needed:
+            self.assertTrue((ROOT / path).exists(), path)
+        # fails open: true unless a pull request's diff misses every path, in one place
         run = [l.strip() for l in webtests.split("run: |\n", 1)[1].split("\n        env:", 1)[0].splitlines()]
-        self.assertEqual(run[:3], ["needed=true", "playwright=true", 'if [ "$EVENT" = pull_request ]; then'])
-        end = run.index("fi")
-        for flag in ("needed=false", "playwright=false"):
-            self.assertEqual(sum(l.count(flag) for l in run), 1, flag)
-            self.assertTrue(any(flag in l for l in run[3:end]), flag)
-        steps = self.steps(self.job("web"))
-        gated = "if: needs.changes.outputs.playwright != 'false'"
-        for marker in ("id: pw", "path: ~/Library/Caches/ms-playwright", "playwright install chromium",
-                       ".github/scripts/web-core.sh"):
-            step = next(s for s in steps if marker in s)
-            self.assertIn(gated, step, marker)
-        docs = next(i for i, s in enumerate(steps) if "scripts/check-cli-docs.sh" in s)
-        build = next(i for i, s in enumerate(steps) if "cargo build -q -p nunchiro" in s)
-        self.assertIn("if: needs.changes.outputs.playwright == 'false'", steps[build])
-        self.assertEqual(build, docs - 1, "the core is built directly before check-cli-docs reads it")
+        self.assertEqual(run[0], "needed=true")
+        self.assertTrue(run[1].startswith('if [ "$EVENT" = pull_request ] && git diff --quiet'), run[1])
+        self.assertEqual(sum(l.count("needed=false") for l in run), 1)
+        # one switch for the whole job: when it runs, the core set runs (no Playwright-less half on macOS)
+        self.assertNotIn("playwright", changes.split("\n    steps:", 1)[0])
+        self.assertNotIn("needs.changes.outputs.playwright", self.job("web"))
+        self.assertNotIn("cargo build -q -p nunchiro", self.job("web"))
+
+    def test_the_page_free_specs_run_on_linux_on_every_run(self):
+        step = next(s for s in self.steps(self.job("lint")) if s.startswith("name: Page-free web specs"))
+        self.assertIn("run: .github/scripts/web-core.sh --config ../.github/scripts/page-free.config.ts\n", step)
+        self.assertIn("WEB_CORE_LIST: .github/scripts/page-free.txt", step)
+        self.assertNotIn("if:", step)
+        self.assertRegex(self.job("lint"), r"^    runs-on: ubuntu-latest\n")
+        config = (ROOT / ".github/scripts/page-free.config.ts").read_text()
+        for absent in (r"\bglobalSetup\b", r"\bwebServer\b", r"^\s*import\b"):
+            self.assertNotRegex(config, re.compile(absent, re.M))
+        core = (ROOT / "web/tests/core-set.txt").read_text().splitlines()
+        listed = [l for l in (ROOT / ".github/scripts/page-free.txt").read_text().splitlines() if l and not l.startswith("#")]
+        self.assertTrue(listed)
+        for line in listed:
+            # a part of the gate's core set, which still runs it whole on macOS
+            self.assertIn(line, core)
+            spec = (ROOT / "web/tests" / line.split(" | ")[0]).read_text()
+            # no page and no core: Playwright's own `test`, never the fixtures that start a core or open a window
+            self.assertRegex(spec, r"import \{[^}]*\btest\b[^}]*\} from '@playwright/test'", line)
+            self.assertNotRegex(spec, r"from '\./(fixtures|agent-pane|acp-fakes)'", line)
+            self.assertNotRegex(spec, r"\{[^}]*\b(page|context|browser|request)\b[^}]*\}\s*\)\s*=>", line)
 
     def test_a_queue_job_first_checks_that_its_entry_still_exists(self):
         firsts = {name: self.steps(self.job(name))[0] for name in ("rust-build", "rust-test", "app", "web")}

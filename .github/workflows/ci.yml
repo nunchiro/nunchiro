@@ -10,8 +10,8 @@
 # (rust-cache, setup-node and actions/cache skip a full match), so a main run with unchanged keys saved nothing.
 # Rust runs on macOS only: nunchiro-core uses macOS APIs (libproc, LOCAL_PEERTOKEN, renameatx_np) and does not build for
 # Linux, so the tests are split over macOS runners from one nextest archive instead of over Linux runners.
-# Pull requests run the Linux jobs, and the web job when they change window code, its tests, scripts or the scenario
-# tests (a failure there showed only in the merge queue, where it costs a rerun of the queue); the other macOS jobs run
+# Pull requests run the Linux jobs (the page-free web specs among them), and the web job when they change window code,
+# its tests or the core's protocol (step `webtests` of `changes`); the other macOS jobs run
 # in the merge queue, on the tree that will land, and on main. The free plan's 5 macOS runners cannot serve every push,
 # and a pull request's own macOS run tested a tree that the queue tests again, so it only delayed the queue. The
 # `ready-ci` label still asks for a pull request's whole macOS run (to see a failure before queueing); then `gate` waits
@@ -126,6 +126,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
         working-directory: web
+      # The page-free part of the web core set (.github/scripts/page-free.txt: the i18n tables, the default key
+      # bindings, the core's refusal reasons) opens no page and starts no core, so it runs here on Linux on every run,
+      # also on a pull request whose macOS web job is skipped. The config leaves out the core build and the web server.
+      - name: Page-free web specs (.github/scripts/page-free.txt)
+        run: .github/scripts/web-core.sh --config ../.github/scripts/page-free.config.ts
+        env:
+          WEB_CORE_LIST: .github/scripts/page-free.txt
 
   # clippy, doctests and one build of every test binary; the partitions below run the archive, on main too (one job
   # running every test made a main run take twice as long as a merge-queue run).
@@ -275,7 +282,6 @@ jobs:
       docs_only: ${{ steps.docs.outputs.only }}
       web_only: ${{ steps.web.outputs.only }}
       web: ${{ steps.webtests.outputs.needed }}
-      playwright: ${{ steps.webtests.outputs.playwright }}
       ready: ${{ steps.ready.outputs.ready }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -357,28 +363,22 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
-      # A pull request runs the web job (window specs and the scenario tests) without the `ready-ci` label when it changes
-      # what those tests read most: web/, scripts/ or tests/scenario/, but not the three baselines only the lint job's
-      # ratchets read (excluded by name: a new baseline still starts the job, test_ci_ratchets.py reads their list).
-      # Without the label the job runs Playwright only when the window code or a file the core-set specs read changed
-      # (dead-click and overlap: their baseline and check script). Fails open: `git diff --quiet` exits 0 only when
+      # A pull request runs the macOS web job (the core set, cli docs, the scenario suite) without the `ready-ci` label
+      # only when it changes what the core-needing specs read: window code (web/), the core's protocol (its API types,
+      # the published schema, the window's HTTP server), or a browser ratchet's baseline or check script. A change to
+      # scripts/ or tests/scenario/ alone no longer starts it: the scenario suite and cli docs then run first in the merge
+      # queue. The page-free specs run in the lint job on every run. Fails open: `git diff --quiet` exits 0 only when
       # nothing changed; a change (1) or an error (128) leaves true. Merge-queue and main runs run everything.
       - id: webtests
         run: |
           needed=true
-          playwright=true
-          if [ "$EVENT" = pull_request ]; then
-            if git diff --quiet "origin/$BASE...HEAD" -- web scripts tests/scenario \
-              ':(exclude)scripts/file-sizes.baseline' ':(exclude)scripts/fn-sizes.baseline' ':(exclude)scripts/test-deadlines.baseline'; then needed=false; fi
-            if [ "$READY" != true ] && git diff --quiet "origin/$BASE...HEAD" -- web \
-              scripts/dead-click.baseline scripts/dead-click-check.sh scripts/overlap.baseline scripts/overlap-check.sh; then playwright=false; fi
-          fi
+          if [ "$EVENT" = pull_request ] && git diff --quiet "origin/$BASE...HEAD" -- web \
+            crates/nunchiro-core/src/api.rs crates/nunchiro-core/src/api crates/nunchiro-core/src/http docs/api \
+            scripts/dead-click.baseline scripts/dead-click-check.sh scripts/overlap.baseline scripts/overlap-check.sh; then needed=false; fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
-          echo "playwright=$playwright" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
-          READY: ${{ contains(github.event.pull_request.labels.*.name, 'ready-ci') }}
       # Main and merge-queue runs are always ready; a pull request only with the `ready-ci` label. The event's pull request
       # is read as it is now, so a later push to a labelled pull request runs the full set too.
       - id: ready
@@ -427,10 +427,9 @@ jobs:
       - run: cargo fetch --locked && cargo fetch --locked --manifest-path app/src-tauri/Cargo.toml
       - run: scripts/check-app.sh
 
-  # cli docs, the Python scenario suite and the Playwright core set: all three need the core binary. A pull request
-  # without the `ready-ci` label that changes no window code (`changes` output `playwright` false) skips Playwright and
-  # builds the core with the command Playwright's global setup runs (web/tests/global-setup.ts).
-  # `!cancelled()` and the watcher's `ok`: as in rust-build. One step list for this job and `web-mac`.
+  # cli docs, the Python scenario suite and the Playwright core set: all three need the core binary, so macOS. A pull
+  # request without the `ready-ci` label runs it only when `changes` said `web` (step `webtests`); the page-free specs
+  # run in the lint job on Linux. `!cancelled()` and the watcher's `ok`: as in rust-build. One step list for this job and `web-mac`.
   web:
     needs: [changes, route, watch-web]
     if: >-
@@ -477,24 +476,16 @@ jobs:
       - run: scripts/setup-worktree.sh
       - run: git config --global user.name ci && git config --global user.email ci@localhost
       # Playwright first: its global setup compiles the core from this checkout (with the fixture web/dist it embeds), and
-      # check-cli-docs reads --help from that binary instead of compiling the core a second time. When Playwright is
-      # skipped, the build step below makes the same binary.
+      # check-cli-docs reads --help from that binary instead of compiling the core a second time.
       - id: pw
-        if: needs.changes.outputs.playwright != 'false'
         run: echo "version=$(cd web && pnpm exec playwright --version)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: needs.changes.outputs.playwright != 'false'
         with:
           path: ~/Library/Caches/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
       - run: pnpm exec playwright install chromium
-        if: needs.changes.outputs.playwright != 'false'
         working-directory: web
       - run: .github/scripts/web-core.sh
-        if: needs.changes.outputs.playwright != 'false'
-      # Without Playwright nothing has built the core yet; CI sets no CARGO_TARGET_DIR, so it lands at target/debug.
-      - run: cargo build -q -p nunchiro
-        if: needs.changes.outputs.playwright == 'false'
       - run: scripts/check-cli-docs.sh
         env:
           NUNCHIRO_BIN: target/debug/nunchiro

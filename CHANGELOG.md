@@ -2,6 +2,11 @@
 
 What changed for people who use Nunchiro. Newest first. Nunchiro is in development; expect breaking changes.
 
+## Next
+
+- Nunchiro's memory grows less over a long session: the terminal output it keeps for each session (the last 1 MiB)
+  now takes at most that much memory in each of the two processes that hold it, where it took up to twice that.
+
 ## 0.1.1
 
 - Home has a daily Digest: one page, built from Nunchiro's own records, that you read once a day. Merges your rules

@@ -889,11 +889,10 @@ impl Sessions {
                 // Seventh look: nor its answers to an agent's questions (Claude asks for the terminal's name and
                 // colours when it starts and xterm.js answers through this request): a device or mode report
                 // (`CSI ?` or `CSI >`), a DCS or an OSC string. No key sends one of these.
-                let report = text == "\x1b[I"
-                    || text == "\x1b[O"
-                    || ["\x1b[<", "\x1b[M", "\x1b[?", "\x1b[>", "\x1bP", "\x1b]"]
-                        .iter()
-                        .any(|start| text.starts_with(start));
+                let report = terminal_report(&text);
+                if report && self.report_held(&id, &text)? {
+                    return Ok(Reply::Ack);
+                }
                 // Look 11-17 v6r B6-S2-1: nor do they edit Claude's input box. A lead's terminal shown for a question
                 // sent its focus reports; marked as edited by hand, the box refused every worker's finish line and room
                 // notice (`Input::submit`), and the lead heard nothing until the user wrote to it.

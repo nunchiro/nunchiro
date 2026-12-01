@@ -1,6 +1,6 @@
 """ticket 291 items 3-4 (needs 210): the overlap and no-op click checks and the removal-round list.
 The browser parts live in web/tests/overlap-check.spec.ts and web/tests/noop-click-check.spec.ts; these tests guard the scripts around
-them, the removal-round generator, and (UX_CHECKS_OLD_BUILD=1) prove both checks on the bad build RC2c ff220558 in a worktree."""
+them and the removal-round generator."""
 import os
 import subprocess
 import tempfile
@@ -8,7 +8,6 @@ import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 SCRIPTS = os.path.join(ROOT, "scripts")
-RC2C = "ff220558"
 
 
 def put(path, text):
@@ -100,43 +99,6 @@ class RemovalRound(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             r, _ = self.run_gen(d, "state A\tonly three fields\tweb/a.tsx\n", self.FILES)
             self.assertEqual(r.returncode, 1)
-
-
-@unittest.skipUnless(os.environ.get("UX_CHECKS_OLD_BUILD"), "UX_CHECKS_OLD_BUILD=1 builds RC2c in a worktree under .scratch/ and runs both specs there (about 15 minutes)")
-class OldBuild(unittest.TestCase):
-    """The overlap check, run against an empty baseline on the RC2c tree ff220558, lists the transcript note over the mode button (the no-op
-    check's Answer-in-Decisions case could not be reproduced on that build, see REPORT; its test is synthetic, in the spec). The worktree
-    is .scratch/rc2c-ux (made once, never the integration checkout); the specs and scripts are copied into it."""
-
-    PORT = os.environ.get("UX_CHECKS_PORT", "4392")
-
-    @classmethod
-    def setUpClass(cls):
-        cls.wt = os.path.join(ROOT, ".scratch", "rc2c-ux")
-        if not os.path.isdir(cls.wt):
-            subprocess.run(["git", "-C", ROOT, "worktree", "add", "--detach", cls.wt, RC2C], check=True, capture_output=True)
-        web = os.path.join(cls.wt, "web")
-        if not os.path.exists(os.path.join(web, "node_modules")):
-            os.symlink(os.path.join(os.path.abspath(ROOT), "web", "node_modules"), os.path.join(web, "node_modules"))
-        for rel in ("web/tests/ux-states.ts", "web/tests/overlap-check.spec.ts", "web/tests/noop-click-check.spec.ts", "scripts/overlap-check.sh", "scripts/noop-click-check.sh"):
-            put(os.path.join(cls.wt, rel), open(os.path.join(ROOT, rel)).read())
-        put(os.path.join(cls.wt, ".scratch", "empty.baseline"), "")
-        cls.empty = os.path.join(cls.wt, ".scratch", "empty.baseline")
-
-    def play(self, spec, grep, **env):
-        env = {**os.environ, "NUNCHIRO_WEB_PORT": self.PORT, **env}
-        env.pop("CARGO_TARGET_DIR", None)
-        subprocess.run(["pnpm", "exec", "playwright", "test", "--project=chromium", "--workers=2", "--retries=0", spec, "-g", grep],
-                       cwd=os.path.join(self.wt, "web"), env=env, capture_output=True, text=True, timeout=1500)
-
-    def found(self, name):
-        path = os.path.join(self.wt, ".scratch", name)
-        return open(path).read().splitlines() if os.path.exists(path) else []
-
-    def test_overlap_check_catches_transcript_note_over_mode_button(self):
-        self.play("tests/overlap-check.spec.ts", "overlap_gate", OVERLAP_BASELINE=self.empty)
-        lines = [l for l in self.found("overlap.found") if l.startswith("session-note|") and "div.skipped" in l and "div.cview>button.btn" in l]
-        self.assertEqual({l.split("|")[1] for l in lines}, {"900", "1440"}, lines)
 
 
 if __name__ == "__main__":

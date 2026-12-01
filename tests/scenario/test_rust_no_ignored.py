@@ -18,10 +18,10 @@ def rust_files():
 
 
 class RustNoIgnored(unittest.TestCase):
-    def test_at_most_two_ignored(self):
+    def test_at_most_one_ignored(self):
         hits = [f"{f}:{n}" for f in rust_files() for n, l in enumerate(pathlib.Path(ROOT, f).read_text().splitlines(), 1)
                 if l.lstrip().startswith("#[ignore")]
-        self.assertLessEqual(len(hits), 2, hits)
+        self.assertLessEqual(len(hits), 1, hits)
 
     def test_every_gated_test_is_in_the_weekly_run(self):
         dry = subprocess.run(["sh", "scripts/extended-tests.sh"], cwd=ROOT, capture_output=True, text=True,

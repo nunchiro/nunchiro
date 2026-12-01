@@ -37,12 +37,16 @@ async function hintPick(page: Page, target: Locator) {
   for (const k of label) await page.keyboard.press(codeOf(k));
   await expect(page.locator('.hint')).toHaveCount(0);
 }
-/** Presses `key` until `at` holds the focused element (40 presses at most), then expects it. */
+/** Presses `key` until `at` holds the focused element (40 presses at most), expects it, and returns how many presses it took. */
 async function pressUntil(page: Page, key: string, at: string) {
   const focused = page.locator(`:is(${at}):focus`);
-  for (let i = 0; i < 40 && !(await focused.count()); i++) await page.keyboard.press(key);
+  let i = 0;
+  for (; i < 40 && !(await focused.count()); i++) await page.keyboard.press(key);
   await expect(focused).toHaveCount(1);
+  return i;
 }
+/** A step a user would take: at most this many presses of one key to reach a control. */
+const FEW = 12;
 const inside = (sel: string) => `${sel} *`;
 
 test('keyboard_walk_chat: tabs by number, a message typed and sent, the view cycled, the other session opened from the tree, where its composer takes the typing', async ({ page, chatCore }) => {
@@ -82,7 +86,7 @@ test('keyboard_walk_chat: tabs by number, a message typed and sent, the view cyc
   await prefix(page, 'KeyE');
   await expect(page.locator(`:is(${inside('.tree')}):focus`)).toHaveCount(1);
   await page.keyboard.press('Home');
-  await pressUntil(page, 'ArrowDown', `.tree button.row.wt2[data-menu-session="${other}"]`);
+  expect(await pressUntil(page, 'ArrowDown', `.tree button.row.wt2[data-menu-session="${other}"]`)).toBeLessThanOrEqual(FEW);
   await page.keyboard.press('Enter');
   await expect(page.locator(`.tab[data-tab="${other}"]`)).toHaveAttribute('aria-selected', 'true');
   await expect(chat(page, other).locator('.clist')).toHaveAttribute('aria-busy', 'false');
@@ -109,7 +113,7 @@ test('keyboard_walk_board: the Board opens by its key, Tab reaches a card, Enter
   await expect(board.locator('.wcard').first()).toBeVisible();
 
   // B2: WebKit's plain Tab skips buttons unless Full Keyboard Access is on; Option+Tab walks every control.
-  await pressUntil(app, browserName === 'webkit' ? 'Alt+Tab' : 'Tab', '.wcard');
+  expect(await pressUntil(app, browserName === 'webkit' ? 'Alt+Tab' : 'Tab', '.wcard')).toBeLessThanOrEqual(FEW);
   const card = app.locator(`.wcard[data-card="${await app.locator('.wcard:focus').getAttribute('data-card')}"]`);
   await app.keyboard.press('Enter');
   await expect(app.locator('.wdetail')).toBeVisible();
@@ -143,7 +147,7 @@ test('keyboard_walk_home: the Home lead opens from the tree, its Team view by a 
   await prefix(app, 'KeyE');
   await expect(app.locator(`:is(${inside('.tree')}):focus`)).toHaveCount(1);
   await app.keyboard.press('Home');
-  await pressUntil(app, 'ArrowDown', inside('.home-mate[data-mate="mate-chief"]'));
+  expect(await pressUntil(app, 'ArrowDown', inside('.home-mate[data-mate="mate-chief"]'))).toBeLessThanOrEqual(FEW);
   await app.keyboard.press('Enter');
   let chief = '';
   await expect.poll(() => (chief = sessions(core).find((x) => x.teammate === 'mate-chief' && x.state === 'running')?.id ?? ''), { timeout: 15_000 }).not.toBe('');
@@ -212,42 +216,49 @@ test('keyboard_walk_bots: the Bots view opens from the palette, Tab reaches a bo
   await expect(view.locator('.bot-row')).toHaveCount(2);
 
   // T2: Tab to the second bot's row.
-  await pressUntil(app, tab, '.bot-row[data-bot="mate-inbox"]');
+  expect(await pressUntil(app, tab, '.bot-row[data-bot="mate-inbox"]')).toBeLessThanOrEqual(FEW);
 
-  // T3: Enter opens the bot's page.
+  // T3: Enter opens the bot's page; its heading takes focus (the row that had it is gone).
   await app.keyboard.press('Enter');
   const bot = view.locator('[data-bot-page="mate-inbox"]');
   await expect(bot.locator('h2')).toContainText('Inbox');
+  await expect(bot.locator('h2')).toBeFocused();
 
   // T4: its SOUL, the page's own field: Tab to Edit, Enter, the field takes the typing, Tab to Save, Enter.
   await expect(bot.locator('[data-soul-edit]')).toBeVisible(); // it shows once the page has read the SOUL
-  await pressUntil(app, tab, '[data-soul-edit]');
+  expect(await pressUntil(app, tab, '[data-soul-edit]')).toBeLessThanOrEqual(FEW);
   await app.keyboard.press('Enter');
   const soul = bot.locator('[data-bot-soul] textarea');
   await expect(soul).toBeFocused();
   await app.keyboard.type('walk soul');
   await expect(soul).toHaveValue(/walk soul/);
-  await pressUntil(app, tab, '[data-bot-soul] button[type="submit"]');
+  expect(await pressUntil(app, tab, '[data-bot-soul] button[type="submit"]')).toBeLessThanOrEqual(FEW);
   await app.keyboard.press('Enter');
   await expect(soul).toHaveCount(0);
   await expect(bot.locator('pre.bot-soul')).toContainText('walk soul');
+  await expect(bot.locator('[data-soul-edit]')).toBeFocused(); // Edit, back in the form's place, holds focus
 
-  // T5: back to every bot by the page's back button, then Escape closes the view.
-  await pressUntil(app, tab, '.bot-back');
+  // T5: back to every bot by the page's back button (the shorter way, backwards), then Escape closes the view.
+  expect(await pressUntil(app, `Shift+${tab}`, '.bot-back')).toBeLessThanOrEqual(FEW);
   await app.keyboard.press('Enter');
   await expect(bot).toHaveCount(0);
   await expect(view.locator('.bot-row')).toHaveCount(2);
+  await expect(view.locator('.bot-row[data-bot="mate-inbox"]')).toBeFocused(); // the row of the bot that was open
   await app.keyboard.press('Escape');
   await expect(app.locator('.ovl')).toHaveCount(0);
   expect(await pointer(app)).toBe(0);
 });
 
-test('keyboard_walk_source: this file names no call that uses the pointer or sets focus, no helper that clicks, and no key press sent to a locator', () => {
+test('keyboard_walk_source: this file imports only known names, names no call that uses the pointer or sets focus, and sends no key press to a locator', () => {
   const source = fs.readFileSync(path.join(REPO, 'web/tests/keyboard-walk.spec.ts'), 'utf8');
+  // A new import could click or focus for the walk: every imported name is one of these.
+  const lines = [...source.matchAll(/^import\b([^;]*?)\sfrom\s/gms)];
+  expect(lines.length, 'every import line has a from').toBe(source.match(/^import\b/gm)!.length);
+  const imports = lines.flatMap((m) => m[1].split(/[\s,{}]+/).filter((n) => n && n !== 'type'));
+  expect(imports.sort()).toEqual(['fs', 'path', 'Locator', 'Page', 'openWindow', 'REPO', 'busyShell', 'append', 'chat', 'expect', 'rec', 'test', 'mates', 'sessions', 'tokenClaude'].sort());
   // Built from parts so this file does not contain the names it hunts for.
-  const calls = ['click', 'dblclick', 'hover', 'tap', 'focus', 'fill', 'check', 'selectOption', 'dragTo'].map((n) => `.${n}(`);
-  const helpers = [...['Chat', 'Seat', 'Team', 'Board'].map((n) => `open${n}`), `show${'Composer'}`];
-  const banned = [...calls, `.${'mouse'}`, `dispatch${'Event'}`, ...helpers];
+  const names = ['click', 'dblclick', 'hover', 'tap', 'focus', 'fill', 'check', 'selectOption', 'dragTo', 'clear', 'selectText', 'blur', 'setInputFiles', 'uncheck', 'setChecked'];
+  const banned = [...names.map((n) => `.${n}(`), `.${'mouse'}`, `dispatch${'Event'}`];
   expect(banned.filter((b) => source.includes(b))).toEqual([]);
   // A key press sent to a locator focuses it by script first: every press and every typed word goes to the keyboard.
   expect(source.match(/(?<!keyboard)\.(press|type|pressSequentially)\(/g)).toBeNull();

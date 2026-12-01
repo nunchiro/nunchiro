@@ -293,11 +293,13 @@
    },
    "counts": [
     {
-     "id": "agent kinds that completed a real turn in this run",
-     "Nunchiro": 0,
-     "best": 45,
-     "best_app": "Orca",
-     "source": "Orca src/shared/agent-launch/catalog/tui-agent.ts:2-46 (45 launch ids) at 00910c0495; Nunchiro: 0 until sh scripts/scenario/v1b-full.sh (Claude, Codex) and a real ACP agent turn ran in the scorecard run"
+     "id": "kinds of the standard set (Claude Code, Codex) that completed a real turn in this run",
+     "Nunchiro": [],
+     "set": ["claude", "codex"],
+     "best": 2,
+     "best_app": "standard set",
+     "source": "owner's standard set, 12-01; Nunchiro: the ids of the set whose v1b-full.sh chat rows passed in the scorecard run (none recorded yet)",
+     "note": "peer catalogue: Orca 45 launch ids, src/shared/agent-launch/catalog/tui-agent.ts:2-46 at 00910c0495; other kinds with a real turn (agent-kinds.sh) may be listed here, they do not change the score"
     }
    ]
   },

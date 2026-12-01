@@ -156,6 +156,66 @@ class Ratchets(unittest.TestCase):
             self.assertIn("src/big.rs", out, rel)
             self.git("reset", "-q", "--hard", "base")
 
+    def test_changelog_md_changes_only_in_a_fold(self):
+        self.put("CHANGELOG.md", "# Changelog\n\n## Next\n\n- Old.\n")
+        self.put("changelog.d/old.md", "- Waiting to fold.\n")
+        self.put("Cargo.toml", 'version = "0.1.1"\n')
+        self.commit("changelog")
+        self.git("tag", "-f", "base")
+        # an edit of CHANGELOG.md alone fails, and names the folder to use instead
+        self.put("CHANGELOG.md", "# Changelog\n\n## Next\n\n- Old.\n- New.\n")
+        self.commit("edit")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("changelog.d/", out)
+        # a fragment alone passes
+        self.git("reset", "-q", "--hard", "base")
+        self.put("changelog.d/new.md", "- New.\n")
+        self.commit("fragment")
+        self.assertEqual(self.check()[0], 0, self.check()[1])
+        # a fold (CHANGELOG.md, a fragment gone, the version files) passes; with a code file too, it fails
+        self.git("reset", "-q", "--hard", "base")
+        self.put("CHANGELOG.md", "# Changelog\n\n## 0.1.2\n\n- Old.\n- Waiting to fold.\n")
+        (self.dir / "changelog.d/old.md").unlink()
+        self.put("Cargo.toml", 'version = "0.1.2"\n')
+        self.commit("fold")
+        self.assertEqual(self.check()[0], 0, self.check()[1])
+        self.put("src/code.rs", "fn f() {}\n")
+        self.commit("and code")
+        self.assertEqual(self.check()[0], 1)
+
+    def test_a_version_bump_with_no_fragment_passes(self):
+        # the lines are already under "## Next" and changelog.d/ is empty: --version only renames the heading
+        self.put("CHANGELOG.md", "# Changelog\n\n## Next\n\n- Old.\n\n## 0.1.1\n\n- Older.\n")
+        self.put("Cargo.toml", 'version = "0.1.1"\n')
+        self.commit("changelog")
+        self.git("tag", "-f", "base")
+        self.put("CHANGELOG.md", "# Changelog\n\n## 0.1.2\n\n- Old.\n\n## 0.1.1\n\n- Older.\n")
+        self.put("Cargo.toml", 'version = "0.1.2"\n')
+        self.commit("bump")
+        self.assertEqual(self.check()[0], 0, self.check()[1])
+
+    def test_changelog_d_holds_only_top_level_lowercase_fragments(self):
+        # the fold reads changelog.d/*.md only: any other file there is a line that never ships
+        for rel, code in (("changelog.d/note.txt", 1), ("changelog.d/UP.MD", 1), ("changelog.d/sub/s.md", 1),
+                          ("changelog.d/Mixed-Case.md", 1), ("changelog.d/a-slug-2.md", 0), ("changelog.d/.gitkeep", 0)):
+            with self.subTest(rel):
+                self.git("reset", "-q", "--hard", "base")
+                self.put(rel, "- A line.\n")
+                self.commit("add " + rel)
+                got, out = self.check()
+                self.assertEqual(got, code, out)
+                if code:
+                    self.assertIn(rel, out)
+
+    def test_a_non_ascii_fragment_name_is_refused(self):
+        # git quotes such a name ("changelog.d/\303\251t\303\251.md") unless the diff is read with -z
+        self.put("changelog.d/été.md", "- A line.\n")
+        self.commit("non-ascii")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("changelog.d/été.md", out)
+
     def test_a_file_named_like_an_option_still_counts(self):
         self.put("web/src/-b.css", "b { color: #abc; }\n")
         self.commit("dash file")

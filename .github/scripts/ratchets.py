@@ -21,12 +21,16 @@ Exit 0 pass, 1 a ratchet failed, 2 usage or no such base commit.
 4. The total of hand-written deadlines in Rust tests (scripts/test-deadlines.py: `Instant::now() + ...`) does not rise
    above the larger of scripts/test-deadlines.baseline and the base commit's own total. New waits use the shared
    `wait_until`/`wait_for` in crates/nunchiro-core/tests/fixtures/home.rs.
+5. CHANGELOG.md changes only in a fold (scripts/changelog-fold.py): a changelog.d/ fragment deleted or a version file
+   changed, and nothing else changed outside the version files and changelog.d/. Every other change adds its line as
+   changelog.d/<slug>.md, so open pull requests no longer conflict on the same lines under "## Next". changelog.d/ holds
+   only README.md, .gitkeep and top-level lowercase <slug>.md files: the fold skips any other name.
 Not a failure: a "near limit" line for each source file the change touches (git diff against BASE_REF) within
 40 lines of its cap, and each function in such a file within 5 lines of the 100-line limit, so a change
 sees the ratchet before main moves under it.
 Self-test (no repository needed): python3 -B .github/scripts/ratchets.py --self-test
 """
-import importlib.util, io, subprocess, sys, tarfile, tempfile
+import importlib.util, io, re, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 
 SETS = ("scripts/dead-click.baseline", "scripts/noop-click.baseline", "scripts/overlap.baseline")
@@ -35,6 +39,30 @@ FNS, FN_LIMIT = "scripts/fn-sizes.baseline", 100  # scripts/fn-sizes.py
 DEADLINES = "scripts/test-deadlines.baseline"  # scripts/test-deadlines.py
 LIMIT = 2000  # scripts/file-size-ratchet.sh
 NEAR_FILE, NEAR_FN = 40, 5  # headroom that earns a "near limit" line
+# what a version pull request changes besides CHANGELOG.md and the folded fragments (as Version 0.1.1 did)
+VERSION_FILES = {"Cargo.toml", "Cargo.lock", "app/src-tauri/Cargo.toml", "app/src-tauri/Cargo.lock",
+                 "app/src-tauri/tauri.conf.json"}
+
+
+def changelog_verdict(changes):
+    """Rule 5 over `git diff -z --name-status --no-renames` rows (status, path). Returns the failures."""
+    # the fold reads changelog.d/*.md only, so any other name there (note.txt, UP.MD, sub/s.md, a non-ASCII name) is a
+    # line that never ships
+    bad = [f"{p}: a file in changelog.d/ is README.md, .gitkeep or a fragment <short-slug>.md (lowercase a-z, 0-9, "
+           "hyphens)" for s, p in changes if s != "D" and p.startswith("changelog.d/")
+           and not re.fullmatch(r"changelog\.d/(README\.md|\.gitkeep|[a-z0-9][a-z0-9-]*\.md)", p)]
+    paths = {p for _, p in changes}
+    if "CHANGELOG.md" not in paths:
+        return bad
+    folded = any(s == "D" and p.startswith("changelog.d/") and p.endswith(".md") and p != "changelog.d/README.md"
+                 for s, p in changes)
+    # a version bump with no fragment left (its lines already under "## Next") only renames the heading
+    if (folded or paths & VERSION_FILES) and not {p for p in paths - VERSION_FILES - {"CHANGELOG.md"}
+                                                  if not p.startswith("changelog.d/")}:
+        return bad
+    return bad + ["CHANGELOG.md is edited: add your line as a new file changelog.d/<short-slug>.md instead (see "
+                  "changelog.d/README.md); only the version bump folds them in (scripts/changelog-fold.py --version "
+                  "X.Y.Z)"]
 
 
 def lines(text):
@@ -130,6 +158,18 @@ def self_test():
     assert fn_verdicts(listed, base, {"big.rs::serve": 301, "big.rs::other": 150}, listed)
     assert fn_verdicts(listed, base, {"big.rs::serve": 300, "big.rs::other": 150, "n.rs::f": 101}, listed)
     assert fn_verdicts(listed, base, {"big.rs::serve": 300, "big.rs::other": 150}, listed) == []
+    # rule 5: CHANGELOG.md alone fails; a fragment passes; a fold (fragments gone, version files) passes
+    assert changelog_verdict([("M", "CHANGELOG.md")]), "changelog edited"
+    assert changelog_verdict([("A", "changelog.d/x.md"), ("M", "src/a.rs")]) == []
+    fold = [("M", "CHANGELOG.md"), ("D", "changelog.d/x.md"), ("M", "Cargo.toml"), ("M", "app/src-tauri/tauri.conf.json")]
+    assert changelog_verdict(fold) == []
+    assert changelog_verdict(fold + [("M", "src/a.rs")]), "a fold with code"
+    assert changelog_verdict([("M", "CHANGELOG.md"), ("D", "changelog.d/README.md")]), "the README is no fragment"
+    assert changelog_verdict([("M", "CHANGELOG.md"), ("M", "Cargo.toml"), ("M", "Cargo.lock")]) == [], "a bump, no fragment"
+    assert changelog_verdict([("M", "CHANGELOG.md"), ("A", "changelog.d/x.md")]), "a fragment does not make a fold"
+    for name in ("note.txt", "UP.MD", "sub/s.md", "été.md"):
+        assert changelog_verdict([("A", f"changelog.d/{name}")]), name
+    assert changelog_verdict([("A", "changelog.d/.gitkeep"), ("D", "changelog.d/note.txt")]) == []
 
 
 def read(path):
@@ -148,6 +188,11 @@ def main():
     if subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"], capture_output=True).returncode:
         print(f"ratchets: no base commit {ref} (fetch it: the checkout needs fetch-depth 0)", file=sys.stderr)
         return 2
+    merge_base = subprocess.run(["git", "merge-base", ref, "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    # -z: a non-ASCII path comes as it is, not quoted ("changelog.d/\303\251.md")
+    diff = subprocess.run(["git", "diff", "-z", "--name-status", "--no-renames", merge_base, "HEAD"],
+                          capture_output=True, text=True, check=True).stdout.split("\0")[:-1]
+    bad += changelog_verdict(list(zip(diff[0::2], diff[1::2])))
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         with tarfile.open(fileobj=io.BytesIO(subprocess.run(["git", "archive", ref], capture_output=True, check=True).stdout)) as t:

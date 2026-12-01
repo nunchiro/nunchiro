@@ -99,6 +99,9 @@ jobs:
       - run: cargo fmt --all --check
       - name: sh -n scripts/scenario/*.sh
         run: for f in scripts/scenario/*.sh; do sh -n "$f"; done
+      # Security review: SC2115 at the DMG cleanup; both release scripts stay ShellCheck clean. Here and not in the scenario
+      # suite: this Linux image has ShellCheck, the macOS image of the `web` job has none (the test skipped there).
+      - run: shellcheck --shell=sh scripts/build-release.sh scripts/supply-chain.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1, version from packageManager
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

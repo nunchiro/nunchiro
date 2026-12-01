@@ -880,7 +880,7 @@ def selftest():
     rest = dict(id=7, run_attempt=2, head_branch="b", head_sha="ab", status="completed", conclusion="success",
                 created_at="c", run_started_at="s", updated_at="u")
     got = scorecard.attempts([run_row(rest)], lambda run, n: dict(status="completed", conclusion="failure", run_started_at="s1", updated_at="u1"))
-    assert [(r["attempt"], r["conclusion"], r["startedAt"], r["headBranch"]) for r in got] == [(2, "failure", "s1", "b"), (2, "success", "s", "b")], got
+    assert [(r["attempt"], r["conclusion"], r["startedAt"], r["headBranch"]) for r in got] == [(1, "failure", "s1", "b"), (2, "success", "s", "b")], got
     assert REVERT.match("fable-revert-lead-x1")[1] == "lead-x1" and REVERT.match("revert-12-lead/x-1")[1] == "lead/x-1"
     assert not REVERT.match("lead/revert-button-3") and REVERT.match("lead-revert1145")[1] == "1145"
     pr = dict(headRefName="lead/x-1", autoMergeEnabledAt=["2026-11-26T01:10:00Z"], createdAt="2026-11-26T01:00:00Z", mergedAt="2026-11-26T02:00:00Z", mergeCommit=dict(oid="ab"),

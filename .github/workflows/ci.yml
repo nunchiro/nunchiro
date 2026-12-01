@@ -306,13 +306,14 @@ jobs:
           if [ "$ok" = true ] && git diff --quiet "$BEFORE" "$SHA" -- '*Cargo.toml' '*Cargo.lock' rust-toolchain.toml .cargo '*pnpm-lock.yaml'; then
             keys=$(gh api "repos/$REPO/actions/caches?ref=refs/heads/main&key=v0-rust-macos-&per_page=100" --jq '.actions_caches[].key' || true)
             # An old key's cache does not count: since the last change to a Rust cache key, a push run of main must
-            # have built both caches (rust-build and app passed). Not the cache's date: an edit that leaves the key as
+            # have built both caches (rust-build and app passed, or a copy of either: rust-build-2 saves the same
+            # cache when rust-build got no runner). Not the cache's date: an edit that leaves the key as
             # it was saves no new cache, and its date would then force every later push to run in full.
             last=$(git log -1 --format=%H "$SHA" -- '*Cargo.toml' '*Cargo.lock' rust-toolchain.toml .cargo)
             warm=false
             for run in $(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=push&branch=main&per_page=100" --jq '.workflow_runs[] | "\(.id):\(.head_sha)"' || true); do
               git merge-base --is-ancestor "$last" "${run#*:}" 2>/dev/null || continue
-              built=$(gh api "repos/$REPO/actions/runs/${run%%:*}/jobs" --jq '[.jobs[] | select((.name == "rust-build" or .name == "app") and .conclusion == "success")] | length' || true)
+              built=$(gh api "repos/$REPO/actions/runs/${run%%:*}/jobs" --jq '[.jobs[] | select(.conclusion == "success") | .name | sub("-[23]$"; "") | select(. == "rust-build" or . == "app")] | unique | length' || true)
               if [ "$built" = 2 ]; then warm=true; break; fi
             done
             case $keys in *v0-rust-macos-dev-*) case $keys in *v0-rust-macos-app-*) tested=$warm ;; esac ;; esac
@@ -583,17 +584,18 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
           DECIDED_AT: ${{ needs.route.outputs.decided_at }}
 
-  # A macOS job that got no runner: GitHub cancels a job it could not place after about 45 minutes, with 0 steps run and
-  # the annotation "The job was not acquired by Runner of type hosted even after multiple attempts". Without a copy that
-  # cancel failed `gate` and the queue dropped its entry (33 entries in one day of 12-01). `runner-1` reads this run's
-  # jobs and their annotations (.github/scripts/no-runner.sh, read-only token) and names the jobs that got no runner,
+  # A macOS job that got no runner: GitHub ends a job it could not place after about 45 minutes, with 0 steps run and
+  # the annotation "The job was not acquired by Runner of type hosted even after multiple attempts". Its result in
+  # `needs` is `abandoned` (the REST API says `cancelled`), also for a matrix where another partition failed, so only the
+  # per-job read of the judge can tell. Without a copy that failed `gate` and the queue dropped its entry. `runner-1`
+  # reads this run's jobs and their annotations (.github/scripts/no-runner.sh, read-only token), names the jobs that got no runner,
   # only when no job of the run failed for real; their copies (`-2`) run the same steps. `runner-2` judges the copies
   # the same way, and `-3` is the last try. `gate` needs all of them, so it reports only after the last copy is decided.
   # In-graph and not a re-run: the queue drops an entry when `gate` fails, before a `workflow_run` workflow could start,
   # and a re-run needs a token that can write to Actions.
   runner-1:
     needs: [lint, changes, rust-build, rust-test, app, web]
-    if: ${{ !cancelled() && contains(needs.*.result, 'cancelled') }}
+    if: ${{ !cancelled() && (contains(needs.*.result, 'abandoned') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -625,8 +627,8 @@ jobs:
     steps: *rust_build_steps
 
   rust-test-2:
-    needs: [watch-build, runner-1, rust-build-2]
-    if: ${{ !cancelled() && needs.runner-1.outputs.test == 'true' && (needs.rust-build-2.result == 'success' || needs.rust-build-2.result == 'skipped') }}
+    needs: [changes, watch-build, runner-1, rust-build-2]
+    if: ${{ !cancelled() && needs.runner-1.outputs.test == 'true' && needs.changes.outputs.queued != 'true' && (needs.rust-build-2.result == 'success' || needs.rust-build-2.result == 'skipped') }}
     runs-on: macos-latest
     timeout-minutes: 45
     strategy:
@@ -651,7 +653,7 @@ jobs:
 
   runner-2:
     needs: [runner-1, rust-build-2, rust-test-2, app-2, web-2]
-    if: ${{ !cancelled() && needs.runner-1.outputs.any == 'true' && contains(needs.*.result, 'cancelled') }}
+    if: ${{ !cancelled() && needs.runner-1.outputs.any == 'true' && (contains(needs.*.result, 'abandoned') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -673,8 +675,8 @@ jobs:
     steps: *rust_build_steps
 
   rust-test-3:
-    needs: [watch-build, runner-2, rust-build-3]
-    if: ${{ !cancelled() && needs.runner-2.outputs.test == 'true' && (needs.rust-build-3.result == 'success' || needs.rust-build-3.result == 'skipped') }}
+    needs: [changes, watch-build, runner-2, rust-build-3]
+    if: ${{ !cancelled() && needs.runner-2.outputs.test == 'true' && needs.changes.outputs.queued != 'true' && (needs.rust-build-3.result == 'success' || needs.rust-build-3.result == 'skipped') }}
     runs-on: macos-latest
     timeout-minutes: 45
     strategy:
@@ -710,7 +712,7 @@ jobs:
   # that lands, and its run of this check is required. On a push to main every macOS job may be skipped when `changes`
   # said `tested`: the merge queue's passed run of this same commit. After that pass (`queued`) `rust-test` may be skipped
   # on a push even when a cache key changed, and `web` when pnpm-lock.yaml did not (`web_repeat`).
-  # A macOS job that got no runner: `rust-build`, `rust-test`, `app` or `web` may be cancelled (`rust-test` also skipped,
+  # A macOS job that got no runner: `rust-build`, `rust-test`, `app` or `web` may be abandoned or cancelled (`rust-test` also skipped,
   # when its build got none) only when `runner-1` named that very job and its copy `-2` passed, or `runner-2` named the
   # copy too and `-3` passed. The judges and the copies pass with any result: each is judged through the job it stands in
   # for, so a copy that fails, is cancelled or never runs leaves that job red.
@@ -735,7 +737,7 @@ jobs:
             or .key == "route" or .key == "watch-build" or .key == "watch-web"
             or .key == "runner-1" or .key == "runner-2" or (.key | test("^(rust-build|rust-test|app|web)-[23]$"))
             or (($slot[.key] // "") as $s | $s != "" and $r1[$s] == "true"
-              and (.value.result == "cancelled" or (.key == "rust-test" and .value.result == "skipped"))
+              and (.value.result == "abandoned" or .value.result == "cancelled" or (.key == "rust-test" and .value.result == "skipped"))
               and ($n[.key + "-2"].result == "success" or ($r2[$s] == "true" and $n[.key + "-3"].result == "success")))
             or (.key == "rust-build" and .value.result == "skipped" and $macbuild == "ok")
             or (.key == "web" and .value.result == "skipped" and $macweb == "ok")

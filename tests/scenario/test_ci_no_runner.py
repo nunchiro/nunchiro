@@ -109,6 +109,14 @@ class NoRunner(unittest.TestCase):
                                     job("route", "cancelled", 1)]
         self.assertEqual(self.judge(jobs), {**self.NONE, "web": "true", "any": "true"})
 
+    def test_a_real_run_where_one_partition_failed_and_one_got_no_runner(self):
+        # run 46454093560 as the jobs API lists it (gate had not run yet when a judge would read): `needs` gave rust-test
+        # `abandoned` for the matrix, hiding partition 1's failure; only this per-job read sees it, so nothing runs again
+        jobs = [job("changes", "success", 9), job("lint", "success", 19), job("rust-build", "success", 17),
+                job("web", "success", 20), job("app", "cancelled"), job("rust-test (1)", "failure", 10),
+                job("rust-test (2)", "cancelled")]
+        self.assertEqual(self.judge(jobs), self.NONE)
+
     def test_a_job_still_running_is_not_judged(self):
         jobs = self.green()[:-1] + [job("web", "cancelled"), job("gate", None, 0, status="queued")]
         self.assertEqual(self.judge(jobs), {**self.NONE, "web": "true", "any": "true"})

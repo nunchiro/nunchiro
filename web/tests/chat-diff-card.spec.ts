@@ -222,6 +222,43 @@ test2('N14-S3-1: a message the core holds behind a permission shows as held, and
   expect(await answers(page)).toEqual([]);
 });
 
+// The core files a Bash prompt twice: its drawn dialog first (screen only), then, ms later, its PermissionRequest hook under
+// a new id. N14-S3-1 above failed 1 run in 4 when the strip grew under the pointer the tab click left there: the held line
+// read "answered in the terminal or gone" and the waiting prompt sat as "new 1". The held line follows the prompt to its
+// new id, as a focused card does. The snapshots carry the set item, in that order.
+test2('strip_hover_follows_refile: with the pointer on the strip, a dialog taken over by its hook keeps its line', async ({ page, cc }) => {
+  const s = cc.card();
+  let item: Record<string, unknown> | null = null;
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => {
+      const msg = typeof m === 'string' && item ? JSON.parse(m) : null;
+      if (msg?.event !== 'snapshot') return ws.send(m);
+      for (const x of msg.sessions ?? []) if (x.id === s.id) x.pending = [item];
+      ws.send(JSON.stringify(msg));
+    });
+  });
+  await openChat(page, s.id);
+  const ask = { session_id: s.id, scope: 'main', kind: 'permission', actionable: true, reconciled: false, risky: false };
+  const dialog = ' Bash command\n   make deploy\n Do you want to proceed?\n > 1. Yes\n   2. No\n\n Esc to cancel\n';
+  const yesNo = [{ label: 'Yes', keys: ['1', 'enter'], changes_settings: false }, { label: 'No', keys: ['2', 'enter'], changes_settings: false }];
+  item = { ...ask, id: 'refile-1', text: dialog, screen_text: dialog, choices: yesNo, sources: ['screen'], observed_at: Date.now() };
+  // A finished turn changes the session (completion_seq), so the core sends a snapshot, which carries the set item.
+  const turn = async (n: number) => {
+    cc.cli('session', 'send-text', s.id, 'STOP\r');
+    await expect.poll(() => cc.cli('snapshot', '--json').sessions.find((x: { id: string }) => x.id === s.id).completion_seq).toBe(n);
+  };
+  await turn(1);
+  await expect(strip(page)).toHaveAttribute('data-item', 'refile-1');
+  await strip(page).hover();
+  item = { ...ask, id: 'refile-2', text: '{"command":"make deploy"}', choices: [], sources: ['hook'], observed_at: Date.now() };
+  await turn(2);
+  await expect(strip(page)).toHaveAttribute('data-item', 'refile-2');
+  await expect(page.locator('#waiting-strip .qcard.gone')).toHaveCount(0);
+  await expect(page.locator('#waiting-strip .qnew')).toHaveText('');
+});
+
 /** What the core told the fake's PermissionRequest hook (the last answer). */
 const hookOut = (cc: CardCore) => fs.readdirSync(cc.home).filter((f) => /^hook-.*\.out$/.test(f)).map((f) => fs.readFileSync(path.join(cc.home, f), 'utf8')).join('\n');
 

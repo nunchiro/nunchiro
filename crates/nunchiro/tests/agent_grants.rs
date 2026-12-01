@@ -520,6 +520,19 @@ fn dialogs_refuse_prompt_and_persistent_keys_but_accept_logged_escape() {
         "delivered"
     );
 }
+/// Whether a regular file under `dir` holds `needle`.
+fn any_file_holds(dir: &std::path::Path, needle: &str) -> bool {
+    fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+        let p = e.path();
+        match fs::symlink_metadata(&p) {
+            Ok(m) if m.is_dir() => any_file_holds(&p, needle),
+            Ok(m) if m.is_file() => {
+                fs::read(&p).is_ok_and(|b| String::from_utf8_lossy(&b).contains(needle))
+            }
+            _ => false,
+        }
+    })
+}
 /// Ticket 1190: Claude's own folder-trust question, whose card offers Yes to the owner's window only. An agent's Yes
 /// keys and its Yes answer are refused, and so is the Yes of the owner's token on the socket; none types a key. The
 /// agent's Esc passes and is logged.
@@ -558,6 +571,8 @@ fn an_agent_cannot_trust_a_folder_and_its_escape_is_logged() {
     };
     assert!(!typed(&h), "a refused Yes typed a key");
     assert_eq!(h.snapshot(&token, &id)["pending"][0]["id"], item["id"]);
+    // No folder is trusted ahead of time: the core wrote Claude's trust mark nowhere (its config folder is in this home).
+    assert!(!any_file_holds(&h.home, "hasTrustDialogAccepted"));
     assert!(
         h.cli(Some(&token), &["agent", "send-keys", &id, "esc"])
             .status

@@ -77,6 +77,31 @@ test('faces_header_only (1168): the tree has no face, the lead\'s header has one
   await expect(app.locator('.tree .face')).toHaveCount(0);
 });
 
+test('bot_removed_while_open: a bot removed while its page shows leaves the list with focus on its first row, not on the page body', async ({ app, core }) => {
+  // The removal goes to the core over the window's own connection, as another window's Remove would.
+  let send = (_: object) => {};
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    send = (request) => server.send(JSON.stringify({ id: 999_999, request }));
+  });
+  tokenClaude(core);
+  const project = core.project('alpha');
+  mates(core, [
+    { id: 'bot-mina', name: 'Mina', lead: true },
+    { id: 'bot-ori', name: 'Ori' },
+    { id: 'bot-bom', name: 'Bom' },
+  ]);
+  await openWindow(app, {}, core);
+  const view = await openBots(app);
+  await view.locator('.bot-row[data-bot="bot-ori"]').click();
+  await expect(app.locator('[data-bot-page="bot-ori"] h2')).toBeFocused();
+  send({ op: 'team_remove', id: 'bot-ori' });
+  core.shell(project, 'nudge'); // a new session makes the window read the team again
+  await expect(app.locator('[data-bot-page]')).toHaveCount(0);
+  await expect(app.locator('.bot-row')).toHaveCount(2);
+  await expect(app.locator('.bot-row').first()).toBeFocused();
+});
+
 // 9
 test('bots_view_default_screen (1168): two groups, no level words, the Models fold is closed, and SOUL.md is read and edited', async ({ app, core }) => {
   await office(app, core);

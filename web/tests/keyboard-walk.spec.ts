@@ -259,6 +259,12 @@ test('keyboard_walk_bots: the Bots view opens from the palette, Tab reaches a bo
   await expect(bot).toHaveCount(0);
   await expect(view.locator('.bot-row')).toHaveCount(2);
   await expect(view.locator('.bot-row[data-bot="mate-inbox"]')).toBeFocused(); // the row of the bot that was open
+
+  // T6: the list's last fold (Memory, after Models and limits) by Tab; Enter opens it.
+  const fold = view.locator('[data-bots-memory]');
+  expect(await pressUntil(app, tab, '[data-bots-memory] > summary')).toBeLessThanOrEqual(FEW);
+  await app.keyboard.press('Enter');
+  await expect(fold.locator('[role="region"]')).toBeVisible();
   await app.keyboard.press('Escape');
   await expect(app.locator('.ovl')).toHaveCount(0);
   expect(await pointer(app)).toBe(0);

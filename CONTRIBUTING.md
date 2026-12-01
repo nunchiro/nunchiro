@@ -26,7 +26,8 @@ review time is the limit: a small pull request with a clear reason gets in faste
   a flaky test includes the failure counts from `scripts/load-flake.sh` for that test binary before and after the fix
   (same runs, burners and threads).
 - **Keep files within their size limits** (`scripts/file-size-ratchet.sh`) and do not raise a ratchet baseline to make
-  a check pass.
+  a check pass. `git config core.hooksPath .githooks` runs the CI ratchets against the newest main before each push; the hook
+  only warns and never blocks a push. A clone with core.hooksPath already set to .githooks runs it at once.
 
 ## What happens next
 

@@ -37,9 +37,11 @@ permissions:
 # A new push to a pull request cancels its older run, and so does the run a new label starts (the `ready-ci` label makes
 # it ready; auto-merge starts no run, so it cancels none); merge-queue and main runs are never cancelled (T3 Code ci.yml:12-14).
 # The group of a main run is its commit: in one group per branch GitHub keeps one waiting run and cancels the one that
-# waited before it, so two landings during a run would leave a main tip untested.
+# waited before it, so two landings during a run would leave a main tip untested. The event is part of that key: a main
+# tip is the very commit of its merge-queue run, and a queue run stays open while a MacBook job of it waits to be picked
+# up (for hours when the MacBook is away), which in one group would hold main's run that long.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -494,7 +496,7 @@ jobs:
 
   # The switch QUEUE_MAC_JOBS, merge-queue runs only: the jobs it names are offered to the MacBook, and `decided_at`
   # starts the watchers' clocks. No token and no question whether the MacBook is there: an offline or busy MacBook costs
-  # the job its watcher's 180 s, then it runs on macos-latest.
+  # the job its watcher's 180 s (seen at the watcher's next read, at most 60 s later), then it runs on macos-latest.
   route:
     if: github.event_name == 'merge_group' && vars.QUEUE_MAC_JOBS != '' && vars.QUEUE_MAC_JOBS != 'off'
     runs-on: ubuntu-latest
@@ -531,7 +533,7 @@ jobs:
     timeout-minutes: 30
     steps: *web_steps
 
-  # One watcher per MacBook job, on a GitHub-hosted Linux runner: `ok` only when that job finished green with its
+  # One watcher per MacBook job, on a GitHub-hosted Linux runner, reading once a minute: `ok` only when that job finished green with its
   # `mac-done` step; `fallback` when it was not picked up 180 s after the decision, ended any other way, ran past the
   # cap (25 and 30 minutes) or could not be read. Anything but `ok`, a failed or stopped watcher included, runs the
   # hosted job.

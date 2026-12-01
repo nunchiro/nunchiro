@@ -110,7 +110,40 @@ class Wired(unittest.TestCase):
     @staticmethod
     def cond(job):
         """A job's `if`, on one line."""
-        return " ".join(re.search(r"\n    if: (?:>-\n)?(.*(?:\n      .*)*)", job).group(1).split())
+        return " ".join(re.search(r"\n    if: (?:>-\n)?(.*(?:\n      .*)*)", "\n" + job).group(1).split())
+
+    def test_the_switch_changes_only_what_it_must_in_the_hosted_jobs(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        # the conditions from before the switch, between the two new terms
+        build = ("needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true'"
+                 " && needs.changes.outputs.web_only != 'true' && needs.changes.outputs.tested != 'true'")
+        web = ("(needs.changes.outputs.ready == 'true' || needs.changes.outputs.web == 'true')"
+               " && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.tested != 'true'")
+        self.assertEqual(self.cond(self.job("rust-build")), f"!cancelled() && {build} && needs.watch-build.outputs.result != 'ok'")
+        self.assertEqual(self.cond(self.job("web")), f"!cancelled() && {web} && needs.watch-web.outputs.result != 'ok'")
+        # unset or `off`: no routing job, so no MacBook job and no watcher
+        self.assertEqual(self.cond(self.job("route")),
+                         "github.event_name == 'merge_group' && vars.QUEUE_MAC_JOBS != '' && vars.QUEUE_MAC_JOBS != 'off'")
+        # every job, the MacBook's included, has a read-only token unless it asks for more; only reads are asked for
+        self.assertIn("\npermissions:\n  contents: read\n\n", ci)
+        self.assertEqual(set(re.findall(r"^      [a-z-]+: (\w+)(?: #.*)?$", "".join(
+            re.findall(r"^    permissions:\n((?:      .*\n)+)", ci, re.M)), re.M)), {"read"})
+        # a main tip is the commit of its queue run, which a waiting MacBook job keeps open: not one group, or main waits
+        self.assertIn("\nconcurrency:\n  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name,"
+                      " github.sha) }}\n  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", ci)
+
+    def test_a_watcher_gives_up_before_its_own_time_limit(self):
+        for slot, (job, minutes) in {"build": ("rust-build-mac", 25), "web": ("web-mac", 30)}.items():
+            watcher = self.job(f"watch-{slot}")
+            pickup, cap = re.search(rf"\n        run: \.github/scripts/mac-watch\.sh {job} (\d+) (\d+)\n", watcher).groups()
+            limit = int(re.search(r"^    timeout-minutes: (\d+)$", watcher, re.M).group(1))
+            # stopped by its limit it would write nothing; one more read and a slow start must fit below it
+            self.assertLessEqual(int(cap) + 120, limit * 60, slot)
+            self.assertEqual(int(cap), minutes * 60, slot)
+            self.assertIn(f"\n    timeout-minutes: {minutes}\n", self.job(job))
+            # the MacBook job stops itself (150 s) before its watcher starts the hosted job (180 s)
+            self.assertEqual(pickup, "180", slot)
+            self.assertIn("-le 150 ]", self.steps(self.job(self.MAC[job][1]))[1])
 
     def test_only_the_two_merge_queue_twins_run_on_the_macbook(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()

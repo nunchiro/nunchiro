@@ -140,6 +140,10 @@ class Watch(Scripts):
         self.assertEqual(self.watch("ERR", "ERR", "ERR", "ERR", job("in_progress"), "ERR", "ERR", "ERR", "ERR", GREEN), "ok")
         self.assertEqual(len(self.calls()), 10)
 
+    def test_it_reads_once_a_minute(self):
+        # the default token's 1,000 requests an hour are the whole repository's
+        self.assertIn('\n    sleep "${MAC_WATCH_INTERVAL:-60}"\n', (ROOT / ".github/scripts/mac-watch.sh").read_text())
+
     def test_no_decision_time_falls_back(self):
         # the deadlines count from it, and it goes into shell arithmetic: digits only
         for decided in ("", "soon", "1; touch x", "a[$(touch x)]"):

@@ -7,7 +7,8 @@
 # the decision, or when 5 reads in a row failed or did not list the job. A watcher that is stopped writes nothing,
 # which the hosted job also reads as "not ok".
 # Env: GH_TOKEN (actions: read), REPO, RUN_ID, ATTEMPT, DECIDED_AT (seconds, from `route`), MAC_WATCH_INTERVAL
-# (seconds between reads, default 20; the tests set 0).
+# (seconds between reads, default 60; the tests set 0). 60, not less: the 1,000 requests an hour of the run's token are
+# shared by every run of the repository. A waiting job past its 180 s is so seen at the next read, at most 60 s later.
 job=${1:-}
 pickup=${2:-}
 cap=${3:-}
@@ -46,7 +47,7 @@ case ${DECIDED_AT:-} in '' | *[!0-9]*) ;; *)
     if ! [ "$age" -le "$cap" ] 2>/dev/null; then break; fi
     why="$job not picked up $age s after the decision"
     if [ "$state" = waiting ] && ! [ "$age" -le "$pickup" ] 2>/dev/null; then break; fi
-    sleep "${MAC_WATCH_INTERVAL:-20}"
+    sleep "${MAC_WATCH_INTERVAL:-60}"
   done
   ;;
 esac

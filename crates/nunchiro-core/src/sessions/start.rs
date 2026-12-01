@@ -203,6 +203,7 @@ impl Sessions {
             launch
                 .home_mode
                 .filter(|_| launch.start.kind == AgentKind::Claude),
+            launch.no_mcp,
             launch.owner || launch.owner_terminal, // ticket 1008 round 2
             launch.ultracode,
             launch.codex_asked.as_ref(),
@@ -212,10 +213,7 @@ impl Sessions {
             self.merge_yes_on_resume(&session.id);
         }
         // Look 11-17 v3 P5: a resume knows its mode before Claude draws its footer.
-        self.entry(&session.id)?.meta.ran_mode = launch.ran_mode.clone();
-        // Kept on the row, so a resume, a restart and a turnover start it with no MCP server again.
-        self.entry(&session.id)?.meta.no_mcp = launch.no_mcp;
-        // Ticket 991 (B6 chip): Codex draws no footer to read it from again, so it is stored now.
+        self.entry(&session.id)?.meta.ran_mode = launch.ran_mode.clone(); // Ticket 991 (B6 chip): Codex draws no footer to read it from again, so it is stored now.
         if launch.start.kind == AgentKind::Codex && launch.ran_mode.is_some() {
             if let Err(e) = self.save() {
                 eprintln!("start {}: permission mode not saved: {e}", session.id);

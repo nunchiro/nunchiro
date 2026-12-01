@@ -531,6 +531,30 @@ impl Launch {
                 }
                 self.permission.extend(mode);
             }
+            // A start that is not the owner's (a lead's resume) names Claude's mode too: the one the session last
+            // showed when it is manual, Accept edits or plan, else manual. Never Claude's own default, never Skip.
+            let named =
+                |a: &String| a == "--permission-mode" || a.starts_with("--permission-mode=");
+            if self.start.kind == AgentKind::Claude
+                && !self.owner
+                && ![
+                    &self.permission[..],
+                    &self.approved_args[..],
+                    &self.start.args[..],
+                ]
+                .concat()
+                .iter()
+                .any(named)
+            {
+                let (mode, shown) = match self.ran_mode.as_deref() {
+                    Some("accept edits") => ("acceptEdits", "accept edits"),
+                    Some("plan") => ("plan", "plan"),
+                    _ => ("manual", "manual"),
+                };
+                self.permission
+                    .extend(["--permission-mode".into(), mode.into()]);
+                self.ran_mode = Some(shown.into());
+            }
         }
         self.read_codex_sandbox();
         self.ask_codex()?;

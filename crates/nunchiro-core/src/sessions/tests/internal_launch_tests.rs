@@ -318,6 +318,24 @@ fn an_internal_session_keeps_its_flags_on_every_relaunch() {
             true,
             &prepared(resume.owner_start()).0,
         );
+        // Review finding F4: a lead's resume (not the owner's) names Claude's mode too, never Claude's own default.
+        let lead = core.launch(start(kind, vec![], Some(&conversation), None));
+        note(
+            format!("{kind:?} lead resume"),
+            kind,
+            false,
+            &prepared(lead).0,
+        );
+        if kind == AgentKind::Claude {
+            // A session last seen in Skip permissions comes back manual on a lead's resume.
+            core.entries.get_mut(&id).unwrap().meta.ran_mode = Some("bypass permissions".into());
+            let lead = prepared(core.launch(start(kind, vec![], Some(&conversation), None))).0;
+            assert!(
+                lead.windows(2)
+                    .any(|w| w == ["--permission-mode", "manual"]),
+                "{lead:?}"
+            );
+        }
         let replaced = core.launch_args(&id).unwrap();
         note(
             format!("{kind:?} turnover"),
@@ -374,81 +392,188 @@ const SHELL: Site = Own("a shell tab, no agent");
 const ACP: Site = Own("an ACP agent the owner added");
 const HANDOFF: Site = Own("the owner's continue in another agent");
 
-/// Every site, by file and in line order. A new or moved site fails `every_start_site_is_listed` until it is listed here.
-const SITES: &[(&str, &[Site])] = &[
-    ("accounts.rs", &[SHELL, SHELL]),
-    ("acp/add.rs", &[ACP, ACP]),
-    ("advance.rs", &[In(READ_ONLY_SEAT)]),
-    ("agent_canary/turn.rs", &[In(CanaryTurn), In(CanaryTurn)]),
-    ("git_providers.rs", &[SHELL, SHELL]),
+const RESTART: Site = Own("a restart: keeps Session::no_mcp");
+
+/// Every site, by file and its code line. A new site, or a changed line, fails `every_start_site_is_listed` until it is
+/// listed here again, so a person reads it.
+const SITES: &[(&str, &str, Site)] = &[
+    ("accounts.rs", r#"let start = StartSession {"#, SHELL),
+    ("accounts.rs", r#"sessions.launch(start)"#, SHELL),
+    (
+        "accounts.rs",
+        r#"sessions.launch_account(start, variable(agent), folder.to_path_buf())"#,
+        Own("a sign-in tab on an account: a shell"),
+    ),
+    ("acp/add.rs", r#"let start = StartSession {"#, ACP),
+    (
+        "acp/add.rs",
+        r#"let launch = lock()?.launch_as(None, start, false)?;"#,
+        ACP,
+    ),
+    (
+        "advance.rs",
+        r#".launch_as(Some(&caller), session, false)"#,
+        In(READ_ONLY_SEAT),
+    ),
+    (
+        "agent_canary/turn.rs",
+        r#"let launch = lock(registry)?.launch_as(None, start, false)?;"#,
+        In(CanaryTurn),
+    ),
+    ("agent_canary/turn.rs", r#"StartSession {"#, In(CanaryTurn)),
+    (
+        "codex_sandbox.rs",
+        r#"Launch {"#,
+        Own("codex_sandbox's own Launch: Codex arguments read, nothing starts"),
+    ),
+    ("git_providers.rs", r#"let start = StartSession {"#, SHELL),
+    ("git_providers.rs", r#".launch(start)"#, SHELL),
     (
         "http/answer.rs",
-        &[Own("the window's Start: the owner's own launch")],
+        r#".launch(session.clone())"#,
+        Own("the window's Start: the owner's own launch"),
     ),
-    ("ledger/staff.rs", &[In(READ_ONLY_SEAT)]),
+    (
+        "ledger/staff.rs",
+        r#"session: crate::api::StartSession {"#,
+        In(READ_ONLY_SEAT),
+    ),
     (
         "machines.rs",
-        &[Own("a start forwarded from another Mac: checked there")],
+        r#".launch_as(Some(&caller), session, true)?"#,
+        Own("a start forwarded from another Mac: checked there"),
     ),
     (
         "schedule/mod.rs",
-        &[
-            Own("a scheduled run: the user's own launch"),
-            Own("a scheduled run"),
-        ],
+        r#"StartSession {"#,
+        Own("a scheduled run: the user's own launch"),
     ),
-    ("scrollback_edit.rs", &[SHELL, SHELL]),
-    // Request::Start: the window's and a session's own starts; a side chat among them gets its flags in `prepare`.
-    ("server.rs", &[In(SideChat)]),
-    ("server/worktree_op.rs", &[SHELL]),
+    (
+        "schedule/mod.rs",
+        r#"sessions.launch_as(None, session.clone(), false)?"#,
+        Own("a scheduled run"),
+    ),
+    ("scrollback_edit.rs", r#"let start = StartSession {"#, SHELL),
+    (
+        "scrollback_edit.rs",
+        r#"let launch = lock()?.launch(start).owner_terminal();"#,
+        SHELL,
+    ),
+    (
+        "server.rs",
+        r#".launch_as(caller, session.clone(), false)?"#,
+        In(SideChat),
+    ),
+    (
+        "server/worktree_op.rs",
+        r#"sessions.launch(StartSession {"#,
+        SHELL,
+    ),
     (
         "sessions/account_use.rs",
-        &[Own("launch_account: a sign-in tab's launch")],
+        r#"let mut launch = self.launch(start);"#,
+        Own("launch_account itself"),
     ),
     (
         "sessions/claude_modes.rs",
-        &[Own("a restart: keeps Session::no_mcp")],
+        r#"let mut launch = Launch {"#,
+        RESTART,
     ),
-    ("sessions/handoff.rs", &[HANDOFF, HANDOFF, HANDOFF, HANDOFF]),
-    ("sessions/handoff_acp.rs", &[ACP]),
+    (
+        "sessions/claude_modes.rs",
+        r#"start: StartSession {"#,
+        RESTART,
+    ),
+    ("sessions/handoff_acp.rs", r#".launch(StartSession {"#, ACP),
+    (
+        "sessions/handoff.rs",
+        r#"let start = StartSession {"#,
+        HANDOFF,
+    ),
+    (
+        "sessions/handoff.rs",
+        r#"Err(Box::new(self.launch(start).owner_start())),"#,
+        HANDOFF,
+    ),
+    (
+        "sessions/handoff.rs",
+        r#"let start = StartSession {"#,
+        HANDOFF,
+    ),
+    (
+        "sessions/handoff.rs",
+        r#"let mut launch = self.launch(start).owner_start();"#,
+        HANDOFF,
+    ),
     (
         "sessions/seats.rs",
-        &[Own("a schedule's new teammate seat: the user's own launch")],
+        r#"self.launch_as(None, start.clone(), false)"#,
+        Own("a schedule's new teammate seat: the user's own launch"),
     ),
     (
         "sessions/spawn.rs",
-        &[Own(
-            "a resume's read-only arguments put back: keeps Session::no_mcp",
-        )],
+        r#"let restored = put_back.then(|| StartSession {"#,
+        Own("a resume's read-only arguments put back: keeps Session::no_mcp"),
     ),
-    ("sessions/start.rs", &[Own("launch_as itself")]),
+    (
+        "sessions/start.rs",
+        r#"Launch {"#,
+        Own("Sessions::launch: the record every launch starts from"),
+    ),
+    (
+        "sessions/start.rs",
+        r#"let mut launch = self.launch(start);"#,
+        Own("launch_as itself"),
+    ),
     (
         "team.rs",
-        &[
-            Own("a lead opened from the Team view: the user's own launch"),
-            Own("a lead opened by the window"),
-            Own("a lead opened by a lead the user started"),
-            Own("a new conversation for a teammate: the user's own"),
-        ],
+        r#"let mut start = crate::api::StartSession {"#,
+        Own("a lead opened from the Team view: the user's own launch"),
+    ),
+    (
+        "team.rs",
+        r#".launch_as(None, start.clone(), false)?"#,
+        Own("a lead opened by the window"),
+    ),
+    (
+        "team.rs",
+        r#"Opener::Schedule(..) => sessions.scheduled_launch(mate.project.as_deref(), &start)?,"#,
+        Own("a schedule's run of a teammate: the user's own launch"),
+    ),
+    (
+        "team.rs",
+        r#"Opener::Lead(caller) => sessions.launch_as(Some(caller), start.clone(), false)?,"#,
+        Own("a lead opened by a lead the user started"),
+    ),
+    (
+        "team.rs",
+        r#"let start = crate::api::StartSession {"#,
+        Own("a new conversation for a teammate: the user's own"),
     ),
     (
         "team/turnover.rs",
-        &[Own(
-            "a coordinator's turnover: repeats launch_args, NO_MCP_ARG included",
-        )],
+        r#"crate::api::StartSession {"#,
+        Own("a coordinator's turnover: repeats launch_args, NO_MCP_ARG included"),
+    ),
+    ("widgets/act.rs", r#"StartSession {"#, In(WidgetAct)),
+    (
+        "widgets/act.rs",
+        r#"let launch = lock()?.launch(act_start(home, kind, &project.dir, &name));"#,
+        In(WidgetAct),
     ),
     (
         "widgets/act.rs",
-        &[In(WidgetAct), In(WidgetAct), In(WidgetAct)],
+        r#"let launch = lock()?.launch(act_start(home, kind, &project.dir, &name));"#,
+        In(WidgetAct),
     ),
-    ("worktree_setup.rs", &[SHELL]),
+    ("worktree_setup.rs", r#".launch(StartSession {"#, SHELL),
 ];
 
 /// Review finding F2: the launch list is complete. Every `StartSession {`, `launch_as(` and `.launch(` outside the tests
 /// (a signature line and a comment excepted) is in `SITES`, as `process.rs` checks `Command::new`.
 #[test]
 fn every_start_site_is_listed() {
-    fn walk(root: &Path, dir: &Path, found: &mut BTreeMap<String, Vec<String>>) {
+    fn walk(root: &Path, dir: &Path, found: &mut Vec<(String, String)>) {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -469,14 +594,27 @@ fn every_start_site_is_listed() {
             let text = fs::read_to_string(&path).unwrap();
             // A test module runs from `#[cfg(test)]` + `mod x {` to the closing brace at the same indent.
             let (mut end, mut before) = (None, "");
-            for (n, line) in text.lines().enumerate() {
+            for line in text.lines() {
                 let code = line.trim_start();
                 let indent = &line[..line.len() - code.len()];
                 if end.is_none() {
                     let literal = code.contains("StartSession {")
                         && !code.contains("struct StartSession")
                         && !code.starts_with("let StartSession");
-                    let site = literal || code.contains("launch_as(") || code.contains(".launch(");
+                    // `Launch {`: a launch record built by hand (a restart), past `prepare`.
+                    let record = (code.starts_with("Launch {") || code.contains(" Launch {"))
+                        && !code.contains("struct Launch")
+                        && !code.starts_with("impl ");
+                    let site = literal
+                        || record
+                        || [
+                            "launch_as(",
+                            ".launch(",
+                            "scheduled_launch(",
+                            "launch_account(",
+                        ]
+                        .iter()
+                        .any(|p| code.contains(p));
                     if before == "#[cfg(test)]" && code.contains("mod ") && code.ends_with('{') {
                         end = Some(format!("{indent}}}"));
                     } else if site
@@ -484,10 +622,7 @@ fn every_start_site_is_listed() {
                         && !code.contains("fn ")
                         && !code.contains("-> ")
                     {
-                        found
-                            .entry(file.clone())
-                            .or_default()
-                            .push(format!("{}: {code}", n + 1));
+                        found.push((file.clone(), code.to_string()));
                     }
                 } else if end.as_deref() == Some(line) {
                     end = None;
@@ -497,16 +632,18 @@ fn every_start_site_is_listed() {
         }
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut found = BTreeMap::new();
+    let mut found = vec![];
     walk(&root, &root, &mut found);
-    let listed: BTreeMap<&str, usize> = SITES.iter().map(|(f, s)| (*f, s.len())).collect();
-    let wrong: Vec<_> = found
+    found.sort();
+    let mut listed: Vec<_> = SITES
         .iter()
-        .filter(|(file, at)| listed.get(file.as_str()) != Some(&at.len()))
+        .map(|(f, code, _)| (f.to_string(), code.to_string()))
         .collect();
-    let gone: Vec<_> = listed.keys().filter(|f| !found.contains_key(**f)).collect();
+    listed.sort();
+    let new: Vec<_> = found.iter().filter(|s| !listed.contains(s)).collect();
+    let gone: Vec<_> = listed.iter().filter(|s| !found.contains(s)).collect();
     assert!(
-        wrong.is_empty() && gone.is_empty(),
-        "list each site in SITES as Internal or the user's own launch: {wrong:#?}; listed but gone: {gone:?}"
+        found == listed,
+        "list each site in SITES as Internal or the user's own launch; not listed: {new:#?}; listed but gone: {gone:#?}"
     );
 }

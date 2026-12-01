@@ -2,6 +2,11 @@
 
 What changed for people who use Nunchiro. Newest first. Nunchiro is in development; expect breaking changes.
 
+## Next
+
+- A Claude session that Claude Code compacts while it waits at its prompt no longer shows as working until its next
+  message.
+
 ## 0.1.1
 
 - Home has a daily Digest: one page, built from Nunchiro's own records, that you read once a day. Merges your rules

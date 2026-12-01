@@ -13,6 +13,7 @@ What changed for people who use Nunchiro. Newest first. Nunchiro is in developme
   under 4.5:1).
 - A new trigger's form keeps each field's note under the field instead of squeezing it into the label column, and a
   bot's Memory tab draws its Night tidy choice (Follow, On, Off) as the same switch row as the rest of Settings. History's empty hint is readable (it was under 4.5:1).
+- Nunchiro does less work while sessions are idle: it no longer re-reads an idle session's sub-agents every 5 seconds.
 
 ## 0.1.1
 

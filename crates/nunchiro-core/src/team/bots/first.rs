@@ -201,6 +201,11 @@ impl Team {
         job: &str,
         why: &str,
     ) -> Result<(String, String, String, String), String> {
+        // Refused, not dropped, and before `line` cleans anything: the yes puts the job into the new bot's brief,
+        // which another agent reads, so the bot hears why and nothing is stored. A line break or a tab passes.
+        for text in [name, job, why] {
+            crate::sessions::schedules::shown_as_stored(text)?;
+        }
         let why = line(why, 300);
         if why.is_empty() {
             return Err("say why in a line: what you counted (--why)".into());

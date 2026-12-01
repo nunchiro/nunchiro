@@ -434,7 +434,33 @@ fn a_bot_offers_a_new_bot_and_nothing_is_made_before_the_owners_yes() {
                 .unwrap_err()
                 .contains("only a bot")
         );
+        // Refused, not cleaned: a name, a job or a why with a character the card would not show (a variation selector
+        // here). The job goes into the new bot's brief, which another agent reads.
+        let written = |name: &str, job: &str, why: &str| -> Request {
+            serde_json::from_value(json!({"op": "bot_offer", "name": name, "job": job, "why": why}))
+                .expect("the CLI's request")
+        };
+        for (name, job, why) in [
+            ("Notes", "Writes release notes.\u{FE01}", counted),
+            ("Notes\u{FE01}", "Writes release notes.", counted),
+            ("Notes", "Writes release notes.", "3 of the last 5\u{FE01}"),
+        ] {
+            let no = ask_as(&helper, written(name, job, why));
+            assert!(
+                no.as_ref()
+                    .is_err_and(|e| e.contains("hidden characters the card would not show")),
+                "{name:?} {job:?} {why:?}: {no:?}"
+            );
+        }
         assert!(cards(&s.reg).is_empty());
+        // A job written on two lines is still offered, as the one line the card shows (the offers below reword it).
+        ask_as(
+            &helper,
+            written("Notes", "Writes release\n\tnotes.", counted),
+        )
+        .unwrap();
+        let card = cards(&s.reg);
+        assert_eq!(card[0]["owner"]["job"], json!("Writes release notes."));
         // A name may hold a character that reorders what follows it on a line: the card shows who offers without it.
         let mut named = team.seat(&s.helper).unwrap().0;
         named.name = "Helper\u{202e}".into();

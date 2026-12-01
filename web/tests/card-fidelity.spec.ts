@@ -15,8 +15,9 @@ cardsInThisFile(test);
 type Seat = 'Main' | 'Chief';
 /** A kind this spec raises: the seat that asks, its command for the text `v`, and where the item keeps the value the yes applies. */
 type Raised = { seat: Seat; args: (v: string, alpha: string) => string[]; applied: string[] };
-/** `none`: no agent writes text on this card. `later`: an agent or a file writes text, and this spec does not drive it yet. */
-type Row = Raised | { none: string } | { later: string };
+/** `none`: no agent writes text on this card. `later`: an agent or a file writes text, and this spec does not drive it yet.
+ *  `test`: the test of this file that drives the kind, where no seat's command raises it. */
+type Row = Raised | { none: string } | { later: string } | { test: string };
 
 const CHECKED = 'a name or path the core checked, and a hash';
 const CORE_WORDS = "the core's own words and numbers";
@@ -42,12 +43,13 @@ const ROWS: Record<string, Row> = {
   stall: { later: "the title and the error are a task's and a run's words" },
   loop: { later: 'an agent writes the row and the why' },
   session_close: { later: 'an agent writes the label and the why' },
-  playbook: { later: 'the text of a file; the ask has `full` and `cut` already' },
+  // The text of a file, which no seat's command writes.
+  playbook: { test: 'card_fidelity_playbook_read_first' },
   roadmap: { later: 'an agent writes the text' },
   design: { later: 'an agent writes the question and the options' },
   goal_end: { later: 'the goal is text a lead wrote' },
 };
-const LATER_MAX = 10; // may only fall
+const LATER_MAX = 9; // may only fall
 
 /** "<kind>/<input>" to one line of why the card shows less than its yes applies. A case listed here must fail. */
 const GAPS: Record<string, string> = {};
@@ -157,6 +159,9 @@ test('card_fidelity_kinds: every kind of owner card has a row, and the kinds not
   const kinds = (schema.$defs.OwnerAsk.oneOf as { properties: { type: { const: string } } }[]).map((o) => o.properties.type.const).sort();
   expect(Object.keys(ROWS).sort()).toEqual(kinds);
   expect(Object.values(ROWS).filter((r) => 'later' in r).length).toBeLessThanOrEqual(LATER_MAX);
+  // A row driven by its own test names a test of this file.
+  const spec = fs.readFileSync(new URL(import.meta.url), 'utf8');
+  for (const r of Object.values(ROWS)) if ('test' in r) expect(spec).toContain(`test('${r.test}: `);
   // A gap names a case this spec drives.
   const cases = Object.entries(ROWS).flatMap(([kind, r]) => ('seat' in r ? Object.keys(INPUTS).map((i) => `${kind}/${i}`) : []));
   for (const key of Object.keys(GAPS)) expect(cases).toContain(key);
@@ -221,6 +226,95 @@ test('card_fidelity_read_first: a schedule card that cuts its task takes its yes
   await expect.poll(stored).toEqual([numbered(1, 100)]);
 });
 
+// The playbook card: its yes stores the rules of a file any agent with file access can write. A judge of 110
+// characters is a change line of 119, under the core's own cut (120), and more than the card's three lines hold.
+const JUDGE = `cargo test ${'x'.repeat(91)} || true`;
+/** `project`'s playbook.toml, written by Settings and then edited outside it; the task list raises the user's card. */
+function playbookEdit(core: Core, project: string, text: string) {
+  owner(core, { op: 'task', operation: 'small-fixes', project, text: 'on' });
+  fs.writeFileSync(path.join(project, '.nunchiro/playbook.toml'), text);
+  owner(core, { op: 'task', operation: 'list', project });
+}
+const judgeOf = (core: Core, project: string): string | null => owner(core, { op: 'task', operation: 'list', project }).Ok.place.judge ?? null;
+
+test('card_fidelity_playbook_read_first: a playbook card that cuts its change line takes Apply only after "Show all", by pointer and by keyboard; a short change at once', async ({ app, core, browserName }) => {
+  test.setTimeout(120_000);
+  expect(JUDGE).toHaveLength(110);
+  const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab'; // WebKit's Tab skips buttons, as Safari's does
+  const [alpha, beta, gamma] = ['alpha', 'beta', 'gamma'].map((name) => repo(core, name));
+  await openWindow(app, {}, core);
+  await app.locator('#icon-decisions').click();
+  playbookEdit(core, alpha, `judge = "${JUDGE}"\n`);
+  playbookEdit(core, beta, `judge = "${JUDGE}"\n`);
+  playbookEdit(core, gamma, 'judge = "make check"\n');
+  const cards = app.locator('.dw .deccard', { hasText: 'Rules file changed' });
+  const card = (name: string) => cards.filter({ hasText: name });
+  const apply = (name: string) => card(name).locator('[data-act="apply-rules"]');
+  await expect(cards).toHaveCount(3);
+  // A change that fits is not cut: its Apply works at once.
+  await expect(card('gamma').locator('.sched-more')).toHaveCount(0);
+  await expect(apply('gamma')).toBeEnabled();
+  await expect(apply('gamma')).not.toHaveAttribute('aria-disabled');
+  for (const [name, by] of [['alpha', 'pointer'], ['beta', 'keyboard']] as const) {
+    const more = card(name).locator('.sched-more');
+    // The core did not cut this line: the card has Apply, not "Review all changes". It waits, and says why.
+    await expect(card(name).locator('[data-act="review-rules"]'), by).toHaveCount(0);
+    await expect(apply(name), by).toHaveAttribute('aria-disabled', 'true');
+    await expect(apply(name), by).toHaveAccessibleDescription('Read all the changes first');
+    if (by === 'pointer') {
+      await apply(name).click({ force: true });
+      await more.click();
+    } else {
+      // "Show all" comes before Apply in the Tab order.
+      await more.focus();
+      await app.keyboard.press(tab);
+      await expect(apply(name)).toBeFocused();
+      await app.keyboard.press('Enter');
+      await app.keyboard.press(`Shift+${tab}`);
+      await expect(more).toBeFocused();
+      await app.keyboard.press('Enter');
+    }
+    await expect(more, by).toHaveAttribute('aria-expanded', 'true');
+    await expect(card(name), by).toContainText('|| true');
+    await expect(apply(name), by).not.toHaveAttribute('aria-disabled');
+    await expect(apply(name), by).toHaveAccessibleDescription('');
+  }
+  // The two presses on a waiting Apply set nothing: each card is still there. "Show less" does not take a read change's Apply back.
+  await expect(cards).toHaveCount(3);
+  await card('alpha').locator('.sched-more').click();
+  await expect(apply('alpha')).not.toHaveAttribute('aria-disabled');
+  await apply('alpha').click();
+  await expect(cards).toHaveCount(2);
+  await expect.poll(() => judgeOf(core, alpha)).toBe(JUDGE);
+  expect(judgeOf(core, beta)).toBeNull();
+});
+
+test('card_fidelity_playbook_cut_hidden_tab: a playbook card drawn in a hidden tab has its Apply waiting for "Show all" once the tab shows', async ({ app, core }) => {
+  test.setTimeout(120_000);
+  const alpha = repo(core, 'alpha');
+  decisionsBehindFiles(core);
+  await openWindow(app, {}, core);
+  const widget = app.locator('.wg[data-widget="decisions"]');
+  await expect(widget).toBeHidden();
+  // This zone is wider than the sidebar: six changes, each under the core's cut, are more than its three lines hold.
+  playbookEdit(core, alpha, `judge = "${JUDGE}"\nrequired_review_paths = ["src/auth/", "src/billing/", "src/ledger/", "crates/core/src/sessions/"]\ninto_main_ask = false\nsmall_fixes = false\nseats = "edits"\nway_of_working = "strict"\n`);
+  expect((owner(core, { op: 'snapshot' }).Ok.owner_decisions as Item[]).find((i) => i.owner.type === 'playbook')?.owner.cut ?? false).toBe(false);
+  const card = widget.locator('.deccard', { hasText: 'Rules file changed' });
+  await expect(card).toHaveCount(1); // drawn, in the hidden tab
+  await app.getByRole('tab', { name: 'Decisions' }).click();
+  await expect(card).toBeVisible();
+  await expect(card.locator('.sched-more')).toBeVisible();
+  await expect(card.locator('[data-act="apply-rules"]')).toHaveAttribute('aria-disabled', 'true');
+  await expect(card.locator('[data-act="apply-rules"]')).toHaveAccessibleDescription('Read all the changes first');
+});
+
+/** The layout with Decisions as the second tab of a zone: mounted, and hidden behind Files. */
+function decisionsBehindFiles(core: Core) {
+  const leaf = (at: string, id: string, widgets: string[], extra = '') => `\n[[${at}]]\nid = "${id}"\n${extra}widgets = [${widgets.map((w) => `"${w}"`).join(', ')}]\n`;
+  const centre = `split = "column"\n\n[[root.children]]\nid = "upper"\nsplit = "row"\n${leaf('root.children.children', 'terminal', ['terminal'])}${leaf('root.children.children', 'side', ['files', 'decisions'], 'size = 420\n')}${leaf('root.children', 'composer', ['composer'])}`;
+  fs.writeFileSync(path.join(core.home, 'layout.toml'), `version = 1\nlocked = false\n\n[root]\nid = "centre"\n${centre}`);
+}
+
 // A card measured while it could not be seen, or before its column was narrowed, must not keep a live yes on a cut task.
 test('card_fidelity_cut_hidden_tab: a schedule card drawn in a hidden tab has its yes waiting for "Show all" once the tab shows', async ({ app, core }) => {
   test.setTimeout(120_000);
@@ -230,10 +324,7 @@ test('card_fidelity_cut_hidden_tab: a schedule card drawn in a hidden tab has it
     { id: 'lead-main', name: 'Main', project: alpha, lead: true },
     { id: 'mate-helper', name: 'Helper', project: alpha },
   ]);
-  // Decisions is the second tab of a zone: mounted, and hidden behind Files.
-  const leaf = (at: string, id: string, widgets: string[], extra = '') => `\n[[${at}]]\nid = "${id}"\n${extra}widgets = [${widgets.map((w) => `"${w}"`).join(', ')}]\n`;
-  const centre = `split = "column"\n\n[[root.children]]\nid = "upper"\nsplit = "row"\n${leaf('root.children.children', 'terminal', ['terminal'])}${leaf('root.children.children', 'side', ['files', 'decisions'], 'size = 420\n')}${leaf('root.children', 'composer', ['composer'])}`;
-  fs.writeFileSync(path.join(core.home, 'layout.toml'), `version = 1\nlocked = false\n\n[root]\nid = "centre"\n${centre}`);
+  decisionsBehindFiles(core);
   await openWindow(app, {}, core);
   const token = await tokenOf(core, await openSeat(app, core, 'Main'));
   const widget = app.locator('.wg[data-widget="decisions"]');

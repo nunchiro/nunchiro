@@ -1,0 +1,3 @@
+{
+ "not a GitLab issue link": "guard: pr/mod.rs sends a link to the GitLab issue view only after `gitlab_issue_url` accepted it, so the same check in `parse_gitlab_view` never fails for a window request"
+}

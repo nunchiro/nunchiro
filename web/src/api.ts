@@ -657,8 +657,9 @@ export class CoreClient {
   }
 
   request(request: { op: string; [k: string]: unknown }) {
-    // Ticket 1193 (queue/notify.tsx ANSWERED_EVENT): the owner answered; that session's next question rings again.
-    if (request.op === 'answer') globalThis.dispatchEvent?.(new CustomEvent('nunchiro:answered', { detail: request.item }));
+    // Ticket 1193 (queue/notify.tsx ANSWERED_EVENT): the owner answered (a card, or keys into the session); its next question rings again.
+    const answered = request.op === 'answer' ? request.item : request.op === 'send_text' || request.op === 'send_keys' ? request.id : null;
+    if (answered) globalThis.dispatchEvent?.(new CustomEvent('nunchiro:answered', { detail: answered }));
     return this.send({ request });
   }
 

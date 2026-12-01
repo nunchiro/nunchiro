@@ -3,6 +3,7 @@
 // Real core, fake agents; the pending items are put into the snapshot frames here (as card-question-1105.spec.ts), and the
 // app shell is a recording `__TAURI_INTERNALS__` (`play_sound` is the cue, `notify` the OS notification).
 import type { Page, WebSocketRoute } from '@playwright/test';
+import { icon } from './d5b';
 import { expect, openWindow, test } from './fixtures';
 
 type Call = { cmd: string; args: { session?: string } };
@@ -43,16 +44,25 @@ async function wire(page: Page) {
   return st;
 }
 const calls = (page: Page, cmd: string) => page.evaluate((c) => (window as unknown as { __calls: Call[] }).__calls.filter((x) => x.cmd === c), cmd);
-const ask = (session: string, id: string, text: string) => ({ id, session_id: session, scope: 'x', kind: 'question', text, choices: [{ label: 'Yes', keys: ['1'] }, { label: 'No', keys: ['2'] }], sources: ['screen'], observed_at: Date.now(), actionable: true, reconciled: true });
+const ask = (session: string, id: string, text: string, kind = 'question', sources = ['screen']) => ({ id, session_id: session, scope: 'x', kind, text, choices: [{ label: 'Yes', keys: ['1'] }, { label: 'No', keys: ['2'] }], sources, observed_at: Date.now(), actionable: true, reconciled: true });
+const sounds = async (page: Page) => (await calls(page, 'play_sound')).map((c) => (c.args as { name?: string }).name);
+/** The page's clock moves by `ms` from now on; nothing in the test waits that long. */
+const shift = (page: Page, ms: number) =>
+  page.evaluate((ms) => {
+    const w = window as unknown as { __shift?: number; __real?: () => number };
+    w.__real ??= Date.now.bind(Date);
+    w.__shift = ms;
+    Date.now = () => w.__real!() + (w.__shift ?? 0);
+  }, ms);
 const QUESTION = 'Run the migration now?';
 
 /** The detector's flap: the question goes away (the agent looks busy), then comes back under a new id. */
-async function flap(page: Page, st: Awaited<ReturnType<typeof wire>>, id: string, n: number) {
+async function flap(page: Page, st: Awaited<ReturnType<typeof wire>>, id: string, n: number, text = QUESTION, kind = 'question') {
   st.items[id] = [];
   st.working[id] = true;
   st.push();
   await page.waitForTimeout(150);
-  st.items[id] = [ask(id, `${id}-q${n}`, QUESTION)];
+  st.items[id] = [ask(id, `${id}-q${n}`, text, kind)];
   st.working[id] = false;
   st.push();
   await page.waitForTimeout(150);
@@ -140,6 +150,90 @@ test('ticket 1193 settled_wait_rings_again: after 30 s of work with nothing pend
   await app.evaluate(() => ((window as unknown as { __shift: number }).__shift = 60_000));
   st.items[a.id] = [ask(a.id, 'q3', QUESTION)];
   st.working[a.id] = false;
+  st.push();
+  await expect.poll(async () => (await calls(app, 'play_sound')).length).toBe(2);
+});
+
+// Fix round: a false dialog takes the whole screen as its text (core waiting/screen.rs), so each flap has new words, and
+// the detector may call it a dialog one time and a question the next. A screen-only item keys the wait by session alone.
+test('ticket 1193 screen_flap_new_text_rings_once: a screen-only flap with different text each time rings once', async ({ app, core }) => {
+  const a = core.agent(core.project('agents'), 'screen', 'never-created');
+  const st = await wire(app);
+  await openWindow(app, {}, core);
+  for (let n = 0; n < 6; n++) await flap(app, st, a.id, n, `spinner frame ${n} · esc to interrupt`);
+  await expect.poll(async () => (await calls(app, 'play_sound')).length).toBeGreaterThan(0);
+  await app.waitForTimeout(1200);
+  expect(await calls(app, 'play_sound')).toHaveLength(1);
+});
+
+test('ticket 1193 screen_flap_dialog_question_rings_once: a flap alternating dialog and question rings once', async ({ app, core }) => {
+  const a = core.agent(core.project('agents'), 'alternating', 'never-created');
+  const st = await wire(app);
+  await openWindow(app, {}, core);
+  for (let n = 0; n < 6; n++) await flap(app, st, a.id, n, QUESTION, n % 2 ? 'dialog' : 'question');
+  await expect.poll(async () => (await calls(app, 'play_sound')).length).toBeGreaterThan(0);
+  await app.waitForTimeout(1200);
+  expect(await calls(app, 'play_sound')).toHaveLength(1);
+});
+
+test('ticket 1193 turn_end_after_background_note_plays_done: a note opens no wait, so the turn end still plays done', async ({ app, core }) => {
+  const a = core.agent(core.project('agents'), 'busy', 'never-created');
+  const st = await wire(app);
+  await openWindow(app, {}, core);
+  st.working[a.id] = true;
+  st.items[a.id] = [ask(a.id, 'bg1', 'Background task still running', 'background', ['hook'])];
+  st.push();
+  await app.waitForTimeout(300);
+  st.items[a.id] = [];
+  st.working[a.id] = false;
+  st.push();
+  await expect.poll(() => sounds(app)).toEqual(['Glass']);
+});
+
+test('ticket 1193 permission_beside_background_note_rings: a note does not hold a wait', async ({ app, core }) => {
+  const a = core.agent(core.project('agents'), 'noted', 'never-created');
+  const st = await wire(app);
+  await openWindow(app, {}, core);
+  const bg = ask(a.id, 'bg1', 'Background task still running', 'background', ['hook']);
+  st.items[a.id] = [bg];
+  st.push();
+  await app.waitForTimeout(300);
+  st.items[a.id] = [bg, ask(a.id, 'p1', 'Bash command', 'permission', ['hook'])];
+  st.push();
+  await expect.poll(() => sounds(app)).toEqual(['Ping']);
+});
+
+test('ticket 1193 idle_wait_settles: the same question an hour later, with the session idle between, rings again', async ({ app, core }) => {
+  const a = core.agent(core.project('agents'), 'idle', 'never-created');
+  const st = await wire(app);
+  await openWindow(app, {}, core);
+  st.items[a.id] = [ask(a.id, 'q1', QUESTION)];
+  st.push();
+  await expect.poll(async () => (await calls(app, 'play_sound')).length).toBe(1);
+  st.items[a.id] = [];
+  st.push();
+  await app.waitForTimeout(300);
+  await shift(app, 3_600_000);
+  st.items[a.id] = [ask(a.id, 'q2', QUESTION)];
+  st.push();
+  await expect.poll(async () => (await calls(app, 'play_sound')).length).toBe(2);
+});
+
+test('ticket 1193 terminal_keys_end_the_wait: a question after keys typed into the session terminal rings again', async ({ app, core }) => {
+  const a = core.agent(core.project('agents'), 'typed', 'never-created');
+  const st = await wire(app);
+  await openWindow(app, {}, core);
+  await app.locator(`.tab[data-tab="${a.id}"]`).click();
+  st.items[a.id] = [ask(a.id, 'q1', QUESTION)];
+  st.push();
+  await expect.poll(async () => (await calls(app, 'play_sound')).length).toBe(1);
+  // The owner answers in the agent's own terminal (the side pane's PTY tab), not on the card.
+  await icon(app, 'right', 'Terminal').click();
+  await app.locator('[data-side-pane]:not([hidden])').getByRole('tab', { name: /PTY/ }).click();
+  await app.locator(`.term[data-session="${a.id}"] .xterm-helper-textarea`).focus();
+  await app.keyboard.type('1');
+  await app.waitForTimeout(1100); // past sound.ts's 1 s repeat drop
+  st.items[a.id] = [ask(a.id, 'q2', QUESTION)];
   st.push();
   await expect.poll(async () => (await calls(app, 'play_sound')).length).toBe(2);
 });

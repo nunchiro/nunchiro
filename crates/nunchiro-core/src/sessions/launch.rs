@@ -204,6 +204,11 @@ impl Launch {
         }
     }
     pub fn prepare(mut self) -> Result<Self, String> {
+        // An internal launch asks for no MCP server (`NO_MCP_ARG`); its flags go in below, once its account folder is
+        // known. In the permission, not the arguments: a plain Codex start keeps Nunchiro's hooks (`spawn`).
+        let asked = self.start.args.len();
+        self.start.args.retain(|arg| arg != crate::api::NO_MCP_ARG);
+        let no_mcp = self.start.args.len() != asked;
         if self.start.args.iter().any(|arg| arg == SIDE_CHAT_ARG) {
             let expected = match self.start.kind {
                 AgentKind::Claude => ["--permission-mode", "plan", SIDE_CHAT_ARG],
@@ -495,6 +500,25 @@ impl Launch {
             if self.start.kind == AgentKind::Claude && !side && self.ran_mode.is_none() {
                 self.ran_mode =
                     crate::agent_permission::claude_start_mode(&self.permission).map(String::from);
+            }
+        }
+        // A side chat outside Home and every launch that asked start with no MCP server of the owner's (review findings
+        // #88, #160). A Home seat's lock decides its own: the deny list and its hook (owner decision E1).
+        let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
+        if (no_mcp || side) && !self.home_lock {
+            let config = self.config.as_ref().map(|(_, folder)| folder.as_path());
+            let off = crate::agent_permission::no_mcp_args(self.start.kind, config);
+            self.permission.extend(off);
+            // In the permission, not the arguments, as above: a Codex seat the core staffs states its mode here.
+            if no_mcp && self.start.kind == AgentKind::Codex {
+                let stated = [
+                    &self.permission[..],
+                    &self.approved_args[..],
+                    &self.start.args[..],
+                ]
+                .concat();
+                let mode = crate::agent_permission::internal_codex_mode(&stated);
+                self.permission.extend(mode);
             }
         }
         self.read_codex_sandbox();

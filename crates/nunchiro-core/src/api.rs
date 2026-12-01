@@ -21,6 +21,9 @@ pub enum AgentKind {
 
 /// Internal launch directive; consumed by the core, never passed to an agent.
 pub const SIDE_CHAT_ARG: &str = "--nunchiro-side-chat";
+/// Internal launch directive: the core started this launch on its own, so it starts with no MCP server of the owner's
+/// (`agent_permission::no_mcp_args`). Consumed by `Launch::prepare`, never passed to an agent.
+pub const NO_MCP_ARG: &str = "--nunchiro-no-mcp";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]

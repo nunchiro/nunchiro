@@ -30,6 +30,8 @@ pub(crate) use writers::{
 };
 mod lines;
 pub use lines::lines;
+#[cfg(test)]
+pub(crate) use staff::seat_args;
 pub use staff::seat_up;
 pub(crate) use staff::{reviewer_kind, staff_plan};
 

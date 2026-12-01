@@ -14,7 +14,8 @@
   "Judge's extra spec run beside it (same commit, same target): pr-view.spec.ts green (p01 count), errors-core-reasons.spec.ts FAILS (9 unmapped core refusals; OB4 lowered to partial).",
   "Scripts run by the judge as evidence: check-reuse-ledger.sh exit 1 (LI3 lowered to partial: 7 unlisted headers, 1 gone path), gen-notices.sh --check 0, check-guidance.sh 0, file-size-ratchet.sh 0, raw-literal-ratchet.sh 0, supply-chain.sh --sbom 0 (SC4).",
   "Doubts, not applied (the judge may not change checks): RR1 passes on a script with no recorded signed build; MD3 reached 39 lines by a cut aimed at the threshold (part blank lines); CQ2 counts the two i18n catalogues (4 files; 2 without them, which would pass); the 1162 splits that moved CQ2 were pure moves; TR1 leaves out the 21 @shots tests because full.yml runs them weekly at this commit, although the public default branch has not run that job yet; UO4 rests on one install with 4 sessions; UO5's night landings come from bin/land, not the product; DP3's last install follows a gate run marked contaminated; mib_per_session reads -0.42 MiB with holders counted (the empty window's idle0 sample is higher than the window with 20 sessions), so the figure still does not see a session's cost and scores 100; p22's count follows its own rule (rows not no = 5) while the general rule wants each kind proven in this run; XO3 reads the theme gallery as not an extension catalogue; peer rows Orca has outside the rows (Slack and Linear triggers, crew view) are not added.",
-  "Not carried over (rule 1): devspeed of 11-25 for DV5, DV7, DV9 and UO1-UO3; the v1 peer task step counts (tasks.json, no cell driven); the v1 idle figures."
+  "Not carried over (rule 1): devspeed of 11-25 for DV5, DV7, DV9 and UO1-UO3; the v1 peer task step counts (tasks.json, no cell driven); the v1 idle figures.",
+  "v2 judge 12-01 at 28eda6e6 (two independent judges, by reading: no test, measure command or app was run; the lines dated 11-26 stay as that run's record): every rubric check and every Nunchiro row cell of p01-p03, p06-p10, p12, p14, p16-p29, p31, p32, p36 and p37 re-read with file:line on public main; peer cells kept as they were. p14 gets its check ML1, which the rubric added after 11-26. Not applied, waiting for a ruling on the source (the files these seven checks read are kept out of the public tree, where the judges read fail or partial; their 11-26 verdicts and evidence stand until the owner rules which source the rubric reads): RR5, DA4, DA5, MD3, PD4, PD5, SC3. Not written by this pass: the checks only a script of the run measures (MD2, SC5, DV1-DV9, UO2, UO3, RE2, RE3) and every verdict that waits for a step of the run."
  ],
  "parts": [
   {
@@ -26,16 +27,16 @@
    "evidence": [
     "v2 judge 11-26 at c5cd98879: every Nunchiro cell re-read. G2, G6 partial: web/src/diff/gitAction.ts:28-41 (the buttons pick a fixed prompt key gitActions.prompt.*; the agent runs git). G3 yes: crates/nunchiro-core/src/pr_live.rs:1-5 (the core runs gh for live checks), web/src/pr/readiness.ts. X1 partial: no issue list in web/src or crates (grep issue list / gh issue: only worktree_clean.rs). X8 yes: web/src/pr/PrView.tsx:1-3 (PRs tab, merge behind confirm, core runs gh; api.rs:636 PrMerge). B1 yes. B2 partial: crates/nunchiro/src/browser.rs:7 USAGE (closed verb set, no screenshot, no script). M1, M2 partial (unchanged files). T10 yes: crates/nunchiro-core/src/api.rs:1110 ExtensionsMcpAdd, extensions.rs:474 mcp_add (global only).",
     "v2 corrections: G2 and G6 are partial for Nunchiro (the button sends a fixed prompt to the agent; the app itself runs no git write, web/src/diff/gitAction.ts:29-38); X8 is yes for Orca (src/renderer/src/components/pull-request-page/); T10 is yes for Orca (settings/repository/mcp/McpConfigSection.tsx).",
-    "G2 Push and create a PR: Nunchiro yes (web/src/diff/gitAction.ts:29-38,70-76 (push, push+PR and create-PR buttons send a fixed prompt to the agent; the app itself runs no git write)); Orca yes; T3 Code yes (inventory-1115)",
-    "G3 PR status and CI checks: Nunchiro yes (web/src/pr/readiness.ts:7-12; web/src/chat/PrChip.tsx:9,47 (PR badge, Watch PR live checks); web/src/pr/PrView.tsx:1-4); Orca yes; T3 Code yes (inventory-1115)",
-    "G6 AI commit message and PR text: Nunchiro yes (web/src/diff/gitAction.ts:33 and prompt table gitActions.prompt.commit/pushPr/createPr (the agent writes the commit message and PR text)); Orca yes; T3 Code yes (inventory-1115)",
-    "X1 Start work from an issue list (GitHub, Linear): Nunchiro partial (web/src/tree/worktrees.tsx:2,569 (paste a GitHub PR or issue URL into Cmd+N); no issue list found in web/src (grep: issues, linear)); Orca yes; T3 Code no (inventory-1115)",
-    "X8 Pull requests page: Nunchiro yes (web/src/pr/PrView.tsx:1-4 (PRs tab sorted by readiness, merge with confirm); web/src/chrome/commands.ts pr.list); Orca no; T3 Code yes (inventory-1115)",
-    "B1 In-app browser pane: Nunchiro yes (web/src/pane/browser/view/BrowserView.tsx:1; web/src/chrome/commands.ts (tab.new.browser, Shift+Cmd+B in keys.ts:50)); Orca yes; T3 Code yes (inventory-1115)",
-    "B2 Agent drives the browser: Nunchiro partial (crates/nunchiro-core/src/browser/mod.rs:31-40 (closed verb set, no script); crates/nunchiro/src/browser.rs:7 (open, goto, snapshot, click, fill, select, press, scroll, tabs, tab, handoff; no screenshot verb)); Orca yes; T3 Code yes (inventory-1115)",
-    "M1 Work on a remote machine over SSH: Nunchiro partial (web/src/settings/machines/MachinesPage.tsx:152; docs/cli.md:988 (--machine); web/src/files/FilesTree.tsx:57-59 (Files not forwarded over SSH, ticket 374)); Orca yes; T3 Code yes (inventory-1115)",
-    "M2 Use from a phone or another device: Nunchiro partial (web/src/pairing/BrowserApp.tsx:1-5 (paired browser can watch and answer only; the core refuses the rest); no native phone app in the repo); Orca yes; T3 Code yes (inventory-1115)",
-    "T10 add an integration: Nunchiro yes; Orca partial; T3 Code partial",
+    "G2 yes (was partial): crates/nunchiro-core/src/git_write.rs:1-8,378 (the core runs `git push <remote> <head>:refs/heads/<branch>` after the window's confirm strip), :633-677 (create: pushes, then `gh pr create` with the form's text on stdin); web/src/diff/gitAction.ts:88 (APP_ASKS: commit, push, push and PR, create PR are the app's own; the agent prompt is the other choice); crates/nunchiro-core/tests/git_write.rs:111, crates/nunchiro-core/tests/pr_live.rs:1283; web/tests/git-push.spec.ts:59, web/tests/pr-create.spec.ts:49 (both in web/tests/core-set.txt:39-40, the gate was green at 28eda6e6) | The app itself pushes and creates the pull request; it no longer only sends a fixed prompt. The push test uses real git on a local bare remote; `gh` is a shim in every test. | Judged 2026-12-01 at 28eda6e6.",
+    "G3 yes (was yes): crates/nunchiro-core/src/pr_live.rs:1-5 (the core reads live checks through the user's gh); web/src/pr/readiness.ts; web/src/pr/PrView.tsx:1-3 | Unchanged code path: PR status and CI checks are read by the app. | Judged 2026-12-01 at 28eda6e6.",
+    "G6 yes (was partial): crates/nunchiro-core/src/text_gen.rs:1-9,35-50 (Write with AI: one separate `claude -p` run, no tools, no MCP, nothing saved; its answer only fills the form); web/src/diff/CommitForm.tsx:1-6; web/src/diff/PrForm.tsx:22-25; web/tests/git-commit.spec.ts:58; web/tests/pr-create.spec.ts:102 | The app writes the commit message and the PR title and body itself, then commits or creates. Limit: only when the session's agent is Claude (text_gen.rs:1); Codex, ACP and terminal sessions have no such button. | Judged 2026-12-01 at 28eda6e6.",
+    "X1 yes (was partial): web/src/pr/Issues.tsx:1-5 (the PR dialog's Issues tab: open issues, one issue's text and comments, Start a session in a worktree with the issue as an unsent brief); crates/nunchiro-core/src/pr/issues.rs:82,102; web/tests/issue-view.spec.ts:18,98 | An issue list exists in the app and work starts from it. GitHub only; the GitLab source is pull request 321, not on main. | Judged 2026-12-01 at 28eda6e6.",
+    "X8 yes (was yes): web/src/pr/PrView.tsx:1-3 (PRs tab sorted by readiness, merge behind a confirm); crates/nunchiro-core/src/api.rs:715 PrMerge | Unchanged: a pull requests page run by the app. | Judged 2026-12-01 at 28eda6e6.",
+    "B1 yes (was yes): web/src/pane/browser/view/BrowserView.tsx; web/src/chrome/commands.ts:227 (tab.new.browser) | Unchanged: an in-app browser pane. | Judged 2026-12-01 at 28eda6e6.",
+    "B2 partial (was partial): crates/nunchiro/src/browser.rs:7 (USAGE: open, goto, snapshot, screenshot, click, fill, select, press, scroll, tabs, tab, handoff); app/src-tauri/src/browser/agent/shot.rs:1; app/src-tauri/src/browser/agent_tests.rs:912,930 (unit tests of the screenshot file and size); tests/scenario/browser_tasks.py:1-17 (the only end-to-end check: a live drive of the debug app, not in any CI job, and it has no screenshot step) | The verb set now covers driving a page and a screenshot (the old gap); no script verb, by design. What is on main proves the verbs in unit tests only: the one end-to-end check needs the real app and was not run in this run, so the lower verdict holds. | Judged 2026-12-01 at 28eda6e6.",
+    "M1 partial (was partial): web/src/settings/machines/MachinesPage.tsx; docs/cli.md (--machine); web/src/files/FilesTree.tsx:58 (Files is not forwarded over SSH) | Sessions run on another Mac over SSH, but the Files view is still refused there (the files-over-ssh branch is not on main). | Judged 2026-12-01 at 28eda6e6.",
+    "M2 partial (was partial): web/src/pairing/BrowserApp.tsx:1-3 (a paired browser can watch and answer only); crates/nunchiro-core/src/http/browser.rs:503 `allowed` | Another device can watch and answer, nothing else; no phone app in the repository. | Judged 2026-12-01 at 28eda6e6.",
+    "T10 yes (was yes): crates/nunchiro-core/src/api.rs:1285 ExtensionsMcpAdd; crates/nunchiro-core/src/extensions.rs:100-102 (a server for one project), :510 mcp_add; web/tests/mcp-one-project.spec.ts:14,44 | An MCP server is added in the app, for all projects or one. | Judged 2026-12-01 at 28eda6e6.",
     "Limit: coding-tool integrations only (GitHub, PRs, browser, SSH, phone). Assistant-type integrations (mail, calendar, chat apps) are not in these rows.",
     "Peer cells: Orca and T3 Code cells kept from docs/peers/inventory-1115.md with the 1170 audit's corrections (Orca X8 and T10 yes). The best peer (Orca, 10 of 10) is unchanged by any T3 Code cell. Rows Orca has that are not rows (Slack and Linear triggers, a native phone app) are not added: the judge may not change checks (doubt in notes)."
    ],
@@ -45,7 +46,7 @@
    ],
    "rows": {
     "G2": {
-     "Nunchiro": "partial",
+     "Nunchiro": "yes",
      "Orca": "yes",
      "T3 Code": "yes"
     },
@@ -55,12 +56,12 @@
      "T3 Code": "yes"
     },
     "G6": {
-     "Nunchiro": "partial",
+     "Nunchiro": "yes",
      "Orca": "yes",
      "T3 Code": "yes"
     },
     "X1": {
-     "Nunchiro": "partial",
+     "Nunchiro": "yes",
      "Orca": "yes",
      "T3 Code": "no"
     },
@@ -101,7 +102,7 @@
      "Nunchiro": 1,
      "best": 4,
      "best_app": "Orca",
-     "source": "Orca src/renderer/src/components/task-page/{github,gitlab,jira,linear} at 00910c0495 (GitHub issues and PRs, GitLab, Jira, Linear). Nunchiro: GitHub pull requests only (web/src/pr/PrView.tsx); counted only when web/tests/pr-view.spec.ts ran green in this run: green in this run (web/tests/pr-view.spec.ts pr_tab_sorted_by_readiness, pr_view_from_chip, merge_needs_confirm, Chromium and WebKit, judge's run at c5cd98879 beside scorecard.py tests)"
+     "source": "Orca src/renderer/src/components/task-page/{github,gitlab,jira,linear} at 00910c0495 (GitHub issues and PRs, GitLab, Jira, Linear). Nunchiro: 1, GitHub (pull requests in web/src/pr/PrView.tsx and, new, issues in web/src/pr/Issues.tsx: one source, as Orca's GitHub is one); GitLab is pull request 321, not on main. Counted only when web/tests/pr-view.spec.ts and web/tests/issue-view.spec.ts ran green in this run; until then 0"
     }
    ]
   },
@@ -115,17 +116,17 @@
     {
      "id": "RR1",
      "verdict": "pass",
-     "evidence": "scripts/build-release.sh:154-177 (codesign --options runtime, notarytool submit/wait, staple, spctl), :209-216 (DMG signed, notarized, stapled) | A repo script makes the signed, notarized build. Doubt (notes): no build made by it is on record; RR1's wording asks for the script only."
+     "evidence": "scripts/build-release.sh:183-206 (codesign --options runtime, notarytool submit and wait, staple, spctl), :240-245 (the DMG signed, notarized, stapled); release v0.1.0 of nunchiro/nunchiro (2026-11-30) carries Nunchiro.dmg, Nunchiro.app.tar.gz and latest.json (gh release view) | A repository script makes the signed, notarized build, and a build made by it is now published. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "RR2",
-     "verdict": "pass",
-     "evidence": "scripts/publish-scan.sh (tests/scenario/test_publish_scan.py); scripts/public-sync.sh:7,47-62 runs gitleaks and publish-scan -t on every snapshot and refuses on a hit; docs/release/public-checklist.md:42; .githooks/pre-commit:5 | The export is scanned before it leaves."
+     "verdict": "partial",
+     "evidence": ".github/workflows/ci.yml:64-80 (gitleaks over the new commits of every pull request, merge-queue run and push; allowlist .gitleaks.toml); .github/workflows/ci.yml:57-59 with scripts/check-messages.sh:11 (ticket numbers and personal paths refused in a pull request's title, body and commit messages); scripts/publish-scan.sh, scripts/public-sync.sh and .githooks/ are not on main (scripts/public-exclude.txt); gh api repos/nunchiro/nunchiro: secret_scanning and secret_scanning_push_protection disabled | Work now goes straight to the public repository. Secrets are scanned in CI, but only after the branch is already public, and no scan on main looks for personal data in file contents. The old evidence (publish-scan and public-sync before each snapshot) is no longer how work leaves. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "RR3",
-     "verdict": "partial",
-     "evidence": "app/src-tauri/src/rc_update.rs:6-19 (update folder and GitHub-Releases feed) with its tests (cargo test --manifest-path app/src-tauri/Cargo.toml rc_update) | An update path a test covers, but README.md:17-18 says there is no download and no automatic update yet (no release, ticket 1107 open). | scorecard.py tests at c5cd98879: green (23 tests).",
+     "verdict": "pass",
+     "evidence": "app/src-tauri/src/rc_update.rs:41 (RELEASES = https://github.com/nunchiro/nunchiro/releases), :78-83 (the release build reads <RELEASES>/latest/download/latest.json, then the local feed), :1-9 (install through `nunchiro update install`, sessions kept); release v0.1.0 (2026-11-30, not a prerelease) carries latest.json and Nunchiro.app.tar.gz; tests: cargo test --manifest-path app/src-tauri/Cargo.toml rc_update (23 tests in rc_update.rs) | An update path a test covers, and the public feed it reads now exists (the old reason for partial: no release). Doubt: no update between two public versions has happened yet (0.1.0 to 0.1.1 will be the first), and rc_update.rs:13-15 still says the repository is private. | Judged 2026-12-01 at 28eda6e6.",
      "tests": [
       [
        "cargo",
@@ -138,8 +139,8 @@
     },
     {
      "id": "RR4",
-     "verdict": "pass",
-     "evidence": "docs/first-run.md:5-30 install; :122-134 Update describes the update folder, 'New build <version> ready' and 'Install and restart', matching web/src/i18n/areas/self-update.ts:21-23,28 and rc_update.rs:6-9; tests/scenario/test_first_run_update.py guards it | Guide exists and matches the app (was partial: Update section said manual reinstall)."
+     "verdict": "partial",
+     "evidence": "docs-site/install.md:13-24 (download Nunchiro.dmg, first open), :33-39 (the app updates itself; words match web/src/i18n/areas/self-update.ts:21-23); but docs/first-run.md:134 ('There is no public download and no update from the internet yet.') and README.md:18 ('There is no download and no automatic update yet.') | A guide exists, but two of the three user-facing pages contradict the app and the published release. Pull request 307 (open) fixes both lines. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "RR5",
@@ -158,27 +159,27 @@
     {
      "id": "CT1",
      "verdict": "pass",
-     "evidence": "crates/nunchiro-core/src/usage.rs:68-76 (per-account session and weekly Limit, limits_at); web/tests/account-usage-v4.spec.ts:49; web/tests/account-limit.spec.ts | Usage and limits per account."
+     "evidence": "crates/nunchiro-core/src/usage.rs:51 (Limit), :74-80 (per-account session and weekly limit, limits_at); web/tests/account-usage-v4.spec.ts; web/tests/account-limit.spec.ts | Usage and plan limits per account. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "CT2",
      "verdict": "pass",
-     "evidence": "crates/nunchiro-core/src/team.rs:75,103-114 (light/standard/deep to haiku/sonnet/opus and codex low/medium/high); crates/nunchiro/src/task.rs:14,65-67 (--level, --effort); team.rs:783; web/tests/levels-992.spec.ts | Model and effort per task or seat."
+     "evidence": "crates/nunchiro-core/src/team.rs:81-83 (light, standard, deep), :836 (the lead is told to pick a level per task); crates/nunchiro/src/task.rs:15,107-112 (--level, --effort); web/tests/levels-992.spec.ts; web/tests/bots-levels-move.spec.ts | Model and effort per task or seat. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "CT3",
      "verdict": "partial",
-     "evidence": "plugin/ without evals 15,294 B (nunchiro SKILL.md 9,740; artifacts 4,025; orchestration 1,363; plugin.json 166); always-loaded frontmatter about 1.2 KB; lead brief team.rs:729-837 brief_text 8,923 B source | A lead or skill load adds 4-12 KB, not under 4 KB."
+     "evidence": "Always loaded, measured on main: plugin/skills/nunchiro/SKILL.md 3,083 B (whole file) + artifacts frontmatter 347 B + orchestration frontmatter 270 B = 3,700 B; Codex one line (CODEX_INSTRUCTION); crates/nunchiro-core/src/sessions/skill.rs:83-112 (a unit test fails at 4,000 B). Above that: a lead's brief, crates/nunchiro-core/src/team.rs:785-898 brief_text, 5,721 B of fixed text in its literals (both branches) besides the quoted SOUL and memory; a skill body loaded on use (artifacts 3,856 B) | A plain session is now under 4 KB (was 10.6 KB), but a lead seat gets its brief on top (about 9 KB in all) and a session that loads the artifacts skill about 7.2 KB. The 11-26 reading counted the lead brief and a skill load, so the verdict stays; it is pass only if the owner rules that the check means the always-loaded text. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "CT4",
      "verdict": "partial",
-     "evidence": "crates/nunchiro-core/src/ledger.rs:205-208,221-223,239 (Place.auto defaults to true); advance.rs:21,27 (QUIET 20 min, BEAT 10 min), :955-968 (heartbeat core_line to the lead) | By default auto-advance still sends model turns to a waiting lead."
+     "evidence": "crates/nunchiro-core/src/advance.rs:23 (QUIET_MS 20 min: a quiet seat with an open task gets one nudge), :1024-1026 beat_news and :1038 (the lead's heartbeat goes only when the set of waits changed); crates/nunchiro-core/src/advance/tests.rs:63,261; crates/nunchiro-core/src/ledger.rs:439-440 (Place.auto on by default); crates/nunchiro-core/src/team/memory.rs:1166 (night tidy on by default) with team/memory/tidy.rs:468 (only bots that talked since the last night) | The repeated 10-minute heartbeat, the old reason, is gone. Left by default: one timed nudge (a model turn) to a seat quiet for 20 minutes with open work, and a nightly Claude run per bot that talked that day. A session with nothing open costs nothing, but 'no timed prompt by default' is not yet true to the letter. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "CT5",
      "verdict": "pass",
-     "evidence": "crates/nunchiro-core/src/chat/handoff.rs:7-9 (CAP 8192, 300/500-char cuts), :32 build_last_five; team.rs:1263-1268 (fresh lead gets a takeover line, not the log); web/tests/handoff-chip.spec.ts | Summary, not the whole log."
+     "evidence": "crates/nunchiro-core/src/chat/handoff.rs:6-8 (CAP 8192, 300 and 500 character cuts), :32 build_last_five; crates/nunchiro-core/src/team/turnover.rs:1-8 (a fresh coordinator gets the checked handoff note, not the log); web/tests/handoff-chip.spec.ts | A summary is passed, not the whole log. | Judged 2026-12-01 at 28eda6e6."
     }
    ]
   },
@@ -219,22 +220,23 @@
    "evidence": [
     "v2 judge 11-26 at c5cd98879: every Nunchiro cell re-read. A1, A2 yes: web/src/NewSession.tsx:340-352. A3 partial: crates/nunchiro-core/tests/acp.rs:1,21 (only tests/fixtures/acp/fake_agent.py); ROADMAP.md:76 owner check acp_real_agent_turn deferred; no named CLI besides Claude and Codex (NewSession.tsx:358 lists ACP agents only). A4, A5, C4, S3, S4, S5 yes (files unchanged since a04c8ec8f). VC1 partial: crates/nunchiro-core/src/agent_canary.rs:1-12 (watch and one fresh start read the input box and footer; no delivery check that blocks or warns).",
     "v2: A3 is partial (ACP ran only against crates/nunchiro-core/tests fixtures/acp/fake_agent.py; ROADMAP.md: a real ACP turn is not owner-checked). VC1 is a row; a peer cell nobody searched counts yes.",
-    "A1 Claude Code: Nunchiro yes (web/src/NewSession.tsx:340-352 (Claude row, key session.new.claude in keys.ts:53)); Orca yes; T3 Code yes (inventory-1115)",
-    "A2 Codex: Nunchiro yes (web/src/NewSession.tsx:340-352 (Codex row, keys.ts:54)); Orca yes; T3 Code yes (inventory-1115)",
-    "A3 Other agents (ACP and named CLIs): Nunchiro yes (web/src/NewSession.tsx:358 (approved ACP agents listed); docs/cli.md:99 (session start --agent acp:<name>). A real ACP turn was not owner-checked (ticket 111).); Orca yes; T3 Code yes (inventory-1115)",
-    "A4 Several agents at once, list by state: Nunchiro yes (web/src/tree.ts:30; web/src/tree/Dialogs.tsx:456-463 (statusOf: waiting, limited, failed, unread, working, stale, idle); docs/cli.md:293 (agent list)); Orca yes; T3 Code yes (inventory-1115)",
-    "A5 Agent delegates to child agents: Nunchiro yes (web/src/tree/KidPeek.tsx:1-4 (a child's own output beside the parent); docs/cli.md:243,281-283 (agent start from a session, parent wake-up); plugin/skills/orchestration); Orca yes; T3 Code yes (inventory-1115)",
-    "C4 Agent binary path, args, env: Nunchiro yes (web/src/settings/accounts/command.tsx:1-4 (agent command, args and env names, checked with --version before save); web/src/settings/agents/newDefaults.ts); Orca yes; T3 Code yes (inventory-1115)",
-    "S3 Pick the model per session: Nunchiro yes (web/src/picker/Picker.tsx:1-4,166 (model chip sends switch_model); web/src/NewSession.tsx:87-96 (model chosen at start)); Orca yes; T3 Code yes (inventory-1115)",
-    "S4 Pick reasoning effort: Nunchiro yes (web/src/picker/Picker.tsx:167,396-399 (effort chip: Claude levels with Ultracode, Codex per-model levels, ACP efforts)); Orca yes; T3 Code yes (inventory-1115)",
-    "S5 Plan mode: Nunchiro yes (web/src/chat/perm-chip.ts:8 and PermChip.tsx (permission-mode chip for running local Claude sessions, Codex modes in perm-chip.ts); web/src/queue/answer.ts:12-18 (plan approval answers)); Orca yes; T3 Code yes (inventory-1115)",
-    "Count: 0. Claude and Codex count only when sh scripts/scenario/v1b-full.sh passed its chat rows in this run; it needs the owner's sign-ins and a config guard around ~/.claude and ~/.codex, which this judge may not touch: not measured (0). No real ACP turn on record."
+    "A1 yes (was yes): web/src/NewSession.tsx (Claude row; keys.ts session.new.claude) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
+    "A2 yes (was yes): web/src/NewSession.tsx (Codex row; keys.ts session.new.codex) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
+    "A3 partial (was partial): crates/nunchiro-core/src/acp/known.toml (19 named ACP kinds); web/src/NewSession.tsx:383 (approved ACP agents listed); crates/nunchiro-core/tests/acp.rs:1 (the fake agent); docs/measure/evidence/agent-kinds-2026-11-27.json (one real turn: opencode v2.2.5, sent, answer read, turn end, on 2026-11-27) | A real ACP turn is on record, but from 11-27 and before two ACP delivery changes (pull requests 228 and 257); rubric.md's owner-run table feeds A3 from `agent-kinds.sh` of the run, and nothing is carried over (rule 1). | Judged 2026-12-01 at 28eda6e6.",
+    "A4 yes (was yes): web/src/tree/Dialogs.tsx:493 statusOf; docs/cli.md (agent list) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
+    "A5 yes (was yes): web/src/tree/KidPeek.tsx; docs/cli.md (agent start from a session); plugin/skills/orchestration | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
+    "C4 yes (was yes): web/src/settings/accounts/command.tsx (agent command, args and env names) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
+    "S3 yes (was yes): web/src/picker/Picker.tsx:1-3 (model chip, switch_model) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
+    "S4 yes (was yes): web/src/picker/Picker.tsx:36 (effort menu) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
+    "S5 yes (was yes): web/src/chat/perm-chip.ts; web/src/chat/PermChip.tsx; web/src/queue/answer.ts (plan approval answers) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
+    "Count: 0. Claude and Codex count only when sh scripts/scenario/v1b-full.sh passed its chat rows in this run; it needs the owner's sign-ins and a config guard around ~/.claude and ~/.codex, which this judge may not touch: not measured (0). No real ACP turn on record.",
+    "VC1 yes (was partial): crates/nunchiro-core/src/agent_canary/delivery.rs:1-15 (on a new Claude Code or Codex version the first message is watched: landed, Enter submitted, turn end read), :331 seat_waits, :504 (test: seats wait until delivery is seen); crates/nunchiro-core/src/pressure.rs:338-348 (the hold, with the owner's Start anyway); crates/nunchiro-core/src/agent_canary/turn.rs (one turn of its own per new version, one miss fails); crates/nunchiro-core/src/agent_canary.rs:1-12 (input box and footer read) | A check runs on each new version, holds seats until it passes and raises a card on a miss: the rubric's yes. Proven by unit tests; no record on main of a real new version passing it. | Judged 2026-12-01 at 28eda6e6."
    ],
    "checks": [
     {
      "id": "VC1",
-     "verdict": "partial",
-     "evidence": "crates/nunchiro-core/src/agent_canary.rs:1-12 (on a new version it watches the input box and footer and does one fresh start); crates/nunchiro-core/src/sessions/deliver.rs (ticket 1121 Enter-drop detection while seats run, moved out of sessions.rs by 1143) | Re-read by the v2 judge 11-26 at c5cd98879. Missing: a per-version delivery check (message lands, Enter submits) that blocks or warns before seats use it."
+     "verdict": "pass",
+     "evidence": "crates/nunchiro-core/src/agent_canary/delivery.rs:1-15 (on a new Claude Code or Codex version the first message is watched: landed, Enter submitted, turn end read), :331 seat_waits, :504 (test: seats wait until delivery is seen); crates/nunchiro-core/src/pressure.rs:338-348 (the hold, with the owner's Start anyway); crates/nunchiro-core/src/agent_canary/turn.rs (one turn of its own per new version, one miss fails); crates/nunchiro-core/src/agent_canary.rs:1-12 (input box and footer read) | A check runs on each new version, holds seats until it passes and raises a card on a miss: the rubric's yes. Proven by unit tests; no record on main of a real new version passing it. | Judged 2026-12-01 at 28eda6e6."
     }
    ],
    "peers": [
@@ -288,16 +290,18 @@
      "T3 Code": "yes"
     },
     "VC1": {
-     "Nunchiro": "partial"
+     "Nunchiro": "yes"
     }
    },
    "counts": [
     {
-     "id": "agent kinds that completed a real turn in this run",
-     "Nunchiro": 0,
-     "best": 45,
-     "best_app": "Orca",
-     "source": "Orca src/shared/agent-launch/catalog/tui-agent.ts:2-46 (45 launch ids) at 00910c0495; Nunchiro: 0 until sh scripts/scenario/v1b-full.sh (Claude, Codex) and a real ACP agent turn ran in the scorecard run"
+     "id": "kinds of the standard set (Claude Code, Codex) that completed a real turn in this run",
+     "Nunchiro": [],
+     "set": ["claude", "codex"],
+     "best": 2,
+     "best_app": "standard set",
+     "source": "owner's standard set, 12-01; Nunchiro: the ids of the set whose v1b-full.sh chat rows passed in the scorecard run (none recorded yet)",
+     "note": "peer catalogue: Orca 45 launch ids, src/shared/agent-launch/catalog/tui-agent.ts:2-46 at 00910c0495; other kinds with a real turn (agent-kinds.sh) may be listed here, they do not change the score"
     }
    ]
   },
@@ -311,27 +315,27 @@
     {
      "id": "LI1",
      "verdict": "pass",
-     "evidence": "LICENSE:1 MIT; Cargo.toml:8, app/src-tauri/Cargo.toml:5, crates/*/Cargo.toml:5 (workspace), package.json:4, web/package.json:4, app/package.json:4, plugin/.claude-plugin/plugin.json:4 (license MIT, new in ticket 1130 E2-L1) | Every manifest names MIT (was partial: the plugin manifest lacked it)."
+     "evidence": "LICENSE:1 MIT; Cargo.toml:8; app/src-tauri/Cargo.toml:5; crates/nunchiro/Cargo.toml:5 and crates/nunchiro-core/Cargo.toml:5 (license.workspace); package.json:4; web/package.json:4; app/package.json:4; plugin/.claude-plugin/plugin.json:4 | Every package manifest names MIT. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "LI2",
      "verdict": "pass",
-     "evidence": "scripts/gen-notices.sh:2-6 (both Cargo.lock closures and pnpm prod deps); `sh scripts/gen-notices.sh --check` exit 0 at c5cd98879 (run by the judge); scripts/check-app.sh:28; .github/workflows/ci.yml | Generated from lock files and checked."
+     "evidence": "scripts/gen-notices.sh:2-6 (both Cargo.lock closures and the pnpm prod dependencies); scripts/check-app.sh:35 (--check); .github/workflows/ci.yml:305-307 (app job) | Generated from the lock files and checked by a script. The app job was skipped in the merge-queue run of 28eda6e6 (no app input changed), so the check last ran on an earlier commit. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "LI3",
-     "verdict": "partial",
-     "evidence": "docs/reuse-ledger.md (last changed 2026-11-10, 6f53b36b7); `sh scripts/check-reuse-ledger.sh` run by the judge at c5cd98879 exits 1: 7 file headers that name an outside source are not in the ledger (crates/nunchiro-core/src/worktree_setup.rs, web/src/errors.tsx, web/src/features/cache-timer.tsx, setup-scripts.tsx, user-env.tsx, wt-files.tsx, web/src/tree/CacheTimer.tsx) and 1 listed path is gone (web/src/settings/shell/errors.tsx); no gate or CI caller (git grep) | A ledger and a checker exist, but taken code is not all listed (was pass: the checker was not run)."
+     "verdict": "pass",
+     "evidence": "docs/reuse-ledger.md (99 rows, last changed 2026-11-29); `sh scripts/check-reuse-ledger.sh` run by the judge at d1d6223a: exit 0; .github/workflows/ci.yml:97 (self-test and check in the lint job of every pull request) | The ledger lists every file header that names an outside source, and CI fails when one is missing (was partial: 7 unlisted headers, no CI caller). | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "LI4",
      "verdict": "pass",
-     "evidence": "scripts/gen-notices.sh:29-30 ALLOWED (GPL, LGPL, AGPL, SSPL, NC fail), :65,:111 (OR/AND rule, self-test); deny.toml:14 licence allow list | Allow list enforced."
+     "evidence": "scripts/gen-notices.sh:29-30 ALLOWED (GPL, LGPL, AGPL, SSPL, NC fail), :111 self-test; deny.toml:12-17 licence allow list; .github/workflows/supply-chain.yml (weekly cargo deny) | Allow list enforced. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "LI5",
      "verdict": "pass",
-     "evidence": "docs/brand/trademark-search-2026-11.md:1-50 (USPTO, WIPO, TMview, KIPRIS, IP Australia: 0 records for 'Nunchiro'; similar marks listed); docs/adr/0001-founding-decisions.md:44; tests/scenario/test_trademark_search.py | A recorded search exists (was fail); the decision line at :54 is still blank."
+     "evidence": "docs/brand/trademark-search-2026-11.md:1-50 (USPTO, WIPO, TMview, KIPRIS, IP Australia: 0 records for 'Nunchiro'; similar marks listed); :54 the decision line is still blank | A recorded search exists; the check asks for a search or a decision. | Judged 2026-12-01 at 28eda6e6."
     }
    ]
   },
@@ -345,7 +349,7 @@
     {
      "id": "ST1",
      "verdict": "pass",
-     "evidence": "crates/nunchiro/tests/holder.rs:1587 core_swap_keeps_sessions_and_the_window (serve restart and serve update: same sessions, holders and agents; window reconnects); new :1718 neighbour core_swap_mid_output_loses_no_bytes; ticket 1154 adds a_core_a_session_started_gets_every_session_back (holder.rs, commit 190486810) | scorecard.py tests at c5cd98879: green (1 tests).",
+     "evidence": "crates/nunchiro/tests/holder.rs:1626 core_swap_keeps_sessions_and_the_window; :1757 core_swap_mid_output_loses_no_bytes; :1231 a_core_a_session_started_gets_every_session_back | The test exists on main and its command is named. | Judged 2026-12-01 at 28eda6e6.",
      "tests": [
       [
        "cargo",
@@ -361,7 +365,7 @@
     {
      "id": "ST2",
      "verdict": "pass",
-     "evidence": "web/src/CrashScreen.tsx:1-3; web/tests/crash-screen.spec.ts:22,32,50,59 (throw in first draw, live draw, before draw, browser role: crash screen with Reload window) | scorecard.py tests at c5cd98879: green (9 tests).",
+     "evidence": "web/src/CrashScreen.tsx:1-3; web/tests/crash-screen.spec.ts:22,32,50,73,82 (a throw in the first draw, a live draw, before the first draw, the browser role: the crash screen with Reload window) | The spec exists on main and its command is named. | Judged 2026-12-01 at 28eda6e6.",
      "tests": [
       [
        "pnpm",
@@ -385,28 +389,28 @@
    "checks": [
     {
      "id": "TH1",
-     "verdict": "partial",
-     "evidence": "crates/nunchiro/guides/orchestration/brief-template.md:2-3 (Goal: 'the outcome, as the user would check it', a paraphrase), :8-9 Acceptance, :16-20 Stop and report (template cut to 20 lines by ticket 1160) | No field for the owner's own words."
+     "verdict": "pass",
+     "evidence": "crates/nunchiro/guides/orchestration/brief-template.md:2-3 (## Owner's words: the request quoted verbatim, never reworded), :10-11 Acceptance, :18-22 Stop and report | The template now has a field for the owner's own words (the old gap), with the acceptance and the stop rules. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "TH2",
      "verdict": "pass",
-     "evidence": "crates/nunchiro/guides/orchestration/report-template.md:1 (STATUS: done|blocked|failed), :13 (## Not proven) | Template starts with STATUS and lists what was not checked."
+     "evidence": "crates/nunchiro/guides/orchestration/report-template.md:1 (STATUS: done|blocked|failed), :13 (## Not proven) | Starts with STATUS and lists what was not checked. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "TH3",
      "verdict": "pass",
-     "evidence": "crates/nunchiro/src/agent.rs:285 (agent ask --wait [--timeout <s>]); crates/nunchiro/tests/agent_room.rs:123,167,246 (reply in the same call; timeout exits 2) | CLI ask with timeout."
+     "evidence": "crates/nunchiro/src/agent.rs:206-207 (ask --wait, --timeout); crates/nunchiro/tests/agent_room.rs:123,167 (the reply in the same call; a timeout exits 2) | CLI ask with a timeout. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "TH4",
      "verdict": "pass",
-     "evidence": "crates/nunchiro/src/task.rs:84 (learn); crates/nunchiro-core/src/ledger.rs:870 learn; crates/nunchiro-core/src/sessions/seats.rs:435 merge_lessons (moved out of sessions.rs by ticket 1143); web/tests/notes.spec.ts | Lessons kept."
+     "evidence": "crates/nunchiro/src/task.rs:17 (task learn); crates/nunchiro-core/src/ledger.rs:1224 learn; crates/nunchiro-core/src/sessions/seats.rs:942 merge_lessons | Lessons are kept. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "TH5",
      "verdict": "pass",
-     "evidence": "git log --first-parent c5cd98879: 3 lane reverts (b0d4ebfb3 fable-revert-fable-w79loops, 90bcbb4c2 fable-revert-lead-turnends1094, 96f7dfadd lead-revert1145) over 125 GREEN runs of real commits in ci-mainwatch.log = 2.4 % | At or under 5 %."
+     "evidence": "git log --first-parent d1d6223a (290 commits): 0 revert commits; gh run list --repo nunchiro/nunchiro --workflow ci.yml --branch main --event push: 164 success, 33 failure, 81 cancelled | 0 landed lanes reverted on public main: 0 % of the green runs. | Judged 2026-12-01 at 28eda6e6."
     }
    ]
   },
@@ -420,7 +424,7 @@
     {
      "id": "AC1",
      "verdict": "partial",
-     "evidence": "web/tests/settings-focus-walk-521.spec.ts, tree-keynav.spec.ts, pane-focus.spec.ts, palette-focus.spec.ts; no new keyboard-only walk among specs changed d497ae997..HEAD | Missing: a keyboard-only walk of chat, board and Home. | scorecard.py tests at c5cd98879: green (28 tests).",
+     "evidence": "web/tests/settings-focus-walk-521.spec.ts, tree-keynav.spec.ts, pane-focus.spec.ts, palette-focus.spec.ts (the named walks); piecewise keyboard tests elsewhere: board-card-menu.spec.ts:153, decision-rows.spec.ts:462, chat-copy.spec.ts:48, search.spec.ts:293; no spec added since 11-26 walks a whole screen by keyboard | Still missing: a keyboard-only walk of chat, board, Home and the Bots view as whole screens. | Judged 2026-12-01 at 28eda6e6.",
      "tests": [
       [
        "pnpm",
@@ -432,14 +436,15 @@
        "settings-focus-walk-521.spec.ts",
        "tree-keynav.spec.ts",
        "pane-focus.spec.ts",
-       "palette-focus.spec.ts"
+       "palette-focus.spec.ts",
+       "keyboard-walk.spec.ts"
       ]
      ]
     },
     {
      "id": "AC2",
      "verdict": "pass",
-     "evidence": "web/tests/frame-chrome.spec.ts:95-110 (axe wcag2a/aa on chat, board, settings, light and dark, toEqual([])); 39 specs use AxeBuilder | Accessible names scanned. | scorecard.py tests at c5cd98879: green (22 tests).",
+     "evidence": "web/tests/frame-chrome.spec.ts:94-109 (axe wcag2a and wcag2aa on chat, board and settings, light and dark, toEqual([])); 39 spec files use AxeBuilder; web/tests/a11y-names.spec.ts | A scan spec with 0 violations. Doubt: Home, the Bots view, Plugins and the Issues tab are in no axe scan, so 'every control' is proven for three frames and 38 component specs only. | Judged 2026-12-01 at 28eda6e6.",
      "tests": [
       [
        "pnpm",
@@ -455,7 +460,7 @@
     {
      "id": "AC3",
      "verdict": "pass",
-     "evidence": "web/tests/frame-chrome.spec.ts:95-110 (wcag2aa includes color-contrast, both schemes, 0 violations asserted); web/tests/contrast.spec.ts | AA contrast scanned. | scorecard.py tests at c5cd98879: green (22 tests); green (37 tests).",
+     "evidence": "web/tests/frame-chrome.spec.ts:94-109 (wcag2aa includes color-contrast, both schemes, 0 violations asserted); web/tests/contrast.spec.ts:17,62,131,167 | AA contrast scanned in dark and light. Same doubt as AC2 on the pages no scan opens. | Judged 2026-12-01 at 28eda6e6.",
      "tests": [
       [
        "pnpm",
@@ -479,13 +484,13 @@
     },
     {
      "id": "AC4",
-     "verdict": "pass",
-     "evidence": "web/src/tokens.css:337-342 (motion tokens to 0s); every CSS file with @keyframes or animation (9 files) has a prefers-reduced-motion block | Reduce motion followed."
+     "verdict": "partial",
+     "evidence": "web/src/tokens.css:357-362 (motion tokens to 0s under prefers-reduced-motion); every stylesheet with @keyframes or animation has a reduced-motion block; but four fixed transitions follow neither: web/src/bots/bots.css:326,434; web/src/settings/keys/hints.css:36; web/src/tree/subviews.css:63 (each `transition: transform 0.12s`, no token, no media block in the file) | Four chevron turns still animate with reduce motion on. Small, but the check is 'motion follows reduce motion'; the 11-26 reading looked at animations only. Fix: var(--motion-fast) on those four lines. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "AC5",
      "verdict": "partial",
-     "evidence": "scripts/app-click/ax.swift:172 (AXPress), :177 ('Some web elements expose no AXPress: click their centre instead') | Some controls do not answer AX press."
+     "evidence": "scripts/app-click/ax.swift:172 (AXPress), :177 ('Some web elements expose no AXPress: click their centre instead') | Unchanged since 11-23: some controls do not answer an Accessibility press. | Judged 2026-12-01 at 28eda6e6."
     }
    ]
   },
@@ -511,18 +516,18 @@
    "checks": [
     {
      "id": "TR1",
-     "verdict": "pass",
-     "evidence": ".gate-quarantine 0 entries; `#[ignore` 1 (app/src-tauri/tests/dev_load.rs:96); inline .skip 1 (web/tests/history-rail-1029.spec.ts:103, midnight guard); @live 3 tests in 3 files (PW_OPT_IN=live playwright test --list --project live), by-hand release checks; @shots 21 tests now run in the weekly full run's shots job (.github/workflows/full.yml, ticket 1161), not counted | 5 = pass (was 55). Doubt (notes): the shots job is on local main only; the public repo's default branch (a04c8ec8f sync) has not run it."
+     "verdict": "partial",
+     "evidence": "Counted on main and in the gate of 28eda6e6 (merge-queue run 46567741269, web job log 'scenario: 83 units, 557 tests, 0 failing, skipped=9': test_check_guidance.py 4, test_rc_isolation.py 2, test_build_release.py 1, test_measure_v1b.py 1, test_ux_checks.py 1); `#[ignore]` 1 real (app/src-tauri/tests/dev_load.rs:96; crates/nunchiro/src/update/tests.rs:1332 is a child its parent test runs); inline skip 1 (web/tests/history-rail-1029.spec.ts:103, midnight guard); @live 3 tests in 3 files; no quarantine file | 14 skipped tests, over 5 and under 20. The 11-26 count of 5 left out the scenario suite's skips, which the gate prints; four of them (tests/scenario/test_check_guidance.py:125 RepoGuidance) can never run on public main because AGENTS.md is not there. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "TR2",
      "verdict": "fail",
-     "evidence": "gh run list --repo develku/nunchiro --workflow full.yml: run 45720649677 (2026-11-25 23:20 UTC, workflow_dispatch, sha c06ae7492, conclusion failure); its full-run.json: chromium 4166 passed, 15 failed, 6 flaky; webkit 4054 passed, 18 failed, 9 flaky; rust_extended measure FAIL; clean false | The last full run had 33 failed and 15 flaky."
+     "evidence": "gh run list --repo nunchiro/nunchiro --workflow full.yml: the last completed run is 46323537394 (schedule, 2026-11-29 23:28 UTC, sha f229c031, conclusion failure; the 11-30 run was cancelled). Its full-run.json: chromium 3257 passed, 8 failed, 0 flaky; webkit 3182 passed, 11 failed, 1 flaky; shots 72 passed; web_shards 7 of 9 reported; rust_extended measure FAIL; clean false | The last full run had 19 failed and 1 flaky, and two shards did not report. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "TR3",
      "verdict": "fail",
-     "evidence": "The last 10 closed tickets are 1150-1159 (docs/tickets/v2/issues, written by ticket 1159). Their '## Red first' sections name a test that was red before in 3: 1153 (board_watch_card_subagents_bad_reply), 1154 (a_core_a_session_started_gets_every_session_back), 1155 (t1150_asking_codex_does_not_hold_the_registry_lock); 1150, 1151, 1157 say the tests came in the fix's commit; 1152, 1156, 1158, 1159 none | 3 of 10, needs 8."
+     "evidence": "docs/tickets is not on public main (scripts/public-exclude.txt), so 'the last 10 closed tickets' cannot be read there. Stand-in, not the rubric's source: of the last 10 merged pull requests that fix a behaviour (310, 315, 312, 309, 308, 313, 305, 303, 284, 274), 4 say plainly that a named test was red before the fix (312, 313, 303, 284) and one more arguably (274) | No ticket record on main; by the stand-in it is 4 or 5 of 10, still under 8. Pull request 320 (open) would move the check to merged fix pull requests. | Judged 2026-12-01 at 28eda6e6."
     }
    ]
   },
@@ -543,7 +548,14 @@
    "name": "Optimization and resources",
    "label": "number: idle memory and CPU at 5 real agent sessions with holders, growth (rubric v2)",
    "method": "number",
-   "was": 60
+   "was": 60,
+   "checks": [
+    {
+     "id": "ML1",
+     "verdict": "pass",
+     "evidence": "crates/nunchiro-core/src/pressure.rs:1-5 (one kern.memorystatus_vm_pressure_level read at a seat's start; above normal the start is held with a plain sentence; the owner can start it anyway; a held start waits and goes by itself once memory is free), :169 (the faked reading, debug builds), :391 (unit test); crates/nunchiro-core/src/pressure/wait.rs:529; crates/nunchiro/tests/sessions.rs:2047 a_new_seat_is_held_under_memory_pressure, :2076 only_the_owner_starts_a_held_seat_anyway; web/tests/memory-wait.spec.ts; web/tests/start-anyway.spec.ts | It reads the system's memory pressure, says so, and holds a new seat until the owner overrides or pressure falls; a test fakes the reading and shows the hold. The rubric row was added after the 11-26 judging, so parts.json has no ML1 entry yet. | Judged 2026-12-01 at 28eda6e6."
+    }
+   ]
   },
   {
    "id": "p15",
@@ -571,7 +583,7 @@
      "Nunchiro": "partial"
     },
     "BT3": {
-     "Nunchiro": "partial"
+     "Nunchiro": "yes"
     },
     "BT4": {
      "Nunchiro": "yes"
@@ -580,11 +592,11 @@
      "Nunchiro": "yes"
     },
     "BT6": {
-     "Nunchiro": "no",
+     "Nunchiro": "yes",
      "Orca": "yes"
     },
     "BT7": {
-     "Nunchiro": "partial",
+     "Nunchiro": "yes",
      "T3 Code": "yes"
     }
    },
@@ -593,13 +605,13 @@
     "v2: BT2 is partial until the board is looked at in the running app in this run (11-26: no app look since the owner's 11-23 report).",
     "BT6 task graph with dependencies and gates: Orca skill-guides/orchestration.md:6,162; Nunchiro no (grep of ledger.rs and team.rs for depends/blocked finds nothing; grep-level, the judge reads it).",
     "BT7 a bot acts on its own when a watched pull request changes: T3 Code apps/server/src/orchestration-v2/PullRequestWatchReactor.ts; Nunchiro partial (crates/nunchiro-core/src/pr_live.rs and web/src/chat/PrChip.tsx watch the checks; no bot action read).",
-    "BT1 yes: crates/nunchiro-core/src/team.rs:451 lead_of, :992 open_seat; crates/nunchiro-core/src/sessions/room.rs (a room per place); ticket 1168 adds team/bots.json seats (one Chief, one Lead per project).",
-    "BT2 partial: crates/nunchiro-core/src/board/mod.rs (Working only during a turn, needs-you = failed or waiting, Done); specs board-truth-1090, turn-ends-1094. Not looked at in a running app with real seats in this run (the isolated RC has no signed-in agents), so code and specs only.",
-    "BT3 partial: team.rs:1297-1331 HANDOVER and fresh_lead keep the ledger's tasks for a new lead conversation; grep budget|context left|compact over team.rs, team/*.rs, advance.rs finds nothing: replacement on a budget is by hand.",
-    "BT4 yes: crates/nunchiro-core/src/schedule/mod.rs:1-8 (a schedule fires without the owner; a missed time fires once within 2 h).",
-    "BT5 yes: team.rs:1331 fresh_lead (any teammate, keeps level, model and parent), HANDOVER :1298; web/tests/seat-new-conversation-1130.spec.ts.",
-    "BT6 no: crates/nunchiro-core/src/ledger.rs:40-70 struct Task has accept, seats, review and merge gates but no dependency between tasks (grep depends_on|blocked_by|dependenc over ledger* and team*: none).",
-    "BT7 partial: crates/nunchiro-core/src/pr_live.rs:1-5 (live checks, off until turned on, only while the window is in front); web/src/pr/fixPrompt.ts (a fix-broken-checks button sends a fixed prompt, partial by the capability rule); nothing acts on its own when a watched PR changes."
+    "BT1 yes (was yes): crates/nunchiro-core/src/team.rs:538 lead_of; crates/nunchiro-core/src/team/bots.rs; crates/nunchiro-core/src/sessions/room.rs:1-3 (a room per project) | Standing seats with a room. | Judged 2026-12-01 at 28eda6e6.",
+    "BT2 partial (was partial): crates/nunchiro-core/src/board/mod.rs; web/tests/board-truth-1090.spec.ts; web/tests/turn-ends-1094.spec.ts | Code and specs only: yes needs a look at the board in the running app in this run. | Judged 2026-12-01 at 28eda6e6.",
+    "BT3 yes (was partial): crates/nunchiro-core/src/team/turnover.rs:1-8 (at its turn budget the coordinator writes a handoff note, the core checks it names every open task, a fresh session takes over with its tasks and workers), :28-29 (also at 70, 80 or 90 % of its context, 80 by default); crates/nunchiro-core/src/team/tests/turnover.rs:73,200,611,752; web/tests/turnover-f4.spec.ts:70 | A lead is replaced on a budget (turns or context) and its tasks and workers go to the fresh session: the old gap ('replacement on a budget is by hand') is closed. Proven with fake agents; no real-seat turnover is on record on main. | Judged 2026-12-01 at 28eda6e6.",
+    "BT4 yes (was yes): crates/nunchiro-core/src/schedule/mod.rs:1-5 (a schedule fires without the owner; a missed time fires once within 2 h) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
+    "BT5 yes (was yes): crates/nunchiro-core/src/team.rs:1378 fresh_lead; crates/nunchiro-core/src/team/handover.rs:83-84; web/tests/seat-new-conversation-1130.spec.ts | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
+    "BT6 yes (was no): crates/nunchiro-core/src/ledger.rs:99 (a task's `after` list), :262-283 (what a task still waits for, who waits for it), :287-345 check_after (open tasks of the place only, no cycle); crates/nunchiro/src/task.rs:6 (task after); crates/nunchiro-core/src/advance/tests.rs:816 (a landing frees its waiter once); web/tests/task-deps.spec.ts:1-5 (the Team board shows what a card waits for; in web/tests/core-set.txt:98); review and merge gates per place (ledger.rs:451) | Tasks now have dependencies the core enforces (a waiting task holds its writer back and is freed when its blocker lands), beside the review and merge gates: the old 'no' is closed. | Judged 2026-12-01 at 28eda6e6.",
+    "BT7 yes (was partial): crates/nunchiro-core/src/schedule/github.rs:1-6,50-51 (a GitHub trigger reads the repository with the user's gh and fires once per pull request whose checks failed or whose review asked for changes); docs/triggers.md:33-45 (--event checks_failed|changes_requested; --auto starts the run without asking); crates/nunchiro/tests/triggers.rs:869 a_github_trigger_starts_once_when_checks_turn_failed | An agent run starts by itself when a watched pull request's checks fail or a review asks for changes (asking first unless --auto). gh is a shim in the tests. | Judged 2026-12-01 at 28eda6e6."
    ]
   },
   {
@@ -612,17 +624,17 @@
     {
      "id": "DA1",
      "verdict": "pass",
-     "evidence": "scripts/check-cli-docs.sh:2-12 (fails either way; builds first); .github/workflows/ci.yml:147; .agents/build-loop.toml:472 | CLI reference checked by a script."
+     "evidence": "scripts/check-cli-docs.sh:2-12; .github/workflows/ci.yml:342 (web job, green in the merge-queue run of 28eda6e6, 46567741269) | The CLI reference is checked against the CLI by a script in the gate. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "DA2",
      "verdict": "pass",
-     "evidence": "README.md:30-40: every command and path exists (web/package.json:2, app/src-tauri/tauri.conf.json:3, scripts/local-signing.sh:68-69, crates/nunchiro, scripts/setup-worktree.sh) | Quick start commands exist (not run)."
+     "evidence": "README.md:30-40: every command and path exists (web/package.json:2 nunchiro-web, app/src-tauri/tauri.conf.json:3,16, crates/nunchiro, scripts/local-signing.sh:68-69, scripts/setup-worktree.sh) | The quick start's commands exist (not run). Doubt, outside the check's wording: README.md:18 says there is no download and no automatic update, which the 0.1.0 release made false (counted under RR4). | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "DA3",
-     "verdict": "pass",
-     "evidence": "GLOSSARY.md changed by ticket 1146 (docs sweep); sample of 10: Browse themes online (GLOSSARY.md:81 = common.ts:178 field.themeBrowse), Group (GLOSSARY.md:93 = tree.ts:161-162 'New group'), Skills & hooks (GLOSSARY.md:63 = extensions.ts:43 settings.page.extensions), Widget library (:69 = extensions.ts:67), Steer (:120 = followup-default.ts:16), Presets (:71 = rest-layout.ts:83), Limit mark (:113 = limit.ts:18 'resets {time}'), Decision widget (:111 = errors-groups.ts:64 'Decisions widget'), Title bar mode (:72 = main-window.ts:287), Board (:9) | 10 of 10 match (was 7)."
+     "verdict": "partial",
+     "evidence": "Sample: every 6th of GLOSSARY.md's 63 terms. Shown in the UI: Waits on (board-watch 'waits on'), Integration source, Start commit, Skills & hooks, Widget library, Built-in theme, Hint alphabet, and Space (retired, not shown): 8. Not shown: Decision queue (the UI says 'Decisions'; 0 hits in web/src/i18n), Persistent split (0 hits). Also the Board entry (GLOSSARY.md:9-13) names the column 'Next' where the UI shows 'To do' (web/src/i18n/areas/board-watch.ts:55) and cites crates/nunchiro-core/src/board/mod.rs:54 for 'the code still ships the four'. GLOSSARY.md has not changed since 2026-11-26 | 8 of 10 in a blind sample (the 11-26 sample of 10 was hand-picked and matched 'Limit mark' to 'resets {time}'); the Board entry, outside the sample, is stale too. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "DA4",
@@ -646,12 +658,12 @@
     {
      "id": "IN1",
      "verdict": "partial",
-     "evidence": "docs/scorecard.md:84 (7 native reads done, 2 high and 2 medium rows left); ticket 1035 still ready-for-agent; strings since 11-21 English only | Fixes not all landed."
+     "evidence": "docs/i18n-terms.md:54-174 (the native reads of 2026-11-19 and 11-20 for ko, ja, zh-Hans, zh-Hant, es, fr and pt, with their decisions); web/tests/i18n-pending.json (1,354 keys per language still English only); pull request 281 (the full pass with a native read of each) is a draft, not on main | The reads of 11-20 are recorded, but 1,354 strings added since were never translated or read. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "IN2",
      "verdict": "partial",
-     "evidence": "web/tests/i18n-translations.spec.ts:13-29 now fails on a missing key not listed in web/tests/i18n-pending.json (exact toEqual per language, ticket 1146); the pending list holds 7 languages' English-only keys and grows with each new English key under the 11-21 English-first rule | A new key missing in a language fails until it is listed; the listed missing keys pass. | scorecard.py tests at c5cd98879: green (24 tests).",
+     "evidence": "web/tests/i18n-translations.spec.ts:8-27 (a missing key fails unless web/tests/i18n-pending.json lists it; exact toEqual per language); the list holds 1,354 keys for each of 7 languages | A new missing key fails; the 1,354 listed missing keys pass. | Judged 2026-12-01 at 28eda6e6.",
      "tests": [
       [
        "pnpm",
@@ -679,17 +691,17 @@
     {
      "id": "DS1",
      "verdict": "pass",
-     "evidence": "crates/nunchiro-core/src/store.rs:566-577 atomic_write (create_new, sync_all, rename, directory fsync); server.rs:238 | Atomic writes."
+     "evidence": "crates/nunchiro-core/src/store.rs:570-588 atomic_write (create_new temp file 0600, sync_all, rename, directory fsync); crates/nunchiro-core/src/server.rs:176 writes core.token through it; 90 call sites in crates/*/src | Atomic writes."
     },
     {
      "id": "DS2",
      "verdict": "pass",
-     "evidence": "crates/nunchiro/src/update.rs:9-12,439-440,964-988 swap keeps a backup and restores on failure; :718 rollback_core; test :1172 a_failed_core_replace_puts_the_backup_back | Backup and rollback."
+     "evidence": "crates/nunchiro/src/update.rs:9-13 (the installed bundle is kept as a backup and goes back unless the new core runs and every session still runs), :487-488 and :1088-1112 swap, :831 rollback_core; crates/nunchiro/src/update/tests.rs:101 a_failed_core_replace_puts_the_backup_back, :795 a_candidate_whose_cli_hangs_or_floods_is_rolled_back; app/src-tauri/src/rc_update.rs:18-20,603-611 the release feed's archive installs through the same CLI transaction | Backup and rollback, on the folder path and the release path."
     },
     {
      "id": "DS3",
      "verdict": "pass",
-     "evidence": "crates/nunchiro/tests/holder.rs:887 core_kill9_reattach_30x, :1587 core_swap_keeps_sessions_and_the_window, :1718 core_swap_mid_output_loses_no_bytes; web/tests/core-swap-reconnect.spec.ts | scorecard.py tests at c5cd98879: green (1 tests); green (1 tests).",
+     "evidence": "crates/nunchiro/tests/holder.rs:889 core_kill9_reattach_30x, :1626 core_swap_keeps_sessions_and_the_window, :1757 core_swap_mid_output_loses_no_bytes; web/tests/core-swap-reconnect.spec.ts; supporting: merge-queue Actions run 46567741269 on 28eda6e6 ran every workspace test green (scripts/nextest.toml:3 no filter; no #[ignore] in holder.rs) | Tests exist and assert it; counted only when its two commands are green in the run.",
      "tests": [
       [
        "cargo",
@@ -714,7 +726,7 @@
     {
      "id": "DS4",
      "verdict": "pass",
-     "evidence": "crates/nunchiro/tests/sessions.rs:446 corrupt_metadata_is_rejected_without_overwrite; crates/nunchiro-core/tests/machines_page.rs:929 broken_machine_store_keeps_local_window_connected | scorecard.py tests at c5cd98879: green (1 tests); green (1 tests).",
+     "evidence": "crates/nunchiro/tests/sessions.rs:453 corrupt_metadata_is_rejected_without_overwrite; crates/nunchiro-core/tests/machines_page.rs:925 broken_machine_store_keeps_local_window_connected | Tests exist and assert it; counted only when its two commands are green in the run.",
      "tests": [
       [
        "cargo",
@@ -738,8 +750,8 @@
     },
     {
      "id": "DS5",
-     "verdict": "partial",
-     "evidence": "Import exists; no export command or request in crates/*/src or web/src; docs/areas/system.md:52 lists settings export as out of scope | No data export."
+     "verdict": "pass",
+     "evidence": "crates/nunchiro-core/src/export.rs:1-6,20-31 (`nunchiro export <file>`: sessions, tree, layout, ledger, notes, schedules, the bots' souls and memory, the decisions record; secrets stay home and are named); docs/cli.md:209-227 (export, import into a fresh home); crates/nunchiro-core/src/export/tests.rs:105 export_then_import_into_a_fresh_home_round_trips_and_leaves_secrets_out; crates/nunchiro-core/src/import/mod.rs:1-5 (past claude and codex conversations come in at first run); landed in e54977a0 | Data goes out to one file and past conversations come in (was partial: no export)."
     }
    ]
   },
@@ -758,22 +770,22 @@
     {
      "id": "OB2",
      "verdict": "pass",
-     "evidence": "crates/nunchiro/src/main.rs:442 serve status; crates/nunchiro/src/diagnose.rs:1-3 diagnose bundle | Status and diagnostics."
+     "evidence": "crates/nunchiro/src/main.rs:480 serve status [--json]; docs/cli.md:59 (serve status), :200 (diagnose); crates/nunchiro/src/diagnose.rs:1-3 diagnose bundle | Status and diagnostics."
     },
     {
      "id": "OB3",
-     "verdict": "partial",
-     "evidence": "Core and holder panics write logs/panic.log (logs.rs:429,517; holder/mod.rs:344); no panic hook in app/src-tauri/src; web/src/CrashScreen.tsx:2-3 'the window has no request that writes to the core's log' | A window or app crash leaves nothing on disk."
+     "verdict": "pass",
+     "evidence": "app/src-tauri/src/crash.rs:1-5 (the app's own panic to logs/app-panic.log, the window's crash screen to logs/window-crash.log), :23-25 install sets the panic hook, :50 window_crash; app/src-tauri/src/main.rs:1662 and :1723 wire both; web/src/CrashScreen.tsx:3,35 sends its details; tests crash.rs:133,148,157; core and holder as before: crates/nunchiro-core/src/logs.rs:429, holder/mod.rs:348 | Core, holder, app and window crashes each leave a report on disk (was partial: nothing for the app and the window). Limit: a paired browser has no app, so its crash writes nothing (CrashScreen.tsx:3)."
     },
     {
      "id": "OB4",
-     "verdict": "partial",
-     "evidence": "web/tests/errors-plain.spec.ts, problem-causes.spec.ts; but web/tests/errors-core-reasons.spec.ts errors_core_reasons_all_mapped FAILS at c5cd98879 (judge's run, Chromium and WebKit): 9 core refusals reach the window with no user line and no ledger entry, e.g. acp/client.rs:529 'this command is too large to ask the user about', sessions/claude_modes.rs:780, events.rs:222, :248 (the 1168 merge note sends it to ticket 1169) | Most errors say what and what to do; new refusals fall to the generic line (was pass)."
+     "verdict": "pass",
+     "evidence": "web/tests/errors-core-reasons.spec.ts:53 errors_core_reasons_all_mapped (every refusal in the core source is mapped to a user line or on the reviewed ledger); a gate test now: web/tests/core-set.txt:73-77, .github/scripts/web-core.sh, .github/workflows/ci.yml:341; the web job of merge-queue run 46567741269 on 28eda6e6 is green; web/tests/errors-plain.spec.ts, problem-causes.spec.ts | The check that failed on 11-26 (9 unmapped refusals) is in the gate and green at main (was partial). Not run by this judge."
     },
     {
      "id": "OB5",
      "verdict": "pass",
-     "evidence": "scripts/measure/startup.py, latency.sh, paint.sh; scripts/measure/scorecard.py:46,640 writes run results into tracked docs/measure/results-<date>.json (launch_cold_s, launch_warm_s to first drawn snapshot, core_start_s, send_ms); committed results-2026-11-24*.json and this run's results-2026-11-25.json | Timings recorded by scripts and kept in git (was partial: only the 10-31 baseline was committed)."
+     "evidence": "scripts/measure/startup.py, latency.sh, paint.sh; scripts/measure/scorecard.py run writes docs/measure/results-<date>.json; committed results-2026-11-24*.json, results-2026-11-25.json, results-2026-11-26.json | Timings recorded by scripts and kept in git."
     }
    ]
   },
@@ -787,27 +799,27 @@
     {
      "id": "CQ1",
      "verdict": "pass",
-     "evidence": ".agents/build-loop.toml:472 gate runs cargo clippy --workspace --all-targets -- -D warnings and pnpm typecheck; .github/workflows/ci.yml:44 (typecheck), :68 (clippy -D warnings) | Both in the gate."
+     "evidence": ".github/workflows/ci.yml:108 pnpm typecheck (lint job), :137 cargo clippy --workspace --all-targets -- -D warnings (rust-build job), :356-358 the required gate job needs both; the old evidence's .agents/build-loop.toml is not on main | Both in the gate."
     },
     {
      "id": "CQ2",
-     "verdict": "partial",
-     "evidence": "git ls-files, source files (not tests, specs, fixtures or .gen.): 4 over 2,000 lines counting the i18n catalogues as in the last two rounds: crates/nunchiro-core/src/queue/mod.rs 4563 (3,2xx without its test module), web/src/styles.css 3839, web/src/i18n/areas/settings.ts 3003, settings-base.ts 2884; ticket 1162 split server.rs, http/mod.rs, api.rs, ledger.rs, browser/agent.rs below 2,000 (pure moves); scripts/file-size-ratchet.sh exit 0 | 4: 10 or fewer = partial. Without the catalogues it would be 2 (pass); doubt in notes."
+     "verdict": "pass",
+     "evidence": "git ls-files at 28eda6e6, source files (.rs .ts .tsx .css .py .sh; not tests, specs, fixtures or generated) over 2,000 lines: 3, counting the two i18n catalogues as the last rounds did: crates/nunchiro-core/src/queue/mod.rs 4,552, web/src/i18n/areas/settings.ts 3,007, web/src/i18n/areas/settings-base.ts 2,884; web/src/styles.css is 1,919 now; the next are api.rs 1,991 and http/mod.rs 1,986; scripts/file-sizes.baseline and .github/scripts/ratchets.py (ci.yml:89-93) hold it | 3 or fewer = pass (was partial at 4). Without the catalogues it is 1. Thin margin: three files sit within 25 lines of the limit."
     },
     {
      "id": "CQ3",
      "verdict": "pass",
-     "evidence": "94 unwrap()/expect( in 74,545 non-test, non-blank, non-comment Rust lines of */src/ (test files and #[cfg(test)] tails left out) = 1.26 per 1,000 (top queue/turn_ends.rs 24, sessions/model_mode.rs 8) | Under 2."
+     "evidence": "145 unwrap()/expect( in 115,781 non-test, non-blank, non-comment Rust lines of crates/*/src and app/src-tauri/src (test files, tests.rs siblings and top-level #[cfg(test)] modules left out) = 1.25 per 1,000; top: queue/turn_ends.rs 30, http/mod.rs 12, plugins/skills.rs 10 | Under 2."
     },
     {
      "id": "CQ4",
      "verdict": "pass",
-     "evidence": "git ls-files 'web/src/*.ts*' without specs, grep ': any|as any' outside comments: 1 hit | Under 20."
+     "evidence": "git ls-files 'web/src/*.ts*' without specs, grep ': any|as any': 3 hits, all inside comments (chrome/CentreView.tsx:661, features/team.tsx:528, lead/lead.ts:73); 0 in code | Under 20."
     },
     {
      "id": "CQ5",
      "verdict": "pass",
-     "evidence": "scripts/web-smoke.sh:176-187 dead-click ratchet against origin/main's copy; scripts/dead-click.baseline 0 lines; web/tests/core-set.txt:42 includes dead-click.spec.ts | Ratchet that may only fall."
+     "evidence": ".github/scripts/ratchets.py:8-10 (the dead-click, no-op click and overlap baselines only lose lines), run from the base commit's copy in .github/workflows/ci.yml:89-93; scripts/dead-click.baseline 0 lines; web/tests/core-set.txt:50 dead-click.spec.ts; the old evidence's scripts/web-smoke.sh is not on main | A ratchet that may only fall."
     }
    ]
   },
@@ -830,7 +842,7 @@
      "Nunchiro": "yes"
     },
     "EX3": {
-     "Nunchiro": "partial"
+     "Nunchiro": "yes"
     },
     "EX4": {
      "Nunchiro": "yes"
@@ -851,11 +863,11 @@
    "evidence": [
     "v2 judge 11-26 at c5cd98879: every Nunchiro cell re-read; peer cells not searched row by row count yes (best 5 of 5).",
     "v2: EX5 is partial until a real ACP agent completes a turn in the run (tests/acp.rs uses a fake agent). Peer cells were not searched row by row and count yes.",
-    "EX1 yes: crates/nunchiro/src/extensions.rs:1-3 (extensions list|show|new|on|off, the window's Skills & hooks page).",
-    "EX2 yes: crates/nunchiro-core/src/extensions.rs:723 hook_lines (hooks shown and edited from the page).",
-    "EX3 partial: crates/nunchiro-core/src/api.rs:1110-1113 ExtensionsMcpAdd {name, command} has no project field; extensions.rs:474 mcp_add(home, ...) adds globally only.",
-    "EX4 yes: crates/nunchiro/src/widget.rs:1-2 (widget new, widget allow).",
-    "EX5 partial: crates/nunchiro-core/src/acp/mod.rs:1-3 (ACP v1 over stdio); no real ACP agent turn in this run (tests/acp.rs uses fixtures/acp/fake_agent.py).",
+    "EX1 yes: crates/nunchiro/src/extensions.rs:1-4,11 (extensions list|show|new|on|off and the window's Skills & hooks page) | Seen, made and switched from the app and the CLI.",
+    "EX2 yes: crates/nunchiro-core/src/extensions.rs:70 HookLine, :787 hook_lines (hooks shown per item); crates/nunchiro/src/extensions.rs:47-74 `new --hook` makes a hook item to edit there or in the window | Hooks seen and edited.",
+    "EX3 yes: crates/nunchiro-core/src/api.rs:1285-1291 ExtensionsMcpAdd {name, command, project}; crates/nunchiro-core/src/extensions.rs:509-551 mcp_add(project: Option) and :477-481 sealed_for (a one-project server reaches only that project's sessions); test crates/nunchiro-core/src/extensions/tests.rs:1073 mcp_for_one_project_reaches_only_that_projects_sessions; docs/cli.md:1597 `extensions mcp add <name> [--project <dir>]` | Per project or for every project (was partial: global only).",
+    "EX4 yes: crates/nunchiro/src/widget.rs:1-2 (widget new, widget allow); crates/nunchiro/src/plugin.rs:1 (plugin panels are served as widgets) | Widgets added without changing the app.",
+    "EX5 partial: crates/nunchiro-core/src/acp/mod.rs:1-4 (ACP v1 over stdio); docs/measure/evidence/agent-kinds-2026-11-27.json records one real turn (opencode: sent, answer read, turn end), but of 11-27, not of this run | A yes needs a real ACP agent turn in this run.",
     "Count: 5 by the p22 rule (one per row that is not no). Doubt in notes: the general rule says ours counts only what was proven in this run, and no extension kind was exercised in this run."
    ]
   },
@@ -868,18 +880,18 @@
    "checks": [
     {
      "id": "DE1",
-     "verdict": "pass",
-     "evidence": "sh scripts/raw-literal-ratchet.sh exit 0 at c5cd98879; scripts/raw-literals.baseline 8 rows (theme definitions and three sheet/sandbox literals); ticket 1168 moved its face palette to tokens.css to pass it | Ratchet at its floor."
+     "verdict": "partial",
+     "evidence": "scripts/raw-literals.baseline: 23 rows, 154 literals; 123 are theme definitions (book-tokens.css, themes/*), 31 sit in rule files (approval/sheet.css hex 3 sh 2, bots/bots.css sh 1, chat/decision-card.css fs 1 sh 1, chrome.css rad 1 sh 1, layout.css sh 1, light-glass.css sh 3, sandbox/sandbox.css hex 1, settings/shell/shell.css col 1 sh 3, settings/theme/ImportTheme.tsx hex 2, styles.css sh 6, tree/done.css sh 1, tree/tree.css rad 1 sh 2); d817f142 (11-28) raised the file from 130 to 154 to write down what main already held; .github/workflows/ci.yml:89-93 keeps it from rising | A ratchet holds the count, but it is not at its floor: the baseline rose by 24 on 11-28 and 31 literals outside the theme files remain (was pass at 7 such literals). Pass again when the rule files read tokens and the baseline lists theme definitions only."
     },
     {
      "id": "DE2",
      "verdict": "partial",
-     "evidence": "git log --since=2026-11-16 --name-only -- docs/design: only 2 dark/light shots (cohesion-1099); web/tests/themes-sweep.spec.ts:1-5 writes to .scratch only | No kept sweep of pages added after 11-15."
+     "evidence": "docs/design/sweep/README.md:1-9 and docs/design/sweep/dark, light (122 pages and states each, kept in 6a6a44ae on 11-27); pages added since have no shot: web/src/features/plugins.tsx, schedule/TriggersSection.tsx, bots/BotMemory.tsx, digest/DigestView.tsx, pr/Issues.tsx, projectnotes/NotesView.tsx; web/tests/themes-sweep.spec.ts last changed in 6a6a44ae and has no step for them | A kept dark and light sweep exists now, but not of every page: about 20 views landed after it."
     },
     {
      "id": "DE3",
      "verdict": "pass",
-     "evidence": "web/tests/settings-shell.spec.ts:125,137 (header.phd on every page id); web/tests/inputs-one-style.spec.ts (Quick setup select fixed in ticket 1136) | scorecard.py tests at c5cd98879: NOT green (46 tests).",
+     "evidence": "web/tests/settings-one-head.spec.ts:19 settings_one_head (in the gate: web/tests/core-set.txt:46); web/tests/inputs-one-style.spec.ts:117-390; its file scan holds on main by reading (32 files with a textarea or select, all 32 listed in WALKED :355-388 with the same counts; web/src/styles.css names both in the shared rule) | Specs exist; the browser walks of inputs-one-style are not in the gate, so only the run shows them green.",
      "tests": [
       [
        "pnpm",
@@ -895,8 +907,8 @@
     },
     {
      "id": "DE4",
-     "verdict": "pass",
-     "evidence": "web/tests/empty-states-469.spec.ts, empty-states-550.spec.ts | scorecard.py tests at c5cd98879: green (24 tests).",
+     "verdict": "partial",
+     "evidence": "web/tests/empty-states-469.spec.ts:23-87 and empty-states-550.spec.ts:28-55 (unchanged since 11-25) cover projects, sessions, machines, schedules, decisions, MCP, widgets, stash and board roles; lists added since are in neither: web/src/projectnotes/NotesView.tsx:62,80,96 show 'No decisions yet.', 'No milestones yet.', 'Nothing logged yet.' (web/src/i18n/areas/project-notes.ts:51,54,58) with no action or next step, web/src/pr/Issues.tsx:42, bots/BotMemory.tsx:129,180,193, digest/DigestView.tsx:148 | Not every empty list: the specs stop at the lists of mid-November and three new empty lines carry no action (was pass). Pass again when the spec walks the new lists or records why each needs none.",
      "tests": [
       [
        "pnpm",
@@ -913,7 +925,7 @@
     {
      "id": "DE5",
      "verdict": "pass",
-     "evidence": "docs/design/v25-design-shell/index.html, polish-1121/index.html, first-use-b-1130/mockup.html; web/tests/visual-conformance.spec.ts | Mockups committed."
+     "evidence": "web/tests/visual/mockups/README.md:1-21 (15 owner-approved mockups of the window chrome, tree, chat and composer, dialogs and settings, each with its decision and hash) and web/tests/visual-conformance.spec.ts, fidelity-*.spec.ts, tree-polish-1041.spec.ts compare the app with them (core-set.txt:49); docs/design holds the design book and eight feature mockups (agent-kinds-m7, draft-hold, extensibility-m6, git-actions-m2, lead-structure-m1 and m5, memory-hold-m8, task-deps-m5) | Mockups committed and followed. Doubt: the main screens' mockups are under web/tests/visual/mockups, not docs/design as the check words it; the paths the old evidence named (v25-design-shell, polish-1121, first-use-b-1130) are not on main."
     }
    ],
    "evidence": [
@@ -926,14 +938,14 @@
    "label": "peer-rows I1-I5 vs 7 apps",
    "method": "peer-rows",
    "was": 70,
-   "score": 90,
+   "score": 100,
    "evidence": [
-    "sums over I1-I5: {\"Nunchiro\":4.5,\"Orca\":4,\"T3 Code\":5,\"herdr\":4.5,\"Claude Desktop\":0.5,\"ChatGPT\":0.5,\"Claude Code\":3.5,\"Codex\":4}",
-    "I1: Nunchiro yes; Orca yes; T3 Code yes; herdr yes; Claude Desktop partial; ChatGPT partial; Claude Code yes; Codex yes | Nunchiro: docs/cli.md:98 (session start --kind --project --worktree), docs/cli.md:243 (agent start)",
-    "I2: Nunchiro yes; Orca yes; T3 Code yes; herdr yes; Claude Desktop no; ChatGPT no; Claude Code yes; Codex yes | Nunchiro: docs/cli.md:254 (agent prompt), :149 (send-text), :285 (agent read, screen or transcript), :288 (agent get --json)",
-    "I3: Nunchiro yes; Orca yes; T3 Code yes; herdr yes; Claude Desktop no; ChatGPT no; Claude Code partial; Codex yes | Nunchiro: docs/cli.md:254-265 (prompt --wait --until done|idle|blocked, agent wait --until ... with exit code 2 for needs input), :313 (events), :281-283 (core wakes the parent on worker states)",
-    "I4: Nunchiro partial; Orca partial; T3 Code yes; herdr yes; Claude Desktop no; ChatGPT no; Claude Code partial; Codex yes | Nunchiro: docs/cli.md:3 (unix socket in NUNCHIRO_HOME) and :459-514 (scoped tokens). The socket wire format is not documented; the documented API is the CLI and `nunchiro mcp`. HTTP exists only for the paired browser (docs/remote.md).",
-    "I5: Nunchiro yes; Orca partial; T3 Code yes; herdr partial; Claude Desktop no; ChatGPT no; Claude Code partial; Codex no | Nunchiro: docs/cli.md:516-524 (`nunchiro mcp`: agent_start/prompt/wait/read, worktree_*, room_*). Claude sessions get the nunchiro skill through --plugin-dir (docs/cli.md:1055; plugin/skills/nunchiro/SKILL.md). The MCP server is wired by hand (cli.md:526-541), not injected."
+    "sums over I1-I5: {\"Nunchiro\":5,\"Orca\":4,\"T3 Code\":5,\"herdr\":4.5,\"Claude Desktop\":0.5,\"ChatGPT\":0.5,\"Claude Code\":3.5,\"Codex\":4}",
+    "I1: Nunchiro yes; Orca yes; T3 Code yes; herdr yes; Claude Desktop partial; ChatGPT partial; Claude Code yes; Codex yes | Nunchiro: docs/cli.md:121-122 (session start --kind|--agent --project --worktree), :315 (agent start)",
+    "I2: Nunchiro yes; Orca yes; T3 Code yes; herdr yes; Claude Desktop no; ChatGPT no; Claude Code yes; Codex yes | Nunchiro: docs/cli.md:336 (agent prompt), :371 (agent read, screen or transcript), :374 (agent get --json)",
+    "I3: Nunchiro yes; Orca yes; T3 Code yes; herdr yes; Claude Desktop no; ChatGPT no; Claude Code partial; Codex yes | Nunchiro: docs/cli.md:336 (prompt --wait --until done|idle|blocked), :351 (agent wait --until ...), :399 (events)",
+    "I4: Nunchiro yes; Orca partial; T3 Code yes; herdr yes; Claude Desktop no; ChatGPT no; Claude Code partial; Codex yes | Nunchiro: docs/api.md:1-22 documents the socket, the envelope and the response; docs/api/nunchiro-api.schema.json is the published schema (`nunchiro api schema`, docs/cli.md:1442-1446), checked against the core's types and an example client by crates/nunchiro/tests/api_schema.rs:129,148,203 (was partial: the wire format was not documented)",
+    "I5: Nunchiro yes; Orca partial; T3 Code yes; herdr partial; Claude Desktop no; ChatGPT no; Claude Code partial; Codex no | Nunchiro: docs/cli.md:681-690 (`nunchiro mcp`: agent_*, worktree_*, room_*, memory_* tools). Claude sessions get the nunchiro skill (plugin/skills/nunchiro/SKILL.md). The MCP server is wired by hand, not injected."
    ]
   },
   {
@@ -946,27 +958,27 @@
     {
      "id": "SE1",
      "verdict": "pass",
-     "evidence": "crates/nunchiro-core/src/server.rs:238 token via atomic_write, :240 socket 0600; crates/nunchiro/tests/sessions.rs:410 socket_rejects_bad_token_and_singleton_preserves_live_core | Token and private files."
+     "evidence": "crates/nunchiro-core/src/server.rs:176 core.token through atomic_write (0600, store.rs:576), :178 socket 0600; crates/nunchiro/tests/sessions.rs:417 socket_rejects_bad_token_and_singleton_preserves_live_core | Token and private files."
     },
     {
      "id": "SE2",
      "verdict": "fail",
-     "evidence": "crates/nunchiro-core/src/agent_permission.rs:30-31: no stored choice means FullAccess | Not sandboxed by default."
+     "evidence": "crates/nunchiro-core/src/agent_permission.rs:29-36 stored_choice: no stored choice means FullAccess | Not sandboxed by default."
     },
     {
      "id": "SE3",
      "verdict": "pass",
-     "evidence": "Claude: crates/nunchiro-core/src/sessions/spawn.rs:409-432 PreToolUse 'hook outward' with onFailure block; Codex (ticket 1149/1150): spawn.rs:433-438 outward::codex_args, the hook holds for the owner's card and refuses otherwise, and a Codex start is refused unless Codex says it runs the hook (spawn.rs:895); ACP: acp/client.rs:519-535 terminal/create of an outward command waits for a card (acp/mod.rs:686-689). Tests: crates/nunchiro/tests/outward_hook.rs:46,99,116; crates/nunchiro-core/tests/waiting_core.rs:454; crates/nunchiro-core/tests/acp.rs:925,945 | Outward actions ask in Claude, Codex and ACP sessions (was partial). Limit: a text matcher (outward.rs:6 shortcut)."
+     "evidence": "Claude: crates/nunchiro-core/src/sessions/spawn.rs:1122-1145 PreToolUse `hook outward` with onFailure block; Codex: spawn.rs:481-483 and :952-969 (outward::codex_args, a start is refused unless Codex says it runs the hook, :180-186); ACP: crates/nunchiro-core/src/acp/client.rs:518-523; crates/nunchiro-core/src/outward.rs:1-7; tests crates/nunchiro/tests/outward_hook.rs:46,99,116 | Outward actions ask in Claude, Codex and ACP sessions. Limit: a text matcher (outward.rs:6 shortcut)."
     },
     {
      "id": "SE4",
      "verdict": "pass",
-     "evidence": "scripts/publish-scan.sh:1-3; .githooks/pre-commit:5-6; tests/scenario/test_publish_scan.py:174 via scripts/scenario-tests.sh (gate stage 6, ci.yml:148) | Scan before publish and in the gate."
+     "evidence": ".github/workflows/ci.yml:64-80 gitleaks over the new commits of every pull request, merge-queue entry and push (.gitleaks.toml allows exact fake values only); ci.yml:57-59 scripts/check-messages.sh refuses a personal path in a pull request's title, body and commit messages; this judge's own grep of main for the owner's home, volume names and private mail addresses: 0 hits | A secret scan in the gate and a clean tree. Doubt: no gate step scans file contents for personal paths since scripts/publish-scan.sh left main; a path in a doc would land unseen."
     },
     {
      "id": "SE5",
      "verdict": "pass",
-     "evidence": "scripts/supply-chain.sh:11,15,144-179 runs cargo audit (RustSec) and pnpm audit, exits 1 on a high or critical shipped vulnerability (:25-26); weekly LaunchAgent scripts/launchd/com.me.nunchiro-supply-chain.plist; runs logged docs/release/supply-chain-log.md:16-17; deny.toml | A script audits (was fail). Not run by this judge (owner rule: no network audit). GitHub Dependabot shows 3 open alerts (data only)."
+     "evidence": "scripts/supply-chain.sh:11-27 (cargo audit, cargo deny, pnpm audit; exit 1 on a high or critical shipped vulnerability, 2 when an audit could not run); .github/workflows/supply-chain.yml:10-12 weekly on a hosted runner (landed b55b589f on 11-30; 0 runs so far, first due 12-06); GitHub Dependabot alerts are on and read in this run: 1 open, medium (glib) | A script audits and a schedule runs it. Doubt: no run is on record at this repository yet (the log the old verdict cited is not on main); by the letter that is partial until the first run."
     }
    ]
   },
@@ -980,7 +992,7 @@
     {
      "id": "MD1",
      "verdict": "partial",
-     "evidence": "AGENTS.md:6 (one test: sh scripts/test.sh ...); scripts/cargo-test-gate.sh re-runs itself through scripts/test.sh inside a session; docs/measure/evidence/gate-in-session-2026-11-26.md: every gate stage passed from a Claude Code session at 2d2b25276, NUNCHIRO_SESSION unset, the app stage only after removing the target/ symlink | Not pass: no run inside a Nunchiro session is on record; the symlink trap is in the evidence file, not where the agent reads (AGENTS.md:4-5 says only to put CARGO_TARGET_DIR on the work volume)."
+     "evidence": "scripts/test.sh:2-7 (runs a check outside the session's process tree; names the holder tests that fail inside one); tests/scenario/test_test_sh.py; docs/measure/evidence/gate-in-session-2026-11-26.md (a Claude Code session with NUNCHIRO_SESSION unset, not a Nunchiro session) | The runner says how, so partial holds. Weaker than on 11-26: AGENTS.md is not on main and nothing an agent reads first (CONTRIBUTING.md, README) points to scripts/test.sh."
     },
     {
      "id": "MD2",
@@ -994,13 +1006,13 @@
     },
     {
      "id": "MD4",
-     "verdict": "partial",
-     "evidence": "dev-2026-11-26.json shared_files_open_lanes 0; <main checkout>/.scratch/build-loop/events.jsonl 2026-11-19 02:40 to 11-26 02:40 UTC: 29 set_aside 'conflict with the candidate before it' of 514 enqueues = 5.6 % | Conflicts over 5 %, under 15 %."
+     "verdict": "fail",
+     "evidence": "gh pr list --state open at 14:30 on 12-01: 18 open pull requests, 23 files changed by two or more of them (docs/api/nunchiro-api.schema.json by three; crates/nunchiro-core/src/queue/mod.rs, web/src/types.ts, web/src/api.ts and others by two); 3 of the 18 are CONFLICTING with main (9 not yet computed); the conflict share of lane tries has no source in the pull-request flow (rubric.md, source names 2026-11-27) | Not pass: files are shared by open lanes. Partial needs conflicts under 15 % of tries, which nothing on main measures, and the one reading there is (3 of 18 open) is not under it (was partial)."
     },
     {
      "id": "MD5",
      "verdict": "fail",
-     "evidence": "events.jsonl, same 7 days: 346 gate_results, 137 red (rc not 0), 196 contaminated, 265 red or contaminated = 76.6 %; ci-mainwatch.log red episodes in ops-2026-11-26.json | Gate results red or contaminated far over 30 %."
+     "evidence": "main CI log (scorecard.py parse_main_log and parse_deploys on today's log): last 30 runs 28 green (93.3 %); over the log (11-26 to 12-01) 19 red of 209 results (9.1 %), 12 red episodes, main red 519 of 7,494 minutes (6.9 %); beside them 81 runs of 11-27 and 11-28 ended cancelled with no result ('red at ... (cancelled): infra or unnamed'), which left 81 main tips with no verdict: with those, 100 of 290 = 34 % | Main red 6.9 % of the time (not under 2 %); results red or without a verdict 34 % when the cancelled runs count, 9.1 % when they do not. The strict reading stays fail; by the queue era alone (since 11-29: 2 red of about 120, 16 red minutes) it would pass."
     }
    ],
    "evidence": [
@@ -1018,18 +1030,18 @@
    "checks": [
     {
      "id": "DP1",
-     "verdict": "partial",
-     "evidence": "ci-mainwatch.log: after 16:15 11-25 (GREEN c7baf6365) the only test line is 09:19:59 'testing c06ae7492' (the public repo's sync of a04c8ec8f) with no result; none of the 9 first-parent merges a04c8ec8f..c5cd98879 has a post-landing test; .github/workflows/ci.yml runs the gate on every push to main of the public repo, which local main does not reach yet | Mechanism for the PR flow; the tips of this run untested after landing."
+     "verdict": "pass",
+     "evidence": ".github/workflows/ci.yml:20-28 (pull_request, merge_group, push to main) and the required gate check of the merge queue; main CI log against git log --first-parent: each of the 93 main tips dated 11-29 to 12-01 (UTC) has a result of its own queue run; before the queue, 81 tips of 11-27 and 11-28 had none (runs cancelled) | Every tip is tested automatically since the merge queue (was partial). The test runs on the commit that lands, before it lands; the push run after it skips the tests the queue ran (ci.yml:354-355). Note: 40cf9edd and c63e578b landed on 12-01 with their own queue run red (rust-test (2)); the queue merges a group on its head's green (ruleset merge_queue grouping_strategy HEADGREEN)."
     },
     {
      "id": "DP2",
-     "verdict": "partial",
-     "evidence": "Mainwatch culprits 76f33cf50, 5c1482c8e, d497ae997 (reverts held, 1095 queued, not on main) unchanged; 3 reverts landed (fable-revert-fable-w79loops 11-22, fable-revert-lead-turnends1094 11-24, new lead-revert1145 96f7dfadd 11-26 03:03, made by the lead under the red-main rule, CI web job on PR #4) | Some culprits reverted, not all."
+     "verdict": "fail",
+     "evidence": "git log --first-parent 28eda6e6: no commit with a Revert subject; main CI log 11-26 to 12-01: 12 red episodes and no culprit line; the 16 main tips of 11-26 to 11-28 whose only run is red (e1f88489, 0ec96307, 1f346cc6 and 13 more) were followed by fix pull requests (the spec fixes 138 to 143 among them), never by a revert; the automatic revert is pull request 278, open, so not on main | No culprit's revert landed and nothing on main reverts without a person (was partial: 3 of 6 reverts). Since 11-29 the queue keeps a red tree out, so the next window may have no culprit at all."
     },
     {
      "id": "DP3",
      "verdict": "pass",
-     "evidence": "ci-mainwatch.log: every owner install follows a green run of the same sha; the last, 09:30:39 install of 430e3dd6e, has no GREEN line in the log but its landing gate passed (events.jsonl gate_result rc 0, 22:49 UTC 11-25, machine macbook, contaminated: true) | No red build reached the owner's app. Doubt (notes): that green run is marked contaminated."
+     "evidence": "main CI log: 46 owner installs; the 44 made since the pull-request flow each follow a GREEN of the same commit earlier in the log (the first two, 11-26 06:15 and 09:30, are commits of the private line from before the log's first CI line) | No red build reached the owner's app. No script enforces it: the installs are made by hand and recorded with ci-log.py --install."
     }
    ],
    "evidence": [
@@ -1049,17 +1061,17 @@
     {
      "id": "PD1",
      "verdict": "pass",
-     "evidence": "docs/product.md:6-11 who it is for, :13-19 who it is not for (owner's decision 2026-11-26, ticket 1164) | Written in one place."
+     "evidence": "docs/product.md:6-11 who it is for, :13-19 who it is not for | Written in one place."
     },
     {
      "id": "PD2",
      "verdict": "pass",
-     "evidence": "docs/product.md:21-31: a row each for Orca, T3 Code, herdr and Claude Desktop | Written."
+     "evidence": "docs/product.md:26-31: a row each for Orca, T3 Code, herdr and Claude Desktop | Written."
     },
     {
      "id": "PD3",
      "verdict": "partial",
-     "evidence": "docs/product.md:41-50 'Measured so far' cites the v1 card (launch on an empty home, idle memory with no session against Orca's RSS in use), which rubric v2 shows as floors; this run measured the restored launch against Orca 1.05 s and T3 Code 1.39 s (peers.py 11-26, launch to a window, a floor for the peers) | Some measured difference, much of it floors."
+     "evidence": "docs/product.md:41-54 'Measured so far' cites the 11-26 card: restored launch 0.524 s against Orca 1.05 s and T3 Code 1.39 s (peer floors), and idle figures it calls floors itself; :28 still sets Orca's 1,091 MB (RSS, from a file not on main) against Nunchiro's 344 MiB footprint, where rubric.md's own peer table gives Orca's footprint as 521 MiB; :53-54 lists what is not measured | Some measured difference, much of it floors, one comparison on unlike measures."
     },
     {
      "id": "PD4",
@@ -1086,12 +1098,12 @@
     {
      "id": "SC1",
      "verdict": "pass",
-     "evidence": "ops-2026-11-26.json lockfiles: Cargo.lock, app/src-tauri/Cargo.lock, pnpm-lock.yaml; scripts/measure/build.sh:5 pnpm install --frozen-lockfile; repro-check.sh and update-clone builds use --locked --offline | Committed and used."
+     "evidence": "Cargo.lock, app/src-tauri/Cargo.lock, pnpm-lock.yaml committed; .github/workflows/ci.yml:107 pnpm install --frozen-lockfile, :170 and :306 cargo fetch --locked; scripts/build-release.sh:150,154 (--frozen-lockfile, cargo build --release --locked); scripts/setup-worktree.sh:8; scripts/repro-check.sh:76-79 | Committed and used."
     },
     {
      "id": "SC2",
      "verdict": "pass",
-     "evidence": "scripts/supply-chain.sh:11,15,144-179 cargo audit and pnpm audit, exit 1 on a shipped high or critical; weekly LaunchAgent scripts/launchd/com.me.nunchiro-supply-chain.plist; docs/release/supply-chain-log.md:16-17 two runs (Rust 0/0/1/0/1, npm 0/0/0/1/0); ops: cargo audit, cargo deny installed | Audited by a script (was fail). Not run by this judge (owner rule: no network audit); GitHub Dependabot alerts used as data: 1 open, medium (glib)."
+     "evidence": "scripts/supply-chain.sh:11-27 (cargo audit, cargo deny, pnpm audit; exit 1 on a shipped high or critical); .github/workflows/supply-chain.yml:10-12 weekly (landed b55b589f on 11-30; 0 runs so far, first due 12-06); deny.toml; GitHub Dependabot alerts on, read in this run: 1 open, medium (glib) | A script audits and a schedule runs it. Doubt: no run is on record at this repository (docs/release/supply-chain-log.md is not on main: scripts/public-exclude.txt:40), and v0.1.0 was built without one; by the letter that is partial until the first run."
     },
     {
      "id": "SC3",
@@ -1101,7 +1113,7 @@
     {
      "id": "SC4",
      "verdict": "pass",
-     "evidence": "scripts/build-release.sh:5-6,135 (a release carries CycloneDX SBOMs); made in this run by the judge: `sh scripts/supply-chain.sh --sbom <scratch>` at c5cd98879, exit 0 with its --sbom-check: sbom-rust-app.cdx.json 312 components, sbom-rust-nunchiro-core 67, sbom-rust-nunchiro 68, sbom-npm 165 (CycloneDX 1.6), offline | Made by the release script; no release has been built, so none is published (ops sbom_files [])."
+     "evidence": "scripts/build-release.sh:5-6,165-173,194-195 (no release without the full SBOM set); release v0.1.0 (gh release view in this run) carries sbom-npm.cdx.json, sbom-rust-app.cdx.json, sbom-rust-nunchiro-core.cdx.json and sbom-rust-nunchiro.cdx.json | A CycloneDX SBOM is made for and published with a release (the 11-26 verdict had the script only)."
     },
     {
      "id": "SC5",
@@ -1183,27 +1195,27 @@
     {
      "id": "SK1",
      "verdict": "pass",
-     "evidence": "scripts/check-guidance.sh rc 0 (skill and guide commands and flags against docs/cli.md); in the gate via scripts/check-cli-docs.sh:45 | None missing."
+     "evidence": "sh scripts/check-guidance.sh run by this judge at d1d6223a: exit 0 ('guidance names 163 documented commands; 12 guides and 3 instruction files checked'); in the gate through scripts/check-cli-docs.sh:46 (.github/workflows/ci.yml:342) | None missing."
     },
     {
      "id": "SK2",
-     "verdict": "pass",
-     "evidence": "All 3 SKILL.md descriptions say when and when not; docs/measure/evidence/skill-eval-2026-11-26-trigger.json (scripts/skill-eval.sh trigger, haiku, Claude Code 2.1.332): 47 of 48 cases pass (score 0.979); the one miss trigger-artifacts-load-03 ended on the 4-turn limit before loading | Descriptions and a recorded trigger test (was partial). One run, one case lost to the turn limit."
+     "verdict": "partial",
+     "evidence": "plugin/skills/*/SKILL.md descriptions each say when and when not ('Not for ...'): nunchiro 58 words, artifacts 52, orchestration 38; but the recorded trigger test (docs/measure/evidence/skill-eval-2026-11-26-trigger.json, 47 of 48) is of the descriptions before bc963aef (11-30), whose own message says the trigger evals were not run | Descriptions only: no trigger test of the descriptions main ships (was pass)."
     },
     {
      "id": "SK3",
-     "verdict": "pass",
-     "evidence": "docs/measure/evidence/skill-eval-2026-11-25-tasks.json:12-45 (sonnet, Claude Code 2.1.332): 2 of 2 cases pass; task-worker 1.0 (started, prompted, waited, read) vs 0.2 baseline; task-artifact 1.0 (published, titled) vs 0.5 | A recorded trial passes (was fail). One run per arm."
+     "verdict": "partial",
+     "evidence": "docs/measure/evidence/skill-eval-2026-11-25-tasks.json: task-artifact 1.0 and task-worker 1.0, but the nunchiro skill of that trial (9,740 B) was replaced by a 3,083 B one with four reference files in 1a77c461 (11-30); the artifacts skill's body is unchanged, so its half stands | A trial passes in part: the worker task has no trial with the skill main ships (was pass)."
     },
     {
      "id": "SK4",
      "verdict": "pass",
-     "evidence": "SKILL.md: nunchiro 9,740 chars (~2,435 tokens), artifacts 4,025, orchestration 1,363; descriptions 58, 77, 48 words | All under."
+     "evidence": "plugin/skills/*/SKILL.md at d1d6223a: artifacts 3,856 chars (about 960 tokens), nunchiro 3,083 (about 770), orchestration 1,307 (about 330); descriptions 52, 58 and 38 words; crates/nunchiro-core/src/sessions/skill.rs:86 always_loaded_context_stays_under_4_kb | All under."
     },
     {
      "id": "SK5",
-     "verdict": "pass",
-     "evidence": "docs/measure/evidence/prompt-audit-2026-11-25.md:1-38 (dated 11-25, next due 12-09; AGENTS.md, CLAUDE.md, 3 skills, orchestration guides, brief-template.md, task-staff seat prompt; 8 findings all closed, 'Open findings: 0'); lead and Home prompts not read (:36) | Audit within 14 days, no open finding (was fail)."
+     "verdict": "partial",
+     "evidence": "docs/measure/evidence/prompt-audit-2026-11-25.md:1-38 (dated 11-25, in its 14 days, 'Open findings: 0'), but what it read has been replaced since: the nunchiro skill rewritten and split into four reference files (1a77c461), two descriptions rewritten (bc963aef), the brief template changed (048bb548), AGENTS.md and CLAUDE.md no longer on main; :36 the lead and Home prompts were never read | An audit in date with nothing open, of texts that are mostly not the ones main ships (was pass). The machine check (SK1) covers commands only."
     }
    ],
    "evidence": [
@@ -1220,7 +1232,7 @@
     {
      "id": "UO1",
      "verdict": "partial",
-     "evidence": "crates/nunchiro-core/src/advance.rs:1-5 (nudge, Reviewer start, forward, lead heartbeat) | In place; not seen working in this run (no core events read; the 11-25 sample is not carried over)."
+     "evidence": "crates/nunchiro-core/src/advance.rs:1-4 (nudge, Reviewer start, findings forwarded, the lead's heartbeat); scripts/measure/p32_unattended.py:9-12 shows it on a core with fake agents (never more than partial by its own rule) | In place; seen working only when the run shows it with real seats."
     },
     {
      "id": "UO2",
@@ -1234,13 +1246,13 @@
     },
     {
      "id": "UO4",
-     "verdict": "pass",
-     "evidence": "ci-mainwatch.log last restart 09:30:39 11-26: 'installed 430e3dd6e with 4 session(s) kept (update install), app relaunched (open -g)'; crates/nunchiro/src/update.rs:9-12 puts the backup back unless every session that ran still runs | No seat lost on the last restart. Doubt (notes): 4 sessions, an install the owner started."
+     "verdict": "partial",
+     "evidence": "crates/nunchiro/src/update.rs:9-13 (an install stands only when every session that ran still runs) and crates/nunchiro/tests/holder.rs:1626 core_swap_keeps_sessions_and_the_window; but the last restart on record (main CI log, 12-01 03:06: 'installed b2cccee3 (backup ...), core connected') names no seat count, where the 11-26 line said '4 session(s) kept' | Seats are kept by design and by test; nothing on record says none was lost on the last restart (was pass on a log line the installs no longer write)."
     },
     {
      "id": "UO5",
      "verdict": "pass",
-     "evidence": "git log c5cd98879 --first-parent --merges, landings 00:00-07:00 local: 11-20 9, 11-21 28, 11-22 11, 11-23 13, 11-24 9, 11-25 5, 11-26 17 | 7 of 7 nights. Doubt (notes): the landings come from bin/land, not from the product."
+     "evidence": "git log --first-parent 28eda6e6, landings 00:00-07:00 local (UTC+10): 11-27 10, 11-28 36, 11-29 13, 11-30 16, 12-01 13; 11-26 none; 11-25 is before this main's pull-request history | 5 of 7 nights, at the bar. Doubt: the landings are pull requests merged by GitHub's queue; main cannot show that the agents behind them were Nunchiro seats."
     }
    ],
    "evidence": [
@@ -1286,18 +1298,18 @@
    ],
    "rows": {
     "XO1": {
-     "Nunchiro": "no",
+     "Nunchiro": "partial",
      "Orca": "yes"
     },
     "XO2": {
-     "Nunchiro": "no",
+     "Nunchiro": "partial",
      "Orca": "yes"
     },
     "XO3": {
-     "Nunchiro": "no"
+     "Nunchiro": "partial"
     },
     "XO4": {
-     "Nunchiro": "no",
+     "Nunchiro": "partial",
      "Orca": "yes",
      "T3 Code": "yes"
     },
@@ -1308,10 +1320,11 @@
    },
    "evidence": [
     "v2 judge 11-26 at c5cd98879: every cell re-read.",
-    "XO1 no, XO2 no: Nunchiro has no plugin API or scaffold for third-party code (plugin/ is the Claude Code plugin Nunchiro ships to its agents: plugin/skills/*). Orca yes: skill-guides/orca-plugin-authoring.md:18-22 (ORCA plugin create, ORCA plugin types), :26-47 (16 shapes).",
-    "XO3 no: no extension catalogue. The theme gallery (crates/nunchiro-core/src/themes_online.rs:1-3, Browse themes online) lists colour schemes only; read as not an extension catalogue (doubt in notes). Orca and T3 Code not searched (count yes).",
-    "XO4 no: crates/nunchiro-core/src/schedule/mod.rs:1-8 (schedules: only the owner adds one, no request from others); the HTTP server is for the paired browser only (docs/remote.md). Orca yes: src/main/automations/ (automation-trigger-runs.ts, bot-automation-launch.ts); T3 Code yes: apps/server/src/orchestration-v2/PullRequestWatchReactor.ts (1170 audit).",
-    "XO5 partial: docs/cli.md is checked against the CLI (scripts/check-cli-docs.sh) and `nunchiro mcp` lists its tools; the socket wire format is not published (p24 I4). herdr yes: docs/next/api/herdr-api.schema.json (seen). No working example was made in this run, which a yes would need."
+    "XO1 partial: docs/plugins.md:1-11 (a plugin adds panels, commands, settings, shortcuts, status items and checks), :254-262 (a check refuses a new session or a send); crates/nunchiro-core/src/plugins.rs:1-6; docs/api/plugin.schema.json; tests crates/nunchiro/tests/plugins_cli.rs:80,103 and plugin_gates.rs:108-525; sample docs/api/examples/plugins/quiet-hours | A documented plugin API is on main (was no). A yes needs the sample plugin loaded in this run.",
+    "XO3 partial: docs/plugins.md:372-398 (Browse plugins in the window, `plugin catalog`, `plugin install`); crates/nunchiro-core/src/plugins_online.rs:1-5,18; plugins/catalog.json (1 entry, quiet-hours, pinned to a commit with file hashes); web/src/features/plugins.tsx:56-70; web/tests/plugins-browse.spec.ts; docs/cli.md:1482-1487 | A catalogue lists and installs from inside the app (was no). A yes needs an install made in this run. Doubt: one entry, Nunchiro's own example, and no way for others to submit (docs/plugins.md:393-398).",
+    "XO4 partial: docs/triggers.md:1-30 (a trigger starts an agent run when something outside calls it: cli, webhook, github); crates/nunchiro-core/src/schedule/webhook.rs:1-8 (loopback address; GitHub, Slack and Linear signatures), schedule/github.rs:1-6 (checks failed, changes requested, label, mention); crates/nunchiro/src/trigger.rs:1-3; tests crates/nunchiro/tests/triggers.rs:214,321,383; docs/cli.md:1492-1522 | A trigger others can call is on main (was no). A yes needs one fired at an isolated core in this run.",
+    "XO5 partial: docs/api.md:1-22 (the socket, the envelope, the response) and docs/api/nunchiro-api.schema.json (JSON Schema 2020-12, written from the core's types by a test); `nunchiro api schema` docs/cli.md:1442-1446; crates/nunchiro/tests/api_schema.rs:129,148,203; example client docs/api/examples/agents.py | The local API is published as a schema now (the 11-26 partial was 'wire format not published'); it stays partial only because a yes needs the example run in this run.",
+    "XO2 partial: docs/cli.md:1454-1459 `nunchiro plugin new <id> [--with ...]` and `plugin check`; crates/nunchiro/src/plugin.rs:20-21,145 new; docs/plugins.md:21-25 (the starter), :114-118 (docs/api/plugin.schema.json, generated from the core's types, named by the starter's #:schema line); test plugins_cli.rs:80 a_new_plugin_passes_its_check | One command makes a plugin that passes its check, with a schema for its fields (was no). A yes needs it made in this run. Note: docs/plugins.md:30 still shows the schema address under the old owner name."
    ]
   },
   {
@@ -1322,8 +1335,8 @@
    "checks": [
     {
      "id": "RE1",
-     "verdict": "fail",
-     "evidence": "not yet measured: no release exists; README says there is no download."
+     "verdict": "partial",
+     "evidence": "https://github.com/nunchiro/nunchiro/releases/latest/download/Nunchiro.dmg answers an anonymous request (302 to the v0.1.0 asset, 200; 34,307,915 bytes by gh release view); linked from https://nunchiro.github.io/nunchiro/install; the file was not downloaded by this judge (read-only task), so its signature is not checked | A build is offered on a public page (was fail: no release); 'signed' and 'downloaded in this run' are still to do."
     },
     {
      "id": "RE2",
@@ -1337,13 +1350,13 @@
     },
     {
      "id": "RE4",
-     "verdict": "fail",
-     "evidence": "not yet measured: no docs site; the README is the only public page."
+     "verdict": "pass",
+     "evidence": "https://nunchiro.github.io/nunchiro/ (GitHub Pages, .github/workflows/docs-site.yml); fetched by this judge on 12-01, each 200: /install, /first-run and /tasks/t01-first-prompt, t02-new-session, t03-permission, t04-switch-model, t05-find-conversation, t06-two-worktrees, t07-diff, t08-shell, t09-quit-reopen, t10-integration, t11-keyboard-answer, t12-fresh-conversation (sources docs-site/); the twelve titles match docs/measure/tasks.json names T1-T12 | A public docs site with install, first run and a page per task (was fail). Note: README.md:17-18 on main still says there is no download (pull request 307, open)."
     },
     {
      "id": "RE5",
-     "verdict": "fail",
-     "evidence": "not yet measured: no public release yet."
+     "verdict": "pass",
+     "evidence": "gh release view v0.1.0 --repo nunchiro/nunchiro in this run: published 2026-11-30T14:38:04Z, not a draft, 'Nunchiro 0.1.0 (pre-release)', notes in user words (what it does, what it needs, signed and notarized, updates itself) | A public release one day old with user-facing notes (was fail). It calls itself a pre-release in its title; GitHub lists it as the latest release."
     }
    ]
   }

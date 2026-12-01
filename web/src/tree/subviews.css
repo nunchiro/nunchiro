@@ -60,7 +60,7 @@ nav[data-bar] [data-slot][data-hot] {
   flex: none;
   width: 10px;
   color: var(--muted);
-  transition: transform 0.12s;
+  transition: transform var(--motion-fast);
 }
 .vh .vt[aria-expanded='true'] svg {
   transform: rotate(90deg);

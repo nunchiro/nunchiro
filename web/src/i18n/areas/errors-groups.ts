@@ -9,6 +9,7 @@ declare module '../index' {
     'err.h.notFor': true;
     'err.h.signIn': true;
     'err.h.ghAnswer': true;
+    'err.h.glabAnswer': true;
     'err.h.checkFirst': true;
     'err.h.agentStart': true;
     'err.h.inside': true;
@@ -44,6 +45,7 @@ export const en = {
   'err.h.notFor': "That is not available for this kind of session, agent or item. Pick another one, or do it in the agent itself.",
   'err.h.signIn': "That service has no signed-in account. Sign in with its own tool in a terminal, then try again.",
   'err.h.ghAnswer': "The gh tool gave an answer Nunchiro cannot use. Update gh and check that it is signed in, then try again.",
+  'err.h.glabAnswer': "The glab tool gave an answer Nunchiro cannot use. Update glab and check that it is signed in, then try again.",
   'err.h.checkFirst': "This needs a check first. Run the check, then try again.",
   'err.h.agentStart': "The agent did not start or did not answer. Details below say why. Check its command in a terminal, then run the check again.",
   'err.h.inside': "Something inside Nunchiro is not ready. Wait a moment, then try again. If it stays, restart Nunchiro.",

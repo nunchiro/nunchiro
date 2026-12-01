@@ -323,7 +323,7 @@
 }
 .bot-models > summary .icon {
   align-self: center;
-  transition: transform 0.12s;
+  transition: transform var(--motion-fast);
 }
 .bot-models[open] > summary .icon {
   transform: rotate(90deg);
@@ -431,7 +431,7 @@
   transform: rotate(-4deg);
 }
 .nb-face .face {
-  transition: transform 0.12s;
+  transition: transform var(--motion-fast);
 }
 .nb-name {
   width: 100%;

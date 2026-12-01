@@ -60,6 +60,8 @@ impl Core {
             .env_clear()
             .envs(std::env::var_os("TMPDIR").map(|t| ("TMPDIR", t)))
             .env("NUNCHIRO_TEST_OPENER", "record")
+            // No window gives a worktree shell its size here: it starts at once, not after the 8 s wait for one.
+            .env("NUNCHIRO_SHELL_SIZE_WAIT_MS", "0")
             .arg("serve")
             .env("NUNCHIRO_HOME", &home)
             .env("HOME", &home)

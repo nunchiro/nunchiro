@@ -1,4 +1,6 @@
 """Ticket 1098 scorecard: anchors, the main CI log parser, peer task scores and the number + rubric mix."""
+import json
+import math
 import os
 import shutil
 import subprocess
@@ -166,6 +168,19 @@ class RubricV2(unittest.TestCase):
         self.assertEqual((depth, breadth, score), (50, 29, 40))
         self.assertEqual(s.rows_score(rows, ["Orca", "T3"], [{"id": "agents", "best": 45}])[2], 0)  # ours not proven: 0
         self.assertEqual(s.rows_score(rows, ["Orca", "T3"], [{"id": "agents", "Nunchiro": 90, "best": 45}])[2], 100)
+
+    def test_p06_counts_only_the_standard_set(self):
+        rows = {"A": {"Nunchiro": "yes", "Orca": "yes"}}
+        std = lambda ours: [{"id": "agents", "Nunchiro": ours, "set": ["claude", "codex"], "best": 2}]  # noqa: E731
+        self.assertEqual(s.rows_score(rows, ["Orca"], std(["claude", "codex"]))[2], 100)
+        self.assertEqual(s.rows_score(rows, ["Orca"], std(["codex"]))[2], round(100 * math.log2(2) / math.log2(3)))  # 63
+        self.assertEqual(s.rows_score(rows, ["Orca"], std(["codex", "opencode"]))[2], 63)  # a third kind changes nothing
+        self.assertEqual(s.rows_score(rows, ["Orca"], std([]))[2], 0)
+        self.assertEqual(s.rows_score(rows, ["Orca"], std(None))[2], 0)
+        with self.assertRaises(ValueError):
+            s.rows_score(rows, ["Orca"], std(2))  # a bare number names no kind
+        p06 = next(c for p in json.loads((s.ROOT / "docs/measure/parts.json").read_text())["parts"] if p["id"] == "p06" for c in p["counts"])
+        self.assertEqual((p06["best"], p06["set"]), (2, ["claude", "codex"]))
 
     def test_green_needs_exit_zero_and_a_test_that_ran(self):
         self.assertEqual(s.ran_green(0, "running 1 test\ntest result: ok. 1 passed; 0 failed; 0 ignored"), (True, 1))

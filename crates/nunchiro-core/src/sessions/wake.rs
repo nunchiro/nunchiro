@@ -71,9 +71,43 @@ pub(crate) fn one_line(text: &str) -> String {
     clean.trim().chars().take(STATUS_MAX).collect()
 }
 
-/// The `STATUS:` first line of `REPORT.md` in the worker's own folder, when the file was written at or after `since`
-/// (ms); a symlink is never followed.
+/// The status line of `REPORT.md` in the worker's own folder, when the file was written at or after `since` (ms), as
+/// `STATUS: <rest>` (`report_read`).
 pub(crate) fn report_status(folder: &Path, since: u64) -> Option<String> {
+    report_read(folder, since)?.ok()
+}
+
+/// A status line that says the work is done (`STATUS: done`, in any letter case).
+pub(crate) fn says_done(status: &str) -> bool {
+    status
+        .get("STATUS: ".len().."STATUS: done".len())
+        .is_some_and(|w| w.eq_ignore_ascii_case("done"))
+}
+
+/// The report's status line, as `STATUS: <rest>`: its first non-empty line, or the first one under leading headings,
+/// in any letter case, with or without bold marks (a bot trial's Builder, told only "a STATUS line", wrote a heading
+/// and then `STATUS: DONE`). `Err`: the line found where the status was expected.
+fn status_of(head: &str) -> Result<String, String> {
+    for raw in head.split(['\n', '\r']) {
+        let line = one_line(raw);
+        let bare = line.trim_start_matches(['#', '*', '_', ' ']);
+        let rest = bare
+            .get(..6)
+            .filter(|w| w.eq_ignore_ascii_case("status"))
+            .and_then(|_| bare[6..].trim_start_matches(['*', '_']).strip_prefix(':'));
+        if let Some(rest) = rest {
+            return Ok(format!("STATUS: {}", rest.trim_matches(['*', '_', ' '])));
+        }
+        if !line.is_empty() && !line.starts_with('#') {
+            return Err(line);
+        }
+    }
+    Err(String::new())
+}
+
+/// `REPORT.md` of the worker's own folder, written at or after `since` (ms): its status line, or `Err` with the line
+/// found in its place (`status_of`); none when there is no such file. A symlink is never followed.
+pub(crate) fn report_read(folder: &Path, since: u64) -> Option<Result<String, String>> {
     use std::os::unix::fs::OpenOptionsExt;
     let file = fs::OpenOptions::new()
         .read(true)
@@ -95,8 +129,27 @@ pub(crate) fn report_status(folder: &Path, since: u64) -> Option<String> {
     }
     let mut head = Vec::new();
     file.take(REPORT_READ).read_to_end(&mut head).ok()?;
-    let line = one_line(&String::from_utf8_lossy(&head));
-    line.starts_with("STATUS:").then_some(line)
+    Some(status_of(&String::from_utf8_lossy(&head)))
+}
+
+/// The parent's line about a worker (`line`); a turn end whose new report has no readable status says so at once, with
+/// what was expected and what was found, and starts no review.
+fn wake_text(label: &str, id: &str, reached: Reached, folder: &Path, since: u64) -> String {
+    match report_read(folder, since) {
+        Some(Err(found)) if reached == Reached::Done => missing_line(label, id, &found),
+        report => line(label, id, reached, report.and_then(Result::ok).as_deref()),
+    }
+}
+
+/// A worker's turn ended with a report the core reads no status from (`status_of`).
+pub(crate) fn missing_line(label: &str, id: &str, found: &str) -> String {
+    let name = one_line(label);
+    let name = if name.is_empty() { id } else { &name };
+    format!(
+        "worker {name} ended a turn; REPORT.md has no status line (expected \"STATUS: done\" or \"STATUS: blocked\" \
+         first), found: \"{}\"",
+        found.replace('"', "'")
+    )
 }
 
 /// The worker's text is quoted and labelled, so an agent parent reads it as data, not as its own instruction.
@@ -197,13 +250,13 @@ impl Sessions {
                 Reached::Done => working_since,
                 _ => 0,
             };
-            let status = report_status(&entry.meta.cwd, since);
+            let text = wake_text(&entry.meta.label, child, reached, &entry.meta.cwd, since);
             due.push((
                 child.clone(),
                 parent.clone(),
                 entry.meta.project.clone(),
                 key,
-                line(&entry.meta.label, child, reached, status.as_deref()),
+                text,
             ));
         }
         for (child, parent, project, key, text) in due {
@@ -498,6 +551,21 @@ mod tests {
         let row = meta.send_log.iter().chain(&meta.send_queue).next().unwrap();
         assert_eq!((row.sender.as_str(), row.submit), (child.as_str(), true));
         assert!(f.wakes(&child).is_empty());
+    }
+    /// A report in another common form is told as it reads; one with no status line is told at once, saying what was
+    /// expected and what was found (a bot trial's lead heard "no report yet" and waited 21 minutes).
+    #[test]
+    fn a_report_without_a_readable_status_is_told_at_once() {
+        let (mut f, parent, child) = Fix::pair("forms");
+        f.report_turn(&child, "# REPORT: t16 rename\n\nSTATUS: DONE\nROUND: 1\n");
+        f.core.wake_parents();
+        let done = "worker w1 done; report says: \"STATUS: DONE\"";
+        assert_eq!(f.wakes(&parent), [done]);
+        f.report_turn(&child, "## Summary\n\nRenamed it; tests pass.\n");
+        f.core.wake_parents();
+        let missing = "worker w1 ended a turn; REPORT.md has no status line (expected \"STATUS: done\" or \
+                       \"STATUS: blocked\" first), found: \"Renamed it; tests pass.\"";
+        assert_eq!(f.wakes(&parent), [done, missing]);
     }
     #[test]
     fn wake_on_blocked_question() {
@@ -1302,6 +1370,7 @@ mod tests {
                 ),
             );
         }
+        add("wake", missing_line("w1", "id", "## \"Summary\""));
         add("notice", crate::room::notice(1));
         add("notice", crate::room::notice(2));
         for (review, merge, stalled) in [

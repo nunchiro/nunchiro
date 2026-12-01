@@ -438,6 +438,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         .unwrap();
     assert!(
         first.starts_with("You sit on a task as Builder.")
+            && first.contains("its first line is exactly `STATUS: done`")
             && first.contains("Notes the user accepted earlier")
             && first.contains("- Answer in Korean. (about the user)"),
         "the notes come with the first prompt: {first}"
@@ -645,6 +646,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         .unwrap();
     assert!(
         first.starts_with("You sit on a task as Reviewer.")
+            && !first.contains("REPORT.md")
             && first.contains("Task t1: Tax in integer cents")
             && first.contains("- accept: tests pass")
             && first.ends_with("review round 2"),

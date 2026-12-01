@@ -970,6 +970,11 @@ impl Sessions {
         let mut head = String::new();
         if let Some(role) = crate::roles::Roles::open(&self.home).get(&seat.role) {
             head += &format!("You sit on a task as {}. {}\n", role.name, role.job);
+            // Auto-advance starts the review from this line alone (`wake::status_of`).
+            if role.writes {
+                head += "When you end, write REPORT.md in your worktree; its first line is exactly `STATUS: done`, \
+                         or `STATUS: blocked: <why>` when you cannot finish.\n";
+            }
         }
         head += &format!("Task {}: {}\n", task.id, task.title);
         for a in &task.accept {

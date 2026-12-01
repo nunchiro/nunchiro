@@ -1719,7 +1719,7 @@ pub(crate) fn views(
             t.closed.is_none()
                 && t.worktrees.iter().any(|w| {
                     crate::sessions::report_status(w, since)
-                        .is_some_and(|s| s.starts_with("STATUS: done"))
+                        .is_some_and(|s| crate::sessions::says_done(&s))
                 })
         })
         .collect();

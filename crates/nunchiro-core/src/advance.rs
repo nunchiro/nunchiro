@@ -499,9 +499,10 @@ fn watched(ledger: &Ledger) -> Result<Vec<Task>, String> {
         .collect())
 }
 
-/// Its worktree's REPORT.md says `STATUS: done`, written since its last start or prompt.
+/// Its worktree's REPORT.md says `STATUS: done` (`wake::status_of` reads its common forms), written since its last
+/// start or prompt.
 fn reported(f: &Facts) -> bool {
-    crate::sessions::report_status(&f.cwd, f.since).is_some_and(|s| s.starts_with("STATUS: done"))
+    crate::sessions::report_status(&f.cwd, f.since).is_some_and(|s| crate::sessions::says_done(&s))
 }
 
 /// Review NOTE: the live seats of `place` against the safety limit (`ledger::SAFETY_LIMIT`): the seats of every task

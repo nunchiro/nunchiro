@@ -25,8 +25,9 @@ review time is the limit: a small pull request with a clear reason gets in faste
   another module, items a macro makes, and core behaviour a CLI test sees over the socket (only `src/api` changes
   choose the CLI tests). When your change sits in one of those, run the whole set: `sh scripts/test.sh cargo nextest
   run --config-file scripts/nextest.toml`.
-- **Write for users** in the pull request text: what changes for someone using Nunchiro. Add a line to
-  [CHANGELOG.md](CHANGELOG.md) when users can see the change.
+- **Write for users** in the pull request text: what changes for someone using Nunchiro. When users can see the
+  change, add its line as a new file `changelog.d/<short-slug>.md` (see [changelog.d/README.md](changelog.d/README.md));
+  do not edit CHANGELOG.md, which changes only at a version bump.
 - **Strings:** new interface text is English only for now; the other languages are filled in one pass before a release.
 - **Waits in tests:** a Rust test that waits for something uses `wait_until` or `wait_for` from
   `crates/nunchiro-core/tests/fixtures/home.rs`, which names what it waited for and what it last saw. Hand-written

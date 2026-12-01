@@ -161,7 +161,7 @@ class Wired(unittest.TestCase):
         build = ("needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true'"
                  " && needs.changes.outputs.web_only != 'true' && needs.changes.outputs.tested != 'true'")
         web = ("(needs.changes.outputs.ready == 'true' || needs.changes.outputs.web == 'true')"
-               " && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.tested != 'true'")
+               " && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_repeat != 'true'")
         self.assertEqual(self.cond(self.job("rust-build")), f"!cancelled() && {build} && needs.watch-build.outputs.result != 'ok'")
         self.assertEqual(self.cond(self.job("web")), f"!cancelled() && {web} && needs.watch-web.outputs.result != 'ok'")
         # unset or `off`: no routing job, so no MacBook job and no watcher
@@ -242,7 +242,41 @@ class Wired(unittest.TestCase):
         self.assertIn("&& needs.watch-build.outputs.result != 'ok'", self.cond(self.job("rust-build")))
         self.assertIn("&& needs.watch-web.outputs.result != 'ok'", self.cond(self.job("web")))
         self.assertEqual(self.cond(self.job("rust-test")),
-                         "${{ !cancelled() && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok') }}")
+                         "${{ !cancelled() && needs.changes.outputs.queued != 'true'"
+                         " && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok') }}")
+
+    def test_main_runs_only_the_jobs_that_save_a_cache_after_its_queue_run_passed(self):
+        changes = self.job("changes")
+        for out in ("tested", "queued", "web_repeat"):
+            self.assertIn(f"\n      {out}: ${{{{ steps.queued.outputs.{out} }}}}\n", changes)
+        queued = next(s for s in self.steps(changes) if s.startswith("id: queued"))
+        self.assertIn("if: github.event_name == 'push'\n", queued)
+        # `queued`: the queue's gate passed for this very commit; `web_repeat`: that, and no Playwright version change
+        self.assertIn('echo "queued=$ok" >> "$GITHUB_OUTPUT"', queued)
+        self.assertIn("web_repeat=false\n", queued)
+        self.assertIn('if [ "$ok" = true ] && git diff --quiet "$BEFORE" "$SHA" -- \'*pnpm-lock.yaml\'; then web_repeat=true; fi',
+                      queued)
+        self.assertIn('echo "web_repeat=$web_repeat" >> "$GITHUB_OUTPUT"', queued)
+        # the jobs that save main's caches keep their rule: they run unless `tested` (keys unchanged and caches built)
+        for name in ("rust-build", "app"):
+            self.assertIn("needs.changes.outputs.tested != 'true'", self.cond(self.job(name)), name)
+            self.assertNotIn("queued", self.cond(self.job(name)), name)
+        self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", self.job("rust-build"))
+        self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", self.job("app"))
+        self.assertIn("changes", re.search(r"^    needs: (.*)$", self.job("rust-test"), re.M).group(1))
+        # on a push: the tests may be skipped after the queue's pass, web only when it also saves no browsers
+        push = {"route": "skipped", "watch-build": "skipped", "watch-web": "skipped"}
+        self.assertTrue(self.gate({**push, "rust-test": "skipped", "web": "skipped"}, event="push", tested="false",
+                                  queued="true", web_repeat="true"))
+        self.assertFalse(self.gate({**push, "web": "skipped"}, event="push", tested="false", queued="true", web_repeat="false"))
+        self.assertTrue(self.gate({**push, "rust-test": "skipped"}, event="push", tested="false", queued="true", web_repeat="false"))
+        for job in ("rust-build", "app"):
+            self.assertFalse(self.gate({**push, job: "skipped"}, event="push", tested="false", queued="true", web_repeat="true"), job)
+        # a commit the queue did not pass (a bypass), and any other event: every job as before
+        self.assertFalse(self.gate({**push, "rust-test": "skipped"}, event="push", queued="false", web_repeat="false"))
+        for event in ("merge_group", "pull_request"):
+            self.assertFalse(self.gate({**push, "rust-test": "skipped"}, event=event, queued="true", web_repeat="true"), event)
+            self.assertFalse(self.gate({**push, "web": "skipped"}, event=event, queued="true", web_repeat="true"), event)
 
     def gate(self, results=(), event="merge_group", **changes):
         """The gate step's own script over a `needs` context: every job passed, but for `results` (a job's result, or

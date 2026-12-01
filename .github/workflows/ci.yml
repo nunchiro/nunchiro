@@ -1,9 +1,10 @@
 # The merge gate (ticket 1134): pull requests run it, the merge queue runs it on the merged tree, and the one required
 # check is the `gate` job. A push to main runs the gate again; scripts/measure/ci-log.py reads each main tip's
 # merge-queue run for the scorecard (its push run when the queue did not test it). A main tip that the merge queue already tested (a passed `gate` in a merge_group run of this very commit)
-# runs only the Linux jobs: the queue's run was the full check of the same tree. A main tip the queue did not test (a
-# bypass), or one that changes a cache key (Cargo files, the toolchain, pnpm-lock.yaml) or finds a Rust cache missing,
-# runs every job as before. Main is the only run that saves build caches: caches written on main can be read by every
+# runs only the Linux jobs: the queue's run was the full check of the same tree. One that changes a cache key (Cargo
+# files, the toolchain, pnpm-lock.yaml) or finds a Rust cache missing also runs the jobs that save a cache on main:
+# rust-build and app, and web when pnpm-lock.yaml changed (never the Rust tests). A main tip the queue did not test (a
+# bypass) runs every job as before. Main is the only run that saves build caches: caches written on main can be read by every
 # pull request and merge-queue run, caches written there cannot (GitHub cache scoping; Orca warms main the same way,
 # .github/workflows/ci-cache-warmup.yml:89 at stablyai/orca 2fbb071e). A cache is saved only when its key is new
 # (rust-cache, setup-node and actions/cache skip a full match), so a main run with unchanged keys saved nothing.
@@ -205,9 +206,10 @@ jobs:
 
   # Always on macos-latest, with the archive of whichever job built it: the hosted `rust-build`, or the MacBook's when
   # its watcher said `ok` (then the hosted build is skipped).
+  # On a push to main after the queue's passed run of the same commit (`queued`), the tests would only repeat it.
   rust-test:
-    needs: [rust-build, watch-build]
-    if: ${{ !cancelled() && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok') }}
+    needs: [changes, rust-build, watch-build]
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok') }}
     runs-on: macos-latest
     timeout-minutes: 45
     # Two partitions at 4 test threads each, not three at the runner's 3: most tests wait on a spawned core or a timeout,
@@ -267,6 +269,8 @@ jobs:
       actions: read # step `queued` reads the merge-queue run of the pushed commit and the cache list
     outputs:
       tested: ${{ steps.queued.outputs.tested }}
+      queued: ${{ steps.queued.outputs.queued }}
+      web_repeat: ${{ steps.queued.outputs.web_repeat }}
       app: ${{ steps.app.outputs.needed }}
       docs_only: ${{ steps.docs.outputs.only }}
       web_only: ${{ steps.web.outputs.only }}
@@ -309,6 +313,13 @@ jobs:
           fi
           echo "merge-queue gate passed: $ok; caches built since the last key change: ${warm:-not checked}; tested: $tested"
           echo "tested=$tested" >> "$GITHUB_OUTPUT"
+          # After the queue's passed run of this commit, main runs only what saves a cache there: rust-build and app
+          # when `tested` is false (a key changed, or a cache is not built yet), and web when pnpm-lock.yaml changed
+          # (Playwright's browsers, keyed by its version). The tests and the rest of web would repeat the queue run.
+          web_repeat=false
+          if [ "$ok" = true ] && git diff --quiet "$BEFORE" "$SHA" -- '*pnpm-lock.yaml'; then web_repeat=true; fi
+          echo "queued=$ok" >> "$GITHUB_OUTPUT"
+          echo "web_repeat=$web_repeat" >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -424,7 +435,7 @@ jobs:
     needs: [changes, route, watch-web]
     if: >-
       !cancelled() && (needs.changes.outputs.ready == 'true' || needs.changes.outputs.web == 'true')
-      && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.tested != 'true'
+      && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_repeat != 'true'
       && needs.watch-web.outputs.result != 'ok'
     runs-on: macos-latest
     timeout-minutes: 45
@@ -706,7 +717,8 @@ jobs:
   # `rust-test` when it said only window code and tests no Rust file reads changed, and the macOS jobs on a pull request
   # without the `ready-ci` label (`web` only when `changes` did not ask for it): the merge queue runs them on the tree
   # that lands, and its run of this check is required. On a push to main every macOS job may be skipped when `changes`
-  # said `tested`: the merge queue's passed run of this same commit.
+  # said `tested`: the merge queue's passed run of this same commit. After that pass (`queued`) `rust-test` may be skipped
+  # on a push even when a cache key changed, and `web` when pnpm-lock.yaml did not (`web_repeat`).
   # A macOS job that got no runner: `rust-build`, `rust-test`, `app` or `web` may be cancelled (`rust-test` also skipped,
   # when its build got none) only when `runner-1` named that very job and its copy `-2` passed, or `runner-2` named the
   # copy too and `-3` passed. The judges and the copies pass with any result: each is judged through the job it stands in
@@ -724,6 +736,7 @@ jobs:
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e '.changes.outputs.app as $app | .changes.outputs.docs_only as $docs | .changes.outputs.tested as $tested
             | .changes.outputs.web_only as $webonly | .changes.outputs.web as $web
+            | .changes.outputs.queued as $queued | .changes.outputs.web_repeat as $webrepeat
             | ."watch-build".outputs.result as $macbuild | ."watch-web".outputs.result as $macweb
             | ."runner-1".outputs as $r1 | ."runner-2".outputs as $r2 | . as $n
             | {"rust-build": "build", "rust-test": "test", "app": "app", "web": "web"} as $slot | all(to_entries[];
@@ -740,6 +753,8 @@ jobs:
             or ((.key == "rust-build" or .key == "rust-test" or .key == "app" or (.key == "web" and $web == "false"))
               and .value.result == "skipped" and $ready == "false" and $event == "pull_request")
             or ((.key == "rust-build" or .key == "rust-test" or .key == "app" or .key == "web")
-              and .value.result == "skipped" and $tested == "true" and $event == "push"))' \
+              and .value.result == "skipped" and $tested == "true" and $event == "push")
+            or (.key == "rust-test" and .value.result == "skipped" and $queued == "true" and $event == "push")
+            or (.key == "web" and .value.result == "skipped" and $webrepeat == "true" and $event == "push"))' \
             --arg event "$EVENT" --arg ready "$(echo "$RESULTS" | jq -r '.changes.outputs.ready')" > /dev/null && exit 0
           exit 1

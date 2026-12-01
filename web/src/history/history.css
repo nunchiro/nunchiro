@@ -225,7 +225,7 @@
 .histv-cnt {
   flex: none;
   margin-left: auto;
-  color: var(--faint);
+  color: var(--muted); /* text: --faint is the icon token, under 4.5:1 */
   font-size: var(--fs-11);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -265,7 +265,7 @@
   gap: var(--sp-6);
   margin: 0;
   padding: 10px var(--sp-12) var(--sp-4);
-  color: var(--faint);
+  color: var(--muted); /* text: --faint is the icon token, under 4.5:1 */
   font-size: var(--fs-11);
   font-weight: 400;
 }
@@ -438,7 +438,7 @@
   white-space: nowrap;
 }
 .hr-len {
-  color: var(--faint);
+  color: var(--muted); /* text: --faint is the icon token, under 4.5:1 */
 }
 .hr-mk {
   display: flex;

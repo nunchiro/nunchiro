@@ -7,6 +7,10 @@ What changed for people who use Nunchiro. Newest first. Nunchiro is in developme
 - The Files sidebar and file tabs now work for a session on another Mac reached over SSH. Its files are read on that
   Mac and are read-only here; an HTML file shows its source. Search and Go to file say they do not reach another Mac
   yet.
+- The new trigger form shows each caption in full ("Pull requests", "Project folder", "Before it starts") instead of
+  cutting it short. The Digest says "1 line" for one line. Night tidy's card stays readable in the narrow sidebar,
+  and a board question's full text opens in the middle of the window, not in its top-left corner. History's counts, days and run lengths and a queued message's time are readable (they were
+  under 4.5:1).
 - A new trigger's form keeps each field's note under the field instead of squeezing it into the label column, and a
   bot's Memory tab draws its Night tidy choice (Follow, On, Off) as the same switch row as the rest of Settings. History's empty hint is readable (it was under 4.5:1).
 

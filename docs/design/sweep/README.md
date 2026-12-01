@@ -3,7 +3,7 @@
 Every page and view of the window, shot in the Nunchiro Dark and Nunchiro Light themes at 1440 x 900 by
 `web/tests/themes-sweep.spec.ts` (run: in `web/`, `PW_OPT_IN=shots pnpm exec playwright test tests/themes-sweep.spec.ts
 --project=shots`; it writes PNGs to `.scratch/sweep`). Kept here as WebP at 1200 px wide. Before each shot the
-machine's own paths read `~`. Settings pages longer than one screen have `-2`, `-3` parts. 135 pages and states per
+machine's own paths read `~`. Settings pages longer than one screen have `-2`, `-3` parts. 162 pages and states per
 theme.
 
 `contrast-dark.txt` and `contrast-light.txt` are the sweep's own scan: text under 4.5:1 on its background in that
@@ -47,6 +47,38 @@ sweep.
 | triggers | [dark](dark/triggers.webp) | [light](light/triggers.webp) |
 | triggers-empty | [dark](dark/triggers-empty.webp) | [light](light/triggers-empty.webp) |
 | triggers-form | [dark](dark/triggers-form.webp) | [light](light/triggers-form.webp) |
+
+## Views, empty states and dialogs added after them (27)
+
+| Page | Dark | Light |
+|---|---|---|
+| browser-tab | [dark](dark/browser-tab.webp) | [light](light/browser-tab.webp) |
+| context-widget | [dark](dark/context-widget.webp) | [light](light/context-widget.webp) |
+| context-widget-breakdown | [dark](dark/context-widget-breakdown.webp) | [light](light/context-widget-breakdown.webp) |
+| decision-peek | [dark](dark/decision-peek.webp) | [light](light/decision-peek.webp) |
+| dialog-full-question | [dark](dark/dialog-full-question.webp) | [light](light/dialog-full-question.webp) |
+| dialog-go-to-file | [dark](dark/dialog-go-to-file.webp) | [light](light/dialog-go-to-file.webp) |
+| dialog-move-to-group | [dark](dark/dialog-move-to-group.webp) | [light](light/dialog-move-to-group.webp) |
+| dialog-new-group | [dark](dark/dialog-new-group.webp) | [light](light/dialog-new-group.webp) |
+| dialog-projects-by-status | [dark](dark/dialog-projects-by-status.webp) | [light](light/dialog-projects-by-status.webp) |
+| dialog-push | [dark](dark/dialog-push.webp) | [light](light/dialog-push.webp) |
+| dialog-rename-project | [dark](dark/dialog-rename-project.webp) | [light](light/dialog-rename-project.webp) |
+| dialog-running-sessions | [dark](dark/dialog-running-sessions.webp) | [light](light/dialog-running-sessions.webp) |
+| dialog-setup-script | [dark](dark/dialog-setup-script.webp) | [light](light/dialog-setup-script.webp) |
+| dialog-stop | [dark](dark/dialog-stop.webp) | [light](light/dialog-stop.webp) |
+| digest-empty | [dark](dark/digest-empty.webp) | [light](light/digest-empty.webp) |
+| done-popover | [dark](dark/done-popover.webp) | [light](light/done-popover.webp) |
+| history-tab | [dark](dark/history-tab.webp) | [light](light/history-tab.webp) |
+| home-group | [dark](dark/home-group.webp) | [light](light/home-group.webp) |
+| image-viewer | [dark](dark/image-viewer.webp) | [light](light/image-viewer.webp) |
+| imported-chat | [dark](dark/imported-chat.webp) | [light](light/imported-chat.webp) |
+| key-sheet | [dark](dark/key-sheet.webp) | [light](light/key-sheet.webp) |
+| knock-popover | [dark](dark/knock-popover.webp) | [light](light/knock-popover.webp) |
+| night-tidy-card | [dark](dark/night-tidy-card.webp) | [light](light/night-tidy-card.webp) |
+| pr-issues-empty | [dark](dark/pr-issues-empty.webp) | [light](light/pr-issues-empty.webp) |
+| project-notes-empty | [dark](dark/project-notes-empty.webp) | [light](light/project-notes-empty.webp) |
+| room-view | [dark](dark/room-view.webp) | [light](light/room-view.webp) |
+| usage-popover | [dark](dark/usage-popover.webp) | [light](light/usage-popover.webp) |
 
 ## Every other page and state (102)
 
@@ -179,4 +211,10 @@ Dracula (dark) and iTerm2 Solarized Light, imported themes.
 | New bot: the face hint at 3.3:1 (icon token on text) | [dark](fixes/newbot-hint-before-dark.png), [light](fixes/newbot-hint-before-light.png) | [dark](fixes/newbot-hint-after-dark.png), [light](fixes/newbot-hint-after-light.png) |
 | New trigger: each field's note squeezed into the 72 px label column | [dark](fixes/triggers-note-before-dark.png), [light](fixes/triggers-note-before-light.png) | [dark](fixes/triggers-note-after-dark.png), [light](fixes/triggers-note-after-light.png) |
 | History, empty: the hint at 3.3:1 to 3.6:1 (icon token on text) | [dark](fixes/history-hint-before-dark.png), [light](fixes/history-hint-before-light.png) | [dark](fixes/history-hint-after-dark.png), [light](fixes/history-hint-after-light.png) |
+| New trigger: captions cut with an ellipsis in a 72 px column | [dark](fixes/triggers-captions-before-dark.png), [light](fixes/triggers-captions-before-light.png) | [dark](fixes/triggers-captions-after-dark.png), [light](fixes/triggers-captions-after-light.png) |
+| Digest: "1 lines" for one line | [dark](fixes/digest-one-line-before-dark.png), [light](fixes/digest-one-line-before-light.png) | [dark](fixes/digest-one-line-after-dark.png), [light](fixes/digest-one-line-after-light.png) |
+| Night tidy card in the sidebar: line text a few letters wide | [dark](fixes/night-tidy-narrow-before-dark.png), [light](fixes/night-tidy-narrow-before-light.png) | [dark](fixes/night-tidy-narrow-after-dark.png), [light](fixes/night-tidy-narrow-after-light.png) |
+| History tab: the count, the day and the run length at 3.3:1 to 3.6:1 (icon token on text) | [dark](fixes/history-text-before-dark.png), [light](fixes/history-text-before-light.png) | [dark](fixes/history-text-after-dark.png), [light](fixes/history-text-after-light.png) |
+| Knock popover: its time and key hint at 2.9:1 to 3.4:1 (icon token on text) | [dark](fixes/knock-text-before-dark.png), [light](fixes/knock-text-before-light.png) | [dark](fixes/knock-text-after-dark.png), [light](fixes/knock-text-after-light.png) |
+| Board question's full text: pinned to the window's top-left corner | [dark](fixes/full-question-before-dark.png), [light](fixes/full-question-before-light.png) | [dark](fixes/full-question-after-dark.png), [light](fixes/full-question-after-light.png) |
 | Bot Memory tab: Night tidy drawn as bare radios, no gaps | [dark](fixes/bots-memory-tidy-before-dark.png), [light](fixes/bots-memory-tidy-before-light.png) | [dark](fixes/bots-memory-tidy-after-dark.png), [light](fixes/bots-memory-tidy-after-light.png) |

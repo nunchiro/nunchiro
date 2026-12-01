@@ -25,14 +25,17 @@ const NOTES = (place: string) => ({
   ],
 });
 
-export async function fake(page: Page, project: string, patch: Partial<Session>, owner: (id: string) => Decision[] = () => [], off = false) {
+/** Notes the first handover started, with nothing in them yet (the cards' empty lines). */
+export const EMPTY = (place: string) => ({ ...NOTES(place), decisions: [], roadmap: [], progress: [] });
+
+export async function fake(page: Page, project: string, patch: Partial<Session>, owner: (id: string) => Decision[] = () => [], off = false, notes: (place: string) => object = NOTES) {
   const asked: string[] = [];
   await page.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const r = typeof m === 'string' ? JSON.parse(m) : null;
       if (r?.request?.op === 'team_list') return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'team', teammates: [{ id: 'lead-p', name: 'Settings search', job: 'lead', kind: 'claude', project, lead: true }], bots: [], home: '' } } }));
-      if (r?.request?.op === 'notes_read') return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'project_notes', notes: !off && r.request.projects.includes(project) ? [NOTES(project)] : [], off: off ? [project] : [] } } }));
+      if (r?.request?.op === 'notes_read') return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'project_notes', notes: !off && r.request.projects.includes(project) ? [notes(project)] : [], off: off ? [project] : [] } } }));
       if (r?.request?.op === 'notes') {
         asked.push(`${r.request.what}${r.request.session ? ' ' + r.request.session : ''}`);
         return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'ack' } } }));

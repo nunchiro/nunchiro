@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
-import { openQuiet, seed } from './tree-seed';
+import { added, openQuiet, seed } from './tree-seed';
 
 const grp = (app: Page, name: string) => app.locator(`.grp[data-project="${name}"]`);
 const head = (app: Page, name: string) => grp(app, name).locator('.head .n');
@@ -16,15 +16,6 @@ const toml = (core: Core) => fs.readFileSync(path.join(core.home, 'tree.toml'), 
 const HELD = { timeout: 10_000 };
 const pins = (core: Core) => /pins = (\[[^\]]*\])/.exec(toml(core))?.[1] ?? '';
 
-/** alpha holds the active session; beta was added from its folder and started nothing. */
-function added(core: Core) {
-  const alpha = core.project('alpha');
-  const beta = core.project('beta');
-  core.shell(alpha, 'notes');
-  seed(core, { op: 'add', project: beta, added: true });
-  openQuiet(core);
-  return { alpha, beta };
-}
 
 test('project_menu_no_session_targets_its_row: Pin, New group and Remove from group act on the session-less row, with another session active', async ({ app, core }) => {
   const { alpha, beta } = added(core);

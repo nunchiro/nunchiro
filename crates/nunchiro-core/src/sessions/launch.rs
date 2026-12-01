@@ -114,6 +114,8 @@ pub struct Launch {
     pub(super) codex_read_only: Option<bool>,
     /// Q9 en-b-J7-2: `codex_hooks_exclusive` for a plain Codex start (no args), read with the sandbox.
     pub(super) codex_hooks_clear: Option<bool>,
+    /// Codex's config lists this start's folder as trusted (`codex_sandbox::listed`), read with the sandbox.
+    pub(super) codex_listed: Option<bool>,
     /// Ticket 1150: the question this Codex start's Codex answered yes to (`ask_codex`, off the registry lock): it
     /// runs the outward hook. `spawn` starts a Codex only as exactly that one.
     pub(super) codex_asked: Option<crate::outward::CodexAsk>,
@@ -608,6 +610,7 @@ impl Launch {
             .concat();
             let config = self.config.as_ref().map(|(_, folder)| folder.as_path());
             self.codex_read_only = Some(crate::codex_sandbox::read_only(&args, &self.cwd, config));
+            self.codex_listed = Some(crate::codex_sandbox::listed(&self.cwd, config));
             self.codex_hooks_clear = (self.start.args.is_empty() && self.approved_args.is_empty())
                 .then(|| codex_hooks_exclusive(&self.cwd, &self.project, config));
         }

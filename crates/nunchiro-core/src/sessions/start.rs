@@ -31,6 +31,7 @@ impl Sessions {
             committed: false,
             codex_read_only: None,
             codex_hooks_clear: None,
+            codex_listed: None,
             codex_asked: None,
             ultracode: None,
             // v1a-09: a resumed conversation lives in the folder it ran in (a worktree), not the project's.
@@ -200,6 +201,7 @@ impl Sessions {
             launch.origin.clone(),
             launch.codex_read_only,
             launch.codex_hooks_clear,
+            launch.codex_listed,
             launch
                 .home_mode
                 .filter(|_| launch.start.kind == AgentKind::Claude),

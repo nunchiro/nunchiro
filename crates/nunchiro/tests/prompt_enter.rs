@@ -23,7 +23,21 @@ struct Harness {
 }
 impl Harness {
     fn new(settle_ms: Option<u64>) -> Self {
+        Self::with_env(settle_ms, &[])
+    }
+    fn with_env(settle_ms: Option<u64>, envs: &[(&str, &str)]) -> Self {
         let home = home::short("enter");
+        // Codex's config lists the project (this home) as trusted, as a folder the owner works in is: a Codex seat
+        // there asks no folder question and takes its first message at once. `unlist` takes the entry away.
+        fs::create_dir_all(home.join("codex-data")).unwrap();
+        fs::write(
+            home.join("codex-data/config.toml"),
+            format!(
+                "[projects.{:?}]\ntrust_level = \"trusted\"\n",
+                home.to_str().unwrap()
+            ),
+        )
+        .unwrap();
         let mut command = Self::env(
             home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro")),
             &home,
@@ -31,6 +45,7 @@ impl Harness {
         if let Some(ms) = settle_ms {
             command.env("NUNCHIRO_SETTLE_MS", ms.to_string());
         }
+        command.envs(envs.iter().copied());
         let core = command.arg("serve").spawn().unwrap();
         let h = Self { home, core };
         let until = Instant::now() + Duration::from_secs(30);
@@ -73,6 +88,33 @@ impl Harness {
             &self.home,
         );
         c.args(args).output().unwrap()
+    }
+    /// Codex's config no longer lists this home's folder: a Codex seat started from here on may ask its folder question.
+    fn unlist(&self) {
+        fs::remove_file(self.home.join("codex-data/config.toml")).unwrap();
+    }
+    /// A Codex seat whose folder question is drawn `late` ms after its input box, with a brief sent before the box
+    /// draws (as the core's brief to a worker seat is): the seat and the brief's row.
+    fn codex_with_an_early_brief(&self, late: Option<u64>) -> (String, Value) {
+        let late = late.map(|ms| format!("--fixture-late-question={ms}"));
+        let args: Vec<&str> = [PASTE, "--fixture-slow-box"]
+            .into_iter()
+            .chain(late.as_deref())
+            .collect();
+        let id = self
+            .owner(json!({"op":"start","session":{"kind":"codex","project":self.home,"args":args}}))
+            .unwrap()["session"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // The core refuses a send while it has not read the seat's first output yet.
+        let sent = home::wait_until("the brief is taken", Duration::from_secs(8), || {
+            self.owner(json!({"op":"agent_prompt","id":id,"text":"the brief"}))
+        });
+        (id, sent["send"].clone())
+    }
+    fn at_dialog(&self, id: &str) -> bool {
+        self.session(id)["pending"][0]["kind"] == "dialog"
     }
     /// Starts a fixture agent and waits for its composer.
     fn agent(&self, kind: &str, args: &[&str]) -> String {
@@ -886,4 +928,70 @@ fn a_never_quiet_screen_gets_the_enter_on_box_proof() {
     assert_eq!(h.reads(&id).iter().filter(|r| *r == "\r").count(), 1);
     // The fixture prints its ACK a moment after it read the Enter: a check right then read the screen before it.
     h.until(|| acked(&h.screen(&id), "hello there"));
+}
+
+/// The trial's case: Codex 0.161 draws its input box before its folder question, and a brief queued for the seat was
+/// pasted into that box; its Enter then went to the question. In a folder Codex's config does not list as trusted,
+/// nothing of a queued brief reaches the terminal, whether the question is drawn 50, 200 or 1000 ms after the box.
+#[test]
+fn a_brief_never_reaches_a_codex_folder_question_drawn_after_the_input_box() {
+    let h = Harness::new(None);
+    h.unlist();
+    let seats = [50, 200, 1000].map(|late| h.codex_with_an_early_brief(Some(late)));
+    for (id, _) in &seats {
+        h.until(|| h.at_dialog(id));
+    }
+    // Longer than the time the old code took from the paste to its Enter.
+    thread::sleep(Duration::from_millis(1500));
+    for (id, send) in &seats {
+        assert_eq!(h.reads(id), Vec::<String>::new(), "typed at the question");
+        assert_eq!(h.row(id, send)["status"], "queued");
+        assert!(h.at_dialog(id), "the question was answered");
+    }
+}
+
+/// After the owner's own Enter on the question the held brief goes in once, whole and submitted, when the start is
+/// over: the quiet time with no question on the screen (4 s in this core, 20 s in the product).
+#[test]
+fn a_held_codex_brief_goes_in_once_after_the_owners_answer_and_the_quiet_time() {
+    let h = Harness::with_env(None, &[("NUNCHIRO_STARTUP_QUIET_MS", "4000")]);
+    h.unlist();
+    let (id, send) = h.codex_with_an_early_brief(Some(200));
+    h.until(|| h.at_dialog(&id));
+    assert_eq!(h.reads(&id), Vec::<String>::new(), "typed at the question");
+    let keys = h.cli(&["session", "send-keys", &id, "enter"]);
+    assert!(
+        keys.status.success(),
+        "{}",
+        String::from_utf8_lossy(&keys.stderr)
+    );
+    h.until(|| h.session(&id)["pending"].as_array().unwrap().is_empty());
+    assert_eq!(h.reads(&id), ["\r"], "only the owner's key answered");
+    assert_eq!(
+        h.row(&id, &send)["status"],
+        "queued",
+        "the start is not over"
+    );
+    home::wait_until("the brief is delivered", Duration::from_secs(20), || {
+        let row = h.row(&id, &send);
+        (row["status"] == "delivered").then_some(()).ok_or(row)
+    });
+    h.until(|| acked(&h.screen(&id), "the brief"));
+    let reads = h.reads(&id);
+    let briefs = reads.iter().filter(|r| r.contains("the brief")).count();
+    let enters = reads.iter().filter(|r| *r == "\r").count();
+    assert_eq!((briefs, enters), (1, 2), "{reads:?}");
+}
+
+/// A Codex seat in a folder its config lists as trusted asks no folder question, and its first message goes in at
+/// the input box as before, not after the quiet time (20 s in this core).
+#[test]
+fn a_codex_seat_in_a_listed_folder_takes_its_brief_at_the_input_box() {
+    let h = Harness::new(None);
+    let (id, send) = h.codex_with_an_early_brief(None);
+    let start = Instant::now();
+    h.until(|| h.row(&id, &send)["status"] == "delivered");
+    assert!(start.elapsed() < Duration::from_secs(6), "the brief waited");
+    h.until(|| acked(&h.screen(&id), "the brief"));
+    assert_eq!(h.reads(&id).iter().filter(|r| *r == "\r").count(), 1);
 }

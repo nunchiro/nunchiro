@@ -527,12 +527,14 @@ impl Sessions {
             Some(acp) => acp.ready() && !crate::delivery::blocked(&snapshot.pending),
             None => {
                 let screen = entry.observer.screen.text();
-                crate::delivery::ready(
-                    snapshot.kind,
-                    &snapshot.attention,
-                    &snapshot.pending,
-                    &screen,
-                ) && !dialog_up(&screen, snapshot.kind)
+                !entry.observer.start_holds()
+                    && crate::delivery::ready(
+                        snapshot.kind,
+                        &snapshot.attention,
+                        &snapshot.pending,
+                        &screen,
+                    )
+                    && !dialog_up(&screen, snapshot.kind)
             }
         })
     }

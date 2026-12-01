@@ -105,31 +105,7 @@ fn launch(args: &[String]) -> Launch {
 fn from_config(home: &Path, profile: Option<&str>, cwd: &Path) -> Result<(String, String), String> {
     let top = table(&home.join("config.toml"))?.unwrap_or_default();
     let (root, main) = git_roots(cwd);
-    // The first of these with an entry decides; a parent folder that is no git root does not count.
-    let mut trust = None;
-    for path in [Some(cwd), root.as_deref(), main.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        let entry = top
-            .get("projects")
-            .and_then(|p| p.get(path.to_string_lossy().as_ref()))
-            .and_then(|p| p.get("trust_level"));
-        if let Some(level) = entry {
-            match level.as_str() {
-                Some(level @ ("trusted" | "untrusted")) => {
-                    trust = Some(level == "trusted");
-                    break;
-                }
-                _ => {
-                    return Err(format!(
-                        "trust_level for {} is not trusted or untrusted",
-                        path.display()
-                    ));
-                }
-            }
-        }
-    }
+    let trust = trust(&top, cwd, root.as_deref(), main.as_deref())?;
     if trust == Some(true) {
         let stop = root.as_deref().unwrap_or(cwd);
         for dir in cwd.ancestors() {
@@ -162,6 +138,56 @@ fn from_config(home: &Path, profile: Option<&str>, cwd: &Path) -> Result<(String
             "read-only".into(),
             "the default for a folder with no trust entry".into(),
         )
+    })
+}
+
+/// The trust entry that decides for `cwd`: the first of the folder, its git root and a worktree's main checkout with
+/// one. A parent folder that is no git root does not count.
+fn trust(
+    top: &toml::Table,
+    cwd: &Path,
+    root: Option<&Path>,
+    main: Option<&Path>,
+) -> Result<Option<bool>, String> {
+    for path in [Some(cwd), root, main].into_iter().flatten() {
+        let entry = top
+            .get("projects")
+            .and_then(|p| p.get(path.to_string_lossy().as_ref()))
+            .and_then(|p| p.get("trust_level"));
+        if let Some(level) = entry {
+            return match level.as_str() {
+                Some(level @ ("trusted" | "untrusted")) => Ok(Some(level == "trusted")),
+                _ => Err(format!(
+                    "trust_level for {} is not trusted or untrusted",
+                    path.display()
+                )),
+            };
+        }
+    }
+    Ok(None)
+}
+
+/// Codex's `config.toml` lists `cwd` as trusted (the folder, its git root, or a worktree's main checkout), so a start
+/// there asks no folder question. Any doubt answers false: no config folder, a missing, unreadable or invalid file, a
+/// folder that does not resolve, any other level. A wrong false costs a first message `STARTUP_QUIET`; a wrong true
+/// could put its Enter on the question. Not seen, as in `read_only_in`: `-c projects...` and trust set anywhere but
+/// `config.toml`. Only reads.
+pub(crate) fn listed(cwd: &Path, config_dir: Option<&Path>) -> bool {
+    #[cfg(test)] // a unit test never reads the owner's `~/.codex`: only the account folder it names
+    let home = config_dir.map(Path::to_path_buf);
+    #[cfg(not(test))]
+    let home = crate::accounts::config_home(crate::api::AgentKind::Codex, config_dir);
+    let (Some(home), Ok(cwd)) = (home.filter(|h| h.is_absolute()), fs::canonicalize(cwd)) else {
+        return false;
+    };
+    let (root, main) = git_roots(&cwd);
+    table(&home.join("config.toml")).is_ok_and(|top| {
+        trust(
+            &top.unwrap_or_default(),
+            &cwd,
+            root.as_deref(),
+            main.as_deref(),
+        ) == Ok(Some(true))
     })
 }
 
@@ -396,6 +422,35 @@ mod tests {
         f.write("proj/.codex/config.toml", WW);
         let project = proj.join(".codex/config.toml").display().to_string();
         assert_eq!(decided(None), ("workspace-write".into(), project));
+    }
+    /// `listed`: only a trusted entry for the folder, its git root or a worktree's main checkout; every doubt is no.
+    #[test]
+    fn listed_needs_a_trusted_entry_and_every_doubt_is_not_listed() {
+        let f = Fixture::new("listed");
+        let (home, plain) = (f.home(), f.proj());
+        let listed = |cwd: &Path| super::listed(cwd, Some(&home));
+        assert!(!listed(&plain), "no config file");
+        f.write("home/config.toml", &f.trust(&plain, "trusted"));
+        assert!(listed(&plain), "the folder itself");
+        assert!(!super::listed(&plain, None), "no config folder named");
+        assert!(!listed(&plain.join("gone")), "a folder that is not there");
+        fs::create_dir_all(plain.join("sub")).unwrap();
+        assert!(!listed(&plain.join("sub")), "a parent that is no git root");
+        f.write("home/config.toml", &f.trust(&plain, "untrusted"));
+        assert!(!listed(&plain), "untrusted");
+        let repo = f.git("repo");
+        fs::create_dir_all(repo.join("sub")).unwrap();
+        f.write("home/config.toml", &f.trust(&repo, "trusted"));
+        assert!(listed(&repo.join("sub")), "the git root");
+        let wt = f.worktree("repo", "wt");
+        assert!(listed(&wt), "a worktree's main checkout");
+        let both = f.trust(&wt, "untrusted") + &f.trust(&repo, "trusted");
+        f.write("home/config.toml", &both);
+        assert!(!listed(&wt), "the worktree's own entry decides first");
+        f.write("home/config.toml", &f.trust(&repo, "maybe"));
+        assert!(!listed(&repo), "an unknown level");
+        f.write("home/config.toml", "projects = [");
+        assert!(!listed(&repo), "an invalid file");
     }
     #[test]
     fn codex_sandbox_trust_and_project_layers() {

@@ -57,6 +57,11 @@ pub struct Observer {
     /// When a new start began, until its first output: a session that never draws anything ends its start after
     /// `STARTUP_SILENT`.
     pub silent_since: Option<Instant>,
+    /// A Codex start in a folder its `config.toml` does not list as trusted (`codex_sandbox::listed`): its folder
+    /// question may still come, so no queued send goes before the start's end (`start_holds`).
+    /// shortcut: false after a core restart, so a send queued for a Codex that the core restarted under in its first
+    /// seconds is not held; save the mark with the row if that case is seen.
+    pub unlisted: bool,
     /// Look 11-17 v3 P3: the core interrupted this Claude; the next submit clears its input box first (an early Stop puts
     /// the stopped prompt back there, and the follow-up was glued after it).
     pub clear_box: bool,
@@ -113,6 +118,7 @@ impl Default for Observer {
             before_box: false,
             quiet_since: None,
             silent_since: None,
+            unlisted: false,
             clear_box: false,
             footer_seen: false,
             fast_notice: None,
@@ -121,6 +127,16 @@ impl Default for Observer {
     }
 }
 impl Observer {
+    /// A Codex start that may still ask its folder question is not over: Codex 0.161 draws its input box first, and a
+    /// brief pasted there got its Enter on the question drawn after it. Over with `started()` (a start dialog
+    /// answered, a running turn, the first hook after SessionStart) or `STARTUP_QUIET` with no question on the screen.
+    pub(crate) fn start_holds(&self) -> bool {
+        self.unlisted
+            && !self.screen.started()
+            && self
+                .quiet_since
+                .is_none_or(|t| t.elapsed() < startup_quiet())
+    }
     /// Idle CPU: the agent's session id is known; the Codex identity watch ends.
     pub(crate) fn identify(&self) {
         self.identified

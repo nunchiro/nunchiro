@@ -88,13 +88,17 @@ impl Harness {
     /// A Codex seat that draws its input box 1.5 s after its start and, with `late`, its folder question `late` ms
     /// after the box. `more`: further fixture flags.
     fn slow_codex(&self, late: Option<u64>, more: &[&str]) -> String {
+        self.slow_codex_in(&self.home, late, more)
+    }
+    /// `slow_codex` in the project folder `project`.
+    fn slow_codex_in(&self, project: &std::path::Path, late: Option<u64>, more: &[&str]) -> String {
         let late = late.map(|ms| format!("--fixture-late-question={ms}"));
         let args: Vec<&str> = [PASTE, "--fixture-slow-box"]
             .into_iter()
             .chain(late.as_deref())
             .chain(more.iter().copied())
             .collect();
-        self.owner(json!({"op":"start","session":{"kind":"codex","project":self.home,"args":args}}))
+        self.owner(json!({"op":"start","session":{"kind":"codex","project":project,"args":args}}))
             .unwrap()["session"]["id"]
             .as_str()
             .unwrap()
@@ -110,7 +114,10 @@ impl Harness {
     /// `slow_codex` with a brief sent before the box draws (as the core's brief to a worker seat is): the seat and the
     /// brief's row.
     fn codex_with_an_early_brief(&self, late: Option<u64>, more: &[&str]) -> (String, Value) {
-        let id = self.slow_codex(late, more);
+        self.early_brief(self.slow_codex(late, more))
+    }
+    /// A brief sent to seat `id` before its box draws: the seat and the brief's row.
+    fn early_brief(&self, id: String) -> (String, Value) {
         let sent = self.taken(json!({"op":"agent_prompt","id":id,"text":"the brief"}));
         (id, sent["send"].clone())
     }
@@ -1122,4 +1129,38 @@ fn an_unlisted_codex_start_that_asks_nothing_takes_its_brief_once_after_the_quie
         Value::Null,
         "the start is over"
     );
+}
+
+/// A `.git` file is only text: a seat that can write one in its folder could name a worktree entry of a repository
+/// that Codex's config lists. Such a pointer does not make the folder listed, whether the entry is not there or names
+/// another folder back, so the brief is held. A real worktree of the listed repository takes its brief at the box.
+#[test]
+fn a_forged_worktree_pointer_does_not_open_the_codex_start_gate() {
+    let h = Harness::new(None); // this home is listed; here it is a repository with one real worktree
+    let entry = h.home.join(".git/worktrees/real");
+    fs::create_dir_all(&entry).unwrap();
+    let folder = |name: &str, pointer: &std::path::Path| {
+        let dir = h.home.join(name);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join(".git"), format!("gitdir: {}\n", pointer.display())).unwrap();
+        dir
+    };
+    let real = folder("real", &entry);
+    let back = format!("{}\n", real.join(".git").display());
+    fs::write(entry.join("gitdir"), back).unwrap();
+    let forged = [
+        folder("no-entry", &h.home.join(".git/worktrees/none")),
+        folder("not-mine", &entry),
+    ];
+    let held = forged.map(|dir| h.early_brief(h.slow_codex_in(&dir, Some(200), &[])));
+    for (id, _) in &held {
+        h.until(|| h.at_dialog(id));
+    }
+    thread::sleep(Duration::from_millis(1500));
+    for (id, send) in &held {
+        assert_eq!(h.reads(id), Vec::<String>::new(), "typed at the question");
+        assert_eq!(h.row(id, send)["status"], "queued");
+    }
+    let (id, send) = h.early_brief(h.slow_codex_in(&real, None, &[]));
+    h.until(|| h.row(&id, &send)["status"] == "delivered");
 }

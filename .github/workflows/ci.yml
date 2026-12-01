@@ -16,8 +16,8 @@
 # `ready-ci` label still asks for a pull request's whole macOS run (to see a failure before queueing); then `gate` waits
 # for it. Nothing lands untested: the queue's run is required.
 # The switch: the repository variable QUEUE_MAC_JOBS. Unset or `off`, every macOS job runs on macos-latest. `rust-build`,
-# `web` or both: a merge-queue run sends that job to the self-hosted MacBook when `route` finds its runner online and
-# idle; a watcher starts the same job on macos-latest unless the MacBook's finished green. `gate` never needs a MacBook job.
+# `web` or both: a merge-queue run offers that job to the self-hosted MacBook, and a watcher starts the same job on
+# macos-latest unless the MacBook's was running within 180 s and finished green. `gate` never needs a MacBook job.
 name: CI
 
 on:
@@ -492,9 +492,9 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: 'true'
 
-  # The switch QUEUE_MAC_JOBS, merge-queue runs only: is the MacBook runner of each named job online and idle now? No
-  # token, an API error or a busy runner gives false, and the job runs on macos-latest. The one job that reads the
-  # secret (a token that may only list this repository's runners); the script never prints it.
+  # The switch QUEUE_MAC_JOBS, merge-queue runs only: the jobs it names are offered to the MacBook, and `decided_at`
+  # starts the watchers' clocks. No token and no question whether the MacBook is there: an offline or busy MacBook costs
+  # the job its watcher's 180 s, then it runs on macos-latest.
   route:
     if: github.event_name == 'merge_group' && vars.QUEUE_MAC_JOBS != '' && vars.QUEUE_MAC_JOBS != 'off'
     runs-on: ubuntu-latest
@@ -508,8 +508,6 @@ jobs:
       - id: pick
         run: .github/scripts/mac-route.sh
         env:
-          GH_TOKEN: ${{ secrets.QUEUE_MAC_RUNNERS_TOKEN }}
-          REPO: ${{ github.repository }}
           WANT: ${{ vars.QUEUE_MAC_JOBS }}
 
   # The MacBook twins of `rust-build` and `web`: the same steps on the self-hosted runner, in merge-queue runs only.

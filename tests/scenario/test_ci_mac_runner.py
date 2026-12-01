@@ -1,7 +1,7 @@
-"""The two scripts behind the QUEUE_MAC_JOBS switch of ci.yml: .github/scripts/mac-route.sh decides whether a
-merge-queue job may go to the self-hosted MacBook, .github/scripts/mac-watch.sh says whether the MacBook's job finished
-green (`ok`) or the GitHub-hosted job must run (`fallback`). Both fail to the hosted runner. A fake `gh` comes first on
-PATH: no network, and no waiting (the watcher's interval is 0 here)."""
+"""The two scripts behind the QUEUE_MAC_JOBS switch of ci.yml: .github/scripts/mac-route.sh says which merge-queue jobs
+the switch offers to the self-hosted MacBook, .github/scripts/mac-watch.sh says whether the MacBook's job finished green
+(`ok`) or the GitHub-hosted job must run (`fallback`): an absent MacBook is found by the watcher's clock, not asked
+for. A fake `gh` comes first on PATH: no network, and no waiting (the watcher's interval is 0 here)."""
 import json
 import os
 import shutil
@@ -56,55 +56,32 @@ class Scripts(unittest.TestCase):
         return f.read_text().splitlines() if f.exists() else []
 
 
-def runner(label, status="online", busy=False):
-    return {"name": label, "status": status, "busy": busy,
-            "labels": [{"name": n} for n in ("self-hosted", "macOS", "ARM64", "nunchiro-queue-mac", label)]}
-
-
-BUILD, WEB = "nunchiro-queue-mac-build", "nunchiro-queue-mac-web"
-
-
 class Route(Scripts):
-    def route(self, runners, want="rust-build web", token=TOKEN):
-        replies = [runners if isinstance(runners, str) else {"total_count": len(runners), "runners": runners}]
+    def route(self, want):
         before = int(time.time())
-        out = self.run_script("mac-route.sh", replies=replies, GH_TOKEN=token, WANT=want)
+        out = self.run_script("mac-route.sh", WANT=want)
         self.assertEqual(sorted(out), ["build", "decided_at", "web"])
         self.assertLessEqual(before, int(out["decided_at"]))
+        self.assertEqual(self.calls(), [], "no token, no question to the API: the watcher finds an absent MacBook")
         return out["build"], out["web"]
 
-    def test_online_and_idle_runners_take_the_jobs_the_switch_names(self):
-        both = [runner(BUILD), runner(WEB)]
-        self.assertEqual(self.route(both), ("true", "true"))
-        self.assertEqual(self.calls(), ["api repos/o/r/actions/runners?per_page=100"])
-        self.assertEqual(self.route(both, want="rust-build"), ("true", "false"))
-        self.assertEqual(self.route(both, want="web"), ("false", "true"))
-        self.assertEqual(self.route(both, want="web\nrust-build"), ("true", "true"))
+    def test_the_jobs_the_switch_names_are_offered_to_the_macbook(self):
+        self.assertEqual(self.route("rust-build web"), ("true", "true"))
+        self.assertEqual(self.route("rust-build"), ("true", "false"))
+        self.assertEqual(self.route("web"), ("false", "true"))
+        self.assertEqual(self.route("web\nrust-build"), ("true", "true"))
 
     def test_a_word_the_switch_does_not_name_stays_hosted(self):
-        both = [runner(BUILD), runner(WEB)]
         # whole words only: no part of a longer word, no glob
-        for want in ("off", "", "rust-builds webs", "rust-build-mac", "*", "rust-test app"):
-            self.assertEqual(self.route(both, want=want), ("false", "false"), want)
+        for want in ("off", "", "rust-builds webs", "rust-build-mac", "*", "rust-test app", "rust-build,web"):
+            self.assertEqual(self.route(want), ("false", "false"), want)
 
-    def test_a_busy_or_offline_runner_stays_hosted(self):
-        self.assertEqual(self.route([runner(BUILD, busy=True), runner(WEB)]), ("false", "true"))
-        self.assertEqual(self.route([runner(BUILD), runner(WEB, status="offline")]), ("true", "false"))
-        self.assertEqual(self.route([]), ("false", "false"))
-        # each slot has its own runner: the build runner does not take the web job
-        self.assertEqual(self.route([runner(BUILD)]), ("true", "false"))
-        # a runner without the slot's label is not ours, whatever its other labels say
-        other = runner(BUILD)
-        other["labels"] = [l for l in other["labels"] if l["name"] != BUILD]
-        self.assertEqual(self.route([other]), ("false", "false"))
-
-    def test_no_token_asks_nothing_and_stays_hosted(self):
-        self.assertEqual(self.route([runner(BUILD), runner(WEB)], token=""), ("false", "false"))
-        self.assertEqual(self.calls(), [])
-
-    def test_an_api_error_or_bad_json_stays_hosted(self):
-        for reply in ("ERR", "not json", '{"message": "Bad credentials"}', '{"runners": [{"status": "online"}]}'):
-            self.assertEqual(self.route(reply), ("false", "false"), reply)
+    def test_the_route_job_reads_no_secret(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertNotIn("secrets.", ci)
+        route = ci.split("\n  route:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("\n        run: .github/scripts/mac-route.sh\n        env:\n          WANT: ${{ vars.QUEUE_MAC_JOBS }}", route)
+        self.assertNotIn("TOKEN", route)
 
 
 def job(status, conclusion=None, done="success", name="rust-build-mac"):

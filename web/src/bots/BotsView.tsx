@@ -226,11 +226,11 @@ function Soul({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }) {
       (e) => (setError(e), false),
     );
   useEffect(() => void ask(), [core, bot.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Save unmounts the form that had focus: Edit, back in its place, takes it. A failed save keeps the form and its focus.
+  // Save and Cancel unmount the form that had focus: Edit, back in its place, takes it. A failed save keeps the form and its focus.
   const edit = useRef<HTMLButtonElement>(null);
-  const saved = useRef(false);
-  const save = (e: FormEvent) => (e.preventDefault(), (saved.current = true), void ask(draft ?? '').then((ok) => ok || (saved.current = false)));
-  useEffect(() => void (draft === null && saved.current && ((saved.current = false), edit.current?.focus())), [draft]);
+  const closing = useRef(false);
+  const save = (e: FormEvent) => (e.preventDefault(), (closing.current = true), void ask(draft ?? '').then((ok) => ok || (closing.current = false)));
+  useEffect(() => void (draft === null && closing.current && ((closing.current = false), edit.current?.focus())), [draft]);
   return (
     <section className="bot-card" data-bot-soul aria-label={t('bots.soul')}>
       <header>
@@ -252,7 +252,7 @@ function Soul({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }) {
             <button type="submit" className="btn" disabled={!draft.trim()}>
               {t('bots.soul.save')}
             </button>
-            <button type="button" className="btn" onClick={() => (setDraft(null), setError(''))}>
+            <button type="button" className="btn" onClick={() => ((closing.current = true), setDraft(null), setError(''))}>
               {t('bots.soul.cancel')}
             </button>
           </div>

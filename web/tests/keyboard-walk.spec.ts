@@ -161,6 +161,8 @@ test('keyboard_walk_home: the Home lead opens from the tree, its Team view by a 
   await expect(view).toBeVisible();
   const tabs = view.locator('[role="tab"]');
   await expect(tabs).toHaveText(['Projects', 'Assistants', 'Room']);
+  // Opening the view moves focus to its selected tab a frame later (focusTeam); the next keys wait for that move.
+  await expect(view.locator('[role="tab"][aria-selected="true"]')).toBeFocused();
 
   // H3: the parts by arrows, with the wrap at both ends.
   const part = (name: string) => view.getByRole('tab', { name });
@@ -237,6 +239,13 @@ test('keyboard_walk_bots: the Bots view opens from the palette, Tab reaches a bo
   await expect(soul).toHaveCount(0);
   await expect(bot.locator('pre.bot-soul')).toContainText('walk soul');
   await expect(bot.locator('[data-soul-edit]')).toBeFocused(); // Edit, back in the form's place, holds focus
+  // Edit again, then Cancel: as after Save, Edit holds focus.
+  await app.keyboard.press('Enter');
+  await expect(soul).toBeFocused();
+  expect(await pressUntil(app, tab, '[data-bot-soul] .bot-acts button[type="button"]')).toBeLessThanOrEqual(FEW);
+  await app.keyboard.press('Enter');
+  await expect(soul).toHaveCount(0);
+  await expect(bot.locator('[data-soul-edit]')).toBeFocused();
 
   // T5: back to every bot by the page's back button (the shorter way, backwards), then Escape closes the view.
   expect(await pressUntil(app, `Shift+${tab}`, '.bot-back')).toBeLessThanOrEqual(FEW);

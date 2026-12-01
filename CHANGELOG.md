@@ -4,7 +4,7 @@ What changed for people who use Nunchiro. Newest first. Nunchiro is in developme
 
 ## Next
 
-- In the Bots view, keyboard users keep their place: opening a bot moves to its name, saving its SOUL returns to Edit,
+- In the Bots view, keyboard users keep their place: opening a bot moves to its name, saving or cancelling its SOUL returns to Edit,
   and Back returns to that bot's row.
 
 ## 0.1.1

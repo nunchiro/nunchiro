@@ -101,6 +101,16 @@ export function rove(nav: Element, active: Element | null): Element | null {
   return on;
 }
 
+/** Where the tree key lands, as the ARIA tree pattern has it: the visible row in the Tab order (the roving stop), else
+ *  the first visible row. Never a chevron: the arrows start from a row. */
+export function entryRow(nav: Element): HTMLElement | null {
+  const els = [...nav.querySelectorAll<HTMLElement>(ROW)].filter((e) => e.getClientRects().length > 0);
+  return els.find((e) => e.getAttribute('tabindex') === '0') ?? els[0] ?? null;
+}
+
+/** The row a move key belongs to: a head's chevron is in the Tab order and is no row, so it stands for its head. */
+export const rowOf = (el: Element): Element => (el.matches('.chev') && el.parentElement?.querySelector(':scope > button.n')) || el;
+
 /** Every drawn row element in order, and the visible ones with their depth and fold. */
 export function treeRows(nav: Element) {
   const all = [...nav.querySelectorAll<HTMLElement>(ROW)];

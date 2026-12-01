@@ -699,8 +699,14 @@ impl Queue {
         self.revision
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Self::validate(&self.disk)?;
-        let bytes = if self.foreign_owner.is_empty() {
-            serde_json::to_vec(&self.disk)
+        let path = self.home.join("queue.json");
+        // The text goes to the file as it is made, not built whole in memory first: the replayed ids alone are up to
+        // `SEEN_MAX` rows, written with every real change. Over the limit, or on a failed write, queue.json stays as
+        // the last save left it and the caller (`change`) puts the store back.
+        let written = if self.foreign_owner.is_empty() {
+            store::atomic_write_with(&path, MAX_STORE, |file| {
+                serde_json::to_writer(file, &self.disk).map_err(std::io::Error::from)
+            })?
         } else {
             let mut value = serde_json::to_value(&self.disk).map_err(|e| e.to_string())?;
             let owner = value
@@ -711,20 +717,23 @@ impl Queue {
             if let Some(owner) = owner.as_array_mut() {
                 owner.extend(self.foreign_owner.iter().cloned());
             }
-            serde_json::to_vec(&value)
-        }
-        .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > MAX_STORE {
-            return Err("queue store exceeds limit".into());
-        }
-        store::atomic_write(&self.home.join("queue.json"), &bytes)
+            store::atomic_write_with(&path, MAX_STORE, |file| {
+                serde_json::to_writer(file, &value).map_err(std::io::Error::from)
+            })?
+        };
+        written.map_err(|_| "queue store exceeds limit".to_string())
     }
     /// Ticket 1133: writes the replayed ids `change` kept in memory (once, after the startup replay).
     pub fn flush(&self) -> Result<(), String> {
         self.save()
     }
     fn change(&mut self, f: impl FnOnce(&mut Self) -> Result<(), String>) -> Result<(), String> {
+        // The copy a refusal goes back to is made without the replayed ids: there are up to `SEEN_MAX` of them, and
+        // this runs on every hook event. Only `replay` changes the ids, and it undoes its own change to them when
+        // this returns an error.
+        let seen = std::mem::take(&mut self.disk.seen);
         let old = self.disk.clone();
+        self.disk.seen = seen;
         if let Err(e) = f(self).and_then(|()| {
             // Ticket 1133: a change of the replayed ids alone is not saved. Most hooks (every tool call) change
             // nothing else, and a full rewrite of a 1.6 MB queue.json per hook wrote 137 GB in 2.4 h on 11-23.
@@ -736,7 +745,9 @@ impl Queue {
                 Ok(())
             }
         }) {
+            let seen = std::mem::take(&mut self.disk.seen);
             self.disk = old;
+            self.disk.seen = seen;
             return Err(e);
         }
         let disk = &self.disk;
@@ -1617,10 +1628,23 @@ impl Queue {
         // working for hours. Only the session's own evidence (its transcript, read from the saved cursor) starts a turn.
         let stale = matches!(event.event.as_str(), "UserPromptSubmit")
             && now_ms().saturating_sub(event.created) >= REPLAY_PROMPT_STALE_MS;
-        self.change(|q| {
-            q.disk
-                .seen
-                .retain(|_, at| event.created.saturating_sub(*at) <= journal::MAX_AGE_MS);
+        // `change` keeps no copy of the ids to go back to, so the ids this pass drops are kept here until it has held.
+        let mut dropped: Vec<(String, u64)> = vec![];
+        let result = self.change(|q| {
+            let mut drop_ids = |seen: &mut BTreeMap<String, u64>, gone: &dyn Fn(u64) -> bool| {
+                let ids: Vec<String> = (seen.iter())
+                    .filter(|(_, at)| gone(**at))
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for id in ids {
+                    if let Some(at) = seen.remove(&id) {
+                        dropped.push((id, at));
+                    }
+                }
+            };
+            drop_ids(&mut q.disk.seen, &|at| {
+                event.created.saturating_sub(at) > journal::MAX_AGE_MS
+            });
             // Ticket 1094: a full set refused every hook from then on (a day of tool calls from a few busy seats fills
             // 32768 ids), and no Stop reached the queue. The oldest quarter goes instead: an id is needed only while its
             // journal file may still be replayed, and the journal holds at most `journal::MAX_EVENTS` files.
@@ -1628,7 +1652,7 @@ impl Queue {
                 let mut ages: Vec<u64> = q.disk.seen.values().copied().collect();
                 ages.sort_unstable();
                 let cut = ages[SEEN_MAX / 4];
-                q.disk.seen.retain(|_, at| *at > cut);
+                drop_ids(&mut q.disk.seen, &|at| at <= cut);
             }
             if !stale {
                 q.apply(
@@ -1641,7 +1665,15 @@ impl Queue {
             }
             q.disk.seen.insert(event.event_id.clone(), event.created);
             Ok(())
-        })
+        });
+        if result.is_err() {
+            // Refused, or its save failed: `change` put the store back, and the ids go back to what they were too.
+            // The hook is not acknowledged, so its journal file stays and the next replay of it (the hook's retry, or
+            // the next start) finds its id unseen and applies it then.
+            self.disk.seen.remove(&event.event_id);
+            self.disk.seen.extend(dropped);
+        }
+        result
     }
     pub fn transcript_cursor(&self, id: &str) -> (String, u64) {
         self.disk

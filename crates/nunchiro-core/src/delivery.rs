@@ -36,6 +36,128 @@ pub struct Replaced {
     pub original: String,
 }
 
+/// A session's send log. Its rows are shared, so a copy of the session (a snapshot, an `agent get`, a row handed to
+/// a save) holds the same list and copies no row; a log that is shared is copied once before it is changed, so no
+/// holder sees another's change. It reads and changes as the `Vec` it holds.
+/// A snapshot's log (`shown_with`) also carries the queue's rows: what a reader sees, and what is written as JSON, is
+/// the log and the queue in time order, the newest `SEND_LOG_LIMIT`, as a snapshot always showed. That list is put
+/// together from references when it is written, and built as a list only for a reader in this process.
+#[derive(Clone, Default)]
+pub struct SendLog {
+    rows: std::sync::Arc<Vec<Send>>,
+    /// A snapshot's queue rows, shown with the log; `None` in a session's own log.
+    queued: Option<Vec<Send>>,
+    /// The shown list when it is not `rows` itself, built at most once.
+    shown: std::sync::OnceLock<Vec<Send>>,
+}
+impl SendLog {
+    /// This log as a snapshot shows it: with `queue`'s rows, in time order, the newest `SEND_LOG_LIMIT`. No row of the
+    /// log is copied.
+    pub(crate) fn shown_with(&self, queue: &[Send]) -> Self {
+        Self {
+            rows: match self.plain() {
+                true => self.rows.clone(),
+                false => std::sync::Arc::new(self.to_vec()),
+            },
+            queued: Some(queue.to_vec()),
+            shown: Default::default(),
+        }
+    }
+    /// The rows are what is shown: a session's own log, or a snapshot with nothing queued whose rows are in time order
+    /// and within the limit already.
+    fn plain(&self) -> bool {
+        self.queued.as_ref().is_none_or(|queued| {
+            queued.is_empty()
+                && self.rows.len() <= SEND_LOG_LIMIT
+                && self.rows.is_sorted_by_key(|s| s.at)
+        })
+    }
+    /// The shown rows of a snapshot, by reference: the log then the queue, in time order (a stable sort, so rows of
+    /// one time stay in that order), the newest `SEND_LOG_LIMIT`.
+    fn shown_refs(&self) -> Vec<&Send> {
+        let mut all: Vec<&Send> = (self.rows.iter())
+            .chain(self.queued.iter().flatten())
+            .collect();
+        all.sort_by_key(|s| s.at);
+        let excess = all.len().saturating_sub(SEND_LOG_LIMIT);
+        all.drain(..excess);
+        all
+    }
+}
+impl std::ops::Deref for SendLog {
+    type Target = Vec<Send>;
+    fn deref(&self) -> &Vec<Send> {
+        if self.plain() {
+            return &self.rows;
+        }
+        self.shown
+            .get_or_init(|| self.shown_refs().into_iter().cloned().collect())
+    }
+}
+impl std::ops::DerefMut for SendLog {
+    /// The list to change: this holder's own from here on (a shared one is copied first), and a snapshot's shown list
+    /// becomes its rows.
+    fn deref_mut(&mut self) -> &mut Vec<Send> {
+        if !self.plain() {
+            self.rows = std::sync::Arc::new(self.to_vec());
+        }
+        (self.queued, self.shown) = (None, Default::default());
+        std::sync::Arc::make_mut(&mut self.rows)
+    }
+}
+impl std::fmt::Debug for SendLog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&**self, f)
+    }
+}
+impl From<Vec<Send>> for SendLog {
+    fn from(rows: Vec<Send>) -> Self {
+        Self {
+            rows: rows.into(),
+            ..Default::default()
+        }
+    }
+}
+impl FromIterator<Send> for SendLog {
+    fn from_iter<I: IntoIterator<Item = Send>>(rows: I) -> Self {
+        Vec::from_iter(rows).into()
+    }
+}
+impl IntoIterator for SendLog {
+    type Item = Send;
+    type IntoIter = std::vec::IntoIter<Send>;
+    fn into_iter(mut self) -> Self::IntoIter {
+        std::mem::take(&mut *self).into_iter()
+    }
+}
+impl<'a> IntoIterator for &'a SendLog {
+    type Item = &'a Send;
+    type IntoIter = std::slice::Iter<'a, Send>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+impl<'a> IntoIterator for &'a mut SendLog {
+    type Item = &'a mut Send;
+    type IntoIter = std::slice::IterMut<'a, Send>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+impl Serialize for SendLog {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.plain() {
+            return self.rows.serialize(serializer);
+        }
+        serializer.collect_seq(self.shown_refs())
+    }
+}
+impl<'de> Deserialize<'de> for SendLog {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::<Send>::deserialize(deserializer).map(Self::from)
+    }
+}
+
 /// The largest content of one send row; `validate` refuses a saved row above it, so the core would not load.
 pub(crate) const SEND_LIMIT: usize = 65536;
 pub fn check_text(_kind: AgentKind, text: &str) -> Result<(), String> {

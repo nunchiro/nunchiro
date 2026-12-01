@@ -312,8 +312,7 @@
   font-weight: 600;
 }
 .histv-empty small {
-  color: var(--faint);
-  font-size: var(--fs-11);
+  font-size: var(--fs-11); /* the box's --muted: --faint is the icon token, under 4.5:1 on text */
 }
 .histv-empty > svg {
   color: var(--faint);

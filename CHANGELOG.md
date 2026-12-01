@@ -2,6 +2,11 @@
 
 What changed for people who use Nunchiro. Newest first. Nunchiro is in development; expect breaking changes.
 
+## Next
+
+- A new trigger's form keeps each field's note under the field instead of squeezing it into the label column, and a
+  bot's Memory tab draws its Night tidy choice (Follow, On, Off) as the same switch row as the rest of Settings. History's empty hint is readable (it was under 4.5:1).
+
 ## 0.1.1
 
 - Home has a daily Digest: one page, built from Nunchiro's own records, that you read once a day. Merges your rules

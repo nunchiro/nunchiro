@@ -3,13 +3,14 @@
 Every page and view of the window, shot in the Nunchiro Dark and Nunchiro Light themes at 1440 x 900 by
 `web/tests/themes-sweep.spec.ts` (run: in `web/`, `PW_OPT_IN=shots pnpm exec playwright test tests/themes-sweep.spec.ts
 --project=shots`; it writes PNGs to `.scratch/sweep`). Kept here as WebP at 1200 px wide. Before each shot the
-machine's own paths read `~`. Settings pages longer than one screen have `-2`, `-3` parts.
+machine's own paths read `~`. Settings pages longer than one screen have `-2`, `-3` parts. 135 pages and states per
+theme.
 
 `contrast-dark.txt` and `contrast-light.txt` are the sweep's own scan: text under 4.5:1 on its background in that
 shot (page, ratio, colours, element, text). `fixes/` holds the before and after crops of the defects fixed with this
 sweep.
 
-## Pages added since mid-November (20)
+## Pages added since mid-November (33)
 
 | Page | Dark | Light |
 |---|---|---|
@@ -18,21 +19,34 @@ sweep.
 | accounts-add | [dark](dark/accounts-add.webp) | [light](light/accounts-add.webp) |
 | accounts-claude | [dark](dark/accounts-claude.webp) | [light](light/accounts-claude.webp) |
 | bots-lead-header | [dark](dark/bots-lead-header.webp) | [light](light/bots-lead-header.webp) |
+| bots-memory | [dark](dark/bots-memory.webp) | [light](light/bots-memory.webp) |
+| bots-memory-keep | [dark](dark/bots-memory-keep.webp) | [light](light/bots-memory-keep.webp) |
 | bots-new | [dark](dark/bots-new.webp) | [light](light/bots-new.webp) |
 | bots-page | [dark](dark/bots-page.webp) | [light](light/bots-page.webp) |
 | bots-page-models | [dark](dark/bots-page-models.webp) | [light](light/bots-page-models.webp) |
 | bots-roster | [dark](dark/bots-roster.webp) | [light](light/bots-roster.webp) |
 | dialog-new-tab-agent-kinds | [dark](dark/dialog-new-tab-agent-kinds.webp) | [light](light/dialog-new-tab-agent-kinds.webp) |
+| digest | [dark](dark/digest.webp) | [light](light/digest.webp) |
 | git-actions | [dark](dark/git-actions.webp) | [light](light/git-actions.webp) |
+| history-side | [dark](dark/history-side.webp) | [light](light/history-side.webp) |
+| plugins-browse | [dark](dark/plugins-browse.webp) | [light](light/plugins-browse.webp) |
+| plugins-installed | [dark](dark/plugins-installed.webp) | [light](light/plugins-installed.webp) |
 | pr-chip | [dark](dark/pr-chip.webp) | [light](light/pr-chip.webp) |
+| pr-issue | [dark](dark/pr-issue.webp) | [light](light/pr-issue.webp) |
+| pr-issues | [dark](dark/pr-issues.webp) | [light](light/pr-issues.webp) |
 | pr-list | [dark](dark/pr-list.webp) | [light](light/pr-list.webp) |
 | pr-view | [dark](dark/pr-view.webp) | [light](light/pr-view.webp) |
 | pr-view-off | [dark](dark/pr-view-off.webp) | [light](light/pr-view-off.webp) |
+| project-notes | [dark](dark/project-notes.webp) | [light](light/project-notes.webp) |
 | schedules-form | [dark](dark/schedules-form.webp) | [light](light/schedules-form.webp) |
 | schedules-widget | [dark](dark/schedules-widget.webp) | [light](light/schedules-widget.webp) |
+| settings-15-plugins | [dark](dark/settings-15-plugins.webp) | [light](light/settings-15-plugins.webp) |
 | state-git-actions-hover | [dark](dark/state-git-actions-hover.webp) | [light](light/state-git-actions-hover.webp) |
 | team-side | [dark](dark/team-side.webp) | [light](light/team-side.webp) |
 | team-wide | [dark](dark/team-wide.webp) | [light](light/team-wide.webp) |
+| triggers | [dark](dark/triggers.webp) | [light](light/triggers.webp) |
+| triggers-empty | [dark](dark/triggers-empty.webp) | [light](light/triggers-empty.webp) |
+| triggers-form | [dark](dark/triggers-form.webp) | [light](light/triggers-form.webp) |
 
 ## Every other page and state (102)
 
@@ -110,15 +124,15 @@ sweep.
 | settings-12-assistants | [dark](dark/settings-12-assistants.webp) | [light](light/settings-12-assistants.webp) |
 | settings-13-notes | [dark](dark/settings-13-notes.webp) | [light](light/settings-13-notes.webp) |
 | settings-14-skills-hooks | [dark](dark/settings-14-skills-hooks.webp) | [light](light/settings-14-skills-hooks.webp) |
-| settings-15-git-worktrees | [dark](dark/settings-15-git-worktrees.webp) | [light](light/settings-15-git-worktrees.webp) |
-| settings-16-projects | [dark](dark/settings-16-projects.webp) | [light](light/settings-16-projects.webp) |
-| settings-17-ssh-machines | [dark](dark/settings-17-ssh-machines.webp) | [light](light/settings-17-ssh-machines.webp) |
-| settings-18-phone-and-web-access | [dark](dark/settings-18-phone-and-web-access.webp) | [light](light/settings-18-phone-and-web-access.webp) |
-| settings-19-artifact-libraries | [dark](dark/settings-19-artifact-libraries.webp) | [light](light/settings-19-artifact-libraries.webp) |
+| settings-16-git-worktrees | [dark](dark/settings-16-git-worktrees.webp) | [light](light/settings-16-git-worktrees.webp) |
+| settings-17-projects | [dark](dark/settings-17-projects.webp) | [light](light/settings-17-projects.webp) |
+| settings-18-ssh-machines | [dark](dark/settings-18-ssh-machines.webp) | [light](light/settings-18-ssh-machines.webp) |
 | settings-19-permissions | [dark](dark/settings-19-permissions.webp) | [light](light/settings-19-permissions.webp) |
 | settings-19-permissions-2 | [dark](dark/settings-19-permissions-2.webp) | [light](light/settings-19-permissions-2.webp) |
-| settings-20-terminal-history | [dark](dark/settings-20-terminal-history.webp) | [light](light/settings-20-terminal-history.webp) |
-| settings-21-about | [dark](dark/settings-21-about.webp) | [light](light/settings-21-about.webp) |
+| settings-19-phone-and-web-access | [dark](dark/settings-19-phone-and-web-access.webp) | [light](light/settings-19-phone-and-web-access.webp) |
+| settings-20-artifact-libraries | [dark](dark/settings-20-artifact-libraries.webp) | [light](light/settings-20-artifact-libraries.webp) |
+| settings-21-terminal-history | [dark](dark/settings-21-terminal-history.webp) | [light](light/settings-21-terminal-history.webp) |
+| settings-22-about | [dark](dark/settings-22-about.webp) | [light](light/settings-22-about.webp) |
 | side-browser | [dark](dark/side-browser.webp) | [light](light/side-browser.webp) |
 | side-terminal | [dark](dark/side-terminal.webp) | [light](light/side-terminal.webp) |
 | state-chat-row-hover | [dark](dark/state-chat-row-hover.webp) | [light](light/state-chat-row-hover.webp) |
@@ -163,3 +177,6 @@ Dracula (dark) and iTerm2 Solarized Light, imported themes.
 | Bots view, Models fold: two chevrons on each select | [dark](fixes/bots-models-select-before-dark.png), [light](fixes/bots-models-select-before-light.png) | [dark](fixes/bots-models-select-after-dark.png), [light](fixes/bots-models-select-after-light.png) |
 | Team view side: Hand to the leader wrapped onto three lines | [dark](fixes/team-hand-before-dark.png), [light](fixes/team-hand-before-light.png) | [dark](fixes/team-hand-after-dark.png), [light](fixes/team-hand-after-light.png) |
 | New bot: the face hint at 3.3:1 (icon token on text) | [dark](fixes/newbot-hint-before-dark.png), [light](fixes/newbot-hint-before-light.png) | [dark](fixes/newbot-hint-after-dark.png), [light](fixes/newbot-hint-after-light.png) |
+| New trigger: each field's note squeezed into the 72 px label column | [dark](fixes/triggers-note-before-dark.png), [light](fixes/triggers-note-before-light.png) | [dark](fixes/triggers-note-after-dark.png), [light](fixes/triggers-note-after-light.png) |
+| History, empty: the hint at 3.3:1 to 3.6:1 (icon token on text) | [dark](fixes/history-hint-before-dark.png), [light](fixes/history-hint-before-light.png) | [dark](fixes/history-hint-after-dark.png), [light](fixes/history-hint-after-light.png) |
+| Bot Memory tab: Night tidy drawn as bare radios, no gaps | [dark](fixes/bots-memory-tidy-before-dark.png), [light](fixes/bots-memory-tidy-before-light.png) | [dark](fixes/bots-memory-tidy-after-dark.png), [light](fixes/bots-memory-tidy-after-light.png) |

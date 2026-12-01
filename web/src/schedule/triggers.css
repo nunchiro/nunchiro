@@ -97,6 +97,12 @@
     grid-row: 1;
   }
 }
+/* Where the form's caption sits beside its field (schedule.css), a field's note goes under the field, not in the caption's column. */
+@container (min-width: 420px) {
+  .sched-f > .trig-note {
+    grid-column: 2;
+  }
+}
 .trig-check {
   display: inline-flex;
   align-items: center;

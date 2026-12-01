@@ -15,13 +15,17 @@
 # and a pull request's own macOS run tested a tree that the queue tests again, so it only delayed the queue. The
 # `ready-ci` label still asks for a pull request's whole macOS run (to see a failure before queueing); then `gate` waits
 # for it. Nothing lands untested: the queue's run is required.
+# The switch: the repository variable QUEUE_MAC_JOBS. Unset or `off`, every macOS job runs on macos-latest. `rust-build`,
+# `web` or both: a merge-queue run offers that job to the self-hosted MacBook, and a watcher starts the same job on
+# macos-latest unless the MacBook's was running within 180 s and finished green. `gate` never needs a MacBook job.
 name: CI
 
 on:
   pull_request:
-    # The default three, plus the two that make a pull request ready. Removing the label or auto-merge starts no run:
-    # the head that last passed stays tested.
-    types: [opened, synchronize, reopened, auto_merge_enabled, labeled]
+    # The default three, plus a new label: the `ready-ci` label is the one thing that makes a pull request ready. Turning
+    # auto-merge on or off starts no run and cancels none, and removing a label starts none: the head that last passed
+    # stays tested.
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
     types: [checks_requested]
   push:
@@ -30,11 +34,14 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older run, and so does the run that starts when it becomes ready; merge-queue and main runs are never cancelled (T3 Code ci.yml:12-14).
+# A new push to a pull request cancels its older run, and so does the run a new label starts (the `ready-ci` label makes
+# it ready; auto-merge starts no run, so it cancels none); merge-queue and main runs are never cancelled (T3 Code ci.yml:12-14).
 # The group of a main run is its commit: in one group per branch GitHub keeps one waiting run and cancels the one that
-# waited before it, so two landings during a run would leave a main tip untested.
+# waited before it, so two landings during a run would leave a main tip untested. The event is part of that key: a main
+# tip is the very commit of its merge-queue run, and a queue run stays open while a MacBook job of it waits to be picked
+# up (for hours when the MacBook is away), which in one group would hold main's run that long.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -61,6 +68,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+      # The message that lands: a merge-queue run's HEAD is the entry's own squash commit (the pull request's title and
+      # body), so a title or body edited after the last pull-request run is checked here. A hit fails lint and so
+      # `gate`, and the entry leaves the queue.
+      - name: Landing commit message (scripts/check-messages.sh)
+        if: github.event_name == 'merge_group'
+        run: |
+          git log -1 --format=%B > "$RUNNER_TEMP/landing-message"
+          scripts/check-messages.sh "$RUNNER_TEMP/landing-message"
       # Leaked secrets in the new commits: a pull request's own commits (its checkout is the merge commit, HEAD^ the
       # base), the squash commit of a merge-queue run, or every commit a push to main added. gitleaks with the default
       # rules and the allowlist in .gitleaks.toml (ci-guard holds changes to it for review); --redact prints rule, file,
@@ -113,14 +128,46 @@ jobs:
 
   # clippy, doctests and one build of every test binary; the partitions below run the archive, on main too (one job
   # running every test made a main run take twice as long as a merge-queue run).
+  # `!cancelled()`: `route` and `watch-build` are skipped unless the switch sent this run's build to the MacBook, and a
+  # skipped need would otherwise skip this job. It runs unless the watcher said the MacBook's build finished green.
   rust-build:
-    needs: changes
+    needs: [changes, route, watch-build]
     if: >-
-      needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'
-      && needs.changes.outputs.tested != 'true'
+      !cancelled() && needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true'
+      && needs.changes.outputs.web_only != 'true' && needs.changes.outputs.tested != 'true'
+      && needs.watch-build.outputs.result != 'ok'
     runs-on: macos-latest
     timeout-minutes: 75
-    steps:
+    # One list for this job and `rust-build-mac`; the two steps with `runner.environment == 'self-hosted'` run on the
+    # MacBook only.
+    steps: &rust_build_steps
+      # GitHub does not cancel a merge-queue run whose entry was removed or rebuilt, and its macOS jobs keep taking the
+      # free plan's 5 runners. Only "no such ref" seen twice, 10 s apart, stops the job; found, a network error (128), a
+      # server that sends nothing for 30 s (git's own low-speed abort, also 128, and its helper ends with it) or a ref of
+      # another shape goes on as before, so a network fault cannot turn a live entry red here.
+      - name: Stop when this queue entry is gone
+        if: github.event_name == 'merge_group'
+        run: |
+          case "$GITHUB_REF" in refs/heads/gh-readonly-queue/*) ;; *) exit 0 ;; esac
+          gone=0
+          for try in 1 2; do
+            rc=0
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            [ "$rc" = 2 ] || break
+            gone=$((gone + 1))
+            [ "$try" = 2 ] || sleep 10
+          done
+          if [ "$gone" = 2 ]; then
+            echo "::error::this queue entry was removed, rebuilt or already merged; its result is not used"
+            exit 1
+          fi
+      - name: Still wanted (picked up within 150 s of the routing decision)
+        # A MacBook job that its watcher has given up on (not picked up 180 s after `route` decided) does no work: the
+        # hosted job is already running. Without a decision time the test fails, which also stops the job.
+        if: runner.environment == 'self-hosted'
+        run: '[ $(( $(date +%s) - DECIDED_AT )) -le 150 ]'
+        env:
+          DECIDED_AT: ${{ needs.route.outputs.decided_at }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -145,15 +192,22 @@ jobs:
       - run: NUNCHIRO_BUILD=2 cargo build --locked -p nunchiro && mkdir -p core-swap-stamped && cp target/debug/nunchiro core-swap-stamped/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nextest-archive
+          # Two names: a late MacBook job and its hosted twin can never collide, and `rust-test` takes the one that counts.
+          name: nextest-archive${{ runner.environment == 'self-hosted' && '-mac' || '' }}
           path: |
             nextest-archive.tar.zst
             core-swap-stamped/nunchiro
           retention-days: 1
           compression-level: 0 # already zstd
+      - name: mac-done # the watcher (.github/scripts/mac-watch.sh) reads this step's name: do not rename
+        if: runner.environment == 'self-hosted'
+        run: 'true'
 
+  # Always on macos-latest, with the archive of whichever job built it: the hosted `rust-build`, or the MacBook's when
+  # its watcher said `ok` (then the hosted build is skipped).
   rust-test:
-    needs: rust-build
+    needs: [rust-build, watch-build]
+    if: ${{ !cancelled() && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok') }}
     runs-on: macos-latest
     timeout-minutes: 45
     # Two partitions at 4 test threads each, not three at the runner's 3: most tests wait on a spawned core or a timeout,
@@ -164,6 +218,23 @@ jobs:
       matrix:
         partition: [1, 2]
     steps:
+      # Stops a stale merge-queue job (see rust-build).
+      - name: Stop when this queue entry is gone
+        if: github.event_name == 'merge_group'
+        run: |
+          case "$GITHUB_REF" in refs/heads/gh-readonly-queue/*) ;; *) exit 0 ;; esac
+          gone=0
+          for try in 1 2; do
+            rc=0
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            [ "$rc" = 2 ] || break
+            gone=$((gone + 1))
+            [ "$try" = 2 ] || sleep 10
+          done
+          if [ "$gone" = 2 ]; then
+            echo "::error::this queue entry was removed, rebuilt or already merged; its result is not used"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
@@ -171,7 +242,7 @@ jobs:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: nextest-archive
+          name: nextest-archive${{ needs.watch-build.outputs.result == 'ok' && '-mac' || '' }}
       - run: git config --global user.name ci && git config --global user.email ci@localhost
       # The artifact drops the execute bit.
       - run: chmod +x core-swap-stamped/nunchiro
@@ -200,6 +271,7 @@ jobs:
       docs_only: ${{ steps.docs.outputs.only }}
       web_only: ${{ steps.web.outputs.only }}
       web: ${{ steps.webtests.outputs.needed }}
+      playwright: ${{ steps.webtests.outputs.playwright }}
       ready: ${{ steps.ready.outputs.ready }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -275,15 +347,27 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
       # A pull request runs the web job (window specs and the scenario tests) without the `ready-ci` label when it changes
-      # what those tests read most: web/, scripts/ or tests/scenario/. Fails open: only exit 0 (no such change) skips.
+      # what those tests read most: web/, scripts/ or tests/scenario/, but not the three baselines only the lint job's
+      # ratchets read (excluded by name: a new baseline still starts the job, test_ci_ratchets.py reads their list).
+      # Without the label the job runs Playwright only when the window code or a file the core-set specs read changed
+      # (dead-click and overlap: their baseline and check script). Fails open: `git diff --quiet` exits 0 only when
+      # nothing changed; a change (1) or an error (128) leaves true. Merge-queue and main runs run everything.
       - id: webtests
         run: |
           needed=true
-          if [ "$EVENT" = pull_request ] && git diff --quiet "origin/$BASE...HEAD" -- web scripts tests/scenario; then needed=false; fi
+          playwright=true
+          if [ "$EVENT" = pull_request ]; then
+            if git diff --quiet "origin/$BASE...HEAD" -- web scripts tests/scenario \
+              ':(exclude)scripts/file-sizes.baseline' ':(exclude)scripts/fn-sizes.baseline' ':(exclude)scripts/test-deadlines.baseline'; then needed=false; fi
+            if [ "$READY" != true ] && git diff --quiet "origin/$BASE...HEAD" -- web \
+              scripts/dead-click.baseline scripts/dead-click-check.sh scripts/overlap.baseline scripts/overlap-check.sh; then playwright=false; fi
+          fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
+          echo "playwright=$playwright" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
+          READY: ${{ contains(github.event.pull_request.labels.*.name, 'ready-ci') }}
       # Main and merge-queue runs are always ready; a pull request only with the `ready-ci` label. The event's pull request
       # is read as it is now, so a later push to a labelled pull request runs the full set too.
       - id: ready
@@ -298,6 +382,23 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
+      # Stops a stale merge-queue job (see rust-build).
+      - name: Stop when this queue entry is gone
+        if: github.event_name == 'merge_group'
+        run: |
+          case "$GITHUB_REF" in refs/heads/gh-readonly-queue/*) ;; *) exit 0 ;; esac
+          gone=0
+          for try in 1 2; do
+            rc=0
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            [ "$rc" = 2 ] || break
+            gone=$((gone + 1))
+            [ "$try" = 2 ] || sleep 10
+          done
+          if [ "$gone" = 2 ]; then
+            echo "::error::this queue entry was removed, rebuilt or already merged; its result is not used"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -315,15 +416,42 @@ jobs:
       - run: cargo fetch --locked && cargo fetch --locked --manifest-path app/src-tauri/Cargo.toml
       - run: scripts/check-app.sh
 
-  # cli docs, the Python scenario suite and the Playwright core set: all three need the core binary.
+  # cli docs, the Python scenario suite and the Playwright core set: all three need the core binary. A pull request
+  # without the `ready-ci` label that changes no window code (`changes` output `playwright` false) skips Playwright and
+  # builds the core with the command Playwright's global setup runs (web/tests/global-setup.ts).
+  # `!cancelled()` and the watcher's `ok`: as in rust-build. One step list for this job and `web-mac`.
   web:
-    needs: changes
+    needs: [changes, route, watch-web]
     if: >-
-      (needs.changes.outputs.ready == 'true' || needs.changes.outputs.web == 'true') && needs.changes.outputs.docs_only != 'true'
-      && needs.changes.outputs.tested != 'true'
+      !cancelled() && (needs.changes.outputs.ready == 'true' || needs.changes.outputs.web == 'true')
+      && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.tested != 'true'
+      && needs.watch-web.outputs.result != 'ok'
     runs-on: macos-latest
     timeout-minutes: 45
-    steps:
+    steps: &web_steps
+      # Stops a stale merge-queue job (see rust-build).
+      - name: Stop when this queue entry is gone
+        if: github.event_name == 'merge_group'
+        run: |
+          case "$GITHUB_REF" in refs/heads/gh-readonly-queue/*) ;; *) exit 0 ;; esac
+          gone=0
+          for try in 1 2; do
+            rc=0
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            [ "$rc" = 2 ] || break
+            gone=$((gone + 1))
+            [ "$try" = 2 ] || sleep 10
+          done
+          if [ "$gone" = 2 ]; then
+            echo "::error::this queue entry was removed, rebuilt or already merged; its result is not used"
+            exit 1
+          fi
+      - name: Still wanted (picked up within 150 s of the routing decision)
+        # On the MacBook only (see rust-build).
+        if: runner.environment == 'self-hosted'
+        run: '[ $(( $(date +%s) - DECIDED_AT )) -le 150 ]'
+        env:
+          DECIDED_AT: ${{ needs.route.outputs.decided_at }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -338,25 +466,128 @@ jobs:
       - run: scripts/setup-worktree.sh
       - run: git config --global user.name ci && git config --global user.email ci@localhost
       # Playwright first: its global setup compiles the core from this checkout (with the fixture web/dist it embeds), and
-      # check-cli-docs reads --help from that binary instead of compiling the core a second time.
+      # check-cli-docs reads --help from that binary instead of compiling the core a second time. When Playwright is
+      # skipped, the build step below makes the same binary.
       - id: pw
+        if: needs.changes.outputs.playwright != 'false'
         run: echo "version=$(cd web && pnpm exec playwright --version)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.changes.outputs.playwright != 'false'
         with:
           path: ~/Library/Caches/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
       - run: pnpm exec playwright install chromium
+        if: needs.changes.outputs.playwright != 'false'
         working-directory: web
       - run: .github/scripts/web-core.sh
+        if: needs.changes.outputs.playwright != 'false'
+      # Without Playwright nothing has built the core yet; CI sets no CARGO_TARGET_DIR, so it lands at target/debug.
+      - run: cargo build -q -p nunchiro
+        if: needs.changes.outputs.playwright == 'false'
       - run: scripts/check-cli-docs.sh
         env:
           NUNCHIRO_BIN: target/debug/nunchiro
       - run: scripts/scenario-tests.sh
         env:
           SCENARIO_JOBS: 2
+      - name: mac-done # the watcher (.github/scripts/mac-watch.sh) reads this step's name: do not rename
+        if: runner.environment == 'self-hosted'
+        run: 'true'
+
+  # The switch QUEUE_MAC_JOBS, merge-queue runs only: the jobs it names are offered to the MacBook, and `decided_at`
+  # starts the watchers' clocks. No token and no question whether the MacBook is there: an offline or busy MacBook costs
+  # the job its watcher's 180 s (seen at the watcher's next read, at most 60 s later), then it runs on macos-latest.
+  route:
+    if: github.event_name == 'merge_group' && vars.QUEUE_MAC_JOBS != '' && vars.QUEUE_MAC_JOBS != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      build: ${{ steps.pick.outputs.build }}
+      web: ${{ steps.pick.outputs.web }}
+      decided_at: ${{ steps.pick.outputs.decided_at }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: pick
+        run: .github/scripts/mac-route.sh
+        env:
+          WANT: ${{ vars.QUEUE_MAC_JOBS }}
+
+  # The MacBook twins of `rust-build` and `web`: the same steps on the self-hosted runner, in merge-queue runs only.
+  # These are the only jobs with a self-hosted `runs-on`, and no `runs-on` in this file is an expression. Nothing may
+  # need them (see `gate`): each has a watcher, and the hosted job runs unless the watcher saw this one finish green.
+  rust-build-mac:
+    needs: [changes, route]
+    if: >-
+      github.event_name == 'merge_group' && needs.route.outputs.build == 'true'
+      && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'
+    runs-on: [self-hosted, macOS, ARM64, nunchiro-queue-mac, nunchiro-queue-mac-build]
+    continue-on-error: true # its failure only sends the job to macos-latest; it must not colour the run
+    timeout-minutes: 25
+    steps: *rust_build_steps
+
+  web-mac:
+    needs: [changes, route]
+    if: github.event_name == 'merge_group' && needs.route.outputs.web == 'true' && needs.changes.outputs.docs_only != 'true'
+    runs-on: [self-hosted, macOS, ARM64, nunchiro-queue-mac, nunchiro-queue-mac-web]
+    continue-on-error: true
+    timeout-minutes: 30
+    steps: *web_steps
+
+  # One watcher per MacBook job, on a GitHub-hosted Linux runner, reading once a minute: `ok` only when that job finished green with its
+  # `mac-done` step; `fallback` when it was not picked up 180 s after the decision, ended any other way, ran past the
+  # cap (25 and 30 minutes) or could not be read. Anything but `ok`, a failed or stopped watcher included, runs the
+  # hosted job.
+  watch-build:
+    needs: [changes, route]
+    if: >-
+      github.event_name == 'merge_group' && needs.route.outputs.build == 'true'
+      && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # the watcher reads this run's own jobs
+    outputs:
+      result: ${{ steps.watch.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: watch
+        run: .github/scripts/mac-watch.sh rust-build-mac 180 1500
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          DECIDED_AT: ${{ needs.route.outputs.decided_at }}
+
+  watch-web:
+    needs: [changes, route]
+    if: github.event_name == 'merge_group' && needs.route.outputs.web == 'true' && needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      result: ${{ steps.watch.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: watch
+        run: .github/scripts/mac-watch.sh web-mac 180 1800
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          DECIDED_AT: ${{ needs.route.outputs.decided_at }}
 
   # The one required check of the merge queue. `always()`: a skipped or cancelled job must still fail it (T3 Code
-  # ci.yml:660-696; Orca pr.yml:1279). Add every new job to `needs`. The allowed skips: `app` when `changes` said no app
+  # ci.yml:660-696; Orca pr.yml:1279). Add every new job to `needs`, with one exception: NEVER add `rust-build-mac` or
+  # `web-mac`, here or to the `needs` of a job listed here. A job the MacBook does not pick up stays queued for 24 hours
+  # and would hold this check that long; the watchers stand in for them. `route`, `watch-build` and `watch-web` pass with
+  # any result: they only choose where a job runs, and when one fails the hosted job runs and is judged here.
+  # `rust-build` may be skipped when `watch-build` said `ok`, and `web` when `watch-web` did (the MacBook's job finished
+  # green); `rust-test` is never skipped for that. The other allowed skips: `app` when `changes` said no app
   # input changed, `rust-build`, `rust-test` and `web` when `changes` said only safe docs changed, and `rust-build` and
   # `rust-test` when it said only window code and tests no Rust file reads changed, and the macOS jobs on a pull request
   # without the `ready-ci` label (`web` only when `changes` did not ask for it): the merge queue runs them on the tree
@@ -364,7 +595,7 @@ jobs:
   # said `tested`: the merge queue's passed run of this same commit.
   gate:
     if: always()
-    needs: [lint, changes, rust-build, rust-test, app, web]
+    needs: [lint, changes, route, watch-build, watch-web, rust-build, rust-test, app, web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -374,8 +605,12 @@ jobs:
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e '.changes.outputs.app as $app | .changes.outputs.docs_only as $docs | .changes.outputs.tested as $tested
-            | .changes.outputs.web_only as $webonly | .changes.outputs.web as $web | all(to_entries[];
+            | .changes.outputs.web_only as $webonly | .changes.outputs.web as $web
+            | ."watch-build".outputs.result as $macbuild | ."watch-web".outputs.result as $macweb | all(to_entries[];
             .value.result == "success" or (.key == "app" and .value.result == "skipped" and $app == "false")
+            or .key == "route" or .key == "watch-build" or .key == "watch-web"
+            or (.key == "rust-build" and .value.result == "skipped" and $macbuild == "ok")
+            or (.key == "web" and .value.result == "skipped" and $macweb == "ok")
             or ((.key == "rust-build" or .key == "rust-test" or .key == "web") and .value.result == "skipped" and $docs == "true")
             or ((.key == "rust-build" or .key == "rust-test") and .value.result == "skipped" and $webonly == "true")
             or ((.key == "rust-build" or .key == "rust-test" or .key == "app" or (.key == "web" and $web == "false"))

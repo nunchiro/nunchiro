@@ -966,6 +966,118 @@ fn merged_chat_files_and_approvals_remain_local_owner_only() {
     );
 }
 
+// Integrations M1: the Files view of a session on another Mac goes over the owner's Remote path, and the other Mac's
+// core applies its own confinement: `..`, an absolute path and a link out of the folder are refused there. The data
+// root and the one write stay local.
+#[test]
+fn files_reach_another_mac_and_stay_confined_there() {
+    let p = Pair::new();
+    let id = p.start(None)["id"].clone();
+    fs::write(p.project.join("readme.md"), "# 원격\nhello remote\n").unwrap();
+    let outside = p.remote.home.join("secret.txt");
+    fs::write(&outside, "secret").unwrap();
+    std::os::unix::fs::symlink(&outside, p.project.join("leak")).unwrap();
+
+    let list = p
+        .call(None, json!({"op":"files_list","root":id,"path":""}))
+        .unwrap();
+    assert!(
+        list["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["name"] == "readme.md"),
+        "{list}"
+    );
+    let read = p
+        .call(None, json!({"op":"file_read","root":id,"path":"readme.md"}))
+        .unwrap();
+    assert_eq!(read["text"], "# 원격\nhello remote\n", "{read}");
+    let found = p
+        .call(
+            None,
+            json!({"op":"files_search","root":id,"query":"hello remote"}),
+        )
+        .unwrap();
+    assert_eq!(found["matches"][0]["path"], "readme.md", "{found}");
+
+    let absolute = outside.to_str().unwrap();
+    for request in [
+        json!({"op":"file_read","root":id,"path":"../secret.txt"}),
+        json!({"op":"file_read","root":id,"path":absolute}),
+        json!({"op":"file_read","root":id,"path":"leak"}),
+        json!({"op":"files_list","root":id,"path":".."}),
+        json!({"op":"files_search","root":id,"query":"secret","path":".."}),
+    ] {
+        let error = p.call(None, request.clone()).unwrap_err();
+        assert!(
+            error.contains("path not allowed") || error.contains("outside root"),
+            "{request}: {error}"
+        );
+    }
+    for request in [
+        json!({"op":"files_list","root":"data","path":""}),
+        json!({"op":"file_write","root":id,"path":"readme.md","text":"x","hash":"0".repeat(64)}),
+    ] {
+        let error = p.call(None, request.clone()).unwrap_err();
+        assert!(
+            error.contains("remote forwarding is not permitted"),
+            "{request}: {error}"
+        );
+    }
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "secret");
+}
+
+// Guard tests (they pass on the change itself): the other Mac's own checks hold for a link to an outside folder
+// deep in the tree and for .git, and an agent's token reaches no remote session's files.
+#[test]
+fn remote_files_refuse_deep_links_git_and_agent_tokens() {
+    let p = Pair::new();
+    let token = p.coordinator();
+    let id = p.start(Some(&token))["id"].clone();
+    let outside = p.remote.home.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "secret words").unwrap();
+    fs::create_dir_all(p.project.join("a/b")).unwrap();
+    std::os::unix::fs::symlink(&outside, p.project.join("a/b/out")).unwrap();
+    fs::create_dir(p.project.join(".git")).unwrap();
+    fs::write(p.project.join(".git/config"), "[core]\n").unwrap();
+
+    for request in [
+        json!({"op":"file_read","root":id,"path":"a/b/out/secret.txt"}),
+        json!({"op":"files_list","root":id,"path":"a/b/out"}),
+        json!({"op":"files_search","root":id,"query":"secret","path":"a/b/out"}),
+        json!({"op":"file_read","root":id,"path":".git/config"}),
+        json!({"op":"file_read","root":id,"path":".GIT/config"}),
+        json!({"op":"files_list","root":id,"path":".git"}),
+    ] {
+        let error = p.call(None, request.clone()).unwrap_err();
+        assert!(
+            error.contains("path not allowed") || error.contains("outside root"),
+            "{request}: {error}"
+        );
+    }
+    let found = p
+        .call(
+            None,
+            json!({"op":"files_search","root":id,"query":"secret words"}),
+        )
+        .unwrap();
+    assert_eq!(found["matches"], json!([]), "{found}");
+
+    for request in [
+        json!({"op":"files_list","root":id,"path":""}),
+        json!({"op":"file_read","root":id,"path":"a"}),
+        json!({"op":"files_search","root":id,"query":"x"}),
+    ] {
+        assert_eq!(
+            p.call(Some(&token), request.clone()).unwrap_err(),
+            "remote operation not granted",
+            "{request}"
+        );
+    }
+}
+
 // V2-12m-a: a local core whose ssh is the scripted fake remote in `nunchiro-core/tests/fixtures/machines/fake-ssh`.
 // Nothing connects anywhere; the fake reads and logs under `<home>/fake`.
 const PROTOCOL: u32 = nunchiro_core::machines::PROTOCOL;

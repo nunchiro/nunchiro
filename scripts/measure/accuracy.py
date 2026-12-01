@@ -532,8 +532,10 @@ def startup(t, plan, rec):
         project = t.project
         if dialog == "trust":  # a new folder no trusted folder holds
             if remote:
+                # A new git repository: Claude never takes a parent's trust for one, and /tmp itself may be a trusted
+                # folder on the second Mac (then a plain folder under it shows no question and the run is not counted).
                 project = Path(f"/tmp/acc-untrusted-{tag}-{k}")
-                t.remote_sh(f"mkdir -p '{project}'")
+                t.remote_sh(f"mkdir -p '{project}' && git -C '{project}' init -q")
             else:
                 project = Path(tempfile.mkdtemp(prefix=f"acc-untrusted-{tag}-"))
         else:
@@ -572,7 +574,7 @@ def startup(t, plan, rec):
                        screen=next((l.strip() for l in text.splitlines() if START_SCREEN.search(l)), text.strip()[-200:]))
             t.cli("session", "close", sid, remote=remote, env=env, timeout=30)  # never answered
         if dialog == "trust":
-            t.remote_sh(f"rmdir '{project}'") if remote else shutil.rmtree(project, ignore_errors=True)
+            t.remote_sh(f"rm -rf '{project}/.git'; rmdir '{project}'") if remote else shutil.rmtree(project, ignore_errors=True)
         with t.lock:
             rec["startup"].append(row)
 

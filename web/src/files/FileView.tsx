@@ -24,13 +24,14 @@ const WRAPPED = defineSetting<string[]>('files.wrapped', [], (v) => (Array.isArr
 // The window's language is on <html lang> (as terminal/links.ts reads it).
 const words = (key: Key, args?: Record<string, string | number>) => makeT((document.documentElement.lang || 'en') as Lang, navigator.language)(key, args);
 /** Ticket 476: a file that could not be read or shown: its name, the plain line, the raw reason under Details. */
-function Failed({ name, error }: { name: string; error: string }) {
+function Failed({ name, error, remote }: { name: string; error: string; remote?: boolean }) {
   const t = makeT((document.documentElement.lang || 'en') as Lang, navigator.language);
   return (
     <div className="empty fv-error" role="alert" data-error="plain">
       {/* One child: .empty spreads its children apart. */}
       <span>
-        {t('err.cantOpen', { name })} {plainError(t, error)}
+        {/* machines/transport.rs and channel.rs: an SSH reply over 8 MiB (image bytes travel as a JSON number array). */}
+        {t('err.cantOpen', { name })} {remote && /(exceeds|over) 8 MiB/.test(error) ? t('files.remoteTooLarge') : plainError(t, error)}
         <ErrorDetails t={t} details={error} />
       </span>
     </div>
@@ -76,11 +77,13 @@ interface Props {
   file: FileRef;
   /** The session's folder, for Reveal in Finder; absent once the session is gone. */
   cwd?: string;
+  /** Integrations M1: the SSH machine the session runs on; its reads go there and the file is read-only here. */
+  machine?: string;
   visible: boolean;
   jump?: { line: number; at: number };
 }
 
-export function FileView({ core, file, cwd, visible, jump }: Props) {
+export function FileView({ core, file, cwd, machine, visible, jump }: Props) {
   const [shown, setShown] = useState<FileContent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [next, setNext] = useState<FileContent | null>(null);
@@ -104,12 +107,15 @@ export function FileView({ core, file, cwd, visible, jump }: Props) {
   const toggleWrap = () => setWrapped([...wrappedTabs.filter((x) => x !== tabId), ...(wrap ? [] : [tabId])].slice(-WRAP_KEEP));
 
   // Reads can overtake each other; only the newest reply counts.
-  const seq = useRef({ next: 0, done: 0 });
+  const seq = useRef({ next: 0, done: 0, reading: false });
   const check = useCallback(async () => {
+    // A remote read holds a shared window request slot for an SSH round trip: never two at once.
+    if (machine && seq.current.reading) return;
+    seq.current.reading = true;
     const n = ++seq.current.next;
     const newest = () => n > seq.current.done && ((seq.current.done = n), true);
     try {
-      const c = await readFile(core, file.root, file.path);
+      const c = await readFile(core, file.root, file.path, machine);
       if (!newest()) return;
       setMissing(false);
       setError(null);
@@ -120,8 +126,10 @@ export function FileView({ core, file, cwd, visible, jump }: Props) {
       if (/core disconnected/.test(rawError(e)) || !newest()) return;
       if (shownRef.current && isGone(e)) setMissing(true);
       else if (!shownRef.current) setError(rawError(e));
+    } finally {
+      seq.current.reading = false;
     }
-  }, [core, file.root, file.path]);
+  }, [core, file.root, file.path, machine]);
 
   // Re-read when the tab becomes visible and every 3 s while it stays visible.
   useEffect(() => {
@@ -132,12 +140,13 @@ export function FileView({ core, file, cwd, visible, jump }: Props) {
   }, [visible, check]);
 
   const name = baseName(file.path);
-  const view = shown ? viewOf(shown) : null;
+  // A remote HTML file shows its source: the app's sandbox (`artifact_open`) reads through this Mac's core only.
+  const view = shown ? (machine && viewOf(shown) === 'html' ? 'text' : viewOf(shown)) : null;
   const reload = () => {
     if (next) setShown(next);
     setNext(null);
   };
-  const canEdit = !!shown?.hash && shown.size <= MAX_EDIT && (view === 'text' || view === 'markdown');
+  const canEdit = !machine && !!shown?.hash && shown.size <= MAX_EDIT && (view === 'text' || view === 'markdown');
   const dirty = draft !== null && draft !== shown?.text;
   useEffect(() => {
     const id = fileTabId(file);
@@ -236,13 +245,13 @@ export function FileView({ core, file, cwd, visible, jump }: Props) {
       )}
       <div className="fv-body">
         {error ? (
-          <Failed name={name} error={error} />
+          <Failed name={name} error={error} remote={!!machine} />
         ) : !shown ? (
           <div className="empty" aria-busy="true">
             {words('rest.pf.fv.loading', { name })}
           </div>
         ) : (
-          <Body file={file} c={shown} view={view!} name={name} cwd={cwd} source={source} jump={jump} onFind={(open) => setOpenFind(() => open)} edit={edit} wrap={wrap} />
+          <Body file={file} c={shown} view={view!} name={name} cwd={machine ? undefined : cwd} source={source} jump={jump} onFind={(open) => setOpenFind(() => open)} edit={edit} wrap={wrap} />
         )}
       </div>
     </div>

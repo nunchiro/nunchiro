@@ -80,6 +80,8 @@ class CheckMessages(unittest.TestCase):
         r = self.fake_gh("fix/a-bug", "What and why.")
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("'Red:' line", r.stderr)
+        r = self.fake_gh("fix/a-bug", "Red: not proven, no changed test fails on the old code")
+        self.assertEqual(r.returncode, 1, r.stderr)
         r = self.fake_gh("fix/a-bug", "Red: proven at 1234567")
         self.assertEqual((r.returncode, r.stderr), (0, ""))
 

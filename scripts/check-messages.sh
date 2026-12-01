@@ -27,7 +27,7 @@ if [ "$1" = --pr ]; then
 fi
 status=0
 case ${ref:-} in fix/*)
-  grep -q '^Red:' title-and-body ||
+  grep '^Red:' title-and-body | grep -qv '^Red: not proven' ||
     { echo "check-messages: a fix pull request needs a 'Red:' line in its body (scripts/red-first.sh prints one)" >&2; status=1; }
 esac
 for f; do

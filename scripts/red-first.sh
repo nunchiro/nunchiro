@@ -23,16 +23,26 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/red-first.XXXXXX")
 
 is_test() { case $1 in tests/*|*/tests/*|*/tests.rs|*_test.*|*_tests.rs|*.test.*|*.spec.*) return 0 ;; esac; return 1; }
 git diff --name-only --no-renames "$base" HEAD | while IFS= read -r f; do
-  if is_test "$f"; then [ -f "$f" ] && echo "$f" >>"$tmp/tests"; else echo "$f" >>"$tmp/src"; fi
+  if is_test "$f"; then
+    if [ -f "$f" ]; then echo "$f" >>"$tmp/tests"; fi
+  else echo "$f" >>"$tmp/src"; fi
 done
 touch "$tmp/tests" "$tmp/src"
 
-# Put each source file in the state of commit $1: its copy there, or no file when it did not exist there.
+# Put each source file in the state of commit $1: its copy there, or no file when it did not exist there. Through git,
+# so the index stays clean, and with emptied folders removed: an empty crates/<name>/ breaks the cargo workspace.
 put() {
   while IFS= read -r f; do
-    if git cat-file -e "$1:$f" 2>/dev/null; then git checkout -q "$1" -- "$f"; else rm -f "$f"; fi
+    if git cat-file -e "$1:$f" 2>/dev/null; then git checkout -q "$1" -- "$f"
+    else git rm -qf --ignore-unmatch -- "$f"; rmdir -p "$(dirname "$f")" 2>/dev/null || true; fi
   done <"$tmp/src"
 }
+# A path the branch deleted but the worktree still holds is an ignored local copy; restoring the branch would delete it.
+while IFS= read -r f; do
+  if ! git cat-file -e "HEAD:$f" 2>/dev/null && [ -e "$f" ]; then
+    echo "red-first: $f is not in HEAD but is in the worktree; move it away first" >&2; rm -rf "$tmp"; exit 2
+  fi
+done <"$tmp/src"
 # Runs on every exit, so an error or Ctrl-C never leaves the old code in the worktree.
 trap 'put HEAD; rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
@@ -75,10 +85,11 @@ while IFS= read -r f; do echo "$f $(run "$f")"; done <"$tmp/tests" >"$tmp/new"
 
 echo "Red-first check against $short ($(wc -l <"$tmp/src" | tr -d ' ') source files put back):"
 paste -d ' ' "$tmp/old" "$tmp/new" | while read -r f o _ n; do echo "  $f: old code $o, branch $n"; done
-reds=$(grep -c ' red$' "$tmp/old" || true)
+reds=$(paste -d ' ' "$tmp/old" "$tmp/new" | grep -c ' red [^ ]* green$' || true)
 bad=$(grep -cvE ' (green|none)$' "$tmp/new" || true)
 if [ ! -s "$tmp/tests" ]; then why="the branch adds or changes no test file"
 elif [ "$reds" -eq 0 ] && grep -q ' compile$' "$tmp/old"; then why="the old code does not compile the changed tests"
+elif [ "$reds" -eq 0 ] && grep -q ' red$' "$tmp/old"; then why="a changed test that fails on the old code does not pass on the branch"
 elif [ "$reds" -eq 0 ]; then why="no changed test fails on the old code"
 elif [ "$bad" -ne 0 ]; then why="a changed test does not pass on the branch"
 else echo "Red: proven at $short, $reds test file(s) fail on the old code and pass on the branch"; exit 0; fi

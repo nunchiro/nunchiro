@@ -20,8 +20,12 @@ printf '[package]\nname = "fx"\nversion = "0.1.0"\nedition = "2021"\n\n[workspac
 printf 'target/\nCargo.lock\n' >"$t/r/.gitignore"
 mkdir -p "$t/r/src" "$t/r/tests"
 printf 'pub fn add(a: i32, b: i32) -> i32 {\n    a + b + 1\n}\n' >"$t/r/src/lib.rs"
+mkdir -p "$t/r/src/extra"; echo "// not built" >"$t/r/src/extra/unused.rs"; echo "// gone" >"$t/r/tests/zz.rs"
 g add -A; g commit -qm main
+# A case that failed may leave the fixture dirty; start each case clean so it cannot hide the next one.
+fresh() { g reset -q --hard; g clean -fdq; }
 branch() {
+  fresh
   g checkout -q -b "$1" main
   mkdir -p "$t/r/tests"
   printf '%s\n' "$2" >"$t/r/src/lib.rs"
@@ -35,6 +39,7 @@ check() {
   case $out in *"$2"*) ;; *) fail "no '$2' in: $out" ;; esac
   [ -z "$(g status --porcelain)" ] || fail "the worktree is not clean after the run: $(g status --porcelain)"
   [ "$(g show HEAD:src/lib.rs)" = "$(cat "$t/r/src/lib.rs")" ] || fail "src/lib.rs is not the branch copy after the run"
+  if ! g cat-file -e HEAD:src/extra/unused.rs 2>/dev/null && [ -e "$t/r/src/extra" ]; then fail "src/extra is left behind"; fi
   [ $fails = "$f0" ] && echo "ok $case"
   [ -n "${VERBOSE:-}" ] && printf '%s\n' "$out"
 }
@@ -68,6 +73,32 @@ fn sub_works() {
     assert_eq!(fx::sub(3, 1), 2);
 }'
 check 1 "the old code does not compile the changed tests"
+
+case=branch-that-aborts-is-not-proven
+# Fails its assert on the old code; on the branch it passes the assert and then aborts: no FAILED line, no pass.
+branch abort 'pub fn add(a: i32, b: i32) -> i32 {
+    a + b
+}' '#[test]
+fn two_and_two_then_abort() {
+    assert_eq!(fx::add(2, 2), 4);
+    std::process::abort();
+}'
+check 1 "does not pass on the branch"
+
+case=deleted-source-file-is-put-back-and-removed-again
+branch delsrc 'pub fn add(a: i32, b: i32) -> i32 {
+    a + b
+}' '#[test]
+fn two_and_two_make_four() {
+    assert_eq!(fx::add(2, 2), 4);
+}'
+g rm -q src/extra/unused.rs; g commit -qm "delete a source file"
+check 0 "Red: proven at"
+
+case=deleted-test-file-last-in-the-diff
+fresh; g checkout -q -b deltest fix
+g rm -q tests/zz.rs; g commit -qm "delete a test file"
+check 0 "Red: proven at"
 
 case=dirty-worktree-is-refused; f0=$fails
 echo "// edit" >>"$t/r/src/lib.rs"

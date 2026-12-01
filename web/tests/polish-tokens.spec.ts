@@ -103,6 +103,22 @@ test('polish_rules_1041: the shared state light holds still under reduced motion
   expect(rules.match(/animation: (light-|breathe)/g)?.length).toBe(2);
 });
 
+// The four chevrons that turn on open; each must read --motion-fast, which reduced motion sets to 0s (tokens.css).
+const chevrons: [string, string][] = [
+  ['bots/bots.css', '<details class="bot-models" open><summary><span class="icon"></span></summary></details>'],
+  ['bots/bots.css', '<button class="nb-face"><span class="face"></span></button>'],
+  ['settings/keys/hints.css', '<details class="hk-adv" open><summary><span class="oi"></span></summary></details>'],
+  ['tree/subviews.css', '<div class="vh"><button class="vt" aria-expanded="true"><svg></svg></button></div>'],
+];
+
+test('reduced_motion_chevrons_still: under reduced motion every chevron turns with no transition time', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const sheets = new Set(chevrons.map(([f]) => fs.readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8')));
+  await page.setContent(`<style>${css}${[...sheets].join('\n')}</style>${chevrons.map(([, html]) => html).join('')}`);
+  const times = await page.evaluate(() => ['.bot-models > summary .icon', '.nb-face .face', '.hk-adv > summary .oi', '.vh .vt svg'].map((s) => `${s}: ${getComputedStyle(document.querySelector(s)!).transitionDuration}`));
+  expect(times).toEqual(['.bot-models > summary .icon: 0s', '.nb-face .face: 0s', '.hk-adv > summary .oi: 0s', '.vh .vt svg: 0s']);
+});
+
 test('polish_defaults_1041: new sizes only for a user who never changed them; a size picked by hand stays', async () => {
   const { DEFAULTS, heights, parse } = await import('../src/settings');
   expect([DEFAULTS.tabFont, heights(DEFAULTS)]).toEqual([13, { row: 32, arow: 24, tabh: 36 }]);

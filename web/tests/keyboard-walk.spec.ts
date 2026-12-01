@@ -279,7 +279,9 @@ test('keyboard_walk_source: this file imports only known names, names no call th
   expect(imports.sort()).toEqual(['fs', 'path', 'Locator', 'Page', 'openWindow', 'REPO', 'busyShell', 'append', 'chat', 'expect', 'rec', 'test', 'mates', 'sessions', 'tokenClaude'].sort());
   // Built from parts so this file does not contain the names it hunts for.
   const names = ['click', 'dblclick', 'hover', 'tap', 'focus', 'fill', 'check', 'selectOption', 'dragTo', 'clear', 'selectText', 'blur', 'setInputFiles', 'uncheck', 'setChecked'];
-  const banned = [...names.map((n) => `.${n}(`), `.${'mouse'}`, `dispatch${'Event'}`, `${'import'}(`, `${'require'}(`];
+  // No fixture helper that clicks (the chat, seat, team and Board openers, the composer's show).
+  const helpers = [...['Chat', 'Seat', 'Team', 'Board'].map((n) => `open${n}`), `show${'Composer'}`];
+  const banned = [...names.map((n) => `.${n}(`), `.${'mouse'}`, `dispatch${'Event'}`, `${'import'}(`, `${'require'}(`, ...helpers];
   expect(banned.filter((b) => source.includes(b))).toEqual([]);
   // A key press sent to a locator focuses it by script first: every press and every typed word goes to the keyboard.
   expect(source.match(/(?<!keyboard)\.(press|type|pressSequentially)\(/g)).toBeNull();

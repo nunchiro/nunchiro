@@ -16,6 +16,12 @@ The first pre-release of Nunchiro, a Mac app for working with coding agents. Exp
   release.
 - Needs macOS on Apple silicon and Claude Code or Codex, installed and signed in by you.
 
+## 2026-12-01
+
+- The Files sidebar and file tabs now work for a session on another Mac reached over SSH. Its files are read on that
+  Mac and are read-only here; an HTML file shows its source. Search and Go to file say they do not reach another Mac
+  yet.
+
 ## 2026-11-28
 
 - A project lead now merges a bot's task work into its own working branch by itself once the work is reviewed and

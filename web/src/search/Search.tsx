@@ -26,7 +26,7 @@ interface Match {
   line: number;
   text: string;
 }
-type Shown = { id: string; cwd: string } | null;
+type Shown = { id: string; cwd: string; machine?: string } | null;
 type Found = { matches: Match[]; truncated: boolean; skipped_ignore_files?: string[] };
 type Result = Found | { error: string; plain?: string } | { over: true } | null;
 type Ask = { root: string; query: string };
@@ -124,6 +124,8 @@ export function Search({
     timer.current = null;
     const r = rootRef.current;
     if (!r) return;
+    // shortcut: Search reads this Mac's core only; forward files_search when a remote search is wanted.
+    if (session?.machine) return setShown({ ask: { root: r, query: q }, result: { error: 'remote session', plain: t('files.remoteNotYet') } });
     if (!q.trim()) {
       want.current = null;
       setBusy(false);

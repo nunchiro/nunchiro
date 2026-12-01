@@ -24,13 +24,14 @@ const WRAPPED = defineSetting<string[]>('files.wrapped', [], (v) => (Array.isArr
 // The window's language is on <html lang> (as terminal/links.ts reads it).
 const words = (key: Key, args?: Record<string, string | number>) => makeT((document.documentElement.lang || 'en') as Lang, navigator.language)(key, args);
 /** Ticket 476: a file that could not be read or shown: its name, the plain line, the raw reason under Details. */
-function Failed({ name, error }: { name: string; error: string }) {
+function Failed({ name, error, remote }: { name: string; error: string; remote?: boolean }) {
   const t = makeT((document.documentElement.lang || 'en') as Lang, navigator.language);
   return (
     <div className="empty fv-error" role="alert" data-error="plain">
       {/* One child: .empty spreads its children apart. */}
       <span>
-        {t('err.cantOpen', { name })} {plainError(t, error)}
+        {/* machines/transport.rs and channel.rs: an SSH reply over 8 MiB (image bytes travel as a JSON number array). */}
+        {t('err.cantOpen', { name })} {remote && /(exceeds|over) 8 MiB/.test(error) ? t('files.remoteTooLarge') : plainError(t, error)}
         <ErrorDetails t={t} details={error} />
       </span>
     </div>
@@ -106,8 +107,11 @@ export function FileView({ core, file, cwd, machine, visible, jump }: Props) {
   const toggleWrap = () => setWrapped([...wrappedTabs.filter((x) => x !== tabId), ...(wrap ? [] : [tabId])].slice(-WRAP_KEEP));
 
   // Reads can overtake each other; only the newest reply counts.
-  const seq = useRef({ next: 0, done: 0 });
+  const seq = useRef({ next: 0, done: 0, reading: false });
   const check = useCallback(async () => {
+    // A remote read holds a shared window request slot for an SSH round trip: never two at once.
+    if (machine && seq.current.reading) return;
+    seq.current.reading = true;
     const n = ++seq.current.next;
     const newest = () => n > seq.current.done && ((seq.current.done = n), true);
     try {
@@ -122,6 +126,8 @@ export function FileView({ core, file, cwd, machine, visible, jump }: Props) {
       if (/core disconnected/.test(rawError(e)) || !newest()) return;
       if (shownRef.current && isGone(e)) setMissing(true);
       else if (!shownRef.current) setError(rawError(e));
+    } finally {
+      seq.current.reading = false;
     }
   }, [core, file.root, file.path, machine]);
 
@@ -239,7 +245,7 @@ export function FileView({ core, file, cwd, machine, visible, jump }: Props) {
       )}
       <div className="fv-body">
         {error ? (
-          <Failed name={name} error={error} />
+          <Failed name={name} error={error} remote={!!machine} />
         ) : !shown ? (
           <div className="empty" aria-busy="true">
             {words('rest.pf.fv.loading', { name })}

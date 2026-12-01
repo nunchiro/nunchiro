@@ -1304,7 +1304,9 @@ fn staff(
         pick,
         &mut |kind| staff_on(registry, home, task, lead, rev, strict, kind),
         &mut |line| {
-            // The trust line names no task: a place's room holds it once, however many tasks and passes meet it.
+            // The trust line names no task: a place's room holds it once, however many tasks and passes meet it. A
+            // line the room did not take (below: a full room) is not held, so the next Reviewer start says it again;
+            // a start that fails after the line was written finds it held on the next pass and says nothing twice.
             if crate::folder_trust::said(home, &task.place, &line) {
                 return;
             }

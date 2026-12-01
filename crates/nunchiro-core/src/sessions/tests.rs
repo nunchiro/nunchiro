@@ -9469,7 +9469,8 @@ fn drop_closed_bounds_token_rows_and_keeps_their_origins() {
             .count()
     };
     let dropped = token_rows(&mut core, 60);
-    for _ in 0..100 {
+    // Past CLOSED_KEEP (50) closes after the token rows, with the same margin the second round below has.
+    for _ in 0..60 {
         shell(&mut core);
     }
     assert_eq!(

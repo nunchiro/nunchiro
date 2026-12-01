@@ -1064,6 +1064,49 @@ fn two_reviewer_starts_in_one_place_say_the_trust_line_once() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+/// The Digest says, one line per task, that the task's Reviewer ran on the writer's own family because the other
+/// agent has not been trusted in the folder: from the task's auto-advance record, since the Digest's start. A task
+/// with no such record has no such line.
+#[test]
+fn the_digest_names_a_task_reviewed_on_the_writers_family() {
+    let with = |advance: serde_json::Value| -> Task {
+        serde_json::from_value(serde_json::json!({
+            "id": "t1", "place": "/p", "title": "tax", "lead": "lead", "created": 1, "updated": 1,
+            "advance": advance,
+        }))
+        .unwrap()
+    };
+    let lines = |t: Task, since: u64| {
+        let inputs = crate::digest::Inputs {
+            owner: vec![],
+            modes: Default::default(),
+            shows: "first".into(),
+            runs: vec![],
+            brief: None,
+        };
+        crate::digest::build(&[t], inputs, since).lines
+    };
+    let kept = serde_json::json!({"review": "started", "untrusted": ["Codex", 50]});
+    let said = lines(with(kept.clone()), 0);
+    let read: Vec<_> = said
+        .iter()
+        .map(|l| (l.group.as_str(), l.text.as_str(), l.detail.as_deref(), l.at))
+        .collect();
+    assert_eq!(
+        read,
+        [(
+            "reviews",
+            "Reviewer of tax ran on the writer's own model family",
+            Some("Codex has not been trusted in this folder yet"),
+            50
+        )]
+    );
+    assert_eq!(said[0].task.as_deref(), Some("t1"));
+    assert_eq!(lines(with(kept), 51), [], "before the Digest's start");
+    let plain = serde_json::json!({"review": "started"});
+    assert_eq!(lines(with(plain), 0), [], "no record, no line");
+}
+
 /// The core's own limits refuse a start whatever its agent: a spent day, the safety limit, one writer per task or a hold
 /// at `start_granted` is no failure of the other family's agent, so there is no fallback and no "did not start" line.
 #[test]

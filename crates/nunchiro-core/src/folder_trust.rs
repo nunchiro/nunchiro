@@ -60,13 +60,23 @@ pub(crate) fn reason(agent: &str) -> String {
     format!("Same family: {agent}{NOT_TRUSTED}")
 }
 
+/// The agent a pick's reason names as not trusted in the seat's folder (`reason`); `None` for any other reason.
+pub(crate) fn agent(why: &str) -> Option<&str> {
+    why.split_once(NOT_TRUSTED)?.0.strip_prefix("Same family: ")
+}
+
+/// The Digest's words for a task whose Reviewer ran on the writer's family for that reason: its text and detail.
+pub(crate) fn digest(title: &str, agent: &str) -> (String, String) {
+    (
+        format!("Reviewer of {title} ran on the writer's own model family"),
+        format!("{agent}{NOT_TRUSTED}"),
+    )
+}
+
 /// The room line for a pick with that reason (`None` for any other): the review runs on `same`, why, that nothing
 /// waits, and how the owner trusts the other agent here. It names no task, so a place hears it once (`said`).
 pub(crate) fn line(same: AgentKind, why: &str) -> Option<String> {
-    let agent = why
-        .split_once(NOT_TRUSTED)?
-        .0
-        .strip_prefix("Same family: ")?;
+    let agent = agent(why)?;
     Some(format!(
         "The Reviewer runs on {same:?}, the writer's own family: {agent}{NOT_TRUSTED}. The task goes on and nothing \
          waits. For a Reviewer on {agent} here, the owner opens a session of {agent} in this project once and answers \

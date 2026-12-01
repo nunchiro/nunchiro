@@ -224,7 +224,8 @@ export function useTurnCue({ connected, snapped, sessions, active, notify }: Cue
           cue('waiting');
           notify.failed(s);
         }
-      } else if ((exit || end) && heard && level === 'all') {
+      } else if ((exit || (end && !notify.waiting(s.id))) && heard && level === 'all') {
+        // Ticket 1193: a turn end while the session's wait is still open is that wait flapping, not a new done.
         cue('done');
         if (end) notify.finished(s);
       }

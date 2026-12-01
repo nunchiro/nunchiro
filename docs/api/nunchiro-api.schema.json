@@ -6351,7 +6351,7 @@
           "type": "object"
         },
         {
-          "description": "Ticket 990 slice h: a lead asks to merge a task whose review passed at `revision`. The card shows the task and\nthe lessons its seats proposed (`learned`, at most two); the user keeps a lesson as a note with its own\nrequest (`note keep`) before the yes.",
+          "description": "Ticket 990 slice h: a lead asks to merge a task whose review passed at `revision`. The card shows the task and\nthe lessons its seats proposed (`learned`, at most two); the user keeps a lesson as a note with its own\nrequest (`note keep`) before the yes. `no_judge`: \"Into main: ask me\" is off, yet the card is asked, because\nthe place has no judge; the card says so.",
           "properties": {
             "learned": {
               "default": [],
@@ -6359,6 +6359,9 @@
                 "$ref": "#/$defs/Lesson"
               },
               "type": "array"
+            },
+            "no_judge": {
+              "type": "boolean"
             },
             "place": {
               "type": "string"

@@ -631,6 +631,286 @@ fn into_main_with_no_card_still_needs_the_review_and_the_judge() {
     let _ = fs::remove_dir_all(&home);
 }
 
+/// "Into main: ask me" off in a plain local project (no Cargo, no package.json): with no judge the user's card stays
+/// and says why; with the user's judge the route runs it (failing: refused; passing: no card, a Digest line). A remote
+/// that is a folder on this Mac is no pull-request host: the merge stays local and nothing is pushed; a remote on a
+/// host keeps the pull-request route. No session changes a rule on the way.
+#[test]
+fn into_main_with_no_card_needs_a_judge_and_a_local_remote_is_no_pull_request_host() {
+    let home = home::short("coord-gaps");
+    fs::create_dir_all(home.join("bin")).unwrap();
+    let claude = home.join("bin/claude");
+    fs::write(
+        &claude,
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\necho \"TOKEN=$NUNCHIRO_TOKEN.\"\nexec cat\n",
+    )
+    .unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    // Every git the core runs is written down first: the route must never push.
+    let git_log = home.join("git.log");
+    let wrapper = home.join("bin/git");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nexec /usr/bin/git \"$@\"\n",
+            git_log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+    git(&proj, &["init", "-q", "-b", "main"]);
+    fs::write(proj.join("tax.py"), "x = 1\n").unwrap();
+    git(&proj, &["add", "."]);
+    git(&proj, &["commit", "-q", "-m", "first"]);
+    let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
+    let config = home.join("claude-home").to_string_lossy().into_owned();
+    let mut core = home::spawn_serve(
+        &home,
+        &[("PATH", path.as_str()), ("CLAUDE_CONFIG_DIR", &config)],
+    );
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let owner = owner.trim();
+    let start = |token: &str, project: &Path, label: &str| {
+        let args = if label.starts_with("review-") {
+            json!(["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"])
+        } else {
+            json!([])
+        };
+        let started = raw(
+            &home,
+            token,
+            json!({"op":"start","session":{"account":null,"kind":"claude","project":project,"worktree":false,"label":label,"args":args,"model":null,"effort":null,"resume":null}}),
+        );
+        let id = started["Ok"]["session"]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{started}"))
+            .to_string();
+        let mut token = String::new();
+        wait("no token printed", || {
+            output(&home, &id)
+                .split("TOKEN=")
+                .nth(1)
+                .and_then(|t| t.split('.').next())
+                .filter(|t| !t.is_empty())
+                .map(|t| token = t.to_string())
+                .is_some()
+        });
+        (id, token)
+    };
+    let task = |token: &str, mut ask: Value| {
+        ask["op"] = json!("task");
+        raw(&home, token, ask)
+    };
+    let user = |operation: &str, text: &str| {
+        let r = task(
+            owner,
+            json!({"operation":operation,"project":proj,"text":text}),
+        );
+        assert!(r["Ok"].is_object(), "{operation} {text}: {r}");
+    };
+    let (coord, coord_token) = start(owner, &proj, "Coordinator");
+    user("coordinator", &coord);
+    user("way", "solo");
+    user("main-ask", "off");
+    assert!(task(&coord_token, json!({"operation":"new","text":"tax"}))["Ok"].is_object());
+    let created = raw(
+        &home,
+        &coord_token,
+        json!({"op":"worktree","operation":"create","project":proj,"path":null,"branch":"lane-tax","base":"HEAD","label":""}),
+    );
+    let wt = created["Ok"]["worktrees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{created}"))
+        .iter()
+        .find(|w| w["branch"] == "lane-tax")
+        .unwrap()["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let attached = task(
+        &coord_token,
+        json!({"operation":"attach","id":"t1","path":wt}),
+    );
+    assert!(attached["Ok"].is_object(), "{attached}");
+    let wt = Path::new(&wt);
+    fs::write(wt.join("tax.py"), "x = 2\n").unwrap();
+    git(wt, &["add", "."]);
+    git(wt, &["commit", "-q", "-m", "tax"]);
+    let (_, review_token) = start(&coord_token, wt, "review-tax");
+    let pass = task(
+        &review_token,
+        json!({"operation":"pass","id":"t1","text":"fine"}),
+    );
+    assert!(pass["Ok"].is_object(), "{pass}");
+    let merge = || task(&coord_token, json!({"operation":"merge","id":"t1"}));
+    let stored = || {
+        task(owner, json!({"operation":"list","project":proj}))["Ok"]["tasks"][0]["merge"].clone()
+    };
+    let line = |r: &Value| r["Ok"]["text"].as_str().unwrap_or_default().to_string();
+
+    // The invariant: a session, the coordinator included, sets neither the rule nor the judge.
+    for (op, text) in [("main-ask", "on"), ("judge", "true")] {
+        for token in [&coord_token, &review_token] {
+            let no = task(token, json!({"operation":op,"project":proj,"text":text}));
+            assert!(
+                no["Err"].as_str().is_some_and(|e| e.contains(USER_ONLY)),
+                "{op}: {no}"
+            );
+        }
+    }
+
+    // No judge (the project has no Cargo.toml and no package.json, the user set none): the card stays and says why.
+    let carded = merge();
+    assert!(carded["Ok"]["tasks"].is_array(), "{carded}");
+    assert!(stored().is_null(), "no no-card yes without a judge");
+    let cards = raw(&home, owner, json!({"op":"snapshot"}))["Ok"]["owner_decisions"].clone();
+    let card = cards
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["owner"]["type"] == "merge"))
+        .unwrap_or_else(|| panic!("no merge card: {cards}"));
+    assert_eq!(card["owner"]["no_judge"], json!(true), "{card}");
+    assert!(
+        card["text"].as_str().is_some_and(|t| {
+            t.contains("no test command is set for this place") && t.contains("nunchiro task judge")
+        }),
+        "{card}"
+    );
+
+    // The user's judge fails: refused, nothing stored.
+    user("judge", "test -f tax.py && exit 4");
+    let no = merge();
+    assert!(
+        no["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("the judge") && e.contains("failed (exit 4)")),
+        "{no}"
+    );
+    assert!(stored().is_null());
+
+    // It passes: no card, a local merge (no remote), and the Digest lists it.
+    user("judge", "test -f tax.py");
+    let yes = merge();
+    let said = line(&yes);
+    assert!(
+        said.contains("No card needed")
+            && said.contains("git merge --no-ff")
+            && said.contains("into main")
+            && !said.contains("push"),
+        "{yes}"
+    );
+    assert!(stored()["into"] == "main" && stored()["pr"].is_null());
+    let daily = task(owner, json!({"operation":"daily","text":"0"}));
+    assert!(
+        daily["Ok"]["digest"]["lines"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|l| l["group"] == "merged"
+                && l["text"] == "Cleared to merge by your rules: tax into main")),
+        "{daily}"
+    );
+
+    // A remote that is a folder on this Mac: still the local merge, said with "never push".
+    let bare = home.join("bare.git");
+    git(&proj, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    git(&proj, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    let local = "stays local, never push main";
+    let again = line(&merge());
+    assert!(
+        again.contains("git merge --no-ff")
+            && again.contains(local)
+            && !again.contains("pull request"),
+        "{again}"
+    );
+    assert!(stored()["into"] == "main" && stored()["pr"].is_null());
+
+    // The no-card yes is the second write (the judge's "passed" line is the first): it fails, so nothing may merge and
+    // the next ask runs the judge again. The home folder takes no new file while the judge waits.
+    user("main-ask", "on");
+    user("main-ask", "off");
+    assert!(stored().is_null(), "a rule change clears the no-card yes");
+    let marks = std::env::temp_dir().join(format!("coord-gaps-{}", std::process::id()));
+    fs::create_dir_all(&marks).unwrap();
+    let (started, go) = (marks.join("started"), marks.join("go"));
+    user(
+        "judge",
+        &format!(
+            "touch '{}'; until [ -f '{}' ]; do sleep 0.1; done",
+            started.display(),
+            go.display()
+        ),
+    );
+    let failed = std::thread::scope(|scope| {
+        let asked = scope.spawn(merge);
+        wait("the judge did not start", || started.exists());
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o500)).unwrap();
+        fs::write(&go, "").unwrap();
+        let answer = asked.join().unwrap();
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+        answer
+    });
+    let _ = fs::remove_dir_all(&marks);
+    assert!(
+        failed["Err"]
+            .as_str()
+            .is_some_and(|e| !e.contains("the judge")),
+        "{failed}"
+    );
+    assert!(
+        stored().is_null(),
+        "a yes that was not stored lets nothing merge"
+    );
+    user("judge", "test -f tax.py");
+    let fresh = line(&merge());
+    assert!(
+        fresh.contains("git merge --no-ff")
+            && fresh.contains(local)
+            && !fresh.contains("pull request"),
+        "{fresh}"
+    );
+    assert!(stored()["into"] == "main" && stored()["pr"].is_null());
+
+    // A remote on a host: the pull-request route, as before.
+    git(
+        &proj,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:example/example.git",
+        ],
+    );
+    let hosted = line(&merge());
+    assert!(
+        hosted.contains("through a pull request") && hosted.contains("Never push to main directly"),
+        "{hosted}"
+    );
+    assert_eq!(stored()["pr"], json!(true));
+    // Also there the judge comes first: with none, the card stays (a pull request may have no required check).
+    user("judge", "");
+    user("main-ask", "on");
+    user("main-ask", "off");
+    let carded = merge();
+    assert!(carded["Ok"]["tasks"].is_array(), "{carded}");
+    assert!(stored().is_null());
+
+    // Nothing the core ran was a push.
+    let ran = fs::read_to_string(&git_log).unwrap();
+    assert!(
+        ran.contains("remote"),
+        "the core's git calls were not recorded: {ran}"
+    );
+    assert!(
+        !ran.lines()
+            .any(|l| l.split_whitespace().any(|w| w == "push")),
+        "{ran}"
+    );
+    raw(&home, owner, json!({"op":"close","id":coord}));
+    core.stop();
+    let _ = fs::remove_dir_all(&home);
+}
+
 /// Moving the coordinator moves the open tasks with it: the new coordinator's reviewer and merge work, the old one is
 /// refused. When the coordinator session closes, the place falls back (to no one here) and says so.
 #[test]

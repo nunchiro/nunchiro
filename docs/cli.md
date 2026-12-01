@@ -1034,7 +1034,9 @@ to that file outside Settings changes nothing until the owner says Apply on its 
 file back). `.nunchiro/playbook.toml` and the project notes (exactly `.nunchiro/notes/decisions.md`, `roadmap.md`
 and `progress.md`) are the only files of the project a clean check (the automatic pull, a judge's tree) leaves aside.
 - `main-ask on|off` (on): "Into main: ask me". On, every merge into the default branch takes the owner's card. Off, the
-  review must still have passed and the core runs the judge first, in each of the task's worktrees (with their installed
+  review must still have passed and the place must have a judge (the one set with `judge` below, else the project's
+  test command): with none the owner's card stays and says that no test command is set for this place. The core runs
+  the judge first, in each of the task's worktrees (with their installed
   dependencies), which must be exactly the reviewed commit with no uncommitted change before and after the run, and
   which must not hold the core's home or a credential store. Its sandbox writes only in that worktree, the temp folders
   and the build caches' data folders (`~/.cargo/registry`, `~/.cargo/git`, `~/.gradle/caches`, `~/.m2/repository`,
@@ -1042,9 +1044,11 @@ and `progress.md`) are the only files of the project a clean check (the automati
   neither the core's home, any `core.token`, nor the credential stores; a denied write is named in the
   refusal. It runs in a session of its own, never with the owner's authority (a call from it, or from any process it
   started, is refused), and every process it started is killed when it ends. A failing or timed-out judge, or files
-  that changed while it ran, refuse the merge; the core keeps the last 64 KB of its output in its `judge/<task>.log`. Then a repository with any remote goes into
-  the default branch through a pull request and its green checks, never a direct push; one with no remote merges
-  locally. Any remote counts as "changes only through pull requests": the core does not read the host's branch rules.
+  that changed while it ran, refuse the merge; the core keeps the last 64 KB of its output in its `judge/<task>.log`. Then a repository with a remote on a
+  host goes into the default branch through a pull request and its green checks, never a direct push. One with no
+  remote, or whose remotes are all folders on this Mac (a path or a `file://` URL; push URLs and `insteadOf` rewrites
+  count, and a URL the core cannot place counts as a host), merges locally, and the lead is told never to push it. Any
+  remote on a host counts as "changes only through pull requests": the core does not read the host's branch rules.
 - `coordinator <session id>` or `""`: the session that coordinates the place (`""`: none; the place's lead bot then
   coordinates, as it did before the setting). A session cannot close the coordinator (`nunchiro session close`),
   itself included: only the owner's close of that session clears the choice.

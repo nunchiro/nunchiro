@@ -824,12 +824,14 @@ impl Sessions {
             ),
         }
     }
-    /// Ticket 990 slice h: the merge card for the owner, from the lead's seat.
+    /// Ticket 990 slice h: the merge card for the owner, from the lead's seat. `no_judge`: the user's rules asked for
+    /// no card into main, but the place has no judge (`OwnerAsk::Merge`).
     pub(crate) fn ask_merge(
         &mut self,
         session: &str,
         task: &crate::ledger::Task,
         revision: &str,
+        no_judge: bool,
     ) -> Result<String, String> {
         let id = self.queue.ask_owner(
             session,
@@ -839,6 +841,7 @@ impl Sessions {
                 place: task.place.clone(),
                 revision: revision.into(),
                 learned: task.learned.clone(),
+                no_judge,
             },
         )?;
         // Look 11-17 v5 item 8: the task's board cards wait with the card, in the needs-decision column.

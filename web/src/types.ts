@@ -40,7 +40,7 @@ export type OwnerAsk =
   // Needs 225: an agent's ask to use one Codex reset ticket; `folder` null is "Your own". Allow or Deny, window only.
   | { type: 'codex_reset'; folder: string | null; account: string; reason: string }
   // Ticket 990 slice h: a lead asks to merge a reviewed task; `learned` (at most two) may each be kept as a note first.
-  | { type: 'merge'; task: string; title: string; place: string; revision: string; learned?: Lesson[] }
+  | { type: 'merge'; task: string; title: string; place: string; revision: string; learned?: Lesson[]; no_judge?: boolean }
   // A bot offers the user a new bot; `place` is where it was offered.
   | { type: 'bot'; name: string; job: string; why: string; from: string; place: string }
   /** A project lead's proposed trigger (the core's `OwnerAsk::Trigger`): only the yes adds it, asking first. */

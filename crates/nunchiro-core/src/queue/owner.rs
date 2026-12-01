@@ -28,7 +28,8 @@ pub enum OwnerAsk {
     },
     /// Ticket 990 slice h: a lead asks to merge a task whose review passed at `revision`. The card shows the task and
     /// the lessons its seats proposed (`learned`, at most two); the user keeps a lesson as a note with its own
-    /// request (`note keep`) before the yes.
+    /// request (`note keep`) before the yes. `no_judge`: "Into main: ask me" is off, yet the card is asked, because
+    /// the place has no judge; the card says so.
     Merge {
         task: String,
         title: String,
@@ -36,6 +37,8 @@ pub enum OwnerAsk {
         revision: String,
         #[serde(default)]
         learned: Vec<crate::ledger::Lesson>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_judge: bool,
     },
     /// Ticket 990 slice i: a lead proposes a new role for the user's roles, with its reason (`why`). `place` is where
     /// it was proposed, so the lead there hears the answer.
@@ -269,10 +272,12 @@ fn owner_text(ask: &OwnerAsk) -> String {
             task,
             title,
             revision,
+            no_judge,
             ..
         } => format!(
-            "merge task {task} ({title}), reviewed at {}",
-            revision.chars().take(7).collect::<String>()
+            "merge task {task} ({title}), reviewed at {}{}",
+            revision.chars().take(7).collect::<String>(),
+            if *no_judge { MERGE_NO_JUDGE } else { "" }
         ),
         OwnerAsk::Stall {
             task,
@@ -291,6 +296,9 @@ fn owner_text(ask: &OwnerAsk) -> String {
         _ => owner_text_more(ask),
     }
 }
+
+/// Why a merge card is asked though "Into main: ask me" is off, and how to set a judge.
+const MERGE_NO_JUDGE: &str = " (\"Into main: ask me\" is off, but no test command is set for this place, so the merge still asks you; set one with `nunchiro task judge \"<command>\" --project DIR` or in Settings > Team > How this place works)";
 
 /// `owner_text`'s other kinds.
 fn owner_text_more(ask: &OwnerAsk) -> String {

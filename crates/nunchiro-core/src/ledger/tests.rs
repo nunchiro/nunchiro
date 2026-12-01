@@ -1325,6 +1325,110 @@ fn task_work_merges_by_the_users_two_merge_rules() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// A remote that is a folder on this Mac (a path or a `file://` URL) is no pull-request host; anything git reaches
+/// over a network is one, also when only its push URL or an `insteadOf` rewrite leads there. Unsure counts as a host.
+#[test]
+fn a_remote_that_is_a_local_path_is_no_pull_request_host() {
+    for url in [
+        "/tmp/bare.git",
+        "../bare.git",
+        "bare",
+        "./a:b",
+        "/tmp/a://b",
+        "file:///tmp/bare.git",
+        "file://localhost/tmp/bare.git",
+    ] {
+        assert!(ops::local_url(url), "{url}");
+    }
+    for url in [
+        "git@github.com:o/r.git",
+        "host:path",
+        "https://github.com/o/r",
+        "http://localhost/r",
+        "ssh://git@host/o/r",
+        "git://host/r",
+        "ext::sh -c x",
+        "FILE:///tmp/x",
+        "",
+    ] {
+        assert!(!ops::local_url(url), "{url}");
+    }
+    // As git reads a checkout.
+    let home = home("remote-kind");
+    let repo = home.join("repo");
+    let bare = home.join("bare.git");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["init", "-q", "--bare", bare.to_str().unwrap()]);
+    use ops::Remotes;
+    assert_eq!(ops::remotes(&repo), Remotes::None);
+    git(&["remote", "add", "origin", bare.to_str().unwrap()]);
+    assert_eq!(ops::remotes(&repo), Remotes::Local);
+    git(&[
+        "remote",
+        "add",
+        "mirror",
+        &format!("file://{}", bare.display()),
+    ]);
+    assert_eq!(ops::remotes(&repo), Remotes::Local);
+    // A path that git rewrites to a host is a host.
+    git(&["config", "url.git@github.com:.insteadOf", "/gh/"]);
+    git(&["remote", "add", "hub", "/gh/o/r.git"]);
+    assert_eq!(ops::remotes(&repo), Remotes::Hosted);
+    git(&["remote", "remove", "hub"]);
+    assert_eq!(ops::remotes(&repo), Remotes::Local);
+    // A push URL on a host: a push would leave this Mac.
+    git(&[
+        "remote",
+        "set-url",
+        "--push",
+        "origin",
+        "git@github.com:o/r.git",
+    ]);
+    assert_eq!(ops::remotes(&repo), Remotes::Hosted);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// What the coordinator is told with "Into main: ask me" off: no card only behind a judge, and no push where the
+/// remote is a folder on this Mac.
+#[test]
+fn the_rule_sentences_say_when_main_still_asks() {
+    let home = home("rule-sentences");
+    let tree = home.join("tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    let off = Place {
+        ask_main: false,
+        ..Place::default()
+    };
+    let none = ops::rule_sentences(&off, &tree);
+    assert!(
+        none.contains(
+            "Merging into main asks the user while no test command is set for this place"
+        ) && !none.contains("needs no card"),
+        "{none}"
+    );
+    let judged = Place {
+        judge: Some("true".into()),
+        ..off
+    };
+    let set = ops::rule_sentences(&judged, &tree);
+    assert!(
+        set.contains("Merging into main needs no card")
+            && set.contains("a folder on this Mac")
+            && set.contains("never push"),
+        "{set}"
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
 /// A place whose judge is none runs nothing; the default judge is the project's own test command.
 #[test]
 fn the_judge_of_a_place() {

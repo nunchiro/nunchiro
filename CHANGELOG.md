@@ -6,6 +6,9 @@ What changed for people who use Nunchiro. Newest first. Nunchiro is in developme
 
 - A Claude session that Claude Code compacts while it waits at its prompt no longer shows as working until its next
   message.
+- The Files sidebar and file tabs now work for a session on another Mac reached over SSH. Its files are read on that
+  Mac and are read-only here; an HTML file shows its source. Search and Go to file say they do not reach another Mac
+  yet.
 
 ## 0.1.1
 

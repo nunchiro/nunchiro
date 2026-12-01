@@ -637,17 +637,32 @@ def peer_scores(tasks, apps, run=None, us="Nunchiro"):
 ROW = {"yes": 1, "partial": 0.5, "no": 0}
 
 
+def count_of(c, us="Nunchiro"):
+    """Our value of one count: a number, or with a standard set the ids of the set in our list. With a set, None or a
+    missing value counts 0 and any other non-list (a number names no kind) raises, so a judge's number is not lost."""
+    if "set" in c:
+        v = c.get(us)
+        if v is None:
+            return 0
+        if not isinstance(v, list):
+            raise ValueError('p06 count: write the ids of the set, e.g. ["claude","codex"]')
+        return len(set(c["set"]) & set(v))
+    return c.get(us) or 0
+
+
 def rows_score(rows, peers, counts=(), us="Nunchiro"):
     """Capability parts (rubric.md, "Capability rows"): (score, depth, breadth). depth = 100 x our row sum / the best
     peer's row sum; a peer cell nobody searched counts yes, ours counts no. breadth = the mean over the counts of
     100 x log2(1 + ours) / log2(1 + the best peer's count): each further agent or service serves fewer people, and a
-    count of ours that was not proven in this run is 0. With counts the score is the mean of depth and breadth."""
+    count of ours that was not proven in this run is 0. With counts the score is the mean of depth and breadth.
+    A count with a "set" (the owner's standard set of ids) takes ours as the list of ids proven in this run and counts
+    only the ids of the set: another kind may be listed, but it does not change the score."""
     ours = sum(ROW[r.get(us, "no")] for r in rows.values())
     best = max((sum(ROW[r.get(p, "yes")] for r in rows.values()) for p in peers), default=0)
     depth = round(min(1.0, ours / best) * 100) if best else 0
     if not counts:
         return depth, depth, None
-    breadth = round(statistics.mean(min(1.0, math.log2(1 + (c.get(us) or 0)) / math.log2(1 + c["best"])) for c in counts) * 100)
+    breadth = round(statistics.mean(min(1.0, math.log2(1 + count_of(c, us)) / math.log2(1 + c["best"])) for c in counts) * 100)
     return round((depth + breadth) / 2), depth, breadth
 
 
@@ -1135,7 +1150,8 @@ def render(res, parts, tasks, results_name, dev=None, manual=None, tests=None):
             sc, depth, breadth = rows_score(p["rows"], p["peers"], p.get("counts", ()))
             ev.append(f"rows against {', '.join(p['peers'])}: depth {depth}" + ("" if breadth is None else f", breadth {breadth} (counts, log scale)"))
             ev += [f"{k}: " + "; ".join(f"{a} {v}" for a, v in r.items()) for k, r in p["rows"].items()]
-            ev += [f"count {c['id']}: Nunchiro {c.get('Nunchiro') or 0}, best {c['best']} ({c['source']})" for c in p.get("counts", ())]
+            ev += [f"count {c['id']}: Nunchiro {count_of(c)}{' ' + json.dumps(c['Nunchiro']) if isinstance(c.get('Nunchiro'), list) else ''}, "
+                   f"best {c['best']} ({c['source']})" + (f"; note: {c['note']}" if c.get("note") else "") for c in p.get("counts", ())]
         elif method == "peer-rows":
             sc = p["score"]
         elif pid in nums and checks:

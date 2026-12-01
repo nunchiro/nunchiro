@@ -33,7 +33,7 @@
   transform: rotate(45deg) scale(0.85);
 }
 .hk-adv > summary .oi {
-  transition: transform 0.12s;
+  transition: transform var(--motion-fast);
 }
 .hk-adv[open] > summary .oi {
   transform: rotate(90deg);

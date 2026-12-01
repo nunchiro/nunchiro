@@ -177,6 +177,23 @@ class CiLog(UtcClock):
         self.assertEqual(text.splitlines()[1:], [f"17:00:00 testing {B}", f"17:20:00 RED {B}: Actions run 11", f"17:40:00 testing {B}",
                                                  f"17:50:00 GREEN {B}", f"19:00:00 testing {D}", f"19:30:00 RED {D}: Actions run 23"])
 
+    def test_a_build_on_the_macbook_counts_as_the_rust_jobs_ran(self):
+        """ci.yml's QUEUE_MAC_JOBS switch: a green rust-build-mac leaves the hosted rust-build skipped, and the tests ran."""
+        def ran(*jobs):
+            real, cilog.gh = cilog.gh, lambda *args: json.dumps([list(j) for j in jobs])
+            try:
+                return cilog.rust_ran({"databaseId": 1})
+            finally:
+                cilog.gh = real
+        self.assertTrue(ran(("rust-build", "success"), ("rust-test (1)", "success")))
+        self.assertTrue(ran(("rust-build", "failure")))
+        self.assertFalse(ran(("lint", "success"), ("rust-build", "skipped"), ("web-mac", "success")))
+        self.assertTrue(ran(("rust-build", "skipped"), ("rust-build-mac", "success")))
+        # a MacBook job that did not pass only sent the build to the hosted job, which is the one that counts
+        for conclusion in ("failure", "cancelled", "skipped", None):
+            self.assertFalse(ran(("rust-build", "skipped"), ("rust-build-mac", conclusion)), conclusion)
+            self.assertTrue(ran(("rust-build", "success"), ("rust-build-mac", conclusion)), conclusion)
+
     def test_a_revert_pull_request_names_its_culprit(self):
         reverts = [dict(createdAt="2026-11-26T17:40:00Z", body=f"This reverts commit {C}.\n\nMain CI failed on it."),
                    dict(createdAt="2026-11-26T17:45:00Z", body="A revert written by hand, naming no commit")]

@@ -1320,6 +1320,51 @@ fn a_hook_its_core_is_slow_to_answer_is_journaled_while_it_waits() {
     );
 }
 
+/// A core that answers and closes while the hook is still inside its journal write (held here by the journal's lock,
+/// as another hook's write holds it): the answer is in the socket, and the hook prints it. macOS refuses a new read
+/// timeout on a socket whose peer has closed, and the hook took that for a failed exchange: the decision was lost
+/// (seen as a turn-end nudge that never reached its prompt on a loaded machine).
+#[test]
+fn a_decision_that_came_while_the_hook_journaled_is_printed() {
+    use std::io::{BufRead, Write};
+    use std::os::unix::fs::DirBuilderExt;
+    let home = home::short("hk");
+    let dir = home.join("hook-journal");
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let lock = fs::File::create(dir.join("journal.lock")).unwrap();
+    assert_eq!(
+        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) },
+        0
+    );
+    let listener = std::os::unix::net::UnixListener::bind(home.join("core.sock")).unwrap();
+    let core = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(&mut stream)
+            .read_line(&mut line)
+            .unwrap();
+        thread::sleep(Duration::from_millis(350)); // past the hook's quick wait: it is in its journal write now
+        let reply: Response = Ok(Reply::HookDecision {
+            decision: Some(serde_json::json!({"explicit_decision":"allow_once"})),
+        });
+        writeln!(stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+    });
+    let out = run_hook(&home, "PermissionRequest");
+    core.join().unwrap();
+    drop(lock);
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        r#"{"explicit_decision":"allow_once"}"#,
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        journaled(&home).is_empty(),
+        "an answered hook left a journal file"
+    );
+}
+
 /// A decision that came after the journal file was written is printed also when the file cannot be removed.
 #[test]
 fn valid_hook_decision_is_printed_even_if_journal_cleanup_fails() {

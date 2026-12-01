@@ -160,9 +160,12 @@ pub(crate) fn exchange(
         {
             slow();
             let left = bound.saturating_duration_since(std::time::Instant::now());
-            stream
-                .set_read_timeout(Some(left.max(Duration::from_millis(1))))
-                .map_err(|e| e.to_string())?;
+            // A core that answered and closed while `slow` ran: macOS refuses the option on such a socket (EINVAL).
+            // Its answer is already here and the read below ends at once, so the old timeout is as good.
+            match stream.set_read_timeout(Some(left.max(Duration::from_millis(1)))) {
+                Err(e) if e.raw_os_error() == Some(libc::EINVAL) => {}
+                set => set.map_err(|e| e.to_string())?,
+            }
             reader.read_line(&mut line).map_err(|e| e.to_string())?;
         }
         read => {

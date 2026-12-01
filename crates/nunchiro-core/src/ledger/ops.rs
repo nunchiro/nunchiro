@@ -349,6 +349,7 @@ pub(crate) fn serve(
                         lock()?.retire_loop_cards(id)?;
                         return text(format!("Closed open loop {id}: {words}."));
                     }
+                    crate::sessions::schedules::shown_as_stored(&ask.text)?;
                     let why = Some(line(&ask.text, 300)).filter(|w| !w.is_empty());
                     lock()?.ask_loop(&session, "close", row, who.name.clone(), why)?;
                     text(format!(
@@ -385,6 +386,12 @@ pub(crate) fn serve(
                             crate::loops::words(&open)
                         ));
                     }
+                    // The yes keeps the row as the card shows it: no hidden characters in its words.
+                    for said in [Some(&ask.text), ask.who.as_ref(), ask.cites.as_ref()] {
+                        crate::sessions::schedules::shown_as_stored(
+                            said.map_or("", String::as_str),
+                        )?;
+                    }
                     lock()?.ask_loop(&session, "add", row, who.name.clone(), None)?;
                     text(format!(
                         "Asked the user to keep this open loop: {words}. Nothing is kept before their yes; the answer comes as a line in your room."
@@ -412,6 +419,8 @@ pub(crate) fn serve(
                     "{name} has no leader: a goal goes to a project's leader, and only the user adds one (the tree or Settings > Team)"
                 )
             })?;
+            // Refused, not cleaned: the card would not show hidden characters, and Send would put them in the room.
+            crate::sessions::schedules::shown_as_stored(&ask.text)?;
             let text = line(&ask.text, 2000);
             if text.is_empty() {
                 return Err("say the goal in a line".into());
@@ -1167,6 +1176,10 @@ pub(crate) fn serve(
             )?]
         }
         "learn" => {
+            // The merge card shows the lesson and its yes keeps it: no hidden characters.
+            for said in [Some(&ask.text), ask.cites.as_ref()] {
+                crate::sessions::schedules::shown_as_stored(said.map_or("", String::as_str))?;
+            }
             // A lesson is proposed by who learned it: a seat of the task (the task named or its own), or its lead.
             let task = match (&ask.id, &who.session) {
                 (None, Some(session)) => ledger

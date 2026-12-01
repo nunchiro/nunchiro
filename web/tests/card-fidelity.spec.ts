@@ -2,7 +2,7 @@
 // stored or applied: hidden tag characters and a cut task on a trigger card, lines missing from a send card, a cut rule
 // list on a yes. This spec holds the rule for every kind of owner card: ROWS has one row per kind of the API schema's
 // OwnerAsk, so a new kind fails until someone decides its row. A real core, real lead seats and the real command line;
-// no card is answered.
+// only the last test answers a card (a schedule, which sends nothing).
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -50,12 +50,7 @@ const ROWS: Record<string, Row> = {
 const LATER_MAX = 10; // may only fall
 
 /** "<kind>/<input>" to one line of why the card shows less than its yes applies. A case listed here must fail. */
-const CLAMPED = 'the card cuts the task to 3 lines until "Show all", and its yes is live before that';
-const GAPS: Record<string, string> = {
-  'schedule/break': CLAMPED,
-  'schedule/long': CLAMPED,
-  'goal/hidden': "the core keeps hidden characters in a goal's text and the card drops them, so the yes sends more than the card shows",
-};
+const GAPS: Record<string, string> = {};
 
 // Numbered words, so a cut anywhere is seen. 50 words and the full stop are 250 characters.
 const numbered = (from: number, count: number) => `${Array.from({ length: count }, (_, i) => `w${String(from + i).padStart(3, '0')}`).join(' ')}.`;
@@ -72,7 +67,8 @@ type Item = { id: string; owner: { type: string } & Record<string, unknown> };
 const dig = (v: unknown, keys: string[]) => keys.reduce<unknown>((x, k) => (x as Record<string, unknown> | undefined)?.[k], v);
 const strings = (v: unknown): string[] => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.entries(v).flat().flatMap(strings) : []);
 
-/** F2: '' when the card shows all of `s` in a block that is not clipped, or that the user can scroll; else what is wrong. */
+/** F2: '' when the card shows all of `s` in a block that is not clipped, or that the user can scroll, or that the user
+ *  must open ("Show all") before the yes can be pressed; else what is wrong. */
 async function shows(app: Page, id: string, s: string) {
   const card = app.locator(`.dw [data-item="${id}"]`);
   await expect(card).toBeVisible();
@@ -88,12 +84,18 @@ async function shows(app: Page, id: string, s: string) {
       const wide = el.scrollWidth > el.clientWidth + 1 && !scrolls(css.overflowX);
       const tall = el.scrollHeight > el.clientHeight + 1 && !scrolls(css.overflowY);
       if (!wide && !tall) return '';
+      // A cut text whose yes waits for "Show all" is opened and read again below.
+      if (root.querySelector('.b.y')?.getAttribute('aria-disabled') === 'true') return 'cut';
       return `<${el.tagName.toLowerCase()} class="${el.className}"> is clipped: ${el.scrollWidth}x${el.scrollHeight} of text in ${el.clientWidth}x${el.clientHeight}, overflow ${css.overflowX} ${css.overflowY}`;
     }, s);
   // A new proposal replaces the card before it: the card may still draw the earlier words.
   let why = await look();
-  for (const end = Date.now() + 5_000; why && Date.now() < end; why = await look()) await app.waitForTimeout(200);
-  return why;
+  for (const end = Date.now() + 5_000; why && why !== 'cut' && Date.now() < end; why = await look()) await app.waitForTimeout(200);
+  if (why !== 'cut') return why;
+  // A card may cut a text while its yes cannot be pressed: the whole text is in the card once it can.
+  await card.locator('[aria-expanded="false"]').click();
+  await expect(card.locator('.b.y')).not.toHaveAttribute('aria-disabled', 'true');
+  return look();
 }
 
 /** One kind, the three inputs in turn: raise it as the seat, then F1 and F2 on the card the core made of it. */
@@ -130,7 +132,7 @@ async function drive(app: Page, core: Core, token: string, alpha: string, kind: 
   expect(cards, `${kind}: the core refused all three inputs, so no card was checked`).toBeGreaterThan(0);
 }
 
-/** The window with a Home lead (Chief), a project lead (Main) and a teammate (Helper): `seat` is open, Decisions shows, and each of the seat's kinds is driven. */
+/** The window with a Home lead (Chief), a project lead (Main) and a teammate (Helper): `seat` is open and Decisions shows. */
 async function scene(app: Page, core: Core, seat: Seat) {
   tokenClaude(core);
   const alpha = repo(core, 'alpha');
@@ -142,6 +144,11 @@ async function scene(app: Page, core: Core, seat: Seat) {
   await openWindow(app, {}, core);
   const token = await tokenOf(core, await openSeat(app, core, seat));
   await app.locator('#icon-decisions').click();
+  return { token, alpha };
+}
+/** Every kind the seat raises, driven in turn. */
+async function driven(app: Page, core: Core, seat: Seat) {
+  const { token, alpha } = await scene(app, core, seat);
   for (const [kind, row] of Object.entries(ROWS)) if ('seat' in row && row.seat === seat) await drive(app, core, token, alpha, kind, row);
 }
 
@@ -157,10 +164,59 @@ test('card_fidelity_kinds: every kind of owner card has a row, and the kinds not
 
 test('card_fidelity_project_lead: a trigger, a schedule and a bot offer show all of what the yes stores', async ({ app, core }) => {
   test.setTimeout(120_000);
-  await scene(app, core, 'Main');
+  await driven(app, core, 'Main');
 });
 
 test('card_fidelity_home_lead: a goal and an Outbox mail show all of what the yes sends', async ({ app, core }) => {
   test.setTimeout(120_000);
-  await scene(app, core, 'Chief');
+  await driven(app, core, 'Chief');
+});
+
+test('card_fidelity_read_first: a schedule card that cuts its task takes its yes only after "Show all", by pointer and by keyboard; a short task at once', async ({ app, core, browserName }) => {
+  test.setTimeout(120_000);
+  const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab'; // WebKit's Tab skips buttons, as Safari's does
+  const { token } = await scene(app, core, 'Main');
+  const propose = (when: string, task: string) => nunchiro({ ...core.env, NUNCHIRO_TOKEN: token }, ['schedule', 'propose', '--who', 'Helper', '--when', when, '--task', task]);
+  propose('daily 07:00', 'Run the tests.');
+  propose('daily 21:00', numbered(1, 100));
+  propose('daily 22:00', numbered(201, 100));
+  const cards = app.locator('.dw [data-schedule-card]');
+  const card = (words: string) => cards.filter({ hasText: words });
+  const yes = (words: string) => card(words).locator('.b.y');
+  const kept = path.join(core.home, 'schedules.json');
+  const stored = () => (fs.existsSync(kept) ? (JSON.parse(fs.readFileSync(kept, 'utf8')).schedules as { run: { task?: string } }[]).map((s) => s.run.task) : []);
+  // A task that fits is not cut: its yes works at once.
+  await expect(card('Run the tests.').locator('.sched-more')).toHaveCount(0);
+  await expect(yes('Run the tests.')).toBeEnabled();
+  await expect(yes('Run the tests.')).not.toHaveAttribute('aria-disabled');
+  for (const [words, by] of [['w001', 'pointer'], ['w201', 'keyboard']] as const) {
+    const more = card(words).locator('.sched-more');
+    // Not a removed or a dead button: it is there, takes focus, and says why it does nothing.
+    await expect(yes(words), by).toHaveAttribute('aria-disabled', 'true');
+    await expect(yes(words), by).toHaveAccessibleDescription('Read the whole task first');
+    if (by === 'pointer') {
+      await yes(words).click({ force: true });
+      await more.click();
+    } else {
+      // "Show all" comes before the yes in the Tab order.
+      await more.focus();
+      await app.keyboard.press(tab);
+      await expect(yes(words)).toBeFocused();
+      await app.keyboard.press('Enter');
+      await app.keyboard.press(`Shift+${tab}`);
+      await expect(more).toBeFocused();
+      await app.keyboard.press('Enter');
+    }
+    await expect(more, by).toHaveAttribute('aria-expanded', 'true');
+    await expect(yes(words), by).not.toHaveAttribute('aria-disabled');
+    await expect(yes(words), by).toHaveAccessibleDescription('');
+  }
+  // The two presses on a waiting yes stored nothing. "Show less" does not take a read task's yes back.
+  await expect(cards).toHaveCount(3);
+  expect(stored()).toEqual([]);
+  await card('w001').locator('.sched-more').click();
+  await expect(yes('w001')).not.toHaveAttribute('aria-disabled');
+  await yes('w001').click();
+  await expect(cards).toHaveCount(2);
+  await expect.poll(stored).toEqual([numbered(1, 100)]);
 });

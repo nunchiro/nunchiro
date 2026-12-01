@@ -31,6 +31,8 @@ export function ScheduleCard({ d, sessions, core, onAnswer, t }: { d: Decision; 
   const [all, setAll] = useState(false);
   // The toggle shows only for a task that does not fit its three lines.
   const [cut, setCut] = useState(false);
+  // The task the user opened with "Show all": the yes of a cut task waits for it, and a reworded task waits again.
+  const [read, setRead] = useState('');
   const words = useRef<HTMLParagraphElement>(null);
   const failed = failedRunCard(d);
   const row = useScheduleList()?.find((s) => s.id === failed?.schedule);
@@ -87,6 +89,9 @@ export function ScheduleCard({ d, sessions, core, onAnswer, t }: { d: Decision; 
   const mate = team.teammates.find((m) => m.id === ask.run.teammate);
   const level = failed ? undefined : levelOf(ask.run, mate);
   const asker = failed ? undefined : sessions.find((s) => s.id === d.session_id); // a failed run's `session_id` is its schedule's id
+  // A cut task is not read yet, and the yes stores or runs all of it. aria-disabled, not disabled: the button keeps its
+  // focus and its tooltip, which says why it does nothing. A failed run's card cuts a reason, which its yes does not apply.
+  const readFirst = !failed && cut && !all && read !== task ? t('schedule.card.readFirst') : undefined;
   return (
     <div className="deccard hosted mcard rcard" role="group" aria-label={`${title}: ${plain(ask.line)}`} data-item={d.id} data-schedule-card={ask.change}>
       <div className="mc-head">
@@ -117,7 +122,7 @@ export function ScheduleCard({ d, sessions, core, onAnswer, t }: { d: Decision; 
         </p>
       )}
       {task && (cut || all) && (
-        <button type="button" className="sched-more" aria-expanded={all} onClick={() => setAll(!all)}>
+        <button type="button" className="sched-more" aria-expanded={all} onClick={() => (setRead(task), setAll(!all))}>
           {t(all ? 'schedule.card.showLess' : 'schedule.card.showAll')}
         </button>
       )}
@@ -136,7 +141,7 @@ export function ScheduleCard({ d, sessions, core, onAnswer, t }: { d: Decision; 
           </>
         ) : (
           <>
-            <button type="button" className="b y" data-act={ask.change} disabled={busy} onClick={() => void send({ type: 'allow_once' })}>
+            <button type="button" className="b y" data-act={ask.change} disabled={busy} aria-disabled={!!readFirst || undefined} aria-description={readFirst} data-tip={readFirst} onClick={() => !readFirst && void send({ type: 'allow_once' })}>
               {ask.change === 'failed' ? t('look8.card.runAgain') : t(`schedule.card.${ask.change}` as Key)}
             </button>
             <button type="button" className="b" data-act={failed ? 'dismiss' : 'not-now'} disabled={busy} onClick={() => void send({ type: 'deny' })}>

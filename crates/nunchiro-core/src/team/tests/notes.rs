@@ -512,6 +512,13 @@ fn an_agents_roadmap_goes_through_a_card() {
     let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
     ticking(&reg, || {
         let coord = plain_coordinator(&reg, &home, &proj);
+        // A roadmap with hidden characters is refused: the card would not show them, and the yes would store them.
+        let hidden = text(crate::ledger::dispatch(
+            &reg,
+            Some(&caller(&reg, &coord)),
+            ask("roadmap", "1. Search box\u{E0069}", None),
+        ));
+        assert!(hidden.unwrap_err().contains("hidden characters"));
         let said = text(crate::ledger::dispatch(
             &reg,
             Some(&caller(&reg, &coord)),
@@ -585,6 +592,12 @@ fn design_first_holds_seats_until_the_user_approves() {
         assert!(
             notes::exists(&proj),
             "asking to design first starts the notes"
+        );
+        // A question with hidden characters is refused, not asked: the card would not show them.
+        assert!(
+            design_ask("Values too?\u{E0069}")
+                .unwrap_err()
+                .contains("hidden characters")
         );
         // No seat of the place starts meanwhile.
         let start = crate::api::StartSession {

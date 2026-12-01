@@ -270,6 +270,18 @@ fn home_view_digest_goal_card_and_read_only_reach() {
         )["Err"]
             .is_string()
     );
+    // A goal with hidden characters is refused with the reason, as a proposed task is: the card would not show them,
+    // and Send would put them in the project's room. A goal of visible text is stored as before (below).
+    let hidden = task(
+        &chief_t,
+        json!({"operation":"goal","text":"Fix it.\u{E0069}","project":alpha}),
+    );
+    assert!(
+        hidden["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("hidden characters the card would not show")),
+        "{hidden}"
+    );
     // Security look 11-17: a yes that cannot write the goal into the room (a full room here) refuses and leaves the
     // card waiting; Not now on it still works.
     let log = {

@@ -74,6 +74,7 @@ declare module '../index' {
     'schedule.card.remove': true;
     'schedule.card.showAll': true;
     'schedule.card.showLess': true;
+    'schedule.card.readFirst': true;
     'schedule.card.askedBy': true;
     'schedule.card.onCard': true;
     // Ticket 1002 lane 3: a skipped run, the run log (lane 4 shows it), the paused row's button, the Home brief line.
@@ -157,6 +158,7 @@ export const en = {
   'schedule.card.remove': "Remove",
   'schedule.card.showAll': "Show all",
   'schedule.card.showLess': "Show less",
+  'schedule.card.readFirst': "Read the whole task first",
   'schedule.card.askedBy': "asked by {name}",
   'schedule.card.onCard': "Answer it on its card in Decisions",
   'schedule.result.skipped': "skipped",

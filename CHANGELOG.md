@@ -2,6 +2,13 @@
 
 What changed for people who use Nunchiro. Newest first. Nunchiro is in development; expect breaking changes.
 
+## 2026-12-01
+
+- A card shows all of what your yes applies. A schedule card that cuts a long task keeps its Add button off until you
+  press "Show all" (the button says "Read the whole task first"). When an agent proposes a goal, an open loop, a
+  lesson, a roadmap or a design question with hidden characters, Nunchiro refuses it and tells the agent why, so no
+  card carries text that you cannot see.
+
 ## 0.1.0
 
 The first pre-release of Nunchiro, a Mac app for working with coding agents. Expect breaking changes between versions.

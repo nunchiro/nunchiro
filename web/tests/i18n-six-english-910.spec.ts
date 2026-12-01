@@ -50,10 +50,9 @@ const KEEP = new Set(
     // macOS sound names
     'Glass', 'Ping', 'Basso', 'Blow', 'Bottle', 'Frog', 'Funk', 'Hero', 'Morse', 'Pop', 'Purr', 'Sosumi', 'Submarine', 'Tink',
     'SOUL', // a product concept name (the bot's SOUL file)
-    'WebKit', 'Agent', 'Client', 'Protocol', // product and protocol names: WebKit and the Agent Client Protocol
+    'WebKit', // the browser engine's product name
     'Web', // ja and zh write Web in Latin (スマートフォンと Web)
     'Issue', // GitHub's feature name, kept in Latin elsewhere in the ja and zh-Hant catalogues
-    'add', // a word inside the literal command claude mcp add
     // the fixtures' own names (project, session, agent)
     'demo', 'alpha', 'beta', 'claude', 'codex', 'shell', 'main', 'src', 'login', 'http',
   ].map((w) => w.toLowerCase()),
@@ -89,8 +88,10 @@ function english(lang: L, lines: string[]): string[] {
   const mine = own(lang);
   const latin = ['es', 'fr', 'pt'].includes(lang);
   const out: string[] = [];
-  for (const text of lines) {
-    const from = text.trim().slice(0, 60);
+  for (const line of lines) {
+    const from = line.trim().slice(0, 60);
+    // Exact names and commands that stay in Latin; stripped whole so their common words (Agent, add) stay English elsewhere.
+    const text = line.replace(/Agent Client Protocol|claude mcp add/g, ' ');
     for (const tok of text.split(/\s+/)) {
       const k = tok.replace(/^[^A-Za-z]+|[^\w]+$/g, '');
       if (KEYS.has(k)) out.push(`${k} (${from})`);

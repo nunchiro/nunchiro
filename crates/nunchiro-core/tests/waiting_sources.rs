@@ -341,7 +341,35 @@ fn text_the_agent_only_shows_is_no_dialog() {
         ["No,", "exit"].join(" "),
         ["Yes, I trust", "this folder"].join(" "),
     );
-    let frames: [(&str, AgentKind, Vec<String>); 6] = [
+    let short = rule(64);
+    let frames: [(&str, AgentKind, Vec<String>); 7] = [
+        (
+            // A lead's own words at the end of its turn: it tells the user that a worker waits on a trust screen
+            // (seen on a real lead: read as blocked, a "dialog" item with no choices). The helper's turn still
+            // runs; what counts here is that nothing is read, filed or held.
+            "prose",
+            AgentKind::Claude,
+            vec![
+                "\u{23fa} The review has not started yet. The Reviewer (Codex) waits on".into(),
+                "  a folder-trust screen, and only you can answer that screen.".into(),
+                "".into(),
+                format!("  \u{2192} What the screen asks. It asks \"{trust}\" for the"),
+                "  worktree repo/mod, and it saves your answer.".into(),
+                "".into(),
+                "  \u{2192} Your choices. Choose \"1. Trust and continue\" in the Reviewer".into(),
+                "  session, and the review starts. Choose \"2. Quit\", and there".into(),
+                "  is no review.".into(),
+                "".into(),
+                "  Do you want to trust the folder for the Reviewer session?".into(),
+                "".into(),
+                "\u{273b} Worked for 7s".into(),
+                "".into(),
+                short.clone(),
+                "\u{276f} ".into(),
+                short,
+                "  \u{23f5}\u{23f5} bypass permissions on (shift+tab to cycle) \u{b7} \u{2190} 2 agents".into(),
+            ],
+        ),
         (
             // A test's source in tool output: the words of Codex's trust question in one line of code.
             "trust-source",

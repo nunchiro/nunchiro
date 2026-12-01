@@ -190,6 +190,10 @@ test2('N13-S2-3: Send while a hook permission waits answers nothing; the text is
   append(s.file, rec.user('run it'), rec.use('b1', 'Bash', { command: 'make deploy' }));
   cc.ask(s.id, 'Bash', { command: 'make deploy' });
   await expect(strip(page)).toHaveCount(1);
+  // The core files the drawn dialog first and, ms later, the hook's ask under a new id: take the id once the hook's is on the strip.
+  const hookId = () => cc.pending().find((d) => (d as { sources?: string[] }).sources?.includes('hook'))?.id;
+  await expect.poll(hookId).toBeTruthy();
+  await expect(strip(page)).toHaveAttribute('data-item', hookId()!);
   const item = await strip(page).getAttribute('data-item');
   const box = page.locator('#composer');
   await expect(box).toHaveAttribute('placeholder', /^Answer its question first\. A message you send now waits until you answer\./); // ticket 1030 adds the Shift+Tab hint

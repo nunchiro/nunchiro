@@ -109,21 +109,27 @@ fn a_shell_seat_with_a_stopped_job_is_not_stuck_and_takes_its_send() {
     let id = core.start(&launch).unwrap().id;
     launch.committed = true;
     let pid = core.entries[&id].pty.as_ref().unwrap().pid();
+    let signal_kids = |pid: u32, sig: libc::c_int| {
+        let mut kids = [0 as libc::pid_t; 4];
+        let size = std::mem::size_of_val(&kids) as libc::c_int;
+        let n = unsafe { libc::proc_listchildpids(pid as i32, kids.as_mut_ptr().cast(), size) };
+        for &k in kids.iter().take(n.max(0) as usize).filter(|&&k| k > 0) {
+            unsafe { libc::kill(k, sig) };
+        }
+    };
     // Ends the stopped job also when an assert fails.
-    struct End(u32);
-    impl Drop for End {
+    struct End<F: Fn(u32, libc::c_int)>(u32, F);
+    impl<F: Fn(u32, libc::c_int)> Drop for End<F> {
         fn drop(&mut self) {
-            let mut kids = [0 as libc::pid_t; 4];
-            let size = std::mem::size_of_val(&kids) as libc::c_int;
-            let n =
-                unsafe { libc::proc_listchildpids(self.0 as i32, kids.as_mut_ptr().cast(), size) };
-            for &k in kids.iter().take(n.max(0) as usize).filter(|&&k| k > 0) {
-                unsafe { libc::kill(k, libc::SIGKILL) };
-            }
+            (self.1)(self.0, libc::SIGKILL);
         }
     }
-    let _end = End(pid);
-    wait_for("the job is stopped", &mut || crate::peer::stopped(pid));
+    let _end = End(pid, signal_kids);
+    // Darwin can drop a SIGSTOP that reaches a child just after its exec (holder/stopped_tests.rs): sent again.
+    wait_for("the job is stopped", &mut || {
+        signal_kids(pid, libc::SIGSTOP);
+        crate::peer::stopped(pid)
+    });
     assert!(
         !core.seat_stuck(&id),
         "a Shell seat with a stopped job read as stuck"

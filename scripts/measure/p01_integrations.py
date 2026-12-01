@@ -299,6 +299,11 @@ def setup_repo(c):
         (c.dir / f"gh-{name}").write_text(json.dumps(text))
     (c.bin_dir / "gh").write_text(GH_SHIM.format(d=c.dir, pr=PR_URL))
     (c.bin_dir / "gh").chmod(0o700)
+    # The fake glab beside it, so no check (X1 included) can ever reach a real glab; X1-gitlab reads it.
+    (c.dir / "glab-issues").write_text(json.dumps([GL_ISSUE]))
+    (c.dir / "glab-issue").write_text(json.dumps({**GL_ISSUE, "Notes": GL_NOTES}))
+    (c.bin_dir / "glab").write_text(GLAB_SHIM.format(d=c.dir, p=GL_PATH))
+    (c.bin_dir / "glab").chmod(0o700)
     bare, project = c.user / "origin.git", c.user / "app"
     git(c.user, "init", "-q", "--bare", "-b", "main", str(bare))
     project.mkdir()
@@ -381,11 +386,8 @@ def x1(c, ctx):
 
 
 def x1_gitlab(c, _ctx):
-    """The second issue source: a project whose origin is GitLab lists and opens its issues through the fake glab."""
-    (c.dir / "glab-issues").write_text(json.dumps([GL_ISSUE]))
-    (c.dir / "glab-issue").write_text(json.dumps({**GL_ISSUE, "Notes": GL_NOTES}))
-    (c.bin_dir / "glab").write_text(GLAB_SHIM.format(d=c.dir, p=GL_PATH))
-    (c.bin_dir / "glab").chmod(0o700)
+    """The second issue source: a project whose origin is GitLab lists and opens its issues through the fake glab
+    (written by setup_repo)."""
     project = c.user / "gl-app"
     project.mkdir()
     git(project, "init", "-q", "-b", "main")
@@ -398,15 +400,23 @@ def x1_gitlab(c, _ctx):
     log = c.file("glab-runs")
     listed, opened = runs(log, "issue|list"), runs(log, "issue|view")
     mine = [i for i in issues if i.get("source") == "gitlab"]
-    good = (any(i["url"] == GL_ISSUE_URL for i in mine) and listed and opened and issue.get("number") == 7
-            and issue.get("project") == str(project))
-    shown = issue and f"issue #{issue.get('number')} opened with {len(issue.get('comments', []))} comment(s), its " \
-                      f"project {issue.get('project')}"
-    return good, (f"Issues tab: GitLab {['%s#%s' % (i['repo'], i['number']) for i in mine]} beside "
+    # Only the user notes, oldest first: the system note must be filtered out by the core.
+    notes = [{"at": n["created_at"], "who": n["author"]["username"], "text": n["body"]}
+             for n in GL_NOTES if not n["system"]]
+    gh_asked = [l for l in c.file("gh-runs").splitlines() if GL_PATH in l]
+    good = (any(i["url"] == GL_ISSUE_URL and i["title"] == GL_ISSUE["title"] for i in mine) and listed and opened
+            and issue.get("number") == 7 and issue.get("title") == GL_ISSUE["title"]
+            and issue.get("comments") == notes and issue.get("project") == str(project) and not gh_asked)
+    shown = issue and (f"issue #{issue.get('number')} {issue.get('title')!r} opened with comments "
+                       f"{[(n.get('who'), n.get('text')) for n in issue.get('comments', [])]}, its project "
+                       f"{issue.get('project')}")
+    return good, (f"not a rubric row; feeds sources: Issues tab: GitLab "
+                  f"{['%s#%s %r' % (i['repo'], i['number'], i['title']) for i in mine]} beside "
                   f"{len(issues) - len(mine)} GitHub; {shown or 'pr_view refused: %s' % str(viewed)[:200]}; glab ran "
-                  f"{(listed or ['no issue list'])[-1].rstrip('|')} and {(opened or ['no issue view'])[-1].rstrip('|')}. Limits: a "
-                  f"fake glab (fixed GitLab issue JSON, signed in to gitlab.com in its auth status), no network, no real "
-                  f"GitLab account: it proves Nunchiro drives glab and shows its answers")
+                  f"{(listed or ['no issue list'])[-1].rstrip('|')} and "
+                  f"{(opened or ['no issue view'])[-1].rstrip('|')}; gh lines naming {GL_PATH}: {len(gh_asked)}. "
+                  f"Limits: a fake glab (fixed GitLab issue JSON, signed in to gitlab.com in its auth status), no "
+                  f"network, no real GitLab account: it proves Nunchiro drives glab and shows its answers")
 
 
 def m2(c, _ctx):

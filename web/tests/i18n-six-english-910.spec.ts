@@ -49,6 +49,11 @@ const KEEP = new Set(
     'Light', 'Dark', 'Catppuccin', 'Latte', 'Solarized', 'Color', 'Schemes',
     // macOS sound names
     'Glass', 'Ping', 'Basso', 'Blow', 'Bottle', 'Frog', 'Funk', 'Hero', 'Morse', 'Pop', 'Purr', 'Sosumi', 'Submarine', 'Tink',
+    'SOUL', // a product concept name (the bot's SOUL file)
+    'WebKit', 'Agent', 'Client', 'Protocol', // product and protocol names: WebKit and the Agent Client Protocol
+    'Web', // ja and zh write Web in Latin (スマートフォンと Web)
+    'Issue', // GitHub's feature name, kept in Latin elsewhere in the ja and zh-Hant catalogues
+    'add', // a word inside the literal command claude mcp add
     // the fixtures' own names (project, session, agent)
     'demo', 'alpha', 'beta', 'claude', 'codex', 'shell', 'main', 'src', 'login', 'http',
   ].map((w) => w.toLowerCase()),

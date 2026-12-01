@@ -352,7 +352,8 @@ test('row_menu_items_in_korean', async ({ app, core }) => {
   await app.locator('.row.wt2', { hasText: 'calm' }).first().click({ button: 'right' });
   const items = await app.getByRole('menu').getByRole('menuitem').allTextContents();
   expect(items.length).toBeGreaterThan(3);
-  expect(items.filter((x) => /[A-Za-z]{4,}/.test(x.replace(/Diff|F2|⌘|⌃|⇧/g, '')))).toEqual([]);
+  // demo is the fixture's project name, which the app puts into {project}; it is not English left in the line.
+  expect(items.filter((x) => /[A-Za-z]{4,}/.test(x.replace(/Diff|F2|⌘|⌃|⇧/g, '').replace(/\bdemo\b/g, '')))).toEqual([]);
 });
 
 // Look 1117 v3 (C): a row menu stayed open on top of the Settings dialog; a dialog taking the focus ends it.

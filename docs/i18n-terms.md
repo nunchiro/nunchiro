@@ -101,6 +101,7 @@ not `« »` or ASCII `"`), except a quoted literal such as `".."`. Portuguese ca
 `Configurações`; `Ajustes do Sistema` (and its `Ajustes` button) is Apple's name for macOS System Settings.
 French UI lines say `vous`; a prompt Nunchiro sends to an agent, and an example of what the user types to
 one, keep `tu`. `tests/i18n-glossary-terms.spec.ts` counts each old term and lists the keys kept with a reason.
+Names that stay in Latin on a translated screen (product, protocol and key names, units, literal command words) are the `KEEP` list in `web/tests/i18n-six-english-910.spec.ts`, each with its reason; add a new kept name there.
 
 Each locale has the exact English key set, including both `.one` and `.other` entries.
 Korean, Japanese and Chinese do not inflect count nouns; both entries express the count.

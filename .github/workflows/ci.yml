@@ -19,9 +19,10 @@ name: CI
 
 on:
   pull_request:
-    # The default three, plus the two that make a pull request ready. Removing the label or auto-merge starts no run:
-    # the head that last passed stays tested.
-    types: [opened, synchronize, reopened, auto_merge_enabled, labeled]
+    # The default three, plus a new label: the `ready-ci` label is the one thing that makes a pull request ready. Turning
+    # auto-merge on or off starts no run and cancels none, and removing a label starts none: the head that last passed
+    # stays tested.
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
     types: [checks_requested]
   push:
@@ -30,7 +31,8 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older run, and so does the run that starts when it becomes ready; merge-queue and main runs are never cancelled (T3 Code ci.yml:12-14).
+# A new push to a pull request cancels its older run, and so does the run a new label starts (the `ready-ci` label makes
+# it ready; auto-merge starts no run, so it cancels none); merge-queue and main runs are never cancelled (T3 Code ci.yml:12-14).
 # The group of a main run is its commit: in one group per branch GitHub keeps one waiting run and cancels the one that
 # waited before it, so two landings during a run would leave a main tip untested.
 concurrency:
@@ -61,6 +63,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+      # The message that lands: a merge-queue run's HEAD is the entry's own squash commit (the pull request's title and
+      # body), so a title or body edited after the last pull-request run is checked here. A hit fails lint and so
+      # `gate`, and the entry leaves the queue.
+      - name: Landing commit message (scripts/check-messages.sh)
+        if: github.event_name == 'merge_group'
+        run: |
+          git log -1 --format=%B > "$RUNNER_TEMP/landing-message"
+          scripts/check-messages.sh "$RUNNER_TEMP/landing-message"
       # Leaked secrets in the new commits: a pull request's own commits (its checkout is the merge commit, HEAD^ the
       # base), the squash commit of a merge-queue run, or every commit a push to main added. gitleaks with the default
       # rules and the allowlist in .gitleaks.toml (ci-guard holds changes to it for review); --redact prints rule, file,
@@ -121,6 +131,26 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 75
     steps:
+      # GitHub does not cancel a merge-queue run whose entry was removed or rebuilt, and its macOS jobs keep taking the
+      # free plan's 5 runners. Only "no such ref" seen twice, 10 s apart, stops the job; found, a network error (128), a
+      # server that sends nothing for 30 s (git's own low-speed abort, also 128, and its helper ends with it) or a ref of
+      # another shape goes on as before, so a network fault cannot turn a live entry red here.
+      - name: Stop when this queue entry is gone
+        if: github.event_name == 'merge_group'
+        run: |
+          case "$GITHUB_REF" in refs/heads/gh-readonly-queue/*) ;; *) exit 0 ;; esac
+          gone=0
+          for try in 1 2; do
+            rc=0
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            [ "$rc" = 2 ] || break
+            gone=$((gone + 1))
+            [ "$try" = 2 ] || sleep 10
+          done
+          if [ "$gone" = 2 ]; then
+            echo "::error::this queue entry was removed, rebuilt or already merged; its result is not used"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -164,6 +194,23 @@ jobs:
       matrix:
         partition: [1, 2]
     steps:
+      # Stops a stale merge-queue job (see rust-build).
+      - name: Stop when this queue entry is gone
+        if: github.event_name == 'merge_group'
+        run: |
+          case "$GITHUB_REF" in refs/heads/gh-readonly-queue/*) ;; *) exit 0 ;; esac
+          gone=0
+          for try in 1 2; do
+            rc=0
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            [ "$rc" = 2 ] || break
+            gone=$((gone + 1))
+            [ "$try" = 2 ] || sleep 10
+          done
+          if [ "$gone" = 2 ]; then
+            echo "::error::this queue entry was removed, rebuilt or already merged; its result is not used"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
@@ -200,6 +247,7 @@ jobs:
       docs_only: ${{ steps.docs.outputs.only }}
       web_only: ${{ steps.web.outputs.only }}
       web: ${{ steps.webtests.outputs.needed }}
+      playwright: ${{ steps.webtests.outputs.playwright }}
       ready: ${{ steps.ready.outputs.ready }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -275,15 +323,27 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
       # A pull request runs the web job (window specs and the scenario tests) without the `ready-ci` label when it changes
-      # what those tests read most: web/, scripts/ or tests/scenario/. Fails open: only exit 0 (no such change) skips.
+      # what those tests read most: web/, scripts/ or tests/scenario/, but not the three baselines only the lint job's
+      # ratchets read (excluded by name: a new baseline still starts the job, test_ci_ratchets.py reads their list).
+      # Without the label the job runs Playwright only when the window code or a file the core-set specs read changed
+      # (dead-click and overlap: their baseline and check script). Fails open: `git diff --quiet` exits 0 only when
+      # nothing changed; a change (1) or an error (128) leaves true. Merge-queue and main runs run everything.
       - id: webtests
         run: |
           needed=true
-          if [ "$EVENT" = pull_request ] && git diff --quiet "origin/$BASE...HEAD" -- web scripts tests/scenario; then needed=false; fi
+          playwright=true
+          if [ "$EVENT" = pull_request ]; then
+            if git diff --quiet "origin/$BASE...HEAD" -- web scripts tests/scenario \
+              ':(exclude)scripts/file-sizes.baseline' ':(exclude)scripts/fn-sizes.baseline' ':(exclude)scripts/test-deadlines.baseline'; then needed=false; fi
+            if [ "$READY" != true ] && git diff --quiet "origin/$BASE...HEAD" -- web \
+              scripts/dead-click.baseline scripts/dead-click-check.sh scripts/overlap.baseline scripts/overlap-check.sh; then playwright=false; fi
+          fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
+          echo "playwright=$playwright" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
+          READY: ${{ contains(github.event.pull_request.labels.*.name, 'ready-ci') }}
       # Main and merge-queue runs are always ready; a pull request only with the `ready-ci` label. The event's pull request
       # is read as it is now, so a later push to a labelled pull request runs the full set too.
       - id: ready
@@ -298,6 +358,23 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
+      # Stops a stale merge-queue job (see rust-build).
+      - name: Stop when this queue entry is gone
+        if: github.event_name == 'merge_group'
+        run: |
+          case "$GITHUB_REF" in refs/heads/gh-readonly-queue/*) ;; *) exit 0 ;; esac
+          gone=0
+          for try in 1 2; do
+            rc=0
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            [ "$rc" = 2 ] || break
+            gone=$((gone + 1))
+            [ "$try" = 2 ] || sleep 10
+          done
+          if [ "$gone" = 2 ]; then
+            echo "::error::this queue entry was removed, rebuilt or already merged; its result is not used"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -315,7 +392,9 @@ jobs:
       - run: cargo fetch --locked && cargo fetch --locked --manifest-path app/src-tauri/Cargo.toml
       - run: scripts/check-app.sh
 
-  # cli docs, the Python scenario suite and the Playwright core set: all three need the core binary.
+  # cli docs, the Python scenario suite and the Playwright core set: all three need the core binary. A pull request
+  # without the `ready-ci` label that changes no window code (`changes` output `playwright` false) skips Playwright and
+  # builds the core with the command Playwright's global setup runs (web/tests/global-setup.ts).
   web:
     needs: changes
     if: >-
@@ -324,6 +403,23 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
+      # Stops a stale merge-queue job (see rust-build).
+      - name: Stop when this queue entry is gone
+        if: github.event_name == 'merge_group'
+        run: |
+          case "$GITHUB_REF" in refs/heads/gh-readonly-queue/*) ;; *) exit 0 ;; esac
+          gone=0
+          for try in 1 2; do
+            rc=0
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            [ "$rc" = 2 ] || break
+            gone=$((gone + 1))
+            [ "$try" = 2 ] || sleep 10
+          done
+          if [ "$gone" = 2 ]; then
+            echo "::error::this queue entry was removed, rebuilt or already merged; its result is not used"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -338,16 +434,24 @@ jobs:
       - run: scripts/setup-worktree.sh
       - run: git config --global user.name ci && git config --global user.email ci@localhost
       # Playwright first: its global setup compiles the core from this checkout (with the fixture web/dist it embeds), and
-      # check-cli-docs reads --help from that binary instead of compiling the core a second time.
+      # check-cli-docs reads --help from that binary instead of compiling the core a second time. When Playwright is
+      # skipped, the build step below makes the same binary.
       - id: pw
+        if: needs.changes.outputs.playwright != 'false'
         run: echo "version=$(cd web && pnpm exec playwright --version)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: needs.changes.outputs.playwright != 'false'
         with:
           path: ~/Library/Caches/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
       - run: pnpm exec playwright install chromium
+        if: needs.changes.outputs.playwright != 'false'
         working-directory: web
       - run: .github/scripts/web-core.sh
+        if: needs.changes.outputs.playwright != 'false'
+      # Without Playwright nothing has built the core yet; CI sets no CARGO_TARGET_DIR, so it lands at target/debug.
+      - run: cargo build -q -p nunchiro
+        if: needs.changes.outputs.playwright == 'false'
       - run: scripts/check-cli-docs.sh
         env:
           NUNCHIRO_BIN: target/debug/nunchiro

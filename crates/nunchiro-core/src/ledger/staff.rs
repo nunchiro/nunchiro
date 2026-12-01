@@ -150,19 +150,12 @@ pub(crate) fn staff_plan(
             project: task.place.clone(),
             worktree: false,
             label: crate::roles::seat_name(&role.name, &task.title),
-            // A role that does not write starts read-only (`roles::read_only_args`); only so does its seat count as
-            // read-only under one writer per task.
-            args: match (role.kind, role.writes) {
-                (kind, false) => crate::roles::read_only_args(kind),
-                // The project's grant, not the role's: where the user said so, a seat that writes edits
-                // files without asking (commands still ask). Never more than that from here.
-                (crate::api::AgentKind::Claude, true)
-                    if ledger.place(&task.place).seats == "edits" =>
-                {
-                    vec!["--permission-mode".into(), "acceptEdits".into()]
-                }
-                _ => vec![],
-            },
+            args: seat_args(
+                role.kind,
+                role.writes,
+                ledger.place(&task.place).seats == "edits",
+                crate::home_lock::in_home(home, &task.place),
+            ),
             model,
             effort,
             resume: None,
@@ -171,6 +164,37 @@ pub(crate) fn staff_plan(
         level,
         why,
     })
+}
+
+/// The launch args of a seat the core staffs. A role that does not write starts read-only (`roles::read_only_args`);
+/// only so does its seat count as read-only under one writer per task. The project's grant, not the role's: where the
+/// user said so (`edits`), a Claude seat that writes edits files without asking (commands still ask); every other
+/// Claude seat is manual, named, so Claude's own default mode never decides. Outside Home a seat starts with no MCP
+/// server of the owner's (`NO_MCP_ARG`); in Home the seat lock decides both and refuses these flags (owner decision E1).
+pub(crate) fn seat_args(
+    kind: crate::api::AgentKind,
+    writes: bool,
+    edits: bool,
+    in_home: bool,
+) -> Vec<String> {
+    use crate::api::AgentKind::{Claude, Codex};
+    let mut args = if writes {
+        vec![]
+    } else {
+        crate::roles::read_only_args(kind)
+    };
+    let mode = if writes && edits {
+        "acceptEdits"
+    } else {
+        "manual"
+    };
+    if kind == Claude && (!in_home || writes && edits) {
+        args.extend(["--permission-mode".into(), mode.into()]);
+    }
+    if matches!(kind, Claude | Codex) && !in_home {
+        args.push(crate::api::NO_MCP_ARG.into());
+    }
+    args
 }
 
 /// The worktree a seat of `task` starts in: the named one (a worktree of the task), its only one, or none.

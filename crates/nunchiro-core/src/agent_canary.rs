@@ -24,7 +24,9 @@ pub(crate) use delivery::{
 mod turn;
 pub(crate) use turn::{turn_folder, watch as turn_watch};
 #[cfg(test)]
-pub(crate) use {delivery::opt_in, turn::room as turn_room, turn::turn_now};
+pub(crate) use {
+    delivery::opt_in, turn::room as turn_room, turn::start as turn_start, turn::turn_now,
+};
 
 const FILE: &str = "agent-canary.json";
 const READ_MAX: u64 = 64 << 10;

@@ -261,7 +261,7 @@ fn turn_in(
 }
 
 /// The turn's start: the lightest level as launch arguments only (as the team's Light level picks it).
-fn start(kind: AgentKind, dir: &Path, label: &str) -> StartSession {
+pub(crate) fn start(kind: AgentKind, dir: &Path, label: &str) -> StartSession {
     let (model, effort, args) = match kind {
         // No tools, no MCP server or claude.ai connector of the owner's (strict with no config), and an explicit Ask
         // mode so the owner's stored Full access never reaches this unattended turn.
@@ -278,11 +278,13 @@ fn start(kind: AgentKind, dir: &Path, label: &str) -> StartSession {
             .map(String::from)
             .to_vec(),
         ),
-        // The folder is trusted for this run only (a `-c` override, never written to Codex's config).
+        // The folder is trusted for this run only (a `-c` override, never written to Codex's config); no MCP server of
+        // the owner's (`NO_MCP_ARG`, turned off by name in `prepare`).
         _ => (
             None,
             Some("low"),
             vec![
+                crate::api::NO_MCP_ARG.into(),
                 "--sandbox".into(),
                 "read-only".into(),
                 "-c".into(),

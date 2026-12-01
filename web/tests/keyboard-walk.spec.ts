@@ -1,4 +1,4 @@
-// Accessibility check "every main screen works with the keyboard only": one walk each of chat, the Board and Home. After
+// Accessibility check "every main screen works with the keyboard only": one walk each of chat, the Board, Home and Bots. After
 // the page loads, the only input is keyboard.press and keyboard.type: a key the product binds, arrows, Tab, Enter and
 // Escape, else a hint label (the prefix, f, then the letters on the control). The page counts every pointer event and
 // each walk ends on a count of 0; the last test reads this file for a call that would use the pointer or set focus.
@@ -190,11 +190,65 @@ test('keyboard_walk_home: the Home lead opens from the tree, its Team view by a 
   expect(await pointer(app)).toBe(0);
 });
 
-test('keyboard_walk_source: this file names no call that uses the pointer or sets focus, and no helper that clicks', () => {
+test('keyboard_walk_bots: the Bots view opens from the palette, Tab reaches a bot, Enter opens its page, its SOUL is edited and saved, the back button and Escape leave', async ({ app, core, browserName }) => {
+  core.shell(core.project('alpha'), 'a1');
+  mates(core, [
+    { id: 'mate-chief', name: 'Chief', lead: true },
+    { id: 'mate-inbox', name: 'Inbox' },
+  ]);
+  await countPointer(app);
+  await openWindow(app, {}, core);
+  const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab'; // as in the Board walk
+
+  // T1: the palette by its key, the command by its name, Enter.
+  await app.keyboard.press('Meta+KeyK');
+  const search = app.getByRole('combobox', { name: 'Command palette search' });
+  await expect(search).toBeFocused();
+  await app.keyboard.type('Open Bots');
+  await expect(search).toHaveValue('Open Bots');
+  await expect(app.getByRole('option', { selected: true })).toContainText('Open Bots');
+  await app.keyboard.press('Enter');
+  const view = app.getByRole('dialog', { name: 'Bots' });
+  await expect(view.locator('.bot-row')).toHaveCount(2);
+
+  // T2: Tab to the second bot's row.
+  await pressUntil(app, tab, '.bot-row[data-bot="mate-inbox"]');
+
+  // T3: Enter opens the bot's page.
+  await app.keyboard.press('Enter');
+  const bot = view.locator('[data-bot-page="mate-inbox"]');
+  await expect(bot.locator('h2')).toContainText('Inbox');
+
+  // T4: its SOUL, the page's own field: Tab to Edit, Enter, the field takes the typing, Tab to Save, Enter.
+  await expect(bot.locator('[data-soul-edit]')).toBeVisible(); // it shows once the page has read the SOUL
+  await pressUntil(app, tab, '[data-soul-edit]');
+  await app.keyboard.press('Enter');
+  const soul = bot.locator('[data-bot-soul] textarea');
+  await expect(soul).toBeFocused();
+  await app.keyboard.type('walk soul');
+  await expect(soul).toHaveValue(/walk soul/);
+  await pressUntil(app, tab, '[data-bot-soul] button[type="submit"]');
+  await app.keyboard.press('Enter');
+  await expect(soul).toHaveCount(0);
+  await expect(bot.locator('pre.bot-soul')).toContainText('walk soul');
+
+  // T5: back to every bot by the page's back button, then Escape closes the view.
+  await pressUntil(app, tab, '.bot-back');
+  await app.keyboard.press('Enter');
+  await expect(bot).toHaveCount(0);
+  await expect(view.locator('.bot-row')).toHaveCount(2);
+  await app.keyboard.press('Escape');
+  await expect(app.locator('.ovl')).toHaveCount(0);
+  expect(await pointer(app)).toBe(0);
+});
+
+test('keyboard_walk_source: this file names no call that uses the pointer or sets focus, no helper that clicks, and no key press sent to a locator', () => {
   const source = fs.readFileSync(path.join(REPO, 'web/tests/keyboard-walk.spec.ts'), 'utf8');
   // Built from parts so this file does not contain the names it hunts for.
   const calls = ['click', 'dblclick', 'hover', 'tap', 'focus', 'fill', 'check', 'selectOption', 'dragTo'].map((n) => `.${n}(`);
   const helpers = [...['Chat', 'Seat', 'Team', 'Board'].map((n) => `open${n}`), `show${'Composer'}`];
   const banned = [...calls, `.${'mouse'}`, `dispatch${'Event'}`, ...helpers];
   expect(banned.filter((b) => source.includes(b))).toEqual([]);
+  // A key press sent to a locator focuses it by script first: every press and every typed word goes to the keyboard.
+  expect(source.match(/(?<!keyboard)\.(press|type|pressSequentially)\(/g)).toBeNull();
 });

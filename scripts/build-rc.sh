@@ -5,6 +5,7 @@
 # Builds into .scratch/rc/ only, with a cargo target of its own there (no binary compiled with the owner's identity is
 # reused), and prints the app path. It never installs: (~)/Applications is the owner's.
 #   build-rc.sh            builds .scratch/rc/Nunchiro RC.app, the app you start
+#   build-rc.sh --verify APP  checks a built APP's RC identity (verify below) and builds nothing
 #   build-rc.sh --publish  G2: leaves that app alone (it may be running) and puts a newer signed build in
 #                          .scratch/rc/update/; the running RC offers it in its status bar (app/src-tauri/src/rc_update.rs)
 set -eu
@@ -15,12 +16,31 @@ RC_CONF=app/src-tauri/tauri.rc.conf.json
 KEY_DIR=$HOME/.config/nunchiro-rc
 KEY=$KEY_DIR/updater.key
 die() { echo "build-rc: $*" >&2; exit 1; }
+# The identity the RC's isolation rests on: its bundle id and name (WebKit storage), the identifier compiled into the
+# window (its core home, main.rs `home_for`) and its own CLI (one found on PATH is the owner's install).
+verify() {
+  plist=$1/Contents/Info.plist
+  [ -f "$plist" ] || die "verify: no $plist"
+  v=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null) || v=
+  [ "$v" = "$RC_ID" ] || die "verify: the bundle id is ${v:-missing}, not $RC_ID"
+  v=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$plist" 2>/dev/null) || v=
+  [ "$v" = "Nunchiro RC" ] || die "verify: the bundle name is ${v:-missing}, not Nunchiro RC"
+  grep -qF -- "$RC_ID" "$1/Contents/MacOS/nunchiro-app" 2>/dev/null ||
+    die "verify: the window binary does not carry $RC_ID (built without the RC config?)"
+  [ -x "$1/Contents/MacOS/nunchiro" ] || die "verify: no CLI next to the window (Contents/MacOS/nunchiro)"
+}
 
 publish=
 case "$*" in
   "") ;;
   --publish) publish=1 ;;
-  *) die "usage: build-rc.sh [--publish]" ;;
+  "--verify "*)
+    # Checks a built app only, builds nothing. A relative path is from where the caller was, before the cd above.
+    app=${*#--verify }
+    case $app in /*) ;; *) app=$OLDPWD/$app ;; esac
+    verify "$app"
+    exit 0 ;;
+  *) die "usage: build-rc.sh [--publish | --verify APP]" ;;
 esac
 
 # Refused before anything is made: a link here could lead to (~)/Applications, where the owner's Nunchiro.app lives.
@@ -77,6 +97,7 @@ cp -R "$built" "$app"
 # The window prefers the CLI next to it; one found on PATH would be the owner's install.
 cp "$CARGO_TARGET_DIR/release/nunchiro" "$app/Contents/MacOS/nunchiro"
 scripts/local-signing.sh sign "$app" >&2
+verify "$app"
 if [ -z "$publish" ]; then
   echo "$app"
   exit 0

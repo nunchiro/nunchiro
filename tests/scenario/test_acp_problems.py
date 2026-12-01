@@ -14,8 +14,12 @@ def run(script, *args, **env):
                           text=True, timeout=180, env={**os.environ, **env})
 
 
-@unittest.skipUnless(os.access(BINARY, os.X_OK), "build first: cargo build -p nunchiro")
+# The gate (CI) builds the core before this suite, so there a missing binary fails the test instead of skipping it.
+@unittest.skipUnless(os.access(BINARY, os.X_OK) or os.environ.get("CI"), "build first: cargo build -p nunchiro")
 class AcpScenarios(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(os.access(BINARY, os.X_OK), "build first: cargo build -p nunchiro")
+
     def test_every_acp_card_has_a_row(self):
         rows = run("acp-problems.sh", "--list").stdout.split()
         self.assertEqual(rows, ["not_installed", "logged_out", "no_answer", "refused", "changed", "quiet"])

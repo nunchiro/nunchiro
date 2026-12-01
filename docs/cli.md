@@ -1022,7 +1022,7 @@ its room. With it set, a session of that place may start sessions on that accoun
 task work merges into the coordinator's working branch. Off, `nunchiro task ask-merge <id>` on approved, committed work
 raises no card while the project's checkout is on a named branch that is not the default one (origin's, `main` or
 `master`): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
-refused; the coordinator hears the change in its room. Changing this rule or "Into main: ask me" clears every no-card
+refused; the coordinator hears the change in its room. Changing this rule, "Into main: ask me" or the judge clears every no-card
 yes the old rules gave on the place's open tasks (a yes on a card stays), and a stored no-card yes is said again only
 while the rules in force still give that route (the checkout may be on another branch since).
 
@@ -1058,8 +1058,9 @@ and `progress.md`) are the only files of the project a clean check (the automati
   itself included: only the owner's close of that session clears the choice.
 - `judge "<command>"`, `""` (none) or `default` (the project's test command: `cargo test`, and `pnpm test` or `npm test`
   for a package.json with a test script). The project's test command is read from the manifests committed on the
-  default branch (origin's, else `main`, else `master`): a manifest that is only in the working tree, or only on
-  another branch, names none.
+  branch the work goes into (the checked-out default branch): a manifest that is only in the working tree, or only on
+  another branch such as the task's own, names none. An agent that can commit on the local default branch can still
+  put a manifest there; only a judge the owner set is out of an agent's reach.
 - `review-paths "<path>"` (one per line, inside the project; none by default): `task ask-merge` refuses work that
   touches one until a Reviewer passed those files, whatever the way of working.
 - `small-fixes on|off` (on).

@@ -10,3 +10,4 @@
   folder: the rule alone no longer merges it locally.
 - The judge of a no-card merge runs on exactly the commit the review named, and "Judge passed" is noted only once the
   merge is cleared.
+- Changing or clearing the judge takes back a merge that the old judge had cleared and that has not happened yet.

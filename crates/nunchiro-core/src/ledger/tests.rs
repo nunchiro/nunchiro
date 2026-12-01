@@ -1471,6 +1471,55 @@ fn a_remote_named_only_in_other_config_counts_as_a_host() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// The default judge is read from the branch being merged into (the checked-out default branch), never from a branch a
+/// session can point a name at: a forged `origin/HEAD`, or a new branch called `main` beside the real default branch,
+/// leaves a task's own manifest out.
+#[test]
+fn the_default_judge_is_read_from_the_checked_out_default_branch() {
+    let home = home("judge-branch");
+    let tree = home.join("tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&tree)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    let found = || ops::judge_of(&Place::default(), &tree);
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    // The task's own commit brings the manifests.
+    git(&["checkout", "-q", "-b", "lane-tax"]);
+    std::fs::write(tree.join("Cargo.toml"), "").unwrap();
+    std::fs::write(
+        tree.join("package.json"),
+        "{\"scripts\":{\"test\":\"true\"}}",
+    )
+    .unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "manifests"]);
+    git(&["checkout", "-q", "main"]);
+    assert_eq!(found(), None);
+    // A session writes origin/HEAD (no remote is needed for that).
+    git(&["update-ref", "refs/remotes/origin/lane-tax", "lane-tax"]);
+    git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/lane-tax",
+    ]);
+    assert_eq!(found(), None, "a forged origin/HEAD");
+    git(&["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
+    git(&["update-ref", "-d", "refs/remotes/origin/lane-tax"]);
+    // The default branch is master; a session makes a branch called main at the task's commit.
+    git(&["branch", "-q", "-m", "main", "master"]);
+    git(&["branch", "-q", "main", "lane-tax"]);
+    assert_eq!(found(), None, "a branch named main beside master");
+    let _ = std::fs::remove_dir_all(home);
+}
+
 /// The judge runs only at the commit the review named: a worktree that stands on another commit, clean and passing,
 /// is refused before anything runs there.
 #[test]

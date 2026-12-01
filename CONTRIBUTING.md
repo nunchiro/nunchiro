@@ -15,7 +15,9 @@ review time is the limit: a small pull request with a clear reason gets in faste
 - **One change per pull request.** Link its issue (`Fixes #123`).
 - **Tests:** a bug fix comes with a test that failed before the fix. A new feature comes with tests of what it does.
 - **Run the checks** that the [README's CI section](README.md#ci) lists for the parts you touched. Changes in `app/`
-  also need `scripts/check-app.sh`.
+  also need `scripts/check-app.sh`. From inside a Nunchiro session, run each check as `sh scripts/test.sh <command>`
+  (for example `sh scripts/test.sh cargo nextest run --workspace`): a session's own `NUNCHIRO_` variables point at the
+  real home, and the runner clears them and runs the check outside the session's process tree.
 - **Write for users** in the pull request text: what changes for someone using Nunchiro. Add a line to
   [CHANGELOG.md](CHANGELOG.md) when users can see the change.
 - **Strings:** new interface text is English only for now; the other languages are filled in one pass before a release.

@@ -123,6 +123,17 @@ class Wired(unittest.TestCase):
     # The macOS jobs with copies for a job that got no runner: the judge's output name and the shared step list.
     RETRY = {"rust-build": ("build", "rust_build_steps"), "rust-test": ("test", "rust_test_steps"),
              "app": ("app", "app_steps"), "web": ("web", "web_steps")}
+    # Where a try runs. The original is on arm64 (what the product ships). Its first copy is on Intel: when GitHub has
+    # no arm64 runner, the Intel pool had one in 11 seconds (run 46718748941). The second copy is on arm64 again.
+    ARM, INTEL = "macos-latest", "macos-15-intel"
+    TRY_RUNNER = {"": ARM, "-2": INTEL, "-3": ARM}
+    # The build copies' conditions: an Intel test copy needs an Intel build, also when the arm64 build had passed; the
+    # arm64 build of the third try runs only when the run has no arm64 archive (the first build got no runner).
+    BUILD_COPY = {2: "(needs.runner-1.outputs.build == 'true' || needs.runner-1.outputs.test == 'true')",
+                  3: "needs.runner-1.outputs.build == 'true'"
+                     " && (needs.runner-2.outputs.build == 'true' || needs.runner-2.outputs.test == 'true')"}
+    TEST_COPY = {2: "needs.rust-build-2.result == 'success'",
+                 3: "(needs.rust-build-3.result == 'success' || needs.rust-build-3.result == 'skipped')"}
 
     def test_a_macos_job_that_got_no_runner_runs_again_at_most_twice(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -133,18 +144,19 @@ class Wired(unittest.TestCase):
             self.assertNotIn(f"{base}-4", names, "two more tries, no third")
             for n, judge in ((2, "runner-1"), (3, "runner-2")):
                 copy = self.job(f"{base}-{n}")
-                # the same steps on the same runner, only when its judge saw the try before get no runner
+                # the same steps, only when its judge saw the try before get no runner
                 self.assertIn(f"\n    steps: *{steps}\n", copy)
-                self.assertIn("\n    runs-on: macos-latest\n", copy)
-                self.assertTrue(self.cond(copy).startswith(f"${{{{ !cancelled() && needs.{judge}.outputs.{slot} == 'true'"),
-                                self.cond(copy))
+                self.assertIn(f"\n    runs-on: {self.TRY_RUNNER[f'-{n}']}\n", copy)
+                want = self.BUILD_COPY[n] if base == "rust-build" else f"needs.{judge}.outputs.{slot} == 'true'"
+                self.assertTrue(self.cond(copy).startswith(f"${{{{ !cancelled() && {want}"), self.cond(copy))
                 self.assertIn(judge, needs[f"{base}-{n}"])
         # the tests of a copied build run after that copy; a copy's partitions are the judge's list, of the same two;
         # on a push after the queue's pass (`queued`) no copy repeats the tests, as the original does not
         for n, judge in ((2, "runner-1"), (3, "runner-2")):
+            self.assertEqual(self.cond(self.job(f"rust-build-{n}")), f"${{{{ !cancelled() && {self.BUILD_COPY[n]} }}}}")
             self.assertEqual(self.cond(self.job(f"rust-test-{n}")),
                              f"${{{{ !cancelled() && needs.{judge}.outputs.test == 'true' && needs.changes.outputs.queued != 'true'"
-                             f" && (needs.rust-build-{n}.result == 'success' || needs.rust-build-{n}.result == 'skipped') }}}}")
+                             f" && {self.TEST_COPY[n]} }}}}")
             self.assertIn("changes", needs[f"rust-test-{n}"])
             self.assertIn(f"partition: ${{{{ fromJSON(needs.{judge}.outputs.parts || '[1]') }}}}\n", self.job(f"rust-test-{n}"))
         self.assertRegex(self.job("rust-test"), r"\n        partition: \[1, 2\](?: #.*)?\n")
@@ -157,9 +169,10 @@ class Wired(unittest.TestCase):
         self.assertEqual(self.cond(self.job("runner-1")), f"${{{{ !cancelled() && {ended} }}}}")
         self.assertEqual(self.cond(self.job("runner-2")),
                          f"${{{{ !cancelled() && needs.runner-1.outputs.any == 'true' && {ended} }}}}")
-        # the cache check of a push counts a copy's build as the build (`rust-build-2` saved the cache as well)
+        # the cache check of a push counts an arm64 copy's build as the build (`rust-build-3` saved the cache as well);
+        # an Intel copy (`-2`) saves no cache, so its pass leaves main's arm64 caches to the next push
         queued = next(s for s in self.steps(self.job("changes")) if s.startswith("id: queued"))
-        self.assertIn("""--jq '[.jobs[] | select(.conclusion == "success") | .name | sub("-[23]$"; "")"""
+        self.assertIn("""--jq '[.jobs[] | select(.conclusion == "success") | .name | sub("-3$"; "")"""
                       """ | select(. == "rust-build" or . == "app")] | unique | length'""", queued)
         self.assertIn('if [ "$built" = 2 ]; then warm=true; break; fi', queued)
         for judge, suffix in (("runner-1", "''"), ("runner-2", "-2")):
@@ -170,6 +183,112 @@ class Wired(unittest.TestCase):
             self.assertEqual(re.search(r"\n    permissions:\n((?:      .*\n)+)", job).group(1).split("\n")[:3],
                              ["      contents: read", "      actions: read # this run's jobs",
                               "      checks: read # their annotations (the job's id is its check run's)"])
+
+    # The Intel copies' time limits. Measured cold on macos-15-intel (4 CPUs, no cache; run 46720534475): rust-build
+    # 14 minutes, a rust-test partition 14, app 19, web 14. So 45 is 2.4 times the slowest, and the Intel build needs
+    # less than the arm64 build's 75.
+    INTEL_LIMIT = {"rust-build": 45, "rust-test": 45, "app": 45, "web": 45}
+
+    def test_the_first_copy_runs_on_intel_and_the_second_on_arm64_again(self):
+        for base in self.RETRY:
+            for suffix, runner in self.TRY_RUNNER.items():
+                (runs_on,) = re.findall(r"^    runs-on: (.*)$", self.job(base + suffix), re.M)
+                self.assertEqual(runs_on, runner, base + suffix)
+        limit = {base + suffix: int(re.search(r"^    timeout-minutes: (\d+)$", self.job(base + suffix), re.M).group(1))
+                 for base in self.RETRY for suffix in self.TRY_RUNNER}
+        # the arm64 tries keep their limits; the Intel runner is slower and starts with no cache
+        for base, minutes in {"rust-build": 75, "rust-test": 45, "app": 45, "web": 45}.items():
+            self.assertEqual((limit[base], limit[base + "-3"]), (minutes, minutes), base)
+        self.assertEqual({base: limit[base + "-2"] for base in self.RETRY}, self.INTEL_LIMIT)
+        # The longest chain must end inside the queue's check_response_timeout_minutes (360): the build gets no runner,
+        # the Intel build and tests run to their limits and one Intel partition gets no runner, then the arm64 build and
+        # that partition run to theirs. Five macOS jobs each wait the 15 minutes after which GitHub now gives a job up
+        # (run 46709933213), and the two judges and `gate` may take 5 each.
+        longest = 5 * 15 + limit["rust-build-2"] + limit["rust-test-2"] + limit["rust-build-3"] + limit["rust-test-3"] + 3 * 5
+        self.assertLessEqual(longest, 360)
+
+    def test_an_intel_test_copy_never_runs_an_arm64_build_s_archive(self):
+        # one archive name per architecture: an Intel job uploads and downloads `-x64`, an arm64 job never does
+        self.assertIn("name: nextest-archive${{ runner.environment == 'self-hosted' && '-mac' || runner.arch == 'X64' && '-x64' || '' }}\n",
+                      self.job("rust-build"))
+        self.assertIn("name: nextest-archive${{ runner.arch == 'X64' && '-x64' || needs.watch-build.outputs.result == 'ok' && '-mac' || '' }}\n",
+                      self.job("rust-test"))
+        # so the Intel tests need the Intel build in the same run: it runs for a test partition that got no runner too
+        # (the arm64 build had passed then), and its tests never start without it
+        self.assertEqual(self.cond(self.job("rust-build-2")),
+                         "${{ !cancelled() && (needs.runner-1.outputs.build == 'true' || needs.runner-1.outputs.test == 'true') }}")
+        self.assertTrue(self.cond(self.job("rust-test-2")).endswith("&& needs.rust-build-2.result == 'success' }}"))
+        # the third try is arm64: its tests take the first build's archive when there is one, and `rust-build-3`
+        # builds one only when there is none (it would upload the same name twice otherwise)
+        self.assertEqual(self.cond(self.job("rust-build-3")),
+                         "${{ !cancelled() && needs.runner-1.outputs.build == 'true'"
+                         " && (needs.runner-2.outputs.build == 'true' || needs.runner-2.outputs.test == 'true') }}")
+        self.assertEqual(re.search(r"^    needs: (.*)$", self.job("rust-build-3"), re.M).group(1), "[route, runner-1, runner-2]")
+
+    # Swatinem/rust-cache v2.9.3: its key holds os.arch() (src/config.ts: `key += -${runnerOS}-${runnerArch}`), so an
+    # Intel job's restore finds no arm64 cache. Before changing this pin, read the new version's key.
+    RUST_CACHE = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
+    MAC_ACTIONS = {"actions/checkout", "Swatinem/rust-cache", "taiki-e/install-action", "pnpm/action-setup",
+                   "actions/setup-node", "actions/upload-artifact", "actions/download-artifact", "actions/cache"}
+
+    def test_an_intel_job_restores_no_arm64_cache_and_saves_none(self):
+        seen = set()
+        for base in self.RETRY:
+            for step in self.steps(self.job(base)):
+                used = re.search(r"^\s*uses: (([^@\s]+)@\S+)", step, re.M)
+                if not used:
+                    continue
+                pinned, action = used.groups()
+                seen.add(action)
+                # a new action in a macOS step list: does it read or save a cache, and under which key?
+                self.assertIn(action, self.MAC_ACTIONS, base)
+                if action == "Swatinem/rust-cache":
+                    self.assertEqual(pinned, self.RUST_CACHE, base)
+                    self.assertIn(re.search(r"^\s*save-if: (.*)$", step, re.M).group(1),
+                                  ("false", "${{ github.ref == 'refs/heads/main' && runner.arch == 'ARM64' }}"), base)
+                if action == "actions/setup-node":
+                    # the pnpm store: an Intel job has no cache of it on main, so it would save one on every run
+                    self.assertIn("\n          cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}\n", step + "\n", base)
+                if action == "actions/cache":
+                    # Playwright's browsers: this key holds no architecture, and an arm64 browser does not start on Intel
+                    self.assertIn("\n        if: runner.arch == 'ARM64'\n", step, base)
+        self.assertLessEqual({"Swatinem/rust-cache", "actions/setup-node", "actions/cache"}, seen)
+
+    def test_the_gate_says_which_runner_ran_each_try(self):
+        # run 46709933213: the arm64 build passed, both test partitions got no runner after 15 minutes
+        real = json.loads(self.REAL_NEEDS[46709933213])
+        needs = {name: real.get(name, {"result": "skipped", "outputs": {}}) for name in self.GATE_NEEDS}
+        flags = {"build": "false", "test": "true", "parts": "[1, 2]", "app": "false", "web": "false", "any": "true"}
+        intel = {**needs, "runner-1": {"result": "success", "outputs": flags},
+                 "rust-build-2": {"result": "success", "outputs": {}}, "rust-test-2": {"result": "success", "outputs": {}}}
+        # the Intel copy passed: green, and the run says where each try ran
+        r = self.gate_step(intel, "merge_group")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("rust-test: rust-test abandoned on macos-latest (arm64) -> rust-test-2 success on macos-15-intel (x86_64)\n", r.stdout)
+        self.assertIn("rust-build: rust-build success on macos-latest (arm64) -> rust-build-2 success on macos-15-intel (x86_64)\n", r.stdout)
+        self.assertIn("web: web success on macos-latest (arm64)\n", r.stdout)
+        self.assertIn("app: skipped\n", r.stdout)
+        # the Intel copy failed for real: red (the second judge names nothing after a real failure, or does not run)
+        none = {**flags, "test": "false", "parts": "[]", "any": "false"}
+        for second in ({}, {"runner-2": {"result": "success", "outputs": none}}):
+            r = self.gate_step({**intel, "rust-test-2": {"result": "failure", "outputs": {}}, **second}, "merge_group")
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("-> rust-test-2 failure on macos-15-intel (x86_64)\n", r.stdout)
+        # an Intel build that failed for real left its tests skipped: red
+        r = self.gate_step({**intel, "rust-build-2": {"result": "failure", "outputs": {}},
+                            "rust-test-2": {"result": "skipped", "outputs": {}}}, "merge_group")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        # the Intel copy got no runner either and the arm64 copy passed: green through the third try
+        r = self.gate_step({**intel, "rust-test-2": {"result": "abandoned", "outputs": {}},
+                            "runner-2": {"result": "success", "outputs": flags},
+                            "rust-test-3": {"result": "success", "outputs": {}}}, "merge_group")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("rust-test: rust-test abandoned on macos-latest (arm64) -> rust-test-2 abandoned on macos-15-intel (x86_64)"
+                      " -> rust-test-3 success on macos-latest (arm64)\n", r.stdout)
+        # the names in those lines are the runners the jobs have
+        for line in r.stdout.splitlines():
+            for name, runner in re.findall(r"([a-z-]+(?:-[23])?) \w+ on (\S+) \(", line):
+                self.assertIn(f"\n    runs-on: {runner}\n", self.job(name), line)
 
     @staticmethod
     def cond(job):
@@ -218,7 +337,8 @@ class Wired(unittest.TestCase):
             (runs_on,) = re.findall(r"^    runs-on: (.*)$", job, re.M)
             # a fixed runner, never an expression: no event, fork or variable can turn another job to the MacBook
             if name not in self.MAC:
-                self.assertIn(runs_on, ("ubuntu-latest", "macos-latest"), name)
+                first_copy = name in {base + "-2" for base in self.RETRY}
+                self.assertIn(runs_on, ("ubuntu-latest", self.INTEL if first_copy else self.ARM), name)
                 continue
             slot, twin, steps = self.MAC[name]
             self.assertEqual(runs_on, f"[self-hosted, macOS, ARM64, nunchiro-queue-mac, nunchiro-queue-mac-{slot}]")
@@ -249,8 +369,8 @@ class Wired(unittest.TestCase):
             for step in (steps[1], steps[-1]):
                 self.assertIn("\n        if: runner.environment == 'self-hosted'\n", step)
         # two artifact names: a late MacBook job and its hosted twin never collide, and the tests take the one that counts
-        self.assertIn("name: nextest-archive${{ runner.environment == 'self-hosted' && '-mac' || '' }}\n", self.job("rust-build"))
-        self.assertIn("name: nextest-archive${{ needs.watch-build.outputs.result == 'ok' && '-mac' || '' }}\n", self.job("rust-test"))
+        self.assertIn("name: nextest-archive${{ runner.environment == 'self-hosted' && '-mac' ||", self.job("rust-build"))
+        self.assertIn("|| needs.watch-build.outputs.result == 'ok' && '-mac' || '' }}\n", self.job("rust-test"))
 
     def test_the_gate_never_waits_for_the_macbook(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -282,8 +402,8 @@ class Wired(unittest.TestCase):
         for name in ("rust-build", "app"):
             self.assertIn("needs.changes.outputs.tested != 'true'", self.cond(self.job(name)), name)
             self.assertNotIn("queued", self.cond(self.job(name)), name)
-        self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", self.job("rust-build"))
-        self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", self.job("app"))
+        self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' && runner.arch == 'ARM64' }}", self.job("rust-build"))
+        self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' && runner.arch == 'ARM64' }}", self.job("app"))
         self.assertIn("changes", re.search(r"^    needs: (.*)$", self.job("rust-test"), re.M).group(1))
         # on a push: the tests may be skipped after the queue's pass, web only when it also saves no browsers
         push = {"route": "skipped", "watch-build": "skipped", "watch-web": "skipped"}
@@ -299,18 +419,24 @@ class Wired(unittest.TestCase):
             self.assertFalse(self.gate({**push, "rust-test": "skipped"}, event=event, queued="true", web_repeat="true"), event)
             self.assertFalse(self.gate({**push, "web": "skipped"}, event=event, queued="true", web_repeat="true"), event)
 
-    def run_gate(self, needs, event):
-        """The gate step's own script over a whole `needs` context. True when the gate passes."""
+    def gate_step(self, needs, event):
+        """The gate step's own script over a whole `needs` context: exit 0 when the gate passes, and what it printed."""
         script = "\n".join(l[10:] for l in self.job("gate").split("        run: |\n", 1)[1].splitlines())
         r = subprocess.run(["bash", "-eo", "pipefail", "-c", script], capture_output=True, text=True, timeout=30,
                            env={"PATH": os.environ["PATH"], "RESULTS": json.dumps(needs), "EVENT": event})
         self.assertIn(r.returncode, (0, 1), r.stderr)
-        return r.returncode == 0
+        return r
+
+    def run_gate(self, needs, event):
+        """True when the gate passes."""
+        return self.gate_step(needs, event).returncode == 0
 
     # The `needs` that gate logged in merge-queue runs that a missing runner failed (gh run view --log of the gate job),
     # as logged. A job that got no runner reads `abandoned`; in 46454093560 rust-test's partition 1 failed after 10
-    # steps and partition 2 got no runner, and the matrix's result is `abandoned` all the same.
+    # steps and partition 2 got no runner, and the matrix's result is `abandoned` all the same. In 46709933213 GitHub
+    # gave both partitions up after 15 minutes, not 45.
     REAL_NEEDS = {
+        46709933213: '{"lint":{"result":"success","outputs":{}},"changes":{"result":"success","outputs":{"app":"false","docs_only":"false","web_only":"false","web":"true","playwright":"true","ready":"true"}},"route":{"result":"skipped","outputs":{}},"watch-build":{"result":"skipped","outputs":{}},"watch-web":{"result":"skipped","outputs":{}},"rust-build":{"result":"success","outputs":{}},"rust-test":{"result":"abandoned","outputs":{}},"app":{"result":"skipped","outputs":{}},"web":{"result":"success","outputs":{}}}',
         46624122153: '{"lint":{"result":"success","outputs":{}},"changes":{"result":"success","outputs":{"web":"true","ready":"true","app":"false","docs_only":"false","web_only":"false"}},"rust-build":{"result":"abandoned","outputs":{}},"rust-test":{"result":"skipped","outputs":{}},"app":{"result":"skipped","outputs":{}},"web":{"result":"success","outputs":{}}}',
         46618481228: '{"lint":{"result":"success","outputs":{}},"changes":{"result":"success","outputs":{"app":"false","docs_only":"false","web_only":"false","web":"true","ready":"true"}},"rust-build":{"result":"success","outputs":{}},"rust-test":{"result":"abandoned","outputs":{}},"app":{"result":"skipped","outputs":{}},"web":{"result":"success","outputs":{}}}',
         46508749542: '{"lint":{"result":"success","outputs":{}},"changes":{"result":"success","outputs":{"app":"true","docs_only":"false","web_only":"false","web":"true","ready":"true"}},"rust-build":{"result":"success","outputs":{}},"rust-test":{"result":"abandoned","outputs":{}},"app":{"result":"abandoned","outputs":{}},"web":{"result":"success","outputs":{}}}',

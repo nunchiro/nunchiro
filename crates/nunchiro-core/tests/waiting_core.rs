@@ -1205,9 +1205,11 @@ fn blocked_transcript_io_does_not_hold_the_registry_mutex() {
 
 /// A core socket in `home` that takes one hook request and answers it with `reply` (`None`: it closes unanswered, as
 /// a core that died). Gives the request's event id and whether its journal file was there when the request was read.
-fn fake_core(
+/// `slow`: a core slow to answer: it answers only once the event's journal file exists, after `slow` ran on it.
+fn slow_core(
     home: &std::path::Path,
     reply: Option<Response>,
+    slow: Option<fn(&std::path::Path)>,
 ) -> thread::JoinHandle<(String, bool)> {
     use std::io::{BufRead, Write};
     let listener = std::os::unix::net::UnixListener::bind(home.join("core.sock")).unwrap();
@@ -1223,15 +1225,29 @@ fn fake_core(
             .as_str()
             .unwrap()
             .to_string();
-        let journaled = home
-            .join("hook-journal")
-            .join(format!("{id}.json"))
-            .exists();
+        let file = home.join("hook-journal").join(format!("{id}.json"));
+        let journaled = file.exists();
+        if let Some(then) = slow {
+            home::wait_for(
+                "the hook journals an event its core is slow to answer",
+                Duration::from_secs(10),
+                || file.exists(),
+            );
+            then(&file);
+        }
         if let Some(reply) = reply {
-            writeln!(stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+            // A hook that gave up has closed its end: nothing to answer.
+            let _ = writeln!(stream, "{}", serde_json::to_string(&reply).unwrap());
         }
         (id, journaled)
     })
+}
+/// `fake_core` that answers at once.
+fn fake_core(
+    home: &std::path::Path,
+    reply: Option<Response>,
+) -> thread::JoinHandle<(String, bool)> {
+    slow_core(home, reply, None)
 }
 /// `nunchiro hook <event>` with an empty payload against `home`, as a session's agent runs it.
 fn run_hook(home: &std::path::Path, event: &str) -> std::process::Output {
@@ -1284,6 +1300,48 @@ fn a_hook_reaches_the_core_before_any_journal_file_is_written() {
         journaled(&home).is_empty(),
         "an answered hook left a journal file"
     );
+}
+
+/// A core that has read the event and is slow to answer: the journal file is on disk while the hook still waits (so
+/// the agent's own hook timeout, which can end the hook before the core's read bound, never finds it unwritten),
+/// and the answer removes it.
+#[test]
+fn a_hook_its_core_is_slow_to_answer_is_journaled_while_it_waits() {
+    let home = home::short("hk");
+    let core = slow_core(&home, Some(Ok(Reply::Ack)), Some(|_| {}));
+    let out = run_hook(&home, "Stop");
+    let (_, journaled_first) = core.join().unwrap();
+    assert!(!journaled_first);
+    assert!(out.status.success());
+    assert!(
+        journaled(&home).is_empty(),
+        "the answered hook left its journal file: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A decision that came after the journal file was written is printed also when the file cannot be removed.
+#[test]
+fn valid_hook_decision_is_printed_even_if_journal_cleanup_fails() {
+    let home = home::short("hk");
+    let core = slow_core(
+        &home,
+        Some(Ok(Reply::HookDecision {
+            decision: Some(serde_json::json!({"explicit_decision":"allow_once"})),
+        })),
+        Some(|file| {
+            fs::remove_file(file).unwrap();
+            fs::create_dir(file).unwrap();
+        }),
+    );
+    let out = run_hook(&home, "PermissionRequest");
+    core.join().unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!({"explicit_decision":"allow_once"})
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("journal cleanup failed"));
 }
 
 /// The journal's guarantee is unchanged: an event no core took is there for the next core start.

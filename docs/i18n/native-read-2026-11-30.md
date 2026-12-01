@@ -121,6 +121,14 @@ languages with the words the same panel already uses:
   short test message is sent and the one-word answer `ready` is awaited.
 - es `lead.freshLost` says `Aún puede abrirse`.
 
+## Digest lines added after the second merge with main
+
+Main added the Home Digest (84 lines in `digest.ts`). They use the catalogue's existing words: Card (`카드`, `カード`,
+`卡片`, `tarjeta`, `carte`, `cartão`), Outbox, Needs you, Not now, Run again, Keep it on, Done close it, Schedules, Trigger,
+Bot, Lead, role, the Lead rules "Into main: ask me" and "Task work: ask me", and "Before an unattended run" with its
+direction card. Digest is `요약`, `ダイジェスト`, `摘要`, `Resumen`, `Résumé`, `Resumo`; Went wrong is `문제 발생`, `失敗`,
+`出错`/`出錯`, `Salió mal`, `Échecs`, `Deu errado`; the Codex reset ticket follows zh-Hant `重置券`.
+
 ## Left for later
 
 - Translations were read as text, not on screen: long lines (for example the Japanese and French names of the Phone

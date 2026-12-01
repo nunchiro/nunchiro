@@ -15,6 +15,7 @@ import { removesStrip, SIGNALS_LEFT } from '../layout/useRails';
 import type { Settings } from '../settings';
 import { fileOfTab } from '../files/open';
 import { isImportedTab } from '../firstrun/imported';
+import { fetchDaily, inDigest, lastDaily, onDaily } from '../digest/digest';
 import { rawError } from '../errors';
 import { isRestart, restarting } from './restart';
 import { commandClosed } from './closedTabs';
@@ -42,8 +43,15 @@ type Deps = {
 
 /** The window's link to the core: the connection and its snapshots (new live sessions open as tabs once), the
  *  layout.toml answers and `nunchiro layout` commands, which window takes them, and the front heartbeat (V2-8c). */
+// Until the core said which groups are in the Digest, every owner item shows as a card (nothing hidden on a guess).
+const cards = (owner: Decision[]) => ((m) => (m ? owner.filter((d) => !inDigest(d, m)) : owner))(lastDaily()?.modes);
+
 export function useCoreLink({ seen, core, store, connected, setConnected, snapped, setSessions, setFirstSnapshot, setBoardList, setOwnerList, settings, setSettings, setTabs, setActive, shown }: Deps) {
   const hadSessions = useRef(false); // an earlier snapshot listed sessions
+  // Lead structure m5 F3: the owner items as the core sent them; the cards are those the Digest does not hold, again
+  // whenever the user switches a group (Settings > General > What comes to you).
+  const rawOwner = useRef<Decision[]>([]);
+  useEffect(() => onDaily(() => setOwnerList(cards(rawOwner.current))), [setOwnerList]);
   const linkHad = useRef(false); // a snapshot since the link last came up listed sessions
   const byCommand = useRef(new Set<string>()); // ticket 1013 F6: command-closed sessions whose tab went once
   const orderRef = useRef<string[]>([]); // v1a-41: startup tabs open in the saved session order
@@ -55,6 +63,8 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
   useEffect(() => {
     core.onStatus = (up) => {
       if (!up) snapped.current = linkHad.current = false;
+      // Lead structure m5 F3: the user's Digest groups, so the cards are the right ones from the first snapshot on.
+      if (up) void fetchDaily(core).catch(() => {});
       setConnected(up);
     };
     core.onSnapshot = (list, board, owner) => {
@@ -62,7 +72,8 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
       setSessions(list);
       setFirstSnapshot((f) => f ?? list); // batched with setSessions: the first-run choice reads this very list
       setBoardList(board); // v1b-18
-      setOwnerList(owner); // v1a-23
+      rawOwner.current = owner;
+      setOwnerList(cards(owner)); // v1a-23; m5 F3: a kind in the Digest is a line there, not a card
       // Ticket 991: sessions first seen together keep the snapshot's order, which is the order they were started in
       // (sessions.rs `started_order`). They were ordered by pid, and pids wrap around (seen under load: the newest of
       // three tabs came first). As before, one with no process (ended before this window saw it) comes after those that

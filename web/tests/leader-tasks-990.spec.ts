@@ -31,7 +31,7 @@ const tasksOf = (project: string, s: Ids) => {
 };
 
 /** A lead with five seats; the socket answers `task` with the scene's tasks and shows tax waiting, search working. */
-async function taskScene(app: Page, core: Core, home = false, opts: { none?: boolean; merge?: boolean; leadAsks?: boolean; leadPerm?: boolean; yes?: boolean; busy?: boolean } = {}) {
+async function taskScene(app: Page, core: Core, home = false, opts: { none?: boolean; merge?: boolean; leadAsks?: boolean; leadPerm?: boolean; yes?: boolean; busy?: boolean; wrong?: string } = {}) {
   tokenClaude(core);
   const project = repo(core, 'demo-shop');
   mates(core, home ? [{ id: 'lead-main', name: 'Lead', lead: true }, { id: 'mate-inbox', name: 'Inbox' }] : [{ id: 'lead-main', name: 'Lead', project, lead: true }]);
@@ -46,7 +46,8 @@ async function taskScene(app: Page, core: Core, home = false, opts: { none?: boo
       const msg = typeof m === 'string' ? JSON.parse(m) : null;
       const r = msg?.request;
       if (r?.op === 'role' && opts.none) return ws.send(JSON.stringify({ id: msg.id, response: { Ok: { roles: [{ name: 'Builder', job: 'Build the task in its worktree. Then report.', kind: 'claude', writes: true }, { name: 'Reviewer', job: 'Review the change. Edit nothing.', kind: 'codex', writes: false }] } } }));
-      if (r?.op !== 'task') return server.send(m);
+      // The Digest's own requests reach the core (m5 F3); the ledger's are the proxy's.
+      if (r?.op !== 'task' || ['daily', 'digest-group', 'digest-shows'].includes(r.operation)) return server.send(m);
       if (r.operation === 'list' && Date.now() < busyUntil) return ws.send(JSON.stringify({ id: msg.id, response: { Err: 'too many requests in flight; try again' } }));
       asked.push(r);
       if (r.operation === 'list') listed = r.project;
@@ -59,6 +60,12 @@ async function taskScene(app: Page, core: Core, home = false, opts: { none?: boo
       ws.send(JSON.stringify({ id: msg.id, response: { Ok: { tasks, place: { ...place } } } }));
     });
     server.onMessage((m) => {
+      // m5 F3: a stall of task `opts.wrong` is a line under the Digest's Went wrong (the core's page, the proxy's line).
+      const reply = typeof m === 'string' && opts.wrong ? JSON.parse(m) : null;
+      if (reply?.response?.Ok?.type === 'daily') {
+        reply.response.Ok.digest.lines.push({ at: min(5), group: 'stalls', text: 'task is stuck', task: opts.wrong, item: 'o-stall', kind: 'stall', wrong: true });
+        return ws.send(JSON.stringify(reply));
+      }
       if (typeof m !== 'string' || JSON.parse(m).event !== 'snapshot') return ws.send(m);
       const msg = JSON.parse(m);
       for (const s of msg.sessions ?? []) {
@@ -384,4 +391,11 @@ test('lead_tasks_home (990 g): a Home lead\'s Team view lists Home\'s tasks abov
   // Home view change 1: the Home lead's chip counts projects from the digest (this stand-in core gives none). Ticket 993
   // (seventh look, Home S2): its second part is the Decisions pane's count, here the one question that waits.
   await expect(app.locator('.shead [data-team-chip]')).toHaveAccessibleName('0 projects · 1 needs you');
+});
+
+test('lead_task_went_wrong (m5 F3): a stall that went to the Digest is red on its task row', async ({ app, core }) => {
+  await taskScene(app, core, false, { wrong: 't2' });
+  const band = app.locator('.teamv-tasks');
+  await expect(band.locator('.lead-row[data-task="t2"] [data-went-wrong]')).toHaveText('went wrong');
+  await expect(band.locator('.lead-row[data-task="t1"] [data-went-wrong]')).toHaveCount(0);
 });

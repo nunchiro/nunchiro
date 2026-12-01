@@ -8,6 +8,9 @@ import { expect, REPO, test } from './fixtures';
 import { busyShell, openBoard, seed } from './fixtures/board/coord';
 import { barEnd, drag, endEdit, icon, sidebar, startEdit } from './d5b';
 import { openWindow } from './fixtures';
+import { cardsInThisFile } from './digest-cards';
+
+cardsInThisFile(test);
 
 const SHOTS = path.join(REPO, '.scratch/shots');
 const shot = async (app: Page, name: string) => {

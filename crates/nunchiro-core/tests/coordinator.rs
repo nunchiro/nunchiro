@@ -447,6 +447,23 @@ fn a_playbook_with_a_hidden_character_is_not_offered_for_apply() {
     let card = cards();
     assert_eq!(card.len(), 1, "{card:?}");
     assert_ne!(card[0]["owner"]["unreadable"], json!(true), "{card:?}");
+    // The yes is the card's own: one that does not say it was given on the card (the answer strip's, a key's) is
+    // refused, sets no rule and leaves the card.
+    for unconfirmed in [
+        json!({"op":"answer","item":card[0]["id"],"answer":{"type":"allow_once"}}),
+        json!({"op":"answer","item":card[0]["id"],"answer":{"type":"allow_once"},"confirmed":false}),
+    ] {
+        let no = raw(&home, owner, unconfirmed);
+        assert!(
+            no["Err"]
+                .as_str()
+                .is_some_and(|e| e.contains("on its card in Decisions")),
+            "{no}"
+        );
+        assert_eq!(place(), before, "an unconfirmed yes sets no rule");
+        assert_eq!(cards().len(), 1, "the card stays");
+    }
+    let card = cards();
     let answered = yes(&card[0]);
     assert!(answered["Err"].is_null(), "{answered}");
     let p = place();
@@ -1375,7 +1392,7 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     let by_user = raw(
         &home,
         owner,
-        json!({"op":"answer","item":card,"answer":{"type":"allow_once"}}),
+        json!({"op":"answer","item":card,"answer":{"type":"allow_once"},"confirmed":true}),
     );
     assert!(
         by_user["Ok"].is_string() || by_user["Ok"].is_object(),

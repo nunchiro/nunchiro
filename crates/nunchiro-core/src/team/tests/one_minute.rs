@@ -500,6 +500,26 @@ fn a_bot_offers_a_new_bot_and_nothing_is_made_before_the_owners_yes() {
     let reg = std::sync::Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
     let card = cards(&reg);
     assert_eq!(card.len(), 1, "the offer is still waiting");
+    // A yes that does not say it was given on the card (the answer strip's, a key's) makes no bot and leaves the card.
+    let off_card = reg.lock().unwrap().handle(Request::Answer {
+        item: card[0]["id"].as_str().unwrap().into(),
+        answer: crate::queue::Answer::AllowOnce,
+        confirmed: false,
+    });
+    assert!(
+        off_card
+            .as_ref()
+            .is_err_and(|e| e.contains("on its card in Decisions")),
+        "{off_card:?}"
+    );
+    assert_eq!(
+        (
+            team.list().unwrap().len(),
+            cards(&reg).len(),
+            notes("bot_yes")
+        ),
+        (2, 1, 0)
+    );
     // Create: the bot is made in the offering bot's place, with its first chat ahead of it and no seat.
     answer(&reg, &card[0], crate::queue::Answer::AllowOnce).unwrap();
     assert!(cards(&reg).is_empty());

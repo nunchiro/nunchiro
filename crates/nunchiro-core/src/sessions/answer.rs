@@ -2,6 +2,20 @@
 use super::*;
 impl Sessions {
     pub(super) fn answer(&mut self, id: &str, answer: queue::Answer, confirmed: bool) -> Response {
+        // A card kind's yes is given on its card, which shows all of what the yes applies; its request says so
+        // (`confirmed`). The strip, a tree row and a key show one cut line and offer no yes for these kinds; this is
+        // the backstop for a yes that comes without it. Checked first, so a refused yes reads and stores nothing.
+        let yes = !matches!(answer, queue::Answer::Deny | queue::Answer::DenyWith { .. });
+        if yes
+            && !confirmed
+            && let Some(item) = self.queue.owner_decision(id)
+            && !item.owner.as_ref().is_some_and(|o| o.yes_off_card())
+        {
+            return Err(
+                "answer it on its card in Decisions: the card shows all of what the yes applies"
+                    .into(),
+            );
+        }
         if let Some(reply) = crate::project_notes::answer_card(self, id, &answer) {
             return reply;
         }

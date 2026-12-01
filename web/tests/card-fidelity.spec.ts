@@ -6,9 +6,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { type Core, expect, nunchiro, openWindow, REPO, test } from './fixtures';
+import { cardPlan } from '../src/chat/pending';
+import { makeT } from '../src/i18n';
+import { plan } from '../src/queue/answer';
+import { hasCard, rowPlan } from '../src/tree/decisions';
+import { type Core, expect, nunchiro, openWindow, REPO, stripOnTop, test } from './fixtures';
 import { cardsInThisFile } from './digest-cards';
-import { mates, openSeat, owner, repo, tokenClaude, tokenOf } from './leader-990';
+import { mates, openSeat, owner, repo, roster, tokenClaude, tokenOf } from './leader-990';
 
 cardsInThisFile(test);
 
@@ -165,6 +169,118 @@ test('card_fidelity_kinds: every kind of owner card has a row, and the kinds not
   // A gap names a case this spec drives.
   const cases = Object.entries(ROWS).flatMap(([kind, r]) => ('seat' in r ? Object.keys(INPUTS).map((i) => `${kind}/${i}`) : []));
   for (const key of Object.keys(GAPS)) expect(cases).toContain(key);
+});
+
+// The answer strip, a tree row, the chat card and a key show one cut line of an item. A card kind's yes is given on its
+// card, which shows all of what the yes applies. The kinds listed here keep a yes outside a card, each with why one cut
+// line is enough; every other kind, and a new one, is answered on its card only.
+const YES_OFF_CARD: Record<string, string> = {
+  tidy: "the core's own card: the yes asks a teammate to tidy its own memory file, and applies no text",
+  codex_reset: 'the yes spends one reset ticket of the named account; nothing of the reason an agent wrote is applied',
+  permission_answers: "the core's own sentence and a project folder it resolved; this kind has no card",
+  lead_accounts: "the core's own fixed sentence, with no text from an agent; this kind has no card",
+};
+const ownerKinds = () => {
+  const schema = JSON.parse(fs.readFileSync(path.join(REPO, 'docs/api/nunchiro-api.schema.json'), 'utf8'));
+  return (schema.$defs.OwnerAsk.oneOf as { properties: { type: { const: string } } }[]).map((o) => o.properties.type.const).sort();
+};
+
+test('card_fidelity_strip_kinds: every kind of owner card is answered on its card; only the listed kinds keep a yes outside it', () => {
+  const t = makeT('en', 'en');
+  const item = (type: string) => ({ id: type, kind: 'owner', session_id: 's', text: type, choices: [], sources: [], actionable: true, observed_at: 0, owner: { type } }) as never;
+  const approves = (a: { answer: { type: string } }) => !['deny', 'deny_with'].includes(a.answer.type);
+  const kinds = ownerKinds();
+  // The strip and the paired phone draw plan()'s acts; a new kind with no line of its own gets no yes.
+  expect(kinds.filter((type) => plan(item(type), undefined, t).acts.some(approves))).toEqual(Object.keys(YES_OFF_CARD).sort());
+  expect(plan(item('a_kind_added_later'), undefined, t).acts.some(approves)).toBe(false);
+  for (const type of [...kinds, 'a_kind_added_later']) {
+    if (type in YES_OFF_CARD) continue;
+    const p = plan(item(type), undefined, t);
+    // What is left is the kind's own no. A kind with a card says where its yes is.
+    expect(p.acts.map((a) => a.answer.type), type).toEqual(['deny']);
+    // (A widget, a source and a setup script are approved in the permission sheet, and a stalled task's card has no yes.)
+    if (!['approval', 'setup', 'stall'].includes(type)) expect(p.note, type).toBeTruthy();
+    // The tree row and the chat card read the same plan: no yes there either.
+    expect(rowPlan([item(type)], undefined, t).allow, type).toBeUndefined();
+    expect(cardPlan(item(type), { state: 'running' } as never, t).accept, type).toBeUndefined();
+  }
+  // A kind with a card keeps a yes outside it only when listed above (today: the memory tidy).
+  expect(kinds.filter((type) => hasCard(item(type)) && type in YES_OFF_CARD)).toEqual(['tidy']);
+});
+
+test('card_fidelity_strip_card_only: a placed strip offers no yes for a playbook, a bot offer or an Outbox card, and its Y key applies nothing; each card still approves', async ({ app, core }) => {
+  test.setTimeout(180_000);
+  stripOnTop(core);
+  tokenClaude(core);
+  const alpha = repo(core, 'alpha');
+  mates(core, [
+    { id: 'mate-chief', name: 'Chief', lead: true },
+    { id: 'lead-main', name: 'Main', project: alpha, lead: true },
+  ]);
+  await openWindow(app, {}, core);
+  const main = await tokenOf(core, await openSeat(app, core, 'Main'));
+  const chief = await tokenOf(core, await openSeat(app, core, 'Chief'));
+  playbookEdit(core, alpha, `judge = "${JUDGE}"\n`);
+  nunchiro({ ...core.env, NUNCHIRO_TOKEN: main }, ['bot', 'offer', 'Fid', '--job', 'Writes release notes from what landed.', '--why', '3 of the last 5 tasks were release notes']);
+  nunchiro({ ...core.env, NUNCHIRO_TOKEN: chief }, ['outbox', 'stage', '--tool', 'mcp__claude_ai_Gmail__send_message', '--args', JSON.stringify({ to: ['mina.park@example.com'], subject: 'Fid', body: 'Hello.' })]);
+  const items = () => owner(core, { op: 'snapshot' }).Ok.owner_decisions as Item[];
+  const of = (kind: string) => items().find((i) => i.owner.type === kind);
+  const applied = () => ({ judge: judgeOf(core, alpha), bots: roster<{ name: string }>(core).map((m) => m.name).sort(), sending: of('outward')?.owner.yes_at ?? null });
+  const before = applied();
+  expect(before).toEqual({ judge: null, bots: ['Chief', 'Main'], sending: null });
+  for (const [kind, no] of [['playbook', 'Keep my rules'], ['bot', 'Not now'], ['outward', 'Discard']] as const) {
+    const id = of(kind)!.id;
+    // The strip's line for this item, as a tree row's click brings it there, with focus on it.
+    await app.evaluate((item) => window.dispatchEvent(new CustomEvent('nunchiro:queue.focus', { detail: { id: item } })), id);
+    const line = app.locator(`#waiting-strip .qcard[data-item="${id}"]`);
+    await expect(line, kind).toBeFocused();
+    await expect(line.locator('.qacts .btn'), kind).toHaveText([no]);
+    await expect(line.locator('.note'), kind).toHaveText('Answer it on its card in Decisions');
+    await app.keyboard.press('y');
+  }
+  // The three Y presses applied nothing: no rule, no bot, no send, and each item still waits.
+  await app.waitForTimeout(500);
+  expect(applied()).toEqual(before);
+  for (const kind of ['playbook', 'bot', 'outward']) expect(of(kind), kind).toBeTruthy();
+  // Each card still approves: it shows the whole text first.
+  await app.locator('#icon-decisions').click();
+  const rules = app.locator('.dw .deccard', { hasText: 'Rules file changed' });
+  await rules.locator('.sched-more').click();
+  await rules.locator('[data-act="apply-rules"]').click();
+  await expect.poll(() => judgeOf(core, alpha)).toBe(JUDGE);
+  await app.locator(`.dw [data-item="${of('bot')!.id}"] [data-act="create-bot"]`).click();
+  await expect.poll(() => roster<{ name: string }>(core).map((m) => m.name).sort()).toEqual(['Chief', 'Fid', 'Main']);
+  // Send starts the 10 s in which it can be undone; Undo puts the card back, so this test sends nothing.
+  const box = app.locator(`.dw [data-item="${of('outward')!.id}"]`);
+  await box.locator('[data-act="send-outbox"]').click();
+  await expect.poll(() => of('outward')?.owner.yes_at ?? null).not.toBeNull();
+  await box.locator('[data-act="undo-outbox"]').click();
+  await expect.poll(() => of('outward')?.owner.yes_at ?? null).toBeNull();
+});
+
+test('card_fidelity_bot_long_token: a bot card keeps a job of one 300-character token inside the card, and ordinary words wrap as before', async ({ app, core }) => {
+  test.setTimeout(120_000);
+  const { token } = await scene(app, core, 'Main');
+  const offer = (name: string, job: string) => nunchiro({ ...core.env, NUNCHIRO_TOKEN: token }, ['bot', 'offer', name, '--job', job, '--why', '3 of the last 5 tasks were release notes']);
+  const bots = () => (owner(core, { op: 'snapshot' }).Ok.owner_decisions as Item[]).filter((i) => i.owner.type === 'bot');
+  const one = `${'x'.repeat(296)}.end`;
+  offer('Fid', one);
+  offer('Words', numbered(1, 40));
+  const long = bots().find((i) => i.owner.name === 'Fid')!;
+  expect(long.owner.job).toBe(one);
+  expect(await shows(app, long.id, one)).toBe('');
+  // Words that break at spaces take the same lines with and without the rule for an unbroken token.
+  const words = app.locator(`.dw [data-item="${bots().find((i) => i.owner.name === 'Words')!.id}"] .rc-words p`);
+  const heights = await words.evaluate((p) => {
+    const plainWrap = p.cloneNode(true) as HTMLElement;
+    plainWrap.style.overflowWrap = 'normal';
+    p.after(plainWrap);
+    const out = [p.getBoundingClientRect().height, plainWrap.getBoundingClientRect().height];
+    plainWrap.remove();
+    return out;
+  });
+  expect(heights[0]).toBeGreaterThan(0);
+  expect(heights[0]).toBe(heights[1]);
 });
 
 test('card_fidelity_project_lead: a trigger, a schedule and a bot offer show all of what the yes stores', async ({ app, core }) => {

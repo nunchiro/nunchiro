@@ -103,7 +103,16 @@ export function plan(d: Decision, session: Session | undefined, t: T): Plan {
     // Needs 225: Allow spends one Codex reset ticket through the owner's codex; Deny spends nothing.
     if (d.owner?.type === 'codex_reset')
       return { acts: [{ label: t('own.ans.allow'), answer: { type: 'allow_once' }, code: 'KeyY' }, { ...dismiss, label: t('own.ans.deny') }], terminal: [] };
-    return { acts: [{ label: t('own.ans.turnOn'), answer: { type: 'allow_once' }, code: 'KeyY' }, dismiss], terminal: [] };
+    // The core's own two asks for a setting, which have no card: its fixed sentence, with no text an agent wrote (verified
+    // yes names the project folder the core resolved). Their yes stays here.
+    if (d.owner?.type === 'permission_answers' || d.owner?.type === 'lead_accounts')
+      return { acts: [{ label: t('own.ans.turnOn'), answer: { type: 'allow_once' }, code: 'KeyY' }, dismiss], terminal: [] };
+    // Every other kind, and a kind added later: the yes is given only on its card in Decisions, which shows all of what
+    // the yes applies. The strip, a tree row and the chat card show one cut line, so they get the kind's own no and no
+    // yes or Y key (a playbook's judge, a new bot's job and an Outbox send were one key away from that line). A kind
+    // keeps a yes here only by a line of its own above that says why; the core refuses such a yes too (`confirmed`).
+    const no: Record<string, Key> = { playbook: 'lead.rules.cardKeep', outward: 'outbox.card.discard', night_tidy: 'tidy.night.discard' };
+    return { acts: [{ ...dismiss, label: t(no[d.owner?.type ?? ''] ?? 'lead.roleCard.notNow') }], terminal: [], note: t('schedule.card.onCard') };
   }
   // v1b-18: a board item is only ever marked resolved in Nunchiro; nothing reaches a terminal or the integration.
   if (d.kind === 'board') return { acts: [{ label: t('own.ans.resolved'), answer: { type: 'resolved' }, code: 'KeyR' }], terminal: [] };

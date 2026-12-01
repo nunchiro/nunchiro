@@ -30,16 +30,17 @@ verify() {
   [ -x "$1/Contents/MacOS/nunchiro" ] || die "verify: no CLI next to the window (Contents/MacOS/nunchiro)"
 }
 
+if [ "${1:-}" = --verify ] && [ $# = 2 ]; then
+  # Checks a built app only, builds nothing. A relative path is from where the caller was, before the cd above.
+  app=$2
+  case $app in /*) ;; *) app=$OLDPWD/$app ;; esac
+  verify "$app"
+  exit 0
+fi
 publish=
 case "$*" in
   "") ;;
   --publish) publish=1 ;;
-  "--verify "*)
-    # Checks a built app only, builds nothing. A relative path is from where the caller was, before the cd above.
-    app=${*#--verify }
-    case $app in /*) ;; *) app=$OLDPWD/$app ;; esac
-    verify "$app"
-    exit 0 ;;
   *) die "usage: build-rc.sh [--publish | --verify APP]" ;;
 esac
 

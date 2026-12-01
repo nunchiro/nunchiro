@@ -53,13 +53,16 @@ export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
     const to = shown ? 'h2' : `.bot-row[data-bot="${CSS.escape(from!)}"]`;
     root.current?.querySelector<HTMLElement>(to)?.focus();
   }, [shown]);
-  // The open bot removed (elsewhere) while its page shows: the list comes back without that row, so its first row takes focus.
+  // The open bot removed (elsewhere) while its page shows: the list comes back without that row, so its first row (with no
+  // bot left, New bot) takes the focus that went with the page. An async move takes only focus on nothing: focus the person
+  // put elsewhere (the close button, the palette) stays there.
   const page = bot?.id ?? null;
   const had = useRef(page);
   useEffect(() => {
     const from = had.current;
     had.current = page;
-    if (from && !page && shown === from) root.current?.querySelector<HTMLElement>('.bot-row')?.focus();
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (from && !page && shown === from && lost) (root.current?.querySelector<HTMLElement>('.bot-row') ?? root.current?.querySelector<HTMLElement>('[data-bots-new]'))?.focus();
   }, [page, shown]);
   if (bot) return <BotPage root={root} core={core} t={t} bot={bot} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} back={() => setShown(null)} chat={() => chat(bot.id)} memory={first === bot.id + MEMORY_TAB} />;
   const n = (e: Eyes) => bots.filter((b) => eyes.get(b.id) === e).length;

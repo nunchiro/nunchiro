@@ -7,6 +7,8 @@ What changed for people who use Nunchiro. Newest first. Nunchiro is in developme
 - The Files sidebar and file tabs now work for a session on another Mac reached over SSH. Its files are read on that
   Mac and are read-only here; an HTML file shows its source. Search and Go to file say they do not reach another Mac
   yet.
+- A new trigger's form keeps each field's note under the field instead of squeezing it into the label column, and a
+  bot's Memory tab draws its Night tidy choice (Follow, On, Off) as the same switch row as the rest of Settings. History's empty hint is readable (it was under 4.5:1).
 
 ## 0.1.1
 

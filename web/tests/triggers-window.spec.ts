@@ -26,6 +26,9 @@ for (const scheme of ['light', 'dark'] as const) {
     let form = section.getByRole('form', { name: 'New trigger' });
     await form.getByRole('combobox', { name: 'When' }).selectOption({ label: 'GitHub: checks fail on my pull request' });
     await form.getByRole('textbox', { name: 'Repository' }).fill('o/r');
+    // A field's note sits under its field, not in the narrow caption column beside it (themes sweep).
+    const repoBox = (await form.getByRole('textbox', { name: 'Repository' }).boundingBox())!;
+    expect(Math.abs((await form.locator('.sched-f .trig-note').first().boundingBox())!.x - repoBox.x)).toBeLessThan(2);
     // Only the owner's own pull requests unless the owner says anyone's (a stranger's could start a run).
     await expect(form.getByRole('checkbox', { name: "Anyone's, not only mine" })).not.toBeChecked();
     await form.getByRole('textbox', { name: 'Name' }).fill('fix checks');

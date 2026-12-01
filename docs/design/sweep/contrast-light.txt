@@ -33,3 +33,5 @@ team-wide	2.17	rgb(159, 161, 161) on rgb(234, 235, 233)	span.num	3
 team-wide	4.09	rgb(138, 94, 14) on rgb(225, 218, 204)	span.skipm	!
 team-wide	3.50	rgb(132, 137, 140) on rgb(254, 254, 253)	span.	just now
 team-wide	3.50	rgb(132, 137, 140) on rgb(254, 254, 253)	button.lead-more	⋯
+history-side	4.40	rgb(159, 80, 15) on rgb(223, 225, 223)	span.sw	needs you
+history-side	3.39	rgb(134, 140, 146) on rgb(255, 255, 255)	span.dot	·

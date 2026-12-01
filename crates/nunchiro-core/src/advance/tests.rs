@@ -111,6 +111,7 @@ fn a_done_report_reads_in_its_common_forms_and_a_not_done_one_never() {
         "# REPORT: t16 rename\n\nSTATUS: DONE\nROUND: 1\n",
         "**Status:** done\n",
         "\n\n**STATUS: Done**\n",
+        "`STATUS: done`\n",
         "# Report\n## Task t16\nstatus: done, commit 5122ed9\n",
     ] {
         std::fs::write(dir.join("REPORT.md"), done).unwrap();

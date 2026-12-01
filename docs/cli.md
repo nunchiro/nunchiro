@@ -360,11 +360,14 @@ never reads it as finished; list `failed` or `exited` to get its record with exi
 A session that started an agent (`agent start` from inside a session) needs no wait loop: when that worker reaches
 done, blocked (a question or a permission prompt), failed or exited, the core sends its parent one line through the
 same "send when ready" queue, `worker <label> <state>; report says: "<STATUS line>"` (the session id when the label is
-empty), where the STATUS part is the first line of
-`REPORT.md` in the worker's folder when it starts with `STATUS:` (one line, control bytes removed, at most 200
-characters; a symlinked REPORT.md is ignored). A turn end names the report only when the worker wrote it during that
-turn; a turn end with no such report is `worker <label> ended a turn (no report yet)`, so a standing seat that writes
-no report still wakes its lead. A subagent's end is no turn end and wakes nobody. One line per state per turn; nested workers wake only their own
+empty), where the STATUS part is the status line of
+`REPORT.md` in the worker's folder: its first non-empty line, or the first one under leading headings, in any letter
+case, with or without bold marks or backticks (one line, control bytes removed, at most 200 characters; a symlinked
+REPORT.md is ignored). Only `STATUS: done` starts a review. A turn end names the report only when the worker wrote it
+during that turn; a turn end with no such report is `worker <label> ended a turn (no report yet)`, so a standing seat
+that writes no report still wakes its lead. A turn end whose new report has no readable status is
+`worker <label> ended a turn; REPORT.md has no status line (expected "STATUS: done" or "STATUS: blocked" first),
+found: "<the line found>"`, so the lead knows at once that no review starts. A subagent's end is no turn end and wakes nobody. One line per state per turn; nested workers wake only their own
 parent; a parent that is closed or gone gets nothing and no other session does; sessions without a parent wake nobody.
 Only agent parents (Claude, Codex, ACP) get the line; a shell parent gets nothing, because a shell would run it.
 

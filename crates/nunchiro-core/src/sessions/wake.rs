@@ -85,18 +85,25 @@ pub(crate) fn says_done(status: &str) -> bool {
 }
 
 /// The report's status line, as `STATUS: <rest>`: its first non-empty line, or the first one under leading headings,
-/// in any letter case, with or without bold marks (a bot trial's Builder, told only "a STATUS line", wrote a heading
+/// in any letter case, with or without bold marks or backticks (a bot trial's Builder, told only "a STATUS line", wrote a heading
 /// and then `STATUS: DONE`). `Err`: the line found where the status was expected.
 fn status_of(head: &str) -> Result<String, String> {
     for raw in head.split(['\n', '\r']) {
         let line = one_line(raw);
-        let bare = line.trim_start_matches(['#', '*', '_', ' ']);
+        let bare = line.trim_start_matches(['#', '*', '_', '`', ' ']);
         let rest = bare
             .get(..6)
             .filter(|w| w.eq_ignore_ascii_case("status"))
-            .and_then(|_| bare[6..].trim_start_matches(['*', '_']).strip_prefix(':'));
+            .and_then(|_| {
+                bare[6..]
+                    .trim_start_matches(['*', '_', '`'])
+                    .strip_prefix(':')
+            });
         if let Some(rest) = rest {
-            return Ok(format!("STATUS: {}", rest.trim_matches(['*', '_', ' '])));
+            return Ok(format!(
+                "STATUS: {}",
+                rest.trim_matches(['*', '_', '`', ' '])
+            ));
         }
         if !line.is_empty() && !line.starts_with('#') {
             return Err(line);

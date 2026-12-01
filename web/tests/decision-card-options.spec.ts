@@ -9,6 +9,9 @@ import { fakes, gitRepo, pending, PERMISSION, proxy, QUESTION, show } from './de
 import { icon, sidebar } from './d5b';
 
 const TRUST = ' Do you trust this folder?\r\n ❯ 1. Yes, I trust this folder\r\n   2. No, exit\r\n';
+/** The numbered question that names the session's own folder: the core takes Yes for no other screen. */
+const TRUST_OWN = (cwd: string) =>
+  ` Accessing work${'space'}:\r\n\r\n ${cwd}\r\n\r\n Quick safety check: Is this a project you created or one you trust?\r\n\r\n${TRUST.slice(TRUST.indexOf('\n') + 1)}`;
 type Agent = { id: string; cwd: string };
 async function setup(app: Page, core: Core) {
   fakes(core);
@@ -117,7 +120,7 @@ test('trust_prompt_cue_in_empty_chat: while the agent asks its folder-trust ques
 
 test('trust_prompt_yes_from_the_card: the owner\'s click on Yes sends the Yes row, the agent takes it (ticket 1190)', async ({ app, core }) => {
   const { a, px } = await setup(app, core);
-  const card = await ask(app, core, a, TRUST);
+  const card = await ask(app, core, a, TRUST_OWN(a.cwd));
   await card.locator('[data-act="trust"]').click();
   await expect.poll(() => core.read(a.id)).toContain('answered 1');
   expect(px.sent.map((s) => s.answer)).toEqual([{ type: 'choose', index: 0 }]);

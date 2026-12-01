@@ -14,19 +14,20 @@ pub(super) fn typed_error(error: String, uncertain: bool) -> String {
 pub(super) fn hand_edits(kind: AgentKind) -> bool {
     matches!(kind, AgentKind::Claude | AgentKind::Codex)
 }
-/// A cursor position report (`CSI row ; col R`): the terminal's answer to an agent's question, never a key the owner
-/// answers a dialog with (xterm sends F3 with a modifier in this shape; it then counts as no typing).
-pub(super) fn cursor_report(text: &str) -> bool {
+/// A report of plain numbers (`CSI`, digits and `;`): a cursor position (`row;colR`), a status reply (`0n`) or an
+/// ANSI mode reply (`Ps;Pm$y`). The terminal's answer to an agent's question, never a key the owner answers a dialog
+/// with (xterm sends F3 with a modifier in the `R` shape; it then counts as no typing).
+pub(super) fn number_report(text: &str) -> bool {
     text.strip_prefix("\x1b[")
-        .and_then(|t| t.strip_suffix('R'))
+        .and_then(|t| ["R", "n", "$y"].iter().find_map(|end| t.strip_suffix(end)))
         .is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit() || b == b';'))
 }
-/// The terminal's own reports, which no key sends: focus, mouse, a cursor position, a device or mode report (`CSI ?`
-/// or `CSI >`), a DCS or an OSC string (xterm.js's answers to an agent's questions).
+/// The terminal's own reports, which no key sends: focus, mouse, a cursor position, a status or mode reply, a device
+/// or private mode report (`CSI ?` or `CSI >`), a DCS or an OSC string (xterm.js's answers to an agent's questions).
 pub(super) fn terminal_report(text: &str) -> bool {
     text == "\x1b[I"
         || text == "\x1b[O"
-        || cursor_report(text)
+        || number_report(text)
         || ["\x1b[<", "\x1b[M", "\x1b[?", "\x1b[>", "\x1bP", "\x1b]"]
             .iter()
             .any(|start| text.starts_with(start))
@@ -36,16 +37,22 @@ impl Sessions {
     /// owner's, and an agent that does not read one as an answer may take its characters as keys: on a dialog that
     /// takes a digit alone, a digit inside a report would pick an option. This is one possible path, not proven, of a
     /// bot trial in which a Codex folder question was accepted with nobody at the machine. So none is written while a
-    /// dialog shows or waits as a card, or while the screen cannot prove there is none (it is behind; a Codex start,
-    /// which draws its input box before its start dialog, has output not read yet). Decided before any write; an agent
-    /// with no window gets no such answer either. A mouse report is the owner's own wheel or click and goes on.
-    /// shortcut: a report in the tick (50 ms) between a dialog's draw and its read still goes to Claude, and to a
-    /// Codex past its start; drop on any unread output if an agent's theme detection can lose answers.
+    /// dialog shows or waits as a card, or while the screen is behind and cannot prove there is none. Decided before
+    /// any write; an agent with no window gets no such answer either. A mouse report is the owner's own wheel or click
+    /// and goes on, and the shell an ended agent left has no dialog (as `key_gate`).
+    /// The Codex clause covers only output that arrives between this request's own read (`handle` observes first) and
+    /// this check. It does not cover the box-first order: Codex draws its input box, the core reads it, a report is
+    /// written, and the start dialog is drawn a moment later.
+    /// shortcut: a report written before a dialog is drawn still goes, to Claude and to a Codex before or after its
+    /// start. Holding every report of a Codex start would cost a light-theme window its colours until the first turn.
     pub(super) fn report_held(&mut self, id: &str, text: &str) -> Result<bool, String> {
         if text.starts_with("\x1b[<") || text.starts_with("\x1b[M") {
             return Ok(false);
         }
         let e = self.entry(id)?;
+        if e.agent_ended {
+            return Ok(false);
+        }
         let unread = e.meta.kind == AgentKind::Codex
             && !e.observer.screen.started()
             && e.pty

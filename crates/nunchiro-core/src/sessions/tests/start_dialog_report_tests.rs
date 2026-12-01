@@ -17,13 +17,15 @@ fn report_fixture_screen() -> String {
 /// Reports a terminal sends by itself. The window sends the colour answers, the DCS string and the focus reports
 /// today; it leaves the device reports and the cursor position to the holder. The core's check is the boundary for
 /// every client, so all are here.
-const REPORTS: [&str; 8] = [
+const REPORTS: [&str; 10] = [
     "\x1b]10;rgb:1e1e/1e1e/1e1e\x1b\\",
     "\x1b]11;rgb:1111/1111/1111\x07",
     "\x1b[?62;22c",
     "\x1b[>0;276;0c",
     "\x1bP1$r0m\x1b\\",
     "\x1b[12;1R",
+    "\x1b[0n",
+    "\x1b[4;2$y",
     "\x1b[I",
     "\x1b[O",
 ];
@@ -121,9 +123,10 @@ fn a_terminal_report_never_reaches_claudes_start_question() {
     );
 }
 
-/// The dialog is on the terminal and no observer pass has read it yet: the screen proves nothing, so no report goes.
+/// The dialog is on the terminal and no observer pass has read it yet: the request's own read finds it (`handle`
+/// observes before the check), and no report goes.
 #[test]
-fn a_terminal_report_never_reaches_a_screen_the_core_has_not_read() {
+fn a_terminal_report_never_reaches_a_dialog_its_own_request_reads_first() {
     let screen = report_fixture_screen();
     let mut f = unobserved("report-unread", screen.as_bytes());
     f.core.entries.get_mut(&f.id).unwrap().meta.kind = AgentKind::Codex;
@@ -149,4 +152,40 @@ fn a_terminal_report_reaches_an_agent_that_shows_no_dialog() {
     f.core.tick().unwrap();
     report_typed(&mut f, REPORTS[0]).unwrap();
     assert_eq!(got(&f), REPORTS[0].as_bytes());
+}
+
+/// More output than one read takes hides a dialog at its end: after the request's own read the screen is still
+/// behind and proves nothing, so no report goes (the check fails closed).
+#[test]
+fn a_terminal_report_never_reaches_a_screen_that_stays_behind() {
+    let mut f = unobserved("report-behind", &dialog_after(4 * OBSERVE_BYTES));
+    for report in &REPORTS[..3] {
+        report_typed(&mut f, report).unwrap();
+    }
+    assert!(
+        behind(&f) && f.core.queue.items_of(&f.id).is_empty(),
+        "the reads reached the dialog"
+    );
+    assert_eq!(
+        got(&f),
+        b"",
+        "a terminal report was typed behind the screen"
+    );
+}
+
+/// The shell an agent left has no dialog: with the question's words still on its screen it gets its colour and mode
+/// answers.
+#[test]
+fn a_terminal_report_reaches_the_shell_an_ended_agent_left() {
+    let screen = report_fixture_screen();
+    let mut f = unobserved("report-ended", screen.as_bytes());
+    f.core.entries.get_mut(&f.id).unwrap().meta.kind = AgentKind::Codex;
+    f.core.tick().unwrap();
+    assert_eq!(f.core.queue.items_of(&f.id).len(), 1, "the question's card");
+    f.core.entries.get_mut(&f.id).unwrap().agent_ended = true;
+    let answers = [REPORTS[0], "\x1b[4;2$y"];
+    for report in answers {
+        report_typed(&mut f, report).unwrap();
+    }
+    assert_eq!(got(&f), answers.concat().as_bytes());
 }

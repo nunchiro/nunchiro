@@ -159,6 +159,8 @@ test('history_wide_tab_rows: as a tab each session is one row, its columns line 
   for (const scheme of ['dark', 'light'] as const) {
     await app.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     await expect(hist.locator('[data-history]')).toHaveCount(3);
+    // The count, the day and the run length are text: 4.5:1 or more (the themes sweep found the icon token on them).
+    expect((await app.evaluate(lowContrast)).filter((l) => /\t(span\.histv-cnt|h4\.histv-day|span\.hr-len)\t/.test(l))).toEqual([]);
     const boxes = async (part: string) => Promise.all([quick, boom, halt].map(async (id) => (await hist.locator(`[data-history="${id}"] ${part}`).boundingBox())!));
     // One line: the summary beside the name, not under it.
     const [names, sums, starts, lens] = [await boxes('.hr-go b'), await boxes('.hr-sum'), await boxes('.hr-st'), await boxes('.hr-len')];

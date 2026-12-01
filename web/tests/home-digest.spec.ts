@@ -29,6 +29,9 @@ test('digest_no_bot: Home has a Digest row with no bot while something is new; i
   await expect(page.locator('.dg-h .dg-m')).toContainText('counted by Nunchiro');
   await expect(page.getByRole('radiogroup', { name: 'Since' }).getByRole('radio', { name: 'Since you left' })).toBeChecked();
   await expect(page.locator('.dg-line')).toContainText('Schedule ran: Release notes');
+  // One line is "1 line", not "1 lines".
+  await expect(page).toContainText(/\b1 line(?!s)/);
+  await expect(page).not.toContainText('1 lines');
   await expect(app.locator('[data-digest-tab]')).toHaveAttribute('aria-selected', 'true');
 });
 

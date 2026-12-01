@@ -65,6 +65,30 @@ class CheckMessages(unittest.TestCase):
         r = subprocess.run(["sh", SCRIPT, "--pr", "8"], capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 2, r.stderr)
 
+    def fake_gh(self, ref, body):
+        gh = os.path.join(self.dir, "gh")
+        with open(gh, "w") as f:
+            f.write('#!/bin/sh\ncase "$*" in\n'
+                    f'  *head.ref*) echo "{ref}" ;;\n'
+                    '  *commits*) echo "commit 123456789: a commit" ;;\n'
+                    f'  *) echo "a title"; echo "{body}" ;;\nesac\n')
+        os.chmod(gh, os.stat(gh).st_mode | stat.S_IXUSR)
+        env = dict(os.environ, PATH=self.dir + os.pathsep + os.environ["PATH"])
+        return subprocess.run(["sh", SCRIPT, "--pr", "7"], capture_output=True, text=True, env=env)
+
+    def test_fix_pr_needs_a_red_line(self):
+        r = self.fake_gh("fix/a-bug", "What and why.")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("'Red:' line", r.stderr)
+        r = self.fake_gh("fix/a-bug", "Red: not proven, no changed test fails on the old code")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        r = self.fake_gh("fix/a-bug", "Red: proven at 1234567")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def test_feature_pr_needs_no_red_line(self):
+        r = self.fake_gh("feature-x", "What and why.")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+
     def test_usage(self):
         self.assertEqual(subprocess.run(["sh", SCRIPT], capture_output=True).returncode, 2)
         self.assertEqual(subprocess.run(["sh", SCRIPT, os.path.join(self.dir, "none")], capture_output=True).returncode, 2)

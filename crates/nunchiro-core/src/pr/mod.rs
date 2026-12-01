@@ -726,7 +726,9 @@ fn known(url: &str, found: bool) -> Result<(), String> {
 /// The window's `pr_view`, `pr_list`, `pr_merge` and `pr_branch` (window only, see `sessions.rs`); runs `gh`, so off the frame loop.
 pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
     match request {
-        Request::PrView { url } if issues::issue_url(&url).is_some() => {
+        Request::PrView { url }
+            if issues::issue_url(&url).is_some() || issues::gitlab_issue_url(&url).is_some() =>
+        {
             on(registry)?;
             let projects: Vec<PathBuf> = lock(registry)?
                 .known_projects()
@@ -739,7 +741,12 @@ pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
         }
         Request::PrList { issues: true } => {
             on(registry)?;
-            let (issues, hint) = issues::list();
+            let projects: Vec<PathBuf> = lock(registry)?
+                .known_projects()
+                .into_iter()
+                .map(PathBuf::from)
+                .collect();
+            let (issues, hint) = issues::list(&projects);
             Ok(Reply::IssueList { issues, hint })
         }
         Request::PrView { url } => {

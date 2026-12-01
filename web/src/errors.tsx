@@ -209,6 +209,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/ is (a folder|a link|not a regular file); (nothing was saved|links are not followed)$/, 'err.g.extFile'], // extensions.rs
   [/^this pairing request has expired$/, 'err.g.pairExpired'], // http/pair.rs
   [/^gh is not logged in; run `gh auth login`/, 'err.g.ghLogin'], // pr_live.rs
+  // pr_live.rs, pr/issues.rs: the Issues tab's GitLab source; the host form is built where the scan cannot see it.
+  [/^glab is not logged in( to \S+)?(; run `glab auth login` in a terminal\.)?$/, 'err.h.signIn'],
   [/^act is not allowed for .+: turn on act in its permission sheet$/, 'err.g.actOff'], // widgets/act.rs
   [/^this Codex session was resumed or restored, so its launch arguments are not known/, 'err.g.codexArgs'], // sessions.rs
   [/^Codex arguments cannot set check_for_update_on_startup/, 'err.g.codexUpdateArg'], // sessions.rs, ticket 692

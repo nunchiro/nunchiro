@@ -6,7 +6,7 @@
 # Env: GH_TOKEN (actions: read), REPO, RUN_ID, ATTEMPT.
 gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" 2>/dev/null | jq -r '
   def t: try fromdateiso8601 catch null;
-  [.jobs[] | select(.conclusion != "skipped" and (.name | test("^(rust-build|rust-test|web|app)")))
+  [.jobs[] | select(.conclusion != "skipped" and (.name | test("^(rust-|web|app)")))
     | (if any(.labels[]?; . == "nunchiro-queue-mac") then "MacBook" else (.labels // [] | join(" ")) end) as $where
     | (.created_at | t) as $c | (.started_at | t) as $s | (.completed_at | t) as $e
     | if (.runner_name // "") == "" or $s == null then "| \(.name) | \($where) | - | - | \(.conclusion // .status): no runner took it |"

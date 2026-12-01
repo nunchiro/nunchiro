@@ -1055,6 +1055,8 @@ fn a_card_text_is_refused_unless_every_character_shows() {
         "a soft\u{AD}hyphen",
         "a Hangul\u{3164}filler",
         "an escape\u{1B}[31m",
+        "x\u{FE0F}\u{FE0F}",
+        "\u{FE0F}lead",
     ] {
         assert!(shown_as_stored(hidden).is_err(), "{hidden:?}");
     }
@@ -1064,6 +1066,7 @@ fn a_card_text_is_refused_unless_every_character_shows() {
         "日本語のタスク",
         "café naïve Ångström",
         "I \u{2764}\u{FE0F} tests",
+        "a keycap 1\u{FE0F}\u{20E3}",
     ] {
         assert_eq!(shown_as_stored(fine), Ok(()), "{fine:?}");
     }

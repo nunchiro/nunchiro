@@ -86,7 +86,7 @@ while IFS= read -r f; do echo "$f $(run "$f")"; done <"$tmp/tests" >"$tmp/new"
 echo "Red-first check against $short ($(wc -l <"$tmp/src" | tr -d ' ') source files put back):"
 paste -d ' ' "$tmp/old" "$tmp/new" | while read -r f o _ n; do echo "  $f: old code $o, branch $n"; done
 reds=$(paste -d ' ' "$tmp/old" "$tmp/new" | grep -c ' red [^ ]* green$' || true)
-bad=$(grep -cvE ' (green|none)$' "$tmp/new" || true)
+bad=$(paste -d ' ' "$tmp/old" "$tmp/new" | grep -cE ' (red|compile)$| red [^ ]* none$' || true)
 if [ ! -s "$tmp/tests" ]; then why="the branch adds or changes no test file"
 elif [ "$reds" -eq 0 ] && grep -q ' compile$' "$tmp/old"; then why="the old code does not compile the changed tests"
 elif [ "$reds" -eq 0 ] && grep -q ' red$' "$tmp/old"; then why="a changed test that fails on the old code does not pass on the branch"

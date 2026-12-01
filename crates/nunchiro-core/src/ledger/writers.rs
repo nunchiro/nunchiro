@@ -64,8 +64,16 @@ pub(crate) fn take_staffed(
         return false;
     };
     all.retain(|s| now.saturating_sub(s.3) < STAFFED_MS);
+    // The plan's args carry `NO_MCP_ARG`; a prepared start's no longer do (`Launch::prepare` takes it out).
+    let args: Vec<&String> = args
+        .iter()
+        .filter(|a| *a != crate::api::NO_MCP_ARG)
+        .collect();
     let planned = |s: &Note| {
-        s.0 == task && s.1 == label && s.2 == args && (by.is_none() || s.4.as_deref() == by)
+        s.0 == task
+            && s.1 == label
+            && s.2.iter().collect::<Vec<_>>() == args
+            && (by.is_none() || s.4.as_deref() == by)
     };
     match all
         .iter()

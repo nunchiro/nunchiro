@@ -13,6 +13,9 @@ What changed for people who use Nunchiro. Newest first. Nunchiro is in developme
 - A schedule card that cuts a long task keeps its Add button off until you press "Show all" (the button says "Read the
   whole task first"). When an agent proposes a goal, an open loop, a lesson, a roadmap or a design question with
   hidden characters, Nunchiro refuses it and tells the agent why.
+- The Files sidebar and file tabs now work for a session on another Mac reached over SSH. Its files are read on that
+  Mac and are read-only here; an HTML file shows its source. Search and Go to file say they do not reach another Mac
+  yet.
 
 ## 0.1.1
 

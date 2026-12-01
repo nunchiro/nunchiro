@@ -44,6 +44,9 @@ pub fn argv(kind: AgentKind) -> Option<(&'static str, Vec<&'static str>)> {
                 "--tools",
                 "",
                 "--strict-mcp-config",
+                // Named, so Claude's own default mode never decides (it has no tools to ask about).
+                "--permission-mode",
+                "manual",
                 "--no-session-persistence",
                 "--setting-sources",
                 "project",

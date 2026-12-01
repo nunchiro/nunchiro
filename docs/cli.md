@@ -871,6 +871,7 @@ then: one card in the Chief's chat (each bot's own chat without a Chief, and in 
 remove and add, checked, and the proposals, unchecked. Apply checked keeps the checked lines, with the index before it
 as a saved copy; Discard keeps every index as it is. A bot turns night tidy on or off for itself on its Memory tab.
 Codex is not offered: its exec mode keeps its shell tool and the account's MCP servers.
+The Codex sessions the core starts on its own (a side chat, a seat it staffs, the version check's turn) turn off each MCP server in the account's `config.toml` by name (`-c mcp_servers.<name>.enabled=false`), because Codex 0.161 has no switch for all servers; servers from a project `.codex/config.toml`, a profile or a Codex plugin, and a name with a dot, stay on.
 
 An index from before this format is rewritten once into it, newest first, each line a fact from a conversation dated by
 the file (a line that starts with a date keeps it); the old file is kept as a saved copy for good. The user's own

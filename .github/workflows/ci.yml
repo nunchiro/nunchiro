@@ -130,8 +130,8 @@ jobs:
     steps:
       # GitHub does not cancel a merge-queue run whose entry was removed or rebuilt, and its macOS jobs keep taking the
       # free plan's 5 runners. Only "no such ref" seen twice, 10 s apart, stops the job; found, a network error (128), a
-      # call that hangs past 60 s (142) or a ref of another shape goes on as before, so a network fault cannot turn a live
-      # entry red here.
+      # server that sends nothing for 30 s (git's own low-speed abort, also 128, and its helper ends with it) or a ref of
+      # another shape goes on as before, so a network fault cannot turn a live entry red here.
       - name: Stop when this queue entry is gone
         if: github.event_name == 'merge_group'
         run: |
@@ -139,7 +139,7 @@ jobs:
           gone=0
           for try in 1 2; do
             rc=0
-            perl -e 'alarm 60; exec @ARGV' git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
             [ "$rc" = 2 ] || break
             gone=$((gone + 1))
             [ "$try" = 2 ] || sleep 10
@@ -199,7 +199,7 @@ jobs:
           gone=0
           for try in 1 2; do
             rc=0
-            perl -e 'alarm 60; exec @ARGV' git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
             [ "$rc" = 2 ] || break
             gone=$((gone + 1))
             [ "$try" = 2 ] || sleep 10
@@ -363,7 +363,7 @@ jobs:
           gone=0
           for try in 1 2; do
             rc=0
-            perl -e 'alarm 60; exec @ARGV' git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
             [ "$rc" = 2 ] || break
             gone=$((gone + 1))
             [ "$try" = 2 ] || sleep 10
@@ -408,7 +408,7 @@ jobs:
           gone=0
           for try in 1 2; do
             rc=0
-            perl -e 'alarm 60; exec @ARGV' git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
             [ "$rc" = 2 ] || break
             gone=$((gone + 1))
             [ "$try" = 2 ] || sleep 10

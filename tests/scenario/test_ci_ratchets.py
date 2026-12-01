@@ -86,8 +86,10 @@ class Wired(unittest.TestCase):
             self.assertEqual(first, firsts["rust-build"], f"{name}: the four copies are identical")
         first = firsts["rust-build"]
         self.assertIn("if: github.event_name == 'merge_group'", first)
-        self.assertIn("perl -e 'alarm 60; exec @ARGV' git ls-remote --exit-code "
+        # git bounds a silent server itself (exit 128) and its helper ends with it; an alarm around git left it running
+        self.assertIn("git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "
                       '"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF"', first)
+        self.assertNotIn("alarm", first)
         # only "no such ref" (2), seen on both tries, stops the job; any other result goes on
         self.assertIn('[ "$rc" = 2 ] || break', first)
         self.assertIn('if [ "$gone" = 2 ]; then', first)

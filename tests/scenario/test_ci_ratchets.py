@@ -83,6 +83,34 @@ class Ratchets(unittest.TestCase):
             self.assertIn("src/big.rs", out, rel)
             self.git("reset", "-q", "--hard", "base")
 
+    def test_changelog_md_changes_only_in_a_fold(self):
+        self.put("CHANGELOG.md", "# Changelog\n\n## Next\n\n- Old.\n")
+        self.put("changelog.d/old.md", "- Waiting to fold.\n")
+        self.put("Cargo.toml", 'version = "0.1.1"\n')
+        self.commit("changelog")
+        self.git("tag", "-f", "base")
+        # an edit of CHANGELOG.md alone fails, and names the folder to use instead
+        self.put("CHANGELOG.md", "# Changelog\n\n## Next\n\n- Old.\n- New.\n")
+        self.commit("edit")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("changelog.d/", out)
+        # a fragment alone passes
+        self.git("reset", "-q", "--hard", "base")
+        self.put("changelog.d/new.md", "- New.\n")
+        self.commit("fragment")
+        self.assertEqual(self.check()[0], 0, self.check()[1])
+        # a fold (CHANGELOG.md, a fragment gone, the version files) passes; with a code file too, it fails
+        self.git("reset", "-q", "--hard", "base")
+        self.put("CHANGELOG.md", "# Changelog\n\n## 0.1.2\n\n- Old.\n- Waiting to fold.\n")
+        (self.dir / "changelog.d/old.md").unlink()
+        self.put("Cargo.toml", 'version = "0.1.2"\n')
+        self.commit("fold")
+        self.assertEqual(self.check()[0], 0, self.check()[1])
+        self.put("src/code.rs", "fn f() {}\n")
+        self.commit("and code")
+        self.assertEqual(self.check()[0], 1)
+
     def test_a_file_named_like_an_option_still_counts(self):
         self.put("web/src/-b.css", "b { color: #abc; }\n")
         self.commit("dash file")

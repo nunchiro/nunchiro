@@ -22,6 +22,7 @@ other=$(git diff --no-renames --name-only --diff-filter=am "$base" HEAD) || exit
 printf '%s\n' "$all" | while IFS= read -r f; do
   case $f in
     README.md | CHANGELOG.md | GLOSSARY.md | SECURITY.md | docs/product.md | docs/brand/trademark-search-2026-11.md) ;;
+    changelog.d/*.md) ;; # changelog fragments: only scripts/changelog-fold.py reads them, at a version bump
     docs/design/design-book/*) ;; # the design book: no build, test or tree walker reads it (only test_export_links.py, in lint)
     *) exit 1 ;;
   esac

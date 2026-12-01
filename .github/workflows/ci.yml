@@ -216,8 +216,9 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: 'true'
 
-  # Always on macos-latest, with the archive of whichever job built it: the hosted `rust-build`, or the MacBook's when
-  # its watcher said `ok` (then the hosted build is skipped).
+  # On macos-latest, with the archive of whichever job built it: the hosted `rust-build`, or the MacBook's when
+  # its watcher said `ok` (then the hosted build is skipped). Its Intel copy `rust-test-2` shares these steps and takes
+  # only the Intel build's archive (`rust-build-2`); `rust-test-3` is on macos-latest again.
   # On a push to main after the queue's passed run of the same commit (`queued`), the tests would only repeat it.
   rust-test:
     needs: [changes, rust-build, watch-build]

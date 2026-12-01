@@ -158,6 +158,8 @@ class Wired(unittest.TestCase):
                              f"${{{{ !cancelled() && needs.{judge}.outputs.test == 'true' && needs.changes.outputs.queued != 'true'"
                              f" && {self.TEST_COPY[n]} }}}}")
             self.assertIn("changes", needs[f"rust-test-{n}"])
+            # a condition on a job's result reads nothing unless that job is needed
+            self.assertIn(f"rust-build-{n}", needs[f"rust-test-{n}"])
             self.assertIn(f"partition: ${{{{ fromJSON(needs.{judge}.outputs.parts || '[1]') }}}}\n", self.job(f"rust-test-{n}"))
         self.assertRegex(self.job("rust-test"), r"\n        partition: \[1, 2\](?: #.*)?\n")
         self.assertIn("--partition count:${{ matrix.partition }}/2\n", self.job("rust-test"))
@@ -203,8 +205,14 @@ class Wired(unittest.TestCase):
         # The longest chain must end inside the queue's check_response_timeout_minutes (360): the build gets no runner,
         # the Intel build and tests run to their limits and one Intel partition gets no runner, then the arm64 build and
         # that partition run to theirs. Five macOS jobs each wait the 15 minutes after which GitHub now gives a job up
-        # (run 46709933213), and the two judges and `gate` may take 5 each.
-        longest = 5 * 15 + limit["rust-build-2"] + limit["rust-test-2"] + limit["rust-build-3"] + limit["rust-test-3"] + 3 * 5
+        # (run 46709933213), and the two judges and `gate` may take 5 each. Before the first build: `changes` beside
+        # `route`, then the MacBook's watcher to its limit (the switch on). 335 minutes in all.
+        def minutes(name):
+            return int(re.search(r"^    timeout-minutes: (\d+)$", self.job(name), re.M).group(1))
+        before = max(minutes("changes"), minutes("route")) + minutes("watch-build")
+        longest = (before + 5 * 15 + limit["rust-build-2"] + limit["rust-test-2"] + limit["rust-build-3"] + limit["rust-test-3"]
+                   + minutes("runner-1") + minutes("runner-2") + minutes("gate"))
+        self.assertEqual(longest, 335)
         self.assertLessEqual(longest, 360)
 
     def test_an_intel_test_copy_never_runs_an_arm64_build_s_archive(self):

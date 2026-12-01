@@ -16,6 +16,78 @@ pub(crate) const START_IN_SKIP: &str = "--dangerously-skip-permissions";
 const CODEX_BYPASS: &str = "--dangerously-bypass-approvals-and-sandbox";
 const SETTINGS_MAX: u64 = 1 << 20;
 
+#[cfg(test)]
+thread_local! {
+    /// The Codex config folder `no_mcp_args` reads in a test, so a test never reads the owner's `~/.codex`.
+    pub(crate) static CODEX_HOME_IN_TEST: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The arguments that start an internal launch (a side chat outside Home, a seat the core staffs outside Home, the
+/// canary turn) with no MCP server of the owner's. Claude: `--strict-mcp-config` with no config. Codex 0.161 has no
+/// switch for all servers (probe 2026-12-01: `-c mcp_servers={}` merges and turns none off), so each server in the
+/// `config.toml` this start's Codex reads (`config_dir`: its account folder) is turned off by name. Codex ends its
+/// start on a name it does not have, so only names read from that same file go in.
+/// shortcut: servers from a project `.codex/config.toml`, a `-p` profile or a Codex plugin, and names a `-c` key cannot
+/// spell (a dot, a quote, a space), stay on; upgrade when Codex has one switch for all servers.
+pub(crate) fn no_mcp_args(kind: AgentKind, config_dir: Option<&Path>) -> Vec<String> {
+    match kind {
+        AgentKind::Claude => vec!["--strict-mcp-config".into()],
+        AgentKind::Codex => {
+            #[cfg(test)]
+            let home = CODEX_HOME_IN_TEST.with_borrow(Clone::clone);
+            #[cfg(not(test))]
+            let home = None;
+            let home = home.or_else(|| crate::accounts::config_home(kind, config_dir));
+            codex_servers(home.as_deref())
+                .into_iter()
+                .flat_map(|name| ["-c".into(), format!("mcp_servers.{name}.enabled=false")])
+                .collect()
+        }
+        AgentKind::Shell | AgentKind::Acp => vec![],
+    }
+}
+
+/// An internal Codex start that states no permission (a seat the core staffs) asks as Claude's manual does: the Ask
+/// choice's `-a on-request -s workspace-write`, so Codex's own config never decides. Empty when `stated` names one.
+pub(crate) fn internal_codex_mode(stated: &[String]) -> Vec<String> {
+    codex_args(PermissionChoice::Ask, stated)
+}
+
+/// The MCP server names in `<home>/config.toml` that a `-c` key can spell. A file that cannot be read or parsed has
+/// none: Codex refuses an invalid config at start itself.
+fn codex_servers(home: Option<&Path>) -> Vec<String> {
+    let Some(file) = home.map(|home| home.join("config.toml")) else {
+        return vec![];
+    };
+    let text = fs::metadata(&file)
+        .ok()
+        .filter(|meta| meta.is_file() && meta.len() <= SETTINGS_MAX)
+        .and_then(|_| crate::store::open_regular_following(&file).ok())
+        .and_then(|f| crate::store::read_capped(f, SETTINGS_MAX).ok())
+        .and_then(|bytes| String::from_utf8(bytes).ok());
+    let Some(config) = text.and_then(|t| toml::from_str::<toml::Value>(&t).ok()) else {
+        return vec![];
+    };
+    let spelled = |name: &str| {
+        let ok = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        if !ok {
+            eprintln!("codex: MCP server {name:?} cannot be turned off by name; it stays on");
+        }
+        ok
+    };
+    config
+        .get("mcp_servers")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name.clone())
+        .filter(|name| spelled(name))
+        .collect()
+}
+
 /// The name of `kind` in the stored map; only Claude and Codex have a permission choice.
 pub(crate) fn agent_key(kind: AgentKind) -> Option<&'static str> {
     match kind {

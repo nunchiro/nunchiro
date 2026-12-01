@@ -213,6 +213,23 @@ pub fn resolve(sessions: &[Session], project: &Path, label: &str) -> Result<Stri
 
 type Key = (PathBuf, String, PathBuf, usize, u64);
 type Recent = Mutex<BTreeMap<Key, (Instant, String, crate::delivery::Send)>>;
+/// A new session for a widget's act. Internal: its first message is text built from a widget script's output, so it
+/// names its mode and loads no MCP server of the owner's, as a seat the core staffs that writes under the ask grant
+/// (`ledger::seat_args`); a shell gets none, and the Home seat lock decides for a start in Home.
+pub(crate) fn act_start(home: &Path, kind: AgentKind, dir: &Path, label: &str) -> StartSession {
+    StartSession {
+        account: None,
+        kind,
+        project: dir.to_path_buf(),
+        worktree: false,
+        label: label.into(),
+        args: crate::ledger::seat_args(kind, true, false, crate::home_lock::in_home(home, dir)),
+        model: None,
+        effort: None,
+        resume: None,
+    }
+}
+
 /// Recent sends by (home, widget, project, row, run). Held across the send, so two clicks never race.
 fn recent() -> &'static Recent {
     static RECENT: OnceLock<Recent> = OnceLock::new();
@@ -336,17 +353,7 @@ pub(crate) fn handle(
             if kind != AgentKind::Shell {
                 crate::pressure::check(crate::pressure::Who::Window, false, "widget action")?;
             }
-            let launch = lock()?.launch(StartSession {
-                account: None,
-                kind,
-                project: project.dir.clone(),
-                worktree: false,
-                label: name.clone(),
-                args: vec![],
-                model: None,
-                effort: None,
-                resume: None,
-            });
+            let launch = lock()?.launch(act_start(home, kind, &project.dir, &name));
             let mut launch = launch.prepare()?;
             let started = {
                 let mut sessions = lock()?;
@@ -506,17 +513,7 @@ fn web_act(
             if kind != AgentKind::Shell {
                 crate::pressure::check(crate::pressure::Who::Window, false, "widget action")?;
             }
-            let launch = lock()?.launch(StartSession {
-                account: None,
-                kind,
-                project: project.dir.clone(),
-                worktree: false,
-                label: name.clone(),
-                args: vec![],
-                model: None,
-                effort: None,
-                resume: None,
-            });
+            let launch = lock()?.launch(act_start(home, kind, &project.dir, &name));
             let mut launch = launch.prepare()?;
             let started = {
                 let mut sessions = lock()?;

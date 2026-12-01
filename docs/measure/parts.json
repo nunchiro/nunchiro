@@ -432,7 +432,8 @@
        "settings-focus-walk-521.spec.ts",
        "tree-keynav.spec.ts",
        "pane-focus.spec.ts",
-       "palette-focus.spec.ts"
+       "palette-focus.spec.ts",
+       "keyboard-walk.spec.ts"
       ]
      ]
     },

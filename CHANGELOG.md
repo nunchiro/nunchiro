@@ -2,6 +2,12 @@
 
 What changed for people who use Nunchiro. Newest first. Nunchiro is in development; expect breaking changes.
 
+## Next
+
+- The Files sidebar and file tabs now work for a session on another Mac reached over SSH. Its files are read on that
+  Mac and are read-only here; an HTML file shows its source. Search and Go to file say they do not reach another Mac
+  yet.
+
 ## 0.1.1
 
 - Home has a daily Digest: one page, built from Nunchiro's own records, that you read once a day. Merges your rules
@@ -27,12 +33,6 @@ The first pre-release of Nunchiro, a Mac app for working with coding agents. Exp
 - Signed and notarized by Apple, as a DMG to drag into Applications. The installed app updates itself from the next
   release.
 - Needs macOS on Apple silicon and Claude Code or Codex, installed and signed in by you.
-
-## 2026-12-01
-
-- The Files sidebar and file tabs now work for a session on another Mac reached over SSH. Its files are read on that
-  Mac and are read-only here; an HTML file shows its source. Search and Go to file say they do not reach another Mac
-  yet.
 
 ## 2026-11-28
 

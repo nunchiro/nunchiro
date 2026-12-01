@@ -238,8 +238,14 @@ impl Sessions {
     }
     /// The extra arguments session `id` was launched with (`None` when not known: restored from disk or a resume), for a
     /// start that replaces it with no wider arguments (a coordinator's turnover).
+    /// An internal session's replacement asks for no MCP server again (`NO_MCP_ARG`).
     pub(crate) fn launch_args(&self, id: &str) -> Option<Vec<String>> {
-        self.entries.get(id).and_then(|e| e.args.clone())
+        let e = self.entries.get(id)?;
+        let mut args = e.args.clone()?;
+        if e.meta.no_mcp {
+            args.push(crate::api::NO_MCP_ARG.into());
+        }
+        Some(args)
     }
     /// The Home seat mode in Settings, as the owner set it (the most a seat of it may get).
     pub(crate) fn home_mode(&self) -> crate::home_lock::Mode {

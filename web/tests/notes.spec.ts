@@ -104,9 +104,17 @@ test('notes_merge_only: "Merge only" keeps nothing and sends the yes', async ({ 
 
 test('notes_merge_no_judge: a card asked because the place has no test command says so and where to set one', async ({ app, core }) => {
   const item = MERGE(core.project('demo-shop'));
-  await mock(app, (r) => (r.op === 'task' ? { type: 'tasks', tasks: [] } : { type: 'notes', notes: [] }), () => [{ ...item, owner: { ...item.owner, no_judge: true } }]);
+  await mock(app, (r) => (r.op === 'task' ? { type: 'tasks', tasks: [] } : { type: 'notes', notes: [] }), () => [{ ...item, owner: { ...item.owner, reason: 'no_judge' } }]);
   const c = await openCard(app);
   await expect(c).toContainText('no test command is set for this place, so this merge still asks you. Set one in Settings > Team > How this place works (Judge).');
+  await expect(c).not.toContainText('remote on a host is gone');
+});
+
+test('notes_merge_host_gone: a card asked because the project lost its remote on a host says so', async ({ app, core }) => {
+  const item = MERGE(core.project('demo-shop'));
+  await mock(app, (r) => (r.op === 'task' ? { type: 'tasks', tasks: [] } : { type: 'notes', notes: [] }), () => [{ ...item, owner: { ...item.owner, reason: 'host_gone' } }]);
+  const c = await openCard(app);
+  await expect(c).toContainText("this project's remote on a host is gone, so this merge asks you");
 });
 
 test('notes_merge_not_yet: "Not yet" asks for an optional reason and sends a deny with it', async ({ app, core }) => {

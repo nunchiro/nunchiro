@@ -20,6 +20,20 @@ impl Ledger {
         })
     }
 
+    /// Whether the core has ever seen `place` with a remote on a host. An unreadable ledger says yes: the card, never
+    /// a local merge.
+    pub fn host_seen(&self, place: &Path) -> bool {
+        self.read().map_or(true, |s| s.hosted.contains(place))
+    }
+
+    /// The core saw `place` with a remote on a host: remembered for good (written once).
+    pub fn see_host(&self, place: &Path) -> Result<(), String> {
+        if self.read().is_ok_and(|s| s.hosted.contains(place)) {
+            return Ok(());
+        }
+        self.change(|s| Ok(((), s.hosted.insert(place.to_path_buf()))))
+    }
+
     /// The session that coordinates `place`, when the user named one.
     pub fn coordinator(&self, place: &Path) -> Option<String> {
         self.place(place).coordinator

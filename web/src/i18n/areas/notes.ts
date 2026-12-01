@@ -49,6 +49,7 @@ declare module '../index' {
     'notes.merge.whyPh': true;
     'notes.merge.nothingSaved': true;
     'notes.merge.noJudge': true;
+    'notes.merge.hostGone': true;
     'notes.merge.onCard': true;
   }
 }
@@ -101,7 +102,8 @@ export const en = {
   "notes.merge.why": "Why not yet (optional)",
   "notes.merge.whyPh": "Why not yet? (optional, Enter sends)",
   "notes.merge.nothingSaved": "Nothing is saved from a branch you drop",
-  "notes.merge.noJudge": "\"Into main: ask me\" is off, but no test command is set for this place, so this merge still asks you. Set one in Settings > Team > How this place works (Judge).",
+  "notes.merge.noJudge": "\"Into main: ask me\" is off, but no test command is set for this place, so this merge still asks you. Set one in Settings > Team > How this place works (Judge).", // English only until the translation pass
+  "notes.merge.hostGone": "\"Into main: ask me\" is off, but this project's remote on a host is gone, so this merge asks you: its way into main was a pull request.", // English only until the translation pass
   "notes.merge.onCard": "Merge from its card in Decisions",
 };
 
@@ -152,9 +154,7 @@ export const ko = {
   "notes.merge.notYet": "미루기",
   "notes.merge.why": "미루는 이유 (선택)",
   "notes.merge.whyPh": "왜 미루나요? (선택, Enter로 보내기)",
-  "notes.merge.nothingSaved": "버린 브랜치에서는 아무것도 저장되지 않습니다",
-  "notes.merge.noJudge": "\"Into main: ask me\"가 꺼져 있지만 이 장소에 테스트 명령이 설정되어 있지 않아, 이 병합은 여전히 확인을 요청합니다. 설정 > 팀 > How this place works(Judge)에서 지정하세요.",
-  "notes.merge.onCard": "결정의 카드에서 병합하세요",
+  "notes.merge.nothingSaved": "버린 브랜치에서는 아무것도 저장되지 않습니다",  "notes.merge.onCard": "결정의 카드에서 병합하세요",
 };
 
 export const ja = {
@@ -204,9 +204,7 @@ export const ja = {
   "notes.merge.notYet": "保留",
   "notes.merge.why": "保留の理由（任意）",
   "notes.merge.whyPh": "保留の理由は？（任意、Enter で送信）",
-  "notes.merge.nothingSaved": "破棄したブランチからは何も保存されません",
-  "notes.merge.noJudge": "「Into main: ask me」はオフですが、この場所にテストコマンドが設定されていないため、このマージは引き続き確認を求めます。設定 > チーム > How this place works(Judge)で設定してください。",
-  "notes.merge.onCard": "「判断」のカードからマージしてください",
+  "notes.merge.nothingSaved": "破棄したブランチからは何も保存されません",  "notes.merge.onCard": "「判断」のカードからマージしてください",
 };
 
 export const zhHans = {
@@ -256,9 +254,7 @@ export const zhHans = {
   "notes.merge.notYet": "暂不",
   "notes.merge.why": "暂不的原因（可选）",
   "notes.merge.whyPh": "为何暂不？（可选，按 Enter 发送）",
-  "notes.merge.nothingSaved": "你丢弃的分支不会保存任何内容",
-  "notes.merge.noJudge": "“Into main: ask me”已关闭，但此位置未设置测试命令，因此这次合并仍需你确认。请在“设置 > 团队 > How this place works”（Judge）中设置。",
-  "notes.merge.onCard": "请在决策小组件的卡片中合并",
+  "notes.merge.nothingSaved": "你丢弃的分支不会保存任何内容",  "notes.merge.onCard": "请在决策小组件的卡片中合并",
 };
 
 export const zhHant = {
@@ -308,9 +304,7 @@ export const zhHant = {
   "notes.merge.notYet": "暫不",
   "notes.merge.why": "暫不的原因（選填）",
   "notes.merge.whyPh": "為何暫不？（選填，按 Enter 送出）",
-  "notes.merge.nothingSaved": "你捨棄的分支不會儲存任何內容",
-  "notes.merge.noJudge": "「Into main: ask me」已關閉，但此位置未設定測試指令，因此這次合併仍需你確認。請在「設定 > 團隊 > How this place works」（Judge）中設定。",
-  "notes.merge.onCard": "請在「決策」的卡片上合併",
+  "notes.merge.nothingSaved": "你捨棄的分支不會儲存任何內容",  "notes.merge.onCard": "請在「決策」的卡片上合併",
 };
 
 export const es = {
@@ -360,9 +354,7 @@ export const es = {
   "notes.merge.notYet": "Todavía no",
   "notes.merge.why": "Por qué todavía no (opcional)",
   "notes.merge.whyPh": "¿Por qué todavía no? (opcional, Enter envía)",
-  "notes.merge.nothingSaved": "No se guarda nada de una rama que descartas",
-  "notes.merge.noJudge": "\"Into main: ask me\" está desactivado, pero este lugar no tiene un comando de pruebas, así que esta fusión te sigue preguntando. Define uno en Ajustes > Equipo > How this place works (Judge).",
-  "notes.merge.onCard": "Fusiona desde su tarjeta en Decisiones",
+  "notes.merge.nothingSaved": "No se guarda nada de una rama que descartas",  "notes.merge.onCard": "Fusiona desde su tarjeta en Decisiones",
 };
 
 export const fr = {
@@ -412,9 +404,7 @@ export const fr = {
   "notes.merge.notYet": "Pas encore",
   "notes.merge.why": "Pourquoi pas encore (facultatif)",
   "notes.merge.whyPh": "Pourquoi pas encore ? (facultatif, Entrée envoie)",
-  "notes.merge.nothingSaved": "Rien n’est gardé d’une branche abandonnée",
-  "notes.merge.noJudge": "« Into main: ask me » est désactivé, mais aucune commande de test n’est définie pour ce lieu : cette fusion vous demande donc encore. Définissez-en une dans Réglages > Équipe > How this place works (Judge).",
-  "notes.merge.onCard": "Fusionnez depuis sa carte dans Décisions",
+  "notes.merge.nothingSaved": "Rien n’est gardé d’une branche abandonnée",  "notes.merge.onCard": "Fusionnez depuis sa carte dans Décisions",
 };
 
 export const pt = {
@@ -464,7 +454,5 @@ export const pt = {
   "notes.merge.notYet": "Ainda não",
   "notes.merge.why": "Por que ainda não (opcional)",
   "notes.merge.whyPh": "Por que ainda não? (opcional, Enter envia)",
-  "notes.merge.nothingSaved": "Nada é salvo de um branch que você descarta",
-  "notes.merge.noJudge": "\"Into main: ask me\" está desativado, mas nenhum comando de teste está definido para este lugar, então este merge ainda pede sua confirmação. Defina um em Configurações > Equipe > How this place works (Judge).",
-  "notes.merge.onCard": "Mescle pelo cartão em Decisões",
+  "notes.merge.nothingSaved": "Nada é salvo de um branch que você descarta",  "notes.merge.onCard": "Mescle pelo cartão em Decisões",
 };

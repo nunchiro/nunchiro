@@ -1046,14 +1046,20 @@ and `progress.md`) are the only files of the project a clean check (the automati
   started, is refused), and every process it started is killed when it ends. A failing or timed-out judge, or files
   that changed while it ran, refuse the merge; the core keeps the last 64 KB of its output in its `judge/<task>.log`. Then a repository with a remote on a
   host goes into the default branch through a pull request and its green checks, never a direct push. One with no
-  remote, or whose remotes are all folders on this Mac (a path or a `file://` URL; push URLs and `insteadOf` rewrites
-  count, and a URL the core cannot place counts as a host), merges locally, and the lead is told never to push it. Any
-  remote on a host counts as "changes only through pull requests": the core does not read the host's branch rules.
+  remote merges locally. One whose remotes are all folders on this Mac (a path or a `file://` URL; push URLs and
+  `insteadOf` rewrites count; a URL the core cannot place, a branch or push default that names a URL instead of a
+  remote, and a remote with a `vcs` helper count as a host) merges locally too, and its lead is told never to push the
+  default branch. The core remembers, in its own home, that a project had a remote on a host: when that remote is
+  later gone or turned into a folder, the rule gives no local merge; the owner's card stays and says so, and the
+  owner's yes on it is the way through. Any remote on a host counts as "changes only through pull requests": the core
+  does not read the host's branch rules.
 - `coordinator <session id>` or `""`: the session that coordinates the place (`""`: none; the place's lead bot then
   coordinates, as it did before the setting). A session cannot close the coordinator (`nunchiro session close`),
   itself included: only the owner's close of that session clears the choice.
 - `judge "<command>"`, `""` (none) or `default` (the project's test command: `cargo test`, and `pnpm test` or `npm test`
-  for a package.json with a test script).
+  for a package.json with a test script). The project's test command is read from the manifests committed on the
+  default branch (origin's, else `main`, else `master`): a manifest that is only in the working tree, or only on
+  another branch, names none.
 - `review-paths "<path>"` (one per line, inside the project; none by default): `task ask-merge` refuses work that
   touches one until a Reviewer passed those files, whatever the way of working.
 - `small-fixes on|off` (on).

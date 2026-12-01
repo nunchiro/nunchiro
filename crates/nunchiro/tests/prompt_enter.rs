@@ -1035,3 +1035,91 @@ fn a_codex_seat_in_a_listed_folder_takes_its_brief_at_the_input_box() {
     h.until(|| acked(&h.screen(&id), "the brief"));
     assert_eq!(h.reads(&id).iter().filter(|r| *r == "\r").count(), 1);
 }
+
+/// A lead in a listed project can start a Codex child with launch args that choose another folder (`-C`, `--cd`) or
+/// set a `projects` key (`-c`, `--config`). Codex then runs, and may ask, in a folder the config was not read for:
+/// each form holds the brief as a folder that is not listed does.
+#[test]
+fn launch_args_that_choose_the_folder_or_its_trust_hold_a_codex_brief() {
+    let h = Harness::new(None); // this home is listed
+    let forms: [&[&str]; 10] = [
+        &["-C", "/"],
+        &["-C/"],
+        &["-C=/"],
+        &["--cd", "/"],
+        &["--cd=/"],
+        &["-c", "projects={}"],
+        &["-c=projects={}"],
+        &["-cprojects={}"],
+        &["--config", "projects={}"],
+        &["--config=projects={}"],
+    ];
+    let seats = forms.map(|form| h.codex_with_an_early_brief(Some(200), form));
+    for (id, _) in &seats {
+        h.until(|| h.at_dialog(id));
+    }
+    thread::sleep(Duration::from_millis(1500));
+    for ((id, send), form) in seats.iter().zip(forms) {
+        assert_eq!(h.reads(id), Vec::<String>::new(), "{form:?}");
+        assert_eq!(h.row(id, send)["status"], "queued", "{form:?}");
+    }
+}
+
+/// A signed-out Codex in a folder that is not listed: its sign-in screen is read, the owner answers it, the input box
+/// shows, and the folder question is drawn after the box. The box after a sign-in screen does not end the hold; the
+/// snapshot says why the brief waits.
+#[test]
+fn a_codex_brief_waits_through_a_sign_in_screen_and_the_folder_question_after_it() {
+    let h = Harness::new(None);
+    h.unlist();
+    let (id, send) = h.codex_with_an_early_brief(Some(1000), &["--fixture-sign-in-first"]);
+    h.until(|| h.at_dialog(&id));
+    assert_eq!(
+        h.session(&id)["start_held"],
+        true,
+        "the reason the brief waits"
+    );
+    let keys = h.cli(&["session", "send-keys", &id, "enter"]);
+    assert!(
+        keys.status.success(),
+        "{}",
+        String::from_utf8_lossy(&keys.stderr)
+    );
+    h.until(|| h.session(&id)["pending"].as_array().unwrap().is_empty());
+    h.until(|| h.at_dialog(&id));
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        h.reads(&id),
+        ["\r"],
+        "only the owner's Enter, on the sign-in"
+    );
+    assert_eq!(h.row(&id, &send)["status"], "queued");
+    assert!(h.at_dialog(&id), "the folder question was answered");
+}
+
+/// A Codex start in a folder that is not listed and that asks nothing: the brief waits for the quiet time (4 s in
+/// this core) and then goes in once.
+#[test]
+fn an_unlisted_codex_start_that_asks_nothing_takes_its_brief_once_after_the_quiet_time() {
+    let h = Harness::with_env(None, &[("NUNCHIRO_STARTUP_QUIET_MS", "4000")]);
+    h.unlist();
+    let (id, send) = h.codex_with_an_early_brief(None, &[]);
+    h.until(|| h.screen(&id).contains('›'));
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(h.reads(&id), Vec::<String>::new(), "before the quiet time");
+    assert_eq!(h.session(&id)["start_held"], true);
+    home::wait_until("the brief is delivered", Duration::from_secs(20), || {
+        let row = h.row(&id, &send);
+        (row["status"] == "delivered").then_some(()).ok_or(row)
+    });
+    h.until(|| acked(&h.screen(&id), "the brief"));
+    let reads = h.reads(&id);
+    let briefs = reads.iter().filter(|r| r.contains("the brief")).count();
+    let enters = reads.iter().filter(|r| *r == "\r").count();
+    assert_eq!((briefs, enters), (1, 1), "{reads:?}");
+    assert_eq!(
+        h.session(&id)["start_held"],
+        Value::Null,
+        "the start is over"
+    );
+}

@@ -16,6 +16,7 @@ declare module '../index' {
     // Ticket 1056: the true reason a held message waits (English only until ticket 1035).
     'chat.held.working': true;
     'chat.held.behind': true;
+    'chat.held.starting': true; // a held message of a Codex seat whose start is not over (English only until ticket 1035)
     // Ticket 1094: a message the agent did not take waits and goes again (English only until ticket 1035).
     'chat.held.retry': true;
     // Ticket 1121: a dropped message the core stopped pasting (English only until ticket 1035).
@@ -78,6 +79,7 @@ export const en = {
   'home.note': 'Your text from the terminal is now in the composer.', 'home.undo': 'Undo',
   'knock.putBack': "Put back. {name}'s message waits on the row again.",
   'chat.held.working': 'Waiting for the agent to finish its turn:', 'chat.held.behind': 'Waiting for earlier messages to go first ({n}):', // ticket 1056
+  'chat.held.starting': 'Waiting for the agent to finish starting:',
   'chat.held.retry': 'The agent did not take it yet. It goes again when the agent is ready:', // ticket 1094
   'chat.held.stopped': 'The agent did not take it and it will not be pasted again. Cancel send puts it back in the box:', // ticket 1121
   'chat.held.second': 'One message is already waiting; yours stays in the box.',

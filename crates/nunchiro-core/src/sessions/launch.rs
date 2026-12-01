@@ -610,7 +610,7 @@ impl Launch {
             .concat();
             let config = self.config.as_ref().map(|(_, folder)| folder.as_path());
             self.codex_read_only = Some(crate::codex_sandbox::read_only(&args, &self.cwd, config));
-            self.codex_listed = Some(crate::codex_sandbox::listed(&self.cwd, config));
+            self.codex_listed = Some(crate::codex_sandbox::listed(&args, &self.cwd, config));
             self.codex_hooks_clear = (self.start.args.is_empty() && self.approved_args.is_empty())
                 .then(|| codex_hooks_exclusive(&self.cwd, &self.project, config));
         }

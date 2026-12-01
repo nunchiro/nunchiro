@@ -644,6 +644,7 @@ impl Sessions {
             account_tab,
             permission_mode: None, // CHAT-PERMCHIP
             starting: false,
+            start_held: false,
             at_box: false,
             draft_home: None,
             take_back: false,
@@ -737,7 +738,11 @@ impl Sessions {
                     silent_since: Some(std::time::Instant::now()),
                     unlisted: start.kind == AgentKind::Codex
                         && !codex_listed.unwrap_or_else(|| {
-                            crate::codex_sandbox::listed(cwd, meta.config_dir.as_deref())
+                            crate::codex_sandbox::listed(
+                                &[permission, approved, &start.args[..]].concat(),
+                                cwd,
+                                meta.config_dir.as_deref(),
+                            )
                         }),
                     identified,
                     ..Default::default()

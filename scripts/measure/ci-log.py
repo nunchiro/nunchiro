@@ -157,9 +157,11 @@ def main_runs(tips, queue_runs, push_runs, ran):
 
 
 def rust_ran(run):
-    """The run's rust-build job ran (its latest attempt; the tests need it, so a skip means no test ran)."""
-    jobs = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run['databaseId']}/jobs", "--jq", "[.jobs[] | select(.name == \"rust-build\") | .conclusion]"))
-    return any(c != "skipped" for c in jobs)
+    """The run's rust-build job ran (its latest attempt; the tests need it, so a skip means no test ran), or the MacBook
+    built it: ci.yml's QUEUE_MAC_JOBS switch skips rust-build when rust-build-mac passed. A MacBook job that did not
+    pass only sent the build to rust-build, which then counts."""
+    jobs = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run['databaseId']}/jobs", "--jq", "[.jobs[] | [.name, .conclusion]]"))
+    return any(c != "skipped" if name == "rust-build" else c == "success" for name, c in jobs if name in ("rust-build", "rust-build-mac"))
 
 
 def main():

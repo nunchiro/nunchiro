@@ -1,6 +1,7 @@
 """The ratchets of scripts/ run in the pull-request gate (.github/scripts/ratchets.py from the lint job of ci.yml): no
 baseline may gain a line or a higher count, and no count may rise above the larger of its baseline and the base
 commit's own count. Fixtures on a throwaway git repo; no network."""
+import json
 import os
 import re
 import shutil
@@ -36,7 +37,7 @@ class Wired(unittest.TestCase):
 
     @staticmethod
     def steps(job):
-        chunks = re.split(r"\n      - ", "\n" + job.split("\n    steps:\n", 1)[1])
+        chunks = re.split(r"\n      - ", "\n" + re.split(r"\n    steps:(?: &\w+)?\n", job, maxsplit=1)[1])
         return [c for c in chunks if c.strip() and not all(l.lstrip().startswith("#") for l in c.strip().splitlines())]
 
     def test_auto_merge_starts_no_pull_request_run(self):
@@ -100,6 +101,118 @@ class Wired(unittest.TestCase):
         self.assertIn("if: github.event_name == 'merge_group'\n", step)
         self.assertIn('git log -1 --format=%B > "$RUNNER_TEMP/landing-message"', step)
         self.assertIn('scripts/check-messages.sh "$RUNNER_TEMP/landing-message"', step)
+
+    # The QUEUE_MAC_JOBS switch: the two merge-queue jobs a self-hosted MacBook may take, each with the step list of its
+    # GitHub-hosted twin (a YAML alias).
+    MAC = {"rust-build-mac": ("build", "rust-build", "rust_build_steps"), "web-mac": ("web", "web", "web_steps")}
+    GATE_NEEDS = ["lint", "changes", "route", "watch-build", "watch-web", "rust-build", "rust-test", "app", "web"]
+
+    @staticmethod
+    def cond(job):
+        """A job's `if`, on one line."""
+        return " ".join(re.search(r"\n    if: (?:>-\n)?(.*(?:\n      .*)*)", job).group(1).split())
+
+    def test_only_the_two_merge_queue_twins_run_on_the_macbook(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        names = re.findall(r"^  ([a-z-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)
+        self.assertLessEqual(set(self.MAC) | set(self.GATE_NEEDS), set(names))
+        for name in names:
+            job = self.job(name)
+            (runs_on,) = re.findall(r"^    runs-on: (.*)$", job, re.M)
+            # a fixed runner, never an expression: no event, fork or variable can turn another job to the MacBook
+            if name not in self.MAC:
+                self.assertIn(runs_on, ("ubuntu-latest", "macos-latest"), name)
+                continue
+            slot, twin, steps = self.MAC[name]
+            self.assertEqual(runs_on, f"[self-hosted, macOS, ARM64, nunchiro-queue-mac, nunchiro-queue-mac-{slot}]")
+            cond = self.cond(job)
+            self.assertTrue(cond.startswith(f"github.event_name == 'merge_group' && needs.route.outputs.{slot} == 'true'"), cond)
+            self.assertNotIn("||", cond, "every term must hold")
+            self.assertTrue(job.startswith("    needs: [changes, route]\n"), name)
+            # its failure only sends the job to macos-latest; it must not colour the run
+            self.assertIn("\n    continue-on-error: true", job)
+            self.assertIn(f"\n    steps: *{steps}\n", job)
+            self.assertIn(f"\n    steps: &{steps}\n", self.job(twin))
+            self.assertEqual(self.job(twin).count("runs-on: macos-latest"), 1, twin)
+            # the watcher runs exactly when the MacBook job does
+            self.assertEqual(self.cond(self.job(f"watch-{slot}")), cond)
+        for other in (ROOT / ".github/workflows").glob("*.yml"):
+            if other.name != "ci.yml":
+                self.assertNotIn("self-hosted", "".join(re.findall(r"runs-on:.*", other.read_text())), other.name)
+
+    def test_the_macbook_only_steps_frame_each_shared_list(self):
+        for name in ("rust-build", "web"):
+            steps = self.steps(self.job(name))
+            self.assertTrue(steps[0].startswith("name: Stop when this queue entry is gone"), name)
+            self.assertTrue(steps[1].startswith("name: Still wanted"), name)
+            self.assertIn("run: '[ $(( $(date +%s) - DECIDED_AT )) -le 150 ]'", steps[1])
+            self.assertIn("DECIDED_AT: ${{ needs.route.outputs.decided_at }}", steps[1])
+            self.assertTrue(steps[2].startswith("uses: actions/checkout@"), "no work before the check")
+            self.assertTrue(steps[-1].startswith("name: mac-done"), "the watcher reads the last step by this name")
+            for step in (steps[1], steps[-1]):
+                self.assertIn("\n        if: runner.environment == 'self-hosted'\n", step)
+        # two artifact names: a late MacBook job and its hosted twin never collide, and the tests take the one that counts
+        self.assertIn("name: nextest-archive${{ runner.environment == 'self-hosted' && '-mac' || '' }}\n", self.job("rust-build"))
+        self.assertIn("name: nextest-archive${{ needs.watch-build.outputs.result == 'ok' && '-mac' || '' }}\n", self.job("rust-test"))
+
+    def test_the_gate_never_waits_for_the_macbook(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        names = re.findall(r"^  ([a-z-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)
+        needs = {name: "".join(re.findall(r"^    needs: (.*)$", self.job(name), re.M)) for name in names}
+        self.assertEqual(needs["gate"], "[%s]" % ", ".join(self.GATE_NEEDS))
+        # a job the MacBook does not pick up stays queued for 24 hours: nothing may need one, so nothing the gate needs can
+        for name, listed in needs.items():
+            self.assertNotRegex(listed, r"-mac\b", name)
+        self.assertIn("&& needs.watch-build.outputs.result != 'ok'", self.cond(self.job("rust-build")))
+        self.assertIn("&& needs.watch-web.outputs.result != 'ok'", self.cond(self.job("web")))
+        self.assertEqual(self.cond(self.job("rust-test")),
+                         "${{ !cancelled() && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok') }}")
+
+    def gate(self, results=(), event="merge_group", **changes):
+        """The gate step's own script over a `needs` context: every job passed, but for `results` (a job's result, or
+        a watcher's result and output) and `changes` (outputs of the `changes` job). True when the gate passes."""
+        script = "\n".join(l[10:] for l in self.job("gate").split("        run: |\n", 1)[1].splitlines())
+        needs = {name: {"result": "success", "outputs": {}} for name in self.GATE_NEEDS}
+        needs["changes"]["outputs"] = {"app": "true", "docs_only": "false", "web_only": "false", "web": "true",
+                                       "ready": "true", "tested": "", **changes}
+        for name, result in dict(results).items():
+            result, output = result if isinstance(result, tuple) else (result, None)
+            needs[name] = {"result": result, "outputs": {"result": output} if output else {}}
+        r = subprocess.run(["bash", "-eo", "pipefail", "-c", script], capture_output=True, text=True, timeout=30,
+                           env={"PATH": os.environ["PATH"], "RESULTS": json.dumps(needs), "EVENT": event})
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        return r.returncode == 0
+
+    def test_the_gate_takes_a_macbook_result_only_from_its_watcher(self):
+        off = {"route": "skipped", "watch-build": "skipped", "watch-web": "skipped"}
+        ok, fallback = ("success", "ok"), ("success", "fallback")
+        # the switch off: as before
+        self.assertTrue(self.gate(off))
+        self.assertTrue(self.gate(off, event="push"))
+        self.assertTrue(self.gate({**off, "rust-build": "skipped", "rust-test": "skipped", "app": "skipped"},
+                                  event="pull_request", ready="false"))
+        self.assertTrue(self.gate({**off, "rust-build": "skipped", "rust-test": "skipped", "web": "skipped"}, docs_only="true"))
+        for job in ("lint", "changes", "rust-build", "rust-test", "app", "web"):
+            for result in ("failure", "cancelled", "skipped"):
+                self.assertFalse(self.gate({**off, job: result}), f"{job} {result}")
+        # the three jobs that only choose a runner pass with any result: the hosted job then ran and is judged
+        for result in ("failure", "cancelled", "skipped"):
+            self.assertTrue(self.gate({**off, "route": result}), result)
+            self.assertTrue(self.gate({"watch-build": result, "watch-web": result}), result)
+            self.assertFalse(self.gate({"watch-build": result, "rust-build": "skipped"}), result)
+            self.assertFalse(self.gate({"watch-web": result, "web": "skipped"}), result)
+        # the MacBook built or tested it: only its own hosted twin may be skipped, and only on the watcher's `ok`
+        self.assertTrue(self.gate({"watch-build": ok, "rust-build": "skipped", "watch-web": fallback}))
+        self.assertTrue(self.gate({"watch-web": ok, "web": "skipped", "watch-build": fallback}))
+        self.assertTrue(self.gate({"watch-build": ok, "rust-build": "skipped", "watch-web": ok, "web": "skipped"}))
+        self.assertFalse(self.gate({"watch-build": fallback, "rust-build": "skipped", "watch-web": ok}))
+        self.assertFalse(self.gate({"watch-web": fallback, "web": "skipped", "watch-build": ok}))
+        self.assertFalse(self.gate({"watch-build": ok, "watch-web": ok, "app": "skipped"}))
+        # a hosted failure after a fallback is red, and the tests of a MacBook build must still pass
+        self.assertFalse(self.gate({"watch-build": fallback, "rust-build": "failure", "rust-test": "skipped"}))
+        self.assertFalse(self.gate({"watch-web": fallback, "web": "failure"}))
+        for result in ("failure", "cancelled", "skipped"):
+            self.assertFalse(self.gate({"watch-build": ok, "rust-build": "skipped", "rust-test": result}), result)
 
 
 class Ratchets(unittest.TestCase):

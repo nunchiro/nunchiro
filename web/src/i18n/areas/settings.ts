@@ -1629,6 +1629,8 @@ declare module '../index' {
     "settings.kbd.cmd.pane.maximize": true;
     "settings.kbd.cmd.split.right": true;
     "settings.kbd.cmd.split.down": true;
+    "settings.kbd.cmd.tab.split.right": true;
+    "settings.kbd.cmd.tab.split.down": true;
     "settings.kbd.cmd.split.left": true;
     "settings.kbd.cmd.split.up": true;
     "settings.kbd.cmd.split.close": true;
@@ -1798,6 +1800,8 @@ function r3En() {
     "settings.kbd.cmd.pane.maximize": "Maximize or restore the side pane",
     "settings.kbd.cmd.split.right": "Split right",
     "settings.kbd.cmd.split.down": "Split down",
+    "settings.kbd.cmd.tab.split.right": "Move tab to split right",
+    "settings.kbd.cmd.tab.split.down": "Move tab to split below",
     "settings.kbd.cmd.split.left": "Split left",
     "settings.kbd.cmd.split.up": "Split up",
     "settings.kbd.cmd.split.close": "Close the focused split",
@@ -1965,6 +1969,8 @@ function r3Ko() {
     "settings.kbd.cmd.pane.maximize": '옆 패널 최대화·복원',
     "settings.kbd.cmd.split.right": '오른쪽으로 분할',
     "settings.kbd.cmd.split.down": '아래로 분할',
+    "settings.kbd.cmd.tab.split.right": "탭을 오른쪽 분할로 이동",
+    "settings.kbd.cmd.tab.split.down": "탭을 아래쪽 분할로 이동",
     "settings.kbd.cmd.split.left": '왼쪽으로 분할',
     "settings.kbd.cmd.split.up": '위로 분할',
     "settings.kbd.cmd.split.close": '포커스된 분할 창 닫기',
@@ -2132,6 +2138,8 @@ function r3Ja() {
     "settings.kbd.cmd.pane.maximize": "サイドペインを最大化・元に戻す",
     "settings.kbd.cmd.split.right": "右に分割",
     "settings.kbd.cmd.split.down": "下に分割",
+    "settings.kbd.cmd.tab.split.right": "タブを右の分割へ移動",
+    "settings.kbd.cmd.tab.split.down": "タブを下の分割へ移動",
     "settings.kbd.cmd.split.left": "左に分割",
     "settings.kbd.cmd.split.up": "上に分割",
     "settings.kbd.cmd.split.close": "フォーカス中の分割を閉じる",
@@ -2299,6 +2307,8 @@ function r3ZhHans() {
     "settings.kbd.cmd.pane.maximize": "最大化或还原侧边面板",
     "settings.kbd.cmd.split.right": "向右拆分",
     "settings.kbd.cmd.split.down": "向下拆分",
+    "settings.kbd.cmd.tab.split.right": "将选项卡向右拆分",
+    "settings.kbd.cmd.tab.split.down": "将选项卡向下拆分",
     "settings.kbd.cmd.split.left": "向左拆分",
     "settings.kbd.cmd.split.up": "向上拆分",
     "settings.kbd.cmd.split.close": "关闭当前拆分",
@@ -2466,6 +2476,8 @@ function r3ZhHant() {
     "settings.kbd.cmd.pane.maximize": "最大化或還原側邊面板",
     "settings.kbd.cmd.split.right": "向右分割",
     "settings.kbd.cmd.split.down": "向下分割",
+    "settings.kbd.cmd.tab.split.right": "將選項卡向右分割",
+    "settings.kbd.cmd.tab.split.down": "將選項卡向下分割",
     "settings.kbd.cmd.split.left": "向左分割",
     "settings.kbd.cmd.split.up": "向上分割",
     "settings.kbd.cmd.split.close": "關閉目前分割",
@@ -2633,6 +2645,8 @@ function r3Es() {
     "settings.kbd.cmd.pane.maximize": "Maximizar o restaurar el panel lateral",
     "settings.kbd.cmd.split.right": "Dividir a la derecha",
     "settings.kbd.cmd.split.down": "Dividir hacia abajo",
+    "settings.kbd.cmd.tab.split.right": "Mover la pestaña a una división a la derecha",
+    "settings.kbd.cmd.tab.split.down": "Mover la pestaña a una división debajo",
     "settings.kbd.cmd.split.left": "Dividir a la izquierda",
     "settings.kbd.cmd.split.up": "Dividir hacia arriba",
     "settings.kbd.cmd.split.close": "Cerrar la división activa",
@@ -2800,6 +2814,8 @@ function r3Fr() {
     "settings.kbd.cmd.pane.maximize": "Agrandir ou restaurer le volet latéral",
     "settings.kbd.cmd.split.right": "Diviser à droite",
     "settings.kbd.cmd.split.down": "Diviser vers le bas",
+    "settings.kbd.cmd.tab.split.right": "Déplacer l’onglet dans une division à droite",
+    "settings.kbd.cmd.tab.split.down": "Déplacer l’onglet dans une division en dessous",
     "settings.kbd.cmd.split.left": "Diviser à gauche",
     "settings.kbd.cmd.split.up": "Diviser vers le haut",
     "settings.kbd.cmd.split.close": "Fermer la division active",
@@ -2967,6 +2983,8 @@ function r3Pt() {
     "settings.kbd.cmd.pane.maximize": "Maximizar ou restaurar o painel lateral",
     "settings.kbd.cmd.split.right": "Dividir à direita",
     "settings.kbd.cmd.split.down": "Dividir para baixo",
+    "settings.kbd.cmd.tab.split.right": "Mover a aba para uma divisão à direita",
+    "settings.kbd.cmd.tab.split.down": "Mover a aba para uma divisão abaixo",
     "settings.kbd.cmd.split.left": "Dividir à esquerda",
     "settings.kbd.cmd.split.up": "Dividir para cima",
     "settings.kbd.cmd.split.close": "Fechar a divisão em foco",

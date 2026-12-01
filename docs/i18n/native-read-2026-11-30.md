@@ -115,6 +115,11 @@ languages with the words the same panel already uses:
   zh `未提交：`, es `No se hizo commit:`, fr `Commit non effectué :`, pt `Commit não feito:`).
 - The branch-moved error copies the push version's head word and "Look again" ending in each language.
 - Repository is the catalogue's word: `저장소`, `リポジトリ`, `仓库`, `儲存庫`, `repositorio`, `dépôt`, `repositório`.
+- The palette's Move tab to split right/below titles are now catalogue lines in all eight languages.
+- `claude mcp add NAME` shows the placeholder NAME (and COMMAND) in each language's own word.
+- The Try line no longer quotes the English test prompt (pt had translated it, though the agent gets it in English): it says a
+  short test message is sent and the one-word answer `ready` is awaited.
+- es `lead.freshLost` says `Aún puede abrirse`.
 
 ## Left for later
 

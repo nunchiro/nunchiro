@@ -79,7 +79,7 @@ export const ko = {
 
 export const ja = {
   'providersTry.title': 'テスト',
-  'providersTry.sends': '空のフォルダーで「Reply with the one word: ready.」を送信します。',
+  'providersTry.sends': '空のフォルダーで短いテストメッセージを送信し、「ready」の 1 語の返答を待ちます。',
   'providersTry.costs': '{agent} の利用枠を少し使います。エージェントが求める許可はすべて拒否されます。',
   'providersTry.send': 'テストメッセージを送信',
   'providersTry.again': 'もう一度送信',
@@ -104,7 +104,7 @@ export const ja = {
 
 export const zhHans = {
   'providersTry.title': '测试',
-  'providersTry.sends': '在一个空文件夹中发送“Reply with the one word: ready.”。',
+  'providersTry.sends': '在一个空文件夹中发送一条简短的测试消息，并等待只含一个词“ready”的回复。',
   'providersTry.costs': '这会用掉你 {agent} 额度中的一小部分。代理请求的任何权限都会被拒绝。',
   'providersTry.send': '发送测试消息',
   'providersTry.again': '再次发送',
@@ -129,7 +129,7 @@ export const zhHans = {
 
 export const zhHant = {
   'providersTry.title': '測試',
-  'providersTry.sends': '在空白資料夾中傳送「Reply with the one word: ready.」。',
+  'providersTry.sends': '在空白資料夾中傳送一則簡短的測試訊息，並等待只含一個詞「ready」的回覆。',
   'providersTry.costs': '這會用掉一點你的 {agent} 額度。代理要求的任何權限都會被拒絕。',
   'providersTry.send': '傳送測試訊息',
   'providersTry.again': '再傳送一次',
@@ -154,7 +154,7 @@ export const zhHant = {
 
 export const es = {
   'providersTry.title': 'Prueba',
-  'providersTry.sends': 'Envía “Reply with the one word: ready.” en una carpeta vacía.',
+  'providersTry.sends': 'Envía un breve mensaje de prueba en una carpeta vacía y espera la respuesta de una sola palabra “ready”.',
   'providersTry.costs': 'Usa un poco de tu cuota de {agent}. Se rechaza cualquier permiso que pida el agente.',
   'providersTry.send': 'Enviar un mensaje de prueba',
   'providersTry.again': 'Volver a enviar',
@@ -179,7 +179,7 @@ export const es = {
 
 export const fr = {
   'providersTry.title': 'Tester',
-  'providersTry.sends': 'Envoie « Reply with the one word: ready. » dans un dossier vide.',
+  'providersTry.sends': 'Envoie un court message de test dans un dossier vide et attend la réponse en un seul mot « ready ».',
   'providersTry.costs': 'Cela utilise un peu de votre quota {agent}. Tout ce pour quoi l’agent demande une autorisation est refusé.',
   'providersTry.send': 'Envoyer un message de test',
   'providersTry.again': 'Renvoyer',
@@ -204,7 +204,7 @@ export const fr = {
 
 export const pt = {
   'providersTry.title': 'Testar',
-  'providersTry.sends': 'Envia “Responda com uma só palavra: ready.” em uma pasta vazia.',
+  'providersTry.sends': 'Envia uma breve mensagem de teste em uma pasta vazia e espera a resposta de uma só palavra “ready”.',
   'providersTry.costs': 'Usa um pouco da sua cota do {agent}. Tudo o que o agente pedir permissão para fazer é recusado.',
   'providersTry.send': 'Enviar uma mensagem de teste',
   'providersTry.again': 'Enviar novamente',

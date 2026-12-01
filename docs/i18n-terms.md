@@ -91,7 +91,7 @@ Decided 2026-11-13 (ticket 527), following the large localized apps (VS Code, Gi
   and `arbre de travail` (Worktree) stays as it is.
 - pt **Key** (keyboard) and **Kind key** are `tecla` and `tecla de tipo`: Apple and Google pt-BR say `tecla` for a key on
   the keyboard, as French says `touche`; `chave` is a lock, data, SSH or API key. Spanish likewise uses `tecla`, never
-  `clave`, for a keyboard key. `Start at login` is `Iniciar no login` (the macOS login, a noun).
+  `clave`, for a keyboard key; `clave` is a password, data, SSH or API key (`clave de host`, `clave SSH`, `Clave de pago`). `Start at login` is `Iniciar no login` (the macOS login, a noun).
 - es **register** is `tú` (the catalogue's form: `Elige`, `Marca`, `Pulsa`), not `usted` imperatives (`Elija`, `Marque`,
   `Presione`); checkbox labels use the infinitive (`Mantener este Mac activo`).
 

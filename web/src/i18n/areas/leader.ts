@@ -555,7 +555,7 @@ export const es = {
   'lead.freshWait': '{name} escribe primero lo que queda sin terminar. La conversación nueva se abre cuando termina ese turno; si no termina a tiempo, se indica aquí.',
   'lead.freshStuck': '{name} no terminó su turno en {minutes} minutos. Sigue abierto, no se inició ninguna conversación nueva y se retiró el mensaje de traspaso.',
   'lead.freshStuckHanded': '{name} no terminó su turno en {minutes} minutos. Sigue abierto y ya tiene el mensaje de traspaso, así que se detiene después de su turno actual. Elige entonces de nuevo Nueva conversación del Líder; no se envía un segundo mensaje.',
-  'lead.freshLost': 'La ventana perdió el núcleo mientras se abría la nueva conversación del Líder. Puede que aún se abra; en ese caso aparece en el árbol.',
+  'lead.freshLost': 'La ventana perdió el núcleo mientras se abría la nueva conversación del Líder. Aún puede abrirse; si se abre, aparece en el árbol.',
   'lead.freshClose': 'Cerrar el Líder anterior y abrir uno nuevo',
   'lead.freshKeep': 'Mantenerlo abierto',
   'lead.freshHide': 'Ocultar',

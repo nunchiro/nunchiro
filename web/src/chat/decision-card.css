@@ -433,3 +433,28 @@
 .deccard.hosted .dc-back {
   border-bottom: 0;
 }
+/* Ticket 1190: the folder the trust question names, in full, and the terminal as a quiet secondary link. */
+.deccard .dc-path code {
+  font: 11.5px ui-monospace, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+.deccard .dc-link {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 12px system-ui;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 3px 4px;
+}
+.deccard .dc-link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+/* Ticket 1190: what trust allows is read whole before the click, and the terminal link follows No (mockup v2). */
+.deccard.docked .dc-why.dc-full {
+  white-space: normal;
+}
+.deccard.docked .dc-btns > .dc-link {
+  order: 3;
+}

@@ -12469,3 +12469,123 @@ fn a_goal_run_stops_at_its_stop_time() {
     assert!(lines[0].body.contains("write the report"));
     end_family(core, launches);
 }
+
+/// Ticket 1190: Claude's unnumbered folder-trust question (the fixture of `p1_starting_ends_at_a_hook_or_after_quiet`),
+/// with the cursor on `no` or on Yes.
+fn t1190_trust(folder: &str, on_yes: bool) -> String {
+    let (no, yes) = if on_yes {
+        (" ", "\u{276f}")
+    } else {
+        ("\u{276f}", " ")
+    };
+    format!(
+        " Accessing workspace:\r\n\r\n {folder}\r\n\r\n Quick safety check: Is this a project you created or one you trust?\r\n\r\n {no} No, exit\r\n {yes} Yes, I trust this folder\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n"
+    )
+}
+fn t1190_card(f: &mut Flood) -> queue::Decision {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        f.core.tick().unwrap();
+        if let Some(item) = f
+            .core
+            .queue
+            .items_of(&f.id)
+            .into_iter()
+            .find(|i| i.kind == queue::Kind::Dialog)
+        {
+            return item;
+        }
+        assert!(std::time::Instant::now() < until, "no card");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+fn t1190_yes(item: &queue::Decision) -> queue::Answer {
+    let index = item
+        .choices
+        .iter()
+        .position(|c| c.label == "Yes, I trust this folder")
+        .expect("the card offers Yes");
+    queue::Answer::Choose { index }
+}
+/// Ticket 1190 (needs 230): the owner's click on Yes answers Claude's unnumbered trust question as the core answers its
+/// own: Down, then Enter only once the redrawn screen shows the cursor on Yes. The card offers the screen's two rows.
+#[test]
+fn t1190_owner_yes_trusts_an_unnumbered_question() {
+    let mut f = flood_script(
+        "t1190-unnumbered",
+        b"",
+        "cat > got <&0 &\nwhile [ ! -f q ]; do sleep 0.05; done; cat q\nwhile [ ! -f q2 ]; do sleep 0.05; done; cat q2\n",
+    );
+    fs::write(f.home.join("q"), t1190_trust("/tmp/p", false)).unwrap();
+    let item = t1190_card(&mut f);
+    let labels: Vec<_> = item.choices.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["No, exit", "Yes, I trust this folder"]);
+    f.core.answer(&item.id, t1190_yes(&item), false).unwrap();
+    assert!(f.core.queue.items_of(&f.id).is_empty(), "the card went");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while got(&f).is_empty() {
+        assert!(std::time::Instant::now() < until, "no Down");
+        f.core.tick().unwrap();
+    }
+    assert_eq!(got(&f), b"\x1b[B", "Down first, no Enter before the redraw");
+    fs::write(
+        f.home.join("q2"),
+        format!("\x1b[2J\x1b[H{}", t1190_trust("/tmp/p", true)),
+    )
+    .unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while got(&f) != b"\x1b[B\r" {
+        assert!(std::time::Instant::now() < until, "{:?}", got(&f));
+        f.core.tick().unwrap();
+    }
+    assert!(
+        f.core.queue.items_of(&f.id).is_empty(),
+        "no card while it starts"
+    );
+}
+/// Ticket 1190: the older numbered question takes the Yes row's own digit (absolute, so no cursor check is needed).
+#[test]
+fn t1190_owner_yes_trusts_a_numbered_question() {
+    let screen = "\x1b[2J\x1b[H Do you trust this folder?\r\n \u{276f} 1. Yes, I trust this folder\r\n   2. No, exit\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n";
+    let mut f = unobserved("t1190-numbered", screen.as_bytes());
+    let item = t1190_card(&mut f);
+    f.core.answer(&item.id, t1190_yes(&item), false).unwrap();
+    assert_eq!(got(&f), b"1\r");
+}
+/// Ticket 1190: a screen that changed after the card was drawn (the cursor moved in the terminal, another folder)
+/// refuses the click and sends nothing.
+#[test]
+fn t1190_a_changed_screen_refuses_the_click() {
+    for (name, after) in [
+        ("t1190-moved", t1190_trust("/tmp/p", true)),
+        ("t1190-other", t1190_trust("/tmp/other", false)),
+    ] {
+        let mut f = unobserved(name, t1190_trust("/tmp/p", false).as_bytes());
+        let item = t1190_card(&mut f);
+        let screen = &mut f.core.entries.get_mut(&f.id).unwrap().observer.screen;
+        screen.feed(format!("\x1b[2J\x1b[H{after}").as_bytes());
+        let refused = f
+            .core
+            .answer(&item.id, t1190_yes(&item), false)
+            .unwrap_err();
+        assert!(refused.contains("screen changed"), "{name}: {refused}");
+        for _ in 0..5 {
+            f.core.tick().unwrap();
+        }
+        assert_eq!(got(&f), b"", "{name}: no key");
+    }
+}
+/// Ticket 1190 (needs 230): an agent, a rule, the lead and the Home assistant (every session caller) may only Esc it.
+#[test]
+fn t1190_an_agent_yes_is_refused() {
+    let mut f = unobserved("t1190-agent", t1190_trust("/tmp/p", false).as_bytes());
+    let item = t1190_card(&mut f);
+    let refused = crate::grants::check_answer(&item, &t1190_yes(&item), true).unwrap_err();
+    assert!(refused.contains("only deny/Esc"), "{refused}");
+    crate::grants::check_answer(&item, &queue::Answer::Deny, true).unwrap();
+    // Raw keys from a session caller match no choice the core takes.
+    let keys = item.choices[1].keys.clone();
+    let refused = f.core.agent_keys("agent", &f.id, keys, true).unwrap_err();
+    assert!(refused.contains("agent_blocked"), "{refused}");
+    assert_eq!(got(&f), b"");
+}

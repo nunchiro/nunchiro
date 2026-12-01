@@ -778,6 +778,18 @@ impl Role {
         {
             return Err("answer this on the Mac".into());
         }
+        // Ticket 1190 (needs 230): Yes to a folder-trust question is the owner's click in the Mac window only.
+        if let Ok(Frame {
+            request: Some(Request::Answer { item, answer, .. }),
+            ..
+        }) = serde_json::from_str::<Frame>(text)
+            && lock(registry)
+                .queue
+                .decision(&item)
+                .is_ok_and(|d| crate::queue::trusts_folder(&d, &answer))
+        {
+            return Err(crate::server::TRUST_WINDOW_ONLY.into());
+        }
         self.browser.notice(&self.device, action);
         Ok(())
     }

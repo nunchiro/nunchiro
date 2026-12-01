@@ -461,6 +461,28 @@ impl Screen {
         // w25-m: the same questions cut off by a short window (`cut_off`): no options to read, still the user's.
         let trust = trust || normalized.contains(CUT_OFF) || start_rows(text);
         let (mut choices, cursors) = Self::choices(text);
+        // Ticket 1190: Claude draws its folder-trust rows unnumbered (an Ink list moved by arrows), so `choices` reads
+        // none. Its two rows are the card's choices, only while the whole question and its cursor are on the screen.
+        // Yes keeps `changes_settings` (trust loads the folder's own settings): every generic path still refuses it,
+        // and only the owner's click takes it (`Sessions::answer_inner`, `queue::trusts_folder`).
+        if choices.is_empty()
+            && trust_folder(text).is_some()
+            && !cut_off(text)
+            && cursor_on_yes(text, crate::queue::TRUST_YES).is_some()
+        {
+            choices = vec![
+                Choice {
+                    label: "No, exit".into(),
+                    keys: vec!["esc".into()],
+                    changes_settings: false,
+                },
+                Choice {
+                    label: crate::queue::TRUST_YES.into(),
+                    keys: vec!["down".into(), "enter".into()],
+                    changes_settings: true,
+                },
+            ];
+        }
         let permission = normalized.contains("do you want to proceed?")
             || normalized.contains("would you like to run the following command")
             || normalized.contains("allow ") && normalized.contains("this time")

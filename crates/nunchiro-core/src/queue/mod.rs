@@ -502,6 +502,15 @@ pub struct Choice {
     pub keys: Vec<String>,
     pub changes_settings: bool,
 }
+/// Ticket 1190: the Yes row of Claude's folder-trust question.
+pub const TRUST_YES: &str = "Yes, I trust this folder";
+/// Ticket 1190 (needs 230): the Yes to Claude's folder-trust question, the one dialog choice the core takes. Only the
+/// owner's window sends it: `grants::check_answer` refuses it from agents, the socket (`server`) and a paired browser
+/// (`http::browser::Role::check`) refuse it from every caller.
+pub fn trusts_folder(item: &Decision, answer: &Answer) -> bool {
+    item.kind == Kind::Dialog
+        && matches!(answer, Answer::Choose { index } if item.choices.get(*index).is_some_and(|c| c.label == TRUST_YES))
+}
 // v1b-12: the one allow-once rule (the window's `cardPlan` mirrors it; both are tested against
 // tests/fixtures/allow-once-labels.json).
 impl Choice {

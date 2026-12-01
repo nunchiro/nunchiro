@@ -36,6 +36,8 @@ pub const NOT_SERVED: &str = "core is stopping; request not served";
 pub const NOT_SERVED_QUIT: &str = "core is quitting; request not served";
 /// F24: a core's answer to `exit_if_idle` while exiting would lose work; it keeps running.
 pub const EXIT_BUSY: &str = "core is busy; not exiting";
+/// Ticket 1190: the refusal of a folder-trust Yes from anywhere but the owner's window.
+pub(crate) const TRUST_WINDOW_ONLY: &str = "trust this folder in the Nunchiro window";
 /// The core.log line for each request a winding-down core refused unread (ticket 305).
 pub const NOT_SERVED_LOG: &str = "request not served: core is winding down";
 pub fn call(home: &Path, request: Request) -> Response {
@@ -1598,6 +1600,16 @@ fn connection(
             && sessions.outward_card(item)
         {
             return Err("an Outbox card is answered in the Nunchiro window only".into());
+        }
+        // Ticket 1190 (needs 230): Yes to a folder-trust question is the owner's own click in the window only; no
+        // process on this socket (the CLI with the owner token, a session, a rule) may send it.
+        if let Request::Answer { item, answer, .. } = &env.request
+            && sessions
+                .queue
+                .decision(item)
+                .is_ok_and(|d| crate::queue::trusts_folder(&d, answer))
+        {
+            return Err(TRUST_WINDOW_ONLY.into());
         }
         // Ticket 396: an owner answer in a resize's redraw gap waits for the redraw, the registry released between tries.
         if caller.is_none() && matches!(env.request, Request::Answer { .. }) {

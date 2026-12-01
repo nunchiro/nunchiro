@@ -898,7 +898,9 @@ impl Sessions {
                 .ok_or("decision needs live reconciliation")?;
             return acp.answer(&entry.meta, &mut self.queue, &item, &answer);
         }
-        if item.kind == queue::Kind::Dialog && !matches!(answer, queue::Answer::Deny) {
+        // Ticket 1190 (needs 230): the owner's Yes to Claude's folder-trust question is the one dialog choice taken.
+        let trust = queue::trusts_folder(&item, &answer);
+        if item.kind == queue::Kind::Dialog && !matches!(answer, queue::Answer::Deny) && !trust {
             return Err(
                 "dialog choices must be answered in the agent terminal; only deny/Esc is allowed"
                     .into(),
@@ -1033,7 +1035,17 @@ impl Sessions {
             }
             queue::Answer::Choose { index } => {
                 let choice = item.choices.get(index).ok_or("invalid answer option")?;
-                if choice.changes_settings {
+                // Ticket 1190: unnumbered rows take arrow keys, which move the cursor from wherever it is: the core's own
+                // start-question method answers them (`trust_on_screen`). A numbered row's digit is absolute: typed below.
+                if trust
+                    && !choice
+                        .keys
+                        .first()
+                        .is_some_and(|k| k.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    return self.trust_on_screen(&item, &current.text);
+                }
+                if choice.changes_settings && !trust {
                     if !confirmed {
                         return Err("confirmation_required: option changes user settings".into());
                     }
@@ -1132,6 +1144,33 @@ impl Sessions {
     }
 }
 /// How long that re-read leaves a session's screen alone after one of its requests was answered.
+impl Sessions {
+    /// Ticket 1190: the owner's Yes to Claude's unnumbered folder-trust question, on `text`, the screen the card was
+    /// checked against. Only with the whole question drawn, the cursor on "No, exit" (the key Claude takes first is a
+    /// Down) and the window tall enough to take Yes. The card goes first; the observe pass then sends Down, re-reads the
+    /// screen, and sends Enter only once the cursor shows on Yes for this same folder (`observe`, as for the core's own
+    /// Home folder). Nothing is typed here, so no write can fail after the card went: a key Claude does not take is
+    /// sent again by that pass, and after `OWN_GIVE_UP` the question is a card again.
+    fn trust_on_screen(&mut self, item: &queue::Decision, text: &str) -> Response {
+        const CHANGED: &str = "decision screen changed; refresh before answering";
+        let folder = waiting::screen::trust_folder(text)
+            .filter(|_| !waiting::screen::cut_off(text))
+            .ok_or(CHANGED)?;
+        if waiting::screen::trust_question(text, Path::new(&folder)) != Some(false) {
+            return Err(CHANGED.into());
+        }
+        self.queue.remove(&item.id)?;
+        let o = &mut self
+            .entries
+            .get_mut(&item.session_id)
+            .ok_or("session not found")?
+            .observer;
+        o.trusted = Some(folder.into());
+        o.own_folder.get_or_insert_with(std::time::Instant::now);
+        (o.own_folder_key, o.own_folder_since, o.recheck) = (None, None, true);
+        Ok(Reply::Ack)
+    }
+}
 const REREAD_AFTER_ANSWER: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Look 11-17 w10 item 1: a "Type something" answer between its digit and its Enter.

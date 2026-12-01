@@ -79,6 +79,16 @@ export const DENY_NOTE_MAX = 500;
 /** V2-8e: a session's name as the tree and the card show it. Ticket 491: the tab's name ("New Claude session 2"), never "claude c026a0". */
 export const whoOf = (s: Session) => sessionName(s);
 
+/** Ticket 1190 (needs 230): the Yes row of Claude's folder-trust question (core `queue::TRUST_YES`), the one dialog choice
+ *  the owner's card sends (the core refuses it from agents, the CLI and a paired browser). Its index, or -1. */
+export const trustYes = (d: Decision) => (d.kind === 'dialog' ? d.choices.findIndex((c) => c.label === 'Yes, I trust this folder') : -1);
+/** Ticket 1190: the folder the trust question names, its wrapped rows joined (core `screen::trust_folder`). */
+export function trustFolder(text: string): string | null {
+  const at = text.lastIndexOf('Accessing workspace:');
+  const end = at < 0 ? -1 : text.indexOf('Quick safety check', at);
+  return end < 0 ? null : text.slice(at + 'Accessing workspace:'.length, end).split('\n').map((l) => l.trim()).join('') || null;
+}
+
 /** `t`: the window's language for the labels and notes (ticket 565). */
 export function plan(d: Decision, session: Session | undefined, t: T): Plan {
   const persistent = d.choices.filter((c) => c.changes_settings).map((c) => c.label);

@@ -156,6 +156,22 @@ def main_runs(tips, queue_runs, push_runs, ran):
     return out
 
 
+def gate_verdicts(rows, jobs):
+    """Each completed attempt reads as its `gate` job concluded, the run's own conclusion only when it has no gate job
+    (a run from before it). A queue run that passed through a copy (ci.yml `runner-1`, `rust-build-2` and the like)
+    still holds the job that got no runner, so the run concludes failure while its gate passed. rows: one per attempt in
+    the order of attempts() (a run's earlier attempts 1, 2, ..., then its last); jobs(run id, n): [[name, conclusion]]."""
+    out, seen = [], {}
+    for r in rows:
+        n = seen[r["databaseId"]] = seen.get(r["databaseId"], 0) + 1
+        if r.get("status") == "completed":
+            gate = [c for name, c in jobs(r["databaseId"], n) if name == "gate"]
+            if gate:
+                r = dict(r, conclusion=gate[0])
+        out.append(r)
+    return out
+
+
 def rust_ran(run):
     """The run's rust-build job ran (its latest attempt; the tests need it, so a skip means no test ran), or the MacBook
     built it: ci.yml's QUEUE_MAC_JOBS switch skips rust-build when rust-build-mac passed. A MacBook job that did not
@@ -194,7 +210,9 @@ def main():
     # The auto-revert workflow's pull requests (head revert-<n>-<branch>); with --runs (a fixture) none are asked.
     reverts = [] if a.runs else json.loads(gh("pr", "list", "--repo", REPO, "--state", "all", "--search", "head:revert-",
                                               "--limit", "200", "--json", "createdAt,body"))
-    runs = attempts(runs, lambda run, n: json.loads(gh("api", f"repos/{REPO}/actions/runs/{run}/attempts/{n}")))
+    runs = gate_verdicts(attempts(runs, lambda run, n: json.loads(gh("api", f"repos/{REPO}/actions/runs/{run}/attempts/{n}"))),
+                         lambda run, n: json.loads(gh("api", f"repos/{REPO}/actions/runs/{run}/attempts/{n}/jobs?per_page=100",
+                                                      "--jq", "[.jobs[] | [.name, .conclusion]]")))
     old = Path(a.history).read_text() if a.history else ""
     installs = [x for x in INSTALLS.read_text().splitlines() if x.strip()] if INSTALLS.is_file() else []
     text = build(old, a.history_start and datetime.date.fromisoformat(a.history_start), runs, installs, a.since, reverts)

@@ -235,30 +235,39 @@ fn sandbox(table: &toml::Table, at: &Path) -> Result<Option<String>, String> {
     }
 }
 
-/// The git root above `cwd` and, for a worktree (`.git` file naming `<main>/.git/worktrees/<name>`), its main repo.
-/// The named entry is read by its real path: a relative one is the same worktree, and one that does not exist names
-/// no main repo (a `.git` file alone makes no folder a worktree of a trusted repository).
+/// The git root above `cwd` and, for a worktree, its main repo. A `.git` folder makes its folder the root. A `.git`
+/// file counts only as a verified worktree pointer (`worktree_main`); any other `.git` file gives no root at all: a
+/// file alone makes its folder no git root, and no worktree of a trusted repository.
 pub(crate) fn git_roots(cwd: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
     for dir in cwd.ancestors() {
         let git = dir.join(".git");
         let Ok(meta) = fs::symlink_metadata(&git) else {
             continue;
         };
-        let main = meta
-            .is_file()
-            .then(|| read(&git).ok().flatten())
-            .flatten()
-            .and_then(|text| {
-                let gitdir = dir.join(text.strip_prefix("gitdir:")?.trim());
-                let gitdir = fs::canonicalize(gitdir).ok()?;
-                let worktrees = gitdir.parent()?;
-                (worktrees.file_name()? == "worktrees")
-                    .then(|| worktrees.parent()?.parent().map(Path::to_path_buf))
-                    .flatten()
-            });
-        return (Some(dir.to_path_buf()), main);
+        if !meta.is_file() {
+            return (Some(dir.to_path_buf()), None);
+        }
+        return match worktree_main(dir, &git) {
+            Some(main) => (Some(dir.to_path_buf()), Some(main)),
+            None => (None, None),
+        };
     }
     (None, None)
+}
+
+/// The main repo of the worktree `dir`, whose `.git` file is `git`: the file names an entry
+/// `<main>/.git/worktrees/<name>` that is a real folder, and that entry's own `gitdir` file names this `.git` file
+/// back. Real paths on both sides, so a relative pointer is the same worktree. Codex checks the same before it reads a
+/// worktree by its main repo.
+fn worktree_main(dir: &Path, git: &Path) -> Option<PathBuf> {
+    let text = read(git).ok()??;
+    let entry = fs::canonicalize(dir.join(text.strip_prefix("gitdir:")?.trim())).ok()?;
+    let back = read(&entry.join("gitdir")).ok()??;
+    let back = fs::canonicalize(entry.join(back.trim())).ok()?;
+    let worktrees = entry.parent()?;
+    (back == fs::canonicalize(git).ok()? && worktrees.file_name()? == "worktrees")
+        .then(|| worktrees.parent()?.parent().map(Path::to_path_buf))
+        .flatten()
 }
 
 #[cfg(test)]
@@ -306,10 +315,13 @@ mod tests {
             fs::create_dir_all(self.root.join(rel).join(".git")).unwrap();
             self.root.join(rel)
         }
-        /// `rel` becomes a worktree of the repo at `main` (a `.git` file naming `<main>/.git/worktrees/<name>`).
+        /// `rel` becomes a worktree of the repo at `main` (a `.git` file naming `<main>/.git/worktrees/<name>`, and
+        /// that entry's `gitdir` file naming the `.git` file back, as git writes both).
         fn worktree(&self, main: &str, rel: &str) -> PathBuf {
             let gitdir = self.root.join(main).join(".git/worktrees/wt");
             fs::create_dir_all(&gitdir).unwrap();
+            let back = self.root.join(rel).join(".git");
+            fs::write(gitdir.join("gitdir"), format!("{}\n", back.display())).unwrap();
             self.write(
                 Path::new(rel).join(".git"),
                 &format!("gitdir: {}\n", gitdir.display()),

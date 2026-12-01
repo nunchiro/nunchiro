@@ -103,16 +103,49 @@ mod tests {
     }
 
     /// A linked worktree of a repository the agent trusts is trusted for both agents, by the main repository's
-    /// entry; an entry for another folder, or none, is not. The config files are byte-identical after.
+    /// entry; an entry for another folder, or none, is not. A folder is a worktree only when the repository's entry
+    /// names it back: a `.git` file alone makes no folder a worktree, and no git root. The config files are
+    /// byte-identical after.
     #[test]
     fn a_worktree_of_a_trusted_repository_is_trusted() {
         let root = scratch("worktree");
         let (repo, wt, config) = (root.join("repo"), root.join("wt"), root.join("config"));
-        let gitdir = repo.join(".git/worktrees/wt");
-        fs::create_dir_all(&gitdir).unwrap();
-        fs::create_dir_all(wt.join("sub")).unwrap();
+        fs::create_dir_all(&repo).unwrap();
         fs::create_dir_all(&config).unwrap();
-        fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+        // A real repository and a worktree of it, as git makes them.
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{args:?}: {err}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "a"]);
+        git(&["worktree", "add", "-q", "-b", "wt", wt.to_str().unwrap()]);
+        fs::create_dir_all(wt.join("sub")).unwrap();
+        // By hand: a folder with a folder below it, whose `.git` file holds `text`.
+        let entry = |name: &str| repo.join(".git/worktrees").join(name);
+        let point = |folder: &str, text: String| {
+            fs::create_dir_all(root.join(folder).join("sub")).unwrap();
+            fs::write(root.join(folder).join(".git"), text + "\n").unwrap();
+        };
+        // A worktree in git's relative form: the folder names its entry, and the entry names the folder back.
+        fs::create_dir_all(entry("rel")).unwrap();
+        fs::write(entry("rel").join("gitdir"), "../../../../rel/.git\n").unwrap();
+        point("rel", "gitdir: ../repo/.git/worktrees/rel".into());
+        // No worktree of the repository, whatever the `.git` file says: an entry the repository does not hold;
+        // another worktree's entry, by a relative and by an absolute path (it names that worktree back, not this
+        // folder); the repository's own `.git`; no pointer at all.
+        point("forged", format!("gitdir: {}", entry("nothing").display()));
+        point("steal-rel", "gitdir: ../repo/.git/worktrees/rel".into());
+        point("steal", format!("gitdir: {}", entry("wt").display()));
+        point("plain", format!("gitdir: {}", repo.join(".git").display()));
+        point("junk", "no pointer".into());
         let both = |folder: &Path| {
             [Agent::Claude, Agent::Codex].map(|agent| trusts(agent, folder, Some(&config)))
         };
@@ -131,22 +164,11 @@ mod tests {
         assert_eq!(both(&repo), [true, true]);
         // Under the worktree: Claude by the folder above; Codex by the git root.
         assert_eq!(both(&wt.join("sub")), [true, true]);
-        // A `.git` that names the same entry by a relative path (git's relative-paths setting) is the same worktree;
-        // one that names an entry the repository does not hold is no worktree of it, however it is written.
-        let none = repo.join(".git/worktrees/none");
-        for (name, gitdir, trusted) in [
-            ("rel", "../repo/.git/worktrees/wt".to_string(), true),
-            (
-                "forged-rel",
-                "../repo/.git/worktrees/none".to_string(),
-                false,
-            ),
-            ("forged", none.display().to_string(), false),
-        ] {
-            let wt = root.join(name);
-            fs::create_dir_all(&wt).unwrap();
-            fs::write(wt.join(".git"), format!("gitdir: {gitdir}\n")).unwrap();
-            assert_eq!(both(&wt), [trusted, trusted], "{name}");
+        assert_eq!(both(&root.join("rel")), [true, true], "a relative entry");
+        for name in ["forged", "steal-rel", "steal", "plain", "junk"] {
+            let folder = root.join(name);
+            assert_eq!(both(&folder), [false, false], "{name}");
+            assert_eq!(both(&folder.join("sub")), [false, false], "below {name}");
         }
         assert_eq!(
             fs::read_to_string(config.join("config.toml")).unwrap(),
@@ -156,6 +178,10 @@ mod tests {
             fs::read_to_string(config.join(".claude.json")).unwrap(),
             claude
         );
+        // A `.git` file that is no worktree's makes its folder no git root: Codex's entry for that folder does not
+        // reach a folder below it (Claude's does, by its own rule for the folders below an accepted one).
+        write(&root.join("junk"));
+        assert_eq!(both(&root.join("junk/sub")), [true, false]);
         write(&root.join("other"));
         assert_eq!(both(&wt), [false, false], "another folder");
         // A config that is no regular file: not trusted, and no wait.

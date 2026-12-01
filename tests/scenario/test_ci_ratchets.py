@@ -28,6 +28,52 @@ class Wired(unittest.TestCase):
         for spec in ("dead-click.spec.ts", "overlap-check.spec.ts"):
             self.assertRegex(core, re.compile(rf"^{re.escape(spec)}$", re.M))
 
+    @staticmethod
+    def job(name):
+        """One job's text of ci.yml, up to the next job."""
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        return re.split(r"\n  [a-z-]+:\n", ci.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
+
+    @staticmethod
+    def steps(job):
+        chunks = re.split(r"\n      - ", "\n" + job.split("\n    steps:\n", 1)[1])
+        return [c for c in chunks if c.strip() and not all(l.lstrip().startswith("#") for l in c.strip().splitlines())]
+
+    def test_auto_merge_starts_no_pull_request_run(self):
+        # the `ready-ci` label decides readiness; a run at auto-merge enable retested the commit and cancelled the first
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        on = ci.split("\n  pull_request:\n", 1)[1].split("\n  merge_group:", 1)[0]
+        types = re.search(r"^    types: \[(.*)\]$", on, re.M).group(1).split(", ")
+        self.assertEqual(types, ["opened", "synchronize", "reopened", "labeled"])
+
+    def test_an_unready_pull_request_runs_playwright_only_when_what_it_reads_changed(self):
+        changes = self.job("changes")
+        self.assertIn("playwright: ${{ steps.webtests.outputs.playwright }}", changes)
+        webtests = next(s for s in self.steps(changes) if s.startswith("id: webtests"))
+        self.assertIn('echo "playwright=$playwright" >> "$GITHUB_OUTPUT"', webtests)
+        self.assertIn("READY: ${{ contains(github.event.pull_request.labels.*.name, 'ready-ci') }}", webtests)
+        pw = re.search(r'\[ "\$READY" != true \] && git diff --quiet "origin/\$BASE\.\.\.HEAD" -- (.*?); then playwright=false',
+                       webtests, re.S).group(1).replace("\\\n", " ").split()
+        self.assertEqual(pw, ["web", "scripts/dead-click.baseline", "scripts/dead-click-check.sh",
+                              "scripts/overlap.baseline", "scripts/overlap-check.sh"])
+        steps = self.steps(self.job("web"))
+        gated = "if: needs.changes.outputs.playwright != 'false'"
+        for marker in ("id: pw", "path: ~/Library/Caches/ms-playwright", "playwright install chromium",
+                       ".github/scripts/web-core.sh"):
+            step = next(s for s in steps if marker in s)
+            self.assertIn(gated, step, marker)
+        docs = next(i for i, s in enumerate(steps) if "scripts/check-cli-docs.sh" in s)
+        build = next(i for i, s in enumerate(steps) if "cargo build -q -p nunchiro" in s)
+        self.assertIn("if: needs.changes.outputs.playwright == 'false'", steps[build])
+        self.assertEqual(build, docs - 1, "the core is built directly before check-cli-docs reads it")
+
+    def test_a_queue_job_first_checks_that_its_entry_still_exists(self):
+        for name in ("rust-build", "rust-test", "app", "web"):
+            first = self.steps(self.job(name))[0]
+            self.assertTrue(first.startswith("name: Stop when this queue entry is gone"), name)
+            self.assertIn("if: github.event_name == 'merge_group'", first, name)
+            self.assertIn('git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF"', first, name)
+
 
 class Ratchets(unittest.TestCase):
     def setUp(self):

@@ -461,26 +461,28 @@ def core_events(project, days):
 def seat_time(events, now):
     """Per session, seconds in each attention state from the core's state events, and the core's auto-advance notes
     (nudge with its quiet minutes, card to the user, resend of a waiting message, seat moves again, other)."""
-    states, stalls = {}, []
+    states, stalls, spells = {}, [], []  # spells: (session, seconds) of each closed permission/blocked spell
     cur = {}
+
+    def close(s, st, since, until):
+        states.setdefault(s, {}).setdefault(st, 0)
+        states[s][st] += until - since
+        if st in ("permission", "blocked"):
+            spells.append((s, until - since))
+
     for e in sorted((e for e in events if e.get("at") is not None), key=lambda e: e["at"]):
         t, s = e["at"] / 1000, e.get("session")
         if e["type"] in ("core_started", "journal_full"):
             # a new core lists its live sessions again; a full day file shows nothing more: what was open ends here
             for s, (st, since) in cur.items():
-                states.setdefault(s, {}).setdefault(st, 0)
-                states[s][st] += t - since
+                close(s, st, since, t)
             cur = {}
         elif e["type"] in ("session_started", "state") and s and e.get("state"):
             if s in cur:
-                st, since = cur[s]
-                states.setdefault(s, {}).setdefault(st, 0)
-                states[s][st] += t - since
+                close(s, *cur[s], t)
             cur[s] = (e["state"], t)
         elif e["type"] == "session_ended" and s in cur:
-            st, since = cur.pop(s)
-            states.setdefault(s, {}).setdefault(st, 0)
-            states[s][st] += t - since
+            close(s, *cur.pop(s), t)
         elif e["type"] == "room_message" and (e.get("data") or {}).get("kind") == "team":
             team = e["data"].get("team") or {}
             if team.get("what") == "advance":
@@ -494,9 +496,8 @@ def seat_time(events, now):
                 quiet = e["data"].get("quiet_min", int(m[1]) if m else 0)
                 stalls.append(dict(seat=team.get("seat"), at=t, kind=kind, quiet_min=quiet))
     for s, (st, since) in cur.items():
-        states.setdefault(s, {}).setdefault(st, 0)
-        states[s][st] += now - since
-    return states, stalls
+        close(s, st, since, now)
+    return states, stalls, spells
 
 
 def measure(days, record_path=None, log_path=scorecard.CI_LOG, now=None, project=None,
@@ -664,7 +665,7 @@ def measure(days, record_path=None, log_path=scorecard.CI_LOG, now=None, project
     core = core or []
     if core and not any(e.get("type") == "room_message" and e.get("data") for e in core):
         coverage["room_messages"] = "not in the journal: asks to the owner, core cards and stall nudges read 0"
-    states, stalls = seat_time(core, now)
+    states, stalls, spells = seat_time(core, now)
     asks = [e for e in core if e.get("type") == "room_message" and (e.get("data") or {}).get("to") == "person"
             and e["data"].get("kind") in ("ask", "question", "card")]
     perm = {s: v.get("permission", 0) + v.get("blocked", 0) for s, v in states.items() if v.get("permission") or v.get("blocked")}
@@ -677,6 +678,7 @@ def measure(days, record_path=None, log_path=scorecard.CI_LOG, now=None, project
                  core_cards=sum(1 for x in stalls if x["kind"] == "card"),
                  permission_waits=len(perm) if journal == "read" and states else None,
                  permission_wait_min=round(sum(perm.values()) / 60) if journal == "read" and states else None,
+                 permission_wait_max_min=round(max((x for _, x in spells), default=0) / 60, 1) if journal == "read" and states else None,
                  core_events_from=stamp(min((e["at"] / 1000 for e in core if e.get("at")), default=None)),
                  chat_messages_by_day=dict(sorted(chat.items())))
 
@@ -704,13 +706,16 @@ def measure(days, record_path=None, log_path=scorecard.CI_LOG, now=None, project
     total = sum(live.values())
     if journal == "read" and not total:
         journal = "read, but no live seat of this project in it: not measured"
+    drops = [e for e in core if e.get("type") == "send_dropped"]
     seats = dict(journal=journal, seats=len(states), seat_hours=round(total / 3600, 1) if journal == "read" else None,
                  share_pct=({k: round(100 * v / total, 1) for k, v in sorted(live.items())} if total else {}) if journal == "read" else None,
                  state_changes=sum(1 for e in core if e.get("type") == "state"),  # the rest are snapshots at a start
                  stall_nudges=sum(1 for x in stalls if x["kind"] == "nudge"),
                  stalled_min=sum(x["quiet_min"] for x in stalls),  # quiet minutes before each nudge: a lower bound
                  resends=sum(1 for x in stalls if x["kind"] == "resend"), moved_again=sum(1 for x in stalls if x["kind"] == "moved"),
-                 enter_dropped=sum(1 for e in core if "enter_dropped" in json.dumps(e)))
+                 enter_dropped=sum(1 for e in core if "enter_dropped" in json.dumps(e)),
+                 send_dropped_requeued=sum(1 for e in drops if (e.get("data") or {}).get("requeued")),
+                 send_dropped_not_requeued=sum(1 for e in drops if not (e.get("data") or {}).get("requeued")))
 
     gap = lambda r, a, b: r[b] - r[a] if r.get(a) and r.get(b) and r[b] >= r[a] else None  # noqa: E731
     flow = dict(build=minutes(gap(r, "created", "reviewer_seat") for r in rows),
@@ -794,7 +799,7 @@ def selftest():
     ev = [dict(type="session_started", at=0, session="s", state="working"), dict(type="state", at=60_000, session="s", state="waiting"),
           dict(type="room_message", at=180_000, data=dict(kind="team", body="core nudged B (quiet 21 min)", team=dict(what="advance", seat="s"))),
           dict(type="state", at=240_000, session="s", state="working")]
-    st, stalls = seat_time(ev, 300)
+    st, stalls, _ = seat_time(ev, 300)
     assert st == {"s": {"working": 120, "waiting": 180}} and stalls == [dict(seat="s", at=180.0, kind="nudge", quiet_min=21)], (st, stalls)
     print("selftest ok")
 

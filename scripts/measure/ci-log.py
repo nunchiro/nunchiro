@@ -28,6 +28,14 @@ RED of commit 0000...): the readers count the day and nothing else. Times are lo
 Read only on GitHub ("gh run list", and "gh api .../actions/runs/<id>/attempts/<n>" for the earlier attempts of a
 rerun: every attempt is a gate run of its own). MEASURE_REPO names the repository (default nunchiro/nunchiro).
 
+Which run is a main tip's (owner decision 2026-11-30, method): each commit on main since --since is read from its
+merge-queue run of the same commit, every attempt, and only from a run that ran the Rust jobs (rust-build not
+skipped: the tests ran, or the build they need failed). A push run of a commit the queue already tested runs no test
+job, so it would read green without testing anything. A tip with no such queue run (a bypass of the queue, or a run
+from before the queue) is read from its push run, under the same rule. A tip with neither (a docs-only or window-only
+change, whose Rust jobs were skipped) gives no line. Limit: a queue run that landed is green by construction, so red
+comes only from failed earlier attempts.
+
 A main tip whose red run .github/workflows/auto-revert.yml answered with a revert pull request (its body says "This
 reverts commit <sha>.") gets a "culprit <sha>" line at the pull request's opening: parse_deploys counts it as a landing
 that broke main, and reverts_landed lists the revert once it lands, so DP2 compares the two lists.
@@ -181,6 +189,26 @@ def gh(*args):
     return r.stdout
 
 
+def main_runs(tips, queue_runs, push_runs, ran):
+    """The runs to log, one per main tip at most (tips: the commits on main; queue_runs, push_runs: "gh run list" rows
+    of the merge_group and push runs; ran(run): its Rust jobs ran). The tip's merge-queue runs that ran come first; a
+    tip with none falls back to its push runs that ran."""
+    out = []
+    for sha in tips:
+        for pool in (queue_runs, push_runs):
+            kept = [r for r in pool if r["headSha"] == sha and ran(r)]
+            if kept:
+                out += kept
+                break
+    return out
+
+
+def rust_ran(run):
+    """The run's rust-build job ran (its latest attempt; the tests need it, so a skip means no test ran)."""
+    jobs = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run['databaseId']}/jobs", "--jq", "[.jobs[] | select(.name == \"rust-build\") | .conclusion]"))
+    return any(c != "skipped" for c in jobs)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--since", default=os.environ.get("MEASURE_CI_SINCE") or "2026-11-26",
@@ -202,8 +230,12 @@ def main():
     if a.runs:
         runs = json.loads(Path(a.runs).read_text())
     else:
-        runs = json.loads(gh("run", "list", "--repo", REPO, "--workflow", "ci.yml", "--branch", "main", "--event", "push", "--limit", "500",
-                             "--json", "databaseId,attempt,headSha,status,conclusion,createdAt,startedAt,updatedAt"))
+        def listed(*more):
+            return json.loads(gh("run", "list", "--repo", REPO, "--workflow", "ci.yml", *more, "--limit", "500",
+                                 "--json", "databaseId,attempt,headSha,status,conclusion,createdAt,startedAt,updatedAt"))
+        after = datetime.datetime.fromisoformat(a.since).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        tips = gh("api", "--paginate", f"repos/{REPO}/commits?sha=main&per_page=100&since={after}", "--jq", ".[].sha").split()
+        runs = main_runs(tips, listed("--event", "merge_group"), listed("--branch", "main", "--event", "push"), rust_ran)
     # The auto-revert workflow's pull requests (head revert-<n>-<branch>); with --runs (a fixture) none are asked.
     reverts = [] if a.runs else json.loads(gh("pr", "list", "--repo", REPO, "--state", "all", "--search", "head:revert-",
                                               "--limit", "200", "--json", "createdAt,body"))

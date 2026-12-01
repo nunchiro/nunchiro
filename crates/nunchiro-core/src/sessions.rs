@@ -37,6 +37,7 @@ mod answer;
 mod close;
 mod codex_config;
 mod deliver;
+mod digest; // lead structure m5 F3: the Digest's inputs and switches
 mod folders; // the Assistant's folders, given in the owner's message
 mod handoff;
 mod home;
@@ -517,7 +518,7 @@ impl Sessions {
     /// Ctrl+Enter once accepted (project_notes.rs `said`).
     pub fn handle_heard(&mut self, request: Request) -> Response {
         let said = crate::project_notes::said(&request);
-        let reply = self.handle(request);
+        let reply = self.user_input(&request).handle(request);
         crate::project_notes::heard_if(self, said, reply.is_ok());
         reply
     }
@@ -673,7 +674,6 @@ impl Sessions {
                 Err("extensions require unlocked transport dispatch".into()) // ticket 276
             }
             Request::ProblemFix { .. } => Err("problem fix requires unlocked transport dispatch".into()), // v2-5b
-
             Request::Worktree { .. } => Err("worktree requires off-lock preparation".into()),
             Request::SetupStatus { .. } | Request::SetupGrant { .. } => {
                 Err("setup requests run off the registry lock".into()) // ticket 259: `worktree_setup::serve`

@@ -18,6 +18,9 @@ Exit 0 pass, 1 a ratchet failed, 2 usage or no such base commit.
    keeps its cap: an unlisted long function is accepted when the base had a function of the same name over the limit
    at another path that is gone there in the head, at most that entry's cap; each base entry is claimed once. The
    baseline's entry may move with it in the same change (renamed to the new path, the old one gone).
+4. The total of hand-written deadlines in Rust tests (scripts/test-deadlines.py: `Instant::now() + ...`) does not rise
+   above the larger of scripts/test-deadlines.baseline and the base commit's own total. New waits use the shared
+   `wait_until`/`wait_for` in crates/nunchiro-core/tests/fixtures/home.rs.
 Self-test (no repository needed): python3 -B .github/scripts/ratchets.py --self-test
 """
 import importlib.util, io, subprocess, sys, tarfile, tempfile
@@ -26,6 +29,7 @@ from pathlib import Path
 SETS = ("scripts/dead-click.baseline", "scripts/noop-click.baseline", "scripts/overlap.baseline")
 RAW, SIZES = "scripts/raw-literals.baseline", "scripts/file-sizes.baseline"
 FNS, FN_LIMIT = "scripts/fn-sizes.baseline", 100  # scripts/fn-sizes.py
+DEADLINES = "scripts/test-deadlines.baseline"  # scripts/test-deadlines.py
 LIMIT = 2000  # scripts/file-size-ratchet.sh
 
 
@@ -178,11 +182,29 @@ def main():
             head_all = (fns(Path("."), "--all") or {}) if every else None
             head_fns = {k: n for k, n in head_all.items() if n > FN_LIMIT} if every else (fns(Path(".")) or {})
             bad += fn_verdicts(listed_fns, fns(base) or {}, head_fns, listed_head, head_all)
+        # test deadlines: the base's counter over both trees; the total may only fall
+        if (base / "scripts/test-deadlines.py").is_file():
+            def deadlines(root):
+                run = subprocess.run([sys.executable, "-I", str(base / "scripts/test-deadlines.py"), str(root)],
+                                     capture_output=True, text=True)
+                if run.returncode:  # fail closed, with the counter's own words
+                    bad.append(f"test-deadlines.py failed on {root}: {run.stderr.strip()[-400:]}")
+                    return {}
+                return {p: int(n) for n, p in (l.split(None, 1) for l in run.stdout.splitlines()) if n != "total"}
+            head_d, base_d = deadlines(Path(".")), deadlines(base)
+            total = lambda text: int((lines(text) or ["0"])[0])  # noqa: E731
+            allowed = max(total(read(base / DEADLINES)), sum(base_d.values()))
+            if sum(head_d.values()) > allowed:
+                rose = [f"{p} {n} (was {base_d.get(p, 0)})" for p, n in sorted(head_d.items()) if n > base_d.get(p, 0)]
+                bad.append(f"test deadlines: {sum(head_d.values())} hand-written `Instant::now() +` deadlines in "
+                           f"tests, allowed {allowed}; rose in: {', '.join(rose)}")
+            if total(read(DEADLINES)) > allowed:
+                bad.append(f"{DEADLINES} raised to {total(read(DEADLINES))}, allowed {allowed}")
     for b in bad:
         print(f"ratchets: {b}", file=sys.stderr)
     if bad:
         print("ratchets failed: a baseline may only shrink, and no count may rise above its baseline or main's own "
-              "(use a token from web/src/tokens.css; split a long file or move its tests to a sibling tests.rs; split a long function)", file=sys.stderr)
+              "(use a token from web/src/tokens.css; split a long file or move its tests to a sibling tests.rs; split a long function; wait in a test with home.rs wait_until)", file=sys.stderr)
         return 1
     print("ratchets: ok")
     return 0

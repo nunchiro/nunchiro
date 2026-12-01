@@ -83,12 +83,8 @@ fn sessions(home: &Path) -> Vec<Session> {
     sessions
 }
 
-fn wait(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(20);
-    while !done() {
-        assert!(Instant::now() < until, "timed out: {what}");
-        thread::sleep(Duration::from_millis(10));
-    }
+fn wait(what: &str, done: impl FnMut() -> bool) {
+    crate::home::wait_for(what, Duration::from_secs(20), done)
 }
 
 #[test]

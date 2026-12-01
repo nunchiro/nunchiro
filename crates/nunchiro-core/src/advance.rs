@@ -600,9 +600,9 @@ pub(crate) fn recheck(
         || now.lead.as_deref().and_then(lead_seat).as_deref() != Some(lead)
     {
         "the lead's seat is not running"
-    } else if sessions.core_may(lead).is_err() {
-        // The lead's token revoked: the core acts with the lead's authority, so it acts no more.
-        "the lead's seat may not be acted for (its token was revoked)"
+    } else if let Err(why) = sessions.core_may(lead) {
+        // The core acts with the lead's authority: where its lead may not be acted for, it acts no more, for that reason.
+        return Err(why);
     } else {
         match step {
             Step::Start

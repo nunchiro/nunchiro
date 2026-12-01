@@ -505,5 +505,59 @@ class Stream8Verdict(unittest.TestCase):
         self.assertIn("1 repeats not run", s.stream8_verdict(dict(self.ROW, skipped_repeats=1))[1])
 
 
+class PaintVerdict(unittest.TestCase):
+    """p15's key to paint writes the paint-busy3-webkit row's p95, only when all 5 repeats ran with valid frames."""
+
+    ROW = dict(n=250, misses=0, p95_ms=31.5, p95_per_repeat=[30.1, 31.0, 32.2, 31.4, 29.9], frames_valid=True)
+
+    def test_a_whole_row_is_written(self):
+        self.assertEqual(s.paint_verdict(self.ROW), (31.5, None))
+
+    def test_fewer_repeats_or_throttled_frames_refuse(self):
+        self.assertIn("2 repeats not run", s.paint_verdict(dict(self.ROW, p95_per_repeat=[30.0] * 3))[1])
+        self.assertIn("frames throttled", s.paint_verdict(dict(self.ROW, frames_valid=False))[1])
+        self.assertEqual(s.paint_verdict(dict(not_run="not run: load")), (None, "not run: load"))
+
+
+class Kills(unittest.TestCase):
+    """p14's memory-pressure kills: JetsamEvent reports that fall in a sample in which the core held a seat."""
+
+    def test_only_reports_inside_a_held_sample_count(self):
+        samples = [dict(t=t, seats=n) for t, n in ((0, 1), (60, 0), (120, 2))]
+        reports = {"a.ips": 30.0, "b.ips": 90.0, "c.ips": 150.0, "d.ips": 500.0}
+        value, hits, days = s.kills_per_day(samples, 60, reports)
+        self.assertEqual(hits, ["a.ips", "c.ips"])
+        self.assertEqual(days, round(180 / 86400, 2))
+        self.assertEqual(s.kills_per_day([dict(t=0, seats=1)] * 1 + [dict(t=86340, seats=0)], 60, {"a": 10.0})[:2],
+                         (1.0, ["a"]))
+
+    def test_a_held_sample_counts_up_to_the_next_sample(self):
+        # ps and lsof stalled: the next sample came 150 s later, not 60; the last held sample counts up to `every`
+        samples = [dict(t=0, seats=1), dict(t=150, seats=0), dict(t=300, seats=1)]
+        reports = {"gap.ips": 100.0, "free.ips": 200.0, "last.ips": 350.0, "after.ips": 361.0}
+        self.assertEqual(s.kills_per_day(samples, 60, reports)[1], ["gap.ips", "last.ips"])
+
+    def test_a_longer_run_takes_the_worst_day(self):
+        day = 86400
+        samples = [dict(t=t, seats=1) for t in range(0, 3 * day, 60)]
+        self.assertEqual(s.kills_per_day(samples, 60, {"a": 1000.0})[0], 1)  # one kill in 3 days is still 1, not 0.33
+        two = {"a": 1000.0, "b": 1000.0 + day - 1, "c": 2.5 * day}
+        self.assertEqual(s.kills_per_day(samples, 60, two)[:2], (2, ["a", "b", "c"]))
+        self.assertEqual(s.kills_per_day(samples, 60, {})[0], 0)
+
+    def test_no_samples_gives_no_figure(self):
+        self.assertEqual(s.kills_per_day([], 60, {"a": 1.0}), (None, [], 0))
+
+    def test_report_times_come_from_the_first_line(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        with open(os.path.join(d, "JetsamEvent-2026-11-30-201404.ips"), "w") as f:
+            f.write('{"bug_type":"298","timestamp":"2026-11-30 20:14:04.00 +1000"}\n{\n')
+        with open(os.path.join(d, "JetsamEvent-bad.ips"), "w") as f:
+            f.write("not json\n")
+        from pathlib import Path
+        self.assertEqual(s.jetsam_times(Path(d)), {"JetsamEvent-2026-11-30-201404.ips": 1796033644.0})
+
+
 if __name__ == "__main__":
     unittest.main()

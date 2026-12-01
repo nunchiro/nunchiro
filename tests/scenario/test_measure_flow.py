@@ -162,6 +162,21 @@ class CiLog(UtcClock):
         d = s.parse_deploys(cilog.build("", None, cilog.attempts(listed, lambda run_id, n: first)), datetime.date(2026, 11, 26))
         self.assertEqual((d["still_red"], d["episodes"], d["tested"]), (True, [], 3))
 
+    def test_a_main_tip_reads_its_merge_queue_run_not_the_skipped_push_run(self):
+        """A tip the queue tested: its push run skipped the Rust jobs, so its queue run (every attempt) is logged."""
+        queue = [run(B, "2026-11-26T17:00:00Z", "2026-11-26T17:50:00Z", "success", n=11, attempt=2, startedAt="2026-11-26T17:40:00Z"),
+                 run(C, "2026-11-26T18:00:00Z", "2026-11-26T18:20:00Z", "success", n=12)]  # Rust skipped (window only)
+        push = [run(B, "2026-11-26T17:51:00Z", "2026-11-26T17:53:00Z", "success", n=21),  # Rust skipped: queue-tested
+                run(C, "2026-11-26T18:21:00Z", "2026-11-26T18:23:00Z", "success", n=22),
+                run(D, "2026-11-26T19:00:00Z", "2026-11-26T19:30:00Z", "failure", n=23)]  # a bypass: the full set ran
+        ran = {11: True, 12: False, 21: False, 22: False, 23: True}
+        picked = cilog.main_runs([D, C, B], queue, push, lambda r: ran[r["databaseId"]])
+        self.assertEqual([r["databaseId"] for r in picked], [23, 11])
+        first = dict(status="completed", conclusion="failure", run_started_at="2026-11-26T17:00:00Z", updated_at="2026-11-26T17:20:00Z")
+        text = cilog.build("", None, cilog.attempts(picked, lambda run_id, n: first))
+        self.assertEqual(text.splitlines()[1:], [f"17:00:00 testing {B}", f"17:20:00 RED {B}: Actions run 11", f"17:40:00 testing {B}",
+                                                 f"17:50:00 GREEN {B}", f"19:00:00 testing {D}", f"19:30:00 RED {D}: Actions run 23"])
+
     def test_a_revert_pull_request_names_its_culprit(self):
         reverts = [dict(createdAt="2026-11-26T17:40:00Z", body=f"This reverts commit {C}.\n\nMain CI failed on it."),
                    dict(createdAt="2026-11-26T17:45:00Z", body="A revert written by hand, naming no commit")]
@@ -542,6 +557,29 @@ class DevSpeed(UtcClock):
         self.assertEqual((d["seat_use"]["seat_hours"], d["seat_use"]["enter_dropped"]), (1.5, 1))
         self.assertEqual((d["owner"]["permission_waits"], d["owner"]["permission_wait_min"]), (1, 30))
         self.assertIn("not in the journal", d["coverage"]["room_messages"])
+
+    def test_longest_permission_spell_and_requeued_drops(self):
+        at = lambda t: speed.iso("2026-11-27T" + t + "Z") * 1000  # noqa: E731
+        core = [dict(type="session_started", at=at("00:00:00"), session="s1", state="working"),
+                dict(type="state", at=at("00:10:00"), session="s1", state="permission"),
+                dict(type="state", at=at("00:13:00"), session="s1", state="working"),
+                dict(type="state", at=at("00:20:00"), session="s1", state="permission"),
+                dict(type="state", at=at("00:32:00"), session="s1", state="working"),
+                dict(type="send_dropped", at=at("00:40:00"), session="s1", data=dict(mark="enter_dropped_dialog", requeued=True)),
+                dict(type="send_dropped", at=at("00:41:00"), session="s1", data=dict(mark="enter_dropped_dialog", requeued=False)),
+                dict(type="session_ended", at=at("01:00:00"), session="s1")]
+        d = self.measure(core)
+        self.assertEqual((d["owner"]["permission_wait_min"], d["owner"]["permission_wait_max_min"]), (15, 12))
+        s = d["seat_use"]
+        self.assertEqual((s["enter_dropped"], s["send_dropped_requeued"], s["send_dropped_not_requeued"]), (2, 1, 1))
+
+    def test_longest_permission_spell_keeps_one_decimal(self):
+        at = lambda t: speed.iso("2026-11-27T" + t + "Z") * 1000  # noqa: E731
+        core = [dict(type="session_started", at=at("00:00:00"), session="s1", state="working"),
+                dict(type="state", at=at("00:10:00"), session="s1", state="permission"),
+                dict(type="state", at=at("00:20:24"), session="s1", state="working"),  # 624 s
+                dict(type="session_ended", at=at("01:00:00"), session="s1")]
+        self.assertEqual(self.measure(core)["owner"]["permission_wait_max_min"], 10.4)
 
     def test_core_events_reads_the_journal_and_ends(self):
         seen = []

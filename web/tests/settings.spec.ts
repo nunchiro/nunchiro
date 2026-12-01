@@ -108,7 +108,7 @@ test('nine pages: the nav shows one page at a time, is keyboard-operable and mar
   await expect(page(app, 'General')).toHaveAttribute('aria-current', 'page');
   const region = app.getByRole('region', { name: 'Settings' });
   await expect(region.getByRole('heading', { level: 1 })).toHaveText(/^General/); // needs 192 (ticket 250): the page title is the h1
-  await expect(region.locator('.sbody > section')).toHaveCount(3); // Language, Window and agents, then ticket 375's Editor
+  await expect(region.locator('.sbody > section')).toHaveCount(4); // Language, Window and agents, ticket 375's Editor, then m5 F3's What comes to you
   // Arrow keys move along the nav; Enter opens the page and focus lands on its heading.
   await page(app, 'General').focus();
   for (let i = 0; i < 5; i++) await app.keyboard.press('ArrowDown'); // General, Onboarding (ticket 305, the general group's registered page), Appearance, Terminal, Layout, Notifications

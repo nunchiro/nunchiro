@@ -8,8 +8,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 fn shell(home: &Path, script: &str) -> Session {
@@ -44,12 +43,8 @@ fn rows(home: &Path) -> Vec<Session> {
         other => panic!("{other:?}"),
     }
 }
-fn wait(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(10);
-    while !done() {
-        assert!(Instant::now() < until, "{what}");
-        thread::sleep(Duration::from_millis(20));
-    }
+fn wait(what: &str, done: impl FnMut() -> bool) {
+    crate::home::wait_for(what, Duration::from_secs(10), done)
 }
 /// A shell that has ended and whose scrollback file the core has written.
 fn ended(home: &Path) -> String {

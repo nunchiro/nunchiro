@@ -792,7 +792,7 @@ impl Schedules {
             "exited" | "lost" | "ended" if now.is_none() => (
                 Some(Outcome::Failed),
                 Some(if before.is_none() {
-                    "interrupted when the app closed"
+                    APP_CLOSED
                 } else {
                     "the session ended before the task was done"
                 }),
@@ -984,22 +984,37 @@ pub fn fire(
     offset: &dyn Fn(i64) -> i64,
 ) -> Vec<Result<String, String>> {
     let mut starts = vec![];
-    let (due, again) = match lock(registry) {
+    let (due, again, retries) = match lock(registry) {
         Ok(mut sessions) => {
             let due = sessions.schedules.take_due(now_ms, offset);
-            // The owner's "run it again" on a failed run's card (sessions.rs, the schedule card): as Run now.
+            // The owner's "run it again" on a failed run's card (sessions.rs, the schedule card): as Run now. Lead
+            // structure m5 F3: the core's own retry of a failed run (`retry_key`) runs at a session's level.
             let again = std::mem::take(&mut sessions.schedule_reruns);
             starts = std::mem::take(&mut sessions.trigger_starts);
             let all = sessions.schedules.list().unwrap_or_default();
-            let again: Vec<Entry> = all.into_iter().filter(|e| again.contains(&e.id)).collect();
-            (due, again)
+            let (retries, again): (Vec<Entry>, Vec<Entry>) = all
+                .into_iter()
+                .filter(|e| again.contains(&e.id) || again.contains(&retry_key(&e.id)))
+                .partition(|e| again.contains(&retry_key(&e.id)));
+            // A retry of an entry switched off since its failure does not run: the failure is the owner's card. A once
+            // entry is switched off by its own fire, so only a repeating entry's switch is the user's.
+            let (retries, off): (Vec<Entry>, Vec<Entry>) =
+                retries.into_iter().partition(|e| !(e.paused && e.daily));
+            for e in &off {
+                let reason = e.last.as_ref().and_then(|l| l.reason.clone());
+                sessions.failed_run_card(&e.id, reason.as_deref().unwrap_or_default());
+            }
+            (due, again, retries)
         }
         Err(_) => return vec![],
     };
     // "Run it again" is the owner's press in the window; a due run starts by itself.
     use crate::pressure::Who;
     for entry in &again {
-        let _ = run_entry(registry, stopping, entry, now_ms, Who::Window);
+        let _ = run_entry(registry, stopping, entry, now_ms, Who::Window, false);
+    }
+    for entry in &retries {
+        let _ = run_entry(registry, stopping, entry, now_ms, Who::Session, true);
     }
     // The owner's Start on a trigger's card; the card goes once the start ran.
     let home = lock(registry).map(|s| s.home().to_path_buf());
@@ -1020,7 +1035,7 @@ pub fn fire(
         }
     }
     due.into_iter()
-        .map(|entry| run_entry(registry, stopping, &entry, now_ms, Who::Session))
+        .map(|entry| run_entry(registry, stopping, &entry, now_ms, Who::Session, false))
         .collect()
 }
 
@@ -1031,6 +1046,7 @@ fn run_entry(
     entry: &Entry,
     now_ms: u64,
     who: crate::pressure::Who,
+    retried: bool,
 ) -> Result<String, String> {
     let result = if stopping.load(Ordering::SeqCst) {
         Err("core is stopping".into())
@@ -1071,12 +1087,22 @@ fn run_entry(
         }),
         reason,
     };
+    // Lead structure m5 F3: a due run that could not start is tried again once, at once; only the retry's failure is
+    // the owner's (a digest line under Went wrong, or a card where the user set Schedules to Card). The owner's own Run
+    // now is not retried: they see its result.
+    let retry = !held && result.is_err() && who == crate::pressure::Who::Session && !retried;
     if let Ok(mut sessions) = lock(registry) {
         if let Some(session) = &last.session {
             sessions.scheduled_run(session, &entry.id);
+            // The owner's own run and a retry fail to the owner at once (`retry_after`).
+            if (who != crate::pressure::Who::Session || retried)
+                && let Ok(mut r) = NO_RETRY.lock()
+            {
+                r.insert(session.clone());
+            }
         }
         // A held run is no failure: no card, its record says why.
-        let failed = last.reason.clone().filter(|_| !held);
+        let failed = last.reason.clone().filter(|_| !held && !retry);
         sessions.schedules.record(entry, last);
         // Look 11-17 v8 (Home S2-B): a failed run is the owner's card; a good one takes the card of an earlier
         // failure away (`schedules_changed`).
@@ -1085,7 +1111,31 @@ fn run_entry(
         }
         sessions.schedules_changed();
     }
+    if retry
+        && let Some(now) = lock(registry)
+            .ok()
+            .and_then(|s| s.schedules.list().ok())
+            .and_then(|all| all.into_iter().find(|e| e.id == entry.id))
+    {
+        return run_entry(registry, stopping, &now, crate::queue::now_ms(), who, true);
+    }
     result
+}
+
+/// Lead structure m5 F3: the runs whose failure is the owner's at once: the owner's own (Run now, Run it again) and a
+/// retry. Any other run that fails after its start is run again once (`Sessions::observe_rows`).
+/// shortcut: kept in memory, so after a core restart such a run's failure is retried once more; persist it on `Last`
+/// if that matters.
+static NO_RETRY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The `schedule_reruns` key of the core's own retry of entry `id`, told apart from the owner's "run it again".
+pub(crate) fn retry_key(id: &str) -> String {
+    format!("retry:{id}")
+}
+/// The reason of a run the app's quit interrupted: the user's doing, never retried.
+pub(crate) const APP_CLOSED: &str = "interrupted when the app closed";
+/// Whether a failed run's session may be run again (and forgets it either way).
+pub(crate) fn retry_after(session: &str) -> bool {
+    NO_RETRY.lock().is_ok_and(|mut r| !r.remove(session))
 }
 
 /// A due run held for low memory, kept to run by itself; dropped after the longest wait (or cancelled) it is a
@@ -1138,6 +1188,7 @@ fn hold_run(entry: &Entry, now_ms: u64) {
                     &now,
                     crate::queue::now_ms(),
                     crate::pressure::Who::Session,
+                    false,
                 )
             }
             Done::Cancelled | Done::Dropped => {
@@ -1177,6 +1228,7 @@ pub(crate) fn run_now(registry: &Mutex<Sessions>, id: &str) -> crate::api::Respo
         &entry,
         now_ms,
         crate::pressure::Who::Window, // the owner's press in the window
+        false,
     );
     if let (Err(e), Some(waiting)) = (&ran, waiting)
         && e == crate::pressure::HELD_SCHEDULE

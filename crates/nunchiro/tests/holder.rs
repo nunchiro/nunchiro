@@ -1425,7 +1425,12 @@ fn an_inside_peer_of_a_reattached_session_is_its_caller() {
 /// newer build is this crate built with a stamp, in a target folder of its own: the test's binary stays unstamped.
 /// Ticket 1156: that folder sits in the active target dir (next to this test binary's <target>/<profile>/deps/, the
 /// rule of fixtures/cli.rs), so CARGO_TARGET_DIR holds; with none set it is <workspace>/target/core-swap-stamped.
+/// CI builds it in its build job, where every dependency is already built, and names it in NUNCHIRO_STAMPED_CORE: built
+/// here on a test runner that holds no dependencies, it took about 4 minutes. The final `build == 2` check still holds it.
 fn stamped_build() -> PathBuf {
+    if let Some(built) = std::env::var_os("NUNCHIRO_STAMPED_CORE") {
+        return built.into();
+    }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let exe = std::env::current_exe().unwrap();
     let target = exe

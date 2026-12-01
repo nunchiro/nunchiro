@@ -1,0 +1,48 @@
+# The weekly supply-chain check: scripts/supply-chain.sh --weekly (RustSec and npm audits, cargo deny, outdated
+# packages; registry reads only, no SBOM). It ran from a LaunchAgent on one Mac, which the public repository does not
+# carry, so it runs here on a hosted runner. Linux: nothing is built (cargo tree and cargo deny read the fetched sources
+# for aarch64-apple-darwin), so it takes none of the free plan's 5 macOS runners. Exit 1 (a high or critical
+# vulnerability in a shipped dependency) or 2 (an audit could not run) fails the run; the report is the
+# `supply-chain-report` artifact, and its log line is in the run summary.
+name: Supply chain
+
+on:
+  schedule:
+    - cron: "30 19 * * 0" # Sunday 19:30 UTC, after the Full run starts
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supply-chain
+  cancel-in-progress: false
+
+jobs:
+  weekly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-audit,cargo-deny,cargo-outdated@0.19.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+      # pnpm outdated reads node_modules, and cargo tree and cargo deny run offline on the fetched crate sources.
+      - run: pnpm install --frozen-lockfile
+      - run: cargo fetch --locked && cargo fetch --locked --manifest-path app/src-tauri/Cargo.toml
+      - run: scripts/supply-chain.sh --weekly | tee supply-chain.out
+      - if: ${{ !cancelled() }}
+        run: grep '^supply-chain' supply-chain.out >> "$GITHUB_STEP_SUMMARY" || true
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: supply-chain-report
+          path: .scratch/supply-chain/report-*.md
+          retention-days: 90
+          if-no-files-found: ignore

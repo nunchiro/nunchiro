@@ -1036,14 +1036,15 @@ impl Sessions {
             queue::Answer::Choose { index } => {
                 let choice = item.choices.get(index).ok_or("invalid answer option")?;
                 // Ticket 1190: unnumbered rows take arrow keys, which move the cursor from wherever it is: the core's own
-                // start-question method answers them (`trust_on_screen`). A numbered row's digit is absolute: typed below.
-                if trust
-                    && !choice
-                        .keys
-                        .first()
-                        .is_some_and(|k| k.bytes().all(|b| b.is_ascii_digit()))
-                {
-                    return self.trust_on_screen(&item, &current.text);
+                // start-question method answers them (`trust_on_screen`). A numbered row's digit is absolute: typed below,
+                // after the same own-folder and start checks (a screen that names no folder proves neither).
+                if trust {
+                    let digit = |k: &String| k.bytes().all(|b| b.is_ascii_digit());
+                    if !choice.keys.first().is_some_and(digit) {
+                        return self.trust_on_screen(&item, &current.text);
+                    }
+                    let folder = waiting::screen::trust_folder(&current.text).ok_or(NOT_OWN)?;
+                    self.own_at_start(&item.session_id, &folder)?;
                 }
                 if choice.changes_settings && !trust {
                     if !confirmed {
@@ -1153,23 +1154,13 @@ impl Sessions {
     /// sent again by that pass, and after `OWN_GIVE_UP` the question is a card again.
     fn trust_on_screen(&mut self, item: &queue::Decision, text: &str) -> Response {
         const CHANGED: &str = "decision screen changed; refresh before answering";
-        const NOT_OWN: &str = "this is not the session's own folder; answer in the terminal";
         let folder = waiting::screen::trust_folder(text)
             .filter(|_| !waiting::screen::cut_off(text))
             .ok_or(CHANGED)?;
         if waiting::screen::trust_question(text, Path::new(&folder)) != Some(false) {
             return Err(CHANGED.into());
         }
-        // Review of #326: the screen's path is read between two headings, so a folder name that holds one reads as
-        // another path. Yes is only for the session's own folder, the one the card shows; and only during the start.
-        let entry = self.entry(&item.session_id)?;
-        let own = |p: &Path| std::fs::canonicalize(p).ok();
-        if entry.observer.screen.started()
-            || own(Path::new(&folder)).is_none()
-            || own(Path::new(&folder)) != own(&entry.meta.cwd)
-        {
-            return Err(NOT_OWN.into());
-        }
+        self.own_at_start(&item.session_id, &folder)?;
         self.queue.remove(&item.id)?;
         let o = &mut self
             .entries
@@ -1181,7 +1172,22 @@ impl Sessions {
         (o.own_folder_key, o.own_folder_since, o.recheck) = (None, None, true);
         Ok(Reply::Ack)
     }
+    /// Review of #326: the screen's path is read between two headings, so a folder name that holds one reads as
+    /// another path. Yes is only for the session's own folder, the one the card shows; and only during the start.
+    fn own_at_start(&mut self, session: &str, folder: &str) -> Result<(), String> {
+        let entry = self.entry(session)?;
+        let own = |p: &Path| std::fs::canonicalize(p).ok();
+        if entry.observer.screen.started()
+            || own(Path::new(folder)).is_none()
+            || own(Path::new(folder)) != own(&entry.meta.cwd)
+        {
+            return Err(NOT_OWN.into());
+        }
+        Ok(())
+    }
 }
+/// The refusal of a folder-trust Yes that `own_at_start` does not take.
+const NOT_OWN: &str = "this is not the session's own folder; answer in the terminal";
 const REREAD_AFTER_ANSWER: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Look 11-17 w10 item 1: a "Type something" answer between its digit and its Enter.

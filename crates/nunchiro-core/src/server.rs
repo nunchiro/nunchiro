@@ -765,6 +765,28 @@ fn hold_session_start(
     why.waiting_session().to_string()
 }
 
+/// The answers that only the owner's window may send; `connection` refuses them on this socket.
+fn window_only(sessions: &Sessions, request: &Request) -> Result<(), String> {
+    // Ticket 1002 lane 2 (check M7f): an Outbox card is answered in the owner's window only. A process outside the
+    // session tree reaches this socket as the owner (core.token), so an answer here never approves one.
+    if let Request::Answer { item, .. } = request
+        && sessions.outward_card(item)
+    {
+        return Err("an Outbox card is answered in the Nunchiro window only".into());
+    }
+    // Ticket 1190 (needs 230): Yes to a folder-trust question is the owner's own click in the window only; no
+    // process on this socket (the CLI with the owner token, a session, a rule) may send it.
+    if let Request::Answer { item, answer, .. } = request
+        && sessions
+            .queue
+            .decision(item)
+            .is_ok_and(|d| crate::queue::trusts_folder(&d, answer))
+    {
+        return Err(TRUST_WINDOW_ONLY.into());
+    }
+    Ok(())
+}
+
 fn connection(
     stream: &mut UnixStream,
     token: &str,
@@ -1497,23 +1519,7 @@ fn connection(
             drop(sessions);
             return crate::images::run(&home, env.request);
         }
-        // Ticket 1002 lane 2 (check M7f): an Outbox card is answered in the owner's window only. A process outside the
-        // session tree reaches this socket as the owner (core.token), so an answer here never approves one.
-        if let Request::Answer { item, .. } = &env.request
-            && sessions.outward_card(item)
-        {
-            return Err("an Outbox card is answered in the Nunchiro window only".into());
-        }
-        // Ticket 1190 (needs 230): Yes to a folder-trust question is the owner's own click in the window only; no
-        // process on this socket (the CLI with the owner token, a session, a rule) may send it.
-        if let Request::Answer { item, answer, .. } = &env.request
-            && sessions
-                .queue
-                .decision(item)
-                .is_ok_and(|d| crate::queue::trusts_folder(&d, answer))
-        {
-            return Err(TRUST_WINDOW_ONLY.into());
-        }
+        window_only(&sessions, &env.request)?;
         // Ticket 396: an owner answer in a resize's redraw gap waits for the redraw, the registry released between tries.
         if caller.is_none() && matches!(env.request, Request::Answer { .. }) {
             drop(sessions);

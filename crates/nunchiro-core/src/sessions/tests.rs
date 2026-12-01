@@ -12490,22 +12490,47 @@ fn t1190_cwd(f: &Flood) -> String {
         .display()
         .to_string()
 }
+/// The older numbered form of the same question, the cursor on its Yes row (1).
+fn t1190_numbered(folder: &str) -> String {
+    let yes = queue::TRUST_YES;
+    t1190_trust(folder, false).replace(
+        &format!(" \u{276f} No, exit\r\n   {yes}\r\n"),
+        &format!(" \u{276f} 1. {yes}\r\n   2. No, exit\r\n"),
+    )
+}
+/// A session that draws the file `q` once the test writes it (its own folder is known only after its start); its
+/// input lands in `got`.
+fn t1190_draws_q(name: &str) -> Flood {
+    flood_script(
+        name,
+        b"",
+        "cat > got <&0 &\nwhile [ ! -f q ]; do sleep 0.05; done; cat q\n",
+    )
+}
+/// A real folder that is not the session's own.
+fn t1190_other(f: &Flood) -> String {
+    let other = f.home.join("other");
+    fs::create_dir_all(&other).unwrap();
+    fs::canonicalize(other).unwrap().display().to_string()
+}
 fn t1190_card(f: &mut Flood) -> queue::Decision {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    loop {
+    let mut card = None;
+    wait_for("the folder question's card", &mut || {
         f.core.tick().unwrap();
-        if let Some(item) = f
-            .core
-            .queue
-            .items_of(&f.id)
-            .into_iter()
-            .find(|i| i.kind == queue::Kind::Dialog)
-        {
-            return item;
-        }
-        assert!(std::time::Instant::now() < until, "no card");
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        card = (f.core.queue.items_of(&f.id).into_iter()).find(|i| i.kind == queue::Kind::Dialog);
+        card.is_some()
+    });
+    card.unwrap()
+}
+/// The refusal of a Yes that is not for the session's own folder during its start: no key, and the card stays.
+fn t1190_refused(f: &mut Flood, item: &queue::Decision) {
+    let refused = f.core.answer(&item.id, t1190_yes(item), false).unwrap_err();
+    assert!(refused.contains("answer in the terminal"), "{refused}");
+    assert!(f.core.queue.decision(&item.id).is_ok(), "the card stays");
+    for _ in 0..5 {
+        f.core.tick().unwrap();
     }
+    assert_eq!(got(f), b"", "no key");
 }
 fn t1190_yes(item: &queue::Decision) -> queue::Answer {
     let index = item
@@ -12531,35 +12556,64 @@ fn t1190_owner_yes_trusts_an_unnumbered_question() {
     assert_eq!(labels, ["No, exit", "Yes, I trust this folder"]);
     f.core.answer(&item.id, t1190_yes(&item), false).unwrap();
     assert!(f.core.queue.items_of(&f.id).is_empty(), "the card went");
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while got(&f).is_empty() {
-        assert!(std::time::Instant::now() < until, "no Down");
-        f.core.tick().unwrap();
-    }
+    wait_for("Down", &mut || {
+        !got(&f).is_empty() || {
+            f.core.tick().unwrap();
+            false
+        }
+    });
     assert_eq!(got(&f), b"\x1b[B", "Down first, no Enter before the redraw");
     fs::write(
         f.home.join("q2"),
         format!("\x1b[2J\x1b[H{}", t1190_trust(&cwd, true)),
     )
     .unwrap();
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while got(&f) != b"\x1b[B\r" {
-        assert!(std::time::Instant::now() < until, "{:?}", got(&f));
-        f.core.tick().unwrap();
-    }
+    wait_for("Enter after the redraw", &mut || {
+        got(&f) == b"\x1b[B\r" || {
+            f.core.tick().unwrap();
+            false
+        }
+    });
     assert!(
         f.core.queue.items_of(&f.id).is_empty(),
         "no card while it starts"
     );
 }
-/// Ticket 1190: the older numbered question takes the Yes row's own digit (absolute, so no cursor check is needed).
+/// Ticket 1190: the older numbered question takes the Yes row's own digit (absolute, so no cursor check is needed),
+/// for the session's own folder while it starts.
 #[test]
 fn t1190_owner_yes_trusts_a_numbered_question() {
-    let screen = "\x1b[2J\x1b[H Do you trust this folder?\r\n \u{276f} 1. Yes, I trust this folder\r\n   2. No, exit\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n";
-    let mut f = unobserved("t1190-numbered", screen.as_bytes());
+    let mut f = t1190_draws_q("t1190-numbered");
+    fs::write(f.home.join("q"), t1190_numbered(&t1190_cwd(&f))).unwrap();
     let item = t1190_card(&mut f);
     f.core.answer(&item.id, t1190_yes(&item), false).unwrap();
     assert_eq!(got(&f), b"1\r");
+}
+/// Review of #326, round 3: the digit spares the cursor check only. A numbered Yes for a real folder that is not the
+/// session's own is refused with no key.
+#[test]
+fn t1190_a_numbered_yes_for_another_folder_is_refused() {
+    let mut f = t1190_draws_q("t1190-numbered-another");
+    fs::write(f.home.join("q"), t1190_numbered(&t1190_other(&f))).unwrap();
+    let item = t1190_card(&mut f);
+    t1190_refused(&mut f, &item);
+}
+/// The same for a numbered question whose screen names no folder: nothing proves it is the session's own.
+#[test]
+fn t1190_a_numbered_yes_that_names_no_folder_is_refused() {
+    let screen = "\x1b[2J\x1b[H Do you trust this folder?\r\n \u{276f} 1. Yes, I trust this folder\r\n   2. No, exit\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n";
+    let mut f = unobserved("t1190-numbered-bare", screen.as_bytes());
+    let item = t1190_card(&mut f);
+    t1190_refused(&mut f, &item);
+}
+/// And for the session's own folder once its start is over.
+#[test]
+fn t1190_a_numbered_yes_after_the_start_is_refused() {
+    let mut f = t1190_draws_q("t1190-numbered-late");
+    fs::write(f.home.join("q"), t1190_numbered(&t1190_cwd(&f))).unwrap();
+    let item = t1190_card(&mut f);
+    f.core.entries[&f.id].observer.screen.mark_started();
+    t1190_refused(&mut f, &item);
 }
 /// Ticket 1190: a screen that changed after the card was drawn (the cursor moved in the terminal, another folder)
 /// refuses the click and sends nothing.
@@ -12599,32 +12653,22 @@ fn t1190_an_agent_yes_is_refused() {
     assert_eq!(got(&f), b"");
 }
 
-/// Ticket 1190 review: a folder whose name holds the question's own heading makes the screen read as another path than
-/// the one Claude trusts. Yes is taken only for the session's own folder; anything else is refused with no key.
+/// Ticket 1190 review: the screen's path is read between two headings, so a folder whose name holds one reads as
+/// another path than the one Claude trusts. Yes is taken only when the path read is the session's own folder: for
+/// another real folder (both exist, so only the comparison refuses) it is refused with no key.
 #[test]
 fn t1190_a_folder_other_than_the_sessions_is_refused() {
-    let mut f = flood_script(
-        "t1190-marker",
-        b"",
-        "cat > got <&0 &\nwhile [ ! -f q ]; do sleep 0.05; done; cat q\n",
-    );
-    let cwd = f.home.join("x").join("Accessing workspace:").join("p");
-    fs::create_dir_all(&cwd).unwrap();
-    let cwd = fs::canonicalize(&cwd).unwrap();
-    f.core.entries.get_mut(&f.id).unwrap().meta.cwd = cwd.clone();
-    fs::write(
-        f.home.join("q"),
-        t1190_trust(&cwd.display().to_string(), false),
-    )
-    .unwrap();
+    let mut f = t1190_draws_q("t1190-another");
+    fs::write(f.home.join("q"), t1190_trust(&t1190_other(&f), false)).unwrap();
     let item = t1190_card(&mut f);
-    let refused = f
-        .core
-        .answer(&item.id, t1190_yes(&item), false)
-        .unwrap_err();
-    assert!(refused.contains("answer in the terminal"), "{refused}");
-    for _ in 0..5 {
-        f.core.tick().unwrap();
-    }
-    assert_eq!(got(&f), b"", "no key");
+    t1190_refused(&mut f, &item);
+}
+/// And only while the session starts: once its start is over, Yes for its own folder is refused too.
+#[test]
+fn t1190_a_yes_after_the_start_is_refused() {
+    let mut f = t1190_draws_q("t1190-late");
+    fs::write(f.home.join("q"), t1190_trust(&t1190_cwd(&f), false)).unwrap();
+    let item = t1190_card(&mut f);
+    f.core.entries[&f.id].observer.screen.mark_started();
+    t1190_refused(&mut f, &item);
 }

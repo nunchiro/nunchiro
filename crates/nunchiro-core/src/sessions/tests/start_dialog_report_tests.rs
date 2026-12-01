@@ -54,7 +54,10 @@ fn a_terminal_report_never_reaches_a_dialog() {
         cards.len()
     );
     for report in REPORTS {
-        assert!(report_typed(&mut f, report).is_ok(), "{report:?} is refused");
+        assert!(
+            report_typed(&mut f, report).is_ok(),
+            "{report:?} is refused"
+        );
     }
     assert_eq!(got(&f), b"", "a terminal report was typed into the dialog");
     assert!(
@@ -126,7 +129,10 @@ fn a_terminal_report_never_reaches_a_screen_the_core_has_not_read() {
     f.core.entries.get_mut(&f.id).unwrap().meta.kind = AgentKind::Codex;
     assert!(f.core.queue.items_of(&f.id).is_empty() && behind(&f));
     for report in REPORTS {
-        assert!(report_typed(&mut f, report).is_ok(), "{report:?} is refused");
+        assert!(
+            report_typed(&mut f, report).is_ok(),
+            "{report:?} is refused"
+        );
     }
     assert_eq!(
         got(&f),

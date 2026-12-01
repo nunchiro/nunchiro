@@ -19,6 +19,8 @@ export interface Decision {
   choices: Choice[];
   observed_at: number;
   actionable: boolean;
+  // Ticket 1193: who saw it (`screen`, `hook`, ...); a screen-only item is one wait per session (queue/notify.tsx openWait).
+  sources?: string[];
   // v1b-32: false with `actionable` false is a card shown beside another request still pending, not a restored item.
   reconciled?: boolean;
   // v1b-18: set on kind `board` items, which come from the snapshot's `board_decisions`, not a session.

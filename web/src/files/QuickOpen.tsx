@@ -25,7 +25,7 @@ export function rankPaths(paths: string[], query: string): string[] {
   return [...paths].sort((a, b) => tier(a) - tier(b) || a.length - b.length || a.localeCompare(b));
 }
 
-export function QuickOpen({ core, root, bindings, onClose, t }: { core: CoreClient; root: string | null; bindings: Bindings; onClose: () => void; t: T }) {
+export function QuickOpen({ core, root, machine, bindings, onClose, t }: { core: CoreClient; root: string | null; machine?: string; bindings: Bindings; onClose: () => void; t: T }) {
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   const [found, setFound] = useState<Found | null>(null);
@@ -33,7 +33,7 @@ export function QuickOpen({ core, root, bindings, onClose, t }: { core: CoreClie
   const back = useRef<Element | null>(document.activeElement);
   const query = q.trim();
   useEffect(() => {
-    if (!root || !query) return;
+    if (!root || !query || machine) return; // shortcut: this Mac's core only, as Search
     let live = true;
     const timer = setTimeout(
       () =>
@@ -47,7 +47,7 @@ export function QuickOpen({ core, root, bindings, onClose, t }: { core: CoreClie
       WAIT_MS,
     );
     return () => ((live = false), clearTimeout(timer));
-  }, [core, root, query]);
+  }, [core, root, query, machine]);
   const shown = found && found.q === query ? found : null;
   const list = shown?.paths ?? [];
   useEffect(() => {
@@ -74,7 +74,7 @@ export function QuickOpen({ core, root, bindings, onClose, t }: { core: CoreClie
     setTimeout(() => openFileAt(root, p), 0); // after focus returns, so the file tab takes it
   };
   const searchKey = bindings['search.open']?.[0];
-  const empty = !root ? t('quickOpen.noFolder') : !query ? t('quickOpen.type') : shown?.failed ? t('quickOpen.failed') : shown && !list.length ? [t('quickOpen.none', { q: query }), searchKey && t('quickOpen.searchText', { key: label(searchKey, bindings) })].filter(Boolean).join(' ') : '';
+  const empty = !root ? t('quickOpen.noFolder') : machine ? t('files.remoteNotYet') : !query ? t('quickOpen.type') : shown?.failed ? t('quickOpen.failed') : shown && !list.length ? [t('quickOpen.none', { q: query }), searchKey && t('quickOpen.searchText', { key: label(searchKey, bindings) })].filter(Boolean).join(' ') : '';
   return (
     <div ref={box} className="palette glass" role="dialog" aria-modal="true" aria-label={t('settings.kbd.cmd.files.quickOpen')}>
       <input {...PLAIN}

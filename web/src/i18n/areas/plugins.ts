@@ -70,6 +70,7 @@ declare module '../index' {
     'plugins.browse.title': true;
     'plugins.browse.lede': true;
     'plugins.browse.loading': true;
+    'plugins.browse.none': true;
     'plugins.browse.install': true;
     'plugins.browse.installOf': true;
     'plugins.browse.update': true;
@@ -150,6 +151,7 @@ export const en = {
   "plugins.browse.title": "Plugin catalogue",
   "plugins.browse.lede": "Nunchiro's plugin catalogue on GitHub. Each file is checked against the catalogue before it is written; an installed plugin is off until you review it.",
   "plugins.browse.loading": "Reading the catalogue…",
+  "plugins.browse.none": "No plugins in the catalogue yet. It lists the plugins published in Nunchiro's repository on GitHub.",
   "plugins.browse.install": "Install",
   "plugins.browse.installOf": "Install {name}",
   "plugins.browse.update": "Update",

@@ -583,11 +583,11 @@ fn an_agent_cannot_trust_a_folder_and_its_escape_is_logged() {
         "delivered"
     );
     // The Esc reached the fixture, so the check above does see a key.
-    let until = Instant::now() + Duration::from_secs(5);
-    while !typed(&h) {
-        assert!(Instant::now() < until, "the Esc did not reach the agent");
-        thread::sleep(Duration::from_millis(20));
-    }
+    home::wait_until(
+        "the Esc on the agent's screen",
+        Duration::from_secs(5),
+        || typed(&h).then_some(()).ok_or("no key shown"),
+    );
 }
 #[test]
 fn busy_send_is_visible_cancelable_and_delivered_once_when_ready() {

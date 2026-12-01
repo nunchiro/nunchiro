@@ -3,7 +3,7 @@ use super::*;
 
 /// A folder question as Codex 0.161 draws it: a digit alone picks an option. The words are joined from pieces:
 /// printed whole on a terminal, the installed app reads them as a real dialog.
-fn folder_question() -> String {
+fn report_fixture_screen() -> String {
     [
         "\x1b[2J\x1b[H  Folder access\r\n\r\n  Tr",
         "ust this fol",
@@ -27,7 +27,7 @@ const REPORTS: [&str; 8] = [
     "\x1b[I",
     "\x1b[O",
 ];
-fn typed(f: &mut Flood, text: &str) -> Response {
+fn report_typed(f: &mut Flood, text: &str) -> Response {
     f.core.handle(Request::SendText {
         id: f.id.clone(),
         text: text.into(),
@@ -43,7 +43,7 @@ fn typed(f: &mut Flood, text: &str) -> Response {
 /// his wheel or click, and his answer on the card still do.
 #[test]
 fn a_terminal_report_never_reaches_a_dialog() {
-    let screen = folder_question();
+    let screen = report_fixture_screen();
     let mut f = unobserved("report-dialog", screen.as_bytes());
     f.core.entries.get_mut(&f.id).unwrap().meta.kind = AgentKind::Codex;
     f.core.tick().unwrap();
@@ -54,16 +54,16 @@ fn a_terminal_report_never_reaches_a_dialog() {
         cards.len()
     );
     for report in REPORTS {
-        assert!(typed(&mut f, report).is_ok(), "{report:?} is refused");
+        assert!(report_typed(&mut f, report).is_ok(), "{report:?} is refused");
     }
     assert_eq!(got(&f), b"", "a terminal report was typed into the dialog");
     assert!(
         !f.core.entries[&f.id].input.edited(),
         "a report is no key of the owner's"
     );
-    typed(&mut f, "\x1b[<64;10;5M").unwrap();
+    report_typed(&mut f, "\x1b[<64;10;5M").unwrap();
     assert_eq!(got(&f), b"\x1b[<64;10;5M", "the owner's wheel is his own");
-    typed(&mut f, "1").unwrap();
+    report_typed(&mut f, "1").unwrap();
     assert_eq!(
         got(&f),
         b"\x1b[<64;10;5M1",
@@ -75,12 +75,12 @@ fn a_terminal_report_never_reaches_a_dialog() {
 /// terminal, as the test above does), and the held reports change nothing for it.
 #[test]
 fn the_owners_card_deny_reaches_the_dialog_after_dropped_reports() {
-    let screen = folder_question();
+    let screen = report_fixture_screen();
     let mut f = unobserved("report-card", screen.as_bytes());
     f.core.entries.get_mut(&f.id).unwrap().meta.kind = AgentKind::Codex;
     f.core.tick().unwrap();
     for report in REPORTS {
-        typed(&mut f, report).unwrap();
+        report_typed(&mut f, report).unwrap();
     }
     let item = f.core.queue.items_of(&f.id)[0].id.clone();
     f.core
@@ -109,7 +109,7 @@ fn a_terminal_report_never_reaches_claudes_start_question() {
         cards.len()
     );
     for report in REPORTS {
-        typed(&mut f, report).unwrap();
+        report_typed(&mut f, report).unwrap();
     }
     assert_eq!(
         got(&f),
@@ -121,12 +121,12 @@ fn a_terminal_report_never_reaches_claudes_start_question() {
 /// The dialog is on the terminal and no observer pass has read it yet: the screen proves nothing, so no report goes.
 #[test]
 fn a_terminal_report_never_reaches_a_screen_the_core_has_not_read() {
-    let screen = folder_question();
+    let screen = report_fixture_screen();
     let mut f = unobserved("report-unread", screen.as_bytes());
     f.core.entries.get_mut(&f.id).unwrap().meta.kind = AgentKind::Codex;
     assert!(f.core.queue.items_of(&f.id).is_empty() && behind(&f));
     for report in REPORTS {
-        assert!(typed(&mut f, report).is_ok(), "{report:?} is refused");
+        assert!(report_typed(&mut f, report).is_ok(), "{report:?} is refused");
     }
     assert_eq!(
         got(&f),
@@ -141,6 +141,6 @@ fn a_terminal_report_reaches_an_agent_that_shows_no_dialog() {
     let screen = "\x1b[2J\x1b[Hready\r\n";
     let mut f = unobserved("report-plain", screen.as_bytes());
     f.core.tick().unwrap();
-    typed(&mut f, REPORTS[0]).unwrap();
+    report_typed(&mut f, REPORTS[0]).unwrap();
     assert_eq!(got(&f), REPORTS[0].as_bytes());
 }

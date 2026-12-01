@@ -2,12 +2,23 @@
 
 What changed for people who use Nunchiro. Newest first. Nunchiro is in development; expect breaking changes.
 
-## 2026-12-01
+## Next
 
-- A card shows all of what your yes applies. A schedule card that cuts a long task keeps its Add button off until you
-  press "Show all" (the button says "Read the whole task first"). When an agent proposes a goal, an open loop, a
-  lesson, a roadmap or a design question with hidden characters, Nunchiro refuses it and tells the agent why, so no
-  card carries text that you cannot see.
+- A schedule card that cuts a long task keeps its Add button off until you press "Show all" (the button says "Read the
+  whole task first"). When an agent proposes a goal, an open loop, a lesson, a roadmap or a design question with
+  hidden characters, Nunchiro refuses it and tells the agent why.
+
+## 0.1.1
+
+- Home has a daily Digest: one page, built from Nunchiro's own records, that you read once a day. Merges your rules
+  allowed, reviews, scheduled runs and your assistant's latest words are lines there. Cards stay only for what cannot
+  be undone, goes outside, or changes what you allowed.
+- A long message typed to an agent that reads slowly now arrives in full.
+- A folder that holds a command able to send mail or messages can no longer be added to what a session may use
+  without asking.
+- A command sent while the background service restarts runs on the new service instead of being lost.
+- A webhook request that a trigger refuses now gets its whole answer.
+- New text in this version is in English only. The other languages follow before the public release.
 
 ## 0.1.0
 

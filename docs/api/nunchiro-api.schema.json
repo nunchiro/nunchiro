@@ -4349,7 +4349,12 @@
           "type": "integer"
         },
         "repo": {
+          "description": "`owner/repo`, or the GitLab project path (`group/sub/project`).",
           "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Id",
+          "description": "Where the issue lives: `github` or `gitlab`."
         },
         "title": {
           "type": "string"
@@ -4362,6 +4367,7 @@
         }
       },
       "required": [
+        "source",
         "repo",
         "number",
         "title",
@@ -4433,6 +4439,9 @@
         "repo": {
           "type": "string"
         },
+        "source": {
+          "$ref": "#/$defs/Id"
+        },
         "state": {
           "type": "string"
         },
@@ -4444,6 +4453,7 @@
         }
       },
       "required": [
+        "source",
         "repo",
         "number",
         "title",

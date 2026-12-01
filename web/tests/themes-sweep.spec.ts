@@ -26,6 +26,11 @@ import { openAdd, openRow } from './accounts-rows';
 import { leaderScene, mates, openSeat, openTeam, repo as leadRepo, tokenClaude } from './leader-990';
 import { shim as ghShim, URL as PR_URL } from './pr-shim';
 import { openSettings } from './settings-modal';
+import { harness, page as pluginsPage } from './plugins-browse-seed';
+import { openWidget } from './schedules-seed';
+import { bom, memoryTab } from './bot-memory-seed';
+import { digestLine } from './digest-seed';
+import { fake as notesFake } from './project-notes-seed';
 
 const outDir = (browser: string) => path.join(REPO, '.scratch', `${process.env.SWEEP_OUT ?? 'sweep'}${browser === 'webkit' ? '-webkit' : ''}`);
 const SCHEMES = ['dark', 'light'] as const;
@@ -518,6 +523,11 @@ test('552 dialogs: add project, new project, clone, new session, decision card, 
   await expect(app.locator('.deccard .dc-note')).toBeVisible();
   await both(app, 'decision-card');
   await app.keyboard.press('Escape');
+  // History in the right sidebar (as history-1073 opens it); the Decisions widget is the decision-card shot above.
+  await icon(app, 'right', 'History').click();
+  await expect(app.locator('aside.sbar[data-side="right"][data-widget="history"]')).toBeVisible();
+  await both(app, 'history-side');
+  await icon(app, 'right', 'History').click();
 
   // The full quit lists the running agent and the pending item; the first window close shows a one-time notice.
   await app.evaluate(() => window.dispatchEvent(new Event('nunchiro:quit-request')));
@@ -700,6 +710,78 @@ chatTest('pr view: off, on, and the PRs tab', { tag: '@shots' }, async ({ page: 
   await dlg.getByRole('tab', { name: 'PRs' }).click();
   await expect(dlg.locator('.pr-row')).toHaveCount(6);
   await both(app, 'pr-list');
+  // The Issues tab: the open issues of the repositories the PRs tab shows, then one issue (as issue-view.spec.ts).
+  await dlg.getByRole('tab', { name: 'Issues' }).click();
+  await expect(dlg.locator('.pr-row .pr-rtitle')).toHaveText(['Crash when the tree is empty', 'Older issue']);
+  await both(app, 'pr-issues');
+  await dlg.locator('.pr-row').first().click();
+  await expect(dlg.getByRole('heading', { name: /Crash when the tree is empty/ })).toBeVisible();
+  await both(app, 'pr-issue');
+});
+
+// Pages added after the kept sweep (scorecard DE2): Browse plugins, Triggers, a bot's Memory, the Digest and Project
+// notes. The scenes are the specs' own (plugins-browse, triggers-window, bot-memory, home-digest, project-notes-f5).
+test('plugins: Browse plugins, then one installed', { tag: '@shots' }, async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await harness(app, core);
+  await openWindow(app);
+  const browse = await pluginsPage(app);
+  await expect(browse).toContainText('Quiet hours');
+  await both(app, 'plugins-browse');
+  await browse.getByRole('button', { name: 'Install Quiet hours' }).click();
+  await expect(app.locator('.plg[data-plugin="quiet-hours"]')).toContainText('Not approved');
+  await both(app, 'plugins-installed');
+});
+
+test('triggers: none yet, the form, and one trigger', { tag: '@shots' }, async ({ app, core }) => {
+  core.shell(core.project('demo'), 'main');
+  await openWindow(app);
+  await (await openWidget(app)).locator('[data-move="tab"]').click();
+  const section = app.locator('.schedv[data-where="tab"] [data-triggers]');
+  await expect(section.getByText('No triggers yet.')).toBeVisible();
+  await both(app, 'triggers-empty');
+  await section.getByRole('button', { name: 'Add trigger' }).click();
+  const form = section.getByRole('form', { name: 'New trigger' });
+  await form.getByRole('combobox', { name: 'When' }).selectOption({ label: 'GitHub: checks fail on my pull request' });
+  await form.getByRole('textbox', { name: 'Repository' }).fill('o/r');
+  await form.getByRole('textbox', { name: 'Name' }).fill('fix checks');
+  await form.getByRole('textbox', { name: 'What' }).fill('Find why the checks failed and fix it.');
+  await both(app, 'triggers-form');
+  await form.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(section.locator('[data-trigger="fix-checks"]')).toContainText('GitHub · o/r · demo');
+  await both(app, 'triggers');
+});
+
+test('bot memory: the Memory tab and the Bots view Memory group', { tag: '@shots' }, async ({ app, core }) => {
+  bom(core);
+  await openWindow(app, {}, core);
+  const mem = await memoryTab(app);
+  await expect(mem.getByRole('region', { name: 'Always read' })).toContainText('the index · 7 of 200 lines');
+  await both(app, 'bots-memory');
+  await app.getByRole('button', { name: 'Close Bots' }).click();
+  const group = (await openBots(app)).locator('[data-bots-memory]');
+  await group.locator('summary').click();
+  await expect(group.getByRole('radiogroup', { name: 'Keep saved copies' })).toBeVisible();
+  await both(app, 'bots-memory-keep');
+});
+
+test('digest: the page from Home', { tag: '@shots' }, async ({ app, core }) => {
+  core.shell(core.project('alpha'), 'a1');
+  await digestLine(app);
+  await openWindow(app, {}, core);
+  await app.locator('[data-digest-row]').click();
+  await expect(app.locator('.dgv .dg-line')).toContainText('Schedule ran: Release notes');
+  await both(app, 'digest');
+});
+
+chatTest('project notes: the tree row and the notes tab', { tag: '@shots' }, async ({ page: app, chatCore }) => {
+  const s = chatCore.chat('nunchiro');
+  append(s.file, rec.user('Hello.'), rec.assistant('Hi.'), rec.end());
+  await notesFake(app, s.cwd, {});
+  await openChat(app, s.id);
+  await app.locator(`[data-notes-row="${s.cwd}"]`).click();
+  await expect(app.locator(`[data-notes-view="${s.cwd}"] [data-notes-card="progress"]`)).toBeVisible();
+  await both(app, 'project-notes');
 });
 
 test('git actions: the Diff dock button on a worktree branch and its tip', { tag: '@shots' }, async ({ app, core }) => {

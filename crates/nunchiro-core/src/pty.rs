@@ -1617,6 +1617,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    // Idle CPU: an end only the holder knows (the agent still in the process table, the link open, no end of output) is
+    // not asked for a few seconds after the last ask, and is seen once ALIVE_RECHECK has passed.
+    #[test]
+    fn an_end_only_the_holder_knows_is_seen_at_the_recheck() {
+        let (child, started) = agent();
+        let (mut pty, _holder, replies) = fake(&child, started);
+        // The holder's answer when asked: the agent ended with exit code 7.
+        replies.send((frame::OK, vec![0, 0, 0, 0, 7])).unwrap();
+        let now = std::time::Instant::now();
+        pty.asked = Some(now - Duration::from_secs(5));
+        assert!(pty.alive().unwrap());
+        assert!(
+            pty.ended.is_none(),
+            "the holder was asked 5 s after the last ask"
+        );
+        pty.asked = Some(now - ALIVE_RECHECK);
+        assert!(pty.alive().unwrap(), "its last output may still come");
+        assert!(pty.ended.is_some(), "the recheck did not see the end");
+        assert_eq!(pty.exit, Some(7));
+        reap(child);
+    }
+
     #[test]
     fn stop_ends_a_running_agent_and_its_holder() {
         let home = home();

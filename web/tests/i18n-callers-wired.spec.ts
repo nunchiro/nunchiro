@@ -3,7 +3,7 @@
 // because a missing `t` falls back to English. This spec is that check: every mount of a `t`-taking component carries
 // `t=`, each surface shows an injected table's text at its narrowest seam, and a translation never drops a placeholder.
 import type { Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { DIST, expect, test } from './fixtures';
 import type { Rollup } from 'vite';
 import { buildQuiet } from './vite-build';
 import fs from 'node:fs';
@@ -100,7 +100,7 @@ test.beforeAll(async () => {
     build: { write: false, rollupOptions: { input: path.join(WEB, 'tests/i18n-callers-harness.html') } },
   });
   for (const o of (Array.isArray(out) ? out : [out as Rollup.RollupOutput]).flatMap((r) => ('output' in r ? r.output : []))) {
-    const dest = path.join(WEB, 'dist', HARNESS, o.fileName);
+    const dest = path.join(DIST, HARNESS, o.fileName);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(`${dest}.${process.pid}`, o.type === 'chunk' ? o.code : o.source);
     fs.renameSync(`${dest}.${process.pid}`, dest);

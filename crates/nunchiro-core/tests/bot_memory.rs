@@ -17,16 +17,11 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::Path,
     process::Command,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-fn wait(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(15);
-    while !done() {
-        assert!(Instant::now() < until, "{what}");
-        thread::sleep(Duration::from_millis(20));
-    }
+fn wait(what: &str, done: impl FnMut() -> bool) {
+    crate::home::wait_for(what, Duration::from_secs(15), done)
 }
 fn raw(home: &Path, token: &str, request: Value) -> Value {
     let mut sock = std::os::unix::net::UnixStream::connect(home.join("core.sock")).unwrap();

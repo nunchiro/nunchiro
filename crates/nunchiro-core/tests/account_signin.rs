@@ -136,17 +136,11 @@ impl Core {
         self.opened().unwrap()
     }
     fn wait_file(&self, name: &str) -> String {
-        let until = Instant::now() + Duration::from_secs(15);
-        loop {
-            // Whole lines only: a file being appended to can exist empty for a moment.
-            if let Some(t) = self.file(name)
-                && t.ends_with('\n')
-            {
-                return t;
-            }
-            assert!(Instant::now() < until, "{name} never appeared");
-            thread::sleep(Duration::from_millis(20));
-        }
+        // Whole lines only: a file being appended to can exist empty for a moment.
+        crate::home::wait_until(name, Duration::from_secs(15), || match self.file(name) {
+            Some(t) if t.ends_with('\n') => Ok(t),
+            other => Err(other),
+        })
     }
     fn list(&self) -> Vec<Value> {
         let r = self.owner(json!({"op":"account_list"}));

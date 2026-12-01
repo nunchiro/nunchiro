@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Ticket 484: rerun one nunchiro-core test binary under CPU load and count failures per test.
+# Rerun one nunchiro-core test binary under CPU load and count failures per test.
+# A pull request that repairs a flaky test pastes this script's counts from before and after the fix, with the same
+# runs, burners and threads (CONTRIBUTING.md). The fix is the cause, never a longer time limit, a retry or a looser
+# threshold. CI does not run this script.
 #
 #   scripts/load-flake.sh <test-binary> [runs=20] [burners=CPU count] [threads=4] [-- test filters...]
 #   e.g. scripts/load-flake.sh pr_live 20 10 4 -- created_on_an_older_page pr_branch_found_pr

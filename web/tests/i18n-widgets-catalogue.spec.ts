@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { Rollup } from 'vite';
 import { buildQuiet } from './vite-build';
 import type { Page } from '@playwright/test';
-import { REPO, expect, test, type Core } from './fixtures';
+import { DIST, REPO, expect, test, type Core } from './fixtures';
 import { EN, makeT } from './i18n-tables';
 import { harnessServer } from './sandbox-server';
 import { libServer } from './fixtures/libs/server';
@@ -266,7 +266,7 @@ test.describe('approval_wording_unchanged (permission sheet)', () => {
       build: { write: false, rollupOptions: { input: path.join(REPO, 'web/tests/sheet-harness.html') } },
     });
     for (const o of (Array.isArray(out) ? out : [out as Rollup.RollupOutput]).flatMap((r) => ('output' in r ? r.output : []))) {
-      const dest = path.join(REPO, 'web/dist', SHEET, o.fileName);
+      const dest = path.join(DIST, SHEET, o.fileName);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(`${dest}.${process.pid}`, o.type === 'chunk' ? o.code : o.source);
       fs.renameSync(`${dest}.${process.pid}`, dest);

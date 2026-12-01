@@ -71,7 +71,7 @@ ourselves, is 521 MiB.
 | Snapshot reply per session (KiB) | 2 | 50 | v1, unchanged | run |
 | Seats lost per restart, 1 day (field) | 0 | 1 | 100: a peer loses none: Orca's daemon kept its 4 sessions while the app was closed and through four launches and quits of the app (peers.py 11-26). 0: one seat per restart, the UO4 fail line | owner-run: `scorecard.py record` (the core's record in `serve status --json`) |
 | Missed prompts per 1,000 delivered, 1 day (field) | 0 | 5 | 100: cmux never types into the terminal, so it has no dropped Enter (cmux docs/agent-messages.md:3). 0: own bar: at a few hundred prompts a day, 5 per 1,000 is a miss the person must fix every day, the UO2 fail line | owner-run: `scorecard.py record` (the core's record in `serve status --json`). Prompts are queued sends with their Enter (`agent prompt`, other senders' lines, queued composer sends): only those can be missed where the core can see it. The window's direct composer writes have no queue row and are in neither count |
-| Memory-pressure kills per day on this Mac while Nunchiro runs seats, 1 day (field) | 0 | 0.43 | 100: none; the Mac must stay responsive with seats running. 0: own bar: 3 kills in 7 days (0.43 per day), one kill every other day, so one kill in the measured day scores 0; a single low-memory kill froze the owner's 16 GB Mac on 2026-11-25 with five seats. Counted from the JetsamEvent reports in /Library/Logs/DiagnosticReports whose time falls while the core held at least one seat | owner-run, not yet scripted |
+| Memory-pressure kills per day on this Mac while Nunchiro runs seats, 1 day (field) | 0 | 0.43 | 100: none; the Mac must stay responsive with seats running. 0: own bar: 3 kills in 7 days (0.43 per day), one kill every other day, so one kill in the measured day scores 0; a single low-memory kill froze the owner's 16 GB Mac on 2026-11-25 with five seats. Counted from the JetsamEvent reports in /Library/Logs/DiagnosticReports whose time falls while the core held at least one seat | owner-run: `scorecard.py kills` |
 | Clean hours of a day's soak with 20 real sessions (work-equivalent: 24 x heartbeats every seat finished before the first failure / 144) | 24 | 0 | own bar from scripts/measure/measurelib.py:397-409 (0 crashes, 0 stuck terminals, footprint at the end at most 1.25 x minute 2), run for a day's work (144 heartbeats per seat, in 4 h) instead of 10 min | owner-run, see p08 |
 | Install on a fresh folder (success of 5) | 5 of 5 | 0 of 5 | v1, unchanged | run |
 | Owner installs that landed, last 20 green main CI runs (%) | 100 | 0 | v1, unchanged | run |
@@ -116,7 +116,7 @@ is ignored. The figure names are the keys of ANCHORS in scripts/measure/scorecar
 | p11 | Feature cohesion | peer tasks | T6, T7, T8, T12, driven and timed | owner-run, not yet |
 | p12 | Test reliability | number + rubric | gate green rate, gate duration; TR1-TR3 | script and reading |
 | p13 | First use | peer tasks | T1 from the download page, T2, T10, driven and timed | owner-run, not yet |
-| p14 | Optimization and resources | field + number + rubric | idle CPU and memory at 5 real agent sessions with holders; memory per session, sessions.json and snapshot growth; memory-pressure kills, 1 day; ML1 | growth: script; idle: owner-run (`weigh`); kills: owner-run, not yet scripted; ML1: rubric |
+| p14 | Optimization and resources | field + number + rubric | idle CPU and memory at 5 real agent sessions with holders; memory per session, sessions.json and snapshot growth; memory-pressure kills, 1 day; ML1 | growth: script; idle: owner-run (`weigh`); kills: owner-run (`kills`); ML1: rubric |
 | p15 | Speed | number | restored launch, cold launch, core start, terminal key to paint | script; key to paint owner-run |
 | p16 | Bot and team operation | peer rows | rows BT1-BT7 | reading; BT2 needs a look at the running app |
 | p17 | Docs accuracy | rubric | DA1-DA5 | reading |
@@ -328,6 +328,7 @@ sandboxes. A phone client is row M2 of p01.
 | Soak (a day's work in 4 h) | 20 real agent sessions on a core with its own NUNCHIRO_HOME doing a day's work: 144 heartbeat prompts per seat (24 h at one per 10 min), one every 100 s over 4 h; work-equivalent clean hours, 24 x the heartbeats every seat finished before the first crash, stuck terminal or lost session / 144 (`python3 -B scripts/measure/soak.py --nunchiro <RC nunchiro> --sessions 20`, defaults `--hours 4 --every 100`; raw samples in soak-<date>.jsonl, `--report FILE` for a stopped run; it writes soak_clean_hours only from a run of exactly 20 sessions that planned the 144 heartbeats) | soak_clean_hours |
 | Accuracy trial | p34 above: `python3 -B scripts/measure/scorecard.py accuracy --machine <alias> --remote-project <dir on the second Mac>` (raw records in accuracy-<date>.json; the figures go into the manual file only when the run is counted; `--self-test` checks the script on a fixture agent and is never counted) | the five p34 trial figures, prompt_delivery_ms |
 | Waits with no card | p34 above: `python3 -B scripts/measure/scorecard.py waits` on the owner's Mac for 1 day (read only; samples in waits-<date>.jsonl; `--report <file>` gives the figure of a stopped run) | waited_no_card_min_per_day |
+| Memory-pressure kills | p14 above: `python3 -B scripts/measure/scorecard.py kills` on the owner's Mac for 1 day (read only; every 60 s whether the core holds a seat, samples in kills-<date>.jsonl with their interval; a JetsamEvent report counts when its time falls from a held sample to the next; a longer run takes its worst 1-day window; `--report <file>` gives the figure of a stopped run) | jetsam_kills_7d |
 | Bot task set | p35 above: `scorecard.py bottasks` setup, check and report ([p35-runner.md](p35-runner.md)) | bot_task_success_pct, bot_owner_touches |
 | Reach | p37 above | RE1-RE5 |
 
@@ -697,6 +698,12 @@ Where v2 differs from the audit's proposal, and why:
   the first failure / 144); a run that planned fewer heartbeats writes nothing (scripts/measure/soak.py `figures`,
   tests/scenario/test_measure_soak.py). Not seen: failures that only come from wall-clock time (sign-in expiry,
   sleep, day change); the 1-day field figures cover those.
+- Owner decision 2026-11-30 (method): main CI runs are read from each main tip's merge-queue run (every attempt)
+  instead of its push run, and only runs whose Rust jobs ran count (scripts/measure/ci-log.py `main_runs`); a tip the
+  queue did not test keeps its push run under the same rule. "Last 30 main CI runs" are the last 30 full test runs of
+  main tips. Reason: a push run of a commit the merge queue already tested no longer runs the tests, so it would read
+  green and fast without testing anything (p12, p08 gate green rate; p26 gate duration). Limit: a queue run that
+  landed is green by construction, so red comes only from failed earlier attempts.
 - Owner decision 2026-12-01 (method): the p06 count is scored against a standard set of two agent kinds, Claude Code
   and Codex: ours is the kinds of that set with a real turn in this run, best 2 (parts.json `set`; scorecard.py
   `count_of` counts only the ids of the set). The judge writes ours as the ids from agent-kinds-<date>.json whose

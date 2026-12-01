@@ -66,22 +66,36 @@ pub fn short(tag: &str) -> PathBuf {
 /// signal as `exit`: the session holders it started outlive it by design (own process group) and their home stays,
 /// so they never end. One detached watcher per test process removes the holder sockets of this process's homes once
 /// the process is gone; each holder then exits on its own (ticket 416: socket gone for 30 s). The homes stay.
+/// A core that still answers then is one the signal never reached: a test's `serve restart` (or any CLI call on a
+/// home with no core) starts it detached, in a session of its own, and while it lives its holders stay attached and
+/// do not end by that rule. The watcher asks it to stop first, through its own home (`serve stop` ends its sessions
+/// and never starts a core).
 fn reap_holders_after_exit(home: &Path) {
     use std::{io::Write, os::unix::process::CommandExt};
     static LIST: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     let list = LIST.get_or_init(|| {
         let pid = std::process::id().to_string();
-        let list = std::env::temp_dir().join(format!("ns-reap-{pid}"));
+        // The start time too: a list an earlier process of this PID left (its watcher was killed) never takes the name.
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let list = std::env::temp_dir().join(format!("ns-reap-{pid}-{started}"));
         // create_new: never follows or truncates a file planted at the name (Codex w21 r1 MUST); none, no watcher.
         fs::OpenOptions::new().write(true).create_new(true).open(&list).ok()?;
+        // Where `cli::path` looks, without its assert: a test that starts no core needs no CLI, and none, no stop.
+        let cli = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.parent()?.join("nunchiro")))
+            .unwrap_or_default();
         // Its own process group: the signal that ends the run's group does not end the watcher. A symlinked home or
         // holders folder is skipped (Codex w21 r2). shortcut: a swap between the check and rm is not caught; the
         // homes live in the user's private TMPDIR, upgrade to fd-relative unlinks if they ever move out of it.
         std::process::Command::new("/bin/sh")
-            .args(["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; while IFS= read -r h; do [ -L \"$h\" ] || [ -L \"$h/holders\" ] || rm -f \"$h\"/holders/*.sock; done < \"$2\"; rm -f \"$2\""])
+            .args(["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; while IFS= read -r h; do [ -L \"$h\" ] && continue; [ -S \"$h/core.sock\" ] && [ -x \"$3\" ] && env -u NUNCHIRO_TOKEN -u NUNCHIRO_SESSION -u NUNCHIRO_MACHINE NUNCHIRO_HOME=\"$h\" \"$3\" serve stop >/dev/null 2>&1; [ -L \"$h/holders\" ] || rm -f \"$h\"/holders/*.sock; done < \"$2\"; rm -f \"$2\""])
             .arg("sh")
             .arg(&pid)
             .arg(&list)
+            .arg(cli)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

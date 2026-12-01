@@ -69,9 +69,9 @@ start=$(date +%s)
 results=$(printf '%s\n' $units | xargs -P "$jobs" -I{} sh -c '
   u=$1; f=${u%%:*}; s=$(date +%s)
   if [ "$f" = "$u" ]; then
-    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$dir" -p "$f" >"$out/$u.log" 2>&1
+    PYTHONDONTWRITEBYTECODE=1 sh "$root/scripts/test.sh" python3 -m unittest discover -s "$dir" -p "$f" >"$out/$u.log" 2>&1
   else
-    (cd "$root" && PYTHONPATH=$dir PYTHONDONTWRITEBYTECODE=1 python3 -m unittest "${f%.py}.${u#*:}" >"$out/$u.log" 2>&1)
+    (cd "$root" && PYTHONPATH=$dir PYTHONDONTWRITEBYTECODE=1 sh "$root/scripts/test.sh" python3 -m unittest "${f%.py}.${u#*:}" >"$out/$u.log" 2>&1)
   fi
   rc=$?; echo $(( $(date +%s) - s )) >"$out/$u.secs"; echo "$u $rc"' _ {}); xargs_rc=$?
 wait "$discover_pid"

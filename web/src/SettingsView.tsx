@@ -20,6 +20,7 @@ import { MachinesPage } from './settings/machines/MachinesPage';
 import { BrowserAccessPage } from './settings/browser-access/BrowserAccessPage'; // V2.5-15
 import { GitPage } from './settings/git/GitPage'; // v25f F7
 import { LanguagePicker } from './settings/general/LanguagePicker';
+import { DigestSettings } from './digest/DigestSettings';
 import './settings/settings-ia.css';
 import './settings/shell/shell.css'; // ticket 250: the final draft's look, after the older rules
 import { EN, makeT, type Key } from './i18n';
@@ -62,6 +63,7 @@ const BUILTIN_VIEWS: Record<string, (c: PageContext) => ReactNode> = {
         <LanguagePicker t={t} settings={settings} update={update} />
       </Sec>
       <LifetimeSection core={core} t={t} part="general" />
+      <DigestSettings core={core} t={t} />
     </>
   ),
   appearance: ({ t, core, settings, update }) => (

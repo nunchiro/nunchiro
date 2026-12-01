@@ -683,6 +683,26 @@ fn core_call(request: serde_json::Value) -> Option<serde_json::Value> {
 fn core_reply(request: serde_json::Value) -> Option<serde_json::Value> {
     core_reply_at(&home().ok()?, request, None)
 }
+/// A core reply read where each read waits at most until `.1`, so the deadline is the whole reply's, not each read's.
+struct Until(std::os::unix::net::UnixStream, Instant);
+impl std::io::Read for Until {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.1.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        // macOS refuses the timeout (EINVAL) once the core has closed its end; that read never blocks, so it goes on.
+        match self
+            .0
+            .set_read_timeout(Some(left.min(Duration::from_secs(3))))
+        {
+            Err(e) if e.kind() != std::io::ErrorKind::InvalidInput => return Err(e),
+            _ => {}
+        }
+        self.0.read(buf)
+    }
+}
+
 /// `core_reply` to the core at `home`. With `bound` (until, bytes), the whole reply must be in by `until` and within
 /// `bytes`: ticket 1130 A-D3 round 2, a core that drips bytes cannot keep the blocking worker or grow its buffer.
 fn core_reply_at(
@@ -694,19 +714,6 @@ fn core_reply_at(
         io::{BufRead, BufReader, Read, Write},
         os::unix::net::UnixStream,
     };
-    /// Each read waits at most until `until`, so the deadline is the whole reply's, not each read's.
-    struct Until(UnixStream, Instant);
-    impl Read for Until {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            let left = self.1.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(std::io::ErrorKind::TimedOut.into());
-            }
-            self.0
-                .set_read_timeout(Some(left.min(Duration::from_secs(3))))?;
-            self.0.read(buf)
-        }
-    }
     let token = std::fs::read_to_string(home.join("core.token")).ok()?;
     let mut stream = UnixStream::connect(home.join("core.sock")).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(3))).ok()?;

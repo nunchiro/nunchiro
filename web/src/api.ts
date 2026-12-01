@@ -342,6 +342,7 @@ export interface PrBranch {
 /** V2.5-9: one row of the PR list (`Item`). */
 /** The PR dialog's Issues tab (pr/issues.rs `Issue`): an open issue of a repository the PR list shows. Outside text. */
 export interface IssueItem {
+  source: 'github' | 'gitlab';
   repo: string;
   number: number;
   title: string;
@@ -353,6 +354,7 @@ export interface IssueItem {
 }
 /** pr/issues.rs `IssueView`; `project`: the known project whose origin is this repository, for a session on it. */
 export interface IssueView {
+  source: 'github' | 'gitlab';
   repo: string;
   number: number;
   title: string;
@@ -657,6 +659,9 @@ export class CoreClient {
   }
 
   request(request: { op: string; [k: string]: unknown }) {
+    // Ticket 1193 (queue/notify.tsx ANSWERED_EVENT): the owner answered (a card, or keys into the session); its next question rings again.
+    const answered = request.op === 'answer' ? request.item : request.op === 'send_text' || request.op === 'send_keys' ? request.id : null;
+    if (answered) globalThis.dispatchEvent?.(new CustomEvent('nunchiro:answered', { detail: answered }));
     return this.send({ request });
   }
 

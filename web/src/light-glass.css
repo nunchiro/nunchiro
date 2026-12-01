@@ -163,5 +163,6 @@
   background: var(--glass-fill);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
-  box-shadow: var(--glass-shadow);}
+  box-shadow: var(--glass-shadow);
+}
 /* The cards docked over the chat's lower edge are solid (design book, cards): chat/decision-card.css. */

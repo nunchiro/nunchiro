@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { Rollup } from 'vite';
 import { expect as pwExpect, test as pwTest } from '@playwright/test';
 import { buildQuiet } from './vite-build';
-import { expect, test } from './fixtures';
+import { DIST, expect, test } from './fixtures';
 import { enable, freePort, phone } from './web-access-shared';
 
 const WEB = path.resolve(import.meta.dirname, '..');
@@ -23,7 +23,7 @@ pwTest.describe('raw reason on widget lines', () => {
       build: { write: false, rollupOptions: { input: path.join(WEB, 'tests/widgets-lang-harness.html') } },
     });
     for (const o of (Array.isArray(out) ? out : [out as Rollup.RollupOutput]).flatMap((r) => ('output' in r ? r.output : []))) {
-      const dest = path.join(WEB, 'dist', HARNESS, o.fileName);
+      const dest = path.join(DIST, HARNESS, o.fileName);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(`${dest}.${process.pid}`, o.type === 'chunk' ? o.code : o.source);
       fs.renameSync(`${dest}.${process.pid}`, dest);

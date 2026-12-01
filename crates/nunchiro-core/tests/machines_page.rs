@@ -170,12 +170,8 @@ fn add(c: &Core) -> Value {
         json!({"op":"add_machine","alias":"macbook","host":"macbook.local","user":"me","port":22}),
     )
 }
-fn wait(mut check: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(5);
-    while !check() {
-        assert!(Instant::now() < end, "timed out");
-        thread::sleep(Duration::from_millis(20));
-    }
+fn wait(check: impl FnMut() -> bool) {
+    crate::home::wait_for("the machines page check", Duration::from_secs(5), check)
 }
 #[test]
 fn add_machine_persists_and_lists() {

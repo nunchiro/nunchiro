@@ -1,11 +1,16 @@
 import { defineConfig, devices } from '@playwright/test';
 import os from 'node:os';
+import path from 'node:path';
 import { browsersPath } from './browsers-path';
 
 // Browsers live in the user cache; from the external SSD headless Chromium renders no frames (web/README.md).
 process.env.PLAYWRIGHT_BROWSERS_PATH = browsersPath(process.env, os.homedir());
 // Another checkout's preview may hold 4173: NUNCHIRO_WEB_PORT moves this run (tests read it through fixtures.ts).
 const port = process.env.NUNCHIRO_WEB_PORT ?? '4173';
+// Each run builds and serves its own copy of the page (fixtures.ts DIST, same path). In web/dist, a second run's build
+// in the same checkout emptied the folder under the first run's server: its windows loaded no script and never showed
+// "Connected", more often on a busy Mac, where a build takes longer.
+const dist = path.resolve(import.meta.dirname, `../.scratch/web-dist-${port}`);
 // Ticket 262: the test build's known sha (about-page.spec.ts `about_page_shows_build_sha`); an outer value is kept.
 process.env.NUNCHIRO_BUILD_SHA ??= '5ca1ab1e0d15ea5e';
 // A run started with these set points every fixture's `git init` and commit at the caller's repository (11-10: a lane's
@@ -21,7 +26,7 @@ export default defineConfig({
   outputDir: '../.scratch/pw-results',
   use: { baseURL: `http://127.0.0.1:${port}`, trace: 'off' },
   webServer: {
-    command: `VITE_FEATURE_FIXTURES=1 pnpm exec vite build --logLevel error && pnpm exec vite preview --port ${port}`,
+    command: `VITE_FEATURE_FIXTURES=1 pnpm exec vite build --logLevel error --outDir '${dist}' --emptyOutDir && pnpm exec vite preview --outDir '${dist}' --port ${port}`,
     url: `http://127.0.0.1:${port}`,
     reuseExistingServer: false,
     timeout: 120_000,

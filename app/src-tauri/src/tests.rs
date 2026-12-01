@@ -1478,3 +1478,19 @@ fn boot_waits_past_a_stopping_core_but_not_a_quitting_one() {
     core.join().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// A loaded host can run the core's whole answer and close before the app reads it; macOS then refuses the read timeout
+// (EINVAL), and the progress question read that as no answer (about 3 in 100 asks on a loaded host).
+#[test]
+fn a_whole_reply_from_a_core_that_already_closed_is_read() {
+    use std::io::{BufRead, BufReader, Write};
+    let (mut core, app) = std::os::unix::net::UnixStream::pair().unwrap();
+    core.write_all(b"{\"Ok\":3}\n").unwrap();
+    drop(core);
+    let mut reply = String::new();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    BufReader::new(super::Until(app, until))
+        .read_line(&mut reply)
+        .unwrap();
+    assert_eq!(reply, "{\"Ok\":3}\n");
+}

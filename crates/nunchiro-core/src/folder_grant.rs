@@ -627,7 +627,9 @@ fn grep_args<'a>(args: &'a [(String, bool)], paths: &mut Vec<&'a (String, bool)>
 }
 
 /// cat, head, wc and ls: flags first and from each program's list; after the first file (or `--`) every word is a
-/// file, and one starting with `-` asks (it would be a file named so).
+/// file, and one starting with `-` asks (it would be a file named so). `ls -R` lists what a plain `ls` of each folder
+/// below would (macOS `ls`, the only one checked: it enters no dot folder and follows no link it finds), and
+/// `readable` refuses a start that holds a removed folder; with `-a` it would enter the dot folders, so that asks.
 fn reader_args<'a>(
     program: &str,
     args: &'a [(String, bool)],
@@ -636,9 +638,16 @@ fn reader_args<'a>(
     let flags_ok = |f: &str| match program {
         "cat" => f == "n",
         "wc" => f.chars().all(|c| "lwcm".contains(c)),
-        "ls" => f.chars().all(|c| "la1htrS".contains(c)),
+        "ls" => f.chars().all(|c| "la1htrSR".contains(c)),
         _ => false,
     };
+    let flag = |c| {
+        args.iter()
+            .any(|(w, _)| w.starts_with('-') && w.contains(c))
+    };
+    if program == "ls" && flag('R') && flag('a') {
+        return None;
+    }
     let (mut files, mut it) = (false, args.iter());
     while let Some(arg) = it.next() {
         let w = arg.0.as_str();
@@ -1197,6 +1206,10 @@ mod tests {
             format!("head -n 20 {i}/inbox/a.eml"),
             format!("wc -l {i}/inbox/a.eml"),
             format!("grep -l Subject {i}/inbox/?.eml"),
+            // Recursive ls shows the names a plain ls of each folder below shows: no dot folder, no link followed.
+            format!("ls -R {i}/inbox"),
+            format!("ls -lR {i}/inbox"),
+            format!("ls -l -R {i}"),
             "ls".to_string(),
             "grep -l Subject a.eml b.eml".to_string(),
         ] {
@@ -1255,8 +1268,13 @@ mod tests {
             format!("cat -v {i}/inbox/a.eml"),
             format!("head -5 {i}/inbox/a.eml"),
             format!("wc -L {i}/inbox/a.eml"),
-            format!("ls -R {i}/inbox"),
-            format!("ls -lR {i}/inbox"),
+            // Recursion together with -a would enter the dot folders.
+            format!("ls -Ra {i}/inbox"),
+            format!("ls -laR {i}"),
+            format!("ls -R -a {i}"),
+            format!("ls -a -lR {i}"),
+            format!("ls -R {i} {o}"),
+            format!("ls -R {i}/sub/.git"),
             // Globs whatever the shell's settings: a dot entry matched, or `**`.
             format!("cat {i}/sub/*"),
             format!("cat {i}/**/a.eml"),
@@ -1341,6 +1359,15 @@ mod tests {
         assert!(!run(&format!("cat {i}/inbox/a.eml"), &root, &nested));
         assert!(!run(&format!("grep -rl Subject {i}"), &root, &nested));
         assert!(!run(&format!("ls {i}/inbox"), &root, &nested));
+        // A recursive ls from the granted folder above would list the removed one: it asks, like one started in it
+        // or with no path from there. Beside the removed folder it runs.
+        assert!(!run(&format!("ls -R {i}"), &root, &nested));
+        assert!(!run(&format!("ls -R {i}/sub {i}"), &root, &nested));
+        assert!(!run(&format!("ls -R {i}/inbox"), &root, &nested));
+        assert!(!run("ls -R", &inside, &nested));
+        assert!(!run(&format!("cd {i} && ls -R"), &root, &nested));
+        assert!(run(&format!("ls -R {i}/sub {i}/dash"), &root, &nested));
+        assert!(!run(&format!("ls -R {i}"), &root, &gone));
         let write = |line: String| {
             matches!(
                 decide("Bash", &json!({"command": line}), Some(&root), &nested),
@@ -1353,7 +1380,8 @@ mod tests {
     }
 
     // One read line may name several paths when every one is inside a granted folder. A path outside, a second
-    // command, a substitution, a redirect, `..`, a link that leaves the grant and every recursion keep asking.
+    // command, a substitution, a redirect, `..`, a link that leaves the grant, grep's recursion and `ls -Ra` keep
+    // asking; `ls -R` runs when no start holds a removed folder.
     #[test]
     fn one_read_line_over_several_granted_folders_runs_and_any_way_out_asks() {
         let root = scratch("several");
@@ -1383,6 +1411,7 @@ mod tests {
             format!("head -n 2 {r}/labels/Billing/a.eml {r}/inbox/b.eml"),
             format!("wc -l {r}/labels/Billing/a.eml {r}/inbox/b.eml"),
             format!("grep -l x {r}/labels/Billing/a.eml {r}/inbox/b.eml"),
+            format!("ls -R {r}/labels {r}/inbox"),
         ] {
             assert!(allowed(&line, &grants), "{line}");
         }
@@ -1398,7 +1427,9 @@ mod tests {
             format!("ls {r}/labels {r}/inbox/../private"),
             format!("ls {r}/labels {r}/inbox/link"),
             format!("cat {r}/inbox/b.eml {r}/inbox/link/secret.txt"),
-            format!("ls -R {r}/labels {r}/inbox"),
+            format!("ls -R {r}/labels {r}/private"),
+            format!("ls -R {r}/labels {r}/inbox/link"),
+            format!("ls -Ra {r}/labels {r}/inbox"),
             format!("ls -L {r}/labels {r}/inbox"),
             format!("grep -r x {r}/labels {r}/inbox"),
         ] {
@@ -1411,6 +1442,9 @@ mod tests {
             &grants
         ));
         assert!(allowed(&format!("ls {r}/inbox {r}/inbox/b.eml"), &grants));
+        // The same for a recursive one, also when it starts at the granted folder above the removed one.
+        assert!(!allowed(&format!("ls -R {r}/inbox {r}/labels"), &grants));
+        assert!(allowed(&format!("ls -R {r}/inbox"), &grants));
         let _ = std::fs::remove_dir_all(root);
     }
 

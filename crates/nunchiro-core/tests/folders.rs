@@ -612,8 +612,11 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
             "allow",
         ),
         (format!("ls {p}/calendar {r}/inbox"), "allow"),
+        (format!("ls -R {p}/calendar {r}/inbox"), "allow"),
         (format!("cat {p}/budget.txt"), "ask"),
+        // The folder that only carries the named file is no grant: a recursive listing of it asks.
         (format!("ls -R {p}"), "ask"),
+        (format!("ls -Ra {p}/calendar"), "ask"),
     ] {
         assert_eq!(hook("Bash", json!({"command": line})), want, "{line}");
     }

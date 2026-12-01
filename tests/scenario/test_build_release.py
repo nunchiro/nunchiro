@@ -4,6 +4,7 @@ hdiutil, gh) is a stub that logs its arguments. sandbox-exec is the real one. No
 uploaded, and nothing is fetched."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -283,13 +284,12 @@ class FailClosed(unittest.TestCase):
         self.assertIn("a prerelease build is not published", r.stderr + r.stdout)
         self.assertFalse(any(l.startswith(("cargo build", "gh release")) for l in fx.log()), fx.log())
 
-    def test_shellcheck_clean(self):
-        """Security review: SC2115 at the DMG cleanup; both release scripts stay ShellCheck clean."""
-        if not shutil.which("shellcheck"):
-            self.skipTest("shellcheck not installed")
-        r = subprocess.run(["shellcheck", "--shell=sh", "scripts/build-release.sh", "scripts/supply-chain.sh"],
-                           cwd=ROOT, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout)
+    def test_shellcheck_runs_in_the_lint_job(self):
+        """Security review: SC2115 at the DMG cleanup; both release scripts stay ShellCheck clean. The gate's Linux runner
+        has ShellCheck and its macOS runner, where this suite runs, has none: the check is a lint step, not a test here."""
+        with open(os.path.join(ROOT, ".github/workflows/ci.yml"), encoding="utf-8") as f:
+            lint = re.search(r"^  lint:\n(.*?)^  [\w-]+:\n", f.read(), re.S | re.M).group(1)
+        self.assertIn("\n      - run: shellcheck --shell=sh scripts/build-release.sh scripts/supply-chain.sh\n", lint)
 
 
 if __name__ == "__main__":

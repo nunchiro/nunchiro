@@ -206,13 +206,16 @@ impl Launch {
             )),
         }
     }
-    pub fn prepare(mut self) -> Result<Self, String> {
-        // An internal launch asks for no MCP server (`NO_MCP_ARG`); its flags go in below, once its account folder is
-        // known. In the permission, not the arguments: a plain Codex start keeps Nunchiro's hooks (`spawn`).
+    /// An internal launch asks for no MCP server (`NO_MCP_ARG`); its flags go in at `settle_no_mcp`, once its account
+    /// folder is known. In the permission, not the arguments: a plain Codex start keeps Nunchiro's hooks (`spawn`).
+    fn take_no_mcp_arg(&mut self) {
         let asked = self.start.args.len();
         self.start.args.retain(|arg| arg != crate::api::NO_MCP_ARG);
         // Or kept from the session this resume or restart continues (`Sessions::launch`).
         self.no_mcp |= self.start.args.len() != asked;
+    }
+    /// A temporary Side chat starts only in its fixed read-only mode, never as a resume.
+    fn check_side_chat(&self) -> Result<(), String> {
         if self.start.args.iter().any(|arg| arg == SIDE_CHAT_ARG) {
             let expected = match self.start.kind {
                 AgentKind::Claude => ["--permission-mode", "plan", SIDE_CHAT_ARG],
@@ -226,6 +229,11 @@ impl Launch {
                 return Err("invalid temporary Side chat launch".into());
             }
         }
+        Ok(())
+    }
+    pub fn prepare(mut self) -> Result<Self, String> {
+        self.take_no_mcp_arg();
+        self.check_side_chat()?;
         #[cfg(test)]
         if let Some(hook) = IN_PREPARE.take() {
             hook();
@@ -508,8 +516,14 @@ impl Launch {
                     crate::agent_permission::claude_start_mode(&self.permission).map(String::from);
             }
         }
-        // A side chat outside Home and every launch that asked start with no MCP server of the owner's (review findings
-        // #88, #160). A Home seat's lock decides its own: the deny list and its hook (owner decision E1).
+        self.settle_no_mcp();
+        self.read_codex_sandbox();
+        self.ask_codex()?;
+        Ok(self)
+    }
+    /// A side chat outside Home and every launch that asked start with no MCP server of the owner's (review findings
+    /// #88, #160). A Home seat's lock decides its own: the deny list and its hook (owner decision E1).
+    fn settle_no_mcp(&mut self) {
         let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
         let asked_mode = self.no_mcp;
         self.no_mcp = (self.no_mcp || side) && !self.home_lock;
@@ -517,7 +531,7 @@ impl Launch {
             let config = self.config.as_ref().map(|(_, folder)| folder.as_path());
             let off = crate::agent_permission::no_mcp_args(self.start.kind, config);
             self.permission.extend(off);
-            // In the permission, not the arguments, as above: a Codex seat the core staffs states its mode here.
+            // In the permission, not the arguments (`take_no_mcp_arg`): a Codex seat the core staffs states its mode here.
             if asked_mode && self.start.kind == AgentKind::Codex {
                 let stated = [
                     &self.permission[..],
@@ -556,9 +570,6 @@ impl Launch {
                 self.ran_mode = Some(shown.into());
             }
         }
-        self.read_codex_sandbox();
-        self.ask_codex()?;
-        Ok(self)
     }
     /// Ticket 1150 round 2: a Codex start asks its Codex whether it runs the outward hook (`CodexAsk::runs_hook`: a
     /// program run for up to seconds), here, off the registry lock, as the command `spawn` will start it as. A no, or

@@ -55,6 +55,26 @@ def excluded(rel, globs=EXCLUDED_PATHS):
 
 
 TRUST = ".claude.json:trust:"
+# Codex's own bundled skills. Each Codex binary deletes and rewrites the whole folder at its start when the folder's
+# marker (.codex-system-skills.marker) is not its own, so a host with two Codex versions (the CLI and the Codex
+# app's managed app-server daemon) flips it whenever one of them starts (seen 2026-12-01: 49 files born in one second).
+FOREIGN_PATHS = (".codex/skills/.system",)
+
+
+def foreign_line(line, ours, home=lib.HOME):
+    """Whether a manifest_diff line ("<path> added|removed|changed") is another program's write: a file under
+    FOREIGN_PATHS whose text now names none of `ours`. Anything it cannot read stays a problem (fail closed)."""
+    rel, _, what = line.rpartition(" ")
+    if what not in ("added", "removed", "changed") or ".." in rel.split("/") or not rel.startswith(tuple(f + "/" for f in FOREIGN_PATHS)):
+        return False
+    try:
+        with open(os.path.join(home, rel), "rb") as f:
+            text = f.read().decode(errors="replace")
+    except FileNotFoundError:
+        return True  # removed: nothing of ours can be in it
+    except OSError:
+        return False
+    return not any(o in text for o in ours)
 
 
 def _hash(path):
@@ -113,10 +133,11 @@ def manifest(home=lib.HOME):
     return out
 
 
-def manifest_diff(before, after, ours):
+def manifest_diff(before, after, ours, home=lib.HOME):
     """(problems, foreign). Any added, removed or changed manifest file is a problem, except config.toml (diffed by
-    lib.guard_check, which tells ours from foreign) and trust flags (granted to one of `ours` = problem, else foreign:
-    the user's Claude Code app and other agents on this host write ~/.claude.json)."""
+    lib.guard_check, which tells ours from foreign), trust flags (granted to one of `ours` = problem, else foreign:
+    the user's Claude Code app and other agents on this host write ~/.claude.json) and Codex's own bundled skills
+    (foreign_line; `home` is where it reads the changed file)."""
     problems, foreign = [], []
     for when, snap in (("before", before), ("after", after)):
         problems += [f"{k}: unreadable ({when}): {v}" for k, v in snap.items() if v.startswith("ERROR")]
@@ -130,6 +151,8 @@ def manifest_diff(before, after, ours):
             (problems if a == "True" and any(o in project for o in ours) else foreign).append(f"~/.claude.json trust {what}: {project} {b} -> {a}")
         elif os.path.basename(k) == "config.toml":
             foreign.append(f"{k} {what} (diffed by the v1a guard: a change naming our paths or trust is a problem there)")
+        elif foreign_line(f"{k} {what}", ours, home):
+            foreign.append(f"{k} {what} (Codex's own bundled skills, rewritten by a Codex start)")
         else:
             problems.append(f"{k} {what}")
     return problems, foreign

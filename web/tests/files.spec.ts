@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sameContent, viewOf } from '../src/files/api';
 import { parse } from '../src/settings';
-import { expect, goTab, ORIGIN, test, showComposer, stripOnTop } from './fixtures';
+import { DIST, expect, goTab, ORIGIN, test, showComposer, stripOnTop } from './fixtures';
 import { FIX, openAt, openFile, physical, row, setup, view } from './fixtures/files/harness';
 import { CSP_DEFAULT } from './sandbox-server';
 
@@ -526,7 +526,7 @@ test('files edge: over 2 MB a same-size edit is caught through the core mtime', 
 
 test('files: a window with no file open loads no CodeMirror; the first text tab does', async ({ app, core }) => {
   // Build check: the entry script and what it preloads carry no CodeMirror code.
-  const dist = path.join(import.meta.dirname, '../dist');
+  const dist = DIST;
   const html = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
   const eager = [...html.matchAll(/(?:src|href)="\/(assets\/[^"]+\.js)"/g)].map((m) => m[1]);
   expect(eager.length).toBeGreaterThan(0);

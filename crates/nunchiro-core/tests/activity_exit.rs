@@ -4,13 +4,7 @@
 #[path = "fixtures/home.rs"]
 mod home;
 use nunchiro_core::{api::*, server::call};
-use std::{
-    fs,
-    os::unix::fs::PermissionsExt,
-    path::Path,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 
 /// A fake Claude that prints a line every 20 ms for about 4 s, marks `streamed-<id>`, then waits for `stop-agent`.
 const STREAM: &str = "i=0; while [ $i -lt 200 ]; do printf 'line %d\\r\\n' $i; sleep 0.02; i=$((i+1)); done\n\
@@ -31,12 +25,8 @@ fn core(home: &Path) -> home::ServeGuard {
     )
 }
 
-fn wait(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(60);
-    while !done() {
-        assert!(Instant::now() < until, "timed out: {what}");
-        thread::sleep(Duration::from_millis(10));
-    }
+fn wait(what: &str, done: impl FnMut() -> bool) {
+    crate::home::wait_for(what, Duration::from_secs(60), done)
 }
 
 #[test]

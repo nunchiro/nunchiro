@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Rollup } from 'vite';
 import { buildQuiet } from './vite-build';
-import { REPO, type Core } from './fixtures';
+import { DIST, REPO, type Core } from './fixtures';
 
 const FIXTURE = path.join(REPO, 'crates/nunchiro-core/tests/fixtures/approval/open-prs');
 export const BASE = '/__sheet/';
@@ -20,7 +20,7 @@ export async function buildSheetHarness() {
   });
   const results = Array.isArray(out) ? out : [out as Rollup.RollupOutput];
   for (const o of results.flatMap((r) => ('output' in r ? r.output : []))) {
-    const dest = path.join(REPO, 'web/dist', BASE, o.fileName);
+    const dest = path.join(DIST, BASE, o.fileName);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     // Workers write the same bytes; rename keeps a reader from seeing half a file.
     fs.writeFileSync(`${dest}.${process.pid}`, o.type === 'chunk' ? o.code : o.source);

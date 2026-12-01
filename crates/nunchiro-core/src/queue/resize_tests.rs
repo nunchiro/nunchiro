@@ -1,0 +1,479 @@
+use super::*;
+
+fn queue(tag: &str) -> (PathBuf, Queue) {
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("queue-resize-{tag}-{}", store::new_id().unwrap()));
+    fs::create_dir_all(&home).unwrap();
+    let mut q = Queue::open(&home).unwrap();
+    q.register("s", AgentKind::Claude, 1).unwrap();
+    (home, q)
+}
+fn choices(second: &str, key: &str) -> Vec<Choice> {
+    [("Yes", "1"), (second, key)]
+        .iter()
+        .map(|(label, key)| Choice {
+            label: (*label).into(),
+            keys: vec![(*key).into()],
+            changes_settings: false,
+        })
+        .collect()
+}
+/// Look 11-17 N1: Claude's question card keeps the question and its options through screen redraws (a new frame,
+/// a resize) while the screen still shows the question; a frame with another question takes the screen's text.
+/// Look 11-17 v4f Home S2-8: a held permission hook still waits 10 minutes later while the window is there, so the
+/// card's Allow and Deny go through the hook.
+#[test]
+fn s2_8_a_held_hook_still_waits_at_ten_minutes() {
+    let (home, mut q) = queue("s2-8-hold");
+    q.connect(1_000);
+    assert!(q.begin_hook("ev", 1_000));
+    assert!(q.hold_hook("ev", 1_000));
+    let ten = 1_000 + 600_000;
+    q.connect(ten - 1_000); // the window's lease, renewed as it is while it is open
+    assert!(
+        q.hook_waits("ev", ten),
+        "10 minutes later the hook still answers the card"
+    );
+    fs::remove_dir_all(home).unwrap();
+}
+/// A Codex approval prompt is read from the screen only, so its card stays risky whatever command it shows.
+#[test]
+fn w10_codex_prompt_stays_risky() {
+    let (home, mut q) = queue("w10-codex");
+    q.register("c", AgentKind::Codex, 1).unwrap();
+    let text = "  Would you like to run the following command?\n\n  $ ls -la\n\n\u{203a} 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n".to_string();
+    q.screen("c", Kind::Permission, text, choices("No", "2"), 10)
+        .unwrap();
+    let mut item = q.items().into_iter().find(|i| i.session_id == "c").unwrap();
+    q.annotate(&mut item, &home, false);
+    assert!(item.risky);
+    fs::remove_dir_all(home).unwrap();
+}
+/// Look v31 a S2-1: a read tool of the Home lock's allow list, asked by a locked seat, is not risky and carries its
+/// tool name for the card. The same tool from a session without the lock (a project's own server may take the
+/// connector's name), a send tool and an unknown MCP tool stay risky; each still carries its name.
+#[test]
+fn v31_a_home_seat_mail_read_is_not_risky_and_names_its_tool() {
+    let (home, mut q) = queue("v31-a");
+    for (n, (tool, locked, risky)) in [
+        ("mcp__claude_ai_Gmail__search_threads", true, false),
+        ("mcp__claude_ai_Google_Calendar__list_events", true, false),
+        ("mcp__claude_ai_Gmail__search_threads", false, true),
+        ("mcp__claude_ai_Gmail__send_message", true, true),
+        ("mcp__claude_ai_Gmail__trash_thread", true, true),
+        ("mcp__other__search_threads", true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let event = format!("ev{n}");
+        let ask = serde_json::json!({"tool_name": tool, "tool_use_id": event, "tool_input": {"query": format!("in:inbox {n}")}, "nunchiro_event_id": event});
+        q.observe("s", "PermissionRequest", &ask, "hook", 10 + n as u64)
+            .unwrap();
+        let mut item = q
+            .items()
+            .into_iter()
+            .find(|i| i.hook_event_id.as_deref() == Some(event.as_str()))
+            .unwrap();
+        q.annotate(&mut item, &home, locked);
+        assert_eq!(item.risky, risky, "{tool} locked {locked}");
+        assert_eq!(item.tool.as_deref(), Some(tool));
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+/// Ticket 1130 S1: an outward call's card names its kind and is risky (no "allow always"); a read is no kind.
+#[test]
+fn t1130_outward_card_names_its_kind() {
+    let (home, mut q) = queue("t1130");
+    for (n, (tool, input, kind)) in [
+        (
+            "mcp__claude_ai_Gmail__send_message",
+            serde_json::json!({"to": ["a@example.org"]}),
+            Some("mail"),
+        ),
+        (
+            "Bash",
+            serde_json::json!({"command": "npm publish"}),
+            Some("publish"),
+        ),
+        ("Bash", serde_json::json!({"command": "git push"}), None),
+        (
+            "mcp__claude_ai_Gmail__search_threads",
+            serde_json::json!({"query": "x"}),
+            None,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let event = format!("ev{n}");
+        let ask = serde_json::json!({"tool_name": tool, "tool_use_id": event, "tool_input": input, "nunchiro_event_id": event});
+        q.observe("s", "PermissionRequest", &ask, "hook", 10 + n as u64)
+            .unwrap();
+        let mut item = q
+            .items()
+            .into_iter()
+            .find(|i| i.hook_event_id.as_deref() == Some(event.as_str()))
+            .unwrap();
+        q.annotate(&mut item, &home, false);
+        assert_eq!(item.outward.as_deref(), kind, "{tool}");
+        if kind.is_some() {
+            assert!(item.risky && item.allow_always.is_none(), "{tool}");
+        }
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+#[test]
+fn n1_question_keeps_its_words_through_redraws() {
+    let (home, mut q) = queue("n1");
+    let input = serde_json::json!({"questions":[{"question":"Which name should go in the first-line comment of test_app.py?","options":[{"label":"alpha"},{"label":"beta"}]}]});
+    let rule = "─".repeat(30);
+    let frame = |tail: &str| {
+        format!(
+            "{rule}\n ☐ Name\n\nWhich name should go in the first-line comment\nof test_app.py?\n\n❯ 1. alpha\n  2. beta\n{rule}\n  4. Chat about this{tail}\n\nEnter to select"
+        )
+    };
+    q.observe(
+        "s",
+        "Question",
+        &serde_json::json!({"tool_input": input}),
+        "transcript",
+        900,
+    )
+    .unwrap();
+    q.screen("s", Kind::Question, frame(""), choices("beta", "2"), 901)
+        .unwrap();
+    q.screen("s", Kind::Question, frame(" "), choices("beta", "2"), 902)
+        .unwrap();
+    q.resized("s", 1000);
+    q.screen("s", Kind::Question, frame("  "), choices("beta", "2"), 1001)
+        .unwrap();
+    let items = q.items();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].text, input.to_string());
+    let other = format!("{rule}\nPick a colour?\n❯ 1. red\n  2. blue");
+    q.screen(
+        "s",
+        Kind::Question,
+        other.clone(),
+        choices("blue", "2"),
+        1500,
+    )
+    .unwrap();
+    assert_eq!(q.items()[0].text, other);
+    fs::remove_dir_all(home).unwrap();
+}
+/// Look 1117 v10 N10-S2-5: Claude's plan approval is a question (no risky permission): its hook makes a question
+/// item, the "Ready to code?" dialog (its question below a rule under the plan) is read as a question with Claude's own
+/// options, and the card keeps the plan.
+#[test]
+fn n10_s2_5_plan_approval_is_a_question_with_the_plan() {
+    let (home, mut q) = queue("n10-plan");
+    let input = serde_json::json!({"plan":"# Create plan.txt\n\n## Context\nThe user wants a new file `plan.txt` in the repo root."});
+    q.observe(
+        "s",
+        "PermissionRequest",
+        &serde_json::json!({"tool_name":"ExitPlanMode","tool_input":input,"nunchiro_event_id":"ev"}),
+        "hook",
+        900,
+    )
+    .unwrap();
+    assert_eq!(q.items()[0].kind, Kind::Question);
+    let rule = "─".repeat(40);
+    let dash = "╌".repeat(40);
+    let frame = format!(
+        "{rule}\n Ready to code?\n\n Here is Claude's plan:\n{dash}\n Create plan.txt\n\n Context\n\n The user wants a new file plan.txt in the\n repo root.\n{dash}\n\n{rule}\n Claude has written up a plan and is ready to execute. Would you like to proceed?\n\n ❯ 1. Yes, and switch to BYPASS PERMISSIONS\n   (no further prompts) for this session\n   2. Yes, manually approve edits\n   3. Tell Claude what to change\n      shift+tab to approve with this feedback\n"
+    );
+    let mut screen = crate::waiting::screen::Screen::new(100, 30);
+    screen.feed(frame.replace('\n', "\r\n").as_bytes());
+    let seen = screen.detect(AgentKind::Claude).unwrap();
+    assert_eq!(seen.kind, Kind::Question);
+    let labels: Vec<_> = seen.choices.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Yes, and switch to BYPASS PERMISSIONS",
+            "Yes, manually approve edits",
+            "Tell Claude what to change"
+        ]
+    );
+    assert!(seen.choices[0].changes_settings && seen.choices[2].takes_text());
+    q.screen("s", seen.kind, seen.text, seen.choices, 1000)
+        .unwrap();
+    let items = q.items();
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        (&items[0].kind, items[0].choices.len()),
+        (&Kind::Question, 3)
+    );
+    assert_eq!(
+        items[0].text,
+        input.to_string(),
+        "the card shows the plan, not the screen"
+    );
+    // Codex look of wave 17 (MUST): an agent never approves a plan, by the answer op or by keys; it may decline.
+    assert!(is_plan(&items[0]));
+    for yes in [Answer::Choose { index: 1 }, Answer::AllowOnce] {
+        assert!(
+            crate::grants::check_answer(&items[0], &yes, true).is_err(),
+            "{yes:?}"
+        );
+    }
+    assert!(crate::grants::check_answer(&items[0], &Answer::Deny, true).is_ok());
+    fs::remove_dir_all(home).unwrap();
+}
+/// Look 11-18 v9 B N-S2-2: a 40-word question cut short inside a box is still the question; another one is not.
+#[test]
+fn v9_a_long_question_cut_on_screen_is_still_asked() {
+    let q = "This is only a throwaway check of the question flow, so please choose either red or blue, and the Builder will then write your chosen word into the new file w3.txt inside its own worktree.";
+    let input = serde_json::json!({"questions":[{"question":q}]}).to_string();
+    let screen = "────\n ☐ Word\n│ This is only a throwaway check of the │\n│ question flow, so please choose…    │\n❯ 1. red";
+    assert!(asked_on_screen(&Kind::Question, &input, screen));
+    assert!(!asked_on_screen(
+        &Kind::Question,
+        &input,
+        "────\nPick a colour?\n❯ 1. red"
+    ));
+    // Codex look w16: another question with the same eight opening words is not this one.
+    let other = "────\n│ This is only a throwaway check of the │\n│ file names, so please pick one │\n❯ 1. a";
+    assert!(!asked_on_screen(&Kind::Question, &input, other));
+    let whole = format!("────\n{q}\n❯ 1. red\n  2. blue");
+    assert!(asked_on_screen(&Kind::Question, &input, &whole));
+}
+const OLD: &str = "────────\n Bash command\n touch a b\n Do you want to proceed?";
+const NEW: &str = "────\n Bash command\n touch a\n b\n\n Do you want to proceed?";
+
+#[test]
+fn same_prompt_drops_only_layout() {
+    assert!(same_prompt(OLD, NEW));
+    assert!(
+        same_prompt("│ a b │\n┃ c", "a\n b c ┃"),
+        "box sides and wraps are layout"
+    );
+    // Inside a line every character counts.
+    assert!(!same_prompt("rm -rf ./build/", "rm -rf ./build /"));
+    assert!(!same_prompt("rm -rf /tmp/a b", "rm -rf /tmp/ab"));
+    assert!(!same_prompt("touch a  b", "touch a b"));
+    assert!(!same_prompt("echo a│b", "echo ab"));
+    assert!(!same_prompt("x\u{a0}y", "xy"));
+    assert!(!same_prompt(OLD, &NEW.replace("a\n b", "a\n c")));
+    assert!(!same_prompt("Touch a", "touch a"), "case is kept");
+    assert!(
+        !same_prompt("touch a-b", "touch a b"),
+        "a dash is no rule glyph"
+    );
+}
+
+/// Detects `OLD`, resizes at 1000, then shows `text` with `next` choices at `at`; returns (old id, new id).
+fn redraw(text: &str, next: Vec<Choice>, at: u64, resize: bool) -> (String, String) {
+    let (home, mut q) = queue("redraw");
+    q.screen("s", Kind::Permission, OLD.into(), choices("No", "2"), 900)
+        .unwrap();
+    let old = q.items()[0].id.clone();
+    if resize {
+        q.resized("s", 1000);
+    }
+    q.screen("s", Kind::Permission, text.into(), next.clone(), at)
+        .unwrap();
+    let items = q.items();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].screen_text.as_deref(), Some(text));
+    assert_eq!(items[0].choices, next);
+    fs::remove_dir_all(home).unwrap();
+    (old, items[0].id.clone())
+}
+
+#[test]
+fn only_the_same_prompt_redrawn_within_the_grace_keeps_its_id() {
+    let (old, new) = redraw(NEW, choices("No", "2"), 1000 + RESIZE_GRACE_MS, true);
+    assert_eq!(old, new);
+    let (old, new) = redraw(NEW, choices("No", "2"), 1000, false);
+    assert_ne!(old, new, "no resize");
+    let (old, new) = redraw(NEW, choices("No", "2"), 1001 + RESIZE_GRACE_MS, true);
+    assert_ne!(old, new, "grace over");
+    let (old, new) = redraw(NEW, choices("No, and tell Claude", "2"), 1000, true);
+    assert_ne!(old, new, "changed label");
+    let (old, new) = redraw(NEW, choices("No", "3"), 1000, true);
+    assert_ne!(old, new, "changed key");
+    let (old, new) = redraw(&NEW.replace("b\n", "c\n"), choices("No", "2"), 1000, true);
+    assert_ne!(old, new, "changed command");
+}
+
+#[test]
+fn the_grace_covers_one_redraw() {
+    let (home, mut q) = queue("once");
+    q.screen("s", Kind::Permission, OLD.into(), choices("No", "2"), 900)
+        .unwrap();
+    let old = q.items()[0].id.clone();
+    q.resized("s", 1000);
+    q.screen("s", Kind::Permission, "x".into(), choices("No", "2"), 1000)
+        .unwrap();
+    q.screen("s", Kind::Permission, NEW.into(), choices("No", "2"), 1001)
+        .unwrap();
+    assert_ne!(q.items()[0].id, old);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn clear_screen_keeps_a_screen_item_only_within_the_grace() {
+    let (home, mut q) = queue("clear");
+    q.screen("s", Kind::Permission, OLD.into(), choices("No", "2"), 900)
+        .unwrap();
+    q.resized("s", now_ms());
+    q.clear_screen("s").unwrap();
+    assert_eq!(q.items().len(), 1);
+    // The prompt went away during the grace: it goes when the grace ends.
+    q.tick(
+        now_ms() + RESIZE_GRACE_MS + 1,
+        DEFAULT_STALE_MS,
+        &BTreeSet::new(),
+    )
+    .unwrap();
+    assert!(q.items().is_empty());
+    // v1a-77: a second resize inside the grace does not move the clear later (it used to: the old assertion
+    // ticked after a mark moved forward; now the item goes when the FIRST grace ends).
+    q.screen("s", Kind::Permission, OLD.into(), choices("No", "2"), 900)
+        .unwrap();
+    let t0 = now_ms();
+    q.resized("s", t0);
+    q.clear_screen("s").unwrap();
+    q.resized("s", t0 + 1000);
+    q.tick(t0 + RESIZE_GRACE_MS + 1, DEFAULT_STALE_MS, &BTreeSet::new())
+        .unwrap();
+    assert!(q.items().is_empty());
+    // Past the grace a frame without the prompt clears it at once.
+    q.screen("s", Kind::Permission, OLD.into(), choices("No", "2"), 900)
+        .unwrap();
+    q.resized("s", now_ms() - RESIZE_GRACE_MS - 1);
+    q.clear_screen("s").unwrap();
+    assert!(q.items().is_empty());
+    fs::remove_dir_all(home).unwrap();
+}
+
+fn tick_at(q: &mut Queue, now: u64) {
+    q.tick(now, DEFAULT_STALE_MS, &BTreeSet::new()).unwrap();
+}
+
+#[test]
+fn a_used_grace_is_not_rearmed() {
+    let (home, mut q) = queue("rearm");
+    q.screen("s", Kind::Permission, OLD.into(), choices("No", "2"), 900)
+        .unwrap();
+    let first = q.items()[0].id.clone();
+    q.resized("s", 1000);
+    q.screen("s", Kind::Permission, NEW.into(), choices("No", "2"), 1100)
+        .unwrap();
+    assert_eq!(q.items()[0].id, first, "the one redraw keeps the id");
+    q.resized("s", now_ms());
+    q.clear_screen("s").unwrap();
+    assert!(q.items().is_empty(), "a used grace was re-armed");
+    q.screen("s", Kind::Permission, NEW.into(), choices("No", "2"), 1200)
+        .unwrap();
+    assert_ne!(q.items()[0].id, first);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn two_resizes_before_the_redraw_keep_the_id() {
+    for (redraw_at, kept) in [
+        (1300, true),
+        (1000 + RESIZE_GRACE_MS, true),
+        (1001 + RESIZE_GRACE_MS, false),
+    ] {
+        let (home, mut q) = queue("two");
+        q.screen("s", Kind::Permission, OLD.into(), choices("No", "2"), 900)
+            .unwrap();
+        let first = q.items()[0].id.clone();
+        q.resized("s", 1000);
+        q.resized("s", 1100); // does not move the mark: the grace runs from 1000
+        q.screen(
+            "s",
+            Kind::Permission,
+            NEW.into(),
+            choices("No", "2"),
+            redraw_at,
+        )
+        .unwrap();
+        assert_eq!(q.items()[0].id == first, kept, "redraw at {redraw_at}");
+        fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[test]
+fn a_new_prompt_after_a_used_grace_gets_a_grace() {
+    let (home, mut q) = queue("newprompt");
+    q.screen("s", Kind::Permission, OLD.into(), choices("No", "2"), 900)
+        .unwrap();
+    q.resized("s", 1000);
+    q.screen("s", Kind::Permission, NEW.into(), choices("No", "2"), 1100)
+        .unwrap();
+    let first = q.items()[0].id.clone();
+    q.screen("s", Kind::Permission, OLD.into(), choices("No", "3"), 1500)
+        .unwrap();
+    let second = q.items()[0].id.clone();
+    assert_ne!(first, second);
+    q.resized("s", 2000);
+    q.screen("s", Kind::Permission, NEW.into(), choices("No", "3"), 2100)
+        .unwrap();
+    assert_eq!(q.items()[0].id, second, "the new prompt got no grace");
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn a_grace_that_ended_unused_is_spent() {
+    let (home, mut q) = queue("unused");
+    q.screen("s", Kind::Permission, OLD.into(), choices("No", "2"), 900)
+        .unwrap();
+    let t0 = now_ms();
+    q.resized("s", t0);
+    tick_at(&mut q, t0 + RESIZE_GRACE_MS + 1);
+    assert_eq!(q.items().len(), 1, "the prompt is still there");
+    q.resized("s", now_ms());
+    q.clear_screen("s").unwrap();
+    assert!(q.items().is_empty(), "a spent grace was re-armed");
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn graced_ids_are_pruned() {
+    let (home, mut q) = queue("prune");
+    q.screen("s", Kind::Permission, OLD.into(), choices("No", "2"), 900)
+        .unwrap();
+    let first = q.items()[0].id.clone();
+    q.resized("s", 1000);
+    q.screen("s", Kind::Permission, NEW.into(), choices("No", "2"), 1100)
+        .unwrap();
+    assert_eq!(q.graced, BTreeSet::from([first]));
+    q.clear_screen("s").unwrap();
+    assert!(q.items().is_empty());
+    assert!(q.graced.is_empty(), "{:?}", q.graced);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn a_dropped_mark_spends_its_items() {
+    let (home, mut q) = queue("dropped");
+    q.screen("s", Kind::Permission, OLD.into(), choices("No", "2"), 900)
+        .unwrap();
+    let first = q.items()[0].id.clone();
+    q.resized("s", 1000);
+    // The first frame after the resize comes after the grace and is the very same frame: the item keeps its id
+    // through the usual rules and the mark is dropped without a match.
+    q.screen(
+        "s",
+        Kind::Permission,
+        OLD.into(),
+        choices("No", "2"),
+        1001 + RESIZE_GRACE_MS,
+    )
+    .unwrap();
+    assert_eq!(q.items()[0].id, first);
+    q.resized("s", now_ms());
+    q.clear_screen("s").unwrap();
+    assert!(
+        q.items().iter().all(|i| i.id != first),
+        "a later Resize armed a grace for a prompt whose mark was dropped"
+    );
+    fs::remove_dir_all(home).unwrap();
+}

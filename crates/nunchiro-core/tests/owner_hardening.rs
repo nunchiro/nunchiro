@@ -143,23 +143,28 @@ impl Core {
         session
     }
     fn wait(&self, name: &str) -> String {
-        let until = Instant::now() + Duration::from_secs(30);
-        while !self.home.join(name).exists() {
-            assert!(Instant::now() < until, "{name} never appeared");
-            thread::sleep(Duration::from_millis(50));
-        }
+        crate::home::wait_for(name, Duration::from_secs(30), || {
+            self.home.join(name).exists()
+        });
         fs::read_to_string(self.home.join(name)).unwrap_or_default()
     }
     fn out(&self, name: &str) -> String {
         let text = self.wait(&format!("{name}.out"));
-        let until = Instant::now() + Duration::from_secs(15);
-        let mut text = text;
-        while !text.contains("exit=") {
-            assert!(Instant::now() < until, "{name} never finished");
-            thread::sleep(Duration::from_millis(50));
-            text = fs::read_to_string(self.home.join(format!("{name}.out"))).unwrap();
+        if text.contains("exit=") {
+            return text;
         }
-        text
+        crate::home::wait_until(
+            &format!("{name} to finish"),
+            Duration::from_secs(15),
+            || {
+                let text = fs::read_to_string(self.home.join(format!("{name}.out"))).unwrap();
+                if text.contains("exit=") {
+                    Ok(text)
+                } else {
+                    Err(text)
+                }
+            },
+        )
     }
     fn alive(&self) -> bool {
         self.raw(&self.owner_token(), r#"{"op":"snapshot"}"#)["Ok"]["type"] == "snapshot"

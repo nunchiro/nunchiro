@@ -22,6 +22,12 @@ fn user(home: &Path) -> PathBuf {
     std::fs::create_dir_all(&u).unwrap();
     u
 }
+/// `user` emptied first: it outlives its home, and a reused process id names the same one again (an older run's fake
+/// `gh` log made a wait for its reads pass at once).
+fn fresh_user(home: &Path) -> PathBuf {
+    let _ = std::fs::remove_dir_all(user(home));
+    user(home)
+}
 fn nunchiro(home: &Path, token: Option<&str>, args: &[&str], stdin: &str) -> Output {
     let mut c = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"));
     c.args(args)
@@ -80,7 +86,7 @@ fn core(tag: &str) -> Core {
         json!({"triggers_port": port}).to_string(),
     )
     .unwrap();
-    let u = user(&home);
+    let u = fresh_user(&home);
     let project = u.join("proj");
     std::fs::create_dir_all(&project).unwrap();
     let project = project.canonicalize().unwrap();
@@ -763,7 +769,7 @@ fn github_core(tag: &str) -> (Core, PathBuf) {
         json!({"triggers_port": port, "triggers_poll_secs": 1}).to_string(),
     )
     .unwrap();
-    let u = user(&home);
+    let u = fresh_user(&home);
     let project = u.join("proj");
     std::fs::create_dir_all(&project).unwrap();
     let project = project.canonicalize().unwrap();
@@ -864,13 +870,19 @@ fn a_github_trigger_starts_once_when_checks_turn_failed() {
     let (c, gh) = github_core("tgg");
     std::fs::write(gh.join("answer"), PASSING).unwrap();
     add_github(&c, "ci", "o/r", "checks_failed", &["--auto"]);
-    // Passing, then read again: nothing starts.
-    std::thread::sleep(Duration::from_secs(3));
+    // Passing, then read again: nothing starts. The poller runs gh one read at a time: a second read asked means the
+    // first (the starting point) was taken.
+    let asked = || std::fs::read_to_string(gh.join("asked")).unwrap_or_default();
+    let reads = || asked().matches("pr list --repo o/r").count();
+    wait_for("the first read done", || reads() >= 2);
     assert!(started(&c).is_empty());
-    let asked = std::fs::read_to_string(gh.join("asked")).unwrap_or_default();
-    assert!(asked.contains("pr list --repo o/r --state open"), "{asked}");
+    assert!(
+        asked().contains("pr list --repo o/r --state open"),
+        "{}",
+        asked()
+    );
     // The owner's own pull requests only, unless the trigger says any author.
-    assert!(asked.contains("--author @me"), "{asked}");
+    assert!(asked().contains("--author @me"), "{}", asked());
     // The checks turn failed: one start, with the pull request in the quoted data.
     std::fs::write(gh.join("answer"), FAILING).unwrap();
     let first = wait_started(&c, 1).remove(0);
@@ -879,8 +891,9 @@ fn a_github_trigger_starts_once_when_checks_turn_failed() {
             && first.contains("https://github.com/o/r/pull/7"),
         "{first}"
     );
-    // The same state read again: no second start.
-    std::thread::sleep(Duration::from_secs(3));
+    // The same state read again: no second start. Two more reads asked means one whole read after the start's.
+    let seen = reads();
+    wait_for("the same state read again", || reads() >= seen + 2);
     assert_eq!(started(&c).len(), 1);
 }
 
@@ -1039,11 +1052,14 @@ fn a_mention_trigger_asks_first_once_for_each_open_issue_or_pull_that_mentions_t
         "{err}"
     );
     add_github(&c, "mention", "o/r", "mentioned", &[]);
-    std::thread::sleep(Duration::from_secs(3));
-    let asked = std::fs::read_to_string(gh.join("asked")).unwrap_or_default();
+    // The poller runs gh one read at a time: a second read asked means the first (the starting point) was taken.
+    let asked = || std::fs::read_to_string(gh.join("asked")).unwrap_or_default();
+    let reads = || asked().matches("search issues --repo o/r").count();
+    wait_for("the first read done", || reads() >= 2);
     assert!(
-        asked.contains("search issues --repo o/r --mentions @me --state open --include-prs"),
-        "{asked}"
+        asked().contains("search issues --repo o/r --mentions @me --state open --include-prs"),
+        "{}",
+        asked()
     );
     std::fs::write(
         gh.join("answer"),
@@ -1056,7 +1072,8 @@ fn a_mention_trigger_asks_first_once_for_each_open_issue_or_pull_that_mentions_t
         "https://github.com/o/r/issues/3"
     );
     // The same mention read again: no second card, and nothing started without the owner's yes.
-    std::thread::sleep(Duration::from_secs(3));
+    let seen = reads();
+    wait_for("the same mention read again", || reads() >= seen + 2);
     assert_eq!(trigger_cards(&c).len(), 1);
     assert!(started(&c).is_empty());
 }

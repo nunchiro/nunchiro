@@ -10678,6 +10678,7 @@ fn approved_arguments_reach_owner_starts_only() {
 mod advance_start_tests; // ticket 1081 part B security round
 mod agent_turn_tests; // VC1 part A: the canary's own turn
 mod budget_tests; // a goal run's and a day's budget
+mod compaction_tests; // a compaction is no prompt
 mod gap_tests; // the gap rule
 mod home_lock_tests;
 mod home_tests; // text left in the terminal comes home

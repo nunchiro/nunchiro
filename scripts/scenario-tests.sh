@@ -12,7 +12,7 @@
 set -u
 # Tests skipped at run time, summed over all units (the last line's skipped=N). A skip hides a test, so a run with more
 # than SKIP_LIMIT skips fails. This number may only fall: make a skipped test run, then lower it.
-SKIP_LIMIT=2
+SKIP_LIMIT=0
 # Ticket 457: a core started under this run keeps no start secrets in the owner's login keychain (hand-run scenario
 # scripts give a core the real HOME). Empty means no keychain; a value set by the caller wins, as in lib.py and cargo.
 export NUNCHIRO_KEYCHAIN="${NUNCHIRO_KEYCHAIN-}"

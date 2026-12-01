@@ -15,7 +15,7 @@
 286 crates/nunchiro/src/agent.rs::verb
 285 crates/nunchiro-core/src/sessions/deliver.rs::deliver
 275 crates/nunchiro/src/task.rs::run
-270 crates/nunchiro-core/src/queue/mod.rs::ask_owner
+270 crates/nunchiro-core/src/queue/owner.rs::ask_owner
 270 crates/nunchiro-core/src/server.rs::serve_locked
 269 crates/nunchiro-core/src/http/answer.rs::answer
 269 crates/nunchiro-core/src/sessions/launch.rs::prepare
@@ -52,7 +52,7 @@
 141 crates/nunchiro-core/src/process.rs::run_capped
 140 crates/nunchiro-core/src/acp/mod.rs::pump
 140 crates/nunchiro-core/src/holder/mod.rs::serve
-140 crates/nunchiro-core/src/queue/mod.rs::own_request
+140 crates/nunchiro-core/src/queue/screen.rs::own_request
 139 crates/nunchiro-core/src/sandbox/proxy.rs::connect
 138 crates/nunchiro-core/src/waiting/transcript.rs::events_of
 136 crates/nunchiro/src/main.rs::parse
@@ -64,7 +64,7 @@
 126 crates/nunchiro-core/src/store.rs::load_main
 125 crates/nunchiro-core/src/chat/handoff.rs::build
 124 crates/nunchiro-core/src/sessions/agent_calls.rs::handle_agent
-123 crates/nunchiro-core/src/queue/mod.rs::other_prompt
+123 crates/nunchiro-core/src/queue/screen.rs::other_prompt
 122 app/src-tauri/src/main.rs::menus
 122 crates/nunchiro-core/src/sessions/handoff_acp.rs::start_failed_at
 120 crates/nunchiro-core/src/account_carry.rs::claude
@@ -87,7 +87,7 @@
 112 crates/nunchiro-core/src/board/mod.rs::apply_task
 112 crates/nunchiro-core/src/send_command.rs::call_in
 110 crates/nunchiro-core/src/problems.rs::ended
-108 crates/nunchiro-core/src/queue/mod.rs::screen
+108 crates/nunchiro-core/src/queue/screen.rs::screen
 108 crates/nunchiro-core/src/sessions/folders.rs::advance_grant
 108 crates/nunchiro-core/src/sessions/outbox.rs::expire_outbox
 107 crates/nunchiro-core/src/sessions/model_mode.rs::advance_switches

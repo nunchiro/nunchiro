@@ -256,13 +256,18 @@ pub(crate) fn reviewer_kind(
         return None;
     }
     // The core never starts a seat into an agent's question about a folder (only the owner's click answers it): the
-    // other family reviews only where its own config, on the account the seat would start on (`seat_account`; none:
-    // "Your own"), already trusts the seat's folder (the task's worktree, as `folder_of`). Only read.
+    // other family reviews only where its own config, on the account the seat would start on (`reviewer_config`: the
+    // seat's, else the lead's own, else "Your own"), already trusts the seat's folder (the task's worktree, as
+    // `folder_of`). Only read.
+    let own = task.lead.as_deref().and_then(|lead| {
+        let mut sessions = registry.lock().ok()?;
+        let seat = sessions.seat_of(lead)?;
+        sessions.session_of(&seat).ok()?.account
+    });
     let trusts = |agent: crate::accounts::Agent| {
-        let config = seat_account(home, &place, Some(agent))
-            .and_then(|label| crate::accounts::folder_by_label(home, agent, &label).ok());
+        let config = reviewer_config(home, &place, agent, own.as_deref());
         let folder = task.worktrees.first().unwrap_or(&task.place);
-        crate::folder_trust::trusts(agent, folder, config.as_ref().map(|c| c.0.as_path()))
+        crate::folder_trust::trusts(agent, folder, config.as_deref())
     };
     let writers: Vec<&Seat> = task.seats.iter().filter(|s| s.writes).collect();
     let latest = writers.iter().max_by_key(|s| s.at);
@@ -294,6 +299,24 @@ pub(crate) fn reviewer_kind(
         _ => AgentKind::Claude,
     };
     Some((kind, same, why))
+}
+
+/// The config folder a Reviewer of `agent` starts on in `place` (`None`: "Your own"), as its start picks the account
+/// (`Sessions::launch_as`): the seat's (`seat_account`); with no pick of the owner's at all (an explicit "Your own" is
+/// one), the lead's own (`own`) where that agent has an account by that label.
+fn reviewer_config(
+    home: &Path,
+    place: &Place,
+    agent: crate::accounts::Agent,
+    own: Option<&str>,
+) -> Option<PathBuf> {
+    seat_account(home, place, Some(agent))
+        .or_else(|| {
+            let picked = crate::accounts::default_pick(home, agent).is_some();
+            own.filter(|_| !picked).map(String::from)
+        })
+        .and_then(|label| crate::accounts::folder_by_label(home, agent, &label).ok())
+        .map(|found| found.0)
 }
 
 /// The Reviewer's agent for a task written on `writer`: the first family of Claude and Codex that is not the writer's
@@ -533,6 +556,48 @@ pub fn seat_up(
 mod tests {
     use crate::accounts::Agent;
     use crate::api::AgentKind::{Acp, Claude, Codex};
+
+    /// A Reviewer's trust is read on the account its start picks: with no place account and no pick of the owner's,
+    /// the lead's own where that agent has an account by that label; an explicit "Your own" pick stays "Your own".
+    #[test]
+    fn the_reviewers_trust_is_read_on_the_account_its_start_picks() {
+        let home = std::env::temp_dir().join(format!("nunchiro-staff-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let home = home.canonicalize().unwrap();
+        let id = "0".repeat(8) + "-0000-4000-8000-0000000000aa";
+        let work = crate::accounts::real_folder(&home, Agent::Claude, &id, true).unwrap();
+        std::fs::write(
+            home.join("accounts.toml"),
+            format!(
+                "version = 1\n[[accounts]]\nagent = \"claude\"\nid = \"{id}\"\nlabel = \"work\"\n"
+            ),
+        )
+        .unwrap();
+        let place = crate::ledger::Ledger::open(&home).place(&home);
+        let config = |agent, own| super::reviewer_config(&home, &place, agent, own);
+        assert_eq!(config(Agent::Claude, None), None, "no account: Your own");
+        assert_eq!(
+            config(Agent::Claude, Some("work")),
+            Some(work),
+            "the lead's own account"
+        );
+        assert_eq!(
+            config(Agent::Codex, Some("work")),
+            None,
+            "Codex has no account by that label"
+        );
+        assert_eq!(config(Agent::Claude, Some("gone")), None);
+        let own =
+            serde_json::json!({"features": {"accounts.default.claude": crate::accounts::OWN}});
+        std::fs::write(home.join("settings.json"), own.to_string()).unwrap();
+        assert_eq!(
+            config(Agent::Claude, Some("work")),
+            None,
+            "an explicit Your own pick"
+        );
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     /// The Reviewer runs on a signed-in family other than the writer's; with only the writer's family signed in, a
     /// fresh session of that family reviews and the reason says so.

@@ -1033,6 +1033,37 @@ fn an_untrusted_other_family_reviews_on_the_writers_family_and_says_why() {
     }
 }
 
+/// Where the core says it, the trust line is said once per place: two Reviewer starts in one place (two tasks, or two
+/// passes on one) leave one such line in its room. Neither start gets as far as a session: the tasks have no worktree.
+#[test]
+fn two_reviewer_starts_in_one_place_say_the_trust_line_once() {
+    let home = home("trust-line-once").canonicalize().unwrap();
+    // Codex is signed in (the owner's pick for its new sessions) and has not been trusted in the place.
+    let id = "0".repeat(8) + "-0000-4000-8000-0000000000c1";
+    crate::accounts::real_folder(&home, crate::accounts::Agent::Codex, &id, true).unwrap();
+    std::fs::write(
+        home.join("accounts.toml"),
+        format!("version = 1\n[[accounts]]\nagent = \"codex\"\nid = \"{id}\"\nlabel = \"work\"\n"),
+    )
+    .unwrap();
+    let picked = serde_json::json!({"features": {"accounts.default.codex": id}});
+    std::fs::write(home.join("settings.json"), picked.to_string()).unwrap();
+    let registry = Mutex::new(crate::sessions::Sessions::open(&home).unwrap());
+    for id in ["t1", "t2", "t1"] {
+        let task = Task {
+            id: id.into(),
+            place: home.clone(),
+            ..task()
+        };
+        assert!(staff(&registry, &home, &task, "lead", "", false).is_err());
+    }
+    let lines = crate::room::Log::open(&home, &home)
+        .find(|m| m.body.contains("has not been trusted in this folder yet"))
+        .unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 /// The core's own limits refuse a start whatever its agent: a spent day, the safety limit, one writer per task or a hold
 /// at `start_granted` is no failure of the other family's agent, so there is no fallback and no "did not start" line.
 #[test]

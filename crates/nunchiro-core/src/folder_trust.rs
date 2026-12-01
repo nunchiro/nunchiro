@@ -37,7 +37,7 @@ fn claude_file(config_dir: Option<&Path>) -> Option<PathBuf> {
 
 /// Claude marks a folder the owner accepted as `projects.<folder>.hasTrustDialogAccepted = true` in `file`. It asks
 /// nothing in that folder, in a folder under it, and in a linked worktree of that repository.
-// ponytail: read from Claude's config shape and one trial's notes (a worktree of an accepted repository asked nothing),
+// shortcut: read from Claude's config shape and one trial's notes (a worktree of an accepted repository asked nothing),
 // not measured against each Claude version; where Claude asks after all, the seat waits on the owner's card as before.
 fn claude_accepted(folder: &Path, file: &Path) -> bool {
     let Some(config) = crate::extensions::agent_json(file) else {
@@ -74,12 +74,13 @@ pub(crate) fn line(same: AgentKind, why: &str) -> Option<String> {
     ))
 }
 
-/// `line` is such a line and the room of `place` already holds it: said once per place, not per task. A room that
-/// cannot be read says it again.
+/// `line` is such a line and the room of `place` already holds it from the core (a team line; an agent's message with
+/// the same words is not it): said once per place, not per task. A room that cannot be read says it again.
 pub(crate) fn said(home: &Path, place: &Path, line: &str) -> bool {
+    use crate::room::{By, Kind};
     line.contains(NOT_TRUSTED)
         && crate::room::Log::open(home, place)
-            .find(|m| m.body == line)
+            .find(|m| m.kind == Kind::Team && m.created_by == By::Core && m.body == line)
             .is_ok_and(|found| !found.is_empty())
 }
 
@@ -130,6 +131,23 @@ mod tests {
         assert_eq!(both(&repo), [true, true]);
         // Under the worktree: Claude by the folder above; Codex by the git root.
         assert_eq!(both(&wt.join("sub")), [true, true]);
+        // A `.git` that names the same entry by a relative path (git's relative-paths setting) is the same worktree;
+        // one that names an entry the repository does not hold is no worktree of it, however it is written.
+        let none = repo.join(".git/worktrees/none");
+        for (name, gitdir, trusted) in [
+            ("rel", "../repo/.git/worktrees/wt".to_string(), true),
+            (
+                "forged-rel",
+                "../repo/.git/worktrees/none".to_string(),
+                false,
+            ),
+            ("forged", none.display().to_string(), false),
+        ] {
+            let wt = root.join(name);
+            fs::create_dir_all(&wt).unwrap();
+            fs::write(wt.join(".git"), format!("gitdir: {gitdir}\n")).unwrap();
+            assert_eq!(both(&wt), [trusted, trusted], "{name}");
+        }
         assert_eq!(
             fs::read_to_string(config.join("config.toml")).unwrap(),
             codex
@@ -162,6 +180,17 @@ mod tests {
         );
         let (place, other) = (home.join("a"), home.join("b"));
         assert!(!said(&home, &place, &said_line));
+        // An agent's own message with the same words is not the core's line.
+        crate::room::Log::open(&home, &place)
+            .typed(
+                "builder",
+                "lead",
+                said_line.clone(),
+                crate::room::By::Agent,
+                None,
+            )
+            .unwrap();
+        assert!(!said(&home, &place, &said_line), "an agent's message");
         let note = crate::advance::team_note(&said_line, None);
         crate::room::Log::open(&home, &place)
             .team("lead", said_line.clone(), note)

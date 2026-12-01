@@ -236,6 +236,8 @@ fn sandbox(table: &toml::Table, at: &Path) -> Result<Option<String>, String> {
 }
 
 /// The git root above `cwd` and, for a worktree (`.git` file naming `<main>/.git/worktrees/<name>`), its main repo.
+/// The named entry is read by its real path: a relative one is the same worktree, and one that does not exist names
+/// no main repo (a `.git` file alone makes no folder a worktree of a trusted repository).
 pub(crate) fn git_roots(cwd: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
     for dir in cwd.ancestors() {
         let git = dir.join(".git");
@@ -248,6 +250,7 @@ pub(crate) fn git_roots(cwd: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
             .flatten()
             .and_then(|text| {
                 let gitdir = dir.join(text.strip_prefix("gitdir:")?.trim());
+                let gitdir = fs::canonicalize(gitdir).ok()?;
                 let worktrees = gitdir.parent()?;
                 (worktrees.file_name()? == "worktrees")
                     .then(|| worktrees.parent()?.parent().map(Path::to_path_buf))

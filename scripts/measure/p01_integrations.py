@@ -10,6 +10,9 @@ requests go over the window's own socket (its token from `window_auth`), as the 
   G3   the PR view (`gh pr view`) and the worktree's by-branch lookup report the PR's CI checks by name.
   G6   Write with AI: one `claude -p` run over the diff fills a commit message (then the app commits) and a PR text.
   X1   the Issues tab lists the repository's open issues, opens one, and a session starts on it in a worktree.
+  X1-gitlab (not a rubric row) the second issue source: a fake `glab` (signed in to gitlab.com, fixed GitLab issue
+       JSON, its argv logged to glab-runs) answers a project whose origin is a GitLab URL; the Issues tab lists its
+       issue and opens it.
   X8   the PR list of the repositories the core knows.
   B1   the in-app browser pane, B2 the agent drives it: need the app's web view, not a core (`no`, with the reason).
   M1   a session started on another machine over SSH (the fake ssh above stands in for the network hop).
@@ -17,7 +20,8 @@ requests go over the window's own socket (its token from `window_auth`), as the 
   T10  an MCP server and a skill added in the app reach a new Claude session's launch flags.
   EX1-EX5 (p22): skills made, seen and switched; a hook seen and edited; MCP per project and global; a widget added
        and run; ACP (`no` here: p22 needs a real ACP agent's turn).
-  sources: issue and task sources with a page that this run proved.
+  sources: issue and task sources with a page that this run proved (GitHub by X1, GitLab by X1-gitlab), each named
+       proven or not; Jira and Linear have no page in the app.
 Prints `<row> yes|no <evidence>` per row; exits 1 when a check could not run. Stops only the cores it started."""
 import argparse, base64, json, os, socket, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -67,6 +71,29 @@ case "$1 $2" in
   'pr list') /bin/cat "$D/gh-list" ;;
   'pr diff') printf '+added line\\n' ;;
   'pr view') case "$*" in *headRepositoryOwner*) /bin/cat "$D/gh-branch" ;; *) /bin/cat "$D/gh-view" ;; esac ;;
+  *) exit 1 ;;
+esac
+"""
+# glab answers in GitLab's own issue objects (`--output json`), as web/tests/pr-shim.ts `glabShim`; only the argv the
+# core sends (pr/issues.rs gitlab_list_argv, gitlab_view_argv; git_providers.rs `auth status`) gets an answer.
+GL_PATH = "acme/tools/app"
+GL_URL = f"https://gitlab.com/{GL_PATH}.git"
+GL_ISSUE_URL = f"https://gitlab.com/{GL_PATH}/-/issues/7"
+GL_ISSUE = {"id": 901, "iid": 7, "project_id": 5, "title": "GitLab login breaks", "description": "Login fails",
+            "state": "opened", "created_at": "2026-11-03T09:00:00.000Z", "updated_at": "2026-11-03T10:00:00.000Z",
+            "labels": ["gl-bug"], "author": {"id": 1, "username": "carol", "name": "Carol"}, "user_notes_count": 1,
+            "web_url": GL_ISSUE_URL}
+GL_NOTES = [{"id": 1, "body": "added ~gl-bug label", "author": {"username": "carol"},
+             "created_at": "2026-11-03T09:30:00.000Z", "system": True},
+            {"id": 2, "body": "seen on staging", "author": {"username": "dave"},
+             "created_at": "2026-11-03T11:00:00.000Z", "system": False}]
+GLAB_SHIM = """#!/bin/sh
+D='{d}'
+printf '%s|' "$@" >> "$D/glab-runs"; printf '\\n' >> "$D/glab-runs"
+case "$*" in
+  'auth status') echo '  Logged in to gitlab.com as carol' >&2 ;;
+  'issue list -R https://gitlab.com/{p} --output json --per-page 30') /bin/cat "$D/glab-issues" ;;
+  'issue view 7 -R https://gitlab.com/{p} --comments --per-page 100 --output json') /bin/cat "$D/glab-issue" ;;
   *) exit 1 ;;
 esac
 """
@@ -272,6 +299,11 @@ def setup_repo(c):
         (c.dir / f"gh-{name}").write_text(json.dumps(text))
     (c.bin_dir / "gh").write_text(GH_SHIM.format(d=c.dir, pr=PR_URL))
     (c.bin_dir / "gh").chmod(0o700)
+    # The fake glab beside it, so no check (X1 included) can ever reach a real glab; X1-gitlab reads it.
+    (c.dir / "glab-issues").write_text(json.dumps([GL_ISSUE]))
+    (c.dir / "glab-issue").write_text(json.dumps({**GL_ISSUE, "Notes": GL_NOTES}))
+    (c.bin_dir / "glab").write_text(GLAB_SHIM.format(d=c.dir, p=GL_PATH))
+    (c.bin_dir / "glab").chmod(0o700)
     bare, project = c.user / "origin.git", c.user / "app"
     git(c.user, "init", "-q", "--bare", "-b", "main", str(bare))
     project.mkdir()
@@ -351,6 +383,40 @@ def x1(c, ctx):
     return good, (f"Issues tab: {['%s#%s' % (i['repo'], i['number']) for i in issues]}; issue #{issue.get('number')} opened "
                   f"with {len(issue.get('comments', []))} comment(s), its project {issue.get('project')}; worktree "
                   f"branch {wt['branch']!r} made from the issue link and Claude session {s['id']} started in it")
+
+
+def x1_gitlab(c, _ctx):
+    """The second issue source: a project whose origin is GitLab lists and opens its issues through the fake glab
+    (written by setup_repo)."""
+    project = c.user / "gl-app"
+    project.mkdir()
+    git(project, "init", "-q", "-b", "main")
+    git(project, "remote", "add", "origin", GL_URL)
+    # A session there makes it a known project, whose GitLab origin the Issues view reads.
+    c.ok("session", "start", "--kind", "shell", "--project", str(project), "--label", "gitlab", "--", "/bin/cat")
+    issues = ok(c.window({"op": "pr_list", "issues": True}))["issues"]
+    viewed = c.window({"op": "pr_view", "url": GL_ISSUE_URL})
+    issue = viewed.get("Ok", {}).get("issue", {}) if isinstance(viewed, dict) else {}
+    log = c.file("glab-runs")
+    listed, opened = runs(log, "issue|list"), runs(log, "issue|view")
+    mine = [i for i in issues if i.get("source") == "gitlab"]
+    # Only the user notes, oldest first: the system note must be filtered out by the core.
+    notes = [{"at": n["created_at"], "who": n["author"]["username"], "text": n["body"]}
+             for n in GL_NOTES if not n["system"]]
+    gh_asked = [l for l in c.file("gh-runs").splitlines() if GL_PATH in l]
+    good = (any(i["url"] == GL_ISSUE_URL and i["title"] == GL_ISSUE["title"] for i in mine) and listed and opened
+            and issue.get("number") == 7 and issue.get("title") == GL_ISSUE["title"]
+            and issue.get("comments") == notes and issue.get("project") == str(project) and not gh_asked)
+    shown = issue and (f"issue #{issue.get('number')} {issue.get('title')!r} opened with comments "
+                       f"{[(n.get('who'), n.get('text')) for n in issue.get('comments', [])]}, its project "
+                       f"{issue.get('project')}")
+    return good, (f"not a rubric row; feeds sources: Issues tab: GitLab "
+                  f"{['%s#%s %r' % (i['repo'], i['number'], i['title']) for i in mine]} beside "
+                  f"{len(issues) - len(mine)} GitHub; {shown or 'pr_view refused: %s' % str(viewed)[:200]}; glab ran "
+                  f"{(listed or ['no issue list'])[-1].rstrip('|')} and "
+                  f"{(opened or ['no issue view'])[-1].rstrip('|')}; gh lines naming {GL_PATH}: {len(gh_asked)}. "
+                  f"Limits: a fake glab (fixed GitLab issue JSON, signed in to gitlab.com in its auth status), no "
+                  f"network, no real GitLab account: it proves Nunchiro drives glab and shows its answers")
 
 
 def m2(c, _ctx):
@@ -462,7 +528,7 @@ NOT_HERE = {
           "(tests/scenario/browser_tasks.py)",
     "EX5": "not provable here: p22 needs a real ACP agent's turn in this run (scripts/scenario/acp-real-agent.sh)",
 }
-ORDER = ["G2", "G3", "G6", "X1", "X8", "B1", "B2", "M1", "M2", "T10", "EX1", "EX2", "EX3", "EX4", "EX5"]
+ORDER = ["G2", "G3", "G6", "X1", "X1-gitlab", "X8", "B1", "B2", "M1", "M2", "T10", "EX1", "EX2", "EX3", "EX4", "EX5"]
 
 
 def self_test():
@@ -511,7 +577,8 @@ def main():
         ok(c.window({"op": "pr_live_set", "on": True}))  # the PR view's opt-in (Settings), as the person turns it on
         ctx = setup_repo(c)
         # G6 commits the edit that G2 then pushes; G2's PR makes its repository one the lists read (X8, X1).
-        for row, check in (("G6", g6), ("G2", g2), ("G3", g3), ("X8", x8), ("X1", x1), ("M2", m2)):
+        for row, check in (("G6", g6), ("G2", g2), ("G3", g3), ("X8", x8), ("X1", x1), ("X1-gitlab", x1_gitlab),
+                           ("M2", m2)):
             try:
                 out[row] = line(row, *check(c, ctx))
             except Exception as e:  # noqa: BLE001 - a check that could not run is a no with its reason
@@ -524,6 +591,7 @@ def main():
                 out.setdefault(row, line(row, False, f"could not run: {e}"))
             could_not = True
         x1_ok = out.get("X1", "").startswith("X1 yes")
+        gl_ok = out.get("X1-gitlab", "").startswith("X1-gitlab yes")
     finally:
         c.stop()
     try:
@@ -531,8 +599,9 @@ def main():
     except Exception as e:  # noqa: BLE001
         out["M1"], could_not = line("M1", False, f"could not run: {e}"), True
     print("\n".join(out[r] for r in ORDER))
-    print(f"sources {1 if x1_ok else 0} GitHub issues (gh issue list and view) {'proven' if x1_ok else 'not proven'} "
-          f"in this run; GitLab, Jira and Linear have no page in the app")
+    proven = {True: "proven", False: "not proven"}
+    print(f"sources {x1_ok + gl_ok} GitHub issues (gh issue list and view) {proven[x1_ok]}, GitLab issues (glab issue "
+          f"list and view) {proven[gl_ok]} in this run; Jira and Linear have no page in the app")
     print(f"home {c.home} (core log {c.dir / 'core.log'})")
     return 1 if could_not else 0
 

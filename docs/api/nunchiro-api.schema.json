@@ -17399,6 +17399,10 @@
         "no_history": {
           "type": "boolean"
         },
+        "no_mcp": {
+          "description": "The core started this session on its own (`NO_MCP_ARG`, or a side chat outside Home), so it has no MCP server of\nthe owner's and, for Codex, the Ask mode; a resume, a restart and a turnover start it the same way. Set by the\ncore at spawn, never taken from a request.",
+          "type": "boolean"
+        },
         "owned_from": {
           "description": "Codex security MUST (w20-h): the runs whose started sessions this run may close and list as `--mine`\n(`Sessions::started_by`). Only a resume the owner or the core made carries them; an agent's own\n`session start --resume` keeps `resumed_from` (names only) and gets none.",
           "items": {

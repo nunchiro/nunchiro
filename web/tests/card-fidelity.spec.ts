@@ -220,3 +220,50 @@ test('card_fidelity_read_first: a schedule card that cuts its task takes its yes
   await expect(cards).toHaveCount(2);
   await expect.poll(stored).toEqual([numbered(1, 100)]);
 });
+
+// A card measured while it could not be seen, or before its column was narrowed, must not keep a live yes on a cut task.
+test('card_fidelity_cut_hidden_tab: a schedule card drawn in a hidden tab has its yes waiting for "Show all" once the tab shows', async ({ app, core }) => {
+  test.setTimeout(120_000);
+  tokenClaude(core);
+  const alpha = repo(core, 'alpha');
+  mates(core, [
+    { id: 'lead-main', name: 'Main', project: alpha, lead: true },
+    { id: 'mate-helper', name: 'Helper', project: alpha },
+  ]);
+  // Decisions is the second tab of a zone: mounted, and hidden behind Files.
+  const leaf = (at: string, id: string, widgets: string[], extra = '') => `\n[[${at}]]\nid = "${id}"\n${extra}widgets = [${widgets.map((w) => `"${w}"`).join(', ')}]\n`;
+  const centre = `split = "column"\n\n[[root.children]]\nid = "upper"\nsplit = "row"\n${leaf('root.children.children', 'terminal', ['terminal'])}${leaf('root.children.children', 'side', ['files', 'decisions'], 'size = 420\n')}${leaf('root.children', 'composer', ['composer'])}`;
+  fs.writeFileSync(path.join(core.home, 'layout.toml'), `version = 1\nlocked = false\n\n[root]\nid = "centre"\n${centre}`);
+  await openWindow(app, {}, core);
+  const token = await tokenOf(core, await openSeat(app, core, 'Main'));
+  const widget = app.locator('.wg[data-widget="decisions"]');
+  await expect(widget).toBeHidden();
+  nunchiro({ ...core.env, NUNCHIRO_TOKEN: token }, ['schedule', 'propose', '--who', 'Helper', '--when', 'daily 21:00', '--task', INPUTS.long]);
+  const card = widget.locator('[data-schedule-card]');
+  await expect(card).toHaveCount(1); // drawn, in the hidden tab
+  await app.getByRole('tab', { name: 'Decisions' }).click();
+  await expect(card).toBeVisible();
+  await expect(card.locator('.sched-more')).toBeVisible();
+  await expect(card.locator('.b.y')).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('card_fidelity_cut_narrowed: a schedule card whose task fitted has its yes waiting once a narrower column cuts the task', async ({ app, core }) => {
+  test.setTimeout(120_000);
+  const { token } = await scene(app, core, 'Main');
+  // Wide first: the edge of the right sidebar dragged as far as it goes.
+  const edge = app.getByRole('separator', { name: 'Resize the right sidebar' });
+  const e = (await edge.boundingBox())!;
+  await app.mouse.move(e.x + e.width / 2, e.y + e.height / 2);
+  await app.mouse.down();
+  await app.mouse.move(e.x + e.width / 2 - 500, e.y + e.height / 2, { steps: 8 });
+  await app.mouse.up();
+  nunchiro({ ...core.env, NUNCHIRO_TOKEN: token }, ['schedule', 'propose', '--who', 'Helper', '--when', 'daily 21:00', '--task', numbered(1, 20)]);
+  const card = app.locator('.dw [data-schedule-card]');
+  await expect(card).toBeVisible();
+  await expect(card.locator('.sched-more')).toHaveCount(0);
+  await expect(card.locator('.b.y')).not.toHaveAttribute('aria-disabled');
+  // Back to the sidebar's own width: the same task takes more than three lines now.
+  await edge.dblclick();
+  await expect(card.locator('.sched-more')).toBeVisible();
+  await expect(card.locator('.b.y')).toHaveAttribute('aria-disabled', 'true');
+});

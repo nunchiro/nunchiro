@@ -1023,6 +1023,16 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             .is_some_and(|e| e.contains("hidden characters")),
         "{hidden}"
     );
+    let hidden = task(
+        &reviewer_token,
+        json!({"operation":"learn","text":"Money is cents.","cites":"tax.py\u{E0069}"}),
+    );
+    assert!(
+        hidden["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("hidden characters")),
+        "{hidden}"
+    );
     let learned = task(
         &reviewer_token,
         json!({"operation":"learn","text":"A test must fail without the fix before it counts."}),

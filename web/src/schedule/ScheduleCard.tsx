@@ -42,7 +42,14 @@ export function ScheduleCard({ d, sessions, core, onAnswer, t }: { d: Decision; 
   const task = failed ? knownOrRaw(t, twice ? (row?.last?.reason ?? failed.reason) : failed.reason) : plain(ask?.run.task ?? '').trim();
   useLayoutEffect(() => {
     const el = words.current;
-    if (el && !all) setCut(el.scrollHeight > el.clientHeight + 1);
+    if (!el || all) return;
+    // Measured again on every size change: a card drawn in a hidden tab measures 0 by 0 (nothing looks cut), and a
+    // column narrowed later cuts a task that fitted. Without it such a card had no "Show all" and a live yes.
+    const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const sized = new ResizeObserver(measure);
+    sized.observe(el);
+    return () => sized.disconnect();
   }, [task, all]);
   if (!ask) return null;
   const send = async (a: Answer) => {

@@ -522,7 +522,7 @@ fn outbox_card_stage_yes_no_and_expiry() {
         "a project's lead"
     );
     // Hidden characters in an open loop's words are refused: the card would not show them, and the yes would keep them.
-    for field in ["text", "who"] {
+    for field in ["text", "who", "cites"] {
         let mut hidden = promise.clone();
         hidden[field] = json!("Mina\u{E0069}");
         let refused = task(&chief_t, hidden);

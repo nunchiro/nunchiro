@@ -12,7 +12,14 @@ pub(super) fn trigger_from_a_lead() -> Response {
 /// carry text a model reads) are refused, not dropped. The one check for every text an agent puts on an owner card
 /// whose yes then stores or sends it (a goal, an open loop, a lesson, a roadmap, a design question).
 pub(crate) fn shown_as_stored(task: &str) -> Result<(), String> {
-    if task.chars().any(crate::board::rights::hidden) {
+    // An allow list on top of the shared hidden set: a character must draw (`delivery::shown`) or be a line break,
+    // a tab or U+FE0F (an emoji's own selector). Other variation selectors, fillers and controls draw nothing, and a
+    // model reads them.
+    let unseen = |c: char| {
+        crate::board::rights::hidden(c)
+            || !(crate::delivery::shown(c) || matches!(c, '\n' | '\t' | '\u{FE0F}'))
+    };
+    if task.chars().any(unseen) {
         return Err(
             "the task has hidden characters the card would not show; write it in plain text".into(),
         );

@@ -242,3 +242,31 @@ fn an_answer_sent_before_the_request_was_read_is_still_the_reply() {
     assert_eq!(reply.unwrap_err(), NOT_SERVED);
     let _ = fs::remove_dir_all(dir);
 }
+
+/// The same answer when the core replied and closed before the caller did anything on its socket (a busy machine:
+/// the caller's thread ran late). macOS then refuses the socket's timeouts with EINVAL; the answer is still there to
+/// read. The order is forced: the core's thread has ended before the first call on the caller's socket.
+#[test]
+fn an_answer_sent_and_closed_before_the_callers_first_step_is_still_the_reply() {
+    for (case, text) in [("small", 16), ("large", 256 * 1024)] {
+        let dir = std::env::temp_dir().join(format!("srv-closed-{case}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(dir.join("core.sock")).unwrap();
+        let stream = std::os::unix::net::UnixStream::connect(dir.join("core.sock")).unwrap();
+        thread::spawn(move || {
+            let (mut peer, _) = listener.accept().unwrap();
+            let reply: Response = Err(NOT_SERVED.into());
+            writeln!(peer, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+        })
+        .join()
+        .unwrap();
+        let request = serde_json::from_value(
+            serde_json::json!({"op": "send_text", "id": "s", "text": "x".repeat(text)}),
+        )
+        .unwrap();
+        let reply = client::call_on(stream, "t", request, None);
+        assert_eq!(reply.unwrap_err(), NOT_SERVED, "{case} request");
+        let _ = fs::remove_dir_all(dir);
+    }
+}

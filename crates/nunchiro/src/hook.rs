@@ -1,4 +1,5 @@
-//! Bounded hook bridge. Journal before delivery; stdout is only an explicit user decision, or (V2.5-39, ticket 187,
+//! Bounded hook bridge. The core first; the journal only for an event the core did not answer. Stdout is only an
+//! explicit user decision, or (V2.5-39, ticket 187,
 //! needs 154 item 12) the turn-end nudge's one context line on `UserPromptSubmit`, in exactly the shape
 //! `board::nudge::is_context` allows, or (ticket 571) the room's ask deny on `PreToolUse` and its notice line on
 //! `PostToolUse`, in exactly the shapes `room::is_hook_output` allows.
@@ -37,7 +38,12 @@ pub fn run(home: &Path, event: &str, flag: Option<&str>) -> Result<(), String> {
     thread::spawn(move || {
         let _ = tx.send(forward(&home, &event, started_ms, hold, extra));
     });
-    match rx.recv_timeout(Duration::from_millis(1800) + extra) {
+    let result = rx
+        .recv_timeout(Duration::from_millis(1800) + extra)
+        // The core did not answer in its 1.6 s, so the event is being journaled now (`forward`): the write gets its
+        // own bound (the journal lock's 500 ms and the file's sync) before this process may exit under it.
+        .or_else(|_| rx.recv_timeout(JOURNAL_GRACE));
+    match result {
         Ok(Ok(Some(decision))) => println!(
             "{}",
             serde_json::to_string(&decision).map_err(|e| e.to_string())?
@@ -75,28 +81,34 @@ fn forward(
         }
     }
     let event = Event::new(id, event.into(), payload)?;
-    // Q9 pin-J11-1: the journal is the replay copy for a core that is down; a full or failing one never keeps the
-    // event from the live core.
-    let path = journal::write(home, &event)
-        .inspect_err(|e| eprintln!("nunchiro hook: journal write failed: {e}"))
-        .ok();
-    let decision = exchange(home, event, started_ms, extra)?;
-    let decision = decision.filter(|d| match name.as_str() {
+    // The core first: a seat's state follows this event, and the journal's two disk syncs under its lock came before
+    // every send. The journal is the replay copy for a core that is down, so it is written only when the core gave
+    // no answer (down, gone before it answered, an error reply, or silent past the read bound), as the file was left
+    // in exactly these cases before.
+    let decision = match exchange(home, &event, started_ms, extra) {
+        Ok(decision) => decision,
+        Err(error) => {
+            // The send may have reached a core that then failed: the next core start replays this file, and the
+            // queue's `seen` ids drop an event it had already applied and saved. A journal that cannot be written
+            // (full, or a failing disk) loses the event for a core that never took it; both errors are printed.
+            if let Err(e) = journal::write(home, &event) {
+                eprintln!("nunchiro hook: journal write failed: {e}");
+            }
+            return Err(error);
+        }
+    };
+    Ok(decision.filter(|d| match name.as_str() {
         "UserPromptSubmit" => nunchiro_core::board::nudge::is_context(d),
         "PreToolUse" | "PostToolUse" => nunchiro_core::room::is_hook_output(&name, d),
         _ => true,
-    });
-    if let Some(path) = path
-        && let Err(error) = fs::remove_file(path)
-    {
-        eprintln!("nunchiro hook: journal cleanup failed: {error}");
-    }
-    Ok(decision)
+    }))
 }
+/// How long `run` waits past its bound for a journal write that began at the core's silence.
+const JOURNAL_GRACE: Duration = Duration::from_millis(700);
 /// One hook event to the core and the core's answer to it, if it gave one; the read waits `extra` longer for a hold.
 pub(crate) fn exchange(
     home: &Path,
-    event: Event,
+    event: &Event,
     started_ms: u64,
     extra: Duration,
 ) -> Result<Option<serde_json::Value>, String> {
@@ -112,9 +124,9 @@ pub(crate) fn exchange(
     let envelope = Envelope {
         token,
         request: Request::Hook {
-            id: event.session_id,
-            event: event.event,
-            payload: event.payload,
+            id: event.session_id.clone(),
+            event: event.event.clone(),
+            payload: event.payload.clone(),
         },
     };
     let mut envelope = serde_json::to_value(&envelope).map_err(|e| e.to_string())?;
@@ -411,7 +423,7 @@ fn codex_card(
     }
     let asked = event.and_then(|event| {
         let extra = Duration::from_millis(queue::HOLD_MS);
-        exchange(home, event, queue::now_ms(), extra)
+        exchange(home, &event, queue::now_ms(), extra)
     });
     let decision = match &asked {
         Ok(Some(d)) => &d["hookSpecificOutput"]["decision"],

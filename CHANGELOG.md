@@ -2,6 +2,10 @@
 
 What changed for people who use Nunchiro. Newest first. Nunchiro is in development; expect breaking changes.
 
+## Next
+
+- A session shows done sooner after its agent finishes.
+
 ## 0.1.1
 
 - Home has a daily Digest: one page, built from Nunchiro's own records, that you read once a day. Merges your rules

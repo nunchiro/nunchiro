@@ -728,7 +728,7 @@ impl Queue {
         if let Err(e) = f(self).and_then(|()| {
             // Ticket 1133: a change of the replayed ids alone is not saved. Most hooks (every tool call) change
             // nothing else, and a full rewrite of a 1.6 MB queue.json per hook wrote 137 GB in 2.4 h on 11-23.
-            // Safe: the hook deletes its journal file after the core's ack, startup deletes each file it replayed,
+            // Safe: the hook writes a journal file only for an event the core did not answer, startup deletes each file it replayed,
             // and the next real save (or `flush` after startup replay) writes the ids too.
             if !same_except_seen(&self.disk, &old) {
                 self.save()

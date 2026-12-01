@@ -1203,15 +1203,16 @@ fn blocked_transcript_io_does_not_hold_the_registry_mutex() {
     );
 }
 
-#[test]
-fn valid_hook_decision_is_printed_even_if_journal_cleanup_fails() {
+/// A core socket in `home` that takes one hook request and answers it with `reply` (`None`: it closes unanswered, as
+/// a core that died). Gives the request's event id and whether its journal file was there when the request was read.
+fn fake_core(
+    home: &std::path::Path,
+    reply: Option<Response>,
+) -> thread::JoinHandle<(String, bool)> {
     use std::io::{BufRead, Write};
-    let core = Core::new();
-    let home = core.home.join("h");
-    fs::create_dir(&home).unwrap();
     let listener = std::os::unix::net::UnixListener::bind(home.join("core.sock")).unwrap();
-    let server_home = home.clone();
-    let receiver = thread::spawn(move || {
+    let home = home.to_path_buf();
+    thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut line = String::new();
         std::io::BufReader::new(&mut stream)
@@ -1220,34 +1221,124 @@ fn valid_hook_decision_is_printed_even_if_journal_cleanup_fails() {
         let envelope: serde_json::Value = serde_json::from_str(&line).unwrap();
         let id = envelope["request"]["payload"]["nunchiro_event_id"]
             .as_str()
-            .unwrap();
-        let path = server_home.join("hook-journal").join(format!("{id}.json"));
-        fs::remove_file(&path).unwrap();
-        fs::create_dir(path).unwrap();
-        let response: Response = Ok(Reply::HookDecision {
-            decision: Some(serde_json::json!({"explicit_decision":"allow_once"})),
-        });
-        writeln!(stream, "{}", serde_json::to_string(&response).unwrap()).unwrap();
-    });
-    let bin = cli::path();
-    let mut hook = home::git_env::scrubbed(bin)
-        .args(["hook", "PermissionRequest"])
+            .unwrap()
+            .to_string();
+        let journaled = home
+            .join("hook-journal")
+            .join(format!("{id}.json"))
+            .exists();
+        if let Some(reply) = reply {
+            writeln!(stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+        }
+        (id, journaled)
+    })
+}
+/// `nunchiro hook <event>` with an empty payload against `home`, as a session's agent runs it.
+fn run_hook(home: &std::path::Path, event: &str) -> std::process::Output {
+    use std::io::Write;
+    let mut hook = home::git_env::scrubbed(cli::path())
+        .args(["hook", event])
         .env("NUNCHIRO_HOME", home)
         .env("NUNCHIRO_SESSION", "s")
         .env("NUNCHIRO_TOKEN", "fixture-token")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     hook.stdin.take().unwrap().write_all(b"{}").unwrap();
-    let out = hook.wait_with_output().unwrap();
-    receiver.join().unwrap();
+    hook.wait_with_output().unwrap()
+}
+/// The events a next core start would replay from `home`'s hook journal.
+fn journaled(home: &std::path::Path) -> Vec<nunchiro_core::queue::journal::Event> {
+    nunchiro_core::queue::journal::read(home, nunchiro_core::queue::now_ms())
+        .unwrap()
+        .into_iter()
+        .map(|(_, event)| event)
+        .collect()
+}
+
+/// State lag: the journal's write (two disk syncs under its lock) came before every send, so a seat's Stop reached
+/// the core that much later. The core gets the event first; an answered event leaves no journal file at all.
+#[test]
+fn a_hook_reaches_the_core_before_any_journal_file_is_written() {
+    let home = home::short("hk");
+    let core = fake_core(
+        &home,
+        Some(Ok(Reply::HookDecision {
+            decision: Some(serde_json::json!({"explicit_decision":"allow_once"})),
+        })),
+    );
+    let out = run_hook(&home, "PermissionRequest");
+    let (_, journaled_first) = core.join().unwrap();
+    assert!(
+        !journaled_first,
+        "the journal file was written before the core read the event"
+    );
     assert!(out.status.success());
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
         serde_json::json!({"explicit_decision":"allow_once"})
     );
+    assert!(
+        journaled(&home).is_empty(),
+        "an answered hook left a journal file"
+    );
+}
+
+/// The journal's guarantee is unchanged: an event no core took is there for the next core start.
+#[test]
+fn a_hook_no_core_took_is_journaled_for_the_next_core() {
+    let home = home::short("hk");
+    let out = run_hook(&home, "Stop");
+    assert!(out.status.success());
+    let events = journaled(&home);
+    assert_eq!(events.len(), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        (events[0].event.as_str(), events[0].session_id.as_str()),
+        ("Stop", "s")
+    );
+}
+
+/// A core that read the event and was gone before it answered may or may not have applied it: the event is journaled
+/// under the id it was sent with, which is what lets the next core drop one it already saved.
+#[test]
+fn a_hook_whose_core_died_before_it_answered_is_journaled() {
+    let home = home::short("hk");
+    let core = fake_core(&home, None);
+    let out = run_hook(&home, "Stop");
+    let (id, journaled_first) = core.join().unwrap();
+    assert!(!journaled_first);
+    assert!(out.status.success());
+    let events = journaled(&home);
+    assert_eq!(events.len(), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(events[0].event_id, id);
+}
+
+/// As before the change: an event the core answered with an error stays in the journal.
+#[test]
+fn a_hook_the_core_refused_is_journaled() {
+    let home = home::short("hk");
+    let core = fake_core(&home, Some(Err("hook session is not running".into())));
+    let out = run_hook(&home, "Stop");
+    let (id, _) = core.join().unwrap();
+    assert!(out.status.success());
+    let events = journaled(&home);
+    assert_eq!(events.len(), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(events[0].event_id, id);
+}
+
+/// The second write fails too (no core, and a journal that cannot be written): the hook says both and ends without
+/// blocking its agent; the event is lost, as it was when the journal write failed first.
+#[test]
+fn a_hook_with_no_core_and_no_journal_says_so_and_ends() {
+    let home = home::short("hk");
+    fs::write(home.join("hook-journal"), "").unwrap(); // a file where the journal folder goes
+    let out = run_hook(&home, "Stop");
+    assert!(out.status.success());
+    assert!(out.stdout.is_empty());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("journal write failed"), "{said}");
 }
 
 #[test]

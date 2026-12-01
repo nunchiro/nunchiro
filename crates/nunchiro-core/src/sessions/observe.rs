@@ -498,7 +498,8 @@ impl Sessions {
                     .map(|e| {
                         let mut row = self.snapshot_session(&e.meta);
                         // The board never reads these; the cache keeps rows cheap to hand out.
-                        (row.send_log, row.send_queue, row.pending) = (Default::default(), vec![], vec![]);
+                        (row.send_log, row.send_queue, row.pending) =
+                            (Default::default(), vec![], vec![]);
                         row
                     })
                     .collect();

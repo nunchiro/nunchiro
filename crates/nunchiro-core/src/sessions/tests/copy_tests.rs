@@ -144,6 +144,29 @@ fn a_snapshot_shows_the_log_and_the_queue_in_time_order() {
     finish(core, home);
 }
 
+/// A full send log's list holds room for the limit's rows, not for twice that: every send that ends makes room
+/// first. The rows kept are the newest, as before.
+#[test]
+fn a_full_send_log_holds_room_for_its_limit() {
+    let (mut core, home, target, _) = two_shells("copy-room");
+    let meta = &mut core.entry(&target).unwrap().meta;
+    // A log read from a store has room for the rows it held; the next ones grow it.
+    meta.send_log = (0..100).map(row).collect();
+    for n in 100..400 {
+        retire_send(meta, &mut BTreeMap::new(), queued_row(n), "delivered");
+        assert!(
+            meta.send_log.capacity() <= SEND_LOG_LIMIT,
+            "after {n} sends the log holds room for {} rows, {SEND_LOG_LIMIT} are kept",
+            meta.send_log.capacity()
+        );
+    }
+    assert_eq!(
+        as_json(&meta.send_log),
+        as_json(&(400 - SEND_LOG_LIMIT..400).map(row).collect::<Vec<_>>())
+    );
+    finish(core, home);
+}
+
 /// A save writes the rows from where they are: with a full send log it makes about as many allocations as with an
 /// empty one (it cloned every session and its log, and built the whole file in memory).
 #[test]

@@ -485,6 +485,7 @@ pub fn save(
 ) -> Result<(), String> {
     save_all(home, sessions, live, vec![])
 }
+#[cfg(test)]
 pub fn save_all(
     home: &Path,
     sessions: Vec<Session>,

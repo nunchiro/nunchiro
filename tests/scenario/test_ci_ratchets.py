@@ -33,7 +33,7 @@ class Wired(unittest.TestCase):
     def job(name):
         """One job's text of ci.yml, up to the next job."""
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        return re.split(r"\n  [a-z-]+:\n", ci.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
+        return re.split(r"\n  [a-z0-9-]+:\n", ci.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
 
     @staticmethod
     def steps(job):
@@ -47,38 +47,50 @@ class Wired(unittest.TestCase):
         types = re.search(r"^    types: \[(.*)\]$", on, re.M).group(1).split(", ")
         self.assertEqual(types, ["opened", "synchronize", "reopened", "labeled"])
 
-    def test_an_unready_pull_request_runs_playwright_only_when_what_it_reads_changed(self):
+    # What a pull request without `ready-ci` must change to run the macOS web job: window code, the core's protocol (its
+    # API types, the published schema, the window's HTTP server) and the browser ratchets' baselines and check scripts.
+    PR_WEB_PATHS = ["web", "crates/nunchiro-core/src/api.rs", "crates/nunchiro-core/src/api", "crates/nunchiro-core/src/http",
+                    "docs/api", "scripts/dead-click.baseline", "scripts/dead-click-check.sh", "scripts/overlap.baseline",
+                    "scripts/overlap-check.sh"]
+
+    def test_an_unready_pull_request_runs_the_macos_web_job_only_when_what_its_specs_read_changed(self):
         changes = self.job("changes")
-        self.assertIn("playwright: ${{ steps.webtests.outputs.playwright }}", changes)
         webtests = next(s for s in self.steps(changes) if s.startswith("id: webtests"))
-        self.assertIn('echo "playwright=$playwright" >> "$GITHUB_OUTPUT"', webtests)
-        self.assertIn("READY: ${{ contains(github.event.pull_request.labels.*.name, 'ready-ci') }}", webtests)
-        pw = re.search(r'\[ "\$READY" != true \] && git diff --quiet "origin/\$BASE\.\.\.HEAD" -- (.*?); then playwright=false',
-                       webtests, re.S).group(1).replace("\\\n", " ").split()
-        self.assertEqual(pw, ["web", "scripts/dead-click.baseline", "scripts/dead-click-check.sh",
-                              "scripts/overlap.baseline", "scripts/overlap-check.sh"])
-        # only the three lint-only baselines, by name: a new baseline still starts the job
         needed = re.search(r'git diff --quiet "origin/\$BASE\.\.\.HEAD" -- (.*?); then needed=false',
                            webtests, re.S).group(1).replace("\\\n", " ").split()
-        self.assertEqual(needed, ["web", "scripts", "tests/scenario", "':(exclude)scripts/file-sizes.baseline'",
-                                  "':(exclude)scripts/fn-sizes.baseline'", "':(exclude)scripts/test-deadlines.baseline'"])
-        # fails open: both start true and narrow only for a pull request, each in one place
+        self.assertEqual(needed, self.PR_WEB_PATHS)
+        for path in needed:
+            self.assertTrue((ROOT / path).exists(), path)
+        # fails open: true unless a pull request's diff misses every path, in one place
         run = [l.strip() for l in webtests.split("run: |\n", 1)[1].split("\n        env:", 1)[0].splitlines()]
-        self.assertEqual(run[:3], ["needed=true", "playwright=true", 'if [ "$EVENT" = pull_request ]; then'])
-        end = run.index("fi")
-        for flag in ("needed=false", "playwright=false"):
-            self.assertEqual(sum(l.count(flag) for l in run), 1, flag)
-            self.assertTrue(any(flag in l for l in run[3:end]), flag)
-        steps = self.steps(self.job("web"))
-        gated = "if: needs.changes.outputs.playwright != 'false'"
-        for marker in ("id: pw", "path: ~/Library/Caches/ms-playwright", "playwright install chromium",
-                       ".github/scripts/web-core.sh"):
-            step = next(s for s in steps if marker in s)
-            self.assertIn(gated, step, marker)
-        docs = next(i for i, s in enumerate(steps) if "scripts/check-cli-docs.sh" in s)
-        build = next(i for i, s in enumerate(steps) if "cargo build -q -p nunchiro" in s)
-        self.assertIn("if: needs.changes.outputs.playwright == 'false'", steps[build])
-        self.assertEqual(build, docs - 1, "the core is built directly before check-cli-docs reads it")
+        self.assertEqual(run[0], "needed=true")
+        self.assertTrue(run[1].startswith('if [ "$EVENT" = pull_request ] && git diff --quiet'), run[1])
+        self.assertEqual(sum(l.count("needed=false") for l in run), 1)
+        # one switch for the whole job: when it runs, the core set runs (no Playwright-less half on macOS)
+        self.assertNotIn("playwright", changes.split("\n    steps:", 1)[0])
+        self.assertNotIn("needs.changes.outputs.playwright", self.job("web"))
+        self.assertNotIn("cargo build -q -p nunchiro", self.job("web"))
+
+    def test_the_page_free_specs_run_on_linux_on_every_run(self):
+        step = next(s for s in self.steps(self.job("lint")) if s.startswith("name: Page-free web specs"))
+        self.assertIn("run: .github/scripts/web-core.sh --config ../.github/scripts/page-free.config.ts\n", step)
+        self.assertIn("WEB_CORE_LIST: .github/scripts/page-free.txt", step)
+        self.assertNotIn("if:", step)
+        self.assertRegex(self.job("lint"), r"^    runs-on: ubuntu-latest\n")
+        config = (ROOT / ".github/scripts/page-free.config.ts").read_text()
+        for absent in (r"\bglobalSetup\b", r"\bwebServer\b", r"^\s*import\b"):
+            self.assertNotRegex(config, re.compile(absent, re.M))
+        core = (ROOT / "web/tests/core-set.txt").read_text().splitlines()
+        listed = [l for l in (ROOT / ".github/scripts/page-free.txt").read_text().splitlines() if l and not l.startswith("#")]
+        self.assertTrue(listed)
+        for line in listed:
+            # a part of the gate's core set, which still runs it whole on macOS
+            self.assertIn(line, core)
+            spec = (ROOT / "web/tests" / line.split(" | ")[0]).read_text()
+            # no page and no core: Playwright's own `test`, never the fixtures that start a core or open a window
+            self.assertRegex(spec, r"import \{[^}]*\btest\b[^}]*\} from '@playwright/test'", line)
+            self.assertNotRegex(spec, r"from '\./(fixtures|agent-pane|acp-fakes)'", line)
+            self.assertNotRegex(spec, r"\{[^}]*\b(page|context|browser|request)\b[^}]*\}\s*\)\s*=>", line)
 
     def test_a_queue_job_first_checks_that_its_entry_still_exists(self):
         firsts = {name: self.steps(self.job(name))[0] for name in ("rust-build", "rust-test", "app", "web")}
@@ -105,7 +117,59 @@ class Wired(unittest.TestCase):
     # The QUEUE_MAC_JOBS switch: the two merge-queue jobs a self-hosted MacBook may take, each with the step list of its
     # GitHub-hosted twin (a YAML alias).
     MAC = {"rust-build-mac": ("build", "rust-build", "rust_build_steps"), "web-mac": ("web", "web", "web_steps")}
-    GATE_NEEDS = ["lint", "changes", "route", "watch-build", "watch-web", "rust-build", "rust-test", "app", "web"]
+    GATE_NEEDS = ["lint", "changes", "route", "watch-build", "watch-web", "rust-build", "rust-test", "app", "web",
+                  "runner-1", "rust-build-2", "rust-test-2", "app-2", "web-2",
+                  "runner-2", "rust-build-3", "rust-test-3", "app-3", "web-3"]
+    # The macOS jobs with copies for a job that got no runner: the judge's output name and the shared step list.
+    RETRY = {"rust-build": ("build", "rust_build_steps"), "rust-test": ("test", "rust_test_steps"),
+             "app": ("app", "app_steps"), "web": ("web", "web_steps")}
+
+    def test_a_macos_job_that_got_no_runner_runs_again_at_most_twice(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        names = re.findall(r"^  ([a-z0-9-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)
+        needs = {name: "".join(re.findall(r"^    needs: (.*)$", self.job(name), re.M)) for name in names}
+        for base, (slot, steps) in self.RETRY.items():
+            self.assertIn(f"\n    steps: &{steps}\n", self.job(base))
+            self.assertNotIn(f"{base}-4", names, "two more tries, no third")
+            for n, judge in ((2, "runner-1"), (3, "runner-2")):
+                copy = self.job(f"{base}-{n}")
+                # the same steps on the same runner, only when its judge saw the try before get no runner
+                self.assertIn(f"\n    steps: *{steps}\n", copy)
+                self.assertIn("\n    runs-on: macos-latest\n", copy)
+                self.assertTrue(self.cond(copy).startswith(f"${{{{ !cancelled() && needs.{judge}.outputs.{slot} == 'true'"),
+                                self.cond(copy))
+                self.assertIn(judge, needs[f"{base}-{n}"])
+        # the tests of a copied build run after that copy; a copy's partitions are the judge's list, of the same two;
+        # on a push after the queue's pass (`queued`) no copy repeats the tests, as the original does not
+        for n, judge in ((2, "runner-1"), (3, "runner-2")):
+            self.assertEqual(self.cond(self.job(f"rust-test-{n}")),
+                             f"${{{{ !cancelled() && needs.{judge}.outputs.test == 'true' && needs.changes.outputs.queued != 'true'"
+                             f" && (needs.rust-build-{n}.result == 'success' || needs.rust-build-{n}.result == 'skipped') }}}}")
+            self.assertIn("changes", needs[f"rust-test-{n}"])
+            self.assertIn(f"partition: ${{{{ fromJSON(needs.{judge}.outputs.parts || '[1]') }}}}\n", self.job(f"rust-test-{n}"))
+        self.assertRegex(self.job("rust-test"), r"\n        partition: \[1, 2\](?: #.*)?\n")
+        self.assertIn("--partition count:${{ matrix.partition }}/2\n", self.job("rust-test"))
+        # each judge waits for every job it judges, and runs only when one of them was cancelled or abandoned: a job that
+        # got no runner reads `abandoned` in `needs` (the gate logs of the runs in REAL_NEEDS), `cancelled` in the REST API
+        self.assertEqual(needs["runner-1"], "[lint, changes, rust-build, rust-test, app, web]")
+        self.assertEqual(needs["runner-2"], "[runner-1, rust-build-2, rust-test-2, app-2, web-2]")
+        ended = "(contains(needs.*.result, 'abandoned') || contains(needs.*.result, 'cancelled'))"
+        self.assertEqual(self.cond(self.job("runner-1")), f"${{{{ !cancelled() && {ended} }}}}")
+        self.assertEqual(self.cond(self.job("runner-2")),
+                         f"${{{{ !cancelled() && needs.runner-1.outputs.any == 'true' && {ended} }}}}")
+        # the cache check of a push counts a copy's build as the build (`rust-build-2` saved the cache as well)
+        queued = next(s for s in self.steps(self.job("changes")) if s.startswith("id: queued"))
+        self.assertIn("""--jq '[.jobs[] | select(.conclusion == "success") | .name | sub("-[23]$"; "")"""
+                      """ | select(. == "rust-build" or . == "app")] | unique | length'""", queued)
+        self.assertIn('if [ "$built" = 2 ]; then warm=true; break; fi', queued)
+        for judge, suffix in (("runner-1", "''"), ("runner-2", "-2")):
+            job = self.job(judge)
+            self.assertIn(f"\n        run: .github/scripts/no-runner.sh {suffix}\n", job)
+            self.assertIn("\n    runs-on: ubuntu-latest\n", job)
+            # reads only: the job list and its annotations; never a write, so it cannot re-run, approve or dispatch
+            self.assertEqual(re.search(r"\n    permissions:\n((?:      .*\n)+)", job).group(1).split("\n")[:3],
+                             ["      contents: read", "      actions: read # this run's jobs",
+                              "      checks: read # their annotations (the job's id is its check run's)"])
 
     @staticmethod
     def cond(job):
@@ -118,7 +182,7 @@ class Wired(unittest.TestCase):
         build = ("needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true'"
                  " && needs.changes.outputs.web_only != 'true' && needs.changes.outputs.tested != 'true'")
         web = ("(needs.changes.outputs.ready == 'true' || needs.changes.outputs.web == 'true')"
-               " && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.tested != 'true'")
+               " && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_repeat != 'true'")
         self.assertEqual(self.cond(self.job("rust-build")), f"!cancelled() && {build} && needs.watch-build.outputs.result != 'ok'")
         self.assertEqual(self.cond(self.job("web")), f"!cancelled() && {web} && needs.watch-web.outputs.result != 'ok'")
         # unset or `off`: no routing job, so no MacBook job and no watcher
@@ -147,7 +211,7 @@ class Wired(unittest.TestCase):
 
     def test_only_the_two_merge_queue_twins_run_on_the_macbook(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        names = re.findall(r"^  ([a-z-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)
+        names = re.findall(r"^  ([a-z0-9-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)
         self.assertLessEqual(set(self.MAC) | set(self.GATE_NEEDS), set(names))
         for name in names:
             job = self.job(name)
@@ -190,7 +254,7 @@ class Wired(unittest.TestCase):
 
     def test_the_gate_never_waits_for_the_macbook(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        names = re.findall(r"^  ([a-z-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)
+        names = re.findall(r"^  ([a-z0-9-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)
         needs = {name: "".join(re.findall(r"^    needs: (.*)$", self.job(name), re.M)) for name in names}
         self.assertEqual(needs["gate"], "[%s]" % ", ".join(self.GATE_NEEDS))
         # a job the MacBook does not pick up stays queued for 24 hours: nothing may need one, so nothing the gate needs can
@@ -199,22 +263,99 @@ class Wired(unittest.TestCase):
         self.assertIn("&& needs.watch-build.outputs.result != 'ok'", self.cond(self.job("rust-build")))
         self.assertIn("&& needs.watch-web.outputs.result != 'ok'", self.cond(self.job("web")))
         self.assertEqual(self.cond(self.job("rust-test")),
-                         "${{ !cancelled() && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok') }}")
+                         "${{ !cancelled() && needs.changes.outputs.queued != 'true'"
+                         " && (needs.rust-build.result == 'success' || needs.watch-build.outputs.result == 'ok') }}")
+
+    def test_main_runs_only_the_jobs_that_save_a_cache_after_its_queue_run_passed(self):
+        changes = self.job("changes")
+        for out in ("tested", "queued", "web_repeat"):
+            self.assertIn(f"\n      {out}: ${{{{ steps.queued.outputs.{out} }}}}\n", changes)
+        queued = next(s for s in self.steps(changes) if s.startswith("id: queued"))
+        self.assertIn("if: github.event_name == 'push'\n", queued)
+        # `queued`: the queue's gate passed for this very commit; `web_repeat`: that, and no Playwright version change
+        self.assertIn('echo "queued=$ok" >> "$GITHUB_OUTPUT"', queued)
+        self.assertIn("web_repeat=false\n", queued)
+        self.assertIn('if [ "$ok" = true ] && git diff --quiet "$BEFORE" "$SHA" -- \'*pnpm-lock.yaml\'; then web_repeat=true; fi',
+                      queued)
+        self.assertIn('echo "web_repeat=$web_repeat" >> "$GITHUB_OUTPUT"', queued)
+        # the jobs that save main's caches keep their rule: they run unless `tested` (keys unchanged and caches built)
+        for name in ("rust-build", "app"):
+            self.assertIn("needs.changes.outputs.tested != 'true'", self.cond(self.job(name)), name)
+            self.assertNotIn("queued", self.cond(self.job(name)), name)
+        self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", self.job("rust-build"))
+        self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", self.job("app"))
+        self.assertIn("changes", re.search(r"^    needs: (.*)$", self.job("rust-test"), re.M).group(1))
+        # on a push: the tests may be skipped after the queue's pass, web only when it also saves no browsers
+        push = {"route": "skipped", "watch-build": "skipped", "watch-web": "skipped"}
+        self.assertTrue(self.gate({**push, "rust-test": "skipped", "web": "skipped"}, event="push", tested="false",
+                                  queued="true", web_repeat="true"))
+        self.assertFalse(self.gate({**push, "web": "skipped"}, event="push", tested="false", queued="true", web_repeat="false"))
+        self.assertTrue(self.gate({**push, "rust-test": "skipped"}, event="push", tested="false", queued="true", web_repeat="false"))
+        for job in ("rust-build", "app"):
+            self.assertFalse(self.gate({**push, job: "skipped"}, event="push", tested="false", queued="true", web_repeat="true"), job)
+        # a commit the queue did not pass (a bypass), and any other event: every job as before
+        self.assertFalse(self.gate({**push, "rust-test": "skipped"}, event="push", queued="false", web_repeat="false"))
+        for event in ("merge_group", "pull_request"):
+            self.assertFalse(self.gate({**push, "rust-test": "skipped"}, event=event, queued="true", web_repeat="true"), event)
+            self.assertFalse(self.gate({**push, "web": "skipped"}, event=event, queued="true", web_repeat="true"), event)
+
+    def run_gate(self, needs, event):
+        """The gate step's own script over a whole `needs` context. True when the gate passes."""
+        script = "\n".join(l[10:] for l in self.job("gate").split("        run: |\n", 1)[1].splitlines())
+        r = subprocess.run(["bash", "-eo", "pipefail", "-c", script], capture_output=True, text=True, timeout=30,
+                           env={"PATH": os.environ["PATH"], "RESULTS": json.dumps(needs), "EVENT": event})
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        return r.returncode == 0
+
+    # The `needs` that gate logged in merge-queue runs that a missing runner failed (gh run view --log of the gate job),
+    # as logged. A job that got no runner reads `abandoned`; in 46454093560 rust-test's partition 1 failed after 10
+    # steps and partition 2 got no runner, and the matrix's result is `abandoned` all the same.
+    REAL_NEEDS = {
+        46624122153: '{"lint":{"result":"success","outputs":{}},"changes":{"result":"success","outputs":{"web":"true","ready":"true","app":"false","docs_only":"false","web_only":"false"}},"rust-build":{"result":"abandoned","outputs":{}},"rust-test":{"result":"skipped","outputs":{}},"app":{"result":"skipped","outputs":{}},"web":{"result":"success","outputs":{}}}',
+        46618481228: '{"lint":{"result":"success","outputs":{}},"changes":{"result":"success","outputs":{"app":"false","docs_only":"false","web_only":"false","web":"true","ready":"true"}},"rust-build":{"result":"success","outputs":{}},"rust-test":{"result":"abandoned","outputs":{}},"app":{"result":"skipped","outputs":{}},"web":{"result":"success","outputs":{}}}',
+        46508749542: '{"lint":{"result":"success","outputs":{}},"changes":{"result":"success","outputs":{"app":"true","docs_only":"false","web_only":"false","web":"true","ready":"true"}},"rust-build":{"result":"success","outputs":{}},"rust-test":{"result":"abandoned","outputs":{}},"app":{"result":"abandoned","outputs":{}},"web":{"result":"success","outputs":{}}}',
+        46490752404: '{"lint":{"result":"success","outputs":{}},"changes":{"result":"success","outputs":{"app":"false","docs_only":"false","web_only":"false","web":"true","ready":"true"}},"rust-build":{"result":"success","outputs":{}},"rust-test":{"result":"abandoned","outputs":{}},"app":{"result":"skipped","outputs":{}},"web":{"result":"abandoned","outputs":{}}}',
+        46487561701: '{"lint":{"result":"success","outputs":{}},"changes":{"result":"success","outputs":{"app":"false","docs_only":"false","web_only":"false","web":"true","ready":"true"}},"rust-build":{"result":"success","outputs":{}},"rust-test":{"result":"abandoned","outputs":{}},"app":{"result":"skipped","outputs":{}},"web":{"result":"success","outputs":{}}}',
+        46481422165: '{"lint":{"result":"success","outputs":{}},"changes":{"result":"success","outputs":{"app":"true","docs_only":"false","web_only":"false","web":"true","ready":"true"}},"rust-build":{"result":"success","outputs":{}},"rust-test":{"result":"abandoned","outputs":{}},"app":{"result":"success","outputs":{}},"web":{"result":"success","outputs":{}}}',
+        46454093560: '{"lint":{"result":"success","outputs":{}},"changes":{"result":"success","outputs":{"ready":"true","app":"true","docs_only":"false","web_only":"false","web":"true"}},"rust-build":{"result":"success","outputs":{}},"rust-test":{"result":"abandoned","outputs":{}},"app":{"result":"abandoned","outputs":{}},"web":{"result":"success","outputs":{}}}',
+    }
+
+    def test_the_gate_repairs_the_real_runs_that_a_missing_runner_failed(self):
+        slot = {name: s for name, (s, _) in self.RETRY.items()}
+        for run, logged in self.REAL_NEEDS.items():
+            real = json.loads(logged)
+            # the jobs that did not exist then: skipped, as when no judge runs
+            needs = {name: real.get(name, {"result": "skipped", "outputs": {}}) for name in self.GATE_NEEDS}
+            self.assertFalse(self.run_gate(needs, "merge_group"), f"{run}: red without a judge, as it was")
+            gone = [name for name, n in real.items() if n["result"] == "abandoned"]
+            flags = {s: "false" for s in slot.values()}
+            for name in gone:
+                flags[slot[name]] = "true"
+                if name == "rust-build":
+                    flags["test"] = "true"
+            judged = {**needs, "runner-1": {"result": "success", "outputs": flags}}
+            for name in gone + (["rust-test"] if "rust-build" in gone else []):
+                judged[f"{name}-2"] = {"result": "success", "outputs": {}}
+            if run == 46454093560:
+                # partition 1 failed: the judge names nothing (test_ci_no_runner.py, this run's jobs), and gate stays red
+                self.assertFalse(self.run_gate({**needs, "runner-1": {"result": "success", "outputs": {
+                    s: "false" for s in slot.values()}}}, "merge_group"), run)
+                continue
+            self.assertTrue(self.run_gate(judged, "merge_group"), f"{run}: green through its copies")
+            for name in gone:
+                self.assertFalse(self.run_gate({**judged, f"{name}-2": {"result": "abandoned", "outputs": {}}}, "merge_group"),
+                                 f"{run}: {name}-2 abandoned and no third try")
 
     def gate(self, results=(), event="merge_group", **changes):
         """The gate step's own script over a `needs` context: every job passed, but for `results` (a job's result, or
         a watcher's result and output) and `changes` (outputs of the `changes` job). True when the gate passes."""
-        script = "\n".join(l[10:] for l in self.job("gate").split("        run: |\n", 1)[1].splitlines())
         needs = {name: {"result": "success", "outputs": {}} for name in self.GATE_NEEDS}
         needs["changes"]["outputs"] = {"app": "true", "docs_only": "false", "web_only": "false", "web": "true",
                                        "ready": "true", "tested": "", **changes}
         for name, result in dict(results).items():
             result, output = result if isinstance(result, tuple) else (result, None)
-            needs[name] = {"result": result, "outputs": {"result": output} if output else {}}
-        r = subprocess.run(["bash", "-eo", "pipefail", "-c", script], capture_output=True, text=True, timeout=30,
-                           env={"PATH": os.environ["PATH"], "RESULTS": json.dumps(needs), "EVENT": event})
-        self.assertIn(r.returncode, (0, 1), r.stderr)
-        return r.returncode == 0
+            needs[name] = {"result": result, "outputs": output if isinstance(output, dict) else {"result": output} if output else {}}
+        return self.run_gate(needs, event)
 
     def test_the_gate_takes_a_macbook_result_only_from_its_watcher(self):
         off = {"route": "skipped", "watch-build": "skipped", "watch-web": "skipped"}
@@ -246,6 +387,42 @@ class Wired(unittest.TestCase):
         self.assertFalse(self.gate({"watch-web": fallback, "web": "failure"}))
         for result in ("failure", "cancelled", "skipped"):
             self.assertFalse(self.gate({"watch-build": ok, "rust-build": "skipped", "rust-test": result}), result)
+
+    def test_the_gate_passes_a_job_that_got_no_runner_only_on_its_green_copy(self):
+        def judged(**flags):
+            return ("success", {"build": "false", "app": "false", "web": "false", "test": "false", **flags})
+        for base, (slot, _) in self.RETRY.items():
+            # what `needs` says of a job that got no runner (abandoned), and what a cancel says
+            for gone in ("abandoned", "cancelled"):
+                self.assertTrue(self.gate({base: gone, "runner-1": judged(**{slot: "true"})}), f"{base} {gone}")
+                self.assertFalse(self.gate({base: gone}), f"{base} {gone} without a judge")
+            first = {base: "cancelled", "runner-1": judged(**{slot: "true"})}
+            self.assertTrue(self.gate(first), base)
+            # the copy must pass: failed, cancelled or skipped is red
+            for result in ("failure", "cancelled", "skipped"):
+                self.assertFalse(self.gate({**first, f"{base}-2": result}), f"{base}-2 {result}")
+            # the third try, only when the second judge also saw no runner
+            second = {**first, f"{base}-2": "cancelled", "runner-2": judged(**{slot: "true"})}
+            self.assertTrue(self.gate(second), base)
+            self.assertFalse(self.gate({**second, "runner-2": judged()}), base)
+            for result in ("failure", "cancelled", "skipped"):
+                self.assertFalse(self.gate({**second, f"{base}-3": result}), f"{base}-3 {result}")
+            # without the judge's word for this very job, a cancel is red as before
+            self.assertFalse(self.gate({base: "cancelled"}), base)
+            self.assertFalse(self.gate({base: "cancelled", "runner-1": judged()}), base)
+            other = next(s for s, _ in self.RETRY.values() if s != slot)
+            self.assertFalse(self.gate({base: "cancelled", "runner-1": judged(**{other: "true"})}), base)
+            # a job that failed (it ran steps) is red whatever a judge wrote: only a cancel can stand for no runner
+            self.assertFalse(self.gate({base: "failure", "runner-1": judged(**{slot: "true"})}), base)
+        # a build that got no runner skipped its tests; both pass only through their copies
+        both = {"rust-build": "cancelled", "rust-test": "skipped", "runner-1": judged(build="true", test="true")}
+        self.assertTrue(self.gate(both))
+        self.assertFalse(self.gate({**both, "rust-test-2": "skipped"}))
+        self.assertFalse(self.gate({**both, "runner-1": judged(build="true")}))
+        # the judges and the copies pass with any result: they are judged through the job they stand in for
+        for result in ("failure", "cancelled", "skipped"):
+            self.assertTrue(self.gate({name: result for name in self.GATE_NEEDS if name.startswith("runner-")
+                                       or name[-2:] in ("-2", "-3")}), result)
 
 
 class Ratchets(unittest.TestCase):

@@ -12482,6 +12482,13 @@ fn t1190_trust(folder: &str, on_yes: bool) -> String {
         " Accessing workspace:\r\n\r\n {folder}\r\n\r\n Quick safety check: Is this a project you created or one you trust?\r\n\r\n {no} No, exit\r\n {yes} Yes, I trust this folder\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n"
     )
 }
+/// The session's own folder as Claude names it (its real path).
+fn t1190_cwd(f: &Flood) -> String {
+    fs::canonicalize(&f.core.entries[&f.id].meta.cwd)
+        .unwrap()
+        .display()
+        .to_string()
+}
 fn t1190_card(f: &mut Flood) -> queue::Decision {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
@@ -12516,7 +12523,8 @@ fn t1190_owner_yes_trusts_an_unnumbered_question() {
         b"",
         "cat > got <&0 &\nwhile [ ! -f q ]; do sleep 0.05; done; cat q\nwhile [ ! -f q2 ]; do sleep 0.05; done; cat q2\n",
     );
-    fs::write(f.home.join("q"), t1190_trust("/tmp/p", false)).unwrap();
+    let cwd = t1190_cwd(&f);
+    fs::write(f.home.join("q"), t1190_trust(&cwd, false)).unwrap();
     let item = t1190_card(&mut f);
     let labels: Vec<_> = item.choices.iter().map(|c| c.label.as_str()).collect();
     assert_eq!(labels, ["No, exit", "Yes, I trust this folder"]);
@@ -12530,7 +12538,7 @@ fn t1190_owner_yes_trusts_an_unnumbered_question() {
     assert_eq!(got(&f), b"\x1b[B", "Down first, no Enter before the redraw");
     fs::write(
         f.home.join("q2"),
-        format!("\x1b[2J\x1b[H{}", t1190_trust("/tmp/p", true)),
+        format!("\x1b[2J\x1b[H{}", t1190_trust(&cwd, true)),
     )
     .unwrap();
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -12588,4 +12596,34 @@ fn t1190_an_agent_yes_is_refused() {
     let refused = f.core.agent_keys("agent", &f.id, keys, true).unwrap_err();
     assert!(refused.contains("agent_blocked"), "{refused}");
     assert_eq!(got(&f), b"");
+}
+
+/// Ticket 1190 review: a folder whose name holds the question's own heading makes the screen read as another path than
+/// the one Claude trusts. Yes is taken only for the session's own folder; anything else is refused with no key.
+#[test]
+fn t1190_a_folder_other_than_the_sessions_is_refused() {
+    let mut f = flood_script(
+        "t1190-marker",
+        b"",
+        "cat > got <&0 &\nwhile [ ! -f q ]; do sleep 0.05; done; cat q\n",
+    );
+    let cwd = f.home.join("x").join("Accessing workspace:").join("p");
+    fs::create_dir_all(&cwd).unwrap();
+    let cwd = fs::canonicalize(&cwd).unwrap();
+    f.core.entries.get_mut(&f.id).unwrap().meta.cwd = cwd.clone();
+    fs::write(
+        f.home.join("q"),
+        t1190_trust(&cwd.display().to_string(), false),
+    )
+    .unwrap();
+    let item = t1190_card(&mut f);
+    let refused = f
+        .core
+        .answer(&item.id, t1190_yes(&item), false)
+        .unwrap_err();
+    assert!(refused.contains("answer in the terminal"), "{refused}");
+    for _ in 0..5 {
+        f.core.tick().unwrap();
+    }
+    assert_eq!(got(&f), b"", "no key");
 }

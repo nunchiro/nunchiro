@@ -5,7 +5,7 @@
 // widget header and the group header name the place); the answer, risky and focus logic is the same either way.
 import { PLAIN } from '../plainText';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { answered, DENY_NOTE_MAX, dropDenyNote, setDenyNote, takesText, trustFolder, trustYes, whoOf, withNote, type Answer } from '../queue/answer';
+import { answered, DENY_NOTE_MAX, dropDenyNote, setDenyNote, takesText, trustYes, whoOf, withNote, type Answer } from '../queue/answer';
 import { asks, isRisky, optionRows, rowPlan, whatWhy, type Item } from '../tree/decisions';
 import { tEn, type OnAnswer, type T } from '../tree/DecisionLine';
 import type { Session } from '../types';
@@ -236,10 +236,11 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
   // Real-app 11-10 defect 5: a dialog (an agent's folder-trust prompt) is answered in the terminal, never "before it runs this".
   const dialog = d.kind === 'dialog';
   // Ticket 1190 (needs 230): Claude's folder-trust question is answered on this card with the screen's own two rows; the
-  // owner's click is the only Yes the core takes. The numbered form names no folder: the session's own is the one asked.
+  // owner's click is the only Yes the core takes, and only for the session's own folder: the card shows that, never a
+  // path read off the screen (a folder name can hold the screen's own headings).
   const trust = trustYes(d);
   const no = trust >= 0 ? d.choices.find((_, i) => i !== trust)?.label : undefined;
-  const folder = trust >= 0 ? (trustFolder(d.text) ?? session.cwd) : null;
+  const folder = trust >= 0 ? session.cwd : null;
   // A risky item read only from the screen is risky because the core could not match it to the agent's request.
   const screenOnly = risky && !d.text.trimStart().startsWith('{');
   const why = trust >= 0 ? t('decisions.trustWhy') : dialog ? t('decisions.dialogWhy') : screenOnly ? t('decisions.whyScreen') : asksWhy;

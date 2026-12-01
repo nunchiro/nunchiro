@@ -1146,18 +1146,29 @@ impl Sessions {
 /// How long that re-read leaves a session's screen alone after one of its requests was answered.
 impl Sessions {
     /// Ticket 1190: the owner's Yes to Claude's unnumbered folder-trust question, on `text`, the screen the card was
-    /// checked against. Only with the whole question drawn, the cursor on "No, exit" (the key Claude takes first is a
+    /// checked against, for the session's own folder only. Only with the whole question drawn, the cursor on "No, exit" (the key Claude takes first is a
     /// Down) and the window tall enough to take Yes. The card goes first; the observe pass then sends Down, re-reads the
     /// screen, and sends Enter only once the cursor shows on Yes for this same folder (`observe`, as for the core's own
     /// Home folder). Nothing is typed here, so no write can fail after the card went: a key Claude does not take is
     /// sent again by that pass, and after `OWN_GIVE_UP` the question is a card again.
     fn trust_on_screen(&mut self, item: &queue::Decision, text: &str) -> Response {
         const CHANGED: &str = "decision screen changed; refresh before answering";
+        const NOT_OWN: &str = "this is not the session's own folder; answer in the terminal";
         let folder = waiting::screen::trust_folder(text)
             .filter(|_| !waiting::screen::cut_off(text))
             .ok_or(CHANGED)?;
         if waiting::screen::trust_question(text, Path::new(&folder)) != Some(false) {
             return Err(CHANGED.into());
+        }
+        // Review of #326: the screen's path is read between two headings, so a folder name that holds one reads as
+        // another path. Yes is only for the session's own folder, the one the card shows; and only during the start.
+        let entry = self.entry(&item.session_id)?;
+        let own = |p: &Path| std::fs::canonicalize(p).ok();
+        if entry.observer.screen.started()
+            || own(Path::new(&folder)).is_none()
+            || own(Path::new(&folder)) != own(&entry.meta.cwd)
+        {
+            return Err(NOT_OWN.into());
         }
         self.queue.remove(&item.id)?;
         let o = &mut self

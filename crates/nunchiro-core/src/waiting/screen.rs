@@ -465,13 +465,15 @@ impl Screen {
         let trust = trust && live_start(text);
         let (mut choices, cursors) = Self::choices(text);
         // Ticket 1190: Claude draws its folder-trust rows unnumbered (an Ink list moved by arrows), so `choices` reads
-        // none. Its two rows are the card's choices, only while the whole question and its cursor are on the screen.
+        // none. Its two rows are the card's choices only while the whole question is on the screen with the cursor on
+        // its first row, before the start is over: the core's Yes takes nothing else, so no card offers a Yes it refuses.
         // Yes keeps `changes_settings` (trust loads the folder's own settings): every generic path still refuses it,
         // and only the owner's click takes it (`Sessions::answer_inner`, `queue::trusts_folder`).
         if choices.is_empty()
             && trust_folder(text).is_some()
             && !cut_off(text)
-            && cursor_on_yes(text, crate::queue::TRUST_YES).is_some()
+            && cursor_on_yes(text, crate::queue::TRUST_YES) == Some(false)
+            && !self.started()
         {
             choices = vec![
                 Choice {
@@ -912,6 +914,20 @@ mod tests {
 
     /// Ticket 1192: Claude's Edit diff of a test fixture that holds a start question's whole screen is no dialog, with
     /// the working footer and input box below it or with the diff's last row at the bottom; the live question still is.
+    #[test]
+    fn t1190_no_yes_choice_with_the_cursor_already_on_yes() {
+        let live = " Accessing workspace:\r\n\r\n /tmp/p\r\n\r\n Quick safety check: Is this a project you created or one you trust?\r\n\r\n   No, exit\r\n \u{276f} Yes, I trust this folder\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n";
+        let mut s = Screen::new(120, 40);
+        s.feed(live.as_bytes());
+        let d = s.detect(AgentKind::Claude).expect("a dialog");
+        assert_eq!(d.kind, Kind::Dialog);
+        assert!(
+            d.choices.is_empty(),
+            "a Yes the core would refuse on every click"
+        );
+    }
+
+    /// Ticket 1192 (below).
     #[test]
     fn t1192_a_start_question_inside_a_diff_is_no_dialog() {
         let diff = " \u{23fa} Update(crates/x/tests.rs)\n  \u{23bf}  Updated crates/x/tests.rs with 6 additions\n      4458 +   Accessing workspace:\n      4459 +   /tmp/p\n      4460 +   Quick safety check: Is this a project you created or one you trust?\n      4461 +   \u{276f} No, exit\n      4462 +     Yes, I trust this folder\n      4463 +   Enter to confirm \u{b7} Esc to cancel\n";

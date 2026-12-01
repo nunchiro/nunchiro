@@ -460,6 +460,9 @@ impl Screen {
             || normalized.contains("allow external claude.md file imports?");
         // w25-m: the same questions cut off by a short window (`cut_off`): no options to read, still the user's.
         let trust = trust || normalized.contains(CUT_OFF) || start_rows(text);
+        // Ticket 1192: only a question that is the live screen; its words inside a diff, a file view or tool output
+        // (an agent editing a test fixture) never make a dialog.
+        let trust = trust && live_start(text);
         let (mut choices, cursors) = Self::choices(text);
         // Ticket 1190: Claude draws its folder-trust rows unnumbered (an Ink list moved by arrows), so `choices` reads
         // none. Its two rows are the card's choices, only while the whole question and its cursor are on the screen.
@@ -719,6 +722,47 @@ pub fn cut_off(text: &str) -> bool {
         .contains(CUT_OFF)
 }
 
+/// The unnumbered rows of Claude's start questions (`start_rows`).
+const START_LABELS: [&str; 3] = ["No, exit", crate::queue::TRUST_YES, "Yes, add it"];
+/// Ticket 1192: a start question is the live screen only when its own rows end it: below its last block of option rows
+/// come only key-footer rows, and that block has at least two rows, one led by the cursor (Codex's `›` too). A diff row
+/// starts with its line number, so it is never an option row; an agent at work ends the screen with its own footer and
+/// input box. A question cut off by a short window ends with its hint (`cut_off`).
+fn live_start(text: &str) -> bool {
+    let text = without_focus_reports(text);
+    // A tty echoes keys typed while the question waits (an arrow, a focus report: `^[[A`) below it: input, not the
+    // agent's output.
+    let rows: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.contains("^["))
+        .collect();
+    // The hint wraps in a narrow window: its last rows, read as one.
+    if cut_off(&rows[rows.len().saturating_sub(3)..].join(" ")) {
+        return true;
+    }
+    // Claude's "Enter to confirm · Esc to cancel" (split over two rows when narrow), Codex's "enter continue · esc quit";
+    // never an agent's working footer ("esc to interrupt").
+    let footer = |l: &&str| {
+        let l = l.to_lowercase();
+        !l.contains("esc to interrupt")
+            && (l.contains("enter to confirm")
+                || l.contains("esc")
+                    && ["cancel", "exit", "quit", "enter"]
+                        .iter()
+                        .any(|w| l.contains(w)))
+    };
+    let option = |l: &&str| {
+        l.starts_with(CHOICE_MARKS) || choice_row(l).is_some() || START_LABELS.contains(l)
+    };
+    let end = rows.iter().rposition(|l| !footer(l)).map_or(0, |i| i + 1);
+    let start = rows[..end]
+        .iter()
+        .rposition(|l| !option(l))
+        .map_or(0, |i| i + 1);
+    end - start >= 2 && rows[start..end].iter().any(|l| l.starts_with(CHOICE_MARKS))
+}
+
 /// w25-s: a start question's own option rows ("No, exit" and its Yes row), each a whole row: a narrow window wraps the
 /// question past the terminal's rows and its heading scrolls off the top, while these rows stay at the bottom.
 fn start_rows(text: &str) -> bool {
@@ -865,6 +909,33 @@ pub(crate) fn choice_row(line: &str) -> Option<(&str, &str, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ticket 1192: Claude's Edit diff of a test fixture that holds a start question's whole screen is no dialog, with
+    /// the working footer and input box below it or with the diff's last row at the bottom; the live question still is.
+    #[test]
+    fn t1192_a_start_question_inside_a_diff_is_no_dialog() {
+        let diff = " \u{23fa} Update(crates/x/tests.rs)\n  \u{23bf}  Updated crates/x/tests.rs with 6 additions\n      4458 +   Accessing workspace:\n      4459 +   /tmp/p\n      4460 +   Quick safety check: Is this a project you created or one you trust?\n      4461 +   \u{276f} No, exit\n      4462 +     Yes, I trust this folder\n      4463 +   Enter to confirm \u{b7} Esc to cancel\n";
+        let working = format!(
+            "{diff}\n\u{273b} Compiling\u{2026} (esc to interrupt)\n\n{rule}\n\u{276f} \n{rule}\n  \u{23f5}\u{23f5} accept edits on (shift+tab to cycle)\n",
+            rule = "\u{2500}".repeat(40)
+        );
+        for (name, screen) in [("working", working.as_str()), ("diff last", diff)] {
+            let mut s = Screen::new(120, 40);
+            s.feed(screen.replace('\n', "\r\n").as_bytes());
+            assert!(s.detect(AgentKind::Claude).is_none(), "{name}");
+        }
+        // The live question, numbered or not, still is one.
+        let live = " Accessing workspace:\r\n\r\n /tmp/p\r\n\r\n Quick safety check: Is this a project you created or one you trust?\r\n\r\n \u{276f} No, exit\r\n   Yes, I trust this folder\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n";
+        let numbered = " Do you trust this folder?\r\n \u{276f} 1. Yes, I trust this folder\r\n   2. No, exit\r\n";
+        for screen in [live, numbered] {
+            let mut s = Screen::new(120, 40);
+            s.feed(screen.as_bytes());
+            assert_eq!(
+                s.detect(AgentKind::Claude).map(|d| d.kind),
+                Some(Kind::Dialog)
+            );
+        }
+    }
 
     /// w10 item 10 (S3): a Codex approval card's text starts at its own question, never at an earlier approval's line.
     #[test]

@@ -8,7 +8,9 @@ import { icon, sidebar } from './d5b';
 
 // Claude's own folder-trust prompt (its numbered choices and footer), and one the screen shows without readable choices.
 const TRUST_FILES = ' Do you trust the files in this folder?\r\n\r\n /work/repo\r\n\r\n ❯ 1. Yes, proceed\r\n   2. No, exit\r\n\r\n Enter to confirm · Esc to exit\r\n';
-const TRUST_BARE = ' Do you trust this folder?\r\n';
+// Ticket 1192: the screen without readable choices is the question cut off by a short window (a lone question line is
+// no live dialog: it may be text an agent printed).
+const TRUST_BARE = ' Accessing workspace:\r\n   ↓ No, exit\r\n\r\n ⚠ To trust this folder, first make the\r\n window taller · Esc to cancel\r\n';
 
 async function ask(app: Page, core: Core, screen: string) {
   fakes(core);

@@ -1,13 +1,13 @@
 # Glossary
 
-- **Decision queue** (결정 대기): items waiting on the user: agent permission requests and questions, cards in a column
+- **Decision queue** (결정 대기): internal term; the UI does not show it and names the queue's place Decisions (the Decision widget). Items waiting on the user: agent permission requests and questions, cards in a column
   marked "needs decision", and items sent by integrations. Shown as decision rows on the session rows in the tree with
   the peek, and answered there or in the Decision widget (needs 95, 107; replaces the reserved rows and the strip above
   the composer of needs 26, 36, 39).
 - **Bypass permissions** (full access): a session that no permission prompt stops: Claude's `bypass permissions` mode
   and Codex's `full-access`. One English label for both agents (chip, row mark, Settings), not "YOLO mode" (look v9 B N-S3-1).
 - **Board**: the widget of task and session cards, stored in `board.toml`. Its default view is the watch view: columns
-  derived from state (Needs you, Working, Next, Done), agents place Next cards, a card click opens its detail in place
+  derived from state (Needs you, Working, To do, Done; Idle with the Show idle option), agents place To do cards, a card click opens its detail in place
   (needs 208); columns a user defines (default To do, Working, Needs decision, Review, Done; needs 154, replacing needs 43's
   four) belong to a user's own widget on the same card API.
   The code still ships the four until the needs 154 build lands (`crates/nunchiro-core/src/board/mod.rs:54`).
@@ -107,11 +107,11 @@
 - **UI language** (화면 언어): the language of the app's own window text, chosen in Settings > General > Language (`web/src/features/builtin.ts:30`; System by default, which follows macOS including its per-app language; needs 93, V2-14). Not: the language agents answer in, or terminal content; neither is translated.
 - **Side pane** (옆 패널, AGENTVIEW, needs 108, 110): the resizable pane next to the chat with tabs for the session's PTY, extra shells, the v3 browser and previews; starts closed, remembered open per session.
 - **Temporary split** (임시 분할, TERMW + PEEKSPLIT, needs 112): a widget or session dragged into the centre and shown as a split pane; per session, it stays until the user closes it (needs 114) and is not written into the Layout (배치) preset.
-- **Persistent split** (고정 분할, PEEKSPLIT amend, needs 114): a split pinned with 📌, kept in the Layout (배치) preset for all sessions.
+- **Persistent split** (고정 분할, PEEKSPLIT amend, needs 114): internal term; the UI does not show it and labels the 📌 button "Keep in layout". A split pinned with 📌, kept in the Layout (배치) preset for all sessions.
 - **Decision widget** (Decisions, 결정 위젯, DECISIONW, needs 107): the widget in the Widget library that lists pending decisions and holds the risky allow; place it anywhere, off by default in the chat area. The tree's decision rows and peek stay the primary place.
 - **Tokens** (`tokens.css`, STYLE, needs 102): the shared semantic colour roles (page, panel, text, muted, line, hover, focus ring, status hues) every screen reads; user themes map onto them.
 - **Limit mark** (ticket 31, needs 66): the "limit · resets <time>" badge on an account's cell, set when a session of that account shows its usage limit on screen. Display only, memory-only (lost on core restart); text a session merely prints can set it for its own account.
-- **Codex reset** (리셋권, reset ticket, needs 225): a ticket on a Codex account that refills its usage windows at once when used; read and used only through the user's own `codex` (Settings > Accounts & Usage, off by default). **Allow ahead** (미리 허용): the agent policy that uses one for an agent without asking when the owner's conditions hold.
+- **Codex reset** (리셋권, reset ticket, needs 225): a ticket on a Codex account that refills its usage windows at once when used; read and used only through the user's own `codex` (Settings > Accounts, "Show Codex resets", off by default). **Allow ahead** (미리 허용): the agent policy that uses one for an agent without asking when the owner's conditions hold.
 - **Kind key** (needs 118): a user-assignable key pressed after the hint key that narrows hints to one kind of target: p projects, s sessions, t tabs, l left icon-bar icons, r right icon-bar icons, w panes and splits, f files and paths, u URLs (plus o other, h hashes). A kind key is never also an alphabet key.
 - **Hint alphabet** (needs 118): the user's string of keys (WezTerm `quick_select_alphabet` style, order = priority, stored as physical codes) that hint labels are made from, shortest labels first; kind keys are removed from it automatically.
 - **Claude link card** (needs 117, ticket 73): the one-line chat card for an exact `https://claude.ai/artifact/<id>` or `/code/artifact/<uuid>` link an agent printed; "Open in browser" uses the user's browser, the page is never loaded inside Nunchiro. Not a local Artifact.

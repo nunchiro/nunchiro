@@ -56,6 +56,18 @@ class Wired(unittest.TestCase):
                        webtests, re.S).group(1).replace("\\\n", " ").split()
         self.assertEqual(pw, ["web", "scripts/dead-click.baseline", "scripts/dead-click-check.sh",
                               "scripts/overlap.baseline", "scripts/overlap-check.sh"])
+        # only the three lint-only baselines, by name: a new baseline still starts the job
+        needed = re.search(r'git diff --quiet "origin/\$BASE\.\.\.HEAD" -- (.*?); then needed=false',
+                           webtests, re.S).group(1).replace("\\\n", " ").split()
+        self.assertEqual(needed, ["web", "scripts", "tests/scenario", "':(exclude)scripts/file-sizes.baseline'",
+                                  "':(exclude)scripts/fn-sizes.baseline'", "':(exclude)scripts/test-deadlines.baseline'"])
+        # fails open: both start true and narrow only for a pull request, each in one place
+        run = [l.strip() for l in webtests.split("run: |\n", 1)[1].split("\n        env:", 1)[0].splitlines()]
+        self.assertEqual(run[:3], ["needed=true", "playwright=true", 'if [ "$EVENT" = pull_request ]; then'])
+        end = run.index("fi")
+        for flag in ("needed=false", "playwright=false"):
+            self.assertEqual(sum(l.count(flag) for l in run), 1, flag)
+            self.assertTrue(any(flag in l for l in run[3:end]), flag)
         steps = self.steps(self.job("web"))
         gated = "if: needs.changes.outputs.playwright != 'false'"
         for marker in ("id: pw", "path: ~/Library/Caches/ms-playwright", "playwright install chromium",
@@ -68,11 +80,24 @@ class Wired(unittest.TestCase):
         self.assertEqual(build, docs - 1, "the core is built directly before check-cli-docs reads it")
 
     def test_a_queue_job_first_checks_that_its_entry_still_exists(self):
-        for name in ("rust-build", "rust-test", "app", "web"):
-            first = self.steps(self.job(name))[0]
+        firsts = {name: self.steps(self.job(name))[0] for name in ("rust-build", "rust-test", "app", "web")}
+        for name, first in firsts.items():
             self.assertTrue(first.startswith("name: Stop when this queue entry is gone"), name)
-            self.assertIn("if: github.event_name == 'merge_group'", first, name)
-            self.assertIn('git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF"', first, name)
+            self.assertEqual(first, firsts["rust-build"], f"{name}: the four copies are identical")
+        first = firsts["rust-build"]
+        self.assertIn("if: github.event_name == 'merge_group'", first)
+        self.assertIn("perl -e 'alarm 60; exec @ARGV' git ls-remote --exit-code "
+                      '"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF"', first)
+        # only "no such ref" (2), seen on both tries, stops the job; any other result goes on
+        self.assertIn('[ "$rc" = 2 ] || break', first)
+        self.assertIn('if [ "$gone" = 2 ]; then', first)
+
+    def test_the_queue_checks_the_message_that_lands(self):
+        # without a restart at auto-merge, a title or body edited after the pull-request run lands as the squash message
+        step = next(s for s in self.steps(self.job("lint")) if s.startswith("name: Landing commit message"))
+        self.assertIn("if: github.event_name == 'merge_group'\n", step)
+        self.assertIn('git log -1 --format=%B > "$RUNNER_TEMP/landing-message"', step)
+        self.assertIn('scripts/check-messages.sh "$RUNNER_TEMP/landing-message"', step)
 
 
 class Ratchets(unittest.TestCase):

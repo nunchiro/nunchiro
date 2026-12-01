@@ -196,11 +196,11 @@ export function useNotifications(sessions: Session[], open: (id: string) => void
   useEffect(() => {
     const now = Date.now();
     for (const s of sessions) {
-      // Ticket 1193: WAIT_SETTLE_MS with nothing pending (working or idle) ends the wait. Elapsed is read before this pass
+      // Ticket 1193: WAIT_SETTLE_MS with no waiting item pending (working or idle; a background or stale note does not count) ends the wait. Elapsed is read before this pass
       // resets the start, so a question that ends a long quiet stretch counts that stretch.
       const w = waits.current.get(s.id);
       if (w?.workFrom != null && now - w.workFrom >= WAIT_SETTLE_MS) waits.current.delete(s.id);
-      else if (w) w.workFrom = !s.pending.length ? (w.workFrom ?? now) : null;
+      else if (w) w.workFrom = !s.pending.some((d) => WAITING.has(d.kind)) ? (w.workFrom ?? now) : null;
       for (const d of s.pending) {
         if (seen.current.has(d.id)) continue;
         // A quiet item (on screen, muted, a machine off) still opens the wait: its flaps must not ring later either.

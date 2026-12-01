@@ -237,3 +237,20 @@ test('ticket 1193 terminal_keys_end_the_wait: a question after keys typed into t
   st.push();
   await expect.poll(async () => (await calls(app, 'play_sound')).length).toBe(2);
 });
+
+test('ticket 1193 note_does_not_hold_the_settle: with a background note pending throughout, the same question asked after the settle time rings', async ({ app, core }) => {
+  const a = core.agent(core.project('agents'), 'noted-idle', 'never-created');
+  const st = await wire(app);
+  await openWindow(app, {}, core);
+  const bg = ask(a.id, 'bg1', 'Background task still running', 'background', ['hook']);
+  st.items[a.id] = [bg, ask(a.id, 'q1', QUESTION)];
+  st.push();
+  await expect.poll(async () => (await calls(app, 'play_sound')).length).toBe(1);
+  st.items[a.id] = [bg];
+  st.push();
+  await app.waitForTimeout(300);
+  await shift(app, 3_600_000);
+  st.items[a.id] = [bg, ask(a.id, 'q2', QUESTION)];
+  st.push();
+  await expect.poll(async () => (await calls(app, 'play_sound')).length).toBe(2);
+});

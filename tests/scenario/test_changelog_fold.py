@@ -118,6 +118,16 @@ class Fold(unittest.TestCase):
         self.assertEqual(self.run_fold()[0], 0)
         self.assertEqual(self.changelog(), HEAD + "## Next\n\n- Already here,\n  wrapped.\n\n" + OLD)
 
+    def test_a_released_version_is_refused(self):
+        self.put("changelog.d/one.md", "- One.\n")
+        self.commit("one", 2000)
+        before = self.changelog()
+        code, out = self.run_fold("--version", "0.1.1")
+        self.assertEqual(code, 2, out)
+        self.assertIn("0.1.1", out)
+        self.assertEqual(self.changelog(), before)
+        self.assertTrue((self.dir / "changelog.d/one.md").exists(), "the fragment stays")
+
     def test_a_bad_version_is_usage(self):
         self.assertEqual(self.run_fold("--version", "next")[0], 2)
 

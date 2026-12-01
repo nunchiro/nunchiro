@@ -10,7 +10,8 @@
 Fragments go in the order they were first committed, then by name; an uncommitted one comes last. A folded fragment is
 deleted. A fragment with a heading, a line that is neither a "- " bullet nor an indented continuation, or no bullet at
 all is refused, and then nothing is changed. A second run finds nothing to fold and changes nothing.
-Exit 0 done or nothing to do, 1 a fragment refused, 2 usage.
+A --version whose section is already in CHANGELOG.md (a released version) is refused when there is something to fold.
+Exit 0 done or nothing to do, 1 a fragment refused, 2 usage or a released version.
 """
 import re
 import subprocess
@@ -97,6 +98,10 @@ def main(argv):
     if not found and not (version and NEXT in text.splitlines()):
         print("changelog-fold: nothing to fold")
         return 0
+    if version and any(l == f"## {version}" or l.startswith(f"## {version} ") for l in text.splitlines()):
+        print(f"changelog-fold: refused --version {version}: CHANGELOG.md already has a released \"## {version}\" "
+              "section; give the new version's number", file=sys.stderr)
+        return 2
     CHANGELOG.write_text(fold(text, [l for _, rows in parsed for l in rows], version))
     for p in found:
         p.unlink()

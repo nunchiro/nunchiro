@@ -15,9 +15,14 @@ pub(crate) fn shown_as_stored(task: &str) -> Result<(), String> {
     // An allow list on top of the shared hidden set: a character must draw (`delivery::shown`) or be a line break,
     // a tab or U+FE0F (an emoji's own selector). Other variation selectors, fillers and controls draw nothing, and a
     // model reads them.
+    // U+FE0F only directly after a character that draws: a run of them, or one at the start, draws nothing.
+    let mut prev = '\n';
     let unseen = |c: char| {
-        crate::board::rights::hidden(c)
-            || !(crate::delivery::shown(c) || matches!(c, '\n' | '\t' | '\u{FE0F}'))
+        let ok = crate::delivery::shown(c)
+            || matches!(c, '\n' | '\t')
+            || (c == '\u{FE0F}' && crate::delivery::shown(prev));
+        prev = c;
+        crate::board::rights::hidden(c) || !ok
     };
     if task.chars().any(unseen) {
         return Err(

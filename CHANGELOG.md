@@ -2,6 +2,12 @@
 
 What changed for people who use Nunchiro. Newest first. Nunchiro is in development; expect breaking changes.
 
+## Next
+
+- Agents in a Nunchiro session load the artifacts skill again before they write a report or diagram, so the file
+  shows in the chat instead of a scratch folder. The nunchiro skill now names the plain shell worker
+  (`agent start --kind shell`).
+
 ## 0.1.1
 
 - Home has a daily Digest: one page, built from Nunchiro's own records, that you read once a day. Merges your rules

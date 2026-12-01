@@ -42,7 +42,7 @@ class DocsOnly(unittest.TestCase):
                               capture_output=True, text=True).returncode
 
     def test_safe_docs_skip(self):
-        self.commit("README.md", "CHANGELOG.md", "docs/product.md")
+        self.commit("README.md", "CHANGELOG.md", "docs/product.md", "changelog.d/a-change.md")
         self.assertEqual(self.detect(), 0)
 
     def test_design_book_skips(self):

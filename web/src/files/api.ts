@@ -25,11 +25,15 @@ export interface FileContent {
   hash?: string | null;
 }
 
-export const listDir = (core: CoreClient, root: string, path: string) =>
-  core.request({ op: 'files_list', root, path }).then((r) => (r as { entries: Entry[] }).entries);
+/** Integrations M1: a read of a session on another machine goes over the core's Remote path, as the Diff panel's does;
+ *  that machine's core confines it. The one write (`file_write`) is never wrapped: it stays local. */
+const on = (machine: string | undefined, request: { op: string; [k: string]: unknown }) => (machine ? { op: 'remote', machine, request } : request);
 
-export const readFile = (core: CoreClient, root: string, path: string) =>
-  core.request({ op: 'file_read', root, path }) as Promise<FileContent>;
+export const listDir = (core: CoreClient, root: string, path: string, machine?: string) =>
+  core.request(on(machine, { op: 'files_list', root, path })).then((r) => (r as { entries: Entry[] }).entries);
+
+export const readFile = (core: CoreClient, root: string, path: string, machine?: string) =>
+  core.request(on(machine, { op: 'file_read', root, path })) as Promise<FileContent>;
 
 /** The core's own limit (files/mod.rs MAX_EDIT): a larger file is not offered for editing. */
 export const MAX_EDIT = 512 * 1024;

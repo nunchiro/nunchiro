@@ -117,7 +117,7 @@
   display: block;
   width: 100%;
   border: 0;
-  background: #fff;
+  background: var(--artifact-page);
 }
 /* The iframe never matches :focus while the page inside holds it, so ArtifactFrame sets data-focus. The ring goes on the
    window surface around the frame, outside it, so it never lies over the agent's white page. Not :focus-within: the

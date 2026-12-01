@@ -123,21 +123,10 @@
   font-size: var(--fs-11);
 }
 /* v1b-33: a read scope covering the whole home. Red, not the signal orange: it widens what the widget can see. A safety
-   cue: a fixed red pair, never the theme's palette, so no theme can make it faint (round 2 security review). */
-.ps {
-  --ps-danger: #c92a2a;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .ps {
-    --ps-danger: #ff6b6b;
-  }
-}
-:root[data-theme='dark'] .ps {
-  --ps-danger: #ff6b6b;
-}
+   cue: a fixed red pair (--safety-red), never the theme's palette, so no theme can make it faint (round 2 security review). */
 .ps-danger {
   margin-top: 4px;
-  color: var(--ps-danger);
+  color: var(--safety-red);
   font-weight: 600;
 }
 /* A plugin's parts: one item per panel or command, its argv below it. */

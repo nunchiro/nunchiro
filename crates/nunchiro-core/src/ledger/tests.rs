@@ -1205,6 +1205,74 @@ fn an_automatic_blocker_that_goes_leaves_its_waiter_asking() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// Which branch is the default one in a project with no origin: the one remembered from the user's first rule for
+/// the place, else git's `init.defaultBranch`, each only while that branch exists; in doubt, whatever is checked out
+/// (so the card stays). `main` and `master` always are. A detached HEAD is no branch at all.
+#[test]
+fn the_default_branch_of_a_project_with_no_origin() {
+    let home = home("default-branch");
+    let repo = home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    let on = |remembered: Option<&str>| ops::checkout_branch(&repo, remembered);
+    let (default, working) = (
+        |b: &str| Some((b.to_string(), true)),
+        |b: &str| Some((b.to_string(), false)),
+    );
+    // trunk, and a configured default name that is no branch here (as a user's own git config may say): in doubt.
+    git(&["init", "-q", "-b", "trunk"]);
+    git(&["config", "init.defaultBranch", "absent"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    assert_eq!(on(None), default("trunk"), "nothing names the default");
+    assert_eq!(on(Some("trunk")), default("trunk"));
+    git(&["checkout", "-q", "-b", "lead-work"]);
+    assert_eq!(on(None), default("lead-work"), "in doubt: the card stays");
+    assert_eq!(on(Some("trunk")), working("lead-work"));
+    // develop remembered, beside an old master: both are default branches, the coordinator's own is not.
+    git(&["branch", "-q", "-m", "trunk", "develop"]);
+    git(&["branch", "-q", "master"]);
+    assert_eq!(on(Some("develop")), working("lead-work"));
+    git(&["checkout", "-q", "develop"]);
+    assert_eq!(on(Some("develop")), default("develop"));
+    git(&["checkout", "-q", "master"]);
+    assert_eq!(on(Some("develop")), default("master"));
+    // The remembered branch was renamed: it names nothing now, so whatever is checked out is the default.
+    git(&["checkout", "-q", "lead-work"]);
+    assert_eq!(on(Some("trunk")), default("lead-work"), "a renamed default");
+    git(&["branch", "-q", "-m", "develop", "primary"]);
+    git(&["checkout", "-q", "primary"]);
+    assert_eq!(on(Some("develop")), default("primary"));
+    // git's own configured name counts while that branch exists, after the memory.
+    git(&["config", "init.defaultBranch", "primary"]);
+    assert_eq!(on(None), default("primary"));
+    git(&["checkout", "-q", "lead-work"]);
+    assert_eq!(on(None), working("lead-work"));
+    assert_eq!(
+        on(Some("develop")),
+        default("lead-work"),
+        "a memory that names nothing is doubt"
+    );
+    // A detached HEAD is no branch: the caller's route is the card.
+    git(&["checkout", "-q", "--detach"]);
+    assert_eq!(on(None), None);
+    assert_eq!(on(Some("primary")), None);
+    // The ledger keeps the first branch it is told, in the core's home.
+    let l = Ledger::open(&home);
+    assert_eq!(l.home_branch(&repo), None);
+    l.remember_branch(&repo, "primary").unwrap();
+    l.remember_branch(&repo, "lead-work").unwrap();
+    assert_eq!(l.home_branch(&repo).as_deref(), Some("primary"));
+    let _ = std::fs::remove_dir_all(home);
+}
+
 /// The user's merge rules: reviewed task work merges into the coordinator's working branch with no card unless "Task
 /// work: ask me" is on (off by default); into the default branch only after the user's card unless "Into main: ask me"
 /// is off (on by default), and then a repository with a remote goes through a pull request, never a direct push.
@@ -1234,16 +1302,23 @@ fn task_work_merges_by_the_users_two_merge_rules() {
         "first",
     ]);
     assert_eq!(
-        ops::working_branch(&repo),
+        ops::working_branch(&repo, Some("main")),
         None,
         "main is never a working branch"
     );
     git(&["checkout", "-q", "-b", "lead-work"]);
-    assert_eq!(ops::working_branch(&repo).as_deref(), Some("lead-work"));
+    assert_eq!(
+        ops::working_branch(&repo, Some("main")).as_deref(),
+        Some("lead-work")
+    );
     git(&["checkout", "-q", "--detach"]);
-    assert_eq!(ops::working_branch(&repo), None, "no branch checked out");
+    assert_eq!(
+        ops::working_branch(&repo, Some("main")),
+        None,
+        "no branch checked out"
+    );
     git(&["checkout", "-q", "-b", "master"]);
-    assert_eq!(ops::working_branch(&repo), None);
+    assert_eq!(ops::working_branch(&repo, Some("main")), None);
     // Origin's default branch, whatever its name, is never one either.
     git(&["checkout", "-q", "-b", "trunk"]);
     git(&["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
@@ -1252,9 +1327,16 @@ fn task_work_merges_by_the_users_two_merge_rules() {
         "refs/remotes/origin/HEAD",
         "refs/remotes/origin/trunk",
     ]);
-    assert_eq!(ops::working_branch(&repo), None, "origin's default");
+    assert_eq!(
+        ops::working_branch(&repo, Some("main")),
+        None,
+        "origin's default"
+    );
     git(&["checkout", "-q", "lead-work"]);
-    assert_eq!(ops::working_branch(&repo).as_deref(), Some("lead-work"));
+    assert_eq!(
+        ops::working_branch(&repo, Some("main")).as_deref(),
+        Some("lead-work")
+    );
     // The settings: task work asks off and main asks on by default, the user's alone.
     let l = Ledger::open(&home);
     assert!(!l.place(&repo).ask_merge);
@@ -1302,9 +1384,9 @@ fn task_work_merges_by_the_users_two_merge_rules() {
         Route::Card
     );
     // The checkout as git reads it: on the working branch, then on main.
-    assert_eq!(ops::checkout_branch(&repo), work());
+    assert_eq!(ops::checkout_branch(&repo, Some("main")), work());
     git(&["checkout", "-q", "main"]);
-    assert_eq!(ops::checkout_branch(&repo), main());
+    assert_eq!(ops::checkout_branch(&repo, Some("main")), main());
     let line = Route::Merge("lead-work".into())
         .line("t1", "tax", "0123456789abcdef")
         .unwrap();

@@ -34,6 +34,23 @@ impl Ledger {
         self.change(|s| Ok(((), s.hosted.insert(place.to_path_buf()))))
     }
 
+    /// The branch the checkout of `place` was on at the user's first rule for it (`remember_branch`); `None` when
+    /// none was remembered, or the ledger does not read (the default branch is then in doubt, which keeps the card).
+    pub fn home_branch(&self, place: &Path) -> Option<String> {
+        self.read().ok()?.branches.get(place).cloned()
+    }
+
+    /// The user set a rule for `place` while its checkout was on `branch`: remembered once, never replaced.
+    pub fn remember_branch(&self, place: &Path, branch: &str) -> Result<(), String> {
+        self.change(|s| {
+            let new = !s.branches.contains_key(place);
+            if new {
+                s.branches.insert(place.to_path_buf(), branch.to_string());
+            }
+            Ok(((), new))
+        })
+    }
+
     /// The session that coordinates `place`, when the user named one.
     pub fn coordinator(&self, place: &Path) -> Option<String> {
         self.place(place).coordinator

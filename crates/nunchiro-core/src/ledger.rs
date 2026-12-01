@@ -529,6 +529,10 @@ struct Stored {
     /// never read from the repository, and no request clears it. Such a place never merges locally by the rules again.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     hosted: std::collections::BTreeSet<PathBuf>,
+    /// The branch each place's checkout was on at the user's first rule for it (`Ledger::remember_branch`): its
+    /// default branch when origin names none (`ops::default_branch`). The core's own memory, like `hosted`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    branches: std::collections::BTreeMap<PathBuf, String>,
 }
 
 /// A task as a reader gets it: the record, and what the core worked out now.
@@ -635,6 +639,7 @@ impl Ledger {
                     tasks: vec![],
                     places: Default::default(),
                     hosted: Default::default(),
+                    branches: Default::default(),
                 });
             }
             Err(e) => return Err(format!("ledger.json: {e}")),

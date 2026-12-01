@@ -647,6 +647,10 @@ struct Gaps {
 }
 impl Gaps {
     fn new(name: &str, committed: &[(&str, &str)], work: &[(&str, &str)]) -> Self {
+        Self::new_on(name, "main", committed, work)
+    }
+    /// `new`, with the project's one branch named `branch`.
+    fn new_on(name: &str, branch: &str, committed: &[(&str, &str)], work: &[(&str, &str)]) -> Self {
         let home = home::short(name);
         fs::create_dir_all(home.join("bin")).unwrap();
         let claude = home.join("bin/claude");
@@ -670,7 +674,7 @@ impl Gaps {
         let proj = home.join("proj");
         fs::create_dir_all(&proj).unwrap();
         let proj = fs::canonicalize(proj).unwrap();
-        git(&proj, &["init", "-q", "-b", "main"]);
+        git(&proj, &["init", "-q", "-b", branch]);
         fs::write(proj.join("tax.py"), "x = 1\n").unwrap();
         for (file, text) in committed {
             fs::write(proj.join(file), text).unwrap();
@@ -1012,6 +1016,46 @@ fn a_project_that_had_a_hosted_remote_keeps_the_card_once_the_host_is_gone() {
     let yes = raw(&g.home, &g.owner, answer);
     assert!(yes["Ok"].is_string() || yes["Ok"].is_object(), "{yes}");
     assert!(g.stored()["revision"].is_string() && g.stored()["into"].is_null());
+    g.end();
+}
+
+/// A default branch that is not named main or master, in a project with no origin, is still the default branch: the
+/// core remembers the branch the checkout was on at the owner's first rule for the place. Work into it follows "Into
+/// main: ask me" (the card, then the judge), never the working-branch rule; a branch the coordinator makes later is a
+/// working branch as before.
+#[test]
+fn a_default_branch_of_another_name_follows_the_into_main_rule() {
+    let g = Gaps::new_on("coord-trunk", "trunk", &[], &[]);
+    let line = |r: &Value| r["Ok"]["text"].as_str().unwrap_or_default().to_string();
+    // "Into main: ask me" on (the default): the card, whatever "Task work: ask me" says.
+    g.user("main-ask", "on");
+    let carded = g.merge();
+    assert!(carded["Ok"]["tasks"].is_array(), "{carded}");
+    assert!(g.stored().is_null(), "no no-card yes into trunk");
+    assert!(g.card().expect("no card")["owner"]["reason"].is_null());
+    // Off: the judge first; with none the card stays and says why.
+    g.user("main-ask", "off");
+    assert!(g.merge()["Ok"]["tasks"].is_array());
+    assert_eq!(g.card().expect("no card")["owner"]["reason"], "no_judge");
+    g.user("judge", "test -f tax.py");
+    let yes = line(&g.merge());
+    assert!(
+        yes.contains("No card needed") && yes.contains("into trunk"),
+        "{yes}"
+    );
+    // The coordinator's own branch is a working branch: reviewed work merges there by "Task work: ask me" (off).
+    g.user("main-ask", "on");
+    assert!(g.stored().is_null());
+    git(&g.proj, &["checkout", "-q", "-b", "lead-work"]);
+    let work = line(&g.merge());
+    assert!(
+        work.contains("No card needed") && work.contains("into lead-work"),
+        "{work}"
+    );
+    // Back on trunk, the rule for main holds again.
+    git(&g.proj, &["checkout", "-q", "trunk"]);
+    assert!(g.merge()["Ok"]["tasks"].is_array());
+    assert!(g.stored().is_null());
     g.end();
 }
 

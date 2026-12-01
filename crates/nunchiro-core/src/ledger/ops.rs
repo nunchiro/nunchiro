@@ -864,8 +864,8 @@ pub(crate) fn serve(
                 }
                 rule(p, op, text, coordinator)
             })?;
-            // The user sets a rule here: the core looks at the remotes now, and remembers one on a host.
-            seen_remotes(&ledger, place);
+            // The user sets a rule here: the core looks at the checkout now (a remote on a host, its branch).
+            owner_saw(&ledger, place);
             crate::events::tasks(place);
             let lead = lock()?.coordinator_key(place);
             // Naming a coordinator gives it every open task of the place, however the role got here (a move, an
@@ -945,6 +945,7 @@ pub(crate) fn serve(
                     ledger.set_place(place, None, None, Some(on))?
                 }
             };
+            owner_saw(&ledger, place);
             crate::events::tasks(place);
             if let Some(lead) = who.lead.as_ref() {
                 let body = if op == "way" {
@@ -1284,7 +1285,7 @@ pub(crate) fn serve(
                     } else {
                         Route::Merge(into.clone())
                     };
-                    if let Some(line) = route_line(&route, &view.task, revision) {
+                    if let Some(line) = route_line(&ledger, &route, &view.task, revision) {
                         return Ok(crate::api::Reply::Text { text: line });
                     }
                 }
@@ -1412,26 +1413,72 @@ fn head_of(project: &Path) -> Option<String> {
     .filter(|c| !c.is_empty())
 }
 
-/// The project checkout's branch, and whether it is the default one (origin's, or `main`/`master`). None for a
-/// detached HEAD or an unreadable checkout.
-pub(super) fn checkout_branch(project: &Path) -> Option<(String, bool)> {
-    let read = |args: &[&str]| {
-        crate::process::git_read(project, args, std::time::Duration::from_secs(10))
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o).trim().to_string())
-    };
-    let branch = read(&["symbolic-ref", "--quiet", "--short", "HEAD"]).filter(|b| !b.is_empty())?;
-    let default = crate::auto_pull::origin_default(project).ok();
+/// One line of git's answer about `project`; `None` when it does not read or is empty.
+fn git_line(project: &Path, args: &[&str]) -> Option<String> {
+    crate::process::git_read(project, args, std::time::Duration::from_secs(10))
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+        .filter(|l| !l.is_empty())
+}
+
+/// The branch the project's checkout is on; `None` for a detached HEAD or an unreadable checkout.
+fn current_branch(project: &Path) -> Option<String> {
+    git_line(project, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+}
+
+/// The project checkout's branch, and whether it is the default one: `main` or `master`, the one `default_branch`
+/// names, or, when that is in doubt, whatever is checked out (so the card stays). None for a detached HEAD or an
+/// unreadable checkout. `remembered`: `Ledger::home_branch`.
+pub(super) fn checkout_branch(project: &Path, remembered: Option<&str>) -> Option<(String, bool)> {
+    let branch = current_branch(project)?;
     let main = ["main", "master"].contains(&branch.as_str())
-        || default.as_deref() == Some(branch.as_str());
+        || default_branch(project, remembered).is_none_or(|d| d == branch);
     Some((branch, main))
+}
+
+/// The project's default branch by name: origin's (`origin/HEAD`) when there is one; else the branch the checkout was
+/// on at the user's first rule for the place (`remembered`, kept in the core's home); else git's `init.defaultBranch`.
+/// A remembered or configured name counts only while a local branch of that name exists: a default branch that was
+/// renamed leaves none. `None` is doubt, and a caller in doubt takes the checked-out branch for the default one.
+fn default_branch(project: &Path, remembered: Option<&str>) -> Option<String> {
+    if let Ok(origin) = crate::auto_pull::origin_default(project) {
+        return Some(origin);
+    }
+    let named = match remembered {
+        Some(branch) => branch.to_string(),
+        None => git_line(project, &["config", "--get", "init.defaultBranch"])?,
+    };
+    let local = format!("refs/heads/{named}");
+    git_line(project, &["rev-parse", "--verify", "--quiet", &local]).map(|_| named)
+}
+
+/// The user set a rule for `place`: the core looks at the checkout now. It remembers a remote on a host
+/// (`seen_remotes`) and, the first time, the branch the checkout is on (`default_branch`). Not remembered (a detached
+/// HEAD, a failed write): the default branch stays in doubt, which keeps the card, and the next rule the user sets
+/// tries again.
+fn owner_saw(ledger: &Ledger, place: &Path) {
+    seen_remotes(ledger, place);
+    if ledger.home_branch(place).is_none()
+        && let Some(branch) = current_branch(place)
+        && let Err(e) = ledger.remember_branch(place, &branch)
+    {
+        eprintln!(
+            "ledger: the branch of {} was not remembered: {e}",
+            place.display()
+        );
+    }
+}
+
+/// Whether the checkout of `place` is on its default branch, with the core's memory of it.
+fn on_default_branch(ledger: &Ledger, place: &Path) -> bool {
+    checkout_branch(place, ledger.home_branch(place).as_deref()).is_some_and(|(_, main)| main)
 }
 
 /// The project checkout's branch a coordinator may merge reviewed task work into: a named branch that is not the
 /// default one.
 #[cfg(test)]
-pub(super) fn working_branch(project: &Path) -> Option<String> {
-    checkout_branch(project)
+pub(super) fn working_branch(project: &Path, remembered: Option<&str>) -> Option<String> {
+    checkout_branch(project, remembered)
         .filter(|(_, main)| !main)
         .map(|(b, _)| b)
 }
@@ -1457,7 +1504,7 @@ fn seen_remotes(ledger: &Ledger, place: &Path) -> Remotes {
 /// Where reviewed work goes in `place`, by the user's rules (`merge_route`) and its remotes. With the card, `Some` is
 /// why the card is asked though the rules asked for none (`OwnerAsk::Merge`).
 fn route_here(ledger: &Ledger, rules: &Place, place: &Path) -> (Route, Option<&'static str>) {
-    let branch = checkout_branch(place);
+    let branch = checkout_branch(place, ledger.home_branch(place).as_deref());
     let main = branch.as_ref().is_some_and(|(_, main)| *main);
     let hosted = seen_remotes(ledger, place) == Remotes::Hosted;
     match merge_route(rules, branch, hosted) {
@@ -1488,9 +1535,9 @@ fn ruled(
     now: u64,
 ) -> Result<Ruled, String> {
     let rules = ledger.place(&task.place);
-    let into_main = checkout_branch(&task.place).is_some_and(|(_, main)| main);
+    let into_main = on_default_branch(ledger, &task.place);
     let (route, reason) = route_here(ledger, &rules, &task.place);
-    let Some(line) = route_line(&route, task, revision) else {
+    let Some(line) = route_line(ledger, &route, task, revision) else {
         return Ok(Ruled::Card { reason });
     };
     if into_main {
@@ -1550,12 +1597,11 @@ fn ruled(
 
 /// The no-card line of `route` for `task`. Into the default branch of a repository whose remotes are all folders on
 /// this Mac the merge stays local, so the line also says never to push.
-fn route_line(route: &Route, task: &Task, revision: &str) -> Option<String> {
+fn route_line(ledger: &Ledger, route: &Route, task: &Task, revision: &str) -> Option<String> {
     let line = route.line(&task.id, &task.title, revision)?;
     Some(match route {
         Route::Merge(branch)
-            if checkout_branch(&task.place).is_some_and(|(_, main)| main)
-                && remotes(&task.place) == Remotes::Local =>
+            if on_default_branch(ledger, &task.place) && remotes(&task.place) == Remotes::Local =>
         {
             format!(
                 "{line} The remote here is a folder on this Mac, no pull-request host: the merge stays local, never push {branch}."

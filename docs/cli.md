@@ -1020,8 +1020,11 @@ its room. With it set, a session of that place may start sessions on that accoun
 ### `nunchiro task merge-ask on|off`
 `nunchiro task merge-ask on|off --project DIR` (off by default) is the owner's "Task work: ask me": a merge card before
 task work merges into the coordinator's working branch. Off, `nunchiro task ask-merge <id>` on approved, committed work
-raises no card while the project's checkout is on a named branch that is not the default one (origin's, `main` or
-`master`): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
+raises no card while the project's checkout is on a named branch that is not the default one: it tells the coordinator
+to merge exactly the reviewed commit there. The default branch is origin's (`origin/HEAD`); with none, the branch the
+checkout was on when the owner first set a rule for the place (the core remembers it in its own home), else git's
+`init.defaultBranch`, each only while a branch of that name exists. `main` and `master` always count as default. When
+nothing names it, whatever is checked out counts as the default branch, so "Into main: ask me" decides. A detached HEAD always asks. A session is
 refused; the coordinator hears the change in its room. Changing this rule or "Into main: ask me" clears every no-card
 yes the old rules gave on the place's open tasks (a yes on a card stays), and a stored no-card yes is said again only
 while the rules in force still give that route (the checkout may be on another branch since).

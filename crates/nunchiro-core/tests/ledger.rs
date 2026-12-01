@@ -359,7 +359,8 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     let (builder_token, reviewer_token) = (token_of(&home, &builder), token_of(&home, &reviewer));
 
     // A Codex Reviewer is read-only by its role (its launch cannot say so): the core staffs it beside the live builder,
-    // with no extra args, and it records a verdict. A hand start of the same name is a writer, refused.
+    // and it records a verdict. Its only argument is the core's own no-MCP directive, which the launch takes out; no
+    // argument of the role or the owner is added. A hand start of the same name is a writer, refused.
     let role = json!({"name":"Codex reviewer","job":"Reviews. Edits nothing.","kind":"codex","writes":false});
     let saved = raw(
         &home,
@@ -371,7 +372,11 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         &lead,
         json!({"operation":"staff","id":"t1","text":"codex reviewer"}),
     );
-    assert_eq!(staff["Ok"]["session"]["args"], json!([]), "{staff}");
+    assert_eq!(
+        staff["Ok"]["session"]["args"],
+        json!([NO_MCP_ARG]),
+        "{staff}"
+    );
     let started = raw(
         &home,
         &lead,
@@ -505,9 +510,16 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         "{staff}"
     );
     assert_eq!(staff["Ok"]["folder"], wt.as_str());
+    // Outside Home a staffed seat names its mode, and the core's own no-MCP directive (the launch takes it out) follows.
     assert_eq!(
         staff["Ok"]["session"]["args"],
-        json!(["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"])
+        json!([
+            "--disallowedTools",
+            "Edit,Write,MultiEdit,NotebookEdit",
+            "--permission-mode",
+            "manual",
+            NO_MCP_ARG
+        ])
     );
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does: standard when none is asked, the
     // level table gives the model; before, it took the agent's own default (the strongest model).
@@ -922,7 +934,12 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         &lead,
         json!({"operation":"staff","id":docs,"text":"builder"}),
     );
-    assert_eq!(staff["Ok"]["session"]["args"], json!([]), "{staff}");
+    // Outside Home each seat names its mode and carries the core's own no-MCP directive (the launch takes it out).
+    assert_eq!(
+        staff["Ok"]["session"]["args"],
+        json!(["--permission-mode", "manual", NO_MCP_ARG]),
+        "{staff}"
+    );
     task(
         owner,
         json!({"operation":"grant","text":"edits","project":proj}),
@@ -933,7 +950,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     assert_eq!(
         staff["Ok"]["session"]["args"],
-        json!(["--permission-mode", "acceptEdits"])
+        json!(["--permission-mode", "acceptEdits", NO_MCP_ARG])
     );
     let staff = task(
         &lead,
@@ -941,7 +958,13 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     assert_eq!(
         staff["Ok"]["session"]["args"],
-        json!(["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"])
+        json!([
+            "--disallowedTools",
+            "Edit,Write,MultiEdit,NotebookEdit",
+            "--permission-mode",
+            "manual",
+            NO_MCP_ARG
+        ])
     );
     let listed = task(&lead, json!({"operation":"list"}));
     assert_eq!(

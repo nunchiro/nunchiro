@@ -48,6 +48,7 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
             no_history: false,
             account_tab: false,
             home_lock: false,
+            no_mcp: false,
             home_mode: None,
             permission_mode: None,
             starting: false,

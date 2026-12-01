@@ -682,7 +682,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       <NewBot core={core} t={t} projects={projectList.map((g) => g.project)} front={current?.project ?? null} open={open} />
       <HandBot core={core} t={t} list={wt.list} sessions={sessions} team={wt.team} open={open} />
       {palette && <Palette commands={[...commands, ...pluginCommands]} recent={recent.current.filter((id) => id !== active)} bindings={bindings} onClose={() => setPalette(false)} t={t} />}
-      {quickOpen && <QuickOpen core={core} root={filesSession?.id ?? null} bindings={bindings} onClose={() => setQuickOpen(false)} t={t} />}
+      {quickOpen && <QuickOpen core={core} root={filesSession?.id ?? null} machine={filesSession?.machine} bindings={bindings} onClose={() => setQuickOpen(false)} t={t} />}
       <PairSheet core={core} /> {/* V2.5-15 */}
       {starting && <NewSession core={core} ordered={ordered} current={current} project={starting.project} machine={starting.machine} prefer={starting.agent} go={starting.go} worktree={starting.worktree} soleProject={projectList.length === 1 ? projectList[0].project : undefined} home={team.home || undefined} bindings={bindings} onStarted={(s, background) => (background ? addTab(s.id) : openStarted(s))} onNote={setPaneNote} onClose={() => setStarting(null)} onReopen={() => void reopen()} onWorktree={wt.made} /> /* v1a-59 */}
       {stopping && byId.get(stopping.id) && (

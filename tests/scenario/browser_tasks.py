@@ -9,14 +9,14 @@ handoff (NUNCHIRO_BROWSER_TEST_OWNER, compiled out of release builds).
 Usage: browser_tasks.py <nunchiro-app (debug)> <nunchiro-cli> [results.json]
 Proves: fixture_tasks (login_read, form_fill, two_tabs), snapshot_tokens (snapshot chars <= 0.5x ego lite, findings
 section 3), snapshot_omits_password_fields, snapshot_runs_in_isolated_world, browser_adds_no_listen_port,
-browser_verb_targets_own_space_only (live: tabs), spaces_on_default_profile_share_cookies (live, ticket 264), browser_snapshot_fences_page_text (live), trusted input,
+browser_verb_targets_own_space_only (live: tabs), screenshot_png_of_page and screenshot_other_space_refused (live, scorecard B2), spaces_on_default_profile_share_cookies (live, ticket 264), browser_snapshot_fences_page_text (live), trusted input,
 huge_title_click_answers_ok and tree_value_cannot_forge_a_ref (ticket 998 L5), stable_ref_hits_same_element_or_is_refused
 (ticket 998 L9), other_space_not_held_by_slow_job, never_loading_page_answers_before_12s and
 second_verb_in_busy_space_answers_before_12s (ticket 998 L10).
 Does not prove: the owner's real handoff (WP3 builds the chip and Hand back), sites other than the fixture, visibility of the
 agent's view on screen (agent tabs are parked outside the window until the side pane shows them).
 Not named test_*.py on purpose: the AGENTS.md gate's unittest discovery must not open a window."""
-import json, os, shlex, subprocess, sys, tempfile, threading, time
+import json, os, shlex, struct, subprocess, sys, tempfile, threading, time, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import browser_site  # noqa: E402
@@ -116,6 +116,44 @@ def row_of(snapshot, words):
         if all(w in l for w in words):
             return l[1:l.index("]")]
     raise AssertionError(f"no row with {words} in:\n{snapshot}")
+
+
+def png_row(data, y):
+    """(width, height, pixels of row y as (r, g, b) tuples) of an 8-bit RGB or RGBA PNG, read with the standard library."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    i, idat, head = 8, [], None
+    while i + 8 <= len(data):
+        n, kind = struct.unpack(">I4s", data[i:i + 8])
+        if kind == b"IHDR":
+            head = struct.unpack(">IIBBBBB", data[i + 8:i + 21])
+        elif kind == b"IDAT":
+            idat.append(data[i + 8:i + 8 + n])
+        i += 12 + n
+    w, h, depth, kind, _, _, interlace = head
+    if depth != 8 or kind not in (2, 6) or interlace:
+        raise ValueError(f"PNG not read here: depth {depth}, colour type {kind}, interlace {interlace}")
+    bpp, raw = 3 if kind == 2 else 4, zlib.decompress(b"".join(idat))
+    stride, prev = w * bpp, bytearray(w * bpp)
+    for r in range(y + 1):  # each row is unfiltered against the one above it
+        at = r * (stride + 1)
+        f, line = raw[at], bytearray(raw[at + 1:at + 1 + stride])
+        if f == 2:
+            line = bytearray((v + b) & 255 for v, b in zip(line, prev))
+        elif f:
+            for x in range(stride):
+                a, b = line[x - bpp] if x >= bpp else 0, prev[x]
+                if f == 1:
+                    add = a
+                elif f == 3:
+                    add = (a + b) // 2
+                else:
+                    c = prev[x - bpp] if x >= bpp else 0
+                    pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                    add = a if pa <= pb and pa <= pc else b if pb <= pc else c
+                line[x] = (line[x] + add) & 255
+        prev = line
+    return w, h, [tuple(prev[x:x + 3]) for x in range(0, stride, bpp)]
 
 
 def main():
@@ -250,12 +288,42 @@ def main():
               and stale[0] != 0 and "ref_stale" in stale[1] and moved[0] != 0 and log(after) == "log:",
               f"after shift: {log(steps[2][1])}; replaced: {stale[1].strip()[:70]}; new page: {moved[1].strip()[:70]}, {log(after)}")
 
+        # Scorecard B2: screenshot in the real app writes a PNG of this page as <home>/browser-shots/<space>.png (shot.rs),
+        # no other PNG appears under the home (the session's folder too), and the picture shows the page's colour block.
+        shots = os.path.realpath(os.path.join(lab.home, "browser-shots"))
+        pngs = lambda: sorted(os.path.join(os.path.realpath(d), f) for d, _, fs in os.walk(lab.home) for f in fs if f.endswith(".png"))
+        a.browser("goto", base + "/shot")
+        code, o = a.browser("screenshot")
+        said = next((l for l in o.splitlines() if l.startswith("screenshot: ")), "")
+        file = os.path.realpath(said[len("screenshot: "):].rsplit(" (", 1)[0]) if said else ""
+        shot = open(file, "rb").read() if said and os.path.isfile(file) else b""
+        try:
+            w, h, row = png_row(shot, 0)
+            w, h, row = png_row(shot, h * 3 // 10)  # inside the block (top 60% of the view)
+            seen = [row[w * k // 4] for k in (1, 2, 3)]
+        except Exception as e:  # not a PNG this script reads: the check fails with why
+            w, h, seen = 0, 0, [repr(e)]
+        want = browser_site.SHOT_RGB
+        numbers["screenshot"] = {"width": w, "height": h, "bytes": len(shot), "sampled": seen}
+        check("screenshot_png_of_page",
+              code == 0 and os.path.dirname(file) == shots and pngs() == [file] and shot[:8] == b"\x89PNG\r\n\x1a\n"
+              and w >= 200 and h >= 200 and len(shot) > 1024
+              and all(isinstance(p, tuple) and all(abs(v - t) <= 24 for v, t in zip(p, want)) for p in seen),
+              f"exit {code}, {said[:120] or o.strip()[:120]}; {w} x {h} px, {len(shot)} bytes; block pixels {seen}, "
+              f"fixture rgb{want}; PNGs under home: {[os.path.relpath(p, os.path.realpath(lab.home)) for p in pngs()]}")
+
         # A2 live: two more sessions; each gets an empty space of its own and its verbs drive only that space.
         # Ticket 264 (needs 198, threat model A7): spaces on one profile share its cookies by design, so b reads a's cookie;
         # profiles_do_not_share_cookies is the app selftest's (a second profile cannot be picked from a verb).
         a.browser("goto", base + "/cookie?set=space=agent")
         b, c = Session(lab, "b"), Session(lab, "c")
         code, b_tabs = b.browser("snapshot")
+        # Threat model A2 for screenshot: b has no tab, so its screenshot is refused; it never pictures a's tab.
+        b_code, b_shot = b.browser("screenshot")
+        check("screenshot_other_space_refused",
+              b_code != 0 and "No tab is open" in b_shot and pngs() == [file]
+              and open(file, "rb").read() == shot,
+              f"exit {b_code}: " + " ".join(b_shot.split())[:120])
         b.browser("open", base + "/cookie")
         code, b_cookie = b.browser("snapshot")
         c.browser("open", base + "/doc/c")

@@ -41,7 +41,7 @@
   background: var(--light-warn);
 }
 .sdot[data-dot='done'] {
-  box-shadow: inset 0 0 0 1.5px var(--light-done);
+  box-shadow: var(--ring-done);
 }
 .sdot[data-dot='idle'] {
   box-shadow: var(--ring-faint);

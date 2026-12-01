@@ -72,7 +72,7 @@
 .face[data-you] {
   outline: 1.5px solid var(--light-you);
   outline-offset: 2px;
-  box-shadow: 0 0 14px 2px color-mix(in srgb, var(--you-glow) 45%, transparent);
+  box-shadow: var(--glow-face-you);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) .face svg {

@@ -3,23 +3,10 @@
 # themes/derive.ts builds a theme's roles from its colours (white, black, the glass highlight);
 # themes/nunchiro.ts writes the two bundled themes' palettes; themes/ghostty.ts, themes/catalog parse and list palettes;
 # settings/theme/ImportTheme.tsx shows a sample Ghostty theme file as its textarea placeholder (text the user pastes, not a style).
-sh approval/sheet.css 1
 hex book-tokens.css 44
 col book-tokens.css 33
-sh bots/bots.css 1
-fs chat/decision-card.css 1
-sh chat/decision-card.css 1
-rad chrome.css 1
-sh chrome.css 1
-sh layout.css 1
-sh light-glass.css 1
-sh settings/shell/shell.css 2
 hex settings/theme/ImportTheme.tsx 2
-sh styles.css 5
 hex themes/catalog/catalog.gen.ts 12
 hex themes/derive.ts 4
 hex themes/ghostty.ts 18
 hex themes/nunchiro.ts 12
-sh tree/done.css 1
-rad tree/tree.css 1
-sh tree/tree.css 1

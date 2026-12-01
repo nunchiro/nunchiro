@@ -608,6 +608,18 @@ impl Sessions {
         )
     }
 
+    /// The words a restart of `id` (fast mode, a model switch) starts its agent with, as `restart_resumed` builds them.
+    #[cfg(test)]
+    pub(super) fn restart_words(&self, id: &str, cwd: &Path) -> Result<Vec<String>, String> {
+        let args = self
+            .entries
+            .get(id)
+            .and_then(|e| e.args.clone())
+            .unwrap_or_default();
+        let r = self.restart_permission(id, args, vec![], None, cwd)?;
+        Ok([r.permission, r.approved, r.args].concat())
+    }
+
     /// What a restart starts with: Codex keeps its arguments and what its permission added (ticket 362; it has no live
     /// mode). Claude (round 5, fail closed): its arguments and the approved ones without any permission flag, and one
     /// `--permission-mode` for the mode it is in now; refused, before anything stops, when that mode is not known.
@@ -650,6 +662,15 @@ impl Sessions {
             account.map(|(folder, _)| folder.as_path()),
             cwd,
         );
+        // An internal session restarts with no MCP server of the owner's again (`Session::no_mcp`).
+        let mut permission = permission;
+        if entry.meta.no_mcp {
+            let config = account.map(|(folder, _)| folder.as_path());
+            permission.extend(crate::agent_permission::no_mcp_args(
+                AgentKind::Claude,
+                config,
+            ));
+        }
         Ok(RestartLaunch {
             args: without_model(&without_permission_flags(&args)),
             approved: without_permission_flags(&approved),
@@ -663,6 +684,26 @@ impl Sessions {
     /// recorded launch: the same arguments and permission arguments, the approved command and account read again, its
     /// token origin, hook choice and start commit. Every check that can refuse runs before the agent is stopped; `start`
     /// keeps its own checks before the spawn. `modes`: a Claude start's fast mode and ultracode (`settings`).
+    /// Q9 en-b-J7-2 (main, merged here): a Codex switch's off-lock hooks answer, only for the exact folders it read.
+    /// Ticket 1150 round 2: and its Codex's yes to the outward hook, asked off the lock too (`switch_model`); a
+    /// restart that was not asked is refused here, before the agent stops (`spawn` compares the whole question).
+    fn take_switch_hooks(&mut self, launch: &mut Launch, meta: &Session) -> Result<(), String> {
+        let read = (
+            launch.cwd.clone(),
+            meta.project.clone(),
+            meta.config_dir.clone(),
+        );
+        let (clear, asked) = (self.switch_hooks.take())
+            .filter(|(k, ..)| *k == read)
+            .map(|(_, clear, asked)| (clear, asked))
+            .unzip();
+        launch.codex_hooks_clear = clear;
+        launch.codex_asked = asked;
+        if launch.codex_asked.is_none() {
+            return Err("Codex was not asked whether it runs Nunchiro's outward-action check before this restart; switch again".into());
+        }
+        Ok(())
+    }
     pub(super) fn restart_resumed(
         &mut self,
         id: &str,
@@ -745,6 +786,7 @@ impl Sessions {
             owner_terminal: false,
             home_lock: meta.home_lock, // refused above for Claude, never set on Codex: `start` refuses it
             home_mode: None,
+            no_mcp: meta.no_mcp, // Codex keeps its flags in `permission`; Claude's are added back above
             permission,
             command,
             approved_args,
@@ -761,24 +803,8 @@ impl Sessions {
             // v1b-11 merge: the same conversation keeps its start commit (spawn prefers the prior's too).
             start_commit: meta.start_commit.clone(),
         };
-        // Q9 en-b-J7-2 (main, merged here): a Codex switch's off-lock hooks answer, only for the exact folders it read.
-        // Ticket 1150 round 2: and its Codex's yes to the outward hook, asked off the lock too (`switch_model`); a
-        // restart that was not asked is refused here, before the agent stops (`spawn` compares the whole question).
         if meta.kind == AgentKind::Codex {
-            let read = (
-                launch.cwd.clone(),
-                meta.project.clone(),
-                meta.config_dir.clone(),
-            );
-            let (clear, asked) = (self.switch_hooks.take())
-                .filter(|(k, ..)| *k == read)
-                .map(|(_, clear, asked)| (clear, asked))
-                .unzip();
-            launch.codex_hooks_clear = clear;
-            launch.codex_asked = asked;
-            if launch.codex_asked.is_none() {
-                return Err("Codex was not asked whether it runs Nunchiro's outward-action check before this restart; switch again".into());
-            }
+            self.take_switch_hooks(&mut launch, &meta)?;
         }
         // Fable re-review SHOULD b: everything `start` refuses is checked before the agent stops.
         self.start_checks(&launch)?;

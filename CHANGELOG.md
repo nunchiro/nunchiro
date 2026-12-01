@@ -2,6 +2,24 @@
 
 What changed for people who use Nunchiro. Newest first. Nunchiro is in development; expect breaking changes.
 
+## Next
+
+- The Files sidebar and file tabs now work for a session on another Mac reached over SSH. Its files are read on that
+  Mac and are read-only here; an HTML file shows its source. Search and Go to file say they do not reach another Mac
+  yet.
+
+## 0.1.1
+
+- Home has a daily Digest: one page, built from Nunchiro's own records, that you read once a day. Merges your rules
+  allowed, reviews, scheduled runs and your assistant's latest words are lines there. Cards stay only for what cannot
+  be undone, goes outside, or changes what you allowed.
+- A long message typed to an agent that reads slowly now arrives in full.
+- A folder that holds a command able to send mail or messages can no longer be added to what a session may use
+  without asking.
+- A command sent while the background service restarts runs on the new service instead of being lost.
+- A webhook request that a trigger refuses now gets its whole answer.
+- New text in this version is in English only. The other languages follow before the public release.
+
 ## 0.1.0
 
 The first pre-release of Nunchiro, a Mac app for working with coding agents. Expect breaking changes between versions.

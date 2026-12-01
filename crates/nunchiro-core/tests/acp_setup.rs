@@ -124,6 +124,16 @@ impl Core {
         args.extend(modes.iter().map(|m| m.to_string()));
         json!({"name":name,"command":"/usr/bin/python3","args":args,"env":env})
     }
+    /// For a failed assert on a check: its reply, what the fake agent read and wrote at its start, and the core's log.
+    fn check_evidence(&self, reply: &Value) -> String {
+        let read = |path: PathBuf| fs::read_to_string(path).unwrap_or_else(|e| format!("<{e}>"));
+        format!(
+            "reply {reply}\nagent log: {}\nagent info: {}\ncore log: {}",
+            read(self.log.clone()),
+            read(PathBuf::from(format!("{}.info", self.log.display()))),
+            read(self.home.join("core.log"))
+        )
+    }
     fn status(&self, name: &str) -> Value {
         self.ok(json!({"op":"acp_agent_status","name":name}))["view"].clone()
     }
@@ -570,7 +580,8 @@ fn acp_check_hang_is_killed_at_the_cap_and_claude_is_refused() {
     let took = began.elapsed();
     assert!(
         took >= Duration::from_secs(4) && took < Duration::from_secs(8),
-        "{took:?}"
+        "{took:?}: {}",
+        core.check_evidence(&reply)
     );
     assert!(
         reply["acp_v1_ms"].is_null() && reply["signed_in"].is_null(),

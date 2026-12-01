@@ -12,9 +12,9 @@ sh chat/decision-card.css 1
 rad chrome.css 1
 sh chrome.css 1
 sh layout.css 1
-sh light-glass.css 2
+sh light-glass.css 1
 hex sandbox/sandbox.css 1
-sh settings/shell/shell.css 3
+sh settings/shell/shell.css 2
 hex settings/theme/ImportTheme.tsx 2
 sh styles.css 5
 hex themes/catalog/catalog.gen.ts 12
@@ -23,4 +23,4 @@ hex themes/ghostty.ts 18
 hex themes/nunchiro.ts 12
 sh tree/done.css 1
 rad tree/tree.css 1
-sh tree/tree.css 2
+sh tree/tree.css 1

@@ -68,6 +68,7 @@ function Browse({ core, t, list, install }: Pick<PageContext, 'core' | 't'> & { 
     <Sec id="h-plugins-browse" className="plg-browse" title={t('plugins.browse.title')} lede={t('plugins.browse.lede')}>
       <ErrorLine t={t} error={error ? rawError(error) : ''} />
       {!catalog && !error && <p className="sds">{t('plugins.browse.loading')}</p>}
+      {catalog?.length === 0 && <p className="sds">{t('plugins.browse.none')}</p>}
       {catalog?.map((e) => {
         const have = list?.find((p) => p.id === e.id);
         const installed = !!have && have.plugin?.version === e.version;

@@ -10,7 +10,9 @@ sandbox with `$NUNCHIRO_CACHE` as its own cache (the only place it may write; `$
 reach the network, list exact host names in `network` in `widget.toml`; every other host is blocked. Runtimes that
 start children with `posix_spawn` fail; plain `/bin/sh` scripts work. Set `interval` (seconds, at least 10) if it should
 refresh. Never run `nunchiro widget allow`: only the user approves, in the window or their own terminal, and any later
-edit asks them again. Tell the user the widget is ready to allow.
+edit asks them again. Script widgets run only while the user has `script_widgets` on in settings.json (off until a
+security review; a run says `script widgets are off`); never turn it on yourself. Tell the user the widget is ready
+to allow.
 
 A web widget (only when the user asks for a page rather than command output, and only once they have turned on
 `web_widgets` in settings.json) is a folder with `kind = "web"` and `entry = "index.html"` in `widget.toml`: one

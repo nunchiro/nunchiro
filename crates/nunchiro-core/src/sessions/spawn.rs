@@ -635,6 +635,7 @@ impl Sessions {
             // v2-5b; a start with hook injection off has no hooks either (bot memory reads this to fail closed).
             without_hooks: (without_hooks || self.settings.disable_hook_injection)
                 && start.kind != AgentKind::Shell,
+            no_mcp: false,                  // `start` sets it from the launch
             home_lock: home_mode.is_some(), // ticket 1002
             home_mode: home_mode.map(|m| crate::home_lock::name(m).to_string()),
             no_history,

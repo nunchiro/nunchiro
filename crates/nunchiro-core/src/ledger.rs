@@ -30,10 +30,8 @@ pub(crate) use writers::{
 };
 mod lines;
 pub use lines::lines;
-#[cfg(test)]
-pub(crate) use staff::seat_args;
 pub use staff::seat_up;
-pub(crate) use staff::{reviewer_kind, staff_plan};
+pub(crate) use staff::{reviewer_kind, seat_args, staff_plan};
 
 const FILE_MAX: u64 = 4 << 20;
 const OPEN_MAX: usize = 200;

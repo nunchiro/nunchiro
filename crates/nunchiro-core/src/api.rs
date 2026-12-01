@@ -271,6 +271,11 @@ pub struct Session {
     /// Ticket 1002 lane 1 (Fable review R5): the lock's mode this run started in (`home_lock::name`); absent when not locked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_mode: Option<String>,
+    /// The core started this session on its own (`NO_MCP_ARG`, or a side chat outside Home), so it has no MCP server of
+    /// the owner's and, for Codex, the Ask mode; a resume, a restart and a turnover start it the same way. Set by the
+    /// core at spawn, never taken from a request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_mcp: bool,
     // CHAT-PERMCHIP: Claude's permission mode as its footer shows it; set per snapshot, omitted when unknown.
     // Ticket 991 (B6 chip): for Codex, the mode it was started in (`ran_mode`: own, ask, auto, full-access).
     #[serde(default, skip_serializing_if = "Option::is_none")]

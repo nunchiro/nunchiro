@@ -13,6 +13,7 @@ impl Sessions {
         let start_resume_cwd = prior.map(|e| e.meta.cwd.clone()).filter(|cwd| cwd.is_dir());
         let resume_config = prior.map(|e| e.meta.config_dir.clone()); // v2-2b
         let ran_mode = prior.and_then(|e| e.meta.ran_mode.clone());
+        let no_mcp = prior.is_some_and(|e| e.meta.no_mcp); // a resume keeps it, as `home_lock`
         let home_lock = prior
             .into_iter()
             .chain(side_parent(&start).and_then(|p| self.entries.get(&p)))
@@ -47,6 +48,7 @@ impl Sessions {
             owner_terminal: false,
             home_lock,
             home_mode: None,
+            no_mcp,
             permission: vec![],
             ran_mode,
             command: None,
@@ -211,6 +213,8 @@ impl Sessions {
         }
         // Look 11-17 v3 P5: a resume knows its mode before Claude draws its footer.
         self.entry(&session.id)?.meta.ran_mode = launch.ran_mode.clone();
+        // Kept on the row, so a resume, a restart and a turnover start it with no MCP server again.
+        self.entry(&session.id)?.meta.no_mcp = launch.no_mcp;
         // Ticket 991 (B6 chip): Codex draws no footer to read it from again, so it is stored now.
         if launch.start.kind == AgentKind::Codex && launch.ran_mode.is_some() {
             if let Err(e) = self.save() {

@@ -92,6 +92,9 @@ pub struct Launch {
     pub(super) home_lock: bool,
     /// Ticket 1002 lane 1: the lock's mode for this start (`home_lock::effective`), set by `prepare`; the hook gets it.
     pub(super) home_mode: Option<crate::home_lock::Mode>,
+    /// Started with no MCP server of the owner's (`Session::no_mcp`): asked by `NO_MCP_ARG`, or kept from the session a
+    /// resume or restart continues; `prepare` settles it and `spawn` records it.
+    pub(super) no_mcp: bool,
     pub(super) permission: Vec<String>,
     /// Look 11-17 N2: the mode a resumed Claude row last showed (`Session::ran_mode`).
     pub(super) ran_mode: Option<String>,
@@ -208,7 +211,8 @@ impl Launch {
         // known. In the permission, not the arguments: a plain Codex start keeps Nunchiro's hooks (`spawn`).
         let asked = self.start.args.len();
         self.start.args.retain(|arg| arg != crate::api::NO_MCP_ARG);
-        let no_mcp = self.start.args.len() != asked;
+        // Or kept from the session this resume or restart continues (`Sessions::launch`).
+        self.no_mcp |= self.start.args.len() != asked;
         if self.start.args.iter().any(|arg| arg == SIDE_CHAT_ARG) {
             let expected = match self.start.kind {
                 AgentKind::Claude => ["--permission-mode", "plan", SIDE_CHAT_ARG],
@@ -467,6 +471,8 @@ impl Launch {
                 .flatten()
                 .map(String::from);
         } else if self.owner
+            // An internal Codex session keeps the Ask mode below, also when the owner resumes it.
+            && !(self.no_mcp && self.start.kind == AgentKind::Codex)
             && let Some(agent) = crate::agent_permission::agent_key(self.start.kind)
         {
             let stored = self
@@ -505,12 +511,14 @@ impl Launch {
         // A side chat outside Home and every launch that asked start with no MCP server of the owner's (review findings
         // #88, #160). A Home seat's lock decides its own: the deny list and its hook (owner decision E1).
         let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
-        if (no_mcp || side) && !self.home_lock {
+        let asked_mode = self.no_mcp;
+        self.no_mcp = (self.no_mcp || side) && !self.home_lock;
+        if self.no_mcp {
             let config = self.config.as_ref().map(|(_, folder)| folder.as_path());
             let off = crate::agent_permission::no_mcp_args(self.start.kind, config);
             self.permission.extend(off);
             // In the permission, not the arguments, as above: a Codex seat the core staffs states its mode here.
-            if no_mcp && self.start.kind == AgentKind::Codex {
+            if asked_mode && self.start.kind == AgentKind::Codex {
                 let stated = [
                     &self.permission[..],
                     &self.approved_args[..],
@@ -518,6 +526,9 @@ impl Launch {
                 ]
                 .concat();
                 let mode = crate::agent_permission::internal_codex_mode(&stated);
+                if !mode.is_empty() {
+                    self.ran_mode = Some("ask".into()); // the chip names the mode it starts in (ticket 991)
+                }
                 self.permission.extend(mode);
             }
         }

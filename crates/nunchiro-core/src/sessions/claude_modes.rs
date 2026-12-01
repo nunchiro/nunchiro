@@ -608,6 +608,18 @@ impl Sessions {
         )
     }
 
+    /// The words a restart of `id` (fast mode, a model switch) starts its agent with, as `restart_resumed` builds them.
+    #[cfg(test)]
+    pub(super) fn restart_words(&self, id: &str, cwd: &Path) -> Result<Vec<String>, String> {
+        let args = self
+            .entries
+            .get(id)
+            .and_then(|e| e.args.clone())
+            .unwrap_or_default();
+        let r = self.restart_permission(id, args, vec![], None, cwd)?;
+        Ok([r.permission, r.approved, r.args].concat())
+    }
+
     /// What a restart starts with: Codex keeps its arguments and what its permission added (ticket 362; it has no live
     /// mode). Claude (round 5, fail closed): its arguments and the approved ones without any permission flag, and one
     /// `--permission-mode` for the mode it is in now; refused, before anything stops, when that mode is not known.
@@ -650,6 +662,15 @@ impl Sessions {
             account.map(|(folder, _)| folder.as_path()),
             cwd,
         );
+        // An internal session restarts with no MCP server of the owner's again (`Session::no_mcp`).
+        let mut permission = permission;
+        if entry.meta.no_mcp {
+            let config = account.map(|(folder, _)| folder.as_path());
+            permission.extend(crate::agent_permission::no_mcp_args(
+                AgentKind::Claude,
+                config,
+            ));
+        }
         Ok(RestartLaunch {
             args: without_model(&without_permission_flags(&args)),
             approved: without_permission_flags(&approved),
@@ -745,6 +766,8 @@ impl Sessions {
             owner_terminal: false,
             home_lock: meta.home_lock, // refused above for Claude, never set on Codex: `start` refuses it
             home_mode: None,
+            no_mcp: meta.no_mcp, // Codex keeps its flags in `permission`; Claude's are added back above
+
             permission,
             command,
             approved_args,

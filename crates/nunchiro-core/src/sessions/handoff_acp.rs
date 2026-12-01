@@ -243,6 +243,7 @@ impl Sessions {
             no_history: false,
             account_tab: false,
             home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
+            no_mcp: false,
             home_mode: None,
             permission_mode: None, // CHAT-PERMCHIP
             starting: false,
@@ -441,6 +442,7 @@ impl Sessions {
             no_history: false,
             account_tab: false,
             home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
+            no_mcp: false,
             home_mode: None,
             permission_mode: None, // CHAT-PERMCHIP
             starting: false,

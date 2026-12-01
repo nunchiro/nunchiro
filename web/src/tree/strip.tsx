@@ -134,6 +134,7 @@ export function useHidden(nav: RefObject<HTMLElement | null>, urgent: Session[])
   const ids = useRef<string[]>([]);
   ids.current = urgent.map((s) => s.id);
   const frame = useRef(0);
+  const shown = useRef('{}'); // what `hidden` holds, as text
   const read = useRef(() => {});
   read.current = () => {
     if (frame.current) return;
@@ -155,7 +156,11 @@ export function useHidden(nav: RefObject<HTMLElement | null>, urgent: Session[])
         if (side === 'top') s.name = nameAt(e);
         s.ids.push(id);
       }
-      setHidden((h) => (JSON.stringify(h) === JSON.stringify(out) ? h : out));
+      // Read after every draw: no state call when nothing moved, or each snapshot would draw the tree twice.
+      const text = JSON.stringify(out);
+      if (text === shown.current) return;
+      shown.current = text;
+      setHidden(out);
     });
   };
   useEffect(() => read.current());

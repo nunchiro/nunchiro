@@ -1,5 +1,5 @@
 // The composer's "+" (claude-feel-2 `.ib`): attach a file (in the app) or an image (browser build).
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ChromeIcon } from './icons';
 import { inApp, insertPaths, note } from '../images/nativeDrop';
 import { pickFiles } from '../pickFolder';
@@ -11,6 +11,11 @@ export function PlusMenu({ disabled, onFiles }: { disabled: boolean; onFiles: (f
   const t = useHtmlLangT(); // ticket 492
   const root = useRef<HTMLSpanElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const files = useRef(onFiles);
+  files.current = onFiles;
+  // One element for the composer's life: with a new `onChange` on each draw React writes the input's `type` and `name`
+  // again, and the composer is drawn on every snapshot (page-row-rework.spec.ts).
+  const picker = useMemo(() => <input ref={input} type="file" accept="image/*" multiple hidden aria-hidden tabIndex={-1} onChange={(e) => (files.current([...(e.target.files ?? [])]), (e.target.value = ''))} />, []);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   // The menu pattern of menu/ContextMenu.tsx: focus goes in on open, arrows move (wrapping), Esc closes and focus returns to +.
@@ -52,7 +57,7 @@ export function PlusMenu({ disabled, onFiles }: { disabled: boolean; onFiles: (f
           </button>
         </div>
       )}
-      <input ref={input} type="file" accept="image/*" multiple hidden aria-hidden tabIndex={-1} onChange={(e) => (onFiles([...(e.target.files ?? [])]), (e.target.value = ''))} />
+      {picker}
     </span>
   );
 }

@@ -162,6 +162,21 @@ class CiLog(UtcClock):
         d = s.parse_deploys(cilog.build("", None, cilog.attempts(listed, lambda run_id, n: first)), datetime.date(2026, 11, 26))
         self.assertEqual((d["still_red"], d["episodes"], d["tested"]), (True, [], 3))
 
+    def test_a_main_tip_reads_its_merge_queue_run_not_the_skipped_push_run(self):
+        """A tip the queue tested: its push run skipped the Rust jobs, so its queue run (every attempt) is logged."""
+        queue = [run(B, "2026-11-26T17:00:00Z", "2026-11-26T17:50:00Z", "success", n=11, attempt=2, startedAt="2026-11-26T17:40:00Z"),
+                 run(C, "2026-11-26T18:00:00Z", "2026-11-26T18:20:00Z", "success", n=12)]  # Rust skipped (window only)
+        push = [run(B, "2026-11-26T17:51:00Z", "2026-11-26T17:53:00Z", "success", n=21),  # Rust skipped: queue-tested
+                run(C, "2026-11-26T18:21:00Z", "2026-11-26T18:23:00Z", "success", n=22),
+                run(D, "2026-11-26T19:00:00Z", "2026-11-26T19:30:00Z", "failure", n=23)]  # a bypass: the full set ran
+        ran = {11: True, 12: False, 21: False, 22: False, 23: True}
+        picked = cilog.main_runs([D, C, B], queue, push, lambda r: ran[r["databaseId"]])
+        self.assertEqual([r["databaseId"] for r in picked], [23, 11])
+        first = dict(status="completed", conclusion="failure", run_started_at="2026-11-26T17:00:00Z", updated_at="2026-11-26T17:20:00Z")
+        text = cilog.build("", None, cilog.attempts(picked, lambda run_id, n: first))
+        self.assertEqual(text.splitlines()[1:], [f"17:00:00 testing {B}", f"17:20:00 RED {B}: Actions run 11", f"17:40:00 testing {B}",
+                                                 f"17:50:00 GREEN {B}", f"19:00:00 testing {D}", f"19:30:00 RED {D}: Actions run 23"])
+
     def test_a_revert_pull_request_names_its_culprit(self):
         reverts = [dict(createdAt="2026-11-26T17:40:00Z", body=f"This reverts commit {C}.\n\nMain CI failed on it."),
                    dict(createdAt="2026-11-26T17:45:00Z", body="A revert written by hand, naming no commit")]

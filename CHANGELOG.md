@@ -2,11 +2,22 @@
 
 What changed for people who use Nunchiro. Newest first. Nunchiro is in development; expect breaking changes.
 
-## 2026-12-01
+## Next
 
 - A session whose agent process is stopped now shows "stuck" instead of idle. A message you send to it waits and says
   it was not delivered, and goes once the agent runs again. New conversation on a stuck Lead offers to close it and
   open a new one at once, instead of after the five-minute wait.
+## 0.1.1
+
+- Home has a daily Digest: one page, built from Nunchiro's own records, that you read once a day. Merges your rules
+  allowed, reviews, scheduled runs and your assistant's latest words are lines there. Cards stay only for what cannot
+  be undone, goes outside, or changes what you allowed.
+- A long message typed to an agent that reads slowly now arrives in full.
+- A folder that holds a command able to send mail or messages can no longer be added to what a session may use
+  without asking.
+- A command sent while the background service restarts runs on the new service instead of being lost.
+- A webhook request that a trigger refuses now gets its whole answer.
+- New text in this version is in English only. The other languages follow before the public release.
 
 ## 0.1.0
 

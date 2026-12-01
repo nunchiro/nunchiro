@@ -141,8 +141,9 @@ fn from_config(home: &Path, profile: Option<&str>, cwd: &Path) -> Result<(String
     })
 }
 
-/// The trust entry that decides for `cwd`: the first of the folder, its git root and a worktree's main checkout with
-/// one. A parent folder that is no git root does not count.
+/// What Codex's `config.toml` (`top`) says of the folder `cwd`: trusted, untrusted, or (None) nothing. The first of
+/// the folder, its git root and a worktree's main repository with an entry decides; a parent folder that is no git
+/// root does not count.
 fn trust(
     top: &toml::Table,
     cwd: &Path,
@@ -187,15 +188,7 @@ pub(crate) fn listed(args: &[String], cwd: &Path, config_dir: Option<&Path>) -> 
     let (Some(home), Ok(cwd)) = (home.filter(|h| h.is_absolute()), fs::canonicalize(cwd)) else {
         return false;
     };
-    let (root, main) = git_roots(&cwd);
-    table(&home.join("config.toml")).is_ok_and(|top| {
-        trust(
-            &top.unwrap_or_default(),
-            &cwd,
-            root.as_deref(),
-            main.as_deref(),
-        ) == Ok(Some(true))
-    })
+    trusted(&cwd, &home)
 }
 
 /// The launch args choose Codex's folder (`-C`, `--cd`) or set a `projects` key (`-c`, `--config`), the value next
@@ -225,6 +218,21 @@ fn own_folder(args: &[String]) -> bool {
         }
     }
     false
+}
+
+/// Codex already trusts the folder `cwd` (a real path), by the one rule the sandbox layers read (`trust`), in the
+/// config folder `home`: a session there starts with no question about the folder. A config that is unreadable or
+/// invalid, and a folder marked untrusted or not at all, answer false.
+pub(crate) fn trusted(cwd: &Path, home: &Path) -> bool {
+    let (root, main) = git_roots(cwd);
+    table(&home.join("config.toml")).and_then(|top| {
+        trust(
+            &top.unwrap_or_default(),
+            cwd,
+            root.as_deref(),
+            main.as_deref(),
+        )
+    }) == Ok(Some(true))
 }
 
 /// Larger than any real Codex config; a bigger file is refused, not read.
@@ -279,27 +287,39 @@ fn sandbox(table: &toml::Table, at: &Path) -> Result<Option<String>, String> {
     }
 }
 
-/// The git root above `cwd` and, for a worktree (`.git` file naming `<main>/.git/worktrees/<name>`), its main repo.
-fn git_roots(cwd: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+/// The git root above `cwd` and, for a worktree, its main repo. A `.git` folder makes its folder the root. A `.git`
+/// file counts only as a verified worktree pointer (`worktree_main`); any other `.git` file gives no root at all: a
+/// file alone makes its folder no git root, and no worktree of a trusted repository.
+pub(crate) fn git_roots(cwd: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
     for dir in cwd.ancestors() {
         let git = dir.join(".git");
         let Ok(meta) = fs::symlink_metadata(&git) else {
             continue;
         };
-        let main = meta
-            .is_file()
-            .then(|| read(&git).ok().flatten())
-            .flatten()
-            .and_then(|text| {
-                let gitdir = dir.join(text.strip_prefix("gitdir:")?.trim());
-                let worktrees = gitdir.parent()?;
-                (worktrees.file_name()? == "worktrees")
-                    .then(|| worktrees.parent()?.parent().map(Path::to_path_buf))
-                    .flatten()
-            });
-        return (Some(dir.to_path_buf()), main);
+        if !meta.is_file() {
+            return (Some(dir.to_path_buf()), None);
+        }
+        return match worktree_main(dir, &git) {
+            Some(main) => (Some(dir.to_path_buf()), Some(main)),
+            None => (None, None),
+        };
     }
     (None, None)
+}
+
+/// The main repo of the worktree `dir`, whose `.git` file is `git`: the file names an entry
+/// `<main>/.git/worktrees/<name>` that is a real folder, and that entry's own `gitdir` file names this `.git` file
+/// back. Real paths on both sides, so a relative pointer is the same worktree. Codex checks the same before it reads a
+/// worktree by its main repo.
+fn worktree_main(dir: &Path, git: &Path) -> Option<PathBuf> {
+    let text = read(git).ok()??;
+    let entry = fs::canonicalize(dir.join(text.strip_prefix("gitdir:")?.trim())).ok()?;
+    let back = read(&entry.join("gitdir")).ok()??;
+    let back = fs::canonicalize(entry.join(back.trim())).ok()?;
+    let worktrees = entry.parent()?;
+    (back == fs::canonicalize(git).ok()? && worktrees.file_name()? == "worktrees")
+        .then(|| worktrees.parent()?.parent().map(Path::to_path_buf))
+        .flatten()
 }
 
 #[cfg(test)]
@@ -347,10 +367,13 @@ mod tests {
             fs::create_dir_all(self.root.join(rel).join(".git")).unwrap();
             self.root.join(rel)
         }
-        /// `rel` becomes a worktree of the repo at `main` (a `.git` file naming `<main>/.git/worktrees/<name>`).
+        /// `rel` becomes a worktree of the repo at `main` (a `.git` file naming `<main>/.git/worktrees/<name>`, and
+        /// that entry's `gitdir` file naming the `.git` file back, as git writes both).
         fn worktree(&self, main: &str, rel: &str) -> PathBuf {
             let gitdir = self.root.join(main).join(".git/worktrees/wt");
             fs::create_dir_all(&gitdir).unwrap();
+            let back = self.root.join(rel).join(".git");
+            fs::write(gitdir.join("gitdir"), format!("{}\n", back.display())).unwrap();
             self.write(
                 Path::new(rel).join(".git"),
                 &format!("gitdir: {}\n", gitdir.display()),

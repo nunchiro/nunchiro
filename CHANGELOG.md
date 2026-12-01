@@ -4,7 +4,9 @@ What changed for people who use Nunchiro. Newest first. Nunchiro is in developme
 
 ## Next
 
-- A session shows done sooner after its agent finishes.
+- The Files sidebar and file tabs now work for a session on another Mac reached over SSH. Its files are read on that
+  Mac and are read-only here; an HTML file shows its source. Search and Go to file say they do not reach another Mac
+  yet.
 
 ## 0.1.1
 

@@ -1,0 +1,1 @@
+- A session shows done sooner after its agent finishes.

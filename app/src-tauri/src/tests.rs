@@ -1440,6 +1440,45 @@ fn normal_build_identity_unchanged() {
     assert_eq!(login_label_for(OWNER_IDENTIFIER), "dev.nunchiro.app.login");
 }
 
+// A core winding down answers NOT_SERVED ("ask the next core"): boot waits for the next core's reply. NOT_SERVED_QUIT
+// (no next core) still ends it with the refusal.
+#[test]
+fn boot_waits_past_a_stopping_core_but_not_a_quitting_one() {
+    use std::io::{BufRead, BufReader, Write};
+    let dir = std::env::temp_dir().join(format!("nunchiro-ns-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("core.token"), "t").unwrap();
+    // A stand-in core: one connect per reply, each request read before it answers.
+    let serve = |replies: Vec<serde_json::Value>| {
+        let _ = std::fs::remove_file(dir.join("core.sock"));
+        let core = std::os::unix::net::UnixListener::bind(dir.join("core.sock")).unwrap();
+        std::thread::spawn(move || {
+            for reply in replies {
+                let (mut peer, _) = core.accept().unwrap();
+                BufReader::new(&peer).read_line(&mut String::new()).unwrap();
+                writeln!(peer, "{reply}").unwrap();
+            }
+        })
+    };
+    let ask = || super::core_reply_at(&dir, json!({"op": "window_auth"}), None);
+
+    let core = serve(vec![
+        json!({"Err": "core is stopping; request not served"}),
+        json!({"Ok": {"port": 7, "token": "w"}}),
+    ]);
+    let auth = super::window_auth(ask).unwrap();
+    assert_eq!(auth, json!({"port": 7, "token": "w"}));
+    core.join().unwrap();
+
+    let core = serve(vec![json!({"Err": "core is quitting; request not served"})]);
+    let (kind, why) = super::window_auth(ask).unwrap_err();
+    assert_eq!(kind, super::REFUSED);
+    assert!(why.contains("core is quitting"), "{why}");
+    core.join().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // A loaded host can run the core's whole answer and close before the app reads it; macOS then refuses the read timeout
 // (EINVAL), and the progress question read that as no answer (about 3 in 100 asks on a loaded host).
 #[test]

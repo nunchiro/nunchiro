@@ -85,24 +85,33 @@ impl Harness {
     fn unlist(&self) {
         fs::remove_file(self.home.join("codex-data/config.toml")).unwrap();
     }
-    /// A Codex seat whose folder question is drawn `late` ms after its input box, with a brief sent before the box
-    /// draws (as the core's brief to a worker seat is): the seat and the brief's row.
-    fn codex_with_an_early_brief(&self, late: Option<u64>) -> (String, Value) {
+    /// A Codex seat that draws its input box 1.5 s after its start and, with `late`, its folder question `late` ms
+    /// after the box. `more`: further fixture flags.
+    fn slow_codex(&self, late: Option<u64>, more: &[&str]) -> String {
         let late = late.map(|ms| format!("--fixture-late-question={ms}"));
         let args: Vec<&str> = [PASTE, "--fixture-slow-box"]
             .into_iter()
             .chain(late.as_deref())
+            .chain(more.iter().copied())
             .collect();
-        let id = self
-            .owner(json!({"op":"start","session":{"kind":"codex","project":self.home,"args":args}}))
+        self.owner(json!({"op":"start","session":{"kind":"codex","project":self.home,"args":args}}))
             .unwrap()["session"]["id"]
             .as_str()
             .unwrap()
-            .to_string();
-        // The core refuses a send while it has not read the seat's first output yet.
-        let sent = home::wait_until("the brief is taken", Duration::from_secs(8), || {
-            self.owner(json!({"op":"agent_prompt","id":id,"text":"the brief"}))
-        });
+            .to_string()
+    }
+    /// The answer to a request once the core takes it: it refuses a send while it has not read the seat's newest
+    /// output yet.
+    fn taken(&self, request: Value) -> Value {
+        home::wait_until("the request is taken", Duration::from_secs(8), || {
+            self.owner(request.clone())
+        })
+    }
+    /// `slow_codex` with a brief sent before the box draws (as the core's brief to a worker seat is): the seat and the
+    /// brief's row.
+    fn codex_with_an_early_brief(&self, late: Option<u64>, more: &[&str]) -> (String, Value) {
+        let id = self.slow_codex(late, more);
+        let sent = self.taken(json!({"op":"agent_prompt","id":id,"text":"the brief"}));
         (id, sent["send"].clone())
     }
     fn at_dialog(&self, id: &str) -> bool {
@@ -664,6 +673,45 @@ fn a_collapsed_paste_placeholder_holds_the_paste() {
     );
     h.until(|| h.reads(&id).iter().any(|r| r == "\r")); // v1a-24: logged after the row is delivered
     assert_eq!(h.reads(&id).iter().filter(|r| *r == "\r").count(), 1);
+    // A window's colour answer at the input box of such a seat is written as before, also before its first turn.
+    let idle = h.slow_codex(None, &[]);
+    h.until(|| h.screen(&idle).contains('›'));
+    h.owner(json!({"op":"send_text","id":idle,"text":COLOURS}))
+        .unwrap();
+    h.until(|| h.reads(&idle) == [COLOURS]);
+}
+
+/// xterm.js's answer to an agent's question for the background colour, as a window passes it on.
+const COLOURS: &str = "\x1b]11;rgb:1111/1111/1111\x07";
+
+/// The same for the other ways into the terminal while only the input box shows: a brief to a Codex with bracketed
+/// paste off (its text and its Enter are one write), an agent's keys with no card to answer (a digit, Enter), and a
+/// window's colour answer. None is written before the start is over.
+#[test]
+fn keys_a_one_write_brief_and_a_report_wait_for_a_codex_start_too() {
+    let h = Harness::new(None);
+    h.unlist();
+    let (plain, brief) = h.codex_with_an_early_brief(Some(200), &["--fixture-no-bracket"]);
+    // The question comes 3 s after the box: time for the keys and the report while only the box shows.
+    let keyed = h.slow_codex(Some(3000), &[]);
+    h.until(|| h.screen(&keyed).contains('›'));
+    let keys = ["1", "enter"]
+        .map(|key| h.taken(json!({"op":"agent_keys","id":keyed,"keys":[key]}))["send"].clone());
+    h.owner(json!({"op":"send_text","id":keyed,"text":COLOURS}))
+        .unwrap();
+    assert!(!h.at_dialog(&keyed), "the question came before the keys");
+    for id in [&plain, &keyed] {
+        h.until(|| h.at_dialog(id));
+    }
+    // Longer than the time the old code took from a write to its Enter.
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(h.reads(&plain), Vec::<String>::new(), "the one write");
+    assert_eq!(h.reads(&keyed), Vec::<String>::new(), "keys or a report");
+    assert_eq!(h.row(&plain, &brief)["status"], "queued");
+    for send in &keys {
+        assert_ne!(h.row(&keyed, send)["status"], "delivered", "{send}");
+    }
+    assert!(h.at_dialog(&plain) && h.at_dialog(&keyed), "answered");
 }
 
 #[test]
@@ -929,7 +977,7 @@ fn a_never_quiet_screen_gets_the_enter_on_box_proof() {
 fn a_brief_never_reaches_a_codex_folder_question_drawn_after_the_input_box() {
     let h = Harness::new(None);
     h.unlist();
-    let seats = [50, 200, 1000].map(|late| h.codex_with_an_early_brief(Some(late)));
+    let seats = [50, 200, 1000].map(|late| h.codex_with_an_early_brief(Some(late), &[]));
     for (id, _) in &seats {
         h.until(|| h.at_dialog(id));
     }
@@ -948,7 +996,7 @@ fn a_brief_never_reaches_a_codex_folder_question_drawn_after_the_input_box() {
 fn a_held_codex_brief_goes_in_once_after_the_owners_answer_and_the_quiet_time() {
     let h = Harness::with_env(None, &[("NUNCHIRO_STARTUP_QUIET_MS", "4000")]);
     h.unlist();
-    let (id, send) = h.codex_with_an_early_brief(Some(200));
+    let (id, send) = h.codex_with_an_early_brief(Some(200), &[]);
     h.until(|| h.at_dialog(&id));
     assert_eq!(h.reads(&id), Vec::<String>::new(), "typed at the question");
     let keys = h.cli(&["session", "send-keys", &id, "enter"]);
@@ -980,7 +1028,7 @@ fn a_held_codex_brief_goes_in_once_after_the_owners_answer_and_the_quiet_time() 
 #[test]
 fn a_codex_seat_in_a_listed_folder_takes_its_brief_at_the_input_box() {
     let h = Harness::new(None);
-    let (id, send) = h.codex_with_an_early_brief(None);
+    let (id, send) = h.codex_with_an_early_brief(None, &[]);
     let start = Instant::now();
     h.until(|| h.row(&id, &send)["status"] == "delivered");
     assert!(start.elapsed() < Duration::from_secs(6), "the brief waited");

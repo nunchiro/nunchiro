@@ -46,7 +46,8 @@ def box(text=''):
     if '--fixture-auto-footer' in sys.argv:
         return rule+'\n\u276f '+text+'\n\n\n         \u25d4 30%             2      8\n                  (shift+tab to cycle) \u00b7 \u2190 2 agents'
     return rule+'\n\u276f '+text+'\n'+rule+('\n  45.2% ctx \u00b7 2.1.310 \u00b7 3.5k tokens\n  \u23f5\u23f5 auto mode on' if status else '')
-if PASTE: print('\x1b[?2004h', end='', flush=True)  # bracketed paste on, like Claude Code and Codex
+# bracketed paste on, like Claude Code and Codex; --fixture-no-bracket: off, so a submit is one write (text and Enter)
+if PASTE and '--fixture-no-bracket' not in sys.argv: print('\x1b[?2004h', end='', flush=True)
 if '--fixture-ticking-footer' in sys.argv:
     # Ticket 1121: an idle agent whose output is never quiet (an animated footer row): a cursor save and restore every
     # 50 ms changes no cell.

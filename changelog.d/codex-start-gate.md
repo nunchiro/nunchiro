@@ -3,3 +3,6 @@
   the message waits until the start is over: you answered the question, or
   20 seconds passed with no question on the screen. A seat in a folder that
   Codex already trusts takes its first message at once, as before.
+- In that time a window's terminal also keeps back its automatic answers
+  (colours, device reports), so such a Codex start shows Codex's default
+  colours.

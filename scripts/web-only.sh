@@ -7,7 +7,7 @@
 # web/src/settings.ts, providers.tsx, onboarding/state.ts, webwidgets/bridge.ts and the like are found by that search,
 # comments too, which only makes the rule stricter). Not safe: web/index.html (the embedded bundle's page is checked by
 # browser_serves_only_embedded_assets), package files, build and TypeScript config, anything outside web/src and
-# web/tests. Main runs every job, so a miss here still shows on main right after the merge.
+# web/tests, and the folders a Rust test walks. The merge queue skips by this rule too, so a miss here reaches main untested.
 set -u
 ref=${1:?usage: web-only.sh <ref>}
 base=$(git merge-base "$ref" HEAD) || exit 2
@@ -16,6 +16,8 @@ other=$(git diff --no-renames --name-only --diff-filter=am "$base" HEAD) || exit
 [ -n "$all" ] && [ -z "$other" ] || exit 1
 printf '%s\n' "$all" | while IFS= read -r f; do
   case $f in
+    # Folders a Rust test reads whole (crates/nunchiro-core/tests/widgets_run.rs walks them), so no file path names them.
+    web/src/widgets/* | web/src/webwidgets/*) exit 1 ;;
     web/src/* | web/tests/*) ;;
     *) exit 1 ;;
   esac

@@ -193,11 +193,7 @@ impl Core {
     }
     fn wait(&self, name: &str) -> String {
         let path = self.home.join(name);
-        let until = Instant::now() + Duration::from_secs(15);
-        while !path.exists() {
-            assert!(Instant::now() < until, "{name} never appeared");
-            thread::sleep(Duration::from_millis(20));
-        }
+        crate::home::wait_for(name, Duration::from_secs(15), || path.exists());
         fs::read_to_string(path).unwrap()
     }
     fn remove(&self, account: &Value, step: RemoveStep, leftovers: bool) -> Response {

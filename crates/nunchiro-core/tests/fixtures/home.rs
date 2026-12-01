@@ -185,21 +185,53 @@ fn spawn_serve_to(home: &Path, envs: &[(&str, &str)], stderr: Stdio) -> ServeGua
         .stderr(stderr)
         .spawn()
         .unwrap();
-    let mut guard = ServeGuard {
+    let guard = ServeGuard {
         child,
         home: home.to_path_buf(),
         stopped: false,
     };
-    let until = Instant::now() + Duration::from_secs(5);
-    while !matches!(
-        nunchiro_core::server::call(home, nunchiro_core::api::Request::Snapshot),
-        Ok(nunchiro_core::api::Reply::Snapshot { .. })
-    ) {
-        if Instant::now() >= until {
-            guard.stop();
-            panic!("core did not become ready");
+    // A panic here drops `guard`, which stops this daemon by its PID.
+    wait_until("the core to become ready", Duration::from_secs(5), || {
+        match nunchiro_core::server::call(home, nunchiro_core::api::Request::Snapshot) {
+            Ok(nunchiro_core::api::Reply::Snapshot { .. }) => Ok(()),
+            Ok(_) => Err("a reply other than Snapshot".to_string()),
+            Err(e) => Err(e),
         }
-        thread::sleep(Duration::from_millis(10));
-    }
+    });
     guard
+}
+
+/// The tests' one wait: checks `condition` every 20 ms until it returns `Ok`, and once `deadline` has passed panics
+/// with what it waited for and the last state the condition reported (its `Err`). A hand-written
+/// `Instant::now() + ...` loop in a test is counted by scripts/test-deadlines.py, and that count may only fall.
+#[allow(dead_code)]
+pub fn wait_until<T, S: std::fmt::Debug>(
+    what: &str,
+    deadline: Duration,
+    mut condition: impl FnMut() -> Result<T, S>,
+) -> T {
+    let start = Instant::now();
+    loop {
+        match condition() {
+            Ok(value) => return value,
+            Err(last) if start.elapsed() >= deadline => {
+                panic!("timed out after {deadline:?} waiting for: {what}\nlast observed: {last:?}")
+            }
+            Err(_) => thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+/// `wait_until` for a yes/no condition; the last observed state is how many checks said no.
+#[allow(dead_code)]
+pub fn wait_for(what: &str, deadline: Duration, mut done: impl FnMut() -> bool) {
+    let mut checks = 0u32;
+    wait_until(what, deadline, || {
+        checks += 1;
+        if done() {
+            Ok(())
+        } else {
+            Err(format!("still false after {checks} checks"))
+        }
+    })
 }

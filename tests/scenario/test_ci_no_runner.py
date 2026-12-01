@@ -117,9 +117,29 @@ class NoRunner(unittest.TestCase):
                 job("rust-test (2)", "cancelled")]
         self.assertEqual(self.judge(jobs), self.NONE)
 
-    def test_a_job_still_running_is_not_judged(self):
-        jobs = self.green()[:-1] + [job("web", "cancelled"), job("gate", None, 0, status="queued")]
+    def test_a_judged_job_not_completed_retries_nothing(self):
+        # fail closed: a judged job the jobs API does not yet list as completed may still fail, so nothing runs again
+        # (`needs` reads `abandoned` for a matrix whose other partition failed: gate cannot see it, only this read can)
+        partition = [j for j in self.green() if j["name"] != "rust-test (1)" and j["name"] != "rust-test (2)"]
+        jobs = partition + [job("rust-test (1)", None, 4, status="in_progress"), job("rust-test (2)", "cancelled")]
+        self.assertEqual(self.judge(jobs), self.NONE)
+        for name in ("lint", "changes", "rust-build", "app"):
+            for status in ("in_progress", "queued", "waiting"):
+                jobs = [j for j in self.green() if j["name"] not in (name, "web")] + [
+                    job(name, None, 0, status=status), job("web", "cancelled")]
+                self.assertEqual(self.judge(jobs), self.NONE, f"{name} {status}")
+        # the second judge: a copy not completed is judged too
+        jobs = [job("web", "cancelled"), job("app", "cancelled"), job("web-2", "cancelled"),
+                job("app-2", None, 3, status="in_progress")]
+        self.assertEqual(self.judge(jobs, "-2"), self.NONE)
+        # jobs that are not judged may wait: gate, the next copies, the MacBook jobs and the watchers
+        jobs = self.green()[:-1] + [job("web", "cancelled"), job("gate", None, 0, status="queued"),
+                                    job("web-2", None, 0, status="waiting"), job("web-mac", None, 0, status="queued"),
+                                    job("watch-web", None, 1, status="in_progress")]
         self.assertEqual(self.judge(jobs), {**self.NONE, "web": "true", "any": "true"})
+        jobs = [job("web", "cancelled"), job("web-2", "cancelled"), job("gate", None, 0, status="queued"),
+                job("web-3", None, 0, status="waiting")]
+        self.assertEqual(self.judge(jobs, "-2"), {**self.NONE, "web": "true", "any": "true"})
 
     def test_a_failed_read_runs_nothing_again(self):
         self.assertEqual(self.judge([], jobs_reply="missing"), self.NONE)

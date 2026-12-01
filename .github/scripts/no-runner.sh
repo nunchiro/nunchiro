@@ -9,17 +9,33 @@
 # then judges the first result, as before). Always exits 0.
 # Not judged: the MacBook jobs (continue-on-error), `route` and the watchers (`gate` passes them with any result), and
 # these two jobs. Env: GH_TOKEN (actions: read, checks: read), REPO, RUN_ID, ATTEMPT.
+# Fails closed on a lagging list: a judged job (lint, changes, rust-build, rust-test (n), app, web, and for "-2" also
+# their -2 copies) that the API does not yet list as completed may still fail, so nothing runs again. That matters for
+# rust-test: `needs` reads `abandoned` for a matrix whose other partition failed, so gate cannot see that failure.
 NOT_ACQUIRED='The job was not acquired by Runner of type hosted even after multiple attempts'
 sfx=${1-}
 build=false app=false web=false test=false parts='[]'
 why="no job got no runner"
 ok=true none=""
+judged() {
+  case $1 in
+    lint | changes | rust-build | rust-test | "rust-test ("*")" | app | web) return 0 ;;
+    rust-build-2 | rust-test-2 | "rust-test-2 ("*")" | app-2 | web-2) [ "$sfx" = -2 ] ;;
+    *) return 1 ;;
+  esac
+}
 if failed=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" 2>/dev/null | jq -r '.jobs[]
-    | select(.status == "completed" and .conclusion != "success" and .conclusion != "skipped")
+    | select(.status != "completed" or (.conclusion != "success" and .conclusion != "skipped"))
     | select(.name | test("-mac$|^route$|^watch-|^runner-") | not)
-    | "\(.id)\t\(.conclusion)\t\(.steps | length)\t\(.name)"' 2>/dev/null); then
-  while IFS='	' read -r id conclusion steps name; do
+    | "\(.id)\t\(.status)\t\(.conclusion)\t\(.steps | length)\t\(.name)"' 2>/dev/null); then
+  while IFS='	' read -r id status conclusion steps name; do
     [ -n "$id" ] || continue
+    if [ "$status" != completed ]; then
+      judged "$name" || continue
+      ok=false
+      why="$name is $status, not completed: it may still fail"
+      continue
+    fi
     case $name in
       rust-build | rust-build-2 | app | app-2 | web | web-2 | "rust-test ("[12]")" | "rust-test-2 ("[12]")") copy=true ;;
       *) copy=false ;;

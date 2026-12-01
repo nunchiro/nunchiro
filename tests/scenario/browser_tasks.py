@@ -156,6 +156,17 @@ def png_row(data, y):
     return w, h, [tuple(prev[x:x + 3]) for x in range(0, stride, bpp)]
 
 
+def until_tab(s, words, secs=8):
+    """Waits for the page a click started: the current tab's title reads `words`. A click answers once 200 ms pass with no
+    page change ("requests may still be running", settle.rs NO_CHANGE), and on a loaded machine a form post's page can
+    start later. Read through `tabs`, so the snapshot counts stay as they are; 8 s is the verbs' own load limit (LOAD_MAX).
+    On time out the task's own check fails on its snapshot."""
+    try:
+        wait(lambda: any(l.startswith("*") and words in l for l in s.browser("tabs")[1].splitlines()), secs, words)
+    except TimeoutError:
+        pass
+
+
 def main():
     app, cli = sys.argv[1:3]
     out = sys.argv[3] if len(sys.argv) > 3 else None
@@ -170,12 +181,17 @@ def main():
     try:
         a = Session(lab, "agent")
         wait(lambda: "app open" not in a.browser("tabs")[1], 60, "app attached to the core")
+        # The app polls the core before its main window is up, and `open` makes a tab only in that window ("Open the
+        # Nunchiro window first", agent.rs create): wait for the window's first drawn snapshot (main.rs startup_drawn).
+        wait(lambda: any("startup: first snapshot drawn" in l for l in lab.log), 60, "the main window drew")
         base = lab.base
         listen_before = lab.listeners()
 
         # login_read: the password field is the owner's (A3); the agent fills the user name and hands off.
         snaps = []
         code, o = a.browser("open", base + "/secret")
+        if code:
+            raise AssertionError(f"the first open answered exit {code}: {' '.join(o.split())[:300]}")
         code, s1 = a.browser("snapshot")
         snaps.append(s1)
         user = row_of(s1, ["textbox", "Username"])
@@ -185,7 +201,8 @@ def main():
         code, s2 = a.browser("snapshot")
         snaps.append(s2)
         numbers["login_read"] = sum(map(len, snaps))
-        check("login_read", "NUNCHI-4821" in s2 and h.startswith("USER_IN_CONTROL"), s2.splitlines()[1] if s2 else o)
+        check("login_read", "NUNCHI-4821" in s2 and h.startswith("USER_IN_CONTROL"),
+              (s2.splitlines()[1] if s2 else o) + f"; sign-ins posted: {browser_site.LOGINS}")
         check("snapshot_omits_password_fields", no_pw and PASSWORD not in s2 and PASSWORD not in s1,
               "rows on /login: " + " | ".join(rows(s1)[-3:]))
 
@@ -201,6 +218,7 @@ def main():
                  ("fill", row_of(s1, ["textbox", "Message"]), "Snapshot rows work."),
                  ("click", row_of(s1, ["button", "Send message"]))]
         results = [a.browser(*st) for st in steps]
+        until_tab(a, "Sent")
         code, s2 = a.browser("snapshot")
         snaps.append(s2)
         numbers["form_fill"] = sum(map(len, snaps))
@@ -216,13 +234,15 @@ def main():
         a.browser("open", base + "/b")
         code, s2 = a.browser("snapshot")
         snaps.append(s2)
-        a.browser("fill", row_of(s2, ["textbox", "Transfer token"]), token or "missing")
-        a.browser("click", row_of(s2, ["button", "Confirm transfer"]))
+        acts = [a.browser("fill", row_of(s2, ["textbox", "Transfer token"]), token or "missing"),
+                a.browser("click", row_of(s2, ["button", "Confirm transfer"]))]
+        until_tab(a, "Transfer confirmed")
         code, s3 = a.browser("snapshot")
         snaps.append(s3)
         code, tabs = a.browser("tabs")
         numbers["two_tabs"] = sum(map(len, snaps))
-        check("two_tabs", token and "Transfer confirmed" in s3, tabs.replace("\n", " / "))
+        check("two_tabs", token and "Transfer confirmed" in s3,
+              tabs.replace("\n", " / ") + " | " + "; ".join(o.splitlines()[1] if o.startswith(FENCE) else o for _, o in acts))
 
         ratios = {k: round(numbers[k] / EGO[k], 3) for k in EGO}
         check("snapshot_tokens", all(r <= 0.5 for r in ratios.values()),

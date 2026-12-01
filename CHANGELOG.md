@@ -5,7 +5,7 @@ What changed for people who use Nunchiro. Newest first. Nunchiro is in developme
 ## Next
 
 - In the Bots view, keyboard users keep their place: opening a bot moves to its name, saving or cancelling its SOUL returns to Edit,
-  and Back returns to that bot's row.
+  and Back returns to that bot's row. Opening the Team view again keeps focus on its selected tab.
 
 ## 0.1.1
 

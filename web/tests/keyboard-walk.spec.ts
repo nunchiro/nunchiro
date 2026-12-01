@@ -180,6 +180,12 @@ test('keyboard_walk_home: the Home lead opens from the tree, its Team view by a 
   await shown('Projects');
   await app.keyboard.press('ArrowLeft');
   await shown('Room');
+  // The chip again, with the view open: Room stays the shown part and its tab keeps focus. The chip's focus move comes a
+  // frame later; a frame asked for after the pick runs after it (frames run in the order they were asked for).
+  await hintPick(app, chip);
+  await app.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
+  await expect(view.locator('.teamv-room')).toBeVisible();
+  await shown('Room');
 
   // H4: a line typed into the room and sent with Enter.
   const line = view.locator('.room-composer input');
@@ -267,7 +273,7 @@ test('keyboard_walk_source: this file imports only known names, names no call th
   expect(imports.sort()).toEqual(['fs', 'path', 'Locator', 'Page', 'openWindow', 'REPO', 'busyShell', 'append', 'chat', 'expect', 'rec', 'test', 'mates', 'sessions', 'tokenClaude'].sort());
   // Built from parts so this file does not contain the names it hunts for.
   const names = ['click', 'dblclick', 'hover', 'tap', 'focus', 'fill', 'check', 'selectOption', 'dragTo', 'clear', 'selectText', 'blur', 'setInputFiles', 'uncheck', 'setChecked'];
-  const banned = [...names.map((n) => `.${n}(`), `.${'mouse'}`, `dispatch${'Event'}`];
+  const banned = [...names.map((n) => `.${n}(`), `.${'mouse'}`, `dispatch${'Event'}`, `${'import'}(`, `${'require'}(`];
   expect(banned.filter((b) => source.includes(b))).toEqual([]);
   // A key press sent to a locator focuses it by script first: every press and every typed word goes to the keyboard.
   expect(source.match(/(?<!keyboard)\.(press|type|pressSequentially)\(/g)).toBeNull();

@@ -227,10 +227,11 @@ function Soul({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }) {
     );
   useEffect(() => void ask(), [core, bot.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // Save and Cancel unmount the form that had focus: Edit, back in its place, takes it. A failed save keeps the form and its focus.
+  // Only focus that went with the form (now on the body) moves: a person who went elsewhere while a save ran stays there.
   const edit = useRef<HTMLButtonElement>(null);
   const closing = useRef(false);
   const save = (e: FormEvent) => (e.preventDefault(), (closing.current = true), void ask(draft ?? '').then((ok) => ok || (closing.current = false)));
-  useEffect(() => void (draft === null && closing.current && ((closing.current = false), edit.current?.focus())), [draft]);
+  useEffect(() => void (draft === null && closing.current && ((closing.current = false), (!document.activeElement || document.activeElement === document.body) && edit.current?.focus())), [draft]);
   return (
     <section className="bot-card" data-bot-soul aria-label={t('bots.soul')}>
       <header>

@@ -19,6 +19,9 @@ def page(title, body):
 <body>{CHROME}<main><h1>{title}</h1>{body}</main></body></html>"""
 
 
+LOGINS = []
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -84,6 +87,8 @@ class H(BaseHTTPRequestHandler):
         p = urlparse(self.path).path
         f = self.form()
         if p == "/login":
+            # What each sign-in carried (the password shown as <password>): browser_tasks.py's login_read evidence.
+            LOGINS.append({k: f.get(k, "").replace("pw-4821", "<password>") for k in ("user", "pass")})
             if f.get("user") == "owner" and f.get("pass") == "pw-4821":
                 return self.send("", 302, [("Location", "/secret"), ("Set-Cookie", "session=ok; Path=/; HttpOnly")])
             return self.send(page("Sign in failed", ""), 401)

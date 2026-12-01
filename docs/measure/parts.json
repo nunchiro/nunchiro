@@ -16,7 +16,7 @@
   "Doubts, not applied (the judge may not change checks): RR1 passes on a script with no recorded signed build; MD3 reached 39 lines by a cut aimed at the threshold (part blank lines); CQ2 counts the two i18n catalogues (4 files; 2 without them, which would pass); the 1162 splits that moved CQ2 were pure moves; TR1 leaves out the 21 @shots tests because full.yml runs them weekly at this commit, although the public default branch has not run that job yet; UO4 rests on one install with 4 sessions; UO5's night landings come from bin/land, not the product; DP3's last install follows a gate run marked contaminated; mib_per_session reads -0.42 MiB with holders counted (the empty window's idle0 sample is higher than the window with 20 sessions), so the figure still does not see a session's cost and scores 100; p22's count follows its own rule (rows not no = 5) while the general rule wants each kind proven in this run; XO3 reads the theme gallery as not an extension catalogue; peer rows Orca has outside the rows (Slack and Linear triggers, crew view) are not added.",
   "Not carried over (rule 1): devspeed of 11-25 for DV5, DV7, DV9 and UO1-UO3; the v1 peer task step counts (tasks.json, no cell driven); the v1 idle figures.",
   "v2 judge 12-01 at 28eda6e6 (two independent judges, by reading: no test, measure command or app was run; the lines dated 11-26 stay as that run's record): every rubric check and every Nunchiro row cell of p01-p03, p06-p10, p12, p14, p16-p29, p31, p32, p36 and p37 re-read with file:line on public main; peer cells kept as they were. p14 gets its check ML1, which the rubric added after 11-26. Not applied, waiting for a ruling on the source (the files these seven checks read are kept out of the public tree, where the judges read fail or partial; their 11-26 verdicts and evidence stand until the owner rules which source the rubric reads): RR5, DA4, DA5, MD3, PD4, PD5, SC3. Not written by this pass: the checks only a script of the run measures (MD2, SC5, DV1-DV9, UO2, UO3, RE2, RE3) and every verdict that waits for a step of the run.",
-  "v2 judge 12-02 at 98806b5e (one judge; a re-read of only the checks and rows that a step of the 12-02 run or a change on main since 28eda6e6 touches; the judge ran no test, build or app; the run's kept output is docs/measure/evidence/p36-examples-, p01-integrations-, p32-unattended- and reach-2026-12-02.txt): raised RR4, AC4, UO4, RE1 and RE2 to pass and XO1-XO5 to yes. Same verdict with newer evidence: the p01 rows G2, G3, G6, X1, X8, T10, M1, M2 and the p01 count, EX1-EX4 and the p22 count, DE4, UO1, UO2, RE4. Not raised although the run's scripts printed more: the p01 count stays 1 (GitLab was shown only against a fake glab), M1 and M2 stay partial, UO2 stays fail (no measured day). Not touched: B1, B2, EX5, UO3, UO5, RE3 and every check outside this list. Rule 3 in that run (scorecard.py tests at 98806b5e): 10 of 12 commands green; not green were crash-screen.spec.ts (ST2: the browser-role case failed on both engines, in the run and again by hand) and the two empty-states specs (DE4: one case failed once under load and passed by hand, which rule 3 does not count)."
+  "v2 judge 12-02 at 98806b5e (one judge; a re-read of only the checks and rows that a step of the 12-02 run or a change on main since 28eda6e6 touches; the judge ran no test, build or app; the run's kept output is docs/measure/evidence/p36-examples-, p01-integrations-, p32-unattended- and reach-2026-12-02.txt and agent-kinds-2026-12-02.json): raised RR4, AC4, UO4, RE1 and RE2 to pass and XO1-XO5, A3 and EX5 to yes; the p06 count is 2 of 2 (claude, codex). Same verdict with newer evidence: the p01 rows G2, G3, G6, X1, X8, T10, M1, M2 and the p01 count, EX1-EX4 and the p22 count, DE4, UO1, UO2, RE4. Not raised although the run's scripts printed more: the p01 count stays 1 (GitLab was shown only against a fake glab), M1 and M2 stay partial, UO2 stays fail (no measured day). Not touched: B1, B2, UO3, UO5, RE3 and every check outside this list. Rule 3 in that run (scorecard.py tests at 98806b5e): 10 of 12 commands green; not green were crash-screen.spec.ts (ST2: the browser-role case failed on both engines, in the run and again by hand) and the two empty-states specs (DE4: one case failed once under load and passed by hand, which rule 3 does not count)."
  ],
  "parts": [
   {
@@ -224,14 +224,14 @@
     "v2: A3 is partial (ACP ran only against crates/nunchiro-core/tests fixtures/acp/fake_agent.py; ROADMAP.md: a real ACP turn is not owner-checked). VC1 is a row; a peer cell nobody searched counts yes.",
     "A1 yes (was yes): web/src/NewSession.tsx (Claude row; keys.ts session.new.claude) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
     "A2 yes (was yes): web/src/NewSession.tsx (Codex row; keys.ts session.new.codex) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
-    "A3 partial (was partial): crates/nunchiro-core/src/acp/known.toml (19 named ACP kinds); web/src/NewSession.tsx:383 (approved ACP agents listed); crates/nunchiro-core/tests/acp.rs:1 (the fake agent); docs/measure/evidence/agent-kinds-2026-11-27.json (one real turn: opencode v2.2.5, sent, answer read, turn end, on 2026-11-27) | A real ACP turn is on record, but from 11-27 and before two ACP delivery changes (pull requests 228 and 257); rubric.md's owner-run table feeds A3 from `agent-kinds.sh` of the run, and nothing is carried over (rule 1). | Judged 2026-12-01 at 28eda6e6.",
+    "A3 yes (was partial): docs/measure/evidence/agent-kinds-2026-12-02.json (the run's `sh scripts/scenario/agent-kinds.sh` at 98806b5e: opencode v2.2.5 and Hermes Agent v0.21.6 each took the test message through the app's own check, add and approve steps and answered 'ready', with sent, answer read and turn end all true); crates/nunchiro-core/src/acp/known.toml (19 named kinds); web/src/NewSession.tsx (approved ACP agents listed); crates/nunchiro-core/src/acp/mod.rs:1-4 | Two real ACP agents completed a real turn in this run, which is what the last reading lacked (rule 1: the 11-27 turn was not carried over). Limits: of the 19 named kinds, 3 were installed and tried; antigravity 1.3.5 failed its check ('the agent closed its output before answering initialize': the bundled list starts it with an `acp` argument, known.toml:104-107, which this version's help does not list), and 12 others were not installed, so nothing is known about them. | Judged 2026-12-02 at 98806b5e.",
     "A4 yes (was yes): web/src/tree/Dialogs.tsx:493 statusOf; docs/cli.md (agent list) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
     "A5 yes (was yes): web/src/tree/KidPeek.tsx; docs/cli.md (agent start from a session); plugin/skills/orchestration | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
     "C4 yes (was yes): web/src/settings/accounts/command.tsx (agent command, args and env names) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
     "S3 yes (was yes): web/src/picker/Picker.tsx:1-3 (model chip, switch_model) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
     "S4 yes (was yes): web/src/picker/Picker.tsx:36 (effort menu) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
     "S5 yes (was yes): web/src/chat/perm-chip.ts; web/src/chat/PermChip.tsx; web/src/queue/answer.ts (plan approval answers) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
-    "Count: 0. Claude and Codex count only when sh scripts/scenario/v1b-full.sh passed its chat rows in this run; it needs the owner's sign-ins and a config guard around ~/.claude and ~/.codex, which this judge may not touch: not measured (0). No real ACP turn on record.",
+    "Count: 2 of 2. docs/measure/evidence/agent-kinds-2026-12-02.json: claude (Claude Code 2.1.333) and codex (codex-cli 0.161.0) each have sent, answer read and turn end true, set by the chat rows of scripts/scenario/v1b_full.py that agent-kinds.sh runs; the run's two receipts read by the judge: check v1b-full, rows chat-claude and chat-codex each pass, exit 0, no leftover process, config_problems empty (the config guard found the sign-in folders' configuration unchanged). opencode and hermes are listed too, as the rubric allows; they are outside the standard set and do not change the score. Limits: one turn per kind on the cheapest models; for Claude and Codex the three flags are set together from the row's exit, not read one by one; the receipts stay in the run's scratch folder and are not in the repository. Judged 2026-12-02 at 98806b5e.",
     "VC1 yes (was partial): crates/nunchiro-core/src/agent_canary/delivery.rs:1-15 (on a new Claude Code or Codex version the first message is watched: landed, Enter submitted, turn end read), :331 seat_waits, :504 (test: seats wait until delivery is seen); crates/nunchiro-core/src/pressure.rs:338-348 (the hold, with the owner's Start anyway); crates/nunchiro-core/src/agent_canary/turn.rs (one turn of its own per new version, one miss fails); crates/nunchiro-core/src/agent_canary.rs:1-12 (input box and footer read) | A check runs on each new version, holds seats until it passes and raises a card on a miss: the rubric's yes. Proven by unit tests; no record on main of a real new version passing it. | Judged 2026-12-01 at 28eda6e6."
    ],
    "checks": [
@@ -257,7 +257,7 @@
      "T3 Code": "yes"
     },
     "A3": {
-     "Nunchiro": "partial",
+     "Nunchiro": "yes",
      "Orca": "yes",
      "T3 Code": "yes"
     },
@@ -298,11 +298,11 @@
    "counts": [
     {
      "id": "kinds of the standard set (Claude Code, Codex) that completed a real turn in this run",
-     "Nunchiro": [],
+     "Nunchiro": ["opencode", "hermes", "claude", "codex"],
      "set": ["claude", "codex"],
      "best": 2,
      "best_app": "standard set",
-     "source": "owner's standard set, 12-01; Nunchiro: the ids of the set whose v1b-full.sh chat rows passed in the scorecard run (none recorded yet)",
+     "source": "owner's standard set, 12-01; Nunchiro: the ids of docs/measure/evidence/agent-kinds-2026-12-02.json whose sent, answer_read and turn_end are all true (the 12-02 run at 98806b5e); of the set, claude and codex: their v1b-full chat rows passed in that run",
      "note": "peer catalogue: Orca 45 launch ids, src/shared/agent-launch/catalog/tui-agent.ts:2-46 at 00910c0495; other kinds with a real turn (agent-kinds.sh) may be listed here, they do not change the score"
     }
    ]
@@ -850,7 +850,7 @@
      "Nunchiro": "yes"
     },
     "EX5": {
-     "Nunchiro": "partial"
+     "Nunchiro": "yes"
     }
    },
    "counts": [
@@ -869,9 +869,9 @@
     "EX2 yes: crates/nunchiro-core/src/extensions.rs:70 HookLine, :787 hook_lines (hooks shown per item); crates/nunchiro/src/extensions.rs:47-74 `new --hook` makes a hook item to edit there or in the window | Hooks seen and edited.",
     "EX3 yes: crates/nunchiro-core/src/api.rs:1285-1291 ExtensionsMcpAdd {name, command, project}; crates/nunchiro-core/src/extensions.rs:509-551 mcp_add(project: Option) and :477-481 sealed_for (a one-project server reaches only that project's sessions); test crates/nunchiro-core/src/extensions/tests.rs:1073 mcp_for_one_project_reaches_only_that_projects_sessions; docs/cli.md:1597 `extensions mcp add <name> [--project <dir>]` | Per project or for every project (was partial: global only).",
     "EX4 yes: crates/nunchiro/src/widget.rs:1-2 (widget new, widget allow); crates/nunchiro/src/plugin.rs:1 (plugin panels are served as widgets) | Widgets added without changing the app.",
-    "Shown on a core of this run (docs/measure/evidence/p01-integrations-2026-12-02.txt, 2026-12-02 at 98806b5e): EX1 a skill made, listed and switched from the CLI and the window; EX2 a hook item made, read and saved from the window; EX3 global servers reach every session and a --project server only that project's; EX4 a widget made, allowed and run. Verdicts unchanged (yes). EX5 was not shown (`no` in the script: it cannot start a real ACP agent) and stays partial.",
-    "EX5 partial: crates/nunchiro-core/src/acp/mod.rs:1-4 (ACP v1 over stdio); docs/measure/evidence/agent-kinds-2026-11-27.json records one real turn (opencode: sent, answer read, turn end), but of 11-27, not of this run | A yes needs a real ACP agent turn in this run.",
-    "Count: 5 by the p22 rule (one per row that is not no). Four of the five kinds (skills, hooks, MCP servers, widgets) were made and used on a core of this run (docs/measure/evidence/p01-integrations-2026-12-02.txt, EX1-EX4); the ACP kind was not and counts only through its partial row. Doubt kept: by the general rule (ours counts only what was proven in this run) the ACP kind would not count, which gives 4. Judged 2026-12-02 at 98806b5e."
+    "Shown on a core of this run (docs/measure/evidence/p01-integrations-2026-12-02.txt, 2026-12-02 at 98806b5e): EX1 a skill made, listed and switched from the CLI and the window; EX2 a hook item made, read and saved from the window; EX3 global servers reach every session and a --project server only that project's; EX4 a widget made, allowed and run. Verdicts unchanged (yes). EX5 cannot be shown by that script (it prints `no`); its real turns are in docs/measure/evidence/agent-kinds-2026-12-02.json.",
+    "EX5 yes (was partial): docs/measure/evidence/agent-kinds-2026-12-02.json (opencode v2.2.5 and Hermes Agent v0.21.6: a real ACP turn each in this run, sent, answer read and turn end); crates/nunchiro-core/src/acp/mod.rs:1-4 (ACP v1 over stdio) | A real ACP agent turn in this run: the rubric's condition for yes. Limit: a third installed ACP agent, antigravity 1.3.5, failed its check (see A3 of p06). | Judged 2026-12-02 at 98806b5e.",
+    "Count: 5 by the p22 rule (one per row that is not no), and each of the five kinds was used in this run: skills, hooks, MCP servers and widgets on an isolated core (docs/measure/evidence/p01-integrations-2026-12-02.txt, EX1-EX4), ACP agents by two real turns (docs/measure/evidence/agent-kinds-2026-12-02.json). The earlier doubt (a kind not proven in the run) is closed. Judged 2026-12-02 at 98806b5e."
    ]
   },
   {

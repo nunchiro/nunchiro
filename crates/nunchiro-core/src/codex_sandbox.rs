@@ -105,31 +105,7 @@ fn launch(args: &[String]) -> Launch {
 fn from_config(home: &Path, profile: Option<&str>, cwd: &Path) -> Result<(String, String), String> {
     let top = table(&home.join("config.toml"))?.unwrap_or_default();
     let (root, main) = git_roots(cwd);
-    // The first of these with an entry decides; a parent folder that is no git root does not count.
-    let mut trust = None;
-    for path in [Some(cwd), root.as_deref(), main.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        let entry = top
-            .get("projects")
-            .and_then(|p| p.get(path.to_string_lossy().as_ref()))
-            .and_then(|p| p.get("trust_level"));
-        if let Some(level) = entry {
-            match level.as_str() {
-                Some(level @ ("trusted" | "untrusted")) => {
-                    trust = Some(level == "trusted");
-                    break;
-                }
-                _ => {
-                    return Err(format!(
-                        "trust_level for {} is not trusted or untrusted",
-                        path.display()
-                    ));
-                }
-            }
-        }
-    }
+    let trust = trust(&top, cwd, root.as_deref(), main.as_deref())?;
     if trust == Some(true) {
         let stop = root.as_deref().unwrap_or(cwd);
         for dir in cwd.ancestors() {
@@ -163,6 +139,48 @@ fn from_config(home: &Path, profile: Option<&str>, cwd: &Path) -> Result<(String
             "the default for a folder with no trust entry".into(),
         )
     })
+}
+
+/// What Codex's `config.toml` (`top`) says of the folder `cwd`: trusted, untrusted, or (None) nothing. The first of
+/// the folder, its git root and a worktree's main repository with an entry decides; a parent folder that is no git
+/// root does not count.
+fn trust(
+    top: &toml::Table,
+    cwd: &Path,
+    root: Option<&Path>,
+    main: Option<&Path>,
+) -> Result<Option<bool>, String> {
+    for path in [Some(cwd), root, main].into_iter().flatten() {
+        let entry = top
+            .get("projects")
+            .and_then(|p| p.get(path.to_string_lossy().as_ref()))
+            .and_then(|p| p.get("trust_level"));
+        if let Some(level) = entry {
+            return match level.as_str() {
+                Some(level @ ("trusted" | "untrusted")) => Ok(Some(level == "trusted")),
+                _ => Err(format!(
+                    "trust_level for {} is not trusted or untrusted",
+                    path.display()
+                )),
+            };
+        }
+    }
+    Ok(None)
+}
+
+/// Codex already trusts the folder `cwd` (a real path), by the one rule the sandbox layers read (`trust`), in the
+/// config folder `home`: a session there starts with no question about the folder. A config that is unreadable or
+/// invalid, and a folder marked untrusted or not at all, answer false.
+pub(crate) fn trusted(cwd: &Path, home: &Path) -> bool {
+    let (root, main) = git_roots(cwd);
+    table(&home.join("config.toml")).and_then(|top| {
+        trust(
+            &top.unwrap_or_default(),
+            cwd,
+            root.as_deref(),
+            main.as_deref(),
+        )
+    }) == Ok(Some(true))
 }
 
 /// Larger than any real Codex config; a bigger file is refused, not read.
@@ -218,7 +236,7 @@ fn sandbox(table: &toml::Table, at: &Path) -> Result<Option<String>, String> {
 }
 
 /// The git root above `cwd` and, for a worktree (`.git` file naming `<main>/.git/worktrees/<name>`), its main repo.
-fn git_roots(cwd: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+pub(crate) fn git_roots(cwd: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
     for dir in cwd.ancestors() {
         let git = dir.join(".git");
         let Ok(meta) = fs::symlink_metadata(&git) else {

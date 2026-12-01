@@ -993,6 +993,46 @@ fn a_failed_other_family_reviewer_falls_back_to_the_writers_family_once() {
     assert_eq!(tried, [None]);
 }
 
+/// A pick that stays in the writer's family because the other family has not been trusted in the seat's folder: one
+/// start, on the writer's family (no seat starts into an agent's trust question), and one line that says why and how
+/// the owner trusts it. Any other same-family reason says no line (above).
+#[test]
+fn an_untrusted_other_family_reviews_on_the_writers_family_and_says_why() {
+    use crate::api::AgentKind::{Claude, Codex};
+    for (same, other, why) in [
+        (
+            Claude,
+            "Codex",
+            "Same family: Codex has not been trusted in this folder yet",
+        ),
+        (
+            Codex,
+            "Claude",
+            "Same family: Claude has not been trusted in this folder yet (the latest of 2 writers, Builder · b)",
+        ),
+    ] {
+        let (mut tried, mut said) = (vec![], vec![]);
+        let out = super::reviewer_start(
+            Some((same, same, why.into())),
+            &mut |kind| {
+                tried.push(kind);
+                Ok("r1".into())
+            },
+            &mut |line| said.push(line),
+        );
+        assert_eq!((out, tried), (Ok("r1".into()), vec![Some(same)]));
+        assert_eq!(
+            said,
+            [format!(
+                "The Reviewer runs on {same:?}, the writer's own family: {other} has not been trusted in this folder \
+                 yet. The task goes on and nothing waits. For a Reviewer on {other} here, the owner opens a session \
+                 of {other} in this project once and answers its question about the folder; only the owner's own \
+                 click trusts a folder."
+            )]
+        );
+    }
+}
+
 /// The core's own limits refuse a start whatever its agent: a spent day, the safety limit, one writer per task or a hold
 /// at `start_granted` is no failure of the other family's agent, so there is no fallback and no "did not start" line.
 #[test]

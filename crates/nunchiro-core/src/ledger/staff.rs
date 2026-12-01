@@ -129,14 +129,7 @@ pub(crate) fn staff_plan(
             })?;
             Some(label)
         }
-        // Ticket 1126: else the owner's default for that agent, else (None) the lead's own.
-        (None, agent) => ledger
-            .place(&task.place)
-            .account
-            .filter(|label| {
-                agent.is_some_and(|a| crate::accounts::folder_by_label(home, a, label).is_ok())
-            })
-            .or_else(|| crate::accounts::default_label(home, agent?)),
+        (None, agent) => seat_account(home, &ledger.place(&task.place), agent),
     };
     // Ticket 1054: an asked effort is one of this agent's (and this model's) own.
     if asked_effort.is_some() {
@@ -164,6 +157,22 @@ pub(crate) fn staff_plan(
         level,
         why,
     })
+}
+
+/// The account a seat of `agent` starts on in `place` when none is asked: the place's where that agent has one by that
+/// label, else (ticket 1126) the owner's default for that agent, else (None) the lead's own.
+fn seat_account(
+    home: &Path,
+    place: &Place,
+    agent: Option<crate::accounts::Agent>,
+) -> Option<String> {
+    place
+        .account
+        .clone()
+        .filter(|label| {
+            agent.is_some_and(|a| crate::accounts::folder_by_label(home, a, label).is_ok())
+        })
+        .or_else(|| crate::accounts::default_label(home, agent?))
 }
 
 /// The launch args of a seat the core staffs. A role that does not write starts read-only (`roles::read_only_args`);
@@ -232,18 +241,29 @@ impl Ledger {
 }
 
 /// The Reviewer the core starts for `task` when the place's "Reviewer from another model family" is on: its agent (a
-/// family other than the task's writer's, Claude or Codex, that is signed in, else the writer's own), the writer's
-/// family for a fallback when that start fails, and why. The writer is the latest writing seat, by the agent it
-/// started as (`Seat::kind`, else the live session's). `None` when the switch is off.
+/// family other than the task's writer's, Claude or Codex, that is signed in and already trusts the folder the seat
+/// starts in, else the writer's own), the writer's family for a fallback when that start fails, and why. The writer is
+/// the latest writing seat, by the agent it started as (`Seat::kind`, else the live session's). `None` when the switch
+/// is off.
 pub(crate) fn reviewer_kind(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
     task: &Task,
 ) -> Option<(crate::api::AgentKind, crate::api::AgentKind, String)> {
     use crate::api::AgentKind;
-    if !Ledger::open(home).place(&task.place).reviewer_family {
+    let place = Ledger::open(home).place(&task.place);
+    if !place.reviewer_family {
         return None;
     }
+    // The core never starts a seat into an agent's question about a folder (only the owner's click answers it): the
+    // other family reviews only where its own config, on the account the seat would start on (`seat_account`; none:
+    // "Your own"), already trusts the seat's folder (the task's worktree, as `folder_of`). Only read.
+    let trusts = |agent: crate::accounts::Agent| {
+        let config = seat_account(home, &place, Some(agent))
+            .and_then(|label| crate::accounts::folder_by_label(home, agent, &label).ok());
+        let folder = task.worktrees.first().unwrap_or(&task.place);
+        crate::folder_trust::trusts(agent, folder, config.as_ref().map(|c| c.0.as_path()))
+    };
     let writers: Vec<&Seat> = task.seats.iter().filter(|s| s.writes).collect();
     let latest = writers.iter().max_by_key(|s| s.at);
     let writer = latest.and_then(|s| {
@@ -259,7 +279,7 @@ pub(crate) fn reviewer_kind(
         None => crate::accounts::own_state_now(home, agent),
     };
     let writer = writer.unwrap_or(AgentKind::Claude);
-    let (kind, mut why) = family_pick(writer, &ready);
+    let (kind, mut why) = family_pick(writer, &ready, &trusts);
     if writers.len() > 1
         && let Some(s) = latest
     {
@@ -277,11 +297,13 @@ pub(crate) fn reviewer_kind(
 }
 
 /// The Reviewer's agent for a task written on `writer`: the first family of Claude and Codex that is not the writer's
-/// and is signed in, else the writer's own (an ACP writer's: Claude), with the reason in one line. `Unknown`: its check
-/// is still running, which the reason says.
+/// and is signed in and trusts the seat's folder (`trusts`, asked only of a signed-in family), else the writer's own
+/// (an ACP writer's: Claude), with the reason in one line. `Unknown`: its check is still running, which the reason
+/// says.
 pub(crate) fn family_pick(
     writer: crate::api::AgentKind,
     ready: &dyn Fn(crate::accounts::Agent) -> crate::accounts::SignedIn,
+    trusts: &dyn Fn(crate::accounts::Agent) -> bool,
 ) -> (crate::api::AgentKind, String) {
     use crate::accounts::{Agent, SignedIn, agent_of};
     use crate::api::AgentKind;
@@ -301,7 +323,12 @@ pub(crate) fn family_pick(
         .map(|a| (a, ready(a)))
         .collect();
     let checking = others.iter().any(|(_, s)| *s == SignedIn::Unknown);
-    match others.iter().find(|(_, s)| *s == SignedIn::Yes).map(|(a, _)| *a) {
+    let signed_in = |a: Agent| others.contains(&(a, SignedIn::Yes));
+    let trusted = others
+        .iter()
+        .map(|(a, _)| *a)
+        .find(|a| signed_in(*a) && trusts(*a));
+    match trusted {
         Some(other) => (
             of(other),
             format!(
@@ -316,13 +343,20 @@ pub(crate) fn family_pick(
                 } else {
                     Agent::Claude
                 };
-                let said = if checking {
+                let said = if signed_in(other) {
+                    crate::folder_trust::reason(name(other))
+                } else if checking {
                     format!("Same family: {}'s sign-in is still being checked", name(other))
                 } else {
                     format!("Same family: {} is not signed in", name(other))
                 };
                 (of(same), said)
             }
+            // An ACP writer has no family of its own to stay in: Claude, as before, and the reason says what is known.
+            None if signed_in(Agent::Claude) || signed_in(Agent::Codex) => (
+                AgentKind::Claude,
+                "Claude: written on an ACP agent, and no signed-in family has been trusted in this folder yet".into(),
+            ),
             None if checking => (
                 AgentKind::Claude,
                 "Claude: written on an ACP agent, and the sign-in check of Claude and Codex is still running".into(),
@@ -497,7 +531,6 @@ pub fn seat_up(
 
 #[cfg(test)]
 mod tests {
-    use super::family_pick;
     use crate::accounts::Agent;
     use crate::api::AgentKind::{Acp, Claude, Codex};
 
@@ -512,6 +545,42 @@ mod tests {
         let codex_only = |a: Agent| yes(a == Agent::Codex);
         let none = |_: Agent| No;
         let checking = |_: Agent| Unknown;
+        // Every signed-in family trusts the folder, unless a case says otherwise.
+        let family_pick = |writer, ready: &dyn Fn(Agent) -> crate::accounts::SignedIn| {
+            super::family_pick(writer, ready, &|_| true)
+        };
+        // Signed in but not trusted in the seat's folder: the writer's family, and the reason says so; a family
+        // that is not signed in is never asked about the folder.
+        assert_eq!(
+            super::family_pick(Claude, &both, &|a| a != Agent::Codex),
+            (
+                Claude,
+                "Same family: Codex has not been trusted in this folder yet".into()
+            )
+        );
+        assert_eq!(
+            super::family_pick(Codex, &both, &|_| false).0,
+            Codex,
+            "a Codex writer stays on Codex"
+        );
+        assert_eq!(
+            super::family_pick(Claude, &claude_only, &|_| panic!(
+                "not signed in: not asked"
+            )),
+            (Claude, "Same family: Codex is not signed in".into())
+        );
+        // An ACP writer: the first signed-in family that trusts the folder; with none, Claude as before.
+        assert_eq!(
+            super::family_pick(Acp, &both, &|a| a == Agent::Codex).0,
+            Codex
+        );
+        assert_eq!(
+            super::family_pick(Acp, &both, &|_| false),
+            (
+                Claude,
+                "Claude: written on an ACP agent, and no signed-in family has been trusted in this folder yet".into()
+            )
+        );
         assert_eq!(
             family_pick(Claude, &both),
             (

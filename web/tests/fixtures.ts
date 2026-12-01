@@ -151,6 +151,9 @@ export class Core {
     this.home = homePath(REPO, process.pid, id);
     checkSocketPath(this.home);
     fs.rmSync(this.home, { recursive: true, force: true });
+    // The run's list of its homes (global-setup.ts): its end checks that none still has a process, a core or holders,
+    // and a killed run's watcher stops what they still run.
+    if (process.env.NUNCHIRO_WEB_HOMES) fs.appendFileSync(process.env.NUNCHIRO_WEB_HOMES, `${this.home}\n`);
     fs.mkdirSync(path.join(this.home, 'bin'), { recursive: true });
     fs.writeFileSync(path.join(this.home, 'bin/claude'), FAKE_CLAUDE, { mode: 0o700 });
     // Ticket 1002: the Home lead's brief presets count as added, so a spec's schedule list holds only its own; a spec

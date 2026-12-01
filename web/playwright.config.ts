@@ -26,7 +26,10 @@ export default defineConfig({
   outputDir: '../.scratch/pw-results',
   use: { baseURL: `http://127.0.0.1:${port}`, trace: 'off' },
   webServer: {
-    command: `VITE_FEATURE_FIXTURES=1 pnpm exec vite build --logLevel error --outDir '${dist}' --emptyOutDir && pnpm exec vite preview --outDir '${dist}' --port ${port}`,
+    // Playwright starts this shell as the leader of a process group of its own and ends that group only on its own
+    // orderly exit: after a killed run the page server ran on for days. The first part ends the group (this shell's,
+    // never another) once the runner, this shell's parent, is gone.
+    command: `(while kill -0 $PPID 2>/dev/null; do sleep 1; done; kill -- -$$) & VITE_FEATURE_FIXTURES=1 pnpm exec vite build --logLevel error --outDir '${dist}' --emptyOutDir && pnpm exec vite preview --outDir '${dist}' --port ${port}`,
     url: `http://127.0.0.1:${port}`,
     reuseExistingServer: false,
     timeout: 120_000,

@@ -17,6 +17,8 @@ test('bot_memory_tab: the Memory tab lists the index with date and source, Forge
   const mem = await memoryTab(app);
   await expect(mem.getByRole('region', { name: 'Always read' })).toContainText('the index · 7 of 200 lines');
   await expect(mem.getByRole('region', { name: 'Always read' })).toContainText('who Bom is · 2 lines');
+  // Night tidy is the kit's segmented choice, as in Settings: its radios are drawn by their labels, not bare.
+  await expect(app.locator('[data-memory-tidy] .sseg input').first()).toHaveCSS('opacity', '0');
   const line = mem.locator('[data-memory-line="Dana at Acme prefers meetings on Thursday."]');
   await expect(line.locator('.mem-date')).toHaveText('11-25');
   await expect(line.locator('.mem-from')).toHaveText('from: mail');

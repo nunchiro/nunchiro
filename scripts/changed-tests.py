@@ -4,12 +4,13 @@
 The change: `git diff --no-renames` from the merge base with <base> (default origin/main), committed and uncommitted,
 plus untracked files; or, to replay a past pull request, --files-from (one path a line) and --diff-from (its diff).
 Rust (cargo-nextest filter expression):
-  - a changed crates/<crate>/src file: the unit tests of its module, `package(<crate>) & test(/^<module path>::/)`.
-    src/a/b.rs is a::b, src/a/mod.rs and src/a.rs are a; a tests.rs, *_tests.rs or a file under a tests/ folder
-    belongs to the module that holds it.
-  - every integration test file (crates/*/tests/*.rs, `binary(<stem>)`) that names a changed module (its path as
-    `a::b`, or in a `use` list after the crate name) or a `pub` item the diff's lines or hunk headers touch. For the
-    CLI crate, which has no library, the files that pass the module's name as a quoted command word.
+  - a changed crates/<crate>/src file: the unit tests of its top-level module, `package(<crate>) & test(/^<top>::/)`.
+    src/a/b.rs is module a::b, src/a/mod.rs and src/a.rs are a; its top is a. The top, because unit tests live in
+    a/tests.rs, a/tests/*.rs or a/b_tests.rs (a::tests::b::*, a::b_tests::*), not under a::b.
+  - every integration test file (crates/*/tests/*.rs, `binary(<stem>)`) that names a changed module or its top-level
+    module (the path as `a::b`, or in a `use` list after the crate name) or a `pub` item the diff's lines or hunk
+    headers touch. For the CLI crate, which has no library, the files that pass the module's name as a quoted
+    command word.
   - a changed integration test file: that binary. A changed file under a tests/ folder or any other file a Rust file
     names (its file name inside crates/, its path outside): the binaries and modules whose text names it.
   - a core change under src/api (requests and replies, which cross the socket): every CLI integration test.
@@ -35,7 +36,8 @@ ITEM = re.compile(r"\bpub\s+(?:(?:async|const|unsafe|extern\s+\"C\")\s+)*(?:fn|s
 MOD_DECL = re.compile(r'(?:#\[path\s*=\s*"([^"]+)"\]\s*)?(?:pub(?:\([a-z]+\))?\s+)?mod\s+([a-z_0-9]+)\s*;')
 BLIND = ("not chosen: a test that reaches a changed module only through another module (no call graph); items a macro "
          "makes; behaviour that crosses the socket beyond src/api (a core change that breaks a CLI test in the other "
-         "crate); window specs that reach a changed file through another one. The merge queue runs everything.")
+         "crate); window specs that reach a changed file through another one; a Rust test that walks a folder (no "
+         "file name to match, e.g. web/src/widgets). The merge queue runs everything.")
 
 
 def git(*args, cwd=None):
@@ -50,17 +52,11 @@ def module_of(path):
     segs[-1] = segs[-1][:-3]
     if segs[-1] == "mod":
         segs.pop()
-    out = []
-    for s in segs:
-        if s == "tests":
-            break
-        if s.endswith("_tests"):
-            out.append(s[:-6])
-            break
-        out.append(s)
-    if out in (["lib"], ["main"]):
-        out = []
-    return parts[1], out
+    if segs in (["lib"], ["main"]):
+        segs = []
+    if segs in (["lib_tests"], ["main_tests"]):  # the crate root declares them `#[path = ...] mod tests;`
+        segs = ["tests"]
+    return parts[1], segs
 
 
 def norm(p):
@@ -147,8 +143,8 @@ def choose_rust(files, diffs, tree, say):
                 why.append(f"{crate} tests::: {f} holds the crate root's unit tests")
                 continue
             mod = "::".join(segs)
-            units.add((crate, mod))
-            why.append(f"{crate} {mod}::: unit tests of {f}")
+            units.add((crate, segs[0]))
+            why.append(f"{crate} {segs[0]}::: unit tests of {f} (module {mod})")
             if crate == "nunchiro":  # the CLI crate has no library: its tests run the command
                 for t in tree.naming(r'"%s"' % re.escape(segs[-1])):
                     if t.startswith("crates/nunchiro/"):
@@ -156,15 +152,19 @@ def choose_rust(files, diffs, tree, say):
                         why.append(f"binary({stem(t)}): runs the `{segs[-1]}` command ({f})")
                 continue
             ident = crate.replace("-", "_")
-            path_rx = r"::(?:\{[^}]*?\b)?".join(map(re.escape, segs))
-            names = tree.naming(r"\b%s::(?:\{[^}]*?\b)?%s\b|\b%s::" % (ident, path_rx, path_rx))
-            if len(names) > third:
-                whole.append(f"{f}: module {mod} is named by {len(names)} of {len(tree.tests)} test files; the text "
-                             "match cannot tell them apart")
+            wide = False
+            for part in {tuple(segs[:1]), tuple(segs)}:  # the module and its top-level module
+                path_rx = r"::(?:\{[^}]*?\b)?".join(map(re.escape, part))
+                names = tree.naming(r"\b%s::(?:\{[^}]*?\b)?%s\b|\b%s::" % (ident, path_rx, path_rx))
+                if len(names) > third:
+                    whole.append(f"{f}: module {'::'.join(part)} is named by {len(names)} of {len(tree.tests)} test "
+                                 "files; the text match cannot tell them apart")
+                    wide = True
+                for t in names:
+                    binaries.add(stem(t))
+                    why.append(f"binary({stem(t)}): names module {'::'.join(part)}")
+            if wide:
                 continue
-            for t in names:
-                binaries.add(stem(t))
-                why.append(f"binary({stem(t)}): names module {mod}")
             items = sorted({m for line in diffs.get(f, []) for m in ITEM.findall(line)})
             for item in items:
                 hits = tree.naming(r"\b%s\b" % re.escape(item))
@@ -312,33 +312,40 @@ def main():
     if not replay:
         app = subprocess.run(["sh", str(HERE / "check-app.sh"), "--needed", a.base], capture_output=True).returncode == 0
         print("app: " + ("sh scripts/check-app.sh (an app input changed)" if app else "none"))
-    if rust != "none":
-        print(f"blind spots: {BLIND}")
+    if rust == "none":
+        print("rust: no Rust test chosen; the merge queue runs all")
+    print(f"blind spots: {BLIND}")
     if a.print:
         return 0
+
+    def tested(*cmd, cwd=None):  # every runner through scripts/test.sh: no session variables, no owner home
+        return subprocess.run(["sh", str(HERE / "test.sh"), *cmd], cwd=cwd).returncode
+
     rc = 0
     if rust != "none":
         n, m = count(rust)
-        print(f"rust: {n} tests chosen of {m} in the whole set ({100 * n / max(m, 1):.1f}%)", flush=True)
-        t = time.monotonic()
-        r = subprocess.run(["sh", str(HERE / "test.sh"), "cargo", "nextest", "run", "--config-file",
-                            "scripts/nextest.toml", "-E", rust])
-        print(f"rust: exit {r.returncode} in {time.monotonic() - t:.0f} s; not run: the other {m - n} tests; "
-              "the merge queue runs them")
-        rc = rc or r.returncode
+        print(f"rust: {n} tests chosen of {m} in the whole set ({100 * n / max(m, 1):.1f}%)")
+        if n == 0:  # nextest fails a run that has no tests
+            print(f"rust: 0 tests chosen; nothing run; the merge queue runs all {m}")
+        else:
+            t = time.monotonic()
+            r = tested("cargo", "nextest", "run", "--config-file", "scripts/nextest.toml", "-E", rust)
+            print(f"rust: exit {r} in {time.monotonic() - t:.0f} s; not run: the other {m - n} tests; "
+                  "the merge queue runs them")
+            rc = rc or r
     if scen:
-        r = subprocess.run(["sh", str(HERE / "test.sh"), "python3", "-B", "-m", "unittest", *scen])
-        print(f"scenario: exit {r.returncode}")
-        rc = rc or r.returncode
+        r = tested("python3", "-B", "-m", "unittest", *scen)
+        print(f"scenario: exit {r}")
+        rc = rc or r
     if specs and a.web:
-        r = subprocess.run(["pnpm", "exec", "playwright", "test", "--project=chromium",
-                            *[os.path.basename(s) for s in specs]], cwd="web")
-        print(f"web: exit {r.returncode}")
-        rc = rc or r.returncode
+        r = tested("pnpm", "exec", "playwright", "test", "--project=chromium", *[os.path.basename(s) for s in specs],
+                   cwd="web")
+        print(f"web: exit {r}")
+        rc = rc or r
     if app and a.app:
-        r = subprocess.run(["sh", str(HERE / "check-app.sh")])
-        print(f"app: exit {r.returncode}")
-        rc = rc or r.returncode
+        r = tested("sh", str(HERE / "check-app.sh"))
+        print(f"app: exit {r}")
+        rc = rc or r
     return rc
 
 

@@ -22,9 +22,28 @@ def load():
     return mod
 
 
-def run(cwd, *args):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("NUNCHIRO_")}
-    return subprocess.run(["sh", SCRIPT, *args], cwd=cwd, capture_output=True, text=True, env=env)
+def run(cwd, *args, env=None):
+    base = {k: v for k, v in os.environ.items() if not k.startswith("NUNCHIRO_")}
+    return subprocess.run(["sh", SCRIPT, *args], cwd=cwd, capture_output=True, text=True, env={**base, **(env or {})})
+
+
+# Stand-ins for cargo and pnpm on PATH: `nextest list` prints two tests, FAKE_MATCH of them chosen when given -E;
+# `nextest run` and pnpm exit FAKE_RC; each call and the NUNCHIRO_HOME it saw go to $FAKE_LOG.
+FAKE_CARGO = """#!/bin/sh
+echo "cargo $* home=${NUNCHIRO_HOME:-unset}" >> "$FAKE_LOG"
+case "$*" in
+  *"nextest list"*-E*) m=${FAKE_MATCH:-1} ;;
+  *"nextest list"*) m=2 ;;
+  *) exit "${FAKE_RC:-0}" ;;
+esac
+s1=mismatch; s2=mismatch; [ "$m" -ge 1 ] && s1=matches; [ "$m" -ge 2 ] && s2=matches
+printf '{"rust-suites":{"b":{"testcases":{"t1":{"ignored":false,"filter-match":{"status":"%s"}},' "$s1"
+printf '"t2":{"ignored":false,"filter-match":{"status":"%s"}}}}}}\\n' "$s2"
+"""
+FAKE_PNPM = """#!/bin/sh
+echo "pnpm $* home=${NUNCHIRO_HOME:-unset}" >> "$FAKE_LOG"
+exit "${FAKE_RC:-0}"
+"""
 
 
 def expression(out):
@@ -40,14 +59,31 @@ class ModulePath(unittest.TestCase):
             f"{CORE}/src/ledger.rs": ["ledger"],
             f"{CORE}/src/ledger/staff.rs": ["ledger", "staff"],
             f"{CORE}/src/waiting/mod.rs": ["waiting"],
-            f"{CORE}/src/sessions/tests.rs": ["sessions"],
-            f"{CORE}/src/http/browser_tests.rs": ["http", "browser"],
-            f"{CORE}/src/sessions/tests/idle_tests.rs": ["sessions"],
-            f"{CORE}/src/team/tests/turnover.rs": ["team"],
-            "crates/nunchiro/src/main_tests.rs": [],
+            f"{CORE}/src/sessions/tests.rs": ["sessions", "tests"],
+            f"{CORE}/src/queue/owner_tests.rs": ["queue", "owner_tests"],  # `mod owner_tests;`: queue::owner_tests::*
+            f"{CORE}/src/sessions/tests/idle_tests.rs": ["sessions", "tests", "idle_tests"],
+            f"{CORE}/src/team/turnover.rs": ["team", "turnover"],
+            "crates/nunchiro/src/main_tests.rs": ["tests"],  # main.rs declares it as `mod tests`
+            "crates/nunchiro/src/main.rs": [],
         }
         for path, want in cases.items():
             self.assertEqual(m(path), ("nunchiro" if path.startswith("crates/nunchiro/") else "nunchiro-core", want), path)
+
+    def test_unit_tests_are_chosen_by_the_top_module(self):
+        # team/turnover.rs's tests are team::tests::turnover::*, queue/owner_tests.rs's are queue::owner_tests::*.
+        tmp = tempfile.mkdtemp(prefix="changed-tests-units-")
+        self.addCleanup(shutil.rmtree, tmp)
+        listing = os.path.join(tmp, "files.txt")
+        for path, top in ((f"{CORE}/src/team/turnover.rs", "team"), (f"{CORE}/src/queue/owner_tests.rs", "queue"),
+                          (f"{CORE}/src/api/schema_tests.rs", "api"), ("crates/nunchiro/src/main_tests.rs", "tests")):
+            with self.subTest(path=path):
+                with open(listing, "w") as f:
+                    f.write(path + "\n")
+                r = run(ROOT, "--print", "--files-from", listing, "--diff-from", os.devnull)
+                e = expression(r.stdout)
+                crate = "nunchiro" if path.startswith("crates/nunchiro/") else "nunchiro-core"
+                self.assertTrue(e == "all()" or f"package({crate}) & test(/^{top}::/)" in e, r.stdout)
+                self.assertNotIn("turnover::/", e)
 
 
 class Fixture(unittest.TestCase):
@@ -65,6 +101,7 @@ class Fixture(unittest.TestCase):
             "scripts/nextest.toml": "", "scripts/test.sh": "", "scripts/thing.sh": "echo\n",
             "README.md": "x\n", "docs/notes.md": "x\n",
             f"{CORE}/Cargo.toml": "", f"{CORE}/build.rs": "", f"{CORE}/src/lib.rs": "pub mod ledger;\npub mod wide;\n",
+            f"{CORE}/src/api.rs": "pub enum Ask {}\n", "crates/nunchiro/tests/socket.rs": "#[test]\nfn t() {}\n",
             f"{CORE}/src/ledger.rs": BOOK % 1,
             f"{CORE}/src/wide.rs": "pub fn w() {}\n",
             f"{CORE}/tests/fixtures/home.rs": "pub fn short() {}\n",
@@ -195,6 +232,88 @@ class Fixture(unittest.TestCase):
             f.write(f"{CORE}/src/ledger.rs\n")
         out = self.choose("--files-from", listing, "--diff-from", os.devnull)
         self.assertIn("binary(ledger)", expression(out))
+
+    def test_a_child_module_is_named_through_its_top_module(self):
+        self.change(f"{CORE}/src/ledger/staff.rs")
+        self.assertIn("binary(ledger)", expression(self.choose()))  # names ledger::Book, not ledger::staff
+        self.git("reset", "-q", "--hard", "main")
+        self.change(f"{CORE}/src/wide/child.rs")
+        out = self.choose()
+        self.assertEqual(expression(out), "all()", out)  # `wide` is named by more than a third
+
+    def test_a_request_or_reply_change_chooses_every_cli_test(self):
+        self.change(f"{CORE}/src/api.rs")
+        e = expression(self.choose())
+        self.assertIn("binary(socket)", e)  # names nothing; the core change crosses the socket
+        self.assertIn("binary(grants)", e)
+
+    def test_a_widely_named_item_gives_the_whole_set(self):
+        self.change(f"{CORE}/src/ledger.rs", "pub fn w() {}\n")
+        out = self.choose()
+        self.assertEqual(expression(out), "all()", out)
+        self.assertIn("item w is named by", out)
+
+    def test_the_blind_spots_are_always_printed(self):
+        self.change(f"{CORE}/tests/other.rs")
+        self.assertIn("blind spots:", self.choose())
+        self.git("reset", "-q", "--hard", "main")
+        self.change("web/src/widgets/api.ts")  # no Rust file names it, yet a Rust test may walk its folder
+        out = self.choose()
+        self.assertEqual(expression(out), "none", out)
+        self.assertIn("blind spots:", out)
+        self.assertIn("no Rust test chosen; the merge queue runs all", out)
+
+    def test_uncommitted_changes_skip_the_short_cuts(self):
+        self.change("web/src/chat/Card.tsx")  # web-only when committed alone
+        self.change(f"{CORE}/tests/other.rs", commit=False)
+        out = self.choose()
+        self.assertNotIn("web-only.sh", out)
+        self.assertIn("binary(other)", expression(out))
+
+    def fakes(self, **env):
+        bin_dir = os.path.join(self.dir, ".fake-bin")
+        os.makedirs(bin_dir, exist_ok=True)
+        for name, text in (("cargo", FAKE_CARGO), ("pnpm", FAKE_PNPM)):
+            with open(os.path.join(bin_dir, name), "w") as f:
+                f.write(text)
+            os.chmod(os.path.join(bin_dir, name), 0o755)
+        with open(os.path.join(self.dir, ".git", "info", "exclude"), "a") as f:
+            f.write(".fake-bin/\nfake.log\n")
+        log = os.path.join(self.dir, "fake.log")
+        env = {"PATH": bin_dir + os.pathsep + os.environ["PATH"], "FAKE_LOG": log, "NUNCHIRO_HOME": "/owner", **env}
+        return env, log
+
+    def test_the_run_prints_the_share_and_exits_with_the_tests_result(self):
+        self.change(f"{CORE}/tests/other.rs")
+        for rc in ("0", "3"):
+            with self.subTest(rc=rc):
+                env, log = self.fakes(FAKE_RC=rc)
+                r = run(self.dir, "main", env=env)
+                self.assertEqual(r.returncode, int(rc), r.stdout + r.stderr)
+                self.assertIn("rust: 1 tests chosen of 2 in the whole set (50.0%)", r.stdout)
+                self.assertIn(f"rust: exit {rc} in", r.stdout)
+                self.assertIn("not run: the other 1 tests; the merge queue runs them", r.stdout)
+                with open(log) as f:
+                    self.assertNotIn("home=/owner", f.read())  # every command ran through scripts/test.sh
+
+    def test_zero_chosen_tests_run_nothing_and_say_so(self):
+        self.change(f"{CORE}/tests/other.rs")
+        env, log = self.fakes(FAKE_MATCH="0", FAKE_RC="4")  # nextest fails a run with no tests
+        r = run(self.dir, "main", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("rust: 0 tests chosen of 2", r.stdout)
+        with open(log) as f:
+            self.assertNotIn("nextest run", f.read())
+
+    def test_web_specs_run_through_test_sh(self):
+        self.change("web/tests/chat-card.spec.ts")
+        env, log = self.fakes()
+        r = run(self.dir, "main", "--web", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(log) as f:
+            calls = f.read()
+        self.assertIn("pnpm exec playwright test", calls)
+        self.assertNotIn("home=/owner", calls)
 
 
 # The merge-queue runs that failed on Rust tests (the proof set, 13 runs): the files of the pull request whose change

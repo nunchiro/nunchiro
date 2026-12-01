@@ -22,7 +22,7 @@ import { KidCount, Kids, useKids, type Nest } from './tree/kids'; // V2-CF4
 import { KidPeek, type Peek } from './tree/KidPeek'; // needs 169
 import { Icon } from './icons/Icon';
 import { useHeadHold } from './tree/headHold'; // TREEHEAD-FREEZE
-import { foldOf, navKey as keyKind, navMove, ROW, rove, treeRows } from './tree/keynav'; // V2.5-61
+import { foldOf, navKey as keyKind, navMove, ROW, rove, rowOf, treeRows } from './tree/keynav'; // V2.5-61
 import { agentState, noCheckout, shownStatus, status, withResumed, type Decision, type Session, type TreeState } from './types';
 import { openNotes, useProjectNotes } from './projectnotes/projectNotes'; // lead structure F5
 import { DocIcon } from './projectnotes/NotesView';
@@ -887,9 +887,9 @@ export function Tree(p: Props) {
   const navKey = (e: ReactKey<HTMLElement>) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.nativeEvent.isComposing) return;
     const { els, rows } = treeRows(e.currentTarget);
-    const at = els.indexOf(e.target as HTMLElement);
-    if (at < 0) return;
     const kind = keyKind(e.key);
+    const at = els.indexOf((kind === 'move' ? rowOf(e.target as Element) : e.target) as HTMLElement); // an arrow on a head's chevron moves from that head
+    if (at < 0) return;
     if (kind === 'enter') return void (els[at].matches('.row.head > button.n') && (e.preventDefault(), foldOf(els[at])?.toggle()));
     if (kind !== 'move') return;
     e.preventDefault(); // the keys never scroll the tree under the row

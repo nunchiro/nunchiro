@@ -528,14 +528,17 @@ impl Sessions {
     /// The agent process of a live local seat (its terminal's, or an ACP agent's); none for a remote one.
     pub(crate) fn agent_pid(&self, id: &str) -> Option<u32> {
         let e = self.entries.get(id)?;
-        (e.meta.state == SessionState::Running && e.meta.machine.is_none() && !e.agent_ended).then(
-            || {
+        // Not a Shell seat: its pid is the user's own shell, whose stopped job (Ctrl-Z) is no stuck agent.
+        (e.meta.state == SessionState::Running
+            && e.meta.machine.is_none()
+            && !e.agent_ended
+            && e.meta.kind != AgentKind::Shell)
+            .then(|| {
                 e.pty
                     .as_ref()
                     .map(|p| p.pid())
                     .or_else(|| e.acp.as_ref().map(|a| a.pid()))
-            },
-        )?
+            })?
     }
     /// Ticket 1130 B-L3 round 2: ends a seat for a new conversation; its row always stays (History). A seat whose run
     /// ended a moment ago is left as it is: `close` takes the two-phase path for such a row (`close_later`), and the

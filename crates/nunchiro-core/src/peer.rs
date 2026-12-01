@@ -439,11 +439,24 @@ mod tests {
             }
         };
         for (cmd, what) in [("sleep 30; :", "slow"), ("yes > /dev/null; :", "busy")] {
+            use std::os::unix::process::CommandExt;
+            // Its own process group, ended as one by `Group` right after the spawn: a panic at any step after it
+            // (the start wait too) leaves no `yes` running and no stopped child holding the test's output open.
             let mut sh = std::process::Command::new("/bin/sh")
                 .args(["-c", cmd])
+                .process_group(0)
                 .spawn()
                 .unwrap();
             let pid = sh.id();
+            struct Group(u32);
+            impl Drop for Group {
+                fn drop(&mut self) {
+                    unsafe {
+                        libc::killpg(self.0 as i32, libc::SIGKILL);
+                    }
+                }
+            }
+            let group = Group(pid);
             let kid = || {
                 let out = std::process::Command::new("/usr/bin/pgrep")
                     .args(["-P", &pid.to_string()])
@@ -456,16 +469,6 @@ mod tests {
             };
             until("the agent starts", &|| kid().is_some());
             let kid = kid().unwrap();
-            // Ends the agent also when an assert fails: a stopped child would hold the test's output open for ever.
-            struct End(i32);
-            impl Drop for End {
-                fn drop(&mut self) {
-                    unsafe {
-                        libc::kill(self.0, libc::SIGKILL);
-                    }
-                }
-            }
-            let _end = End(kid);
             std::thread::sleep(std::time::Duration::from_millis(500));
             assert!(!stopped(pid), "a {what} agent read as stopped");
             // Darwin can drop a SIGSTOP that reaches a child just after its exec (holder/stopped_tests.rs): sent again.
@@ -473,8 +476,7 @@ mod tests {
                 "the stop shows",
                 &|| unsafe { libc::kill(kid, libc::SIGSTOP) } == 0 && stopped(pid),
             );
-            drop(_end);
-            let _ = sh.kill();
+            drop(group);
             let _ = sh.wait();
         }
     }

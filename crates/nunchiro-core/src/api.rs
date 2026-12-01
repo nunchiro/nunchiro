@@ -208,7 +208,8 @@ pub struct Session {
     #[serde(default)]
     pub pending: Vec<crate::queue::Decision>,
     #[serde(default)]
-    pub send_log: Vec<crate::delivery::Send>,
+    #[cfg_attr(test, schemars(with = "Vec<crate::delivery::Send>"))]
+    pub send_log: crate::delivery::SendLog,
     #[serde(default)]
     pub send_queue: Vec<crate::delivery::Send>,
     // v1a-10: the model and effort this session runs with; absent = the agent's default.

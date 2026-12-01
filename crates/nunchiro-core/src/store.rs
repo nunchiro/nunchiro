@@ -491,7 +491,36 @@ pub fn save_all(
     live: BTreeMap<String, Live>,
     token_conversations: Vec<TokenConversation>,
 ) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(&Store {
+    let rows: Vec<&Session> = sessions.iter().collect();
+    save_rows(home, &rows, &live, &token_conversations)
+}
+/// sessions.json written from the rows as they are: no row and no send log is copied, and the text goes to the file
+/// as it is made (`atomic_write_with`) instead of being built whole in memory first. The core saves on every send and
+/// every state change, and a copy of every session with its log per save grew with the logs. The bytes are those
+/// `Store` serializes to.
+pub(crate) fn save_rows(
+    home: &Path,
+    sessions: &[&Session],
+    live: &BTreeMap<String, Live>,
+    token_conversations: &[TokenConversation],
+) -> Result<(), String> {
+    fn no_live(live: &&BTreeMap<String, Live>) -> bool {
+        live.is_empty()
+    }
+    fn no_conversations(rows: &&[TokenConversation]) -> bool {
+        rows.is_empty()
+    }
+    // `Store` by reference: the same fields, names, order and omissions.
+    #[derive(Serialize)]
+    struct Rows<'a> {
+        version: u64,
+        sessions: &'a [&'a Session],
+        #[serde(skip_serializing_if = "no_live")]
+        live: &'a BTreeMap<String, Live>,
+        #[serde(skip_serializing_if = "no_conversations")]
+        token_conversations: &'a [TokenConversation],
+    }
+    let rows = Rows {
         version: match token_conversations.is_empty() {
             true => VERSION,
             false => TOKEN_VERSION,
@@ -499,9 +528,16 @@ pub fn save_all(
         sessions,
         live,
         token_conversations,
-    })
-    .map_err(|e| e.to_string())?;
-    write_capped(&home.join("sessions.json"), &bytes, SESSIONS_READ_MAX)
+    };
+    let path = home.join("sessions.json");
+    // Over the limit (or a failed write) the temporary file is removed and sessions.json stays as the last save left
+    // it; the next save writes every row again, so nothing is lost while the core lives.
+    match atomic_write_with(&path, SESSIONS_READ_MAX, |file| {
+        serde_json::to_writer_pretty(file, &rows).map_err(std::io::Error::from)
+    })? {
+        Ok(()) => Ok(()),
+        Err(bytes) => Err(over_limit(&path, bytes, SESSIONS_READ_MAX)),
+    }
 }
 /// Ticket 421 round 3: `path` opened for reading only when it is a regular file, judged on the open handle. The open is
 /// non-blocking, so a FIFO with no writer (which a plain open waits on forever) is refused at once, as is a device or a
@@ -547,13 +583,13 @@ pub(crate) fn read_settings(path: &Path) -> std::io::Result<Vec<u8>> {
 /// `atomic_write` of a file its readers read with the cap `max`: a write over it is refused and the file stays as it was.
 pub(crate) fn write_capped(path: &Path, bytes: &[u8], max: u64) -> Result<(), String> {
     if bytes.len() as u64 > max {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        return Err(format!(
-            "{name} would be {} bytes, over its {max}-byte limit; nothing was written",
-            bytes.len()
-        ));
+        return Err(over_limit(path, bytes.len() as u64, max));
     }
     atomic_write(path, bytes)
+}
+fn over_limit(path: &Path, bytes: u64, max: u64) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    format!("{name} would be {bytes} bytes, over its {max}-byte limit; nothing was written")
 }
 /// All of `file` when it holds at most `max` bytes; a longer one is an error, never a cut the caller cannot see.
 pub(crate) fn read_capped(file: fs::File, max: u64) -> std::io::Result<Vec<u8>> {
@@ -568,20 +604,58 @@ pub(crate) fn read_capped(file: fs::File, max: u64) -> std::io::Result<Vec<u8>> 
     Ok(bytes)
 }
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    atomic_write_with(path, u64::MAX, |file| file.write_all(bytes)).map(|_| ())
+}
+/// Counts what is written and passes on only what fits under `max`: past it the bytes are counted and dropped.
+struct Capped<W> {
+    inner: W,
+    max: u64,
+    total: u64,
+}
+impl<W: Write> Write for Capped<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.total += bytes.len() as u64;
+        if self.total <= self.max {
+            self.inner.write_all(bytes)?;
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+/// `atomic_write` of what `write` writes, as it writes it: the bytes go to the temporary file through a small buffer,
+/// so a large store is never held in memory as one text. `Ok(Err(bytes))`: `write` made `bytes` bytes, more than
+/// `max`; `path` was not replaced. On that and on every error the temporary file is removed and `path` is as it was.
+pub(crate) fn atomic_write_with(
+    path: &Path,
+    max: u64,
+    write: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
+) -> Result<Result<(), u64>, String> {
     let tmp = path.with_extension(format!("{}.tmp", new_id()?));
     let result = (|| {
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(&tmp)?;
-        file.write_all(bytes)?;
+        let mut out = Capped {
+            inner: std::io::BufWriter::new(file),
+            max,
+            total: 0,
+        };
+        write(&mut out)?;
+        if out.total > max {
+            return Ok(Err(out.total));
+        }
+        let file = out.inner.into_inner().map_err(|e| e.into_error())?;
         file.sync_all()?;
         fs::rename(&tmp, path)?;
-        fs::File::open(path.parent().unwrap())?.sync_all()
+        fs::File::open(path.parent().unwrap())?.sync_all()?;
+        Ok(Ok(()))
     })()
     .map_err(|e: std::io::Error| e.to_string());
-    if result.is_err() {
+    if !matches!(result, Ok(Ok(()))) {
         let _ = fs::remove_file(&tmp);
     }
     result
@@ -1306,6 +1380,76 @@ mod regular_tests {
             "file is over the 1048576-byte read limit"
         );
         assert_eq!(over_own.to_string(), "file is over the 1-byte read limit");
+    }
+    /// A save writes the bytes `Store` serializes to, with its optional parts and without them.
+    #[test]
+    fn a_save_writes_what_the_store_serializes_to() {
+        use super::*;
+        let home = std::env::temp_dir().join(format!("ns-rows-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let live = BTreeMap::from([(
+            "s".to_string(),
+            Live {
+                token_sha256: "0".repeat(64),
+                holder: None,
+                agent_started: Some(7),
+                run_start: 0,
+                launch_args: None,
+                past_start: true,
+                agent_pid: None,
+            },
+        )]);
+        let conversations = vec![TokenConversation {
+            kind: AgentKind::Claude,
+            conversation: "c".into(),
+            origin: "o".into(),
+        }];
+        for (live, conversations, version) in [
+            (live.clone(), conversations.clone(), TOKEN_VERSION),
+            (live, vec![], VERSION),
+            (BTreeMap::new(), vec![], VERSION),
+        ] {
+            save_all(&home, vec![], live.clone(), conversations.clone()).unwrap();
+            let want = serde_json::to_vec_pretty(&Store {
+                version,
+                sessions: vec![],
+                live,
+                token_conversations: conversations,
+            })
+            .unwrap();
+            assert_eq!(fs::read(home.join("sessions.json")).unwrap(), want);
+        }
+        let _ = fs::remove_dir_all(&home);
+    }
+    /// A streamed write over its limit, or one whose writer fails, replaces nothing and leaves no temporary file; the
+    /// next write within the limit is the file.
+    #[test]
+    fn a_streamed_write_over_its_limit_replaces_nothing() {
+        let dir = std::env::temp_dir().join(format!("ns-stream-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("store.json");
+        let write = |bytes: &'static [u8]| {
+            super::atomic_write_with(&path, 5, |file| {
+                file.write_all(&bytes[..3])?;
+                file.write_all(&bytes[3..])
+            })
+        };
+        let first = write(b"12345");
+        let over = write(b"1234567");
+        let failed = super::atomic_write_with(&path, 5, |_| Err(std::io::Error::other("no")));
+        let kept = std::fs::read(&path);
+        let files = std::fs::read_dir(&dir).unwrap().count();
+        let again = write(b"abcde");
+        let last = std::fs::read(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(first, Ok(Ok(())));
+        assert_eq!(over, Ok(Err(7)));
+        assert_eq!(failed, Err("no".into()));
+        assert_eq!(kept.unwrap(), b"12345");
+        assert_eq!(files, 1, "no temporary file is left");
+        assert_eq!((again, last.unwrap()), (Ok(Ok(())), b"abcde".to_vec()));
     }
     /// v37-store-nofollow round 2: a write its reader could not read back is refused before anything is written.
     #[test]

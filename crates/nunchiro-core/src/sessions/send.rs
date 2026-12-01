@@ -877,9 +877,12 @@ pub(super) fn cancel_queue(meta: &mut Session) {
     }
 }
 /// Keeps the newest rows; callers that order by time sort first.
-pub(super) fn cap_log(log: &mut Vec<crate::delivery::Send>) {
+pub(super) fn cap_log(log: &mut crate::delivery::SendLog) {
     let excess = log.len().saturating_sub(crate::delivery::SEND_LOG_LIMIT);
-    log.drain(..excess);
+    // Only a log over the limit is changed: a change copies a log that a snapshot still shares.
+    if excess > 0 {
+        log.drain(..excess);
+    }
 }
 
 /// A send that reached a final status, taken out of `meta`'s queue by the caller, goes to the same session's log and

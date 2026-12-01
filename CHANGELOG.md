@@ -4,6 +4,8 @@ What changed for people who use Nunchiro. Newest first. Nunchiro is in developme
 
 ## Next
 
+- Nunchiro's memory no longer grows with every turn of a long session: it stopped copying each session's list of
+  sent messages on every look and every save.
 - The Files sidebar and file tabs now work for a session on another Mac reached over SSH. Its files are read on that
   Mac and are read-only here; an HTML file shows its source. Search and Go to file say they do not reach another Mac
   yet.

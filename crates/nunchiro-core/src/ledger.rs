@@ -17,6 +17,7 @@ mod coordinate;
 pub mod goal;
 mod ops;
 pub(crate) mod record;
+mod remotes; // what a project's git remotes mean for the no-card route into main
 pub(crate) use ops::under;
 mod defaults;
 mod staff; // a place's defaults and their serde helpers
@@ -524,6 +525,10 @@ struct Stored {
     tasks: Vec<Task>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     places: std::collections::BTreeMap<PathBuf, Place>,
+    /// The places the core has seen with a remote on a host (`Ledger::see_host`). The core's own memory, in its home:
+    /// never read from the repository, and no request clears it. Such a place never merges locally by the rules again.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    hosted: std::collections::BTreeSet<PathBuf>,
 }
 
 /// A task as a reader gets it: the record, and what the core worked out now.
@@ -629,6 +634,7 @@ impl Ledger {
                     next: 1,
                     tasks: vec![],
                     places: Default::default(),
+                    hosted: Default::default(),
                 });
             }
             Err(e) => return Err(format!("ledger.json: {e}")),

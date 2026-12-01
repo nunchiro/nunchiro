@@ -6351,7 +6351,7 @@
           "type": "object"
         },
         {
-          "description": "Ticket 990 slice h: a lead asks to merge a task whose review passed at `revision`. The card shows the task and\nthe lessons its seats proposed (`learned`, at most two); the user keeps a lesson as a note with its own\nrequest (`note keep`) before the yes.",
+          "description": "Ticket 990 slice h: a lead asks to merge a task whose review passed at `revision`. The card shows the task and\nthe lessons its seats proposed (`learned`, at most two); the user keeps a lesson as a note with its own\nrequest (`note keep`) before the yes. `reason`: \"Into main: ask me\" is off, yet the card is asked, and the card\nsays why: `no_judge` (the place has no judge) or `host_gone` (the project had a remote on a host, and that\nremote is gone or is a folder now).",
           "properties": {
             "learned": {
               "default": [],
@@ -6362,6 +6362,12 @@
             },
             "place": {
               "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "revision": {
               "type": "string"

@@ -1,6 +1,6 @@
 //! What a project's git remotes mean for the no-card route into its default branch (`ops::route_here`): a remote on
-//! a host is a pull-request host, a remote that is a folder on this Mac is none. Read as git would use them; whatever
-//! does not read, or is not surely a folder, counts as a host.
+//! a host is a pull-request host, a remote that is a folder on this Mac is none. Read as git would use them; a read
+//! that fails is careful for that pass (`Remotes::host`) and proves nothing about the project.
 use std::path::Path;
 
 /// The project's remotes, for the route into its default branch.
@@ -9,12 +9,22 @@ pub(crate) enum Remotes {
     None,
     /// Every URL of every remote is a folder on this Mac (`local_url`): no pull-request host.
     Local,
-    /// A remote on a host: the default branch changes only through a pull request.
+    /// A URL or a config value was read that is no folder on this Mac: the default branch changes only through a pull
+    /// request. Only this is remembered (`Ledger::see_host`).
     Hosted,
+    /// git did not answer (no repository yet, a timeout, an empty answer): the route of a host for this pass, and
+    /// nothing to remember.
+    Unread,
 }
 
-/// The remotes as git would use them: each remote's fetch and push URLs, after `insteadOf` rewrites. Whatever does not
-/// read counts as a host: the pull-request route, never a local merge past a host's checks.
+impl Remotes {
+    /// Whether this pass takes the pull-request route: a host, or a read that failed.
+    pub(crate) fn host(&self) -> bool {
+        matches!(self, Remotes::Hosted | Remotes::Unread)
+    }
+}
+
+/// The remotes as git would use them: each remote's fetch and push URLs, after `insteadOf` rewrites.
 // shortcut: any hosted remote counts as "main changes only through pull requests"; read the host's branch rules (gh)
 // to tell a direct-push repository apart when one asks for it.
 pub(crate) fn remotes(project: &Path) -> Remotes {
@@ -23,7 +33,7 @@ pub(crate) fn remotes(project: &Path) -> Remotes {
             .map(|o| String::from_utf8_lossy(&o).into_owned())
     };
     let (Ok(names), Ok(config)) = (read(&["remote"]), read(&["config", "--list", "-z"])) else {
-        return Remotes::Hosted;
+        return Remotes::Unread;
     };
     let names: Vec<&str> = names.lines().filter(|n| !n.trim().is_empty()).collect();
     // What the remotes' own URLs do not show: a remote with a foreign helper (`vcs`), and a branch or push default
@@ -45,10 +55,10 @@ pub(crate) fn remotes(project: &Path) -> Remotes {
         for push in [&[][..], &["--push"][..]] {
             let args = [&["remote", "get-url", "--all"][..], push, &[name][..]].concat();
             match read(&args) {
-                Ok(urls) if !urls.trim().is_empty() && urls.lines().all(local_url) => {
-                    found = Remotes::Local
-                }
-                _ => return Remotes::Hosted,
+                Ok(urls) if urls.trim().is_empty() => return Remotes::Unread,
+                Ok(urls) if urls.lines().all(local_url) => found = Remotes::Local,
+                Ok(_) => return Remotes::Hosted,
+                Err(_) => return Remotes::Unread,
             }
         }
     }

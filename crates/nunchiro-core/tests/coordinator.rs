@@ -661,19 +661,24 @@ impl Gaps {
         .unwrap();
         fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
         let git_log = home.join("git.log");
+        let proj = home.join("proj");
+        fs::create_dir_all(&proj).unwrap();
+        let proj = fs::canonicalize(proj).unwrap();
+        // The core's git: every call is written down. Two switches for a test. `flip` (a branch name): the next read
+        // of the checkout's branch answers as it is, then HEAD moves to that branch, as a session racing the core
+        // would move it. `fail-remote`: listing the remotes fails, as a git that timed out would.
         let wrapper = home.join("bin/git");
         fs::write(
             &wrapper,
             format!(
-                "#!/bin/sh\necho \"$*\" >> '{}'\nexec /usr/bin/git \"$@\"\n",
-                git_log.display()
+                "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$*\" in\n*\"-C {proj} \"*\"symbolic-ref --quiet --short HEAD\"*)\n  if [ -f '{home}/flip' ]; then\n    to=$(cat '{home}/flip'); rm -f '{home}/flip'\n    /usr/bin/git \"$@\"; rc=$?\n    /usr/bin/git -C '{proj}' symbolic-ref HEAD \"refs/heads/$to\"\n    exit $rc\n  fi;;\n*\" remote\")\n  [ -f '{home}/fail-remote' ] && exit 1;;\nesac\nexec /usr/bin/git \"$@\"\n",
+                log = git_log.display(),
+                proj = proj.display(),
+                home = home.display()
             ),
         )
         .unwrap();
         fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
-        let proj = home.join("proj");
-        fs::create_dir_all(&proj).unwrap();
-        let proj = fs::canonicalize(proj).unwrap();
         git(&proj, &["init", "-q", "-b", branch]);
         fs::write(proj.join("tax.py"), "x = 1\n").unwrap();
         for (file, text) in committed {
@@ -1075,6 +1080,114 @@ fn a_card_asked_for_want_of_a_judge_goes_when_the_rules_grant_the_route() {
         "{yes}"
     );
     assert!(g.card().is_none(), "{:?}", g.card());
+    // A changed judge is another check: the no-card yes the old judge gave goes with it.
+    assert!(g.stored()["into"] == "main");
+    g.user("judge", "false");
+    assert!(g.stored().is_null(), "the yes outlived its judge");
+    g.end();
+}
+
+/// The branch is read once for a merge ask: a checkout that moves from a working branch to main between two reads
+/// (a session racing the core) never gives a yes into main that skipped the judge.
+#[test]
+fn a_checkout_that_moves_during_the_ask_gets_no_yes_into_main_without_the_judge() {
+    let g = Gaps::new("coord-flip", &[], &[]);
+    // A judge that passes nothing: any yes into main would have skipped it.
+    g.user("judge", "false");
+    git(&g.proj, &["checkout", "-q", "-b", "lead-work"]);
+    fs::write(g.home.join("flip"), "main").unwrap();
+    let asked = g.merge();
+    assert!(!g.home.join("flip").exists(), "the checkout was not read");
+    let stored = g.stored();
+    assert!(
+        stored["into"] != "main",
+        "a yes into main with no judge run: {stored} after {asked}"
+    );
+    let daily = g.task(&g.owner, json!({"operation":"daily","text":"0"}));
+    assert!(
+        !daily["Ok"]["digest"]["lines"]
+            .to_string()
+            .contains("into main"),
+        "{daily}"
+    );
+    g.end();
+}
+
+/// A read of the remotes that fails is no remote on a host: the pass is careful (the pull-request route), but the
+/// core remembers nothing, so a later local project is not held to a host it never had.
+#[test]
+fn a_failed_read_of_the_remotes_is_not_remembered_as_a_host() {
+    let g = Gaps::new("coord-unread", &[], &[]);
+    fs::write(g.home.join("fail-remote"), "").unwrap();
+    g.user("small-fixes", "on");
+    g.user("judge", "test -f tax.py");
+    // While it does not read: never the local merge.
+    let careful = g.merge();
+    assert!(
+        careful["Ok"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("through a pull request")),
+        "{careful}"
+    );
+    fs::remove_file(g.home.join("fail-remote")).unwrap();
+    // It reads again, and there is no remote: the local merge, with no "remote on a host is gone" card.
+    let yes = g.merge();
+    assert!(
+        yes["Ok"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("No card needed") && t.contains("git merge --no-ff")),
+        "{yes}"
+    );
+    assert!(g.card().is_none(), "{:?}", g.card());
+    g.end();
+}
+
+/// Rules applied from the playbook file (the user's yes on its card) are the user's rules like any other: the core
+/// looks at the remotes then too, and remembers one on a host.
+#[test]
+fn applying_the_playbook_file_looks_at_the_remotes_too() {
+    let g = Gaps::new("coord-apply", &[], &[]);
+    g.user("judge", "test -f tax.py");
+    git(
+        &g.proj,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "git@github.com:example/example.git",
+        ],
+    );
+    // An edit of the rules file, applied by the user's yes on its card.
+    let file = g.proj.join(".nunchiro/playbook.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("small_fixes = true"), "{text}");
+    fs::write(
+        &file,
+        text.replace("small_fixes = true", "small_fixes = false"),
+    )
+    .unwrap();
+    g.task(&g.coord_token, json!({"operation":"list"}));
+    let card = raw(&g.home, &g.owner, json!({"op":"snapshot"}))["Ok"]["owner_decisions"]
+        .as_array()
+        .and_then(|c| c.iter().find(|c| c["owner"]["type"] == "playbook").cloned())
+        .expect("no playbook card");
+    let yes = raw(
+        &g.home,
+        &g.owner,
+        json!({"op":"answer","item":card["id"],"answer":{"type":"allow_once"},"confirmed":true}),
+    );
+    assert!(yes["Err"].is_null(), "{yes}");
+    // The remote on a host turns into a folder before any merge ask: the core saw the host at the Apply.
+    let bare = g.home.join("bare.git");
+    git(&g.proj, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    git(
+        &g.proj,
+        &["remote", "set-url", "origin", bare.to_str().unwrap()],
+    );
+    let carded = g.merge();
+    assert!(carded["Ok"]["tasks"].is_array(), "{carded}");
+    assert_eq!(g.card().expect("no card")["owner"]["reason"], "host_gone");
+    assert!(g.stored().is_null());
     g.end();
 }
 

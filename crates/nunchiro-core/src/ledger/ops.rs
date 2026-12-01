@@ -539,13 +539,14 @@ pub(crate) fn serve(
             let head = head_of(&place);
             // The commits since the user last accepted the checkout that are not exactly reviewed merges: the card
             // lists them (its Start accepts them); under act, then report, the run's end refuses them.
-            let granted = granted_of(&ledger, &place)?;
             let trusted = ledger.place(&place).trusted;
             // Listed up to the HEAD the card shows, read once above.
             let bad = match (&trusted, &head) {
                 // A history the listing cannot read is said on the card, never shown as nothing to accept.
-                (Some(t), Some(h)) => goal::unreviewed(&place, t, h, &granted)
-                    .unwrap_or_else(|e| vec![(String::new(), e)]),
+                (Some(t), Some(h)) => {
+                    goal::unreviewed(&place, t, h, &granted_of(&ledger, &place, h)?)
+                        .unwrap_or_else(|e| vec![(String::new(), e)])
+                }
                 _ => vec![],
             };
             let now_is = ledger.set_rule(&place, |p| {
@@ -779,7 +780,7 @@ pub(crate) fn serve(
                 std::time::Duration::from_secs(10),
             )?;
             let commit = String::from_utf8_lossy(&head).trim().to_string();
-            let granted = granted_of(&ledger, &place)?;
+            let granted = granted_of(&ledger, &place, &commit)?;
             goal::reviewed(
                 &place,
                 d.base.as_deref(),
@@ -1223,6 +1224,7 @@ pub(crate) fn serve(
             let mut view = views(registry, &home, vec![task])?.remove(0);
             // A no-card yes is said again only while the user's rules still give that route here (the checkout may be on
             // another branch now): otherwise it goes, and the rules in force decide afresh.
+            let mut stored_into_main = false; // as that same read saw it, for the words of the line said again
             if let Some(MergeOk {
                 into: Some(into),
                 pr,
@@ -1235,7 +1237,8 @@ pub(crate) fn serve(
                 } else {
                     Route::Merge(into.clone())
                 };
-                let (now, _) = route_here(&ledger, &rules, &view.task.place);
+                let (now, main, _) = route_here(&ledger, &rules, &view.task.place);
+                stored_into_main = main;
                 if now != stored {
                     ledger.merge_no(&view.task.id, crate::queue::now_ms())?;
                     view = views(registry, &home, vec![named(&ask.id)?])?.remove(0);
@@ -1285,7 +1288,7 @@ pub(crate) fn serve(
                     } else {
                         Route::Merge(into.clone())
                     };
-                    if let Some(line) = route_line(&ledger, &route, &view.task, revision) {
+                    if let Some(line) = route_line(&route, stored_into_main, &view.task, revision) {
                         return Ok(crate::api::Reply::Text { text: line });
                     }
                 }
@@ -1391,13 +1394,22 @@ fn start_head(
     Err(super::budget::DAY_OUT_START.into())
 }
 
-/// Every commit a yes let merge in `place` (each task keeps its own).
-fn granted_of(ledger: &Ledger, place: &Path) -> Result<Vec<String>, String> {
+/// Every commit a yes let merge into the branch `place`'s checkout is on, whose `tip` the caller read (each task keeps
+/// its own): the user's yes on a card counts on any branch, a no-card yes of the rules only on the branch it named. A
+/// yes for the working branch ("Task work: ask me" is off by default) has no judge behind it, so its commit merged
+/// into main is no reviewed work there. With a checkout that is not on a branch at `tip` (detached, or moved since
+/// `tip` was read) no rules' yes counts.
+pub(super) fn granted_of(ledger: &Ledger, place: &Path, tip: &str) -> Result<Vec<String>, String> {
+    let here = super::checkout::branch_at(place, tip);
     Ok(ledger
         .list()?
         .into_iter()
         .filter(|t| t.place == place)
-        .flat_map(|t| t.granted)
+        .flat_map(|t| {
+            let ruled = t.granted_into.into_iter();
+            let ruled = ruled.filter(|(_, into)| here.as_ref() == Some(into));
+            t.granted.into_iter().chain(ruled.map(|(c, _)| c))
+        })
         .collect())
 }
 
@@ -1413,50 +1425,16 @@ fn head_of(project: &Path) -> Option<String> {
     .filter(|c| !c.is_empty())
 }
 
-/// One line of git's answer about `project`; `None` when it does not read or is empty.
-fn git_line(project: &Path, args: &[&str]) -> Option<String> {
-    crate::process::git_read(project, args, std::time::Duration::from_secs(10))
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o).trim().to_string())
-        .filter(|l| !l.is_empty())
-}
+pub(super) use super::checkout::checkout_branch;
+#[cfg(test)]
+pub(super) use super::checkout::working_branch;
+use super::checkout::{current_branch, default_by_name};
 
-/// The branch the project's checkout is on; `None` for a detached HEAD or an unreadable checkout.
-fn current_branch(project: &Path) -> Option<String> {
-    git_line(project, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-}
-
-/// The project checkout's branch, and whether it is the default one: `main` or `master`, the one `default_branch`
-/// names, or, when that is in doubt, whatever is checked out (so the card stays). None for a detached HEAD or an
-/// unreadable checkout. `remembered`: `Ledger::home_branch`.
-pub(super) fn checkout_branch(project: &Path, remembered: Option<&str>) -> Option<(String, bool)> {
-    let branch = current_branch(project)?;
-    let main = ["main", "master"].contains(&branch.as_str())
-        || default_branch(project, remembered).is_none_or(|d| d == branch);
-    Some((branch, main))
-}
-
-/// The project's default branch by name: origin's (`origin/HEAD`) when there is one; else the branch the checkout was
-/// on at the user's first rule for the place (`remembered`, kept in the core's home); else git's `init.defaultBranch`.
-/// A remembered or configured name counts only while a local branch of that name exists: a default branch that was
-/// renamed leaves none. `None` is doubt, and a caller in doubt takes the checked-out branch for the default one.
-fn default_branch(project: &Path, remembered: Option<&str>) -> Option<String> {
-    if let Ok(origin) = crate::auto_pull::origin_default(project) {
-        return Some(origin);
-    }
-    let named = match remembered {
-        Some(branch) => branch.to_string(),
-        None => git_line(project, &["config", "--get", "init.defaultBranch"])?,
-    };
-    let local = format!("refs/heads/{named}");
-    git_line(project, &["rev-parse", "--verify", "--quiet", &local]).map(|_| named)
-}
-
-/// The user set a rule for `place`: the core looks at the checkout now. It remembers a remote on a host
-/// (`seen_remotes`) and, the first time, the branch the checkout is on (`default_branch`). Not remembered (a detached
-/// HEAD, a failed write): the default branch stays in doubt, which keeps the card, and the next rule the user sets
-/// tries again.
-fn owner_saw(ledger: &Ledger, place: &Path) {
+/// The user set a rule for `place` (a rule command, or the playbook file applied from its card): the core looks at
+/// the checkout now. It remembers a remote on a host (`seen_remotes`) and, the first time, the branch the checkout is
+/// on (`checkout_branch`'s `remembered`). Not remembered (a detached HEAD, a failed write): the default branch stays
+/// in doubt, which keeps the card, and the next rule the user sets tries again.
+pub(crate) fn owner_saw(ledger: &Ledger, place: &Path) {
     seen_remotes(ledger, place);
     if ledger.home_branch(place).is_none()
         && let Some(branch) = current_branch(place)
@@ -1469,26 +1447,13 @@ fn owner_saw(ledger: &Ledger, place: &Path) {
     }
 }
 
-/// Whether the checkout of `place` is on its default branch, with the core's memory of it.
-fn on_default_branch(ledger: &Ledger, place: &Path) -> bool {
-    checkout_branch(place, ledger.home_branch(place).as_deref()).is_some_and(|(_, main)| main)
-}
-
-/// The project checkout's branch a coordinator may merge reviewed task work into: a named branch that is not the
-/// default one.
-#[cfg(test)]
-pub(super) fn working_branch(project: &Path, remembered: Option<&str>) -> Option<String> {
-    checkout_branch(project, remembered)
-        .filter(|(_, main)| !main)
-        .map(|(b, _)| b)
-}
-
 pub(super) use super::remotes::{Remotes, remotes};
 
 /// The remotes of `place` as git reads them now, with the core's memory kept: a remote on a host is remembered
-/// (`Ledger::see_host`). Not remembered (the write failed): this pass is on the host's route all the same, and the
-/// next read of a hosted remote stores it.
-fn seen_remotes(ledger: &Ledger, place: &Path) -> Remotes {
+/// (`Ledger::see_host`), and only that: a read that failed is careful for this pass (`Remotes::host`) and stores
+/// nothing. Not remembered (the write failed): this pass is on the host's route all the same, and the next read of a
+/// hosted remote stores it. Called at every merge ask and whenever the user's rules for the place are set.
+pub(crate) fn seen_remotes(ledger: &Ledger, place: &Path) -> Remotes {
     let now = remotes(place);
     if now == Remotes::Hosted
         && let Err(e) = ledger.see_host(place)
@@ -1501,17 +1466,22 @@ fn seen_remotes(ledger: &Ledger, place: &Path) -> Remotes {
     now
 }
 
-/// Where reviewed work goes in `place`, by the user's rules (`merge_route`) and its remotes. With the card, `Some` is
-/// why the card is asked though the rules asked for none (`OwnerAsk::Merge`).
-fn route_here(ledger: &Ledger, rules: &Place, place: &Path) -> (Route, Option<&'static str>) {
+/// Where reviewed work goes in `place`, by the user's rules (`merge_route`) and its remotes, from one read of the
+/// checkout: the route, whether its branch is the default one, and, with the card, why the card is asked though the
+/// rules asked for none (`OwnerAsk::Merge`). A caller takes the flag from here and never reads the branch again for
+/// the same decision: a checkout that moves between two reads would give a route into main with the flag of a
+/// working branch, and the judge would be skipped.
+fn route_here(ledger: &Ledger, rules: &Place, place: &Path) -> (Route, bool, Option<&'static str>) {
     let branch = checkout_branch(place, ledger.home_branch(place).as_deref());
     let main = branch.as_ref().is_some_and(|(_, main)| *main);
-    let hosted = seen_remotes(ledger, place) == Remotes::Hosted;
+    let hosted = seen_remotes(ledger, place).host();
     match merge_route(rules, branch, hosted) {
         // A project the core has seen with a remote on a host never merges into its default branch locally by the
         // rules: a session can remove that remote or turn it into a folder. The user's card, whose yes is the way.
-        Route::Merge(_) if main && ledger.host_seen(place) => (Route::Card, Some("host_gone")),
-        route => (route, None),
+        Route::Merge(_) if main && ledger.host_seen(place) => {
+            (Route::Card, main, Some("host_gone"))
+        }
+        route => (route, main, None),
     }
 }
 
@@ -1535,15 +1505,20 @@ fn ruled(
     now: u64,
 ) -> Result<Ruled, String> {
     let rules = ledger.place(&task.place);
-    let into_main = on_default_branch(ledger, &task.place);
-    let (route, reason) = route_here(ledger, &rules, &task.place);
-    let Some(line) = route_line(ledger, &route, task, revision) else {
+    // One read of the checkout gives the route and whether it goes into the default branch.
+    let (route, into_main, reason) = route_here(ledger, &rules, &task.place);
+    let Some(line) = route_line(&route, into_main, task, revision) else {
         return Ok(Ruled::Card { reason });
+    };
+    let (into, pr) = match &route {
+        Route::Merge(b) => (b.clone(), false),
+        Route::PullRequest(b) => (b.clone(), true),
+        Route::Card => unreachable!("a card has no line"),
     };
     if into_main {
         // Into main with no card only behind a check that depends on no model: with no judge (none set, and no test
-        // command committed on the default branch) the user's card stays, on either route, and says why.
-        let Some(judge) = judge_of(&rules, &task.place) else {
+        // command committed on the branch the work goes into) the user's card stays, on either route, and says why.
+        let Some(judge) = judge_on(&rules, &task.place, &into) else {
             return Ok(Ruled::Card {
                 reason: Some("no_judge"),
             });
@@ -1565,13 +1540,9 @@ fn ruled(
     // The judge may have run for minutes: the rules and the checkout are read again, and only the route they still
     // give is stored. Changed to the card, the card is raised; changed to another route, the coordinator asks again.
     let rules_now = ledger.place(&task.place);
-    let (route_now, reason_now) = route_here(ledger, &rules_now, &task.place);
-    if route_now == route {
-        let (into, pr) = match &route {
-            Route::Merge(b) => (b.clone(), false),
-            Route::PullRequest(b) => (b.clone(), true),
-            Route::Card => unreachable!("a card has no line"),
-        };
+    let (route_now, main_now, reason_now) = route_here(ledger, &rules_now, &task.place);
+    // The same route means the same branch, the same default-branch flag and the same judge as the one that ran.
+    if route_now == route && main_now == into_main && rules_now.judge == rules.judge {
         // After the judge ran (only its log is written). Failing, no yes is stored and no note says it passed, so
         // nothing may merge and the coordinator hears the error; its next ask runs the judge again.
         ledger.merge_granted(&task.id, revision, &into, pr, &rules_now, now)?;
@@ -1597,12 +1568,10 @@ fn ruled(
 
 /// The no-card line of `route` for `task`. Into the default branch of a repository whose remotes are all folders on
 /// this Mac the merge stays local, so the line also says never to push.
-fn route_line(ledger: &Ledger, route: &Route, task: &Task, revision: &str) -> Option<String> {
+fn route_line(route: &Route, into_main: bool, task: &Task, revision: &str) -> Option<String> {
     let line = route.line(&task.id, &task.title, revision)?;
     Some(match route {
-        Route::Merge(branch)
-            if on_default_branch(ledger, &task.place) && remotes(&task.place) == Remotes::Local =>
-        {
+        Route::Merge(branch) if into_main && remotes(&task.place) == Remotes::Local => {
             format!(
                 "{line} The remote here is a folder on this Mac, no pull-request host: the merge stays local, never push {branch}."
             )
@@ -1881,12 +1850,37 @@ pub(crate) fn judge_of(p: &Place, project: &Path) -> Option<String> {
     }
 }
 
-/// The project's test command, read from the manifests committed on its default branch (`default_head`): Cargo, then
-/// a `test` script of package.json (run with pnpm when a pnpm lock is committed too, else npm). Both: one after the
-/// other. Never the working tree and never another branch: a file a session wrote, or a task's own commit, names no
-/// judge, so the no-card route into main cannot rest on it.
+/// The judge for work that goes into `branch`, the checked-out default branch a merge ask read (`route_here`): the
+/// user's, else the test command of the manifests committed on that very branch. The branch being merged into, never
+/// one found by a name a session can point elsewhere (`origin/HEAD` is a local ref; a branch called `main` can be
+/// made beside the real default branch), so a task's own commit never supplies the judge of its own merge.
+fn judge_on(p: &Place, project: &Path, branch: &str) -> Option<String> {
+    match &p.judge {
+        Some(j) => Some(j.clone()).filter(|j| !j.trim().is_empty()),
+        None => manifests_at(project, &format!("refs/heads/{branch}")),
+    }
+}
+
+/// The project's test command as the rule sentences and Settings' Judge row name it: read from the checked-out branch
+/// when its name makes it the default one (what a merge ask would use, `judge_on`), else from the default branch found
+/// by name (`default_head`), else, when no branch has such a name, from the checked-out one (in doubt it is the
+/// default branch, as for the route).
+// ponytail: words only, so the remembered branch (`Ledger::home_branch`) is not asked: a place whose default branch
+// has another name reads the checked-out branch here also while that is a working branch. Pass the memory down
+// (`judge_of`, `rule_sentences`) if these words must follow it; no merge is judged by this (`judge_on`).
 pub(crate) fn judge_default(project: &Path) -> Option<String> {
-    let at = default_head(project)?;
+    let head = |branch: String| format!("refs/heads/{branch}");
+    let at = match current_branch(project) {
+        Some(branch) if default_by_name(project, &branch) => head(branch),
+        here => default_head(project).or(here.map(head))?,
+    };
+    manifests_at(project, &at)
+}
+
+/// The test command the manifests committed at `at` (a branch or a commit) name: Cargo, then a `test` script of
+/// package.json (run with pnpm when a pnpm lock is committed too, else npm). Both: one after the other. Never the
+/// working tree: a file a session wrote names no judge.
+fn manifests_at(project: &Path, at: &str) -> Option<String> {
     // `./`: the project's own folder, also when it is a folder inside a larger repository.
     let git = |how: &str, file: &str| {
         crate::process::git_read(
@@ -1911,8 +1905,9 @@ pub(crate) fn judge_default(project: &Path) -> Option<String> {
     (!both.is_empty()).then(|| both.join(" && "))
 }
 
-/// The commit of the project's default branch as this repository has it: the local branch named like origin's default
-/// one, else `main`, else `master`. Read from the refs, never from the working tree; `None` when there is none.
+/// The commit of the project's default branch found by name: the local branch named like origin's default one, else
+/// `main`, else `master`. A fallback for words only (`judge_default`): a session can move these names, so no merge is
+/// judged by it. `None` when there is none.
 fn default_head(project: &Path) -> Option<String> {
     let origin = crate::auto_pull::origin_default(project).ok();
     origin

@@ -876,13 +876,8 @@ fn a_goal_run_ends_only_on_merges_a_yes_let_in() {
     let l = Ledger::open(&home);
     let t = l.worktree_made(&place, "lead", &wt, "tax", 1).unwrap();
     let at = revision_of(&t).unwrap();
-    let granted = || -> Vec<String> {
-        l.list()
-            .unwrap()
-            .into_iter()
-            .flat_map(|t| t.granted)
-            .collect()
-    };
+    // As the goal run reads them: for the branch the checkout is on (main), at its tip.
+    let granted = || ops::granted_of(&l, &place, &head(&place)).unwrap();
     l.merge_ok(&t.id, &at, 3).unwrap();
     l.merge_no(&t.id, 4).unwrap();
     assert!(granted().is_empty(), "a no takes the yes back");
@@ -935,6 +930,73 @@ fn a_goal_run_ends_only_on_merges_a_yes_let_in() {
     assert!(e.contains("squashed and edited"), "{e}");
 }
 
+/// A no-card yes of the user's rules is for one branch: its commit merged into another branch is no reviewed work
+/// there. "Task work: ask me" is off by default, so a yes for the working branch has no judge behind it, and a goal run
+/// on main must not end on it. The user's own yes on a card names no branch and counts on any.
+#[test]
+fn a_yes_for_the_working_branch_is_no_reviewed_work_on_main() {
+    let home = home("goalbranch");
+    let place = home.join("p");
+    std::fs::create_dir_all(&place).unwrap();
+    git(&place, &["init", "-q", "-b", "main"]);
+    std::fs::write(place.join("a.txt"), "one\n").unwrap();
+    git(&place, &["add", "."]);
+    git(&place, &["commit", "-qm", "one"]);
+    let head = |dir: &Path| {
+        let o = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    };
+    let base = head(&place);
+    git(&place, &["branch", "work"]);
+    let wt = home.join("wt");
+    git(
+        &place,
+        &["worktree", "add", "-q", "-b", "lane", wt.to_str().unwrap()],
+    );
+    std::fs::write(wt.join("b.txt"), "two\n").unwrap();
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-qm", "two"]);
+    let l = Ledger::open(&home);
+    let t = l.worktree_made(&place, "lead", &wt, "tax", 1).unwrap();
+    let at = revision_of(&t).unwrap();
+    let reviewed = |tip: &str| {
+        let granted = ops::granted_of(&l, &place, tip).unwrap();
+        goal::reviewed(&place, Some(&base), tip, &granted, false)
+    };
+    // The rules' yes for the working branch (no judge ran), and the commit merged into main instead.
+    l.merge_granted(&t.id, &at, "work", false, &l.place(&place), 2)
+        .unwrap();
+    git(
+        &place,
+        &["merge", "-q", "--no-ff", "-m", "into main", "lane"],
+    );
+    let e = reviewed(&head(&place))
+        .expect_err("a yes for the working branch let a merge into main count as reviewed work");
+    assert!(e.contains("into main"), "{e}");
+    // On the branch the yes named it is reviewed work.
+    git(&place, &["checkout", "-q", "work"]);
+    git(
+        &place,
+        &["merge", "-q", "--no-ff", "-m", "into work", "lane"],
+    );
+    let on_work = head(&place);
+    reviewed(&on_work).unwrap();
+    // A tip that is not the checked-out branch's (the checkout moved since the tip was read): no rules' yes counts.
+    git(&place, &["checkout", "-q", "main"]);
+    assert_eq!(
+        ops::granted_of(&l, &place, &on_work).unwrap(),
+        Vec::<String>::new()
+    );
+    // The user's own yes on a card names no branch: the same commit is reviewed work on main too.
+    l.merge_ok(&t.id, &at, 3).unwrap();
+    reviewed(&head(&place)).unwrap();
+}
+
 /// Ticket 1095: a task with no package prints what it printed before the package existed, in \`show\` and \`list\`.
 #[test]
 fn a_task_with_no_package_prints_as_before() {
@@ -971,6 +1033,7 @@ fn a_task_with_no_package_prints_as_before() {
         learned: vec![],
         merge: None,
         granted: vec![],
+        granted_into: vec![],
         closed: None,
         stall: None,
         advance: Advance::default(),
@@ -1550,6 +1613,62 @@ fn a_remote_named_only_in_other_config_counts_as_a_host() {
     // A plain name that is no remote here reaches nothing.
     git(&["config", "remote.pushDefault", "upstream"]);
     assert_eq!(ops::remotes(&repo), Remotes::Local);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// The default judge is read from the branch being merged into (the checked-out default branch), never from a branch a
+/// session can point a name at: a forged `origin/HEAD`, or a new branch called `main` beside the real default branch,
+/// leaves a task's own manifest out.
+#[test]
+fn the_default_judge_is_read_from_the_checked_out_default_branch() {
+    let home = home("judge-branch");
+    let tree = home.join("tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&tree)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    let found = || ops::judge_of(&Place::default(), &tree);
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    // The task's own commit brings the manifests.
+    git(&["checkout", "-q", "-b", "lane-tax"]);
+    std::fs::write(tree.join("Cargo.toml"), "").unwrap();
+    std::fs::write(
+        tree.join("package.json"),
+        "{\"scripts\":{\"test\":\"true\"}}",
+    )
+    .unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "manifests"]);
+    git(&["checkout", "-q", "main"]);
+    assert_eq!(found(), None);
+    // A session writes origin/HEAD (no remote is needed for that).
+    git(&["update-ref", "refs/remotes/origin/lane-tax", "lane-tax"]);
+    git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/lane-tax",
+    ]);
+    assert_eq!(found(), None, "a forged origin/HEAD");
+    git(&["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
+    git(&["update-ref", "-d", "refs/remotes/origin/lane-tax"]);
+    // The default branch is master; a session makes a branch called main at the task's commit.
+    git(&["branch", "-q", "-m", "main", "master"]);
+    git(&["branch", "-q", "main", "lane-tax"]);
+    assert_eq!(found(), None, "a branch named main beside master");
+    // A default branch of another name and no branch called main or master: the checked-out one is read, as the
+    // route takes it for the default branch.
+    git(&["branch", "-q", "-D", "main"]);
+    git(&["branch", "-q", "-m", "master", "trunk"]);
+    assert_eq!(found(), None);
+    git(&["merge", "-q", "--ff-only", "lane-tax"]);
+    assert_eq!(found().as_deref(), Some("npm test && cargo test"));
     let _ = std::fs::remove_dir_all(home);
 }
 

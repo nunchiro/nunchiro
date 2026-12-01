@@ -154,7 +154,8 @@ export const ko = {
   "notes.merge.notYet": "미루기",
   "notes.merge.why": "미루는 이유 (선택)",
   "notes.merge.whyPh": "왜 미루나요? (선택, Enter로 보내기)",
-  "notes.merge.nothingSaved": "버린 브랜치에서는 아무것도 저장되지 않습니다",  "notes.merge.onCard": "결정의 카드에서 병합하세요",
+  "notes.merge.nothingSaved": "버린 브랜치에서는 아무것도 저장되지 않습니다",
+  "notes.merge.onCard": "결정의 카드에서 병합하세요",
 };
 
 export const ja = {
@@ -204,7 +205,8 @@ export const ja = {
   "notes.merge.notYet": "保留",
   "notes.merge.why": "保留の理由（任意）",
   "notes.merge.whyPh": "保留の理由は？（任意、Enter で送信）",
-  "notes.merge.nothingSaved": "破棄したブランチからは何も保存されません",  "notes.merge.onCard": "「判断」のカードからマージしてください",
+  "notes.merge.nothingSaved": "破棄したブランチからは何も保存されません",
+  "notes.merge.onCard": "「判断」のカードからマージしてください",
 };
 
 export const zhHans = {
@@ -254,7 +256,8 @@ export const zhHans = {
   "notes.merge.notYet": "暂不",
   "notes.merge.why": "暂不的原因（可选）",
   "notes.merge.whyPh": "为何暂不？（可选，按 Enter 发送）",
-  "notes.merge.nothingSaved": "你丢弃的分支不会保存任何内容",  "notes.merge.onCard": "请在决策小组件的卡片中合并",
+  "notes.merge.nothingSaved": "你丢弃的分支不会保存任何内容",
+  "notes.merge.onCard": "请在决策小组件的卡片中合并",
 };
 
 export const zhHant = {
@@ -304,7 +307,8 @@ export const zhHant = {
   "notes.merge.notYet": "暫不",
   "notes.merge.why": "暫不的原因（選填）",
   "notes.merge.whyPh": "為何暫不？（選填，按 Enter 送出）",
-  "notes.merge.nothingSaved": "你捨棄的分支不會儲存任何內容",  "notes.merge.onCard": "請在「決策」的卡片上合併",
+  "notes.merge.nothingSaved": "你捨棄的分支不會儲存任何內容",
+  "notes.merge.onCard": "請在「決策」的卡片上合併",
 };
 
 export const es = {
@@ -354,7 +358,8 @@ export const es = {
   "notes.merge.notYet": "Todavía no",
   "notes.merge.why": "Por qué todavía no (opcional)",
   "notes.merge.whyPh": "¿Por qué todavía no? (opcional, Enter envía)",
-  "notes.merge.nothingSaved": "No se guarda nada de una rama que descartas",  "notes.merge.onCard": "Fusiona desde su tarjeta en Decisiones",
+  "notes.merge.nothingSaved": "No se guarda nada de una rama que descartas",
+  "notes.merge.onCard": "Fusiona desde su tarjeta en Decisiones",
 };
 
 export const fr = {
@@ -404,7 +409,8 @@ export const fr = {
   "notes.merge.notYet": "Pas encore",
   "notes.merge.why": "Pourquoi pas encore (facultatif)",
   "notes.merge.whyPh": "Pourquoi pas encore ? (facultatif, Entrée envoie)",
-  "notes.merge.nothingSaved": "Rien n’est gardé d’une branche abandonnée",  "notes.merge.onCard": "Fusionnez depuis sa carte dans Décisions",
+  "notes.merge.nothingSaved": "Rien n’est gardé d’une branche abandonnée",
+  "notes.merge.onCard": "Fusionnez depuis sa carte dans Décisions",
 };
 
 export const pt = {
@@ -454,5 +460,6 @@ export const pt = {
   "notes.merge.notYet": "Ainda não",
   "notes.merge.why": "Por que ainda não (opcional)",
   "notes.merge.whyPh": "Por que ainda não? (opcional, Enter envia)",
-  "notes.merge.nothingSaved": "Nada é salvo de um branch que você descarta",  "notes.merge.onCard": "Mescle pelo cartão em Decisões",
+  "notes.merge.nothingSaved": "Nada é salvo de um branch que você descarta",
+  "notes.merge.onCard": "Mescle pelo cartão em Decisões",
 };

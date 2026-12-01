@@ -398,10 +398,14 @@ impl Sessions {
                 }
                 let now = if yes && !unreadable {
                     let text = text.clone();
-                    ledger.set_rule(place, |p| {
+                    let applied = ledger.set_rule(place, |p| {
                         *p = crate::playbook::approved(p, &text)?;
                         Ok(())
-                    })?
+                    })?;
+                    // The user's rules were set, as by any rule command: the core looks at the checkout now and
+                    // remembers a remote on a host and its branch (this file can turn "Into main: ask me" off).
+                    crate::ledger::owner_saw(&ledger, place);
+                    applied
                 } else {
                     ledger.place(place)
                 };

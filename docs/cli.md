@@ -1025,7 +1025,7 @@ to merge exactly the reviewed commit there. The default branch is origin's (`ori
 checkout was on when the owner first set a rule for the place (the core remembers it in its own home), else git's
 `init.defaultBranch`, each only while a branch of that name exists. `main` and `master` always count as default. When
 nothing names it, whatever is checked out counts as the default branch, so "Into main: ask me" decides. A detached HEAD always asks. A session is
-refused; the coordinator hears the change in its room. Changing this rule or "Into main: ask me" clears every no-card
+refused; the coordinator hears the change in its room. Changing this rule, "Into main: ask me" or the judge clears every no-card
 yes the old rules gave on the place's open tasks (a yes on a card stays), and a stored no-card yes is said again only
 while the rules in force still give that route (the checkout may be on another branch since).
 
@@ -1061,8 +1061,9 @@ and `progress.md`) are the only files of the project a clean check (the automati
   itself included: only the owner's close of that session clears the choice.
 - `judge "<command>"`, `""` (none) or `default` (the project's test command: `cargo test`, and `pnpm test` or `npm test`
   for a package.json with a test script). The project's test command is read from the manifests committed on the
-  default branch (origin's, else `main`, else `master`): a manifest that is only in the working tree, or only on
-  another branch, names none.
+  branch the work goes into (the checked-out default branch): a manifest that is only in the working tree, or only on
+  another branch such as the task's own, names none. An agent that can commit on the local default branch can still
+  put a manifest there; only a judge the owner set is out of an agent's reach.
 - `review-paths "<path>"` (one per line, inside the project; none by default): `task ask-merge` refuses work that
   touches one until a Reviewer passed those files, whatever the way of working.
 - `small-fixes on|off` (on).
@@ -1108,7 +1109,9 @@ run at its Start.
 
 Every commit on the checkout's first-parent line must be reviewed work, whenever it was made: its tree is a plain
 merge of its first parent with a task commit a yes let merge (a `--no-ff` merge, a squash merge or a fast-forward to
-it). The coordinator's own small fixes go on a branch and merge like task work. The place keeps the commit the owner
+it). The owner's yes on a merge card counts on any branch; a yes the rules gave with no card counts only on the branch
+it named, so work the rules let into a working branch is not reviewed work on main (and with a detached HEAD no such
+yes counts). The coordinator's own small fixes go on a branch and merge like task work. The place keeps the commit the owner
 last accepted: naming the coordinator accepts the checkout as it is, and so does a goal run's Start. The card lists the
 commits since then that are not reviewed work ("N commits since you last looked were not reviewed"); Start accepts
 them, and is refused once the checkout moved after the card was drafted ("draft again"). `nunchiro task goal-done`

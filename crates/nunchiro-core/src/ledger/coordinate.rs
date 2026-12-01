@@ -119,8 +119,9 @@ impl Ledger {
             {
                 Some(t) => {
                     if let Some(no) = t.merge.take() {
-                        t.granted
-                            .retain(|c| !no.revision.split_whitespace().any(|r| r == c));
+                        let gone = |c: &String| no.revision.split_whitespace().any(|r| r == c);
+                        t.granted.retain(|c| !gone(c));
+                        t.granted_into.retain(|(c, _)| !gone(c));
                     }
                     t.updated = now;
                     Ok(((), true))
@@ -150,7 +151,9 @@ impl Ledger {
                 .map(|t| t.place.clone())
                 .ok_or_else(|| format!("no open task {id}"))?;
             let rules = s.places.get(&place).cloned().unwrap_or_default();
-            if (rules.ask_main, rules.ask_merge) != (given.ask_main, given.ask_merge) {
+            if (rules.ask_main, rules.ask_merge, &rules.judge)
+                != (given.ask_main, given.ask_merge, &given.judge)
+            {
                 return Err("the user's merge rules changed while this was decided: nothing was merged; ask again".into());
             }
             let t = s
@@ -158,7 +161,13 @@ impl Ledger {
                 .iter_mut()
                 .find(|t| t.id == id && t.closed.is_none())
                 .ok_or_else(|| format!("no open task {id}"))?;
-            grant(t, revision);
+            // Kept with the branch this yes names: its commits are reviewed work there and nowhere else.
+            for c in revision.split_whitespace() {
+                let pair = (c.to_string(), into.to_string());
+                if !t.granted_into.contains(&pair) {
+                    t.granted_into.push(pair);
+                }
+            }
             t.merge = Some(MergeOk {
                 revision: revision.into(),
                 at: now,
@@ -202,10 +211,11 @@ impl Ledger {
     }
 }
 
-/// "Task work: ask me" or "Into main: ask me" changed: a no-card yes the old rules gave (`MergeOk.into`) goes from the
-/// place's open tasks, so the next ask follows the rules in force. A yes the user gave on a card stays.
+/// "Task work: ask me", "Into main: ask me" or the judge changed: a no-card yes the old rules gave (`MergeOk.into`)
+/// goes from the place's open tasks, so the next ask follows the rules in force. A yes the user gave on a card stays.
 pub(super) fn merge_rules_changed(s: &mut Stored, place: &Path, was: &Place, now: &Place) {
-    if was.ask_main == now.ask_main && was.ask_merge == now.ask_merge {
+    // A changed or cleared judge is another check than the one a no-card yes passed: such a yes goes too.
+    if was.ask_main == now.ask_main && was.ask_merge == now.ask_merge && was.judge == now.judge {
         return;
     }
     for t in s
@@ -219,7 +229,8 @@ pub(super) fn merge_rules_changed(s: &mut Stored, place: &Path, was: &Place, now
     }
 }
 
-/// A yes lets the commits of `revision` (one per worktree) merge: they are kept as the task's, once each.
+/// The user's yes on a card lets the commits of `revision` (one per worktree) merge: they are kept as the task's, once
+/// each, for any branch.
 fn grant(t: &mut Task, revision: &str) {
     for c in revision.split_whitespace() {
         if !t.granted.iter().any(|g| g == c) {

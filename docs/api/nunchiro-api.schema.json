@@ -4777,9 +4777,26 @@
           ]
         },
         "granted": {
-          "description": "Every commit a yes let merge, kept after the yes went: a goal run ends only on merges of these (`goal::reviewed`).",
+          "description": "Every commit the user's yes on a card let merge (and, in a ledger written before `granted_into`, a yes of the\nrules too), kept after the yes went: a goal run ends only on merges of these (`goal::reviewed`). Such a yes\nnames no branch.",
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "granted_into": {
+          "description": "Every commit a no-card yes of the user's rules let merge, with the branch that yes named (`MergeOk.into`), kept\nlike `granted`. It is reviewed work on that branch only (`ops::granted_of`): a yes for the working branch has\nno judge behind it and lets nothing into main.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
           },
           "type": "array"
         },
@@ -7278,7 +7295,7 @@
           ]
         },
         "ask_main": {
-          "description": "The user's \"Into main: ask me\" (`task main-ask on|off`), on by default: every merge into the default branch\nwaits for the user's card. Off: it merges after the review passes, through a pull request where the repository\nhas a remote, never by a direct push (`ops::merge_route`).",
+          "description": "The user's \"Into main: ask me\" (`task main-ask on|off`), on by default: every merge into the default branch\nwaits for the user's card. Off: it merges after the review and the judge pass (no judge: the card stays),\nthrough a pull request where the repository has a remote on a host, never by a direct push, and locally where\nit has none or only a folder on this Mac (`ops::route_here`).",
           "type": "boolean"
         },
         "ask_merge": {

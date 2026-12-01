@@ -10681,6 +10681,7 @@ mod budget_tests; // a goal run's and a day's budget
 mod gap_tests; // the gap rule
 mod home_lock_tests;
 mod home_tests; // text left in the terminal comes home
+mod idle_tests; // work the core skips while idle
 mod lock_followups_tests; // S-m1, Q9 en-b-J7-2, ticket 1002
 mod mac_tests; // the Mac's line for heavy work
 mod memory_tests;

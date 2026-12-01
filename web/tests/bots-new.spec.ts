@@ -8,6 +8,9 @@ import { type Core, expect, nunchiro, openWindow, REPO, test } from './fixtures'
 import { mates, openSeat, repo, sessions, tokenClaude, tokenOf } from './leader-990';
 import { openSettings } from './settings-modal';
 import { patchSnapshots } from './tree-mock-states';
+import { cardsInThisFile } from './digest-cards';
+
+cardsInThisFile(test);
 
 const SHOTS = path.join(REPO, '.scratch/shots');
 const NOTES = 'Writes release notes from what landed this week.';

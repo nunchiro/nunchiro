@@ -19,6 +19,12 @@ review time is the limit: a small pull request with a clear reason gets in faste
 - **Write for users** in the pull request text: what changes for someone using Nunchiro. Add a line to
   [CHANGELOG.md](CHANGELOG.md) when users can see the change.
 - **Strings:** new interface text is English only for now; the other languages are filled in one pass before a release.
+- **Waits in tests:** a Rust test that waits for something uses `wait_until` or `wait_for` from
+  `crates/nunchiro-core/tests/fixtures/home.rs`, which names what it waited for and what it last saw. Hand-written
+  `Instant::now() + ...` deadlines in tests may only become fewer (`scripts/test-deadlines.py`).
+- **Flaky tests:** fix the cause, never a longer time limit, a retry or a looser threshold. A pull request that repairs
+  a flaky test includes the failure counts from `scripts/load-flake.sh` for that test binary before and after the fix
+  (same runs, burners and threads).
 - **Keep files within their size limits** (`scripts/file-size-ratchet.sh`) and do not raise a ratchet baseline to make
   a check pass. `git config core.hooksPath .githooks` runs the CI ratchets against the newest main before each push; the hook
   only warns and never blocks a push. A clone with core.hooksPath already set to .githooks runs it at once.

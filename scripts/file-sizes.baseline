@@ -1,4 +1,3 @@
 # scripts/file-size-ratchet.sh: source files over 2,000 lines as the scorecard counts them; numbers may only fall.
-4552 crates/nunchiro-core/src/queue/mod.rs
 1632 crates/nunchiro-core/src/sessions.rs
 1919 web/src/styles.css

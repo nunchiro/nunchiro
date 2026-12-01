@@ -1,0 +1,2 @@
+# scripts/test-deadlines.py total: hand-written `Instant::now() +` deadlines in Rust tests; the number may only fall.
+552

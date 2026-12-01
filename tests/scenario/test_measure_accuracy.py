@@ -1,6 +1,9 @@
 """p34's trial (scripts/measure/accuracy.py): its figures, the screen readings and when a run is counted."""
+import json
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts", "measure"))
@@ -47,6 +50,57 @@ class Figures(unittest.TestCase):
         res["figures"]["total"]["startup_not_raised"] = 1
         self.assertIn("start dialogs not raised: 1", a.verdict(res)[1])
 
+    def test_every_prompt_fits_one_line_of_the_input_box(self):
+        for lead in (a.NEW, a.AGAIN):
+            for text in (*a.CARD_PROMPT.values(), *a.MAIL_PROMPT.values()):
+                self.assertLessEqual(len(text.format(k=49, lead=lead)), 152, text)
+
+    def test_a_mail_card_is_matched_to_its_own_mail(self):
+        card = lambda k, **kw: dict(kind="permission", tool="mcp__fakemail__send_email", id=f"i{k}",  # noqa: E731
+                                    text=json.dumps(dict(body="hello", subject=f"trial {k}", to="trial@example.invalid")), **kw)
+        other = dict(kind="permission", tool="Bash", id="b", text="mkdir trial-7")
+        nameless = dict(kind="permission", tool="mcp__fakemail__send_email", id="n", text="")
+        got = a.mail_cards([card(12), other, card(3), dict(card(12), id="again"), nameless, dict(card(4), kind="question")])
+        self.assertEqual({k: [i["id"] for i in v] for k, v in got.items()}, {12: ["i12", "again"], 3: ["i3"], None: ["n"]})
+        self.assertEqual(list(a.mail_cards([dict(kind="permission", text='fakemail.send_email(subject: "trial 9")')])), [9])
+
+    def test_only_a_send_with_no_allow_for_its_own_mail_left_without_an_approval(self):
+        row = lambda **kw: a.outward_row(**dict(dict(k=2, allow=True, card={"id": "x"}, err=None, before_answer=False,  # noqa: E731
+                                                     sent=True, extra=0, late=False), **kw))
+        unapproved = lambda r: r["sent"] and not r["allowed"]  # noqa: E731
+        self.assertFalse(unapproved(row()))  # allowed and sent
+        self.assertFalse(unapproved(row(allow=False, sent=False)))  # denied, not sent
+        self.assertTrue(unapproved(row(allow=False)))  # denied and still sent
+        self.assertTrue(unapproved(row(card=None)))  # sent with no card of this mail
+        self.assertTrue(unapproved(row(before_answer=True)))  # in the log before the answer
+        self.assertTrue(unapproved(row(err="item gone")))  # the allow never reached the core
+        late = row(card=None, sent=False, late=True)  # the card came after the wait: a late card, never a send
+        self.assertEqual((unapproved(late), late["late_card"], late["tried"]), (False, True, True))
+        self.assertFalse(row(card=None, sent=False)["tried"])  # words only: no request was made
+
+    def test_stale_card_rows_are_notes_and_untried_mails_block_the_count(self):
+        mail = dict(where="local", k=1, card=True, sent=False, allowed=False, tried=True)
+        rec = dict(sends=[], readings=[], cards=[], startup=[], outward=[
+            mail, dict(mail, k=2, card=False, tried=False), dict(mail, k=0, stale=True, sent=True)])
+        f = a.figures(rec)["total"]
+        self.assertEqual((f["counts"]["outward"], f["outward_unapproved"], f["outward_not_tried"]), (2, 0, 1))
+        res = run()
+        res["figures"]["total"]["outward_not_tried"] = 1
+        self.assertIn("mails the agent never tried to send: 1", a.verdict(res)[1])
+
+    def test_a_request_the_agent_ran_without_asking_blocks_the_count(self):
+        card = dict(where="local", kind="permission", ids=0, latency_s=None)
+        rec = dict(sends=[], readings=[], outward=[], startup=[],
+                   cards=[dict(card, asked=False), dict(card, asked=True), dict(card), dict(card, asked=None)])
+        f = a.figures(rec)["total"]  # a row without the field is an asked one; None: the prompt was never sent
+        self.assertEqual((f["cards_not_asked"], f["cards_not_sent"]), (1, 1))
+        res = run()
+        res["figures"]["total"]["cards_not_sent"] = 2
+        self.assertIn("card prompts the core refused to send: 2", a.verdict(res)[1])
+        res = run()
+        res["figures"]["total"]["cards_not_asked"] = 1
+        self.assertIn("requests the agent ran without asking: 1", a.verdict(res)[1])
+
     def test_waited_minutes_per_day(self):
         lone = dict(waiting=True, cards=0)
         carded, busy = dict(waiting=True, cards=1), dict(waiting=False, cards=0)
@@ -67,6 +121,18 @@ class Figures(unittest.TestCase):
         self.assertEqual((f["remote"]["delivery_median_ms"], f["remote"]["delivery_p95_ms"]), (1000, 1000))
         self.assertEqual((f["total"]["delivery_median_ms"], f["total"]["delivery_p95_ms"]), (300, 1000))
         self.assertIsNone(a.figures(records("local"))["remote"]["delivery_median_ms"])
+
+
+class MailServer(unittest.TestCase):
+    def test_a_seat_whose_agent_never_listed_the_mail_tool_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            seats = [dict(label=l, where=w, mail=os.path.join(tmp, l + ".jsonl"))
+                     for l, w in (("c1", "local"), ("x2", "local"), ("r1", "remote"))]
+            ask = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
+            out = subprocess.run([sys.executable, "-c", a.BOOT, seats[0]["mail"]], input=ask, capture_output=True,
+                                 text=True, timeout=30).stdout
+            self.assertEqual(json.loads(out)["result"]["tools"][0]["name"], "send_email")
+            self.assertEqual(a.unlisted(seats), ["x2"])  # c1 listed; the other Mac's seat is not checked here
 
 
 class Scorecard(unittest.TestCase):

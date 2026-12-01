@@ -1,8 +1,8 @@
 // The PR dialog's Issues tab: the open issues of the repositories the PRs tab shows, one issue's text and comments, and
 // Start a session, which makes (or reuses) a worktree named after the issue in its local project, waits for its setup
 // scripts, starts the default agent there and leaves the issue as a brief in that session's composer, unsent: the issue
-// is outside text and the user reads it before it reaches a full-permission agent. Everything from GitHub renders as
-// text only; nothing is written to GitHub.
+// is outside text and the user reads it before it reaches a full-permission agent. Issues come from GitHub (repositories
+// of the PRs tab) and GitLab (a project's GitLab origin); everything from them renders as text only, nothing is written back.
 import { useEffect, useState } from 'react';
 import { type CoreClient, type IssueItem, type IssueView } from '../api';
 import type { T } from '../i18n';
@@ -16,6 +16,8 @@ import { agentOff } from '../settings/agents/newDefaults';
 import { setupGate } from '../tree/setupGate';
 import { Off, OFF } from './Off';
 import { buildIssueBrief } from './issueBrief';
+
+const SOURCE = { github: 'GitHub', gitlab: 'GitLab' } as const;
 
 type Core = Pick<CoreClient, 'issueList' | 'issueView' | 'worktree' | 'request' | 'prLive'>;
 
@@ -47,7 +49,7 @@ export function IssueList({ core, onOpen, t }: { core: Core; onOpen: (url: strin
               <button className="pr-row" onClick={() => onOpen(i.url)}>
                 <span className="pr-rtitle">{i.title}</span>
                 <span className="dim">
-                  {i.repo}#{i.number} · {i.author}
+                  {SOURCE[i.source]} · {i.repo}#{i.number} · {i.author}
                   {i.comments > 0 ? ` · ${t('issues.comments', { n: i.comments })}` : ''}
                 </span>
               </button>
@@ -92,7 +94,7 @@ export function IssueDetail({ core, url, onStarted, t }: { core: Core; url: stri
       const name = `issue-${issue.number}`;
       const listed = (await core.worktree({ operation: 'list', project })).worktrees ?? [];
       let path = listed.find((w) => w.project === project && w.label === name && !w.missing)?.path;
-      path ??= (await core.worktree({ operation: 'create', project, from: issue.url, branch: null, base: '' })).worktrees?.at(-1)?.path;
+      path ??= (await core.worktree({ operation: 'create', project, from: name, branch: null, base: '' })).worktrees?.at(-1)?.path;
       if (!path) throw new Error(t('issues.noWorktree'));
       if (!(await setupGate(core, path, () => setFailed(new OwnWords(t('setupScripts.agentLeft')))))) return;
       const reply = (await core.request(startOp({ op: 'start', folder: path, session: { kind, project, ...likeNew(null, [], kind, project), resume: null } }, anyway))) as { session: { id: string } };
@@ -123,7 +125,7 @@ export function IssueDetail({ core, url, onStarted, t }: { core: Core; url: stri
             <span className="dim">{t('issues.noProject', { repo: issue.repo })}</span>
           )}{' '}
           <button className="btn" onClick={() => void openExternal(issue.url)}>
-            {t('pr.github')}
+            {t(issue.source === 'gitlab' ? 'issues.gitlab' : 'pr.github')}
           </button>
         </p>
         <ErrorLine t={t} error={failed} anyway={() => void start(true)} className="" />

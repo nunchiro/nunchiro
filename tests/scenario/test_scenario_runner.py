@@ -1,5 +1,6 @@
 """scripts/scenario-tests.sh: one process per test file, any failure fails, tracebacks kept, skips shown, units cross-checked against discover. Runs fake suites in a temp dir."""
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -222,6 +223,18 @@ class Runner(unittest.TestCase):
             self.assertRegex(r.stdout, r"ok   test_skip\.py \(1 tests, skipped=1,")
             self.assertNotRegex(r.stdout, r"test_ok\.py \([^)]*skipped")
             self.assertIn("2 units, 2 tests, 0 failing, skipped=1,", r.stdout)
+
+    def test_scenario_runner_fails_over_the_skip_limit(self):
+        # The limit is the script's own SKIP_LIMIT: at the limit the run passes, one skip more fails it and leaves no pass marker.
+        limit = int(re.search(r"^SKIP_LIMIT=(\d+)$", open(SCRIPT).read(), re.M).group(1))
+        for extra in (0, 1):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as st:
+                suite(d, {"test_skip_%d.py" % i: "self.skipTest('why')" for i in range(limit + extra)} | {"test_ok.py": "pass"})
+                r = run(d, state=st)
+                self.assertEqual(r.returncode, extra, r.stdout + r.stderr)
+                self.assertIn("0 failing, skipped=%d," % (limit + extra), r.stdout)
+                self.assertEqual("skipped=%d is over the limit of %d" % (limit + 1, limit) in r.stderr, bool(extra), r.stderr)
+                self.assertEqual(os.path.exists(os.path.join(st, "scenario-passed")), not extra)
 
 
 if __name__ == "__main__":

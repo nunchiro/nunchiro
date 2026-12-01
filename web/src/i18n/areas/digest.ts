@@ -110,7 +110,7 @@ export const en = {
   'digest.brief': "{name}'s brief",
   'digest.suggestions': 'Suggestions',
   'digest.suggestionsNote': 'nothing happens unless you press',
-  'digest.empty': 'Nothing new since then.',
+  'digest.empty': 'Nothing new since then. Merges, reviews, schedule runs and suggestions show here as your agents work.',
   'digest.foot': 'Nothing here needs a press.',
   'digest.new': '{n} new',
   'digest.taskWrong': 'went wrong',

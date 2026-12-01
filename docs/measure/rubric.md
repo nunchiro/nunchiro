@@ -108,7 +108,7 @@ is ignored. The figure names are the keys of ANCHORS in scripts/measure/scorecar
 | p03 | Cost and token efficiency | rubric | CT1-CT5 | reading |
 | p04 | Usability | peer tasks | T1-T12, driven and timed | owner-run, not yet |
 | p05 | Update and install reliability | number | install of 5, owner installs landed | script |
-| p06 | Agent compatibility | peer rows | rows A1-A5, C4, S3, S4, S5, VC1; count: agent kinds with a real turn | reading; the count is owner-run |
+| p06 | Agent compatibility | peer rows | rows A1-A5, C4, S3, S4, S5, VC1; count: kinds of the standard set (Claude Code, Codex) with a real turn | reading; the count is owner-run |
 | p07 | License and trademark | rubric | LI1-LI5 | reading |
 | p08 | Stability | field + trial + number + rubric | seats lost per restart, missed prompts per 1,000, soak (a day's work in 4 h), gate green rate; ST1-ST2 | gate: script; ST: tests; the rest owner-run or not yet |
 | p09 | Task handoff quality | rubric | TH1-TH5 | reading |
@@ -191,12 +191,15 @@ Assistant-type integrations (mail, calendar, chat apps) are not counted for any 
 
 Rows: A1 Claude Code, A2 Codex, A3 other agents (ACP and named CLIs), A4 several agents at once listed by state, A5 an
 agent delegates to child agents, C4 agent binary path, args and env, S3 model per session, S4 reasoning effort, S5
-plan mode, VC1 (below). Count: agent kinds that completed a real turn in this run (best: Orca 45 launch ids,
-src/shared/agent-launch/catalog/tui-agent.ts:2-46; T3 Code adds any agent of the ACP registry,
-docs/user/providers-acp.md:1-6). Ours: Claude and Codex count when `sh scripts/scenario/v1b-full.sh` passed its chat
-rows in this run; an ACP agent counts only with a real agent turn on record (a prompt sent, an answer read, the turn
-end seen), never with tests/fixtures/acp/fake_agent.py. The peer's count is its catalogue, which we cannot run in
-full; that favours the peer and is the strict direction.
+plan mode, VC1 (below). Count: kinds of the standard set (Claude Code, Codex) that completed a real turn in this run
+(best: 2, the owner's standard set of 12-01; more kinds join the set only by owner decision). Ours: Claude and Codex
+count when `sh scripts/scenario/v1b-full.sh` passed its chat rows in this run. Write ours as the ids from
+docs/measure/evidence/agent-kinds-<date>.json whose sent, answer_read and turn_end are all true, for example
+["claude","codex"]. Other kinds with a real agent turn on
+record (a prompt sent, an answer read, the turn end seen, never with tests/fixtures/acp/fake_agent.py) may be listed
+on the page as a note; they do not change the score. Note beside the count: the peer catalogue, Orca 45 launch ids
+(src/shared/agent-launch/catalog/tui-agent.ts:2-46; T3 Code adds any agent of the ACP registry,
+docs/user/providers-acp.md:1-6).
 
 - VC1 A new Claude Code or Codex version is checked for delivery (a typed message lands, Enter submits, the composer
   and turn end are read) before seats use it. yes: a check runs on each new version and blocks or warns before a seat
@@ -701,6 +704,13 @@ Where v2 differs from the audit's proposal, and why:
   main tips. Reason: a push run of a commit the merge queue already tested no longer runs the tests, so it would read
   green and fast without testing anything (p12, p08 gate green rate; p26 gate duration). Limit: a queue run that
   landed is green by construction, so red comes only from failed earlier attempts.
+- Owner decision 2026-12-01 (method): the p06 count is scored against a standard set of two agent kinds, Claude Code
+  and Codex: ours is the kinds of that set with a real turn in this run, best 2 (parts.json `set`; scorecard.py
+  `count_of` counts only the ids of the set). The judge writes ours as the ids from agent-kinds-<date>.json whose
+  sent, answer_read and turn_end are all true; a number there is refused. Old anchor: best peer Orca 45 launch ids on the log scale, so 2 of 45 =
+  29; new: 2 of 2 = 100, 1 of 2 = 63. This raises the possible p06 breadth. The real-turn rule is unchanged; other
+  kinds may be listed as a note and do not change the score; Orca's 45 stays on the page as a note. More kinds may join
+  the set later by owner decision.
 
 Not changed in v2 (the audit's lower-priority list, outside the approval of 2026-11-26): the weight of the default
 permission in Security, the time-to-restore anchor, three runs per skill trial, and the samples the judge picks in

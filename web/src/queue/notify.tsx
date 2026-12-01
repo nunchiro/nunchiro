@@ -153,7 +153,26 @@ async function raise(session: string, title: string, body: string, open: (id: st
 /** v1b-18: focuses a board item's strip card, else its tree row (it has no session tab). */
 const focusItem = (id: string) => emitQueueFocus({ id, session_id: '' });
 
-/** Raises one notification per item first seen after the window opened; returns the levels and a setter. */
+/** Ticket 1193: a session that asked rings again only after an answer, or after this long with nothing pending. */
+export const WAIT_SETTLE_MS = 30_000;
+/** Ticket 1193: the window's answer (the item id) or keys and text sent to a session (the session id) end that session's wait (api.ts `request`). */
+export const ANSWERED_EVENT = 'nunchiro:answered';
+
+/** Ticket 1193 (herdr app/actions.rs:77-92 rings on the change into Blocked, not per prompt; Orca
+ *  notification-delivery-service.ts:64-68 collapses repeats of one attention key): one ring per wait. A wait is the
+ *  session's first question (its kind and text); while it lasts, the same question under a new id, or a second one beside a
+ *  pending one, is the same wait. A screen-only item keys by session alone: a false dialog takes the whole screen as its
+ *  text (core waiting/screen.rs), so each flap has new words and may switch between dialog and question.
+ *  Returns false for a repeat and records the wait otherwise. */
+export function openWait(waits: Map<string, { key: string; workFrom: number | null }>, s: Session, d: Decision, seen: Set<string>) {
+  const key = d.sources?.length && d.sources.every((x) => x === 'screen') ? 'screen' : `${d.kind}\n${d.text}`;
+  const w = waits.get(s.id);
+  if (w && (w.key === key || s.pending.some((p) => p.id !== d.id && WAITING.has(p.kind) && seen.has(p.id)))) return false;
+  waits.set(s.id, { key, workFrom: null });
+  return true;
+}
+
+/** Raises one notification per wait first seen after the window opened (ticket 1193); returns the levels and a setter. */
 export function useNotifications(sessions: Session[], open: (id: string) => void, board: Decision[] = [], active: string | null = null) {
   const [stored, setLevels] = useState(load);
   const t = useHtmlLangT(); // ticket 740: the kind word in the window's language
@@ -170,20 +189,44 @@ export function useNotifications(sessions: Session[], open: (id: string) => void
   openRef.current = open;
   const activeRef = useRef(active); // read when an item arrives: changing tabs must not re-run the effect
   activeRef.current = active;
+  const waits = useRef(new Map<string, { key: string; workFrom: number | null }>()); // ticket 1193: session id -> its open wait
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
 
   useEffect(() => {
-    for (const s of sessions)
+    const now = Date.now();
+    for (const s of sessions) {
+      // Ticket 1193: WAIT_SETTLE_MS with no waiting item pending (working or idle; a background or stale note does not count) ends the wait. Elapsed is read before this pass
+      // resets the start, so a question that ends a long quiet stretch counts that stretch.
+      const w = waits.current.get(s.id);
+      if (w?.workFrom != null && now - w.workFrom >= WAIT_SETTLE_MS) waits.current.delete(s.id);
+      else if (w) w.workFrom = !s.pending.some((d) => WAITING.has(d.kind)) ? (w.workFrom ?? now) : null;
       for (const d of s.pending) {
         if (seen.current.has(d.id)) continue;
+        // A quiet item (on screen, muted, a machine off) still opens the wait: its flaps must not ring later either.
+        // A background or stale note asks nothing: it neither opens nor holds a wait.
+        const fresh = !WAITING.has(d.kind) || openWait(waits.current, s, d, seen.current);
         seen.current.add(d.id);
         // Items already waiting when the window opened are on screen, not new.
-        if (d.observed_at < opened.current - 1000 || !wants(levels[s.id], d) || !machineOn(s) || quietFor(s.id, activeRef.current)) continue;
+        if (!fresh || d.observed_at < opened.current - 1000 || !wants(levels[s.id], d) || !machineOn(s) || quietFor(s.id, activeRef.current)) continue;
         const { title, body } = note(s, d, t);
         void raise(s.id, title, body, (id) => openRef.current(id));
         if (WAITING.has(d.kind)) cue('waiting'); // v1a-38
       }
+    }
   }, [sessions, levels, machineOn, t]);
 
+  // Ticket 1193: an answer from this window, or keys typed into the session's terminal, ends its wait; the next question
+  // rings. An answer given outside Nunchiro is not seen: the same wait then lasts until WAIT_SETTLE_MS with nothing pending.
+  useEffect(() => {
+    const answered = (e: Event) => {
+      const item = (e as CustomEvent<string>).detail;
+      const s = sessionsRef.current.find((x) => x.id === item || x.pending.some((d) => d.id === item));
+      if (s) waits.current.delete(s.id);
+    };
+    window.addEventListener(ANSWERED_EVENT, answered);
+    return () => window.removeEventListener(ANSWERED_EVENT, answered);
+  }, []);
   // v1b-18: board items have no session: they follow the board level; a click focuses the item's strip card.
   // Items seen in the window's first 1.5 s were already waiting when it opened: on screen, not new.
   useEffect(() => {

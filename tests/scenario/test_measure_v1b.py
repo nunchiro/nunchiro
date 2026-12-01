@@ -155,14 +155,17 @@ class Spawned(unittest.TestCase):
 
 
 class SpawnedFromExternalVolume(unittest.TestCase):
-    @unittest.skipUnless(str(ROOT).startswith("/Volumes/"), "the checkout is on the internal disk")
     def test_a_binary_on_an_external_volume_runs_from_a_temp_copy_that_is_removed(self):
+        # macOS lists the startup disk under /Volumes as a link to / (its name is the owner's choice), so every path has
+        # a /Volumes spelling: no checkout on an external disk is needed.
+        boot = next((v for v in sorted(Path("/Volumes").iterdir()) if v.is_symlink() and v.samefile("/")), None)
+        self.assertIsNotNone(boot, "no entry of /Volumes leads to /")
         (ROOT / ".scratch").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / ".scratch") as d, tempfile.TemporaryFile() as out:
             exe = Path(d) / "sleep"
             exe.write_bytes(Path("/bin/sleep").read_bytes())
             exe.chmod(0o755)
-            p = ml.Spawned([str(exe), "30"], dict(os.environ), out)
+            p = ml.Spawned([f"{boot}{exe.resolve()}", "30"], dict(os.environ), out)
             try:
                 ran = subprocess.run(["ps", "-o", "comm=", "-p", str(p.pid)], capture_output=True, text=True).stdout.strip()
                 self.assertFalse(ran.startswith("/Volumes/"), ran)

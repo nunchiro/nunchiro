@@ -520,6 +520,60 @@ fn dialogs_refuse_prompt_and_persistent_keys_but_accept_logged_escape() {
         "delivered"
     );
 }
+/// Ticket 1190: Claude's own folder-trust question, whose card offers Yes to the owner's window only. An agent's Yes
+/// keys and its Yes answer are refused, and so is the Yes of the owner's token on the socket; none types a key. The
+/// agent's Esc passes and is logged.
+#[test]
+fn an_agent_cannot_trust_a_folder_and_its_escape_is_logged() {
+    let h = Harness::new();
+    let c = h.start();
+    let token = h.token(c["id"].as_str().unwrap());
+    let id = h.worker(&token, &["--fixture-trust"]);
+    let item = h.pending(&token, &id);
+    assert_eq!(
+        item["choices"][1]["label"],
+        nunchiro_core::queue::TRUST_YES,
+        "{item}"
+    );
+    for keys in [&["down", "enter"][..], &["enter"]] {
+        let args = [&["agent", "send-keys", &id][..], keys].concat();
+        assert!(!h.cli(Some(&token), &args).status.success(), "{keys:?}");
+    }
+    let yes = json!({"op":"answer","item":item["id"],"answer":{"type":"choose","index":1},"confirmed":true});
+    let refused = h.call(&token, yes.clone()).unwrap_err();
+    assert!(refused.contains("only deny/Esc is allowed"), "{refused}");
+    let refused = h.owner(yes).unwrap_err();
+    assert!(refused.contains("in the Nunchiro window"), "{refused}");
+    // The fixture prints `CHOICE:` for an Enter and `ESC_ACCEPTED` for an arrow or Esc: no key reached it.
+    thread::sleep(Duration::from_millis(500));
+    let typed = |h: &Harness| {
+        let shown = h
+            .call(
+                &token,
+                json!({"op":"agent_read","id":id,"source":"screen","lines":50}),
+            )
+            .unwrap()["text"]
+            .to_string();
+        shown.contains("CHOICE:") || shown.contains("ESC_ACCEPTED")
+    };
+    assert!(!typed(&h), "a refused Yes typed a key");
+    assert_eq!(h.snapshot(&token, &id)["pending"][0]["id"], item["id"]);
+    assert!(
+        h.cli(Some(&token), &["agent", "send-keys", &id, "esc"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        h.snapshot(&token, &id)["send_log"][0]["status"],
+        "delivered"
+    );
+    // The Esc reached the fixture, so the check above does see a key.
+    let until = Instant::now() + Duration::from_secs(5);
+    while !typed(&h) {
+        assert!(Instant::now() < until, "the Esc did not reach the agent");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
 #[test]
 fn busy_send_is_visible_cancelable_and_delivered_once_when_ready() {
     let h = Harness::new();

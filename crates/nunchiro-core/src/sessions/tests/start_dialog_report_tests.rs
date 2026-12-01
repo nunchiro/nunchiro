@@ -14,8 +14,9 @@ fn folder_question() -> String {
     ]
     .concat()
 }
-/// What a window's xterm.js sends by itself: colour answers (each holds a `1`), device and mode reports, a cursor
-/// position, a focus report.
+/// Reports a terminal sends by itself. The window sends the colour answers, the DCS string and the focus reports
+/// today; it leaves the device reports and the cursor position to the holder. The core's check is the boundary for
+/// every client, so all are here.
 const REPORTS: [&str; 8] = [
     "\x1b]10;rgb:1e1e/1e1e/1e1e\x1b\\",
     "\x1b]11;rgb:1111/1111/1111\x07",
@@ -36,10 +37,10 @@ fn typed(f: &mut Flood, text: &str) -> Response {
     })
 }
 
-/// Bot trial: a Codex seat showed its folder question with nobody at the Mac, a window opened on the seat, and the
-/// question was accepted. The window passes xterm.js's answers on as typed input; an agent that does not read one as
-/// an answer takes its characters as keys, and a `1` picks the first option. None reaches a dialog; the owner's own
-/// key in the terminal still does.
+/// A window passes xterm.js's answers on as typed input. An agent that does not read one as an answer may take its
+/// characters as keys, and on a dialog that takes a digit alone a digit picks an option (one possible path, not
+/// proven, of a bot trial's accepted folder question). None reaches a dialog; the owner's own key in the terminal,
+/// his wheel or click, and his answer on the card still do.
 #[test]
 fn a_terminal_report_never_reaches_a_dialog() {
     let screen = folder_question();
@@ -60,8 +61,61 @@ fn a_terminal_report_never_reaches_a_dialog() {
         !f.core.entries[&f.id].input.edited(),
         "a report is no key of the owner's"
     );
+    typed(&mut f, "\x1b[<64;10;5M").unwrap();
+    assert_eq!(got(&f), b"\x1b[<64;10;5M", "the owner's wheel is his own");
     typed(&mut f, "1").unwrap();
-    assert_eq!(got(&f), b"1", "the owner's own key is his answer");
+    assert_eq!(
+        got(&f),
+        b"\x1b[<64;10;5M1",
+        "the owner's own key is his answer"
+    );
+}
+
+/// The owner's click on the card still goes: a dialog's card takes only Deny (its choices are answered in the agent's
+/// terminal, as the test above does), and the held reports change nothing for it.
+#[test]
+fn the_owners_card_deny_reaches_the_dialog_after_dropped_reports() {
+    let screen = folder_question();
+    let mut f = unobserved("report-card", screen.as_bytes());
+    f.core.entries.get_mut(&f.id).unwrap().meta.kind = AgentKind::Codex;
+    f.core.tick().unwrap();
+    for report in REPORTS {
+        typed(&mut f, report).unwrap();
+    }
+    let item = f.core.queue.items_of(&f.id)[0].id.clone();
+    f.core
+        .handle(Request::Answer {
+            item,
+            answer: queue::Answer::Deny,
+            confirmed: true,
+        })
+        .unwrap();
+    assert_eq!(
+        got(&f),
+        b"\x1b",
+        "the card's Deny is the one key the agent got"
+    );
+}
+
+/// Claude's own folder question (the fixture of the resize test): no report reaches it either.
+#[test]
+fn a_terminal_report_never_reaches_claudes_start_question() {
+    let mut f = unobserved("report-claude", V5_TRUST.as_bytes());
+    f.core.tick().unwrap();
+    let cards = f.core.queue.items_of(&f.id);
+    assert!(
+        matches!(&cards[..], [i] if i.kind == queue::Kind::Dialog),
+        "the question has its card ({} cards)",
+        cards.len()
+    );
+    for report in REPORTS {
+        typed(&mut f, report).unwrap();
+    }
+    assert_eq!(
+        got(&f),
+        b"",
+        "a terminal report was typed into the question"
+    );
 }
 
 /// The dialog is on the terminal and no observer pass has read it yet: the screen proves nothing, so no report goes.

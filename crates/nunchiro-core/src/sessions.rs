@@ -889,29 +889,9 @@ impl Sessions {
                 // Seventh look: nor its answers to an agent's questions (Claude asks for the terminal's name and
                 // colours when it starts and xterm.js answers through this request): a device or mode report
                 // (`CSI ?` or `CSI >`), a DCS or an OSC string. No key sends one of these.
-                let report = text == "\x1b[I"
-                    || text == "\x1b[O"
-                    || cursor_report(&text)
-                    || ["\x1b[<", "\x1b[M", "\x1b[?", "\x1b[>", "\x1bP", "\x1b]"]
-                        .iter()
-                        .any(|start| text.starts_with(start));
-                // Bot trial: a report is the terminal's doing, not a key of the owner's. An agent that does not read
-                // one as an answer takes its characters as keys: on Codex's folder question the `1` of a colour answer
-                // picks "continue". None is written while a dialog shows or waits as a card, or while the screen cannot
-                // prove there is none (it is behind; a Codex start, which draws its input box before its start dialog,
-                // has output not read yet). Dropped before any write: an agent with no window gets no answer either.
-                // shortcut: a report in the tick (50 ms) between a dialog's draw and its read still goes to Claude, and
-                // to a Codex past its start; drop on any unread output if an agent's theme detection can lose answers.
-                if report {
-                    let e = self.entry(&id)?;
-                    let unread = e.meta.kind == AgentKind::Codex
-                        && !e.observer.screen.started()
-                        && e.pty
-                            .as_ref()
-                            .is_some_and(|pty| pty.end() != e.observer.output_offset);
-                    if unread || self.dialog_on_screen(&id).unwrap_or(true) {
-                        return Ok(Reply::Ack);
-                    }
+                let report = terminal_report(&text);
+                if report && self.report_held(&id, &text)? {
+                    return Ok(Reply::Ack);
                 }
                 // Look 11-17 v6r B6-S2-1: nor do they edit Claude's input box. A lead's terminal shown for a question
                 // sent its focus reports; marked as edited by hand, the box refused every worker's finish line and room

@@ -21,7 +21,38 @@ pub(super) fn cursor_report(text: &str) -> bool {
         .and_then(|t| t.strip_suffix('R'))
         .is_some_and(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit() || b == b';'))
 }
+/// The terminal's own reports, which no key sends: focus, mouse, a cursor position, a device or mode report (`CSI ?`
+/// or `CSI >`), a DCS or an OSC string (xterm.js's answers to an agent's questions).
+pub(super) fn terminal_report(text: &str) -> bool {
+    text == "\x1b[I"
+        || text == "\x1b[O"
+        || cursor_report(text)
+        || ["\x1b[<", "\x1b[M", "\x1b[?", "\x1b[>", "\x1bP", "\x1b]"]
+            .iter()
+            .any(|start| text.starts_with(start))
+}
 impl Sessions {
+    /// A report (`terminal_report`) that is not written now. A report is the terminal's doing, not a key of the
+    /// owner's, and an agent that does not read one as an answer may take its characters as keys: on a dialog that
+    /// takes a digit alone, a digit inside a report would pick an option. This is one possible path, not proven, of a
+    /// bot trial in which a Codex folder question was accepted with nobody at the machine. So none is written while a
+    /// dialog shows or waits as a card, or while the screen cannot prove there is none (it is behind; a Codex start,
+    /// which draws its input box before its start dialog, has output not read yet). Decided before any write; an agent
+    /// with no window gets no such answer either. A mouse report is the owner's own wheel or click and goes on.
+    /// shortcut: a report in the tick (50 ms) between a dialog's draw and its read still goes to Claude, and to a
+    /// Codex past its start; drop on any unread output if an agent's theme detection can lose answers.
+    pub(super) fn report_held(&mut self, id: &str, text: &str) -> Result<bool, String> {
+        if text.starts_with("\x1b[<") || text.starts_with("\x1b[M") {
+            return Ok(false);
+        }
+        let e = self.entry(id)?;
+        let unread = e.meta.kind == AgentKind::Codex
+            && !e.observer.screen.started()
+            && e.pty
+                .as_ref()
+                .is_some_and(|pty| pty.end() != e.observer.output_offset);
+        Ok(unread || self.dialog_on_screen(id).unwrap_or(true))
+    }
     /// Ticket 1059: the Context widget's Show breakdown types /context through the send queue, as the user's own text
     /// (sender `user`; delivery.rs refuses it to a session token, and `check_agent` refuses the op to one).
     pub(crate) fn context_send(&mut self, id: &str) -> Result<(), String> {

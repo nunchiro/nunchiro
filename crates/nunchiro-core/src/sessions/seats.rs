@@ -302,17 +302,7 @@ impl Sessions {
             if f.step != Step::Out || (f.scope == Scope::Run && day_out) {
                 continue;
             }
-            let line = if f.scope == Scope::Run {
-                format!(
-                    "The goal run used its budget ({} of {}% of an account's week): no new seat starts for it. Wrap up: let the seats finish their turn, finish or park the open tasks, write the handoff note and the report.",
-                    f.used, f.limit
-                )
-            } else {
-                format!(
-                    "This project used its daily budget ({} of {}% of an account's week): no new seat an agent starts here today, and a goal run under way stops. Wrap up: let the seats finish their turn, write the handoff note and the report.",
-                    f.used, f.limit
-                )
-            };
+            let line = out_line(f.scope, f.used, f.limit, &f.how);
             if let Some(lead) = self.coordinator_key(&place) {
                 self.team_note(
                     &place,
@@ -331,6 +321,28 @@ impl Sessions {
             }
         }
     }
+}
+
+/// The coordinator's room line when a budget is out: what it used of what, and the readings behind that figure (`how`,
+/// `Tally::how`), so a figure that reads wrong shows where it came from.
+pub(crate) fn out_line(
+    scope: crate::ledger::budget::Scope,
+    used: u8,
+    limit: u8,
+    how: &str,
+) -> String {
+    if scope == crate::ledger::budget::Scope::Run {
+        format!(
+            "The goal run used its budget ({used} of {limit}% of an account's week; {how}): no new seat starts for it. Wrap up: let the seats finish their turn, finish or park the open tasks, write the handoff note and the report."
+        )
+    } else {
+        format!(
+            "This project used its daily budget ({used} of {limit}% of an account's week; {how}): no new seat an agent starts here today, and a goal run under way stops. Wrap up: let the seats finish their turn, write the handoff note and the report."
+        )
+    }
+}
+
+impl Sessions {
     /// New weekly records for `agent`'s accounts (`weekly`, by account id; ticket 1126's rule reads the same ones): each
     /// place the ledger keeps, with live seats on these accounts, takes them against its goal run's budget and today's
     /// (`ledger::budget`). At 80% the user gets one card; at 100% the run stops as at its stop time (no new seat, the

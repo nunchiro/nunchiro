@@ -54,6 +54,7 @@ pub(crate) fn spawn(
             let mut open: Option<TcpListener> = None;
             let mut cache = None;
             while !stopping.load(Ordering::SeqCst) {
+                let saves = super::triggers::saves();
                 let wanted =
                     super::triggers::on_cached(&home, super::triggers::Source::Webhook, &mut cache);
                 match (&open, wanted) {
@@ -67,8 +68,12 @@ pub(crate) fn spawn(
                     (Some(_), false) => open = None,
                     _ => {}
                 }
+                if !wanted {
+                    super::triggers::wait_saved(&stopping, saves);
+                    continue;
+                }
                 // Accept for about a second, then look at the triggers again. The wait is on the listener (or a plain
-                // sleep with none open), not a 50 ms retry: an idle core wakes here once a second.
+                // sleep when the port would not bind), not a 50 ms retry.
                 let until = std::time::Instant::now() + Duration::from_secs(1);
                 loop {
                     let left = until.saturating_duration_since(std::time::Instant::now());

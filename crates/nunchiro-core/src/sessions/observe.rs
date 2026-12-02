@@ -482,6 +482,28 @@ impl Sessions {
         }
         Ok(())
     }
+    /// Whether anything is in flight that wants fine ticks after agent output (`server::FastWindow`): a send on its
+    /// way, a switch or a walk, a start, a turn, or a screen the core waits on. A seat at rest has none of these.
+    pub(crate) fn in_flight(&self) -> bool {
+        !(self.pending_enter.is_empty()
+            && self.submitted.is_empty()
+            && self.typed_answers.is_empty()
+            && self.folder_grants.is_empty()
+            && self.homing.is_empty())
+            || self.entries.iter().any(|(id, e)| {
+                e.card_due.is_some()
+                    || e.agent_live()
+                        && (e.switch.is_some()
+                            || e.walk.is_some()
+                            || !e.meta.send_queue.is_empty()
+                            || e.observer.before_box
+                            || e.observer.behind
+                            || e.observer.at_box.is_some()
+                            || e.observer.own_folder_since.is_some()
+                            || self.queue.attention(id).working
+                            || crate::delivery::blocked(&self.queue.items_of(id)))
+            })
+    }
     // v1b-15
     pub(super) fn observe_board(&mut self) {
         // S9: the tick reads twice per 50 ms. With no row moved and no board file changed, the board is observed once

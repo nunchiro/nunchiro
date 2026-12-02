@@ -225,9 +225,13 @@ pub(crate) fn spawn(
             let mut last: Option<Instant> = None;
             let mut cache = None;
             while !stopping.load(Ordering::SeqCst) {
+                let saves = super::triggers::saves();
+                if !super::triggers::on_cached(&home, Source::Github, &mut cache) {
+                    super::triggers::wait_saved(&stopping, saves);
+                    continue;
+                }
                 std::thread::sleep(Duration::from_millis(500));
-                let on = super::triggers::on_cached(&home, Source::Github, &mut cache);
-                if !on || last.is_some_and(|l| l.elapsed() < every(&home)) {
+                if last.is_some_and(|l| l.elapsed() < every(&home)) {
                     continue;
                 }
                 last = Some(Instant::now());

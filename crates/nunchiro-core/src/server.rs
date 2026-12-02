@@ -20,6 +20,7 @@ use std::{
     time::Duration,
 };
 // Ticket 1162: two parts with their own job moved out; each child says its own in one `//!` line.
+mod cadence;
 mod client;
 #[cfg(test)]
 use client::Until;
@@ -27,6 +28,7 @@ pub(crate) use client::call_with_token;
 pub use client::{call, call_by};
 mod peer;
 mod start_record;
+pub(crate) use cadence::FastWindow;
 use peer::{peer_gone, started_ms};
 mod wait;
 mod worktree_op;
@@ -193,15 +195,15 @@ fn serve_locked(home: &Path) -> Result<(), String> {
     let observer_registry = sessions.clone();
     let observer_stopping = stopping.clone();
     let observer = thread::spawn(move || {
-        // S9 r3: as the tick: every TICK while output or a transcript line came in the last ACTIVE, else every OBSERVER_IDLE.
+        // S9 r3: as the tick: every TICK after output (`FastWindow`) or a transcript line, else every OBSERVER_IDLE.
         let wake = crate::pty::Wake::subscribe().ok();
-        let mut active_until = std::time::Instant::now() + ACTIVE;
-        let mut output_seen = crate::pty::output_seq();
+        let mut fast = FastWindow::new(std::time::Instant::now(), crate::pty::output_seq());
         while !observer_stopping.load(Ordering::SeqCst) {
             let jobs = {
                 let Ok(mut registry) = observer_registry.lock() else {
                     break;
                 };
+                fast.in_flight(registry.in_flight());
                 registry.transcript_jobs()
             };
             for job in jobs {
@@ -213,7 +215,7 @@ fn serve_locked(home: &Path) -> Result<(), String> {
                 if matches!(result, Ok(None)) && path == job.path {
                     continue;
                 }
-                active_until = std::time::Instant::now() + ACTIVE;
+                fast.hold(std::time::Instant::now(), ACTIVE);
                 let Ok(mut registry) = observer_registry.lock() else {
                     return;
                 };
@@ -224,7 +226,7 @@ fn serve_locked(home: &Path) -> Result<(), String> {
                     eprintln!("transcript observer: {error}");
                 }
             }
-            let period = if std::time::Instant::now() < active_until {
+            let period = if std::time::Instant::now() < fast.until() {
                 TICK
             } else {
                 OBSERVER_IDLE
@@ -235,11 +237,8 @@ fn serve_locked(home: &Path) -> Result<(), String> {
                 _ => thread::sleep(period),
             }
             // A window's job reply or layout command rings too: only agent output makes the observer active.
-            if wake.as_ref().is_some_and(crate::pty::Wake::drain)
-                && output_seen != crate::pty::output_seq()
-            {
-                output_seen = crate::pty::output_seq();
-                active_until = std::time::Instant::now() + ACTIVE;
+            if wake.as_ref().is_some_and(crate::pty::Wake::drain) {
+                fast.output(std::time::Instant::now(), crate::pty::output_seq());
             }
         }
     });
@@ -270,11 +269,10 @@ fn serve_locked(home: &Path) -> Result<(), String> {
     let draining = Arc::new(AtomicBool::new(false)); // V1A-74 follow-up
     let judging = Arc::new(AtomicBool::new(false)); // ticket 1004: a check-in judge runs
     let mut last_tick = std::time::Instant::now();
-    // S9 r3: the tick runs every TICK while anything moved in the last ACTIVE (a core request, agent output, an agent's
-    // end or a holder's), else every IDLE_TICK. Output and holder ends ring `wake`, which this loop waits on.
+    // S9 r3: the tick runs every TICK for ACTIVE after a core request and as `FastWindow` says after agent output or a
+    // holder's end, else every IDLE_TICK. Output and holder ends ring `wake`, which this loop waits on.
     let wake = crate::pty::Wake::subscribe().ok();
-    let mut active_until = std::time::Instant::now() + ACTIVE;
-    let mut output_seen = crate::pty::output_seq();
+    let mut fast = FastWindow::new(std::time::Instant::now(), crate::pty::output_seq());
     while !stopping.load(Ordering::SeqCst) {
         // V2.5-34i: SIGTERM, SIGINT or SIGHUP takes the `exit` path (agents keep running for the next core, no
         // sign-in login outlives this one), then the core winds down as after an `exit` request.
@@ -283,16 +281,14 @@ fn serve_locked(home: &Path) -> Result<(), String> {
             crate::stop::stop(&stopping);
             continue;
         }
-        // Agent output makes the tick active for ACTIVE; any other ring (a changed board file, a memory wait, a
-        // window's job reply) asks for one prompt tick only, so a window's polls never hold the tick at TICK.
-        let rung = wake.as_ref().is_some_and(crate::pty::Wake::drain);
-        if rung && output_seen != crate::pty::output_seq() {
-            output_seen = crate::pty::output_seq();
-            active_until = std::time::Instant::now() + ACTIVE;
-        } else if rung {
-            active_until = active_until.max(std::time::Instant::now() + TICK);
+        // A ring that is no agent output (a changed board file, a memory wait, a window's job reply) asks for one prompt
+        // tick only, so a window's polls never hold the tick at TICK.
+        if wake.as_ref().is_some_and(crate::pty::Wake::drain)
+            && !fast.output(std::time::Instant::now(), crate::pty::output_seq())
+        {
+            fast.hold(std::time::Instant::now(), TICK);
         }
-        let period = if std::time::Instant::now() < active_until {
+        let period = if std::time::Instant::now() < fast.until() {
             TICK
         } else {
             IDLE_TICK
@@ -305,6 +301,7 @@ fn serve_locked(home: &Path) -> Result<(), String> {
                 if let Err(error) = registry.tick() {
                     eprintln!("waiting observer: {error}");
                 }
+                fast.in_flight(registry.in_flight());
                 registry.scrollback_pending()
             };
             off_lock_watches(&sessions);
@@ -336,7 +333,7 @@ fn serve_locked(home: &Path) -> Result<(), String> {
         }
         match listener.accept() {
             Ok((mut stream, _)) => {
-                active_until = std::time::Instant::now() + ACTIVE;
+                fast.hold(std::time::Instant::now(), ACTIVE);
                 if let Err(e) = stream.set_nonblocking(false) {
                     eprintln!("socket configuration failed; retrying: {e}");
                     thread::sleep(Duration::from_millis(100));
@@ -1889,8 +1886,11 @@ const IDLE_TICK: Duration = Duration::from_millis(500);
 /// Idle CPU: the transcript observer's idle wait. Agents write their transcripts while they draw output, which
 /// ends the wait at once; a line written with no output (rare) is read within this.
 const OBSERVER_IDLE: Duration = Duration::from_secs(1);
-/// S9 r3: how long the tick stays at TICK after a request, output or an agent's end.
+/// S9 r3: how long the tick stays at TICK after a request, and after output while the registry has work in flight.
 const ACTIVE: Duration = Duration::from_secs(2);
+/// How long output holds TICK with nothing in flight: past the 100 ms quiet a screen read waits for
+/// (`SWITCH_SETTLE`), and five ticks instead of forty for a footer an idle agent redraws.
+const PASSIVE: Duration = Duration::from_millis(250);
 /// S9: blocks until one of `fds` is readable (an accept is waiting) or `timeout` passes; an accept loop's idle wait.
 pub(crate) fn wait_readable(fds: &[std::os::fd::RawFd], timeout: Duration) {
     let mut fds: Vec<libc::pollfd> = fds

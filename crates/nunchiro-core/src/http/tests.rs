@@ -1095,3 +1095,38 @@ fn a_composer_send_over_the_window_socket_is_heard_by_the_notes() {
         .handle(crate::api::Request::Close { id: id.clone() });
     let _ = std::fs::remove_dir_all(&home);
 }
+
+// Idle CPU: a seat at rest redraws its footer now and then; one such output holds an open window's loop at its fast
+// cadence only briefly, not for two seconds. (Output wakes are process-wide, as above.)
+#[test]
+fn output_with_nothing_in_flight_holds_the_window_loop_only_briefly() {
+    let (mut ws, stopping, home) = window("idle-footer");
+    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
+        s.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+    }
+    let counts = super::output_counts(&home);
+    let passes = || counts.passes.load(Ordering::SeqCst);
+    let mut read_for = |d: Duration| {
+        let at = Instant::now();
+        while at.elapsed() < d {
+            let _ = ws.read();
+        }
+    };
+    let mut rounds = 0;
+    let (made, quiet) = loop {
+        rounds += 1;
+        read_for(Duration::from_millis(2500)); // past the loop's hold after connecting or after earlier output
+        let before = passes();
+        crate::pty::notify_output();
+        let seq = crate::pty::output_seq();
+        read_for(Duration::from_millis(1800));
+        let quiet = crate::pty::output_seq() == seq;
+        if quiet || rounds == 4 {
+            break (passes() - before, quiet);
+        }
+    };
+    stopping.store(true, Ordering::SeqCst);
+    let _ = std::fs::remove_dir_all(&home);
+    eprintln!("window loop passes in 1.8 s after one output: {made} (quiet: {quiet})");
+    assert!(!quiet || made <= 10, "{made} passes after one idle output");
+}

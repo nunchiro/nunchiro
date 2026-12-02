@@ -521,8 +521,8 @@
    "checks": [
     {
      "id": "TR1",
-     "verdict": "pass",
-     "evidence": "Recounted on main at a220c9e (2026-12-02), after #334 removed the six scenario skips and the midnight skip: scripts/scenario-tests.sh runs with SKIP_LIMIT=0 and its CI-mode run printed skipped=0; `#[ignore]` 1 real (app/src-tauri/tests/dev_load.rs:96); @live 3 tests in 3 files; no inline test.skip, no quarantine file | 4 skipped tests, 5 or fewer. The scenario skips counted 2026-12-01 (9 at 28eda6e6) are gone. | Recounted 2026-12-02 at a220c9e."
+     "verdict": "partial",
+     "evidence": "Counted on main and in the gate of 28eda6e6 (merge-queue run 46567741269, web job log 'scenario: 83 units, 557 tests, 0 failing, skipped=9': test_check_guidance.py 4, test_rc_isolation.py 2, test_build_release.py 1, test_measure_v1b.py 1, test_ux_checks.py 1); `#[ignore]` 1 real (app/src-tauri/tests/dev_load.rs:96; crates/nunchiro/src/update/tests.rs:1332 is a child its parent test runs); inline skip 1 (web/tests/history-rail-1029.spec.ts:103, midnight guard); @live 3 tests in 3 files; no quarantine file | 14 skipped tests, over 5 and under 20. The 11-26 count of 5 left out the scenario suite's skips, which the gate prints; four of them (tests/scenario/test_check_guidance.py:125 RepoGuidance) can never run on public main because AGENTS.md is not there. | Judged 2026-12-01 at 28eda6e6."
     },
     {
      "id": "TR2",
@@ -1078,7 +1078,7 @@
     {
      "id": "PD3",
      "verdict": "partial",
-     "evidence": "docs/product.md:41-54 'Measured so far' cites the 11-26 card: restored launch 0.524 s against Orca 1.05 s and T3 Code 1.39 s (peer floors), and idle figures it calls floors itself; :28 now sets Orca's 521 MiB footprint (rubric.md peer table) against Nunchiro's 344 MiB footprint, like for like (fixed 2026-12-02); :53-54 lists what is not measured | Some measured difference, much of it floors, one comparison on unlike measures."
+     "evidence": "docs/product.md:41-54 'Measured so far' cites the 11-26 card: restored launch 0.524 s against Orca 1.05 s and T3 Code 1.39 s (peer floors), and idle figures it calls floors itself; :28 still sets Orca's 1,091 MB (RSS, from a file not on main) against Nunchiro's 344 MiB footprint, where rubric.md's own peer table gives Orca's footprint as 521 MiB; :53-54 lists what is not measured | Some measured difference, much of it floors, one comparison on unlike measures."
     },
     {
      "id": "PD4",

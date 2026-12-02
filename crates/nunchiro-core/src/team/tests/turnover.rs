@@ -665,6 +665,7 @@ fn a_full_context_hands_the_coordinator_over_with_its_work() {
                     place: proj.clone(),
                     revision: "0".repeat(40),
                     learned: vec![],
+                    reason: None,
                 },
             )
             .unwrap();

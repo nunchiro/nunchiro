@@ -7093,6 +7093,7 @@ fn merge_card_not_yet_with_a_reason_is_answered() {
         place: home.clone(),
         revision: "b688c42".into(),
         learned: vec![],
+        reason: None,
     };
     let id = core.queue.ask_owner("lead", ask).unwrap();
     let text = "later please".into();
@@ -7111,6 +7112,7 @@ fn merge_card_yes_not_recorded_keeps_the_card() {
         place: home.clone(),
         revision: "b688c42".into(),
         learned: vec![],
+        reason: None,
     };
     let id = core.queue.ask_owner("lead", ask).unwrap();
     let r = core.answer(&id, queue::Answer::AllowOnce, true);
@@ -7132,6 +7134,7 @@ fn merge_card_yes_with_card_kept_does_not_outlive_a_no() {
         place: home.clone(),
         revision: "b688c42".into(),
         learned: vec![],
+        reason: None,
     };
     let id = core.queue.ask_owner("lead", ask).unwrap();
     let merge = || {
@@ -7291,6 +7294,7 @@ fn seat_close_withdraws_its_own_cards() {
         place: home.clone(),
         revision: "b688c42".into(),
         learned: vec![],
+        reason: None,
     };
     core.queue.ask_owner(&old, stall("t1", "Builder")).unwrap();
     core.queue.ask_owner(&old, reset).unwrap();
@@ -10905,7 +10909,7 @@ fn merge_yes_while_the_lead_is_down_reaches_its_resumed_seat() {
     let (task, _) = ledger
         .make(&core.home, Some("main"), "Tax in cents", &[], false, 1)
         .unwrap();
-    let card = core.ask_merge(&lead.id, &task, "abcdef0123").unwrap();
+    let card = core.ask_merge(&lead.id, &task, "abcdef0123", None).unwrap();
     core.handle(Request::Close {
         id: lead.id.clone(),
     })
@@ -11125,7 +11129,7 @@ fn a_task_card_needs_the_person_only_while_its_merge_card_waits() {
         "working",
         "blocked on the lead: not the person's"
     );
-    core.ask_merge(&lead.id, &task, "abcdef0123").unwrap();
+    core.ask_merge(&lead.id, &task, "abcdef0123", None).unwrap();
     assert_eq!(column(&mut core), "needs-decision", "its merge card waits");
     end_family(core, launches);
 }

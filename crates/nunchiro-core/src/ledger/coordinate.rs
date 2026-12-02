@@ -20,6 +20,20 @@ impl Ledger {
         })
     }
 
+    /// Whether the core has ever seen `place` with a remote on a host. An unreadable ledger says yes: the card, never
+    /// a local merge.
+    pub fn host_seen(&self, place: &Path) -> bool {
+        self.read().map_or(true, |s| s.hosted.contains(place))
+    }
+
+    /// The core saw `place` with a remote on a host: remembered for good (written once).
+    pub fn see_host(&self, place: &Path) -> Result<(), String> {
+        if self.read().is_ok_and(|s| s.hosted.contains(place)) {
+            return Ok(());
+        }
+        self.change(|s| Ok(((), s.hosted.insert(place.to_path_buf()))))
+    }
+
     /// The session that coordinates `place`, when the user named one.
     pub fn coordinator(&self, place: &Path) -> Option<String> {
         self.place(place).coordinator
@@ -119,7 +133,9 @@ impl Ledger {
                 .map(|t| t.place.clone())
                 .ok_or_else(|| format!("no open task {id}"))?;
             let rules = s.places.get(&place).cloned().unwrap_or_default();
-            if (rules.ask_main, rules.ask_merge) != (given.ask_main, given.ask_merge) {
+            if (rules.ask_main, rules.ask_merge, &rules.judge)
+                != (given.ask_main, given.ask_merge, &given.judge)
+            {
                 return Err("the user's merge rules changed while this was decided: nothing was merged; ask again".into());
             }
             let t = s
@@ -171,10 +187,11 @@ impl Ledger {
     }
 }
 
-/// "Task work: ask me" or "Into main: ask me" changed: a no-card yes the old rules gave (`MergeOk.into`) goes from the
-/// place's open tasks, so the next ask follows the rules in force. A yes the user gave on a card stays.
+/// "Task work: ask me", "Into main: ask me" or the judge changed: a no-card yes the old rules gave (`MergeOk.into`)
+/// goes from the place's open tasks, so the next ask follows the rules in force. A yes the user gave on a card stays.
 pub(super) fn merge_rules_changed(s: &mut Stored, place: &Path, was: &Place, now: &Place) {
-    if was.ask_main == now.ask_main && was.ask_merge == now.ask_merge {
+    // A changed or cleared judge is another check than the one a no-card yes passed: such a yes goes too.
+    if was.ask_main == now.ask_main && was.ask_merge == now.ask_merge && was.judge == now.judge {
         return;
     }
     for t in s

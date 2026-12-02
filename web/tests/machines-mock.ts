@@ -2,6 +2,7 @@
 // rows the next `machine_details` reads. The real core answers everything else.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 export type Req = { op: string; alias?: string; access?: string; projects?: Record<string, string>; label?: string; retry?: boolean; host?: string };
 type Row = { machine: string; channel: { state: string; since_ms: number; local_protocol: number }; access?: string; projects?: Record<string, string> };
@@ -41,7 +42,7 @@ export function localProject(core: Core) {
 export async function openPage(app: Page, page: 'SSH machines' | 'Assistants') {
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: page, exact: true }).click({ timeout: 3000 });
+  await goPage(app, page);
   if (page === 'SSH machines') await expect(app.locator('.machines-page')).toBeVisible();
 }
 export const card = (app: Page, alias: string) => app.locator(`[data-machine="${alias}"]`);

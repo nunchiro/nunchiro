@@ -12,10 +12,10 @@ import type { Decision, Session } from '../types';
 import { UserWidget } from '../widgets/UserWidget'; // v1b-19
 import { RoomPane } from '../room/RoomPane'; // ticket 990
 import { ContextWidget } from './ContextWidget'; // ticket 1048
-
-const Board = lazy(() => import('../board/Board').then((m) => ({ default: m.Board }))); // v1b-16
 import type { RoomWorktrees } from '../room/RoomView';
 import { isUserKind, kindOf, pinOf, type Item, type Kind } from './model';
+
+const Board = lazy(() => import('../board/Board').then((m) => ({ default: m.Board }))); // v1b-16
 
 /** What the window already has, handed to every widget view. App-built views come as functions. */
 export interface WindowCtx {

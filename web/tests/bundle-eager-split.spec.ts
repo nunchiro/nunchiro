@@ -22,6 +22,10 @@ test('eager_bundle_excludes_lazy_markdown_settings_and_notices', () => {
   expect(js.length).toBeGreaterThan(0);
   expect(css.length).toBeGreaterThan(0);
 
+  const KATEX_JS_MARKER = 'KaTeX parse error:';
+  const KATEX_CSS_MARKER = 'KaTeX_Main';
+  const NOTICES_JS_MARKER = '# Third-party notices';
+
   const forbidden = /katex|MarkdownImpl|SettingsView|THIRD_PARTY_NOTICES/i;
   for (const p of [...js, ...css]) {
     expect(p, `eager asset ${p} should not preload lazy chunks`).not.toMatch(forbidden);
@@ -29,17 +33,27 @@ test('eager_bundle_excludes_lazy_markdown_settings_and_notices', () => {
 
   for (const p of js) {
     const body = fs.readFileSync(path.join(DIST, p.replace(/^\//, '')), 'utf8');
-    expect(body, `eager JS ${p} should not inline KaTeX`).not.toContain('KaTeX_Main');
-    expect(body, `eager JS ${p} should not inline THIRD_PARTY_NOTICES body`).not.toContain('# Third-party notices');
+    expect(body, `eager JS ${p} should not inline KaTeX`).not.toContain(KATEX_JS_MARKER);
+    expect(body, `eager JS ${p} should not inline THIRD_PARTY_NOTICES body`).not.toContain(NOTICES_JS_MARKER);
   }
 
   for (const p of css) {
     const body = fs.readFileSync(path.join(DIST, p.replace(/^\//, '')), 'utf8');
-    expect(body, `eager CSS ${p} should not inline katex.min.css`).not.toContain('KaTeX_Main');
+    expect(body, `eager CSS ${p} should not inline katex.min.css`).not.toContain(KATEX_CSS_MARKER);
   }
 
-  const assets = fs.readdirSync(path.join(DIST, 'assets'));
-  expect(assets.some((f) => /^MarkdownImpl-.*\.js$/.test(f)), 'MarkdownImpl lazy JS chunk exists').toBe(true);
+  const assetsDir = path.join(DIST, 'assets');
+  const assets = fs.readdirSync(assetsDir);
+  const mdJs = assets.find((f) => /^MarkdownImpl-.*\.js$/.test(f));
+  const mdCss = assets.find((f) => /^MarkdownImpl-.*\.css$/.test(f));
+  const noticesJs = assets.find((f) => /^THIRD_PARTY_NOTICES-.*\.js$/.test(f));
+  expect(mdJs, 'MarkdownImpl lazy JS chunk exists').toBeTruthy();
+  expect(mdCss, 'MarkdownImpl lazy CSS chunk exists').toBeTruthy();
   expect(assets.some((f) => /^SettingsView-.*\.js$/.test(f)), 'SettingsView lazy JS chunk exists').toBe(true);
-  expect(assets.some((f) => /^THIRD_PARTY_NOTICES-.*\.js$/.test(f)), 'THIRD_PARTY_NOTICES lazy JS chunk exists').toBe(true);
+  expect(noticesJs, 'THIRD_PARTY_NOTICES lazy JS chunk exists').toBeTruthy();
+
+  // Positive marker checks so the negative assertions above can never go vacuous.
+  expect(fs.readFileSync(path.join(assetsDir, mdJs!), 'utf8'), 'MarkdownImpl JS chunk contains KaTeX JS marker').toContain(KATEX_JS_MARKER);
+  expect(fs.readFileSync(path.join(assetsDir, mdCss!), 'utf8'), 'MarkdownImpl CSS chunk contains KaTeX CSS marker').toContain(KATEX_CSS_MARKER);
+  expect(fs.readFileSync(path.join(assetsDir, noticesJs!), 'utf8'), 'THIRD_PARTY_NOTICES JS chunk contains notices marker').toContain(NOTICES_JS_MARKER);
 });

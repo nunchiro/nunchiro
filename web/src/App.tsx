@@ -385,7 +385,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   // sessions (webview data cleared, flag lost) gets the flag set and stays where they are.
   const firstDecided = useRef(false);
   useEffect(() => {
-    if (import.meta.env.VITE_FEATURE_FIXTURES) void loadSettingsView();
+    if (import.meta.env.VITE_FEATURE_FIXTURES) void loadSettingsView().catch(() => {});
   }, []);
   useEffect(() => {
     if (!firstSnapshot || firstDecided.current) return;
@@ -394,7 +394,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
     if ('__TAURI_INTERNALS__' in window) void import('@tauri-apps/api/core').then(({ invoke }) => invoke('startup_drawn')).catch(() => {});
     scheduleIdle(() => {
       prefetchMarkdown();
-      void loadSettingsView();
+      void loadSettingsView().catch(() => {});
     });
     if (everStarted()) return;
     markStarted();

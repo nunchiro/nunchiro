@@ -9,6 +9,24 @@ import type { Field } from './registry';
 // the window's last page, so they never change once shipped (alerts = Notifications, keys = Keyboard).
 export const BUILTIN_PAGES = ['general', 'appearance', 'terminal', 'layout', 'alerts', 'keys', 'providers', 'usage', 'git', 'machines', 'browser', 'libraries', 'history'];
 
+/**
+ * Feature pages registered lazily by `features/*.tsx` (loaded with SettingsView): `settings.ts` `parse()` accepts
+ * these at startup before the lazy SettingsView chunk runs, so a saved feature page neither resets to `general` nor
+ * marks the store unclean (writing `.bak`). Parity with `features/*.tsx` is checked by test.
+ */
+export const FEATURE_PAGES: readonly string[] = [
+  'about',
+  'assistants',
+  'extensions',
+  'inapp-browser',
+  'notes',
+  'onboarding',
+  'permissions',
+  'plugins',
+  'projects',
+  'team',
+];
+
 /** Each built-in page's nav group (registry.ts GROUPS). */
 export const BUILTIN_GROUP: Record<string, string> = {
   general: 'general',

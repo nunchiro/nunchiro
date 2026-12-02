@@ -261,10 +261,15 @@ let loadingRows: Promise<string[]> | null = null;
 function loadNoticeRows(): Promise<string[]> {
   if (cachedRows) return Promise.resolve(cachedRows);
   if (!loadingRows) {
-    loadingRows = import('../../../THIRD_PARTY_NOTICES.md?raw').then((m) => {
-      cachedRows = noticeRows(m.default);
-      return cachedRows;
-    });
+    loadingRows = import('../../../THIRD_PARTY_NOTICES.md?raw')
+      .then((m) => {
+        cachedRows = noticeRows(m.default);
+        return cachedRows;
+      })
+      .catch(() => {
+        loadingRows = null;
+        return [];
+      });
   }
   return loadingRows;
 }
@@ -279,7 +284,10 @@ function Legal({ t }: { t: T }) {
   useEffect(() => {
     if (allRows !== null) return;
     let live = true;
-    void loadNoticeRows().then((r) => live && setAllRows(r));
+    void loadNoticeRows().then(
+      (r) => live && setAllRows(r),
+      () => live && setAllRows([]),
+    );
     return () => {
       live = false;
     };

@@ -11,7 +11,7 @@ import { cleanBars, defaultBars, type Bars } from './layout/bars';
 import { cleanPresets, type Preset } from './layout/presets';
 import { LANGUAGES, type Language } from './i18n';
 import { PAGES } from './features/registry';
-import { MOVED_PAGES } from './features/builtin';
+import { FEATURE_PAGES, MOVED_PAGES } from './features/builtin';
 import type { Level } from './queue/notify';
 
 export type Density = 'compact' | 'comfortable' | 'spacious';
@@ -349,7 +349,10 @@ export function parse(raw: string | null, lastGood?: string | null): { settings:
     termFontSize: pick(typeof v.termFontSize === 'number' && v.termFontSize >= 10 && v.termFontSize <= 20, v.termFontSize, DEFAULTS.termFontSize),
     uiZoom: pick(typeof v.uiZoom === 'number' && v.uiZoom >= 0.5 && v.uiZoom <= 2, v.uiZoom, DEFAULTS.uiZoom),
     // An old page id (folded into another page) opens its new home; ticket 250 made the others pages again.
-    settingsPage: Object.hasOwn(MOVED_PAGES, v.settingsPage as string) ? MOVED_PAGES[v.settingsPage as string]! : pick(PAGES.includes(v.settingsPage as SettingsPage), v.settingsPage, DEFAULTS.settingsPage),
+    // FEATURE_PAGES covers pages registered lazily when SettingsView loads, so a saved feature page stays intact on restart.
+    settingsPage: Object.hasOwn(MOVED_PAGES, v.settingsPage as string)
+      ? MOVED_PAGES[v.settingsPage as string]!
+      : pick(PAGES.includes(v.settingsPage as SettingsPage) || FEATURE_PAGES.includes(v.settingsPage as string), v.settingsPage, DEFAULTS.settingsPage),
     bindings: pick(bindingsOk, bindings, DEFAULTS.bindings),
     prefixHelpDelay: pick(isHelpDelay(v.prefixHelpDelay), v.prefixHelpDelay, DEFAULTS.prefixHelpDelay),
     hintKeys: rebuilt(v.hintKeys, cleanHintKeys, DEFAULTS.hintKeys),

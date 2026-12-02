@@ -230,7 +230,7 @@ const loadMarkdown = () => import('./MarkdownImpl');
 const MarkdownImpl = lazy(loadMarkdown);
 
 export function prefetchMarkdown() {
-  void loadMarkdown();
+  void loadMarkdown().catch(() => {});
 }
 
 export function Md({ text }: { text: string }) {

@@ -50,7 +50,7 @@ Usage:
       record holds prompts delivered and those that needed a person, and the sessions before and after each core
       restart. Writes missed_prompts_per_1000 and seats_lost_per_restart into the manual file once the record holds 7
       days (the seats figure only when a restart fell in them).
-  scorecard.py bottasks setup TASK RUN | check DIR --touches N ... | report [FILE...]
+  scorecard.py bottasks setup TASK RUN | check DIR --touches N --waiting WHAT ... | report [FILE...]
       Part p35's bot task set (bottasks.py; the coordinator's steps in docs/measure/p35-runner.md): a fresh fixture
       copy per run, each task's acceptance checked into docs/measure/bottasks-<date>.jsonl, and `report` writes
       bot_task_success_pct and bot_owner_touches into the manual file only when all ten tasks have three runs.
@@ -1603,12 +1603,16 @@ def bottasks_cmd(a):
         return
     if not res["complete"]:
         print(f"not written: {res['runs']} of 30 runs" + (f", missing {' '.join(res['missing'])}" if res["missing"] else "")
-              + ("" if len(res["versions"]) < 2 else f", fixture versions {', '.join(res['versions'])} mixed"))
+              + ("" if len(res["versions"]) < 2 else f", fixture versions {', '.join(res['versions'])} mixed")
+              + (f", checked before the stopped-wait rule (check them again with --waiting): {' '.join(res['before_rule'])}"
+                 if res["before_rule"] else ""))
         return
+    waits = [w.split(":")[0] for w in res["stopped_waits"]]
     write_manual(None, res["figures"],
                  f"scorecard.py bottasks report: the p35 set, 10 tasks x 3 runs on fixture {res['versions'][0]} "
                  f"(scripts/measure/fixtures/p35), {res['passed']} of 30 runs passed with no owner input; "
-                 f"raw lines {', '.join(res['files'])}")
+                 f"{len(waits)} runs were stopped while they waited for the owner"
+                 + (f" (one touch each: {', '.join(waits)})" if waits else "") + f"; raw lines {', '.join(res['files'])}")
 
 
 def chat_open_verdict(opens, want):

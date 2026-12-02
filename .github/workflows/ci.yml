@@ -500,7 +500,12 @@ jobs:
           node-version: 26
           cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}
       - run: scripts/setup-worktree.sh
-      - run: git config --global user.name ci && git config --global user.email ci@localhost
+      # A file of this job, for this step and the ones after it: on the MacBook the runner's account is a person's, and
+      # `--global` alone would rewrite that account's ~/.gitconfig.
+      - run: |
+          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/gitconfig"
+          echo "GIT_CONFIG_GLOBAL=$GIT_CONFIG_GLOBAL" >> "$GITHUB_ENV"
+          git config --global user.name ci && git config --global user.email ci@localhost
       # Playwright first: its global setup compiles the core from this checkout (with the fixture web/dist it embeds), and
       # check-cli-docs reads --help from that binary instead of compiling the core a second time.
       - id: pw

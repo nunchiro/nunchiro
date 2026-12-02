@@ -531,6 +531,22 @@ class Wired(unittest.TestCase):
             for step in (steps[1], steps[-1]):
                 self.assertIn("\n        if: runner.environment == 'self-hosted'\n", step)
 
+    def test_a_shared_list_writes_git_s_global_settings_only_to_a_file_of_the_job(self):
+        # on the MacBook the runner's account is a person's: `git config --global` there would rewrite its ~/.gitconfig
+        guard = 'export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/gitconfig"\n'
+        keep = 'echo "GIT_CONFIG_GLOBAL=$GIT_CONFIG_GLOBAL" >> "$GITHUB_ENV"\n'
+        for _, twin, _ in self.MAC.values():
+            kept = False  # an earlier step handed the file to the steps after it
+            for step in self.steps(self.job(twin)):
+                step = "".join(l + "\n" for l in step.splitlines() if not l.lstrip().startswith("#"))  # code only
+                before, call, _ = step.partition("git config --global")
+                if call:
+                    self.assertTrue(kept or guard in before, f"{twin}: {step}")
+                kept = kept or (guard in step and keep in step)
+        # the web list's later steps (the scenario suite) commit, so the identity must reach them through the same file
+        (identity,) = [s for s in self.steps(self.job("web")) if "git config --global" in s]
+        self.assertIn(keep, identity.partition("git config --global")[0])
+
     def test_the_gate_never_waits_for_the_macbook(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         names = re.findall(r"^  ([a-z0-9-]+):\n", ci.split("\njobs:\n", 1)[1], re.M)

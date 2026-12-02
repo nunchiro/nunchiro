@@ -1,0 +1,1 @@
+- Nunchiro adds less to each agent's context: under 4 KB for a new session and for a team lead, before the lead's own job, memory and rules. The longer instructions are read when a task needs them (`nunchiro skill get team`).

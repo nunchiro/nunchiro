@@ -209,40 +209,29 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
         "- Inbox: no finished task yet",
         "- Chief: no finished task yet",
         "Home assistants",
-        // Look 1117 home S2-2, S2-4: the Home lead finds which project needs the user, and asks the user on a card.
-        "`nunchiro task digest`",
-        // Its brief's numbers come from the same commands as every other number it gives, schedules added.
-        "comes only from `nunchiro task digest`, `nunchiro task list --all-places` and `nunchiro schedule list`",
+        // The Home lead's other rules are in its guide (`context_tests`); the question and the outward bounds stay here.
+        "`nunchiro skill get team --file home.md`",
         "A question for the user is never a line in your chat: ask it with your question tool",
         // Ticket 1002 lane 4: a Claude Home lead's mail and calendar duties.
         "Every outward action goes through `nunchiro outbox stage`",
         "never use another route",
-        // Ticket 1003: open loops are the core's rows, and the Home lead only asks to keep or close one.
-        "`nunchiro task loops` lists them",
-        "nothing is kept or closed before their yes",
-        // A folder the user names: one simple command with full paths runs without asking.
-        "one simple command at a time with full paths (no loops, pipes or chains)",
-        crate::folder_grant::tool_rules().as_str(),
         "When the user asked only for a draft, stop at the draft.",
     ] {
         assert!(boss.contains(part), "{part} missing in:\n{boss}");
     }
-    // The send rule follows the seat's mode: with a card for every send, a send the user asked for (now or after their
-    // approval) goes to its card when the draft is ready; when shell commands run unasked no card can show, so the chat
-    // ask stays before a send command. Neither quotes a request's wording.
-    let card = "Never ask in chat before sending. The Outbox card is the user's approval step. When the user wants something sent, including 'only with my approval', call the send tool as soon as the draft is ready, and the card asks them.";
+    // The send rule follows the seat's mode: with a card for every send there is no chat ask; when shell commands run
+    // unasked no card can show, so the chat ask stays before a send command. Neither quotes a request's wording.
+    let card = "Never ask in chat before sending. The Outbox card is the user's approval step.";
     let chat = "ask the user with your question tool and wait for their yes before you run it";
     let (_, _, shell, _) = team
         .brief_seat(&id("Boss"), None, crate::home_lock::Mode::FullShell)
         .unwrap();
     assert!(boss.contains(card) && !boss.contains(chat), "{boss}");
     assert!(shell.contains(chat) && !shell.contains(card), "{shell}");
-    // A send command asks on a card in every mode but Full access, shell included: the brief says so there only.
-    let named = "A send command the user names goes on a card the same way: stage its line with `--command` as soon as the draft is ready; never ask in chat first. Run without its card it is refused, and any other way of sending goes to Claude's own permission prompt.";
     use crate::home_lock::Mode;
     for mode in [Mode::Ask, Mode::AcceptEdits, Mode::Full, Mode::FullShell] {
         let (_, _, b, _) = team.brief_seat(&id("Boss"), None, mode).unwrap();
-        assert_eq!(b.contains(named), mode != Mode::FullShell, "{mode:?}: {b}");
+        assert_eq!(b.contains(card), mode != Mode::FullShell, "{mode:?}: {b}");
     }
     for b in [&boss, &shell] {
         assert!(
@@ -290,8 +279,6 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
         "Merging into main asks the user",
         "Only the user changes these rules",
         "One writer per task.",
-        "the parts are independent, each part has its own tests, the parts touch different files, and no part needs another's result",
-        "Read-only scouts, reviewers and verifiers may run in parallel freely.",
         "runs on another model family than the task's writer",
         "a writer never reviews its own task",
     ] {
@@ -424,7 +411,7 @@ fn seat_level_follows_the_rule() {
         .clone();
     let (_, _, brief) = team.brief(&id, None).unwrap();
     assert!(brief.contains("--level light|standard|deep"), "{brief}");
-    assert!(brief.contains("Kept notes may say which level"), "{brief}");
+    assert!(brief.contains("--file lead.md"), "{brief}");
     fs::remove_dir_all(home).unwrap();
 }
 

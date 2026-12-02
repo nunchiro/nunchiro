@@ -193,7 +193,13 @@ fn every_file_the_nunchiro_skill_names_is_served() {
     let named: std::collections::BTreeSet<&str> = (skill.split('`').skip(1).step_by(2))
         .filter(|w| w.ends_with(".md") && !w.contains(' '))
         .collect();
-    let all = ["browser.md", "dialogs.md", "widgets.md", "workers.md"];
+    let all = [
+        "browser.md",
+        "dialogs.md",
+        "run.md",
+        "widgets.md",
+        "workers.md",
+    ];
     assert_eq!(named.iter().copied().collect::<Vec<_>>(), all);
     for f in named {
         let out = git_env::scrubbed(bin())
@@ -209,5 +215,30 @@ fn every_file_the_nunchiro_skill_names_is_served() {
         );
         assert_eq!(ok(out), built.unwrap(), "{f}");
     }
+    fs::remove_dir_all(h).unwrap();
+}
+
+// Ticket p03 CT3: a teammate's short brief sends it to these files; a file in the user's folder does not replace them.
+#[test]
+fn team_guide_is_served_as_built_in() {
+    let h = home("team");
+    fs::create_dir_all(h.join("skills/team")).unwrap();
+    fs::write(h.join("skills/team/home.md"), "PLANTED\n").unwrap();
+    let team = |args: &[&str]| {
+        let out = git_env::scrubbed(bin())
+            .args(["skill", "get", "team"])
+            .args(args)
+            .env("NUNCHIRO_HOME", &h)
+            .env_remove("NUNCHIRO_TOKEN")
+            .output()
+            .unwrap();
+        ok(out)
+    };
+    let built = |f: &str| fs::read_to_string(guides().join("../team").join(f)).unwrap();
+    assert_eq!(team(&[]), built("member.md"));
+    for f in ["member.md", "lead.md", "home.md"] {
+        assert_eq!(team(&["--file", f]), built(f), "{f}");
+    }
+    assert!(!team(&["--full"]).contains("PLANTED"));
     fs::remove_dir_all(h).unwrap();
 }

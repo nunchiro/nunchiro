@@ -1,0 +1,51 @@
+p37 Reach: RE1 and RE2 done in this run
+
+Run: 2026-12-02 00:41 to 00:44 (UTC+10), beside the measure run at commit 98806b5e (origin/main). The published build
+is release v0.1.0, so the file does not depend on that commit.
+Left out of this copy: the signed query of the asset host's redirect (a one-hour token), local folder and user names,
+and the publisher's name and team id in the signing lines (anyone can read them with the same commands on the
+download). RE3 (an update from one release to the next) was not done.
+
+## RE1: the install page and its link (anonymous requests)
+install page: 200 https://nunchiro.github.io/nunchiro/install
+href="https://github.com/nunchiro/nunchiro/releases/latest"
+href="https://github.com/nunchiro/nunchiro/releases/latest/download/Nunchiro.dmg"
+
+## The latest release (anonymous API read)
+v0.1.0 2026-11-30T14:38:04Z prerelease False https://github.com/nunchiro/nunchiro/releases/tag/v0.1.0
+Nunchiro.dmg 34307915 sha256:89e3b8862ef2b003e1c73702ae62d5bb95c2a5738367b9d631af9d47b05876a0 https://github.com/nunchiro/nunchiro/releases/download/v0.1.0/Nunchiro.dmg
+Nunchiro.app.tar.gz 28896800 sha256:8813585b4263f7b3b99c34d94f63d9bc66930d002a0ac20e7d8df6a42f399512
+latest.json 659 sha256:5e714089df7cd23f4cf56de00b22de6a14e84f036be368d1a97c8b7c37a640d4
+
+## The download, from the install page's link
+download: 200, 34307915 bytes, after the redirect to release-assets.githubusercontent.com (query left out)
+size on disk: 34307915 bytes
+shasum -a 256: 89e3b8862ef2b003e1c73702ae62d5bb95c2a5738367b9d631af9d47b05876a0  Nunchiro.dmg
+(equal to the release's digest above)
+
+## RE2: `spctl -a -vv` on the downloaded disk image
+Nunchiro.dmg: accepted
+source=Notarized Developer ID
+origin=Developer ID Application: <publisher> (<team id>)
+rc=0
+the image's checksums, printed on attach: every partition "verified", the whole image "verified CRC32 $A0D19D5C"
+
+## RE2: `spctl -a -vv` on the app inside it
+The first attach, at a mount point on the work volume, failed ("attach failed - Permission denied"), so the first
+`spctl` on the app found no file (rc=1). The image was then attached read-only at a temp mount point
+(apfs, read-only, nobrowse, nosuid) and the commands ran on <temp mount>/Nunchiro.app:
+<temp mount>/Nunchiro.app: accepted
+source=Notarized Developer ID
+origin=Developer ID Application: <publisher> (<team id>)
+spctl rc=0
+codesign, the signature as displayed: Identifier=dev.nunchiro.app; Authority=Developer ID Application: <publisher> (<team id>);
+  Authority=Developer ID Certification Authority; Authority=Apple Root CA; Timestamp=30 Nov 2026 at 11:33:29 PM;
+  Runtime Version=27.0.0
+codesign verify rc=0
+stapler validate: "The validate action worked!" rc=0
+CFBundleShortVersionString: 0.1.0
+The image was detached afterwards (rc=0). The app was not opened.
+
+## Re-read by the judge, 2026-12-02 (read only, nothing downloaded)
+The install page still carries the two links above; the link answers 302 to the v0.1.0 asset; the release API gives
+the same size and the same sha256 for Nunchiro.dmg.

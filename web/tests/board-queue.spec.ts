@@ -5,35 +5,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { boxes, expect, HANGUL, openWindow, stripOnTop, test, unmoved, type Core } from './fixtures';
+import { board, card, cards, flag } from './board-queue-seed';
 
-/** board.toml with a needs-decision column and one file source, `roadmap`, at <home>/cards.json. */
-function board(core: Core) {
-  const toml = `version = 1
-[[columns]]
-id = 'working'
-title = 'Working'
-states = ['working']
-[[columns]]
-id = 'ask'
-title = 'Needs decision'
-needs_decision = true
-states = ['needs_decision']
-[sources]
-version = 1
-[[sources.entries]]
-name = 'roadmap'
-kind = 'file'
-path = ${JSON.stringify(path.join(core.home, 'cards.json'))}
-`;
-  fs.writeFileSync(path.join(core.home, 'board.toml'), toml);
-  cards(core, []);
-}
-function cards(core: Core, list: object[]) {
-  const tmp = path.join(core.home, 'cards.tmp');
-  fs.writeFileSync(tmp, JSON.stringify({ cards: list }));
-  fs.renameSync(tmp, path.join(core.home, 'cards.json'));
-}
-const flag = (id: string, question: string, extra: object = {}) => ({ id, title: `Card ${id}`, updated_at: 1, needs_decision: { question }, ...extra });
 /** One owner request over the core's unix socket (what the CLI and the board widget send). */
 function owner(core: Core, request: object): Promise<{ Ok?: Record<string, unknown>; Err?: string }> {
   const token = fs.readFileSync(path.join(core.home, 'core.token'), 'utf8').trim();
@@ -53,7 +26,6 @@ const resolved = (core: Core) => {
     return null;
   }
 };
-const card = (page: Page, id: string) => page.locator(`.qcard[data-kind="board"][data-item="${id}"]`);
 const row = (page: Page, id: string) => page.locator(`.tree .q[data-item="${id}"]`);
 
 // needs 107 (ticket 180): the strip is not drawn above the composer; this spec is about the strip, so it sits under it.
@@ -178,6 +150,11 @@ test('a Hangul 64 KiB question ellipsises in the strip, shows whole on expand, a
   const full = app.getByRole('dialog', { name: 'roadmap: full question' });
   await expect(full).toBeVisible();
   expect(await full.locator('p').textContent()).toBe(question);
+  // Centred in the window, as a top-layer popover is, not pinned to its top-left corner (themes sweep).
+  const fb = (await full.boundingBox())!;
+  const vw = app.viewportSize()!;
+  expect(Math.abs(fb.x + fb.width / 2 - vw.width / 2)).toBeLessThan(2);
+  expect(fb.y).toBeGreaterThan(0);
   expect(unmoved(before, await boxes(app))).toEqual(['strip']);
   await app.keyboard.press('Escape');
   await expect(full).toBeHidden();

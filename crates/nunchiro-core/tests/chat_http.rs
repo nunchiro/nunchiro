@@ -556,7 +556,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             completion_seq: 0,
             attention: Box::default(),
             pending: vec![],
-            send_log: vec![],
+            send_log: Default::default(),
             send_queue: vec![],
             model: None,
             effort: None,

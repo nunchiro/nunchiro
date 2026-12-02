@@ -3,7 +3,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
-import { mates, openTeam, sessions } from './leader-990';
+import { mates, openSeat, openTeam, sessions, tokenClaude } from './leader-990';
+
+test('team_tabs_keep_focus: a chat shown by its key while a Team view tab has focus leaves that focus (the Team tabs open no chat)', async ({ app, core }) => {
+  tokenClaude(core);
+  mates(core, [
+    { id: 'mate-chief', name: 'Chief', lead: true },
+    { id: 'mate-inbox', name: 'Inbox' },
+  ]);
+  await openWindow(app, {}, core);
+  const inbox = await openSeat(app, core, 'Inbox');
+  const chief = await openSeat(app, core, 'Chief');
+  await expect(app.locator(`.tab[data-tab="${chief}"]`)).toHaveAttribute('aria-selected', 'true');
+  const view = await openTeam(app);
+  const room = view.getByRole('tab', { name: 'Room' });
+  await room.click();
+  await room.focus(); // WebKit's click does not focus a button
+  await expect(room).toBeFocused();
+  const n = await app.locator('.tab').evaluateAll((els, id) => els.findIndex((e) => e.getAttribute('data-tab') === id) + 1, inbox);
+  await app.keyboard.press(`Meta+Digit${n}`);
+  await expect(app.locator(`.tab[data-tab="${inbox}"]`)).toHaveAttribute('aria-selected', 'true');
+  await app.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))); // past the show's one-frame focus move
+  await expect(room, `focus is on ${await app.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)}`).toBeFocused();
+});
 
 test('home_group (990 d8): Home teammates sit in a Home group above the projects, the lead first with its tag; not running is quiet; a press opens the seat; the Home folder is no project and no "main"', async ({ app, core }) => {
   const project = core.project('nunchiro');

@@ -27,7 +27,7 @@ case $subject in 'Revert "'*) say "$sha is a revert; not reverting it"; exit 0 ;
 
 read -r number head < <(gh api "repos/{owner}/{repo}/commits/$sha/pulls" --jq '[.[] | select(.base.ref == "main")][0] | "\(.number) \(.head.ref)"' 2>/dev/null || echo "null null")
 if [ "$number" = null ]; then branch="revert-${sha:0:9}"; else branch="revert-$number-$head"; fi
-if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then say "$branch exists already"; exit 0; fi
+if git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null; then say "$branch exists already"; exit 0; fi
 
 git switch -q -c "$branch" origin/main
 mainline=  # a squash merge has one parent; a merge commit is reverted against its first (main's side)
@@ -35,7 +35,7 @@ if [ "$(git rev-list --parents -n 1 "$sha" | wc -w)" -gt 2 ]; then mainline="-m 
 git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
   revert --no-edit $mainline "$sha" || { say "$sha does not revert cleanly on main; a person must fix main"; exit 1; }
 title=$(git log -1 --format=%s)
-gate=$(git diff --name-only origin/main HEAD | grep -E '^(\.github/|scripts/(raw-literal-ratchet|file-size-ratchet|raw-literals)\.sh$|scripts/fn-sizes\.py$)' || true)
+gate=$(git diff --name-only origin/main HEAD | grep -E '^(\.github/|\.gitleaks\.toml$|scripts/(raw-literal-ratchet|file-size-ratchet|raw-literals)\.sh$|scripts/fn-sizes\.py$)' || true)
 if [ "${DRY_RUN:-}" = 1 ]; then say "would open $branch: $title (gate files: ${gate:-none})"; exit 0; fi
 
 git push -q origin "$branch"

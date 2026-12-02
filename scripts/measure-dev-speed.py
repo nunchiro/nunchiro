@@ -8,7 +8,9 @@
 Read only. Sources:
 - pull requests into main (every landing is a merged one): one GitHub search of MEASURE_REPO (default
   nunchiro/nunchiro) through "gh api graphql", read only, or --prs FILE with the same fields as JSON: head branch,
-  title, opening and merge times, first commit, the checks of the last commit and the auto-merge enable times.
+  title, state, opening and merge times, first commit, the checks of the last commit, the auto-merge enable times, the
+  merge-queue events (mergeQueue: type added or removed, at, reason), the merge commits on the branch (mergeCommits:
+  committedDate, messageHeadline) and the changed files (files). A file without the last three has no collisions.
 - the CI runs of ci.yml on pull requests ("gh api .../actions/workflows/ci.yml/runs", every attempt of a rerun through
   ".../attempts/<n>"), or --runs FILE: gate rejects, reruns and rework. When they cannot be read those figures are
   null, not 0.
@@ -40,6 +42,15 @@ The four keys:
 Flow split, where data exists: task created to the first review start (build), the first review start to the last
 accept (review), the last accept to the first auto-merge enable after it, the gate queue and the gate run. The enqueue is the last auto-merge enable before the merge (none: the queue is not
 known), the gate run the last CI run (first job start to the end of `gate`) and the gate queue the rest of the time.
+
+Collisions (scorecard check MD4, parallel lanes rarely collide), for pull requests into main:
+1. A try: one time a pull request entered the merge queue (its AddedToMergeQueueEvent) in the window.
+2. A conflict: a try that ended because the pull request no longer merged cleanly (the next RemovedFromMergeQueueEvent
+   has reason merge_conflict). The conflict share is conflicts over tries. A pull request that conflicted before any
+   try is not counted: telling it needs the files of both sides of a merge, which the API does not give without a clone.
+3. Merges of main into branches: merge commits on a pull request's branch in the window whose subject is a default
+   merge of main. Shown beside the share, not in it.
+4. Shared files now: paths in the diff of two or more open pull requests into main (scorecard.shared_files).
 """
 import argparse, datetime, json, os, re, statistics, subprocess, sys, time
 from pathlib import Path
@@ -105,17 +116,97 @@ def pr_merges(prs, since):
     return out
 
 
+# Merge-queue removal reasons GitHub gave in this repo (Oct-Dec 2026): manual, merged, failed_checks, merge_conflict,
+# invalid_merge_commit, checks_timed_out. Only merge_conflict says the pull request no longer merged cleanly.
+CONFLICT = {"merge_conflict"}
+# git's and GitHub's default subjects for a merge of main: "Merge branch 'main' into x", "Merge remote-tracking branch
+# 'origin/main' into x", "Merge main into this branch", "Merge main"
+MAIN_MERGE = re.compile(r"^Merge (?:remote-tracking )?(?:branch )?'?(?:[\w.-]+/)?main'?(?:\s|$)")
+COLLISION_LIMITS = [
+    "conflicts count merge-queue removals only: a pull request that conflicted before any try (a merge of main whose "
+    "two sides changed the same file) cannot be told from the API without a clone",
+    "merges of main are told by the commit subject (the default ones), not by the parents",
+    "open pull requests not updated since the day before the window are not read"]
+
+
+def collisions(prs, start):
+    """Check MD4 (parallel lanes rarely collide): merge-queue tries since an epoch and those a merge conflict ended,
+    merges of main into the branches, and the files two or more open pull requests change. A figure whose fields a pull
+    request lacks (an older --prs file) is None and named in 'limits'. Only numbers, reasons and file paths go out."""
+    limits = list(COLLISION_LIMITS)
+    if prs is None:  # not read: one pull request with no fields makes every figure None
+        prs, limits = [{}], limits + ["pull requests not read"]
+    tries = conflicts = None
+    reasons = {}
+    if all(p.get("mergeQueue") is not None for p in prs):
+        tries = conflicts = 0
+        for p in prs:
+            ev = sorted(p["mergeQueue"], key=lambda e: iso(e["at"]))
+            for i, e in enumerate(ev):
+                if e["type"] != "added" or iso(e["at"]) < start:
+                    continue
+                tries += 1
+                end = ev[i + 1] if i + 1 < len(ev) and ev[i + 1]["type"] == "removed" else None  # None: still queued
+                if end:
+                    reasons[end["reason"]] = reasons.get(end["reason"], 0) + 1
+                    conflicts += end["reason"] in CONFLICT
+    else:
+        limits.append("merge-queue timeline missing from the pull-request data: tries and conflicts not measured")
+    merges = per_pr = None
+    if all(p.get("mergeCommits") is not None for p in prs):
+        mine = [sum(1 for c in p["mergeCommits"] if iso(c["committedDate"]) >= start and MAIN_MERGE.match(c["messageHeadline"])) for p in prs]
+        merges, per_pr = sum(mine), sum(1 for n in mine if n)
+    else:
+        limits.append("commits missing from the pull-request data: merges of main not measured")
+    open_prs = [p for p in prs if p.get("state") == "OPEN"]
+    shared = None
+    if all("state" in p for p in prs) and all(p.get("files") is not None for p in open_prs):
+        shared = scorecard.shared_files({f"#{p['number']}": p["files"] for p in open_prs})
+    else:
+        limits.append("state or files missing from the pull-request data: shared files not measured")
+    return dict(tries=tries, conflicts=conflicts, conflict_pct=round(100 * conflicts / tries, 1) if tries else None,
+                removal_reasons=reasons, main_merges=merges, prs_with_main_merge=per_pr,
+                open_prs=len(open_prs) if shared is not None else None,
+                shared_files_open_lanes=None if shared is None else len(shared), shared=shared, limits=limits)
+
+
 # One page is 50 pull requests with their first commit, the checks of their last one and their last 5 auto-merge enables
 # (GitHub records a squash auto-merge as its own event type). "gh pr list --json commits"
 # asks for every commit and its authors, which GitHub refuses from 50 pull requests up (500,000 nodes).
+# The merge-queue events, commits and files of a pull request come 100 at a time; a pull request with more is read
+# again whole through MORE (no nested pageInfo in the search: "gh --paginate" would follow the wrong cursor).
+CONNS = dict(
+    queue=("timelineItems(itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT], first: 100{after})",
+           "__typename ... on AddedToMergeQueueEvent { createdAt } ... on RemovedFromMergeQueueEvent { createdAt reason }"),
+    branch=("commits(first: 100{after})", "commit { committedDate messageHeadline parents { totalCount } }"),
+    files=("files(first: 100{after})", "path"))
+COUNT = dict(queue="filteredCount")  # a timeline's totalCount counts every event, not the item types asked for
+MORE = """query($owner: String!, $name: String!, $n: Int!, $endCursor: String) { repository(owner: $owner, name: $name) {
+  pullRequest(number: $n) { %s { pageInfo { hasNextPage endCursor } nodes { %s } } } } }"""
 PR_QUERY = """query($q: String!, $endCursor: String) { search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
   pageInfo { hasNextPage endCursor }
-  nodes { ... on PullRequest { number title headRefName headRefOid createdAt mergedAt mergeCommit { oid }
+  nodes { ... on PullRequest { number title state headRefName headRefOid createdAt mergedAt mergeCommit { oid }
+    """ + " ".join(f"{k}: {c.format(after='')} {{ {COUNT.get(k, 'totalCount')} nodes {{ {f} }} }}" for k, (c, f) in CONNS.items()) + """
     timelineItems(itemTypes: [AUTO_MERGE_ENABLED_EVENT, AUTO_SQUASH_ENABLED_EVENT, AUTO_REBASE_ENABLED_EVENT], last: 5) { nodes {
       ... on AutoMergeEnabledEvent { createdAt } ... on AutoSquashEnabledEvent { createdAt } ... on AutoRebaseEnabledEvent { createdAt } } }
     first: commits(first: 1) { nodes { commit { authoredDate } } }
     last: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 50) { nodes {
       ... on CheckRun { name startedAt completedAt checkSuite { workflowRun { workflow { name } } } } } } } } } } } } } }"""
+
+
+def all_nodes(pr, key):
+    """The nodes of one of a pull request's CONNS (popped from it): the search's first 100, else the whole list read
+    again through MORE, read only; None when that read fails."""
+    conn = pr.pop(key)
+    if conn[COUNT.get(key, "totalCount")] <= len(conn["nodes"]):
+        return conn["nodes"]
+    c, f = CONNS[key]
+    owner, name = REPO.split("/", 1)
+    r = subprocess.run(["gh", "api", "graphql", "--paginate", "--slurp", "-f", "query=" + MORE % (c.format(after=", after: $endCursor"), f),
+                        "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"n={pr['number']}"], capture_output=True, text=True)
+    if r.returncode:
+        return None
+    return [x for page in json.loads(r.stdout) for x in page["data"]["repository"]["pullRequest"][c.split("(")[0]]["nodes"]]
 
 
 def gh_prs(q):
@@ -128,6 +219,12 @@ def gh_prs(q):
     out = []
     for n in (n for page in json.loads(r.stdout) for n in page["data"]["search"]["nodes"] if n):
         checks = dig((n.pop("last")["nodes"] or [None])[0], "commit", "statusCheckRollup", "contexts", "nodes") or []
+        got = {k: all_nodes(n, k) for k in CONNS}  # None: not read whole, so its figures are unknown
+        queue, branch, files = got["queue"], got["branch"], got["files"]
+        n.update(mergeQueue=queue and [dict(type="added" if x["__typename"] == "AddedToMergeQueueEvent" else "removed",
+                                            at=x["createdAt"], reason=x.get("reason")) for x in queue if x],
+                 mergeCommits=branch and [x["commit"] for x in branch if x["commit"]["parents"]["totalCount"] > 1],
+                 files=files and [x["path"] for x in files])
         out.append(dict(n, commits=[c["commit"] for c in n.pop("first")["nodes"]],
                         autoMergeEnabledAt=[x["createdAt"] for x in n.pop("timelineItems")["nodes"] if x],
                         statusCheckRollup=[dict(c, workflowName=dig(c, "checkSuite", "workflowRun", "workflow", "name")) for c in checks if c]))
@@ -726,7 +823,7 @@ def measure(days, record_path=None, log_path=scorecard.CI_LOG, now=None, project
     return dict(date=time.strftime("%Y-%m-%d %H:%M", time.localtime(now)), commit=git("rev-parse", "--short", "origin/main").strip(),
                 days=days, since=cut, coverage=coverage, deployment_frequency=freq, cost=cost, owner=owner,
                 rework=rework, seat_use=seats, lead_time=lead, change_failure=cfr, time_to_restore=restore,
-                flow=flow, lanes=[dict(r, landed=datetime.datetime.fromtimestamp(r["landed"]).strftime("%m-%d %H:%M"),
+                flow=flow, collisions=collisions(None if prs_src.startswith("not read") else prs, start), lanes=[dict(r, landed=datetime.datetime.fromtimestamp(r["landed"]).strftime("%m-%d %H:%M"),
                                        commit_lead_h=r["commit_lead_s"] and round(r["commit_lead_s"] / 3600, 1),
                                        task_lead_h=r["task_lead_s"] and round(r["task_lead_s"] / 3600, 1))
                                   for r in rows])
@@ -763,6 +860,11 @@ def report(d):
         f"resent messages {d['seat_use']['resends']}; enter_dropped {d['seat_use']['enter_dropped']}; core cards to the owner {d['owner']['core_cards']}",
         "Flow: " + "; ".join(f"{k.replace('_', ' ')} median {v['median_min']} min, p90 {v['p90_min']} min (n {v['n']})"
                              for k, v in fl.items() if isinstance(v, dict)),
+        f"Collisions: {d['collisions']['conflicts']} conflicts in {d['collisions']['tries']} merge-queue tries ({d['collisions']['conflict_pct']} %; "
+        f"removal reasons {d['collisions']['removal_reasons']}); merges of main into branches {d['collisions']['main_merges']} "
+        f"(in {d['collisions']['prs_with_main_merge']} pull requests); files changed by two or more open pull requests "
+        f"{d['collisions']['shared_files_open_lanes']} (of {d['collisions']['open_prs']} open)"
+        + "".join(f"\n  limit: {x}" for x in d["collisions"]["limits"]),
     ])
 
 
@@ -778,7 +880,7 @@ def selftest():
     rest = dict(id=7, run_attempt=2, head_branch="b", head_sha="ab", status="completed", conclusion="success",
                 created_at="c", run_started_at="s", updated_at="u")
     got = scorecard.attempts([run_row(rest)], lambda run, n: dict(status="completed", conclusion="failure", run_started_at="s1", updated_at="u1"))
-    assert [(r["attempt"], r["conclusion"], r["startedAt"], r["headBranch"]) for r in got] == [(2, "failure", "s1", "b"), (2, "success", "s", "b")], got
+    assert [(r["attempt"], r["conclusion"], r["startedAt"], r["headBranch"]) for r in got] == [(1, "failure", "s1", "b"), (2, "success", "s", "b")], got
     assert REVERT.match("fable-revert-lead-x1")[1] == "lead-x1" and REVERT.match("revert-12-lead/x-1")[1] == "lead/x-1"
     assert not REVERT.match("lead/revert-button-3") and REVERT.match("lead-revert1145")[1] == "1145"
     pr = dict(headRefName="lead/x-1", autoMergeEnabledAt=["2026-11-26T01:10:00Z"], createdAt="2026-11-26T01:00:00Z", mergedAt="2026-11-26T02:00:00Z", mergeCommit=dict(oid="ab"),
@@ -801,6 +903,32 @@ def selftest():
           dict(type="state", at=240_000, session="s", state="working")]
     st, stalls, _ = seat_time(ev, 300)
     assert st == {"s": {"working": 120, "waiting": 180}} and stalls == [dict(seat="s", at=180.0, kind="nudge", quiet_min=21)], (st, stalls)
+    # collisions: 10 tries, one ended by a merge conflict; a failed-check removal is no conflict; no try is no try
+    t0 = iso("2026-11-25T00:00:00Z")
+    at = lambda h: f"2026-11-26T{h:02}:00:00Z"  # noqa: E731
+    q = lambda *ev: dict(state="MERGED", files=[], mergeCommits=[], mergeQueue=[dict(type=k, at=at(h), reason=r) for k, h, r in ev])  # noqa: E731
+    prs = [q(("added", 1, None), ("removed", 2, "merged")) for _ in range(7)]  # 7 + 2 + 1 still in the queue
+    prs += [q(("added", 1, None), ("removed", 2, "merge_conflict"), ("added", 3, None), ("removed", 4, "failed_checks"))]
+    prs += [q(), q(("added", 1, None)), dict(q(("added", 1, None)), mergeQueue=[dict(type="added", at="2026-11-20T00:00:00Z")])]
+    c = collisions(prs, t0)
+    assert (c["tries"], c["conflicts"], c["conflict_pct"]) == (10, 1, 10.0), c
+    assert c["removal_reasons"] == dict(merged=7,merge_conflict=1, failed_checks=1), c
+    assert collisions([q(("added", 1, None), ("removed", 2, "failed_checks"))], t0)["conflicts"] == 0
+    assert collisions([q()], t0)["tries"] == 0 and collisions([q()], t0)["conflict_pct"] is None
+    old = collisions([dict(q(("added", 1, None)), mergeQueue=None), q(("added", 1, None))], t0)
+    assert old["tries"] is None and old["conflict_pct"] is None and any("timeline" in x for x in old["limits"]), old
+    # merges of main (by the default subjects, in the window) and files shared by open pull requests (numbers only)
+    mc = [dict(committedDate=at(1), messageHeadline=m) for m in ("Merge remote-tracking branch 'origin/main' into HEAD",
+          "Merge main into this branch", "Merge branch 'main' into x", "Merge remote-tracking branch 'origin/lead-x' into y", "Merge the plugins branch")]
+    mc.append(dict(committedDate="2026-11-20T00:00:00Z", messageHeadline="Merge main"))
+    c = collisions([dict(q(), number=1, state="OPEN", files=["a", "b"], mergeCommits=mc), dict(q(), number=2, state="OPEN", files=["b"]),
+                    dict(q(), number=3, files=["a"])], t0)
+    assert (c["main_merges"], c["prs_with_main_merge"]) == (3, 1) and c["open_prs"] == 2, c
+    assert c["shared_files_open_lanes"] == 1 and c["shared"] == {"b": ["#1", "#2"]}, c
+    old = collisions([{k: v for k, v in q().items() if k not in ("state", "files", "mergeCommits")}], t0)
+    assert old["main_merges"] is None and old["shared_files_open_lanes"] is None, old
+    none = collisions(None, t0)
+    assert none["tries"] is none["main_merges"] is none["shared_files_open_lanes"] is None and "pull requests not read" in none["limits"], none
     print("selftest ok")
 
 
@@ -808,7 +936,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--out", help="JSON file (default docs/measure/devspeed-<today>.json)")
-    ap.add_argument("--prs", help='the JSON of "gh pr list --json number,title,headRefName,headRefOid,createdAt,mergedAt,mergeCommit,commits,statusCheckRollup" plus autoMergeEnabledAt (default: ask GitHub through gh)')
+    ap.add_argument("--prs", help='the JSON of "gh pr list --json number,title,headRefName,headRefOid,createdAt,mergedAt,mergeCommit,commits,statusCheckRollup" plus autoMergeEnabledAt, mergeQueue, mergeCommits and files (default: ask GitHub through gh)')
     ap.add_argument("--runs", help='the JSON of the CI runs on pull requests, one row per attempt in the field names of "gh run list" plus headBranch (default: ask GitHub through gh)')
     ap.add_argument("--main-log", default=str(scorecard.CI_LOG), help="the main CI log (scripts/measure/ci-log.py)")
     ap.add_argument("--project", default=str(Path(scorecard._COMMON).parent) if scorecard._COMMON else None,

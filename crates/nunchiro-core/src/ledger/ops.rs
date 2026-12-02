@@ -1453,7 +1453,8 @@ pub(super) fn checkout_branch(project: &Path) -> Option<(String, bool)> {
             .ok()
             .map(|o| String::from_utf8_lossy(&o).trim().to_string())
     };
-    let branch = read(&["symbolic-ref", "--quiet", "--short", "HEAD"]).filter(|b| !b.is_empty())?;
+    let head = read(&["symbolic-ref", "--quiet", "HEAD"])?;
+    let branch = head.strip_prefix("refs/heads/")?.to_string();
     let default = crate::auto_pull::origin_default(project).ok();
     let main = ["main", "master"].contains(&branch.as_str())
         || default.as_deref() == Some(branch.as_str());

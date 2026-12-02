@@ -11,6 +11,7 @@ import { installHost, showFrame } from './fixtures/artifacts/cards/host';
 import { append, chat, expect, openChat, rec, test as chatTest } from './fixtures/chat/harness';
 import { artifactServer } from './sandbox-server';
 import { layoutCli } from './d5b';
+import { PNG } from './artifacts-seed';
 
 type Art = Awaited<ReturnType<typeof artifactServer>>;
 const test = chatTest.extend<{ host: { opened: string[] } }, { art: Art }>({
@@ -32,7 +33,6 @@ const test = chatTest.extend<{ host: { opened: string[] } }, { art: Art }>({
   ],
 });
 
-const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const page1 = (title: string, body = '<p>hello</p>') => `<!doctype html><html><head><title>${title}</title></head><body>${body}</body></html>`;
 
 /** Writes the file into the session folder and the agent's Write call and result for it. */

@@ -1,11 +1,10 @@
 // Ticket 259 (G21), ticket 1040: Settings › Projects › a project › Worktrees (features/setup-scripts.tsx) saves to the core's
 // `worktree.scripts`, and a repo's orca.yaml setup script waits in the strip until the setup sheet approves its exact text.
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, stripOnTop, test, type Core } from './fixtures';
+import { repo } from './setup-scripts-seed';
 
-const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' });
 const stored = (core: Core) => {
   try {
     return JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features?.['worktree.scripts'];
@@ -13,16 +12,6 @@ const stored = (core: Core) => {
     return undefined;
   }
 };
-function repo(core: Core, files: Record<string, string> = {}) {
-  const dir = core.project('demo');
-  git(dir, 'init', '-q', '-b', 'main');
-  fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
-  for (const [f, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), body);
-  git(dir, 'add', '-A');
-  git(dir, 'commit', '-q', '-m', 'init');
-  return dir;
-}
-
 test('setup_scripts_rows_on_project_page_and_searchable', async ({ app, core }) => {
   const dir = repo(core);
   core.shell(dir, 'alpha');

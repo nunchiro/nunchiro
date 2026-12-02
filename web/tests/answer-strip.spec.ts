@@ -66,6 +66,7 @@ async function show(app: Page, a: { id: string }) {
 // The fixtures' fake Claude, except that an answer clears the dialog off its screen, so the item goes (as in queue.spec.ts).
 const FAKE = `#!/bin/sh
 if [ "$1" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi
+if [ "$1 $2" = "auth status" ]; then exit 2; fi # the core's status check has no trigger: without this it polls for "" for ever
 go=""; prev=""
 for a in "$@"; do [ "$prev" = --model ] && go="$a"; prev="$a"; done
 printf 'fake agent ready\\r\\n'

@@ -1,0 +1,11 @@
+# The page-free part of the core set (web/tests/core-set.txt, same format): specs that open no page and start no core,
+# only read the source and the tables. ci.yml's lint job runs them on Linux on every run, through web-core.sh with
+# WEB_CORE_LIST pointing here and .github/scripts/page-free.config.ts (no core build, no web server). Every line is also a
+# line of core-set.txt, so the macOS web job still runs them (seconds). tests/scenario/test_ci_ratchets.py checks both.
+hint-labels.spec.ts | no two default bindings share a chord
+i18n-glossary-terms.spec.ts
+i18n-translations.spec.ts | cjk_punctuation|all_keys_all_languages
+i18n-remaining-catalogue.spec.ts
+i18n-chat-catalogue.spec.ts
+i18n-key-sets.spec.ts
+errors-core-reasons.spec.ts

@@ -542,7 +542,8 @@ pub fn pushed(dir: &Path) -> Option<Pushed> {
             .map(|o| String::from_utf8_lossy(&o).trim().to_string())
             .filter(|s| !s.is_empty())
     };
-    let local = git(&["symbolic-ref", "--quiet", "--short", "HEAD"])?;
+    let head = git(&["symbolic-ref", "--quiet", "HEAD"])?;
+    let local = head.strip_prefix("refs/heads/")?;
     let remote = git(&["config", "--get", &format!("branch.{local}.remote")])?;
     let merge = git(&["config", "--get", &format!("branch.{local}.merge")])?;
     let branch = merge.strip_prefix("refs/heads/")?.to_string();
@@ -552,10 +553,12 @@ pub fn pushed(dir: &Path) -> Option<Pushed> {
     let default = git(&[
         "symbolic-ref",
         "--quiet",
-        "--short",
         &format!("refs/remotes/{remote}/HEAD"),
     ])
-    .and_then(|d| d.strip_prefix(&format!("{remote}/")).map(String::from));
+    .and_then(|d| {
+        d.strip_prefix(&format!("refs/remotes/{remote}/"))
+            .map(String::from)
+    });
     let is_default = match default {
         Some(d) => d == branch || d == local,
         // No remote HEAD recorded: the usual default names count as default.

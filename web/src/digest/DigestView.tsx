@@ -135,7 +135,10 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
       </div>
       <ErrorLine t={t} error={failed} className="dc-hint err" />
       {section(t('digest.wrong'), t('digest.wrongNote'), wrong, 'wrong')}
-      {places.map((p) => section(p === home || !p ? t('digest.home') : basename(p), t('digest.lines', { n: rest.filter((l) => (l.place ?? home ?? '') === p).length }), rest.filter((l) => (l.place ?? home ?? '') === p), p))}
+      {places.map((p) => {
+        const mine = rest.filter((l) => (l.place ?? home ?? '') === p);
+        return section(p === home || !p ? t('digest.home') : basename(p), t(mine.length === 1 ? 'digest.lines.one' : 'digest.lines', { n: mine.length }), mine, p);
+      })}
       {d.brief && (
         <section className="dg-sec" aria-label={t('digest.brief', { name: d.brief.from })}>
           <h3>

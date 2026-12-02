@@ -33,15 +33,10 @@ fn text(dir: &Path, args: &[&str]) -> Result<String, String> {
 pub(crate) fn origin_default(project: &Path) -> Result<String, String> {
     let origin = text(
         project,
-        &[
-            "symbolic-ref",
-            "--quiet",
-            "--short",
-            "refs/remotes/origin/HEAD",
-        ],
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
     )?;
     origin
-        .strip_prefix("origin/")
+        .strip_prefix("refs/remotes/origin/")
         .filter(|b| !b.is_empty())
         .map(String::from)
         .ok_or_else(|| "origin/HEAD is not on origin".into())
@@ -76,13 +71,12 @@ pub(crate) fn dirty_at(dir: &Path) -> Result<bool, String> {
 
 /// Fast-forwards `project` when it qualifies. An Err (no origin, offline, a diverged branch) changes nothing; `pass` logs it.
 fn update(project: &Path) -> Result<(), String> {
-    let head = ["symbolic-ref", "--quiet", "--short"];
     let branch = &origin_default(project)?;
-    if text(project, &[&head[..], &["HEAD"]].concat())? != *branch || dirty_at(project)? {
-        return Ok(());
-    }
     // The name comes from the remote and a ref may start with a dash: the full ref can never read as an option.
     let source = format!("refs/heads/{branch}");
+    if text(project, &["symbolic-ref", "--quiet", "HEAD"])? != source || dirty_at(project)? {
+        return Ok(());
+    }
     let fetch = ["fetch", "--quiet", "--end-of-options", "origin", &source];
     crate::process::git_read(project, &[&NO_HOOKS[..], &fetch].concat(), SLOW)?;
     let merge = ["merge", "--ff-only", "--quiet", "FETCH_HEAD"];

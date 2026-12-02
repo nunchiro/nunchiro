@@ -80,6 +80,9 @@ export function glabShim(home: string) {
   return () => (fs.existsSync(path.join(home, 'glab-runs')) ? fs.readFileSync(path.join(home, 'glab-runs'), 'utf8').split('\n').filter(Boolean) : []);
 }
 
+/** After `shim`: `gh issue list` finds no open issue (the Issues tab's empty state). */
+export const noIssues = (home: string) => fs.writeFileSync(path.join(home, 'gh-issues'), '[]');
+
 export function shim(home: string) {
   fs.writeFileSync(path.join(home, 'gh-view'), JSON.stringify(VIEW));
   fs.writeFileSync(path.join(home, 'gh-list'), JSON.stringify(ghList));

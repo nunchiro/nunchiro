@@ -63,7 +63,8 @@ out=$(cd .scratch/release && pwd -P)
 dest=$out/$channel
 base=$(python3 -I -c 'import json; print(json.load(open("app/src-tauri/tauri.conf.json"))["version"])')
 
-# The release notes are the user-facing CHANGELOG.md section of this version, checked before anything is built.
+# The release notes are the user-facing CHANGELOG.md section of this version, checked before anything is built. The
+# version pull request makes that section with scripts/changelog-fold.py --version <version> (changelog.d/README.md).
 notes=$out/notes.md
 title="Nunchiro $base"
 case $base in 0.*) title="$title (pre-release)" ;; esac
@@ -73,7 +74,7 @@ show() { printf 'command:'; for a; do case $a in *[!A-Za-z0-9_./:=-]*) printf " 
 if [ "$after" = --publish ]; then
   awk -v v="$base" '/^## /{ if (on) exit; on = ($0 == "## " v || index($0, "## " v " ") == 1); next } on' CHANGELOG.md |
     sed -e '/./,$!d' > "$notes"
-  grep -q . "$notes" || die "CHANGELOG.md has no section \"## $base\" with text; write the release notes there first"
+  grep -q . "$notes" || die "CHANGELOG.md has no section \"## $base\" with text; fold them in first (python3 -B scripts/changelog-fold.py --version $base, in the version pull request)"
   if [ -n "$dry" ]; then
     publish show
     echo "notes:"; cat "$notes"

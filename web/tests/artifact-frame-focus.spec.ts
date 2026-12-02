@@ -116,6 +116,11 @@ test('artifact_frame_focus_ring', async ({ page, chatCore, art }) => {
   await tab(page);
   expect(await wrapper.locator('iframe').evaluate((f) => document.activeElement === f)).toBe(true);
   await expectRingInLightAndDark(page, wrapper);
+  // The agent's page paints on a white canvas in every theme, never the window's palette.
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await expect(wrapper.locator('iframe'), theme).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  }
 });
 
 test('artifact_frame_shows_focus_ring_in_preview', async ({ page, chatCore, art }) => {

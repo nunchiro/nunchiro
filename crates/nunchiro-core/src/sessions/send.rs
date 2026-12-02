@@ -928,9 +928,12 @@ pub(super) fn cancel_queue(meta: &mut Session) {
     }
 }
 /// Keeps the newest rows; callers that order by time sort first.
-pub(super) fn cap_log(log: &mut Vec<crate::delivery::Send>) {
+pub(super) fn cap_log(log: &mut crate::delivery::SendLog) {
     let excess = log.len().saturating_sub(crate::delivery::SEND_LOG_LIMIT);
-    log.drain(..excess);
+    // Only a log over the limit is changed: a change copies a log that a snapshot still shares.
+    if excess > 0 {
+        log.drain(..excess);
+    }
 }
 
 /// A send that reached a final status, taken out of `meta`'s queue by the caller, goes to the same session's log and
@@ -943,6 +946,16 @@ pub(super) fn retire_send(
 ) {
     send.status = status.into();
     widget_hashes.remove(&send.id);
-    meta.send_log.push(send);
-    cap_log(&mut meta.send_log);
+    // Room is made before the row goes in and the list grows to the limit at most, so a full log holds room for
+    // `SEND_LOG_LIMIT` rows. Filled first and cut after, its list doubled on the first row over the limit and held
+    // room for twice that.
+    let limit = crate::delivery::SEND_LOG_LIMIT;
+    let log: &mut Vec<crate::delivery::Send> = &mut meta.send_log;
+    let over = (log.len() + 1).saturating_sub(limit);
+    log.drain(..over);
+    if log.len() == log.capacity() {
+        let room = (log.capacity() * 2).clamp(log.len() + 1, limit);
+        log.reserve_exact(room - log.len());
+    }
+    log.push(send);
 }

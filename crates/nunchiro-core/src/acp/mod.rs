@@ -3,6 +3,7 @@
 //! Every request the agent makes of a person becomes a decision queue item whether or not a prompt is in flight, and
 //! is answered allow once or reject once only; the chat comes from `session/update`.
 pub(crate) mod add;
+mod antigravity;
 mod client;
 pub mod config;
 pub mod probe;
@@ -413,7 +414,9 @@ pub(crate) fn setup(
             method,
             project,
         } => add::sign_in(registry, stopping, home, &name, &method, project.as_deref()),
-        Request::AcpAgentSignInState { attempt } => add::state(&attempt),
+        Request::AcpAgentSignInState { attempt, callback } => {
+            add::state(&attempt, callback.as_deref())
+        }
         Request::AcpAgentSignInCancel { attempt } => add::cancel(&attempt),
         Request::AcpAgentSignOut { name } => add::sign_out(home, &name),
         Request::AcpAgentTry { name, cancel } => turn::try_turn(home, &name, cancel, stopping),
@@ -623,15 +626,12 @@ impl Acp {
             .into_iter()
             .flat_map(|d| std::fs::canonicalize(&d).into_iter().chain([d]))
             .collect();
+        let mut env = client::allowed_env(&entry.env);
+        if let Some(path) = found(&entry.command) {
+            env.extend(antigravity::env(home, entry, &path, None)?);
+        }
         Ok(Self {
-            client: Client::spawn(
-                &entry.command,
-                &entry.args,
-                client::allowed_env(&entry.env),
-                root,
-                denied,
-                resume,
-            )?,
+            client: Client::spawn(&entry.command, &entry.args, env, root, denied, resume)?,
             home: home.to_path_buf(),
             agent: entry.name.clone(),
             models: None,

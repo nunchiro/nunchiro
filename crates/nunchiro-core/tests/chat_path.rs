@@ -31,7 +31,7 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
             completion_seq: 0,
             attention: Box::default(),
             pending: vec![],
-            send_log: vec![],
+            send_log: Default::default(),
             send_queue: vec![],
             model: None,
             effort: None,

@@ -6,19 +6,13 @@ import type { Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import fs from 'node:fs';
 import path from 'node:path';
-import { type Core, expect, openWindow, REPO, test } from './fixtures';
+import { expect, openWindow, REPO, test } from './fixtures';
+import { now, record } from './usage-seed';
 
-const now = () => Math.floor(Date.now() / 1000);
 const OUT = path.join(REPO, '.scratch/shots/1036');
 const block = (app: Page) => app.locator('footer.status button.usg');
 const pop = (app: Page) => app.getByRole('dialog', { name: 'Usage' });
 const shot = (app: Page, name: string, project: string) => (fs.mkdirSync(OUT, { recursive: true }), app.screenshot({ path: path.join(OUT, `${name}-${project}.png`) }));
-
-/** The record a status line left: 37 % of the 5 h window used, 82 % of the week, made `ago` seconds back. */
-function record(core: Core, ago: number) {
-  const told = { at: now() - ago, session: { left_pct: 63, resets_at: now() + 3 * 3600 }, weekly: { left_pct: 18, resets_at: now() + 2 * 86_400 } };
-  fs.writeFileSync(path.join(core.home, 'claude-limits.json'), JSON.stringify({ own: told }), { mode: 0o600 });
-}
 
 test('claude_limits_from_status_line: the bar and the popover show Claude like Codex', async ({ app, core }, info) => {
   record(core, 30);

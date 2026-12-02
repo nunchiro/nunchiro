@@ -902,6 +902,50 @@ fn remote_start_question_is_one_card_on_the_driving_machine_and_keeps_the_prompt
             .any(|s| s["content"] == "hello" && s["status"] == "delivered")
     });
 }
+/// Ticket 1190: Yes to the folder-trust question of a session on another machine is refused: it reaches that machine's
+/// core through its socket, which takes this Yes from no one. No key is typed and the card stays.
+#[test]
+fn remote_folder_trust_yes_is_refused_and_types_nothing() {
+    let p = Pair::new();
+    let child = p
+        .call(None, json!({"op":"start","session":{"kind":"claude","project":p.project,"label":"worker","args":["--fixture-trust"]}}))
+        .unwrap()["session"]
+        .clone();
+    let row = || {
+        p.local.call(None, json!({"op":"snapshot"})).unwrap()["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == child["id"])
+            .cloned()
+            .unwrap_or_default()
+    };
+    wait_for("the question's card with its Yes row", || {
+        row()["pending"][0]["choices"][1]["label"] == nunchiro_core::queue::TRUST_YES
+    });
+    let item = row()["pending"][0]["id"].clone();
+    let refused = p
+        .call(
+            None,
+            json!({"op":"answer","item":item,"answer":{"type":"choose","index":1},"confirmed":true}),
+        )
+        .unwrap_err();
+    assert!(refused.contains("in the Nunchiro window"), "{refused}");
+    // The fixture prints `CHOICE:` for an Enter and `ESC_ACCEPTED` for an arrow or Esc: no key reached it.
+    thread::sleep(Duration::from_millis(500));
+    let shown = p
+        .call(
+            None,
+            json!({"op":"agent_read","id":child["id"],"source":"screen","lines":50}),
+        )
+        .unwrap()["text"]
+        .to_string();
+    assert!(
+        !shown.contains("CHOICE:") && !shown.contains("ESC_ACCEPTED"),
+        "a refused Yes typed a key"
+    );
+    assert_eq!(row()["pending"][0]["id"], item);
+}
 #[test]
 fn stopping_core_reaps_inflight_snapshot_transport() {
     let h = Harness::new("echo $$ > \"$NUNCHIRO_HOME/helper.pid\"; sleep 30");

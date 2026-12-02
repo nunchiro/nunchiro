@@ -3,6 +3,7 @@
 // is a line there and no card in Decisions, until the user sets its group back to Card in Settings > General; a new
 // schedule an agent proposes stays a card. The core's refusal of an agent's switch and the retry are core tests.
 import { expect, openWindow, test } from './fixtures';
+import { digestLine } from './digest-seed';
 import { owner } from './leader-990';
 import { closeSettings, openSettings } from './settings-modal';
 
@@ -11,15 +12,7 @@ const item = (id: string, text: string, own: object) => ({ id, session_id: 's', 
 test('digest_no_bot: Home has a Digest row with no bot while something is new; it opens the page the core counts', async ({ app, core }) => {
   core.shell(core.project('alpha'), 'a1');
   // The page is the core's (no bot here); one line is the proxy's, as a schedule run would write it.
-  await app.routeWebSocket(/\/ws$/, (ws) => {
-    const server = ws.connectToServer();
-    server.onMessage((m) => {
-      const msg = typeof m === 'string' ? JSON.parse(m) : null;
-      if (msg?.response?.Ok?.type === 'daily') msg.response.Ok.digest.lines.push({ at: Date.now() - 60_000, group: 'schedules', text: 'Schedule ran: Release notes' });
-      ws.send(msg ? JSON.stringify(msg) : m);
-    });
-    ws.onMessage((m) => server.send(m));
-  });
+  await digestLine(app);
   await openWindow(app, {}, core);
   const row = app.locator('[data-digest-row]');
   await expect(row).toBeVisible();
@@ -36,6 +29,9 @@ test('digest_no_bot: Home has a Digest row with no bot while something is new; i
   await expect(page.locator('.dg-h .dg-m')).toContainText('counted by Nunchiro');
   await expect(page.getByRole('radiogroup', { name: 'Since' }).getByRole('radio', { name: 'Since you left' })).toBeChecked();
   await expect(page.locator('.dg-line')).toContainText('Schedule ran: Release notes');
+  // One line is "1 line", not "1 lines".
+  await expect(page).toContainText(/\b1 line(?!s)/);
+  await expect(page).not.toContainText('1 lines');
   await expect(app.locator('[data-digest-tab]')).toHaveAttribute('aria-selected', 'true');
 });
 

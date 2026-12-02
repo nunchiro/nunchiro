@@ -1404,19 +1404,17 @@ fn staff_reviewer(
     let head = |dir: &Path| {
         crate::process::git_read(
             dir,
-            &["rev-parse", "--abbrev-ref", "HEAD"],
+            &["symbolic-ref", "--quiet", "HEAD"],
             std::time::Duration::from_secs(10),
         )
         .ok()
         .and_then(|out| String::from_utf8(out).ok())
-        .map(|s| s.trim().to_string())
+        .and_then(|s| s.trim().strip_prefix("refs/heads/").map(String::from))
     };
     let branch = head(worktree).unwrap_or_else(|| "HEAD".into());
     // shortcut: the base is the project's checked-out branch (main when it is detached); the brief names the real
     // base when it differs. Upgrade when a worktree record keeps its base.
-    let base = head(&task.place)
-        .filter(|b| b != "HEAD")
-        .unwrap_or_else(|| "main".into());
+    let base = head(&task.place).unwrap_or_else(|| "main".into());
     let prompt = review_prompt(strict, worktree, &branch, &base, builder);
     let mut started = None;
     let done = crate::ledger::seat_up(plan, Some(prompt), &mut |r| {

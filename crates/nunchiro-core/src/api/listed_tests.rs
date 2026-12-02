@@ -1,4 +1,3 @@
-//! A session's state as a list shows it.
 use super::*;
 
 fn running() -> Session {

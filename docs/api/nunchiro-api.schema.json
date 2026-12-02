@@ -14303,9 +14303,17 @@
           "x-stability": "window"
         },
         {
+          "description": "`callback`: the redirect URL of a sign-in that was finished on another device (Antigravity); never stored.",
           "properties": {
             "attempt": {
               "type": "string"
+            },
+            "callback": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "op": {
               "const": "acp_agent_sign_in_state",
@@ -17808,7 +17816,7 @@
           "type": "string"
         },
         "link": {
-          "description": "Only ever a link `account_signin::allowed_acp` let through. Copied by the owner; the core does not open it.",
+          "description": "Only ever a link `account_signin::allowed_acp` let through (Antigravity: `antigravity::auth_request`). The core\ndoes not open it.",
           "type": [
             "string",
             "null"
@@ -17819,6 +17827,11 @@
         },
         "name": {
           "type": "string"
+        },
+        "paste": {
+          "default": false,
+          "description": "The attempt takes the redirect URL of a sign-in that was finished on another device (Antigravity).",
+          "type": "boolean"
         },
         "phase": {
           "$ref": "#/$defs/AccountSigninPhase"

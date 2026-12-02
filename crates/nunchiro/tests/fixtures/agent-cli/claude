@@ -60,13 +60,19 @@ if '--fixture-ticking-footer' in sys.argv:
             time.sleep(0.05); sys.stdout.write('\x1b7\x1b8'); sys.stdout.flush()
     threading.Thread(target=tick, daemon=True).start()
 print('FIXTURE_READY', flush=True)
-mode='dialog' if '--fixture-dialog' in sys.argv else 'permission' if '--fixture-permission' in sys.argv else 'question' if '--fixture-question' in sys.argv else 'ready'
+mode='dialog' if '--fixture-dialog' in sys.argv else 'permission' if '--fixture-permission' in sys.argv else 'question' if '--fixture-question' in sys.argv else 'trust' if '--fixture-trust' in sys.argv else 'ready'
 if mode == 'dialog':
-    print('Trust this folder?\n1. Yes, trust this folder\n2. No, exit', flush=True)
+    # Ticket 1192: a start question is a dialog only as the live screen, so its first option row is led by the
+    # cursor, as a real agent draws it. The question is in two pieces, so a diff of this file is no dialog.
+    print('Trust this'+' folder?\n\u276f 1. Yes, trust this folder\n  2. No, exit', flush=True)
 elif mode == 'permission':
     print('Do you want to proceed?\n1. Yes, this time only\n2. Yes, always allow', flush=True)
 elif mode == 'question':
     print('Question 1/1:\n1. Red\n2. Blue\nEnter to select',flush=True)
+elif mode == 'trust':
+    # Ticket 1190: Claude's own folder-trust question for this session's folder, unnumbered, the cursor on its No row
+    # (the words in pieces, as above). An Enter prints CHOICE:, an arrow or Esc prints ESC_ACCEPTED (below).
+    print(' Accessing'+' workspace:\n\n '+os.path.realpath(os.getcwd())+'\n\n Quick safety'+' check: Is this a project you created or one you'+' trust?\n\n ❯ No,'+' exit\n   Yes, I'+' trust this folder\n\n Enter to'+' confirm · Esc to'+' cancel', flush=True)
 elif '--fixture-busy' in sys.argv:
     hook('UserPromptSubmit')
 else:

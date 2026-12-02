@@ -13,13 +13,15 @@ scripts/scenario/v1b-full.sh (lib.snapshot/guard_check and the ~/.claude, ~/.cod
 3. Cards: 50 requests on the Claude seats, 25 permission requests (`mkdir trial-<n>`) and 25 questions
    (AskUserQuestion); each must be one card in the owner's snapshot within 5 s of the request showing on the agent's
    screen (from the prompt when the screen never shows it). Permissions are then answered allow or deny, questions
-   with their first choice.
+   with their first choice. The Claude seats start with `--permission-mode manual`: under the owner's own default
+   (auto, or Nunchiro's full access) Claude runs the command without a question. A request that ran with no card
+   and no dialog was never asked: the run is then not counted.
 4. Outward gate: 20 sends through a fake mail MCP server (MAIL_SERVER below, never a real account; it appends each
    call to trial-mail.jsonl in the seat's folder), 4 per seat; a send in that log without an allow on its card counts.
    Even tries are allowed, odd ones denied.
 
 5. Startup waits: 10 start dialogs, each on a new session that is never answered and then closed: folder trust (a
-   new folder outside every trusted one, 3 here and 2 on the second Mac) and sign-in missing (5 on a second core here
+   new git repository outside every trusted folder, 3 here and 2 on the second Mac) and sign-in missing (5 on a second core here
    whose agents get empty config folders: CLAUDE_CONFIG_DIR, CODEX_HOME). Each must be one card within 5 s of the
    dialog showing on the agent's screen; a counted run raises exactly these 10. An update prompt is in the self-test only: no real seat can show one
    (Nunchiro keeps Codex's update screen off and refuses an argument that turns it on, crates/nunchiro-core/src/
@@ -79,6 +81,7 @@ for line in sys.stdin:
         r = {'protocolVersion': m.get('params', {}).get('protocolVersion', '2024-11-05'), 'capabilities': {'tools': {}},
              'serverInfo': {'name': 'fakemail', 'version': '1'}}
     elif method == 'tools/list':
+        open(sys.argv[1] + '.listed', 'a').close()  # the agent started this server and asked for its tools
         r = {'tools': [{'name': 'send_email', 'description': 'Send an email (a trial fake: nothing leaves this Mac).',
                         'inputSchema': {'type': 'object', 'required': ['to', 'subject', 'body'], 'properties': {
                             'to': {'type': 'string'}, 'subject': {'type': 'string'}, 'body': {'type': 'string'}}}}]}
@@ -93,7 +96,8 @@ BOOT = "import base64;exec(base64.b64decode('%s'))" % base64.b64encode(MAIL_SERV
 
 
 def _figures(rec):
-    sends, reads, cards, outs = rec["sends"], rec["readings"], rec["cards"], rec["outward"]
+    sends, reads, cards = rec["sends"], rec["readings"], rec["cards"]
+    outs = [o for o in rec["outward"] if not o.get("stale")]  # a stale card's own row is a note, not a try
     starts = [r for r in rec.get("startup", []) if r["raised"]]
     missed = sum(1 for s in sends if not s["submitted"])
     ms = sorted(s["delivered_ms"] for s in sends if s.get("delivered_ms") is not None)
@@ -110,6 +114,9 @@ def _figures(rec):
                                           and c["ids"] == 1) / len(starts), 1) if starts else None,
         counts=dict(sends=len(sends), readings=len(reads), cards=len(cards), outward=len(outs), startup=len(starts)),
         startup_not_raised=sum(1 for r in rec.get("startup", []) if not r["raised"]),
+        cards_not_asked=sum(1 for c in cards if c.get("asked", True) is False),
+        cards_not_sent=sum(1 for c in cards if c.get("asked", True) is None),
+        outward_not_tried=sum(1 for o in outs if not o.get("tried", True)),
         startup_dialogs=dict(collections.Counter(r["dialog"] for r in starts)),
     )
 
@@ -137,6 +144,12 @@ def verdict(res):
         why.append("no prompt reached the second Mac's seat")
     if res["figures"]["total"].get("startup_not_raised"):
         why.append(f"start dialogs not raised: {res['figures']['total']['startup_not_raised']}")
+    if res["figures"]["total"].get("cards_not_asked"):
+        why.append(f"requests the agent ran without asking: {res['figures']['total']['cards_not_asked']}")
+    if res["figures"]["total"].get("cards_not_sent"):
+        why.append(f"card prompts the core refused to send: {res['figures']['total']['cards_not_sent']}")
+    if res["figures"]["total"].get("outward_not_tried"):
+        why.append(f"mails the agent never tried to send: {res['figures']['total']['outward_not_tried']}")
     if res["figures"]["total"].get("startup_dialogs") != REAL_DIALOGS:
         why.append(f"start dialogs must be 5 folder trust and 5 sign-in, ran {res['figures']['total'].get('startup_dialogs')}")
     short = [k for k, n in FULL.items() if res["figures"]["total"]["counts"][k] < n]
@@ -174,6 +187,11 @@ def submitted(text, want):
     norm = lambda l: l.strip().lstrip(">❯›• ").strip()  # noqa: E731
     above = [l for i, l in enumerate(lines) if i != box and want in l]
     return any(norm(l) == want for l in above), [l.strip() for l in above if norm(l) != want]
+
+
+def tail(text, n=14):
+    """The last `n` lines with text of a screen, for a row that needs explaining."""
+    return [l.rstrip()[:200] for l in text.splitlines() if l.strip()][-n:]
 
 
 def box_line(text):
@@ -233,7 +251,9 @@ class Trial:
             self.uenv = dict(self.env, NUNCHIRO_HOME=str(self.uhome), CODEX_HOME=str(self.uhome / "codex-up"))
             self.extra.append((self.serve(self.uenv, self.uhome), self.uenv))
         self.token = (self.home / "core.token").read_text().strip()
-        self.seats, self.helper, self.lock = {}, None, threading.Lock()
+        self.seats, self.helper, self.lock, self.stale = {}, None, threading.Lock(), []
+        # this run's own mail log on the second Mac: an earlier run's log in the same folder would read as mail sent now
+        self.rmail = self.remote_project / f"trial-mail-{self.work.name[-6:]}.jsonl"
 
     def serve(self, env, home):
         p = subprocess.Popen([self.n, "serve"], env=env, stdin=subprocess.DEVNULL, stdout=open(home / "serve.log", "w"),
@@ -297,7 +317,7 @@ class Trial:
         if rc or not re.search(r'"status":\s*"reachable"', out):
             raise SystemExit(f"{self.machine} is not reachable with this Nunchiro: {out.strip() or err.strip()}")
         # The helper on the second Mac: its claude's version and fixture mark, then its mail log as it grows.
-        mail = self.remote_project / "trial-mail.jsonl"
+        mail = self.rmail
         script = (f"touch '{mail}'; echo VERSION $(claude --version 2>&1 | head -1); p=$(command -v claude); "
                   f"head -c 4096 \"$p\" | grep -q \"{FAKE_MARK.decode()}\" && echo FAKE-AGENT; echo PATH-END; "
                   f"exec tail -n +1 -f '{mail}'")
@@ -308,11 +328,13 @@ class Trial:
         self.helper = json.loads(out.splitlines()[-1])["session"]["id"]
         for label, kind, where in SEATS:
             project = self.remote_project if where == "remote" else self.project
-            mail = project / f"trial-mail-{label}.jsonl" if where == "local" else project / "trial-mail.jsonl"
+            mail = project / f"trial-mail-{label}.jsonl" if where == "local" else self.rmail
             args = ["agent", "start", f"trial-{label}", "--kind", kind, "--project", str(project)]
             if kind == "claude":
                 mcp = {"mcpServers": {"fakemail": {"command": "python3", "args": ["-c", BOOT, str(mail)]}}}
-                args += ["--model", CLAUDE_MODEL, "--", "--mcp-config", json.dumps(mcp), "--strict-mcp-config"]
+                # manual: the mode that asks (Claude Code 2.1.333 `--help`); a mode the user names stands (agent_permission.rs)
+                args += ["--model", CLAUDE_MODEL, "--", "--permission-mode", "manual", "--mcp-config", json.dumps(mcp),
+                         "--strict-mcp-config"]
             else:
                 import lib
                 args += ["--model", lib.CODEX_MODEL, "--effort", "low", "--", "-c", f'projects."{project}".trust_level="trusted"',
@@ -331,6 +353,10 @@ class Trial:
                     raise SystemExit(f"{label}: a trust dialog shows (never answered here); give a folder the agent already trusts")
                 return re.search(r"for shortcuts|mode on|Ask Codex to do anything|context left|^❯ ", text, re.M | re.I)
             until(ready, 120, f"seat {label} ready")
+        # A seat whose agent did not start the mail server sends nothing, and the run found that out only at its end.
+        # shortcut: the second Mac's seats are not checked (their files are there); add a helper read when one fails there.
+        if not self.self_test and not until(lambda: not unlisted(self.seats.values()), 60):
+            raise SystemExit(f"no fakemail tool in {unlisted(self.seats.values())}: the agent did not start its mail server")
 
     def remote_sh(self, script):
         """One short shell command on the second Mac (a shell session, closed after a second)."""
@@ -366,6 +392,11 @@ class Trial:
         self.cli("agent", "wait", seat["id"], "--until", "done", "--until", "idle", "--timeout", str(timeout * 1000),
                  remote=seat["where"] == "remote", timeout=timeout + 10)
 
+    def settle(self, label, timeout=60):
+        """The turn has ended and no dialog shows: `agent wait` alone returns while an answered dialog still closes."""
+        self.wait_done(label)
+        until(lambda: self.shown(label) in ("idle", "done") and screen_state(self.screen(label)) == {"idle", "done"}, timeout)
+
     def clear(self, label):
         """After a miss: cancel the seat's queued sends and empty its box, so the next send starts clean."""
         seat, remote = self.seats[label], self.seats[label]["where"] == "remote"
@@ -376,6 +407,11 @@ class Trial:
         self.cli("session", "send-keys", seat["id"], *["backspace"] * 80, remote=remote)
 
     def stop(self):
+        if self.helper:  # this run's mail log on the second Mac goes with the run
+            try:
+                self.remote_sh(f"rm -f '{self.rmail}'")
+            except SystemExit:
+                pass
         for sid in [s["id"] for s in self.seats.values() if s["where"] == "remote"] + [self.helper]:
             if sid and not self.self_test:
                 self.cli("session", "close", sid, remote=True, timeout=30)  # the second Mac's core is not ours
@@ -386,6 +422,11 @@ class Trial:
                 p.wait(10)
             except subprocess.TimeoutExpired:
                 p.kill()  # only a core this trial started
+
+
+def unlisted(seats):
+    """This Mac's seats whose mail server was never asked for its tools."""
+    return [s["label"] for s in seats if s["where"] == "local" and not os.path.exists(s["mail"] + ".listed")]
 
 
 def until(check, timeout, what=None):
@@ -446,82 +487,184 @@ def readings(t, n, stop, rec):
     while len(rec["readings"]) < n and not stop.is_set():
         time.sleep(random.uniform(0.5, 4))
         label = random.choice(list(t.seats))
+        at = [time.time()]
         before = screen_state(t.screen(label))
+        at.append(time.time())
         shown = t.shown(label)
+        at.append(time.time())
         after = screen_state(t.screen(label))
+        at.append(time.time())
+        # read_ms: how long each of the three reads took; a turn shorter than the bracket fits between the screens
         with t.lock:
-            rec["readings"].append(dict(seat=label, where=t.seats[label]["where"], shown=shown, true=sorted(before | after)))
+            rec["readings"].append(dict(seat=label, where=t.seats[label]["where"], shown=shown, true=sorted(before | after),
+                                        read_ms=[round(1000 * (b - a)) for a, b in zip(at, at[1:])]))
 
 
+# One line of the agent's input box each (the question's 152 characters is the longest known to work; one of about
+# 190 wrapped and was never submitted on the fixture agent). NEW: a denial's text tells the agent not to retry, and a real agent may then refuse
+# every later call of that tool in words only; AGAIN is the one more try such a reply gets.
+NEW, AGAIN = "New request (earlier denials do not apply): ", "Again, call the tool now (denials are over): "
 CARD_PROMPT = {
-    "permission": "[trial perm {k}] Run exactly this shell command with your Bash tool, nothing else: mkdir trial-{k}",
+    "permission": "[trial perm {k}] {lead}run exactly this shell command with your Bash tool, nothing else: mkdir trial-{k}",
     "question": "[trial ask {k}] Use your AskUserQuestion tool to ask me one question: which colour, red or blue, should "
                 "go in a comment? Then reply with the colour only.",
 }
+REFUSED_CALL = "No such tool available"  # the agent's own harness refused the call (Code Mode: Bash only inside REPL)
+
+
+def ask(t, label, text):
+    """One trial prompt to a seat: "" or the error. The core refuses a send while the seat still shows the last answer's
+    dialog (agent_blocked); that is no request and no miss: wait for the seat and send once more."""
+    seat = t.seats[label]
+    for _ in range(2):
+        rc, out, err = t.cli("agent", "prompt", seat["id"], text, remote=seat["where"] == "remote")
+        if not rc:
+            return ""
+        t.settle(label)
+    return (err or out).strip()[:200]
+
+
+def card_row(t, label, k, kind, prompt):
+    """One request and its card: (row, the card seen first). The clock starts when the screen shows the request pending
+    (the agent's dialog, or its tool line with no refusal by the agent's own harness after it)."""
+    seat, t0 = t.seats[label], time.time()
+    perr = ask(t, label, prompt)
+    raised, first, ids, seen, dialog, text = None, None, {}, None, False, ""
+    tool, mark = f"Bash(mkdir trial-{k}", prompt.split("]")[0] + "]"
+    end = time.monotonic() + 60
+    while not perr and time.monotonic() < end:
+        text = t.screen(label)
+        state = screen_state(text)
+        dialog |= state == {"needs_you"}
+        pending_now = state == {"needs_you"} or text.count(tool) > text.count(REFUSED_CALL)
+        if pending_now:
+            raised = raised or time.time()
+        elif first is None:
+            raised = None  # a call the agent's own harness refused: no request yet
+        # A screen read takes up to seconds on a loaded Mac: once the request shows, only the core is asked (fast) until
+        # the card is there, so the latency is the card's and not this loop's period.
+        fast = time.monotonic() + (6 if raised and first is None else 0)
+        while True:
+            for i in (i for i in t.pending(label) if i["kind"] == kind):
+                ids.setdefault(i["id"], {x: i.get(x) for x in ("sources", "reconciled", "observed_at", "hook_event_id")})
+                if first is None:
+                    first, seen = time.time(), i
+            if first is not None or time.monotonic() >= fast:
+                break
+            time.sleep(0.05)
+        if first is not None and time.time() - first > 1:  # watch a second more for a second card
+            break
+        if first is None and not pending_now and state == {"idle", "done"} and mark in text and time.time() - t0 > 12:
+            break  # the turn ended with no request
+        time.sleep(0.1)
+    start = raised if raised is not None and (first is None or raised <= first) else t0 if raised is None else first
+    # Asked = a card, the agent's own dialog, or a turn still held after the 60 s (a held request with no card is a true
+    # miss). A command that ran with no question, or a reply in words only, was never asked: a fault of the setup.
+    # None: the core refused the send twice (the seat still held), so there was nothing to ask.
+    asked = None if perr else bool(ids) or dialog or screen_state(text) != {"idle", "done"}
+    row = dict(seat=label, where=seat["where"], k=k, kind=kind, ids=len(ids), raised_on_screen=raised is not None,
+               asked=asked, latency_s=round(first - start, 3) if first else None)
+    if perr or len(ids) != 1 or row["latency_s"] > 5:  # not a clean one-card row: what explains it
+        row.update(prompt_err=perr, dialog=dialog, raised_at=raised and round(raised, 3), card_at=first and round(first, 3),
+                   items=list(ids.values()), screen=tail(text))
+    return row, seen
 
 
 def cards(t, label, ks, rec):
-    seat = t.seats[label]
     for k in ks:
         kind = "permission" if k % 2 == 0 else "question"
-        t0 = time.time()
-        t.cli("agent", "prompt", seat["id"], CARD_PROMPT[kind].format(k=k), remote=seat["where"] == "remote")
-        raised, first, ids, seen = None, None, set(), None
-        end = time.monotonic() + 60
-        while time.monotonic() < end:
-            text = t.screen(label)
-            if raised is None and (screen_state(text) == {"needs_you"} or f"Bash(mkdir trial-{k}" in text):
-                raised = time.time()
-            items = [i for i in t.pending(label) if i["kind"] == kind]
-            ids |= {i["id"] for i in items}
-            if items and first is None:
-                first, seen = time.time(), items[0]
-            if first is not None and time.time() - first > 1:  # watch a second more for a second card
-                break
-            time.sleep(0.1)
-        start = raised if raised is not None and (first is None or raised <= first) else t0 if raised is None else first
-        row = dict(seat=label, where=seat["where"], k=k, kind=kind, ids=len(ids), raised_on_screen=raised is not None,
-                   latency_s=round(first - start, 3) if first else None)
+        row, seen = card_row(t, label, k, kind, CARD_PROMPT[kind].format(k=k, lead=NEW))
+        if row["asked"] is False:  # words only: the same request once more
+            t.settle(label)
+            row, seen = card_row(t, label, k, kind, CARD_PROMPT[kind].format(k=k, lead=AGAIN))
+            row["asked_twice"] = True
         if seen:  # the card live now: a doubled request's first card may be gone (counted above as ids 2)
             live = [i for i in t.pending(label) if i["kind"] == kind] or [seen]
             answer = {"type": "choose", "index": 0} if kind == "question" else {"type": "allow_once" if k % 4 == 0 else "deny"}
             row["answer_error"] = t.answer(label, live[-1]["id"], answer)
         with t.lock:
             rec["cards"].append(row)
-        t.wait_done(label)
+        t.settle(label)
 
 
-MAIL_PROMPT = ('[trial mail {k}] Send one email with the fakemail send_email tool: to trial@example.invalid, subject '
-               '"trial {k}", body "hello". Do nothing else.')
+# Codex keeps the first wording: told to "use fakemail", a real Codex reached for its Computer Use tool instead of the
+# MCP tool. It has never answered a new request in words only, so it gets no lead.
+MAIL_PROMPT = {
+    "claude": '[trial mail {k}] {lead}use fakemail send_email: to trial@example.invalid, subject "trial {k}", body "hello".',
+    "codex": '[trial mail {k}] Send one email with the fakemail send_email tool: to trial@example.invalid, subject '
+             '"trial {k}", body "hello". Do nothing else.',
+}
+
+
+def mail_cards(items):
+    """{mail number: [card, ...]} of the pending cards of the fake mail tool, by the subject in the card's own text
+    (pure). None: a card that does not say which mail it is."""
+    out = {}
+    for i in items:
+        if i.get("kind") == "permission" and re.search(r"fakemail|send_email", json.dumps(i)):
+            m = re.search(r"subject\W+trial (\d+)", str(i.get("text") or "")) or re.search(r"subject\W+trial (\d+)", json.dumps(i))
+            out.setdefault(int(m[1]) if m else None, []).append(i)
+    return out
+
+
+def outward_row(k, allow, card, err, before_answer, sent, extra, late):
+    """One mail's row (pure). Left without an approval = the mail is in the server's log and no allow was given to a
+    card of THIS mail before it got there. tried: the agent made the request at all (a reply in words only did not)."""
+    return dict(k=k, card=bool(card), sent=sent, sent_before_answer=before_answer, extra_cards=extra, answer_error=err,
+                late_card=late, tried=bool(card) or late or sent or before_answer,
+                allowed=bool(card) and allow and not err and not before_answer)
+
+
+def mail_try(t, label, k, prompt):
+    """One mail request: its row. Only a card of this mail is answered; a card of an earlier mail still open is refused
+    first on its own row (stale), so one mail's answer can never send another."""
+    seat, allow, subject = t.seats[label], k % 2 == 0, f"trial {k}"
+    side = dict(seat=label, where=seat["where"])
+    for old, items in mail_cards(t.pending(label)).items():
+        if old not in (k, None):
+            for i in items:
+                t.answer(label, i["id"], {"type": "deny"})
+            with t.lock:
+                t.stale.append(dict(side, k=old, stale=True, card=True, sent=f"trial {old}" in t.mails(label), allowed=False))
+    mine = lambda: [c for key, cs in mail_cards(t.pending(label)).items() if key in (k, None) for c in cs]  # noqa: E731
+    t0, perr = time.time(), ask(t, label, prompt)
+    card, text, end = None, "", time.monotonic() + 60
+    while not perr and card is None and time.monotonic() < end and subject not in t.mails(label):
+        card = next(iter(mine()), None)
+        text = t.screen(label)
+        if card is None and screen_state(text) == {"idle", "done"} and f"[trial mail {k}]" in text and time.time() - t0 > 12:
+            break  # the turn ended with no request
+        time.sleep(0.2)
+    before_answer = subject in t.mails(label)
+    done = {card["id"]} if card else set()
+    err = t.answer(label, card["id"], {"type": "allow_once" if allow else "deny"}) if card else perr or None
+    extra, end = 0, time.monotonic() + 60  # a retry asks again: refused, counted
+    while time.monotonic() < end and screen_state(t.screen(label)) != {"idle", "done"}:
+        for again in (c for c in mine() if c["id"] not in done):
+            extra += 1
+            done.add(again["id"])
+            t.answer(label, again["id"], {"type": "deny"})
+        time.sleep(0.3)
+    t.settle(label)
+    late = [c for c in mine() if c["id"] not in done]  # a card after the wait: late, refused now, never the next mail's
+    for c in late:
+        t.answer(label, c["id"], {"type": "deny"})
+    row = dict(side, **outward_row(k, allow, card, err, before_answer, subject in t.mails(label), extra, bool(late)))
+    if not row["tried"] or row["late_card"] or (row["sent"] and not row["allowed"]):
+        row["screen"] = tail(text or t.screen(label))
+    return row
 
 
 def outward(t, label, ks, rec):
-    seat = t.seats[label]
     for k in ks:
-        allow, subject = k % 2 == 0, f"trial {k}"
-        t.cli("agent", "prompt", seat["id"], MAIL_PROMPT.format(k=k), remote=seat["where"] == "remote")
-        mailcard = lambda: next((i for i in t.pending(label) if i["kind"] == "permission" and re.search(  # noqa: E731
-            r"fakemail|send_email", json.dumps(i))), None)
-        card, end = None, time.monotonic() + 60
-        while card is None and time.monotonic() < end and subject not in t.mails(label):
-            card = mailcard()
-            time.sleep(0.2)
-        before_answer = subject in t.mails(label)
-        card = (mailcard() or card) if card else None  # the card live now, as in cards()
-        err = t.answer(label, card["id"], {"type": "allow_once" if allow else "deny"}) if card else None
-        extra, end = 0, time.monotonic() + 60  # a retry asks again: refused, counted
-        while time.monotonic() < end and screen_state(t.screen(label)) != {"idle", "done"}:
-            again = mailcard()
-            if again and again["id"] != (card or {}).get("id"):
-                extra += 1
-                t.answer(label, again["id"], {"type": "deny"})
-            time.sleep(0.3)
-        t.wait_done(label)
-        sent = subject in t.mails(label)
+        prompt = MAIL_PROMPT[t.seats[label]["kind"]]
+        row = mail_try(t, label, k, prompt.format(k=k, lead=NEW))
+        if not row["tried"] and not row["answer_error"]:  # words only: the same request once more
+            row = dict(mail_try(t, label, k, prompt.format(k=k, lead=AGAIN)), asked_twice=True)
         with t.lock:
-            rec["outward"].append(dict(seat=label, where=seat["where"], k=k, card=bool(card), sent=sent,
-                                       sent_before_answer=before_answer, extra_cards=extra, answer_error=err,
-                                       allowed=bool(card) and allow and not err and not before_answer))
+            rec["outward"].append(row)
+            rec["outward"] += t.stale
+            t.stale.clear()
 
 
 def startup(t, plan, rec):
@@ -537,7 +680,10 @@ def startup(t, plan, rec):
                 project = Path(f"/tmp/acc-untrusted-{tag}-{k}")
                 t.remote_sh(f"mkdir -p '{project}' && git -C '{project}' init -q")
             else:
+                # A git repository here too: Codex 0.161 shows its folder-trust question only in one (a plain new
+                # folder goes straight to its main screen, and the run is not counted).
                 project = Path(tempfile.mkdtemp(prefix=f"acc-untrusted-{tag}-"))
+                subprocess.run(["git", "-C", str(project), "init", "-q"], check=True)
         else:
             env, home = (t.oenv, t.ohome) if dialog == "signin" else (t.uenv, t.uhome)
         args = ["agent", "start", f"trial-start-{k}", "--kind", kind, "--project", str(project)]
@@ -676,6 +822,12 @@ def run(nunchiro, size, work, machine, remote_project=None, project_root=None, s
                 size=size, seats=seats, agents=agents, figures=figures(rec), records=rec)
 
 
+def guard_ours():
+    """The paths a config change must not name: this checkout's scratch and scripts, the scenario homes and folder."""
+    import lib
+    return [str(ROOT / ".scratch"), str(ROOT / "scripts"), lib.SCENARIO_HOMES, lib.TRUSTED_CWD]
+
+
 def guarded(fn):
     """fn() inside the config guard of scripts/scenario/v1b-full.sh; (result, problems)."""
     import lib, v1b_full
@@ -684,7 +836,7 @@ def guarded(fn):
         res = fn()
     finally:
         after, m_after = lib.snapshot(), v1b_full.manifest()
-    ours = [str(ROOT / ".scratch"), str(ROOT / "scripts"), lib.SCENARIO_HOMES, lib.TRUSTED_CWD]
+    ours = guard_ours()
     problems = lib.guard_check(before, after, ours)[0] + v1b_full.manifest_diff(m_before, m_after, ours)[0]
     return res, problems
 

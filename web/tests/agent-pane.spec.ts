@@ -420,6 +420,26 @@ test('pane_auto_open_blocked_tui', async ({ app, core }) => {
   await expect(pane(app)).toBeVisible();
 });
 
+// Ticket 1190: Claude's folder-trust question is answered on the chat card: the side terminal does not open for it.
+test('pane_stays_closed_for_the_trust_question', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  const state = await injectPending(app);
+  await openWindow(app, {}, core);
+  await open(app, a.id);
+  const rows = [
+    { label: 'No, exit', keys: ['esc'], changes_settings: false },
+    { label: 'Yes, I trust this folder', keys: ['down', 'enter'], changes_settings: true },
+  ];
+  state.items[a.id] = [{ ...item(a.id, 'dialog', ['screen']), text: ' Accessing workspace:\n /tmp/p\n Quick safety check', choices: rows, actionable: true, reconciled: true }];
+  state.push();
+  await expect(app.locator(`.dc-item [data-act="trust"]`).first()).toBeVisible();
+  await expect(pane(app)).toHaveCount(0);
+  // Any other dialog still opens it.
+  state.items[a.id] = [item(a.id, 'dialog', ['screen'])];
+  state.push();
+  await expect(pane(app)).toBeVisible();
+});
+
 test('pane_auto_open_keeps_composer_focus', async ({ app, core }) => {
   const a = agent(core, 'a');
   const state = await injectPending(app);

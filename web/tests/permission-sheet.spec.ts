@@ -148,6 +148,9 @@ test('permission_sheet_shows_read_list_and_home_warning', async ({ app, core }, 
     'Reads your whole home folder: documents, other projects and app data. Agent config and keys stay blocked.',
   );
   await expect(warning).toHaveCSS('color', 'rgb(201, 42, 42)'); // red (#c92a2a), light theme
+  await app.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  await expect(warning).toHaveCSS('color', 'rgb(255, 107, 107)'); // red (#ff6b6b), dark theme
+  await app.evaluate(() => delete document.documentElement.dataset.theme);
   fs.mkdirSync(path.join(REPO, '.scratch/shots'), { recursive: true });
   await app.screenshot({ path: path.join(REPO, `.scratch/shots/permission-read-home-${info.project.name}.png`) });
 });

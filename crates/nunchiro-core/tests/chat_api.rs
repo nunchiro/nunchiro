@@ -49,7 +49,7 @@ mod no_transcript {
             completion_seq: 0,
             attention: Box::default(),
             pending: vec![],
-            send_log: vec![],
+            send_log: Default::default(),
             send_queue: vec![],
             model: None,
             effort: None,

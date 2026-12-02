@@ -13,6 +13,7 @@ const BIN = path.join(REPO, 'target/debug/nunchiro');
 // Reads its PTY byte by byte so Esc (deny) and "1⏎" (allow) both reach it; a hook answer clears the dialog, as in Claude.
 const FAKE = (home: string) => `#!/bin/sh
 if [ "$1" = --version ]; then cat '${home}/fake-version'; exit; fi
+if [ "$1 $2" = "auth status" ]; then exit 2; fi # the core's status check has no terminal: without this the read loop spins for ever
 stty -icanon -echo min 1 2>/dev/null
 printf 'fake chat agent\\r\\n'
 esc=$(printf '\\033'); cr=$(printf '\\r'); line=''

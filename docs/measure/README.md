@@ -84,6 +84,9 @@ alone. Never on a machine whose accounts are not the owner's own.
    reads that log and the git log of origin/main (read only) for deploy stability and checks the supply chain: lockfiles, audit tools (nothing is fetched), an SBOM, and two
    clean clones of origin/main built and compared (about 6 minutes). Writes ops-<today>.json.
 5. `python3 -B scripts/measure/scorecard.py page results-<date>.json` renders scorecard.html (with the newest dev and ops files).
+6. A run-and-keep step (p36_examples.py, p01_integrations.py, browser_tasks.py, p32_unattended.py, the reach check) keeps
+   its output in evidence/<name>-<date>.txt. `python3 -B scripts/measure/card_steps.py` lists each step of the run with
+   done or MISSING and the command that fills it (read only; exit 1 while one is MISSING).
 
 The run opens the app window (an own copy under its own bundle id). Every process it starts gets a fresh HOME and
 NUNCHIRO_HOME in the system temp folder (from run 4 of 2026-11-24; runs 1-3 gave the window phase's core and window the

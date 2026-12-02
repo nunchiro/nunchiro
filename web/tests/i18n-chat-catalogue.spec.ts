@@ -272,6 +272,8 @@ const BEFORE: Record<string, string> = {
   // Ticket 1097: the composer answers a question's "Type something" (English only until ticket 1035).
   'composer.answersCard': 'What you send answers its question as "{option}".',
   'chat.empty.waitCard': 'Answer on the card above the message box. The conversation starts after that.',
+  // Ticket 1190: the empty chat's line while the folder question waits on its card (English only until ticket 1035).
+  'chat.empty.waitAnswer': 'The conversation starts after you answer.',
   // Ticket 1130 B-L4 (C6): the offer row for a pasted `claude mcp add` line (English only until ticket 1035).
   'composer.mcp.offer': 'Add MCP server "{name}"',
   'composer.mcp.restart': 'Add and restart session',

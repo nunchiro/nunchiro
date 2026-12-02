@@ -1,0 +1,112 @@
+{
+  "date": "2026-12-02",
+  "self_test": false,
+  "counted": 4,
+  "kinds": [
+    {
+      "kind": "opencode",
+      "path": "/opt/homebrew/bin/opencode",
+      "version": "opencode v2.2.5",
+      "sent": true,
+      "answer_read": true,
+      "turn_end": true,
+      "ms": 4808,
+      "text": "ready",
+      "failure": null
+    },
+    {
+      "kind": "antigravity",
+      "path": "/opt/homebrew/bin/agy",
+      "version": "1.3.5",
+      "sent": false,
+      "answer_read": false,
+      "turn_end": false,
+      "ms": null,
+      "text": "",
+      "failure": "check: the agent closed its output before answering initialize"
+    },
+    {
+      "kind": "hermes",
+      "path": "~/.local/bin/hermes",
+      "version": "Hermes Agent v0.21.6+199.g1744a19 (2026.9.24) \u00b7 upstream 1744a19e Install direct",
+      "sent": true,
+      "answer_read": true,
+      "turn_end": true,
+      "ms": 10029,
+      "text": "ready",
+      "failure": null
+    },
+    {
+      "kind": "claude",
+      "path": "~/.local/bin/claude",
+      "version": "2.1.333 (Claude Code)",
+      "sent": true,
+      "answer_read": true,
+      "turn_end": true,
+      "ms": 24285,
+      "text": "",
+      "failure": null
+    },
+    {
+      "kind": "codex",
+      "path": "/opt/homebrew/bin/codex",
+      "version": "codex-cli 0.161.0",
+      "sent": true,
+      "answer_read": true,
+      "turn_end": true,
+      "ms": 12239,
+      "text": "",
+      "failure": null
+    }
+  ],
+  "skipped": [
+    {
+      "kind": "gemini",
+      "why": "not installed"
+    },
+    {
+      "kind": "goose",
+      "why": "not installed"
+    },
+    {
+      "kind": "cursor",
+      "why": "not installed"
+    },
+    {
+      "kind": "grok",
+      "why": "not installed"
+    },
+    {
+      "kind": "copilot",
+      "why": "not installed"
+    },
+    {
+      "kind": "kiro",
+      "why": "not installed"
+    },
+    {
+      "kind": "kilo",
+      "why": "not installed"
+    },
+    {
+      "kind": "mistral-vibe",
+      "why": "not installed"
+    },
+    {
+      "kind": "cline",
+      "why": "not installed"
+    },
+    {
+      "kind": "qwen",
+      "why": "not installed"
+    },
+    {
+      "kind": "droid",
+      "why": "not installed"
+    },
+    {
+      "kind": "auggie",
+      "why": "not installed"
+    }
+  ]
+}

@@ -986,12 +986,16 @@ impl WorktreePlan {
     /// the one the folder is on now (an agent's own checkout), for the reply only; a detached folder keeps its record's.
     fn with_facts(mut worktrees: Vec<Worktree>) -> Vec<Worktree> {
         for w in worktrees.iter_mut().filter(|w| !w.missing) {
+            // The full ref, cut here: a git before 2.40 cuts a name it shortens itself before a byte 0xA0 ("고").
             if let Ok(out) = crate::process::git_read(
                 &w.path,
-                &["symbolic-ref", "--quiet", "--short", "HEAD"],
+                &["symbolic-ref", "--quiet", "HEAD"],
                 GIT_WORKTREE,
-            ) {
-                w.branch = String::from_utf8_lossy(&out).trim().to_string();
+            ) && let Some(branch) = String::from_utf8_lossy(&out)
+                .trim()
+                .strip_prefix("refs/heads/")
+            {
+                w.branch = branch.to_string();
             }
             w.facts = crate::worktree_clean::facts(&w.path, &w.project).ok();
         }

@@ -366,7 +366,7 @@ fn hook_timeout_is_bounded_and_prints_no_approval() {
 #[test]
 fn persistent_trust_needs_confirmation_and_is_never_sent() {
     let core = Core::with_screen(
-        "\x1b[2J\x1b[HTrust this folder?\r\n1. Trust and continue\r\n2. Quit\r\n",
+        "\x1b[2J\x1b[HTrust this folder?\r\n\u{203a} 1. Trust and continue\r\n  2. Quit\r\n\r\n  enter continue \u{b7} esc quit\r\n",
     );
     let s = core.start();
     let item = core.pending(&s.id);
@@ -1004,8 +1004,8 @@ fn hook_timeout_and_disconnect_expose_native_prompt_while_pty_owner_stays_alive(
 #[test]
 fn dialogs_never_type_choices_even_when_labels_look_temporary() {
     for screen in [
-        "\x1b[2J\x1b[HAllow external CLAUDE.md file imports?\r\n1. Yes\r\n2. No\r\n",
-        "\x1b[2J\x1b[HTrust this folder?\r\n1. Yes, proceed\r\n2. No, exit\r\n",
+        "\x1b[2J\x1b[HAllow external CLAUDE.md file imports?\r\n\u{276f} 1. Yes\r\n  2. No\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n",
+        "\x1b[2J\x1b[HTrust this folder?\r\n\u{276f} 1. Yes, proceed\r\n  2. No, exit\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n",
     ] {
         let core = Core::with_screen(screen);
         let s = core.start();
@@ -1324,9 +1324,9 @@ fn claude_edit_create_and_overwrite_prompts_are_permissions_and_dialogs_stay_dia
         );
     }
     for dialog in [
-        "Trust this folder?\r\n1. Trust and continue\r\n2. Quit",
+        "Trust this folder?\r\n\u{203a} 1. Trust and continue\r\n  2. Quit\r\nenter continue \u{b7} esc quit",
         "Is this a project you created or one you trust?\r\n\u{276f} 1. Yes, proceed\r\n  2. No, exit\r\nEnter to confirm",
-        "Allow external CLAUDE.md file imports?\r\n1. Yes\r\n2. No",
+        "Allow external CLAUDE.md file imports?\r\n\u{276f} 1. Yes\r\n  2. No\r\nEnter to confirm \u{b7} Esc to cancel",
         "Do you want to work in this directory?\r\n\u{276f} 1. Yes, continue\r\n  2. No, exit\r\nEnter to confirm",
         "Pick a theme\r\n> 1. Dark\r\n  2. Light\r\nEsc to cancel",
     ] {

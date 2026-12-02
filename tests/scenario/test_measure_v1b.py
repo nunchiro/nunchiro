@@ -102,9 +102,11 @@ class Workload(unittest.TestCase):
 
 
 class CoreServes(unittest.TestCase):
-    @unittest.skipUnless(BIN, "no nunchiro binary built (cargo build -p nunchiro)")
+    # The gate (CI) builds the core before this suite, so there a missing binary fails the test instead of skipping it.
+    @unittest.skipUnless(BIN or os.environ.get("CI"), "no nunchiro binary built (cargo build -p nunchiro)")
     def test_core_projects_5000_events_and_detects_3_artifact_cards(self):
         """The count and the cards come from the core's own projection of the generated file, over the fixture CLI."""
+        self.assertTrue(BIN, "no nunchiro binary built (cargo build -p nunchiro)")
         arm = release.Nunchiro(v1b="chat")
         try:
             sid = arm.start(0)

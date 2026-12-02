@@ -1,5 +1,5 @@
 """Scorecard p01 (Integrations, coding tools) and p22 (Extensibility): the capability rows shown on a core of this run.
-Usage: p01_integrations.py [--nunchiro BIN] | --self-test
+Usage: p01_integrations.py [--nunchiro BIN] | --self-test | --real [...] (the real tools; see p01_real.py)
 
 Starts `nunchiro serve` on a new home under /tmp (never ~/.nunchiro) with no network and no real account: a fake `gh`
 on its PATH answers from fixed JSON and logs every argv, `origin` is a GitHub URL whose pushes go to a local bare
@@ -22,7 +22,9 @@ requests go over the window's own socket (its token from `window_auth`), as the 
        and run; ACP (`no` here: p22 needs a real ACP agent's turn).
   sources: issue and task sources with a page that this run proved (GitHub by X1, GitLab by X1-gitlab), each named
        proven or not; Jira and Linear have no page in the app.
-Prints `<row> yes|no <evidence>` per row; exits 1 when a check could not run. Stops only the cores it started."""
+Prints `<row> yes|no <evidence>` per row; exits 1 when a check could not run. Stops only the cores it started.
+`--real` leaves all of the above alone and runs G3, X1, X8, G6, X1-gitlab and M1 through the real gh, claude, glab and
+ssh, read-only, and keeps the evidence (Rule 6): scripts/measure/p01_real.py."""
 import argparse, base64, json, os, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
@@ -30,6 +32,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(ROOT / "scripts/scenario"))
 from lib import clean_env  # noqa: E402
+sys.path.insert(0, str(HERE))
+import p01_real  # noqa: E402
 
 FAKE_AGENTS = ROOT / "crates/nunchiro/tests/fixtures/agent-cli"
 FAKE_SSH = ROOT / "scripts/scenario/fake-ssh"
@@ -565,7 +569,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--nunchiro", default=str(ROOT / "target/debug/nunchiro"))
     ap.add_argument("--self-test", action="store_true", help="the parsing only; no core")
+    p01_real.add_args(ap)
     a = ap.parse_args()
+    p01_real.check_remote_flags(a, ap.error)
+    if a.real:  # the real tools; the default mode below is untouched
+        return p01_real.main(a, Core, ok, ROOT)
     if a.self_test:
         return self_test()
     if not Path(a.nunchiro).is_file():

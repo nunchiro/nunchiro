@@ -1,0 +1,17 @@
+p32 Unattended operation: UO1-UO4 shown on a core of this run
+
+Run: 2026-12-02 00:47 to 00:50, 1-min load 17 to 19 (UTC+10), at commit 98806b5e (origin/main), exit 0.
+Command: python3 -B scripts/measure/p32_unattended.py --nunchiro <measure target>/debug/nunchiro
+`<measure target>/debug/nunchiro` is a debug CLI built from that commit. The script starts its own core on a new
+home under a temp folder (`<temp>`), never the owner's home, with the fixture agents of
+crates/nunchiro/tests/fixtures/agent-cli on its PATH: no real model, no real account.
+Private paths are replaced by `<temp>` and `<measure target>` and the log's time and load lines are left out;
+the rows are as printed, one line each.
+By the script's own rule a check seen working with fixture agents is `partial`, never `yes`. UO5 is a field figure.
+
+UO1 partial in 118 s with no one stepping in: Builder's done report -> core started Reviewer ffb4fd2f; its `task changes` -> core typed to the Builder 'Review round 1 of 3 asked for changes at b2c51ac52: Name the new value.. Reviewe'; done again -> core started Reviewer eb9ed962, which passed; the lead was woken with 'Team: 1 report waits for review.'; both Reviewers closed by the core: True; the journal holds 6 core auto-advance line(s); the 20-min quiet nudge (advance.rs QUIET_MS) was not waited for; fake agents (crates/nunchiro/tests/fixtures/agent-cli), not a real team
+UO2 partial 6/6 composer messages to 2 seats reached the agent; the run's journal holds 0 send_dropped (0 sent again by the core); fake agents (crates/nunchiro/tests/fixtures/agent-cli), not a real team
+UO3 no not provable here: a seat on a permission prompt was still waiting after 40 s and one auto-advance pass (states after it: []); the core moves no permission wait (advance.rs `stalled` excuses a seat that waits), so the bound is the person's answers or full access, and 1/4 team seats here started with --dangerously-skip-permissions (the place's seats ask). Whether every wait stays under 10 min is a measured day of a real team; fake agents (crates/nunchiro/tests/fixtures/agent-cli), not a real team
+UO4 partial `serve restart` (old core pid 64753 exited, the next core on the same home): journal core_started {'exited': 0, 'kept': 2, 'lost': 0}; 2/2 seats still running; task t1 links the same 3 seats: True; the Builder took a new turn after it with no one stepping in: True; fake agents (crates/nunchiro/tests/fixtures/agent-cli), not a real team
+UO5 not measured here: nights of landings are a field figure (rubric p32)
+home <temp>/home (core log <temp>/core.log)

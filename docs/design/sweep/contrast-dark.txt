@@ -12,3 +12,8 @@ team-side	2.78	rgb(117, 119, 121) on rgb(50, 51, 54)	span.num	3
 team-wide	3.03	rgb(104, 106, 108) on rgb(29, 31, 34)	span.num	3
 team-wide	4.00	rgb(124, 129, 134) on rgb(32, 36, 39)	span.	just now
 team-wide	4.00	rgb(124, 129, 134) on rgb(32, 36, 39)	button.lead-more	⋯
+history-side	3.25	rgb(110, 117, 123) on rgb(34, 38, 42)	span.dot	·
+room-view	3.03	rgb(104, 106, 108) on rgb(29, 31, 34)	span.num	3
+dialog-setup-script	4.38	rgb(165, 172, 177) on rgb(71, 65, 59)	span.kbd	◆ w
+dialog-full-question	4.38	rgb(165, 172, 177) on rgb(71, 65, 59)	span.kbd	◆ w
+decision-peek	3.25	rgb(110, 117, 123) on rgb(34, 38, 42)	span.dot	·

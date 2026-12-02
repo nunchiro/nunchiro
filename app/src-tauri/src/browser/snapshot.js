@@ -313,10 +313,13 @@ function result() {
     }
     case 'password': {
       // Debug builds only (agent.rs `test_owner`, the scenario test playing the owner): where the owner would click to type.
+      // The field takes the focus first, as a fill's does ('focus'): when another field holds it (the user name the agent
+      // just filled), WebKit may handle the click after the text, and the password would land in that field.
       const e = [...document.querySelectorAll('input[type="password"]')].find(visible);
       if (!e) throw new Error('No password field on this page');
+      e.focus({ preventScroll: true });
       const r = e.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, focused: document.activeElement === e };
     }
     case 'scroll':
       scrollBy(0, (req.down ? 1 : -1) * Math.round(innerHeight * 0.8));

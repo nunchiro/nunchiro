@@ -1,0 +1,32 @@
+p01 Integrations (coding tools) rows and count, p22 Extensibility rows EX1-EX5, shown on a core of this run
+
+Run: 2026-12-02 00:47, 1-min load 18 (UTC+10), at commit 98806b5e (origin/main), exit 0.
+Command: python3 -B scripts/measure/p01_integrations.py --nunchiro <measure target>/debug/nunchiro
+`<measure target>/debug/nunchiro` is a debug CLI built from that commit. The script starts its own core on a new
+home under a temp folder (`<temp>`), never the owner's home, with the fixture agents of
+crates/nunchiro/tests/fixtures/agent-cli on its PATH: no real model, no real account.
+Private paths are replaced by `<temp>` and `<measure target>` and the log's time and load lines are left out;
+the rows are as printed, one line each.
+Stand-ins, as the script's own header says: a fake `gh` and a fake `glab` answer from fixed JSON and log their argv,
+pushes go to a local bare repository, `ssh` is scripts/scenario/fake-ssh (a second local core), loopback stands in
+for a phone's network. No network. B1 and B2 need the app's web view and EX5 a real ACP agent: the script prints
+`no` for what it cannot show on a core, which is not a finding about the app.
+
+G2 yes Create PR: pushed 1 commit(s) to the bare remote (fix-lexer = 1d41bf7), then gh pr|create|--repo=example/app|--head=fix-lexer|--base=main|--title=Fix the lexer|--body-file=-; PR #58
+G3 yes PR view of #58: checks 'fail', failing ['build']; the worktree's by-branch lookup: PR #58 'checks_fail', failing ['build'] (gh fixture)
+G6 yes Write with AI: one `claude -p` run (fake claude, fixed answer) read the diff and filled the commit message 'Fix the lexer' (agent Claude); the app committed 1d41bf7 with it; the PR form's run gave title 'Fix the lexer'
+X1 yes Issues tab: ['example/app#41']; issue #41 opened with 1 comment(s), its project <temp>/user/app; worktree branch 'issue-41' made from the issue link and Claude session 932e8eff-f549-4d26-a26f-ffb8bafc6b0e started in it
+X1-gitlab yes not a rubric row; feeds sources: Issues tab: GitLab ["acme/tools/app#7 'GitLab login breaks'"] beside 1 GitHub; issue #7 'GitLab login breaks' opened with comments [('dave', 'seen on staging')], its project <temp>/user/gl-app; glab ran issue|list|-R|https://gitlab.com/acme/tools/app|--output|json|--per-page|30 and issue|view|7|-R|https://gitlab.com/acme/tools/app|--comments|--per-page|100|--output|json; gh lines naming acme/tools/app: 0. Limits: a fake glab (fixed GitLab issue JSON, signed in to gitlab.com in its auth status), no network, no real GitLab account: it proves Nunchiro drives glab and shows its answers
+X8 yes PR list: ['example/app#58 checks fail'] (gh pr list fixture)
+B1 no not provable on a core: the browser pane is the app's WKWebView (tests/scenario/browser_tasks.py drives the debug app)
+B2 no not provable on a core: `nunchiro browser` verbs wait for the app's web view to take them (tests/scenario/browser_tasks.py)
+M1 yes `--machine other session start` made session 289f3375-196a-4979-9ad0-75e25feb10d1 on machine 'other', status 'reachable'; the other core lists 1 session(s) (scripts/scenario/fake-ssh stands in for SSH)
+M2 yes browser access on ['127.0.0.1:51491']; a device asked to pair, the Mac window allowed it, its socket listed 3 session(s) (loopback stands in for the phone's network)
+T10 yes MCP server `notes` added from the window and `docs` from the CLI, skill custom:tidy made and switched on; the next Claude start got --mcp-config with ['docs', 'lint', 'notes'] and --plugin-dir for tidy: True
+EX1 yes skill made with `extensions new`, listed by the CLI and the window, switched on from the CLI (reached the launch) and off from the window (`extensions list` then shows off: True)
+EX2 yes hook item custom:guard made from the window (hook), its hooks/hooks.json read and saved from the window: edit on disk True
+EX3 yes global servers docs and notes reach a session in any folder (['docs', 'notes']); `lint` (added with --project) only sessions of that project (['docs', 'lint', 'notes'])
+EX4 yes `widget new hello` + `widget allow hello --read`; the window's run of it: {'run': {'error': None, 'interval_secs': 60, 'name': 'hello', 'output': {'format': 'text', 'text': 'widget.sh\nwidget.toml\n'}, 'project': None, 'ran_at_ms': 17 [the line is cut here in the kept log]
+EX5 no not provable here: p22 needs a real ACP agent's turn in this run (scripts/scenario/acp-real-agent.sh)
+sources 2 GitHub issues (gh issue list and view) proven, GitLab issues (glab issue list and view) proven in this run; Jira and Linear have no page in the app
+home <temp>/home (core log <temp>/core.log)

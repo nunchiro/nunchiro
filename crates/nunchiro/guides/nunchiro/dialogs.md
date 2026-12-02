@@ -14,8 +14,10 @@ A new worker can open a dialog before it accepts a prompt (folder trust, hook re
 
 A worker's permission prompt (tool approval) is the user's to answer. You may press Esc (deny) and report what the worker
 asked. Only when the user has turned on permission answering for the project may you allow it, and then only with a
-"this time only" option; with it off, no allow is accepted. A worker's question is the user's to answer too. Report what
-the worker asks and that it is blocked.
+"this time only" option; with it off, no allow is accepted. A worker's question with numbered options you may answer
+only when the user's words or the project's rules settle it: `nunchiro agent send-keys <name> <option> enter` (for
+example `2 enter`); the core takes only an option it verified. A plan approval takes Esc only; the user approves it.
+Any other question is the user's: report what the worker asks and that it is blocked.
 
 ## Slash commands
 

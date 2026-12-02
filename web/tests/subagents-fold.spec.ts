@@ -198,6 +198,31 @@ test('subagents_reachable_within_two_clicks: the count is a labelled button that
   await expect(app.getByRole('button', { name: /Hide alpha's 2 sub-agents, 1 working/ })).toHaveAttribute('aria-expanded', 'true');
 });
 
+test('idle_session_not_reread: a session at rest is read at once and on the next timed read, then left alone; one with a child still running is read on', async ({ app, chatCore }) => {
+  // Idle CPU: every read makes the core parse the transcript's tail again, and an idle agent writes nothing to it.
+  const a = chatCore.chat('alpha');
+  openQuiet(chatCore);
+  const b = chatCore.chat('beta');
+  append(a.file, launch('t1', 'Task', 'Explore: find ssh -G callers', 90_000), sideEnd('t1')); // ended
+  append(b.file, launch('t2', 'Task', 'Review: delivery keys', 90_000)); // still running
+  const asked: string[] = [];
+  app.on('websocket', (ws) =>
+    ws.on('framesent', (f) => {
+      if (typeof f.payload !== 'string' || !f.payload.includes('"subagents"')) return;
+      const request = (JSON.parse(f.payload) as { request?: { op?: string; id?: string } }).request;
+      if (request?.op === 'subagents' && request.id) asked.push(request.id);
+    }),
+  );
+  await app.goto('/');
+  await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+  await expect(count(app, a.id)).toHaveText('↳ 1');
+  await expect(count(app, b.id)).toHaveText('↳ 1');
+  // Five reads of beta (the first at once, then one every 5 s): alpha was in the first and the next timed one only.
+  await expect.poll(() => asked.filter((id) => id === b.id).length, { timeout: 35_000 }).toBeGreaterThanOrEqual(5);
+  expect(asked.filter((id) => id === a.id).length).toBe(2);
+  await expect(count(app, a.id)).toHaveText('↳ 1'); // the row keeps what its last read found
+});
+
 test('subagent_fold_never_sends: mount, expand, collapse, hover and focus write nothing to the agent or the transcript', async ({ app, chatCore }) => {
   const { a } = seedChildren(chatCore);
   await app.goto('/');

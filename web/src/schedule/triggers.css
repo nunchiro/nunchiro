@@ -97,6 +97,30 @@
     grid-row: 1;
   }
 }
+/* Where the form's caption sits beside its field (schedule.css), a field's note goes under the field, not in the caption's column. */
+@container (min-width: 420px) {
+  .sched-f > .trig-note {
+    grid-column: 2;
+  }
+}
+/* Wide: one caption column for every field, as wide as the longest caption up to 140px; a longer caption wraps, none
+   ends in an ellipsis. The form's fields share it through subgrid. 448px is the 420px break of the fields above plus
+   the form's margin and padding, so both rules switch together. */
+@container (min-width: 448px) {
+  .trig-form {
+    grid-template-columns: fit-content(140px) minmax(0, 1fr);
+  }
+  .trig-form > * {
+    grid-column: 1 / -1;
+  }
+  .trig-form > .sched-f {
+    grid-template-columns: subgrid;
+  }
+  .trig-form .sched-k {
+    overflow: visible;
+    white-space: normal;
+  }
+}
 .trig-check {
   display: inline-flex;
   align-items: center;

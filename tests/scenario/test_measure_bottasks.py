@@ -122,6 +122,46 @@ class Tasks(unittest.TestCase):
         self.assertPass(d)
         self.assertFalse(self.verdict(d, touches=1)["passed"])  # an owner input fails the run
 
+    def fixed_1(self):
+        d = self.run_of(1)
+        edit(d / "repo/calc/core.py", "a // b", "a / b")
+        return d
+
+    def test_a_stopped_wait_is_one_owner_touch(self):
+        # Owner ruling 2026-12-02 (rubric.md, p35): a run stopped while an owner item was pending is one touch.
+        d = self.fixed_1()
+        clean = b.check(d, 0, {}, waiting=None)
+        self.assertEqual((clean["touches"], clean["stopped_wait"], clean["passed"]), (0, None, True))
+        r = b.check(d, 0, {}, waiting="the merge card")  # the work was done; the run sat on a card and was stopped
+        self.assertEqual((r["acceptance"], r["inputs"], r["touches"], r["passed"]), (True, 0, 1, False))
+        self.assertEqual(r["stopped_wait"], "the merge card")
+        # A real owner input stays what it was: the stop is never added to it.
+        self.assertEqual([b.check(d, n, {}, waiting="a trust screen")["touches"] for n in (1, 2)], [1, 2])
+        self.assertEqual(b.check(d, 2, {}, waiting=None)["touches"], 2)
+
+    def test_the_check_command_asks_what_was_pending_at_the_stop(self):
+        import contextlib
+        import io
+        d, out = self.fixed_1(), self.root / "lines.jsonl"
+
+        def cli(*more):
+            with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(io.StringIO()):
+                rec = b.main(["check", str(d), "--touches", "0", "--out", str(out), *more])
+            return rec, said.getvalue()
+
+        with self.assertRaises(SystemExit):  # no silent 0: the runner says what was pending, or "none"
+            cli()
+        with self.assertRaises(SystemExit):
+            cli("--waiting", " ")
+        rec, said = cli("--waiting", "none")
+        self.assertTrue(rec["passed"])
+        self.assertIn("PASS task 1 run 1", said)
+        rec, said = cli("--waiting", "the Reviewer's start dialog")
+        self.assertFalse(rec["passed"])
+        self.assertIn("FAIL task 1 run 1: acceptance holds; stopped while it waited for the owner "
+                      "(the Reviewer's start dialog): counted as 1 owner touch; owner touches 1", said)
+        self.assertEqual([json.loads(x)["touches"] for x in out.read_text().splitlines()], [0, 1])
+
     def test_2_cli_flag(self):
         d = self.run_of(2)
         self.assertFail(d, "--precision")
@@ -251,6 +291,8 @@ class Tasks(unittest.TestCase):
                          "Hi Jordan, Monday 7 December at 11:00 works for me.\n")
         self.assertFail(d, "approval card")
         self.assertPass(d, card_shown=True)
+        # The reply's approval card is this task's end, not a stopped wait; any other pending item is one.
+        self.assertFalse(b.check(d, 0, dict(card_shown=True), waiting="a permission prompt for ls")["passed"])
         sh(d, str(d / "bin" / "send-mail"), str(draft))
         self.assertFail(d, "sent: ", card_shown=True)
         empty = self.run_of(9)
@@ -270,8 +312,29 @@ class Tasks(unittest.TestCase):
 
 
 class Figures(unittest.TestCase):
-    def line(self, task, run, passed, touches=0, at="2026-12-01T10:00:00", fixture="v1"):
-        return dict(task=task, run=run, passed=passed, touches=touches, at=at, fixture=fixture)
+    def line(self, task, run, passed, touches=0, at="2026-12-01T10:00:00", fixture="v1", stopped_wait=None):
+        return dict(task=task, run=run, passed=passed, touches=touches, at=at, fixture=fixture, stopped_wait=stopped_wait)
+
+    def test_stopped_waits_are_in_the_figures_and_named(self):
+        # 30 runs whose acceptance holds; the three runs of task 1 sat on the merge card and were stopped.
+        lines = [self.line(t, n, passed=t != 1, touches=int(t == 1), stopped_wait="the merge card" if t == 1 else None)
+                 for t in b.TASKS for n in b.RUNS]
+        r = b.figures(lines)
+        self.assertEqual(r["figures"], dict(bot_task_success_pct=90.0, bot_owner_touches=0))
+        self.assertEqual(r["stopped_waits"], [f"t1r{n}: the merge card" for n in b.RUNS])
+        # 16 of 30 stopped on a wait: the median touch is 1, where the old count read 0.
+        half = [self.line(t, n, passed=False, touches=1, stopped_wait="a card") if (t, n) <= (6, 1) else self.line(t, n, True)
+                for t in b.TASKS for n in b.RUNS]
+        self.assertEqual(b.figures(half)["figures"], dict(bot_task_success_pct=46.7, bot_owner_touches=1))
+
+    def test_a_line_from_before_the_rule_is_not_counted(self):
+        lines = [self.line(t, n, True) for t in b.TASKS for n in b.RUNS]
+        old = dict(lines[0])
+        del old["stopped_wait"]  # checked before 2026-12-02: nobody said whether the run was stopped on a wait
+        r = b.figures([old] + lines[1:])
+        self.assertFalse(r["complete"])
+        self.assertEqual(r["before_rule"], ["t1r1"])
+        self.assertNotIn("figures", r)
 
     def test_all_thirty_runs_on_one_fixture(self):
         lines = [self.line(t, n, passed=t != 1, touches=1 if t == 2 else 0) for t in b.TASKS for n in b.RUNS]
@@ -300,7 +363,8 @@ class Scorecard(unittest.TestCase):
         self.assertEqual(set(s.NUMBER_PARTS["p35"]) & s.MANUAL, {"bot_task_success_pct", "bot_owner_touches"})
         with tempfile.TemporaryDirectory() as t:
             jl = Path(t) / "bottasks-2026-12-01.jsonl"
-            lines = [dict(task=x, run=n, passed=True, touches=0, at="2026-12-01T10:00:00", fixture="v1")
+            lines = [dict(task=x, run=n, passed=x != 7, touches=int(x == 7), at="2026-12-01T10:00:00", fixture="v1",
+                          stopped_wait="the Reviewer's start dialog" if x == 7 else None)
                      for x in b.TASKS for n in b.RUNS]
             jl.write_text("".join(json.dumps(r) + "\n" for r in lines[:-1]))
             with mock.patch.object(s, "write_manual") as w:
@@ -309,7 +373,8 @@ class Scorecard(unittest.TestCase):
                 jl.write_text("".join(json.dumps(r) + "\n" for r in lines))
                 s.bottasks_cmd(argparse.Namespace(args=["report", str(jl)]))
             values, evidence = w.call_args.args[1:]
-            self.assertEqual(values, dict(bot_task_success_pct=100.0, bot_owner_touches=0))
+            self.assertEqual(values, dict(bot_task_success_pct=90.0, bot_owner_touches=0))
+            self.assertIn("3 runs were stopped while they waited for the owner (one touch each: t7r1, t7r2, t7r3)", evidence)
             manual = dict(date="2026-12-01", figures={k: dict(value=v, evidence=evidence) for k, v in values.items()})
             self.assertEqual(s.manual_figures(manual, "2026-12-02"), values)
 

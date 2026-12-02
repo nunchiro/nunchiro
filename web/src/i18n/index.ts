@@ -52,16 +52,48 @@ export function mergeAreas(legacy: Record<Lang, Record<string, string>>, files: 
   return out;
 }
 
-// Area files are picked up by glob; the node test runner has no import.meta.glob, so it loads none (tests call mergeAreas).
-let areaFiles: Record<string, AreaFile> = {};
+// English is bundled (lib/catalogue.vite.ts, via the build's virtual module, already merged into one table); the node test runner has no
+// Vite, so it loads none (tests call mergeAreas). Every other language loads through `loadLocale`.
+type Table = Record<string, string>;
+let enTable: Table = {};
+let locales: Record<string, () => Promise<{ default: Table }>> = {};
 try {
-  areaFiles = import.meta.glob<AreaFile>('./areas/*.ts', { eager: true });
+  const c = Object.values(import.meta.glob<{ enTable: Table; locales: typeof locales }>('./lib/catalogue.vite.ts', { eager: true }))[0];
+  if (c) ({ enTable, locales } = c);
 } catch {
   /* no Vite */
 }
-const MERGED = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, areaFiles);
+const MERGED: Record<Lang, Table> = { en: { ...enTable }, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} };
 export const EN = MERGED.en as Record<Key, string>;
 export const TABLES = MERGED as unknown as Tables<Key>;
+
+const loaded = new Set<Lang>(['en']);
+const loading = new Map<Lang, Promise<void>>();
+const listeners = new Set<() => void>();
+/** True once `lang`'s strings are in TABLES (English always is). */
+export const hasLocale = (lang: Lang) => loaded.has(lang);
+/** Loads one language's catalogue (one chunk) into TABLES in place, so every `TABLES[lang]` reader sees it at call time. Call before the first draw
+ *  in that language. Never rejects: a failed load logs and shows English, and the next call tries again. */
+export function loadLocale(lang: Lang): Promise<void> {
+  const load = locales[lang];
+  if (loaded.has(lang) || !load) return Promise.resolve();
+  let pending = loading.get(lang);
+  if (!pending) {
+    pending = load()
+      .then(({ default: table }) => {
+        Object.assign(MERGED[lang], table);
+        loaded.add(lang);
+        listeners.forEach((f) => f());
+      })
+      .catch((error: unknown) => console.error(error))
+      .finally(() => loading.delete(lang));
+    loading.set(lang, pending);
+  }
+  return pending;
+}
+/** For useSyncExternalStore: a snapshot that changes each time a language finishes loading, and the subscription to it. */
+export const localeVersion = () => loaded.size;
+export const onLocale = (f: () => void) => (listeners.add(f), () => void listeners.delete(f));
 
 /** The language a choice shows: System reads the browser's language tag, an unknown tag gives English. */
 export function resolveLanguage(choice: Language, tag: string): Lang {

@@ -57,14 +57,16 @@ test('fileview_find_panel_translated_ko', async ({ app, core }) => {
 });
 
 test('fileview_find_panel_follows_language_switch', async ({ app, core }) => {
-  // ... and one switched to Korean (Settings sets <html lang>) while the viewer and its panel are open.
-  const { panel } = await openPanel(app, core);
+  // ... and one whose <html lang> changes (Settings sets it) while the viewer and its panel are open. Korean is a lazy chunk: the window
+  // starts in it, so it is loaded, then <html lang> alone is flipped (a bare attribute write loads no catalogue).
+  const { panel } = await openPanel(app, core, 'ko');
   await panel.locator('input').fill('needle');
-  await expect(panel.getByRole('status')).toHaveText('1 of 2');
-  await app.evaluate(() => (document.documentElement.lang = 'ko'));
   await expectKorean(panel);
   await app.evaluate(() => (document.documentElement.lang = 'en'));
   await expect(panel.getByRole('button', { name: 'Match case' })).toHaveAttribute('data-tip', 'Match case');
+  await expect(panel.getByRole('status')).toHaveText('1 of 2');
+  await app.evaluate(() => (document.documentElement.lang = 'ko'));
+  await expectKorean(panel);
 });
 
 test('fileview_find_case_toggle_named', async ({ app, core }) => {

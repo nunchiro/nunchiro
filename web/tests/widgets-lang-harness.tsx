@@ -1,12 +1,14 @@
 // Ticket 513: mounts the widget gallery and placed user widgets with a fake core, under `<html lang>` from `?lang=`, so
 // a page test can read each widget line in one language. Test-only (the surfaces import CSS the spec runner cannot parse).
 import { createRoot } from 'react-dom/client';
+import { loadLocale, type Lang } from '../src/i18n';
 import type { ApprovalCore } from '../src/approval/types';
 import { UserWidgets } from '../src/widgets/Gallery';
 import { UserWidget } from '../src/widgets/UserWidget';
 import type { Listed, WidgetList } from '../src/widgets/api';
 
-document.documentElement.lang = new URLSearchParams(location.search).get('lang') ?? 'en';
+const lang = (new URLSearchParams(location.search).get('lang') ?? 'en') as Lang;
+document.documentElement.lang = lang;
 
 const w = (name: string, kind: string | null, state: Listed['state'], more: Partial<Listed> = {}): Listed => ({ name, kind, state, author: 'kai', interval_secs: 5, error: null, ...more });
 const fake = (list: WidgetList): ApprovalCore =>
@@ -37,7 +39,8 @@ const noop = () => {};
 // Ticket 553 (`?case=unavailable`): script widgets on but the sandbox missing; the raw reason is each line's description.
 const broken = fake({ enabled: true, web_enabled: false, unavailable: 'sandbox-exec: No such file or directory (os error 2)', widgets: [w('ok', 'script', 'approved')] });
 
-createRoot(document.getElementById('root')!).render(
+// Non-English catalogues load on demand: draw once this language's strings are in.
+void loadLocale(lang).then(() => createRoot(document.getElementById('root')!).render(
   new URLSearchParams(location.search).get('case') === 'unavailable' ? (
     <div style={{ display: 'grid', gap: 12, padding: 12, width: 640 }}>
       <UserWidgets core={broken} onGrab={noop} onPick={noop} />
@@ -52,4 +55,4 @@ createRoot(document.getElementById('root')!).render(
     <UserWidget core={on} name="act2" session={null} />
   </div>
   ),
-);
+));

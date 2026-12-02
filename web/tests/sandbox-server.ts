@@ -2,6 +2,7 @@
 // scheme) can still exercise the frame. The policy strings are the very files the Rust handler embeds.
 import { buildQuiet } from './vite-build';
 import react from '@vitejs/plugin-react';
+import { i18nLocales } from '../vite.config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -94,7 +95,7 @@ export async function harnessServer(artifactOrigin: string) {
   const outDir = path.join(REPO, '.scratch/sandbox-harness', String(process.pid));
   await buildQuiet({
     root: path.join(WEB, 'tests/sandbox-harness'),
-    plugins: [react()],
+    plugins: [react(), i18nLocales()], // the page imports the window's i18n, whose catalogues are the build's virtual modules
     logLevel: 'error',
     configFile: false,
     build: { outDir, emptyOutDir: true, target: 'safari16' },

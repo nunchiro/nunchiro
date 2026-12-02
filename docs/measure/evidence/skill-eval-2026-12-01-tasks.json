@@ -1,0 +1,49 @@
+{
+ "mode": "tasks",
+ "model": "sonnet",
+ "claudeVersion": "2.1.333",
+ "startedAt": null,
+ "evals": 4,
+ "durationSeconds": 78.6,
+ "costUsd": 0.183807,
+ "partial": false,
+ "partialReason": null,
+ "aggregates": {
+  "casesTotal": 2,
+  "casesPassed": 2,
+  "overallScore": 1.0
+ },
+ "cases": [
+  {
+   "name": "task-artifact",
+   "with_skill": 1.0,
+   "baseline": 0.5,
+   "delta": 0.5,
+   "graders": [
+    {
+     "published": true,
+     "titled": true,
+     "skill-loaded": true
+    }
+   ],
+   "errors": []
+  },
+  {
+   "name": "task-worker",
+   "with_skill": 1.0,
+   "baseline": 0.2,
+   "delta": 0.8,
+   "graders": [
+    {
+     "started": true,
+     "prompted": true,
+     "waited": true,
+     "read": true,
+     "answer": true,
+     "skill-loaded": true
+    }
+   ],
+   "errors": []
+  }
+ ]
+}

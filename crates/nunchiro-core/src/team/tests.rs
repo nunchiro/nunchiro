@@ -211,6 +211,8 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
         "Home assistants",
         // Look 1117 home S2-2, S2-4: the Home lead finds which project needs the user, and asks the user on a card.
         "`nunchiro task digest`",
+        // Its brief's numbers come from the same commands as every other number it gives, schedules added.
+        "comes only from `nunchiro task digest`, `nunchiro task list --all-places` and `nunchiro schedule list`",
         "A question for the user is never a line in your chat: ask it with your question tool",
         // Ticket 1002 lane 4: a Claude Home lead's mail and calendar duties.
         "Every outward action goes through `nunchiro outbox stage`",

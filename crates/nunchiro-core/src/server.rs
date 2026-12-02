@@ -524,7 +524,6 @@ pub(crate) fn remote_from_owner(
             | Request::PrList { .. }
             | Request::PrMerge { .. }
             | Request::PrBranch { .. } // ticket 373
-            | Request::FileWrite { .. } // ticket 820: a write on this Mac only
             | Request::ApprovalStatus { .. }
             | Request::ApprovalGrant { .. }
             | Request::SetupStatus { .. } // ticket 259: this Mac's worktrees and approvals
@@ -626,11 +625,24 @@ pub(crate) fn remote_from_owner(
             | Request::WindowAuth // v1a-13: the window token never leaves this machine
     ) || crate::git_write::form_op(&request) // the Diff panel's git ops: this Mac's folder
         // Integrations M1: a session's files are read on its Mac, which confines them itself; Nunchiro's data stays here.
-        || matches!(&request, Request::FilesList { root, .. } | Request::FileRead { root, .. } | Request::FilesSearch { root, .. } if root == "data")
+        || matches!(&request, Request::FilesList { root, .. } | Request::FileRead { root, .. } | Request::FilesSearch { root, .. } | Request::FileWrite { root, .. } if root == "data")
+        // Phase 4 M1: the other Mac's `files::write` confines the save to the session folder; its Nunchiro files
+        // (`.nunchiro/playbook.toml` and the like) are policy and are never saved from another machine.
+        || matches!(&request, Request::FileWrite { path, .. } if remote_write_touches_nunchiro(path))
     {
         return Err("operation is local owner-only; remote forwarding is not permitted".into());
     }
     crate::machines::dispatch(sessions, home, true, token, machine, request, stopping)
+}
+
+/// A path with a `.nunchiro`-named part, in any letter case (the other Mac's disk may not tell case apart).
+fn remote_write_touches_nunchiro(path: &str) -> bool {
+    Path::new(path).components().any(|c| {
+        c.as_os_str()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .starts_with(".nunchiro")
+    })
 }
 
 /// A new seat's start over the socket, past its memory check: the owner's (`caller` none) or a session's, which is

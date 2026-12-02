@@ -77,7 +77,7 @@ interface Props {
   file: FileRef;
   /** The session's folder, for Reveal in Finder; absent once the session is gone. */
   cwd?: string;
-  /** Integrations M1: the SSH machine the session runs on; its reads go there and the file is read-only here. */
+  /** Integrations M1: the SSH machine the session runs on; its reads and saves go there (Phase 4 M1). */
   machine?: string;
   visible: boolean;
   jump?: { line: number; at: number };
@@ -146,7 +146,7 @@ export function FileView({ core, file, cwd, machine, visible, jump }: Props) {
     if (next) setShown(next);
     setNext(null);
   };
-  const canEdit = !machine && !!shown?.hash && shown.size <= MAX_EDIT && (view === 'text' || view === 'markdown');
+  const canEdit = !!shown?.hash && shown.size <= MAX_EDIT && (view === 'text' || view === 'markdown');
   const dirty = draft !== null && draft !== shown?.text;
   useEffect(() => {
     const id = fileTabId(file);
@@ -160,7 +160,7 @@ export function FileView({ core, file, cwd, machine, visible, jump }: Props) {
     setSaving(true);
     setSaveError(null);
     try {
-      const c = await writeFile(core, file.root, file.path, text, cur.hash);
+      const c = await writeFile(core, file.root, file.path, text, cur.hash, machine);
       setShown(c);
       setNext(null);
       setDraft(null);

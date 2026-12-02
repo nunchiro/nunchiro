@@ -1012,7 +1012,7 @@ fn merged_chat_files_and_approvals_remain_local_owner_only() {
 
 // Integrations M1: the Files view of a session on another Mac goes over the owner's Remote path, and the other Mac's
 // core applies its own confinement: `..`, an absolute path and a link out of the folder are refused there. The data
-// root and the one write stay local.
+// root stays local.
 #[test]
 fn files_reach_another_mac_and_stay_confined_there() {
     let p = Pair::new();
@@ -1061,7 +1061,7 @@ fn files_reach_another_mac_and_stay_confined_there() {
     }
     for request in [
         json!({"op":"files_list","root":"data","path":""}),
-        json!({"op":"file_write","root":id,"path":"readme.md","text":"x","hash":"0".repeat(64)}),
+        json!({"op":"file_write","root":"data","path":"settings.json","text":"x","hash":"0".repeat(64)}),
     ] {
         let error = p.call(None, request.clone()).unwrap_err();
         assert!(
@@ -1070,6 +1070,106 @@ fn files_reach_another_mac_and_stay_confined_there() {
         );
     }
     assert_eq!(fs::read_to_string(&outside).unwrap(), "secret");
+}
+
+// Phase 4 M1: the owner saves a file of a session on another Mac; that Mac's own `files::write` confines it. Refused:
+// the data root, `..`, an absolute path, a link out, `.git`, `.nunchiro`, a changed file, and an agent's token.
+#[test]
+fn remote_file_write_saves_inside_the_session_folder_only() {
+    let p = Pair::new();
+    let token = p.coordinator();
+    let id = p.start(Some(&token))["id"].clone();
+    fs::write(p.project.join("notes.txt"), "before\n").unwrap();
+    let outside = p.remote.home.join("secret.txt");
+    fs::write(&outside, "secret").unwrap();
+    std::os::unix::fs::symlink(&outside, p.project.join("leak")).unwrap();
+    fs::create_dir(p.project.join(".nunchiro")).unwrap();
+    fs::write(p.project.join(".nunchiro/playbook.toml"), "x = 1\n").unwrap();
+    fs::create_dir(p.project.join(".git")).unwrap();
+    fs::write(p.project.join(".git/config"), "[core]\n").unwrap();
+
+    let read = p
+        .call(None, json!({"op":"file_read","root":id,"path":"notes.txt"}))
+        .unwrap();
+    let hash = read["hash"].as_str().unwrap().to_string();
+    let saved = p
+        .call(
+            None,
+            json!({"op":"file_write","root":id,"path":"notes.txt","text":"after\n","hash":hash}),
+        )
+        .unwrap();
+    assert_eq!(saved["text"], "after\n", "{saved}");
+    assert_eq!(
+        fs::read_to_string(p.project.join("notes.txt")).unwrap(),
+        "after\n"
+    );
+
+    // The old hash no longer matches: the other Mac refuses to overwrite the newer text.
+    let stale = p
+        .call(
+            None,
+            json!({"op":"file_write","root":id,"path":"notes.txt","text":"lost\n","hash":hash}),
+        )
+        .unwrap_err();
+    assert!(stale.contains("changed on disk"), "{stale}");
+
+    let absolute = outside.to_str().unwrap();
+    for (path, refusal) in [
+        ("../secret.txt", "path not allowed|outside root"),
+        (absolute, "path not allowed|outside root"),
+        ("leak", "path not allowed|outside root"),
+        (".git/config", "path not allowed|outside root"),
+        (
+            ".nunchiro/playbook.toml",
+            "remote forwarding is not permitted",
+        ),
+        (
+            ".NUNCHIRO/playbook.toml",
+            "remote forwarding is not permitted",
+        ),
+    ] {
+        let error = p
+            .call(
+                None,
+                json!({"op":"file_write","root":id,"path":path,"text":"x","hash":hash}),
+            )
+            .unwrap_err();
+        assert!(
+            refusal.split('|').any(|r| error.contains(r)),
+            "{path}: {error}"
+        );
+    }
+    let error = p
+        .call(
+            None,
+            json!({"op":"file_write","root":"data","path":"settings.json","text":"x","hash":hash}),
+        )
+        .unwrap_err();
+    assert!(
+        error.contains("remote forwarding is not permitted"),
+        "{error}"
+    );
+    assert_eq!(
+        p.call(
+            Some(&token),
+            json!({"op":"file_write","root":id,"path":"notes.txt","text":"agent\n","hash":hash})
+        )
+        .unwrap_err(),
+        "remote operation not granted"
+    );
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "secret");
+    assert_eq!(
+        fs::read_to_string(p.project.join(".nunchiro/playbook.toml")).unwrap(),
+        "x = 1\n"
+    );
+    assert_eq!(
+        fs::read_to_string(p.project.join(".git/config")).unwrap(),
+        "[core]\n"
+    );
+    assert_eq!(
+        fs::read_to_string(p.project.join("notes.txt")).unwrap(),
+        "after\n"
+    );
 }
 
 // Guard tests (they pass on the change itself): the other Mac's own checks hold for a link to an outside folder

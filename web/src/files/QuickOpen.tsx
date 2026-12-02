@@ -6,6 +6,7 @@ import type { CoreClient } from '../api';
 import { label, type Bindings } from '../keys';
 import type { Key } from '../i18n';
 import { pageFocus } from '../pane/browser/view/bridge';
+import { on } from './api';
 import { baseName, openFileAt } from './open';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
@@ -33,11 +34,11 @@ export function QuickOpen({ core, root, machine, bindings, onClose, t }: { core:
   const back = useRef<Element | null>(document.activeElement);
   const query = q.trim();
   useEffect(() => {
-    if (!root || !query || machine) return; // shortcut: this Mac's core only, as Search
+    if (!root || !query) return;
     let live = true;
     const timer = setTimeout(
       () =>
-        core.request({ op: 'files_search', root, query, path: '', names: true }).then(
+        core.request(on(machine, { op: 'files_search', root, query, path: '', names: true })).then(
           (r) => {
             const m = r as { matches?: { path: string }[]; truncated?: boolean; skipped_ignore_files?: string[] };
             if (live) setFound({ q: query, paths: rankPaths((m.matches ?? []).map((x) => x.path), query).slice(0, SHOWN), more: !!m.truncated || (m.matches?.length ?? 0) > SHOWN, skipped: m.skipped_ignore_files });
@@ -74,7 +75,7 @@ export function QuickOpen({ core, root, machine, bindings, onClose, t }: { core:
     setTimeout(() => openFileAt(root, p), 0); // after focus returns, so the file tab takes it
   };
   const searchKey = bindings['search.open']?.[0];
-  const empty = !root ? t('quickOpen.noFolder') : machine ? t('files.remoteNotYet') : !query ? t('quickOpen.type') : shown?.failed ? t('quickOpen.failed') : shown && !list.length ? [t('quickOpen.none', { q: query }), searchKey && t('quickOpen.searchText', { key: label(searchKey, bindings) })].filter(Boolean).join(' ') : '';
+  const empty = !root ? t('quickOpen.noFolder') : !query ? t('quickOpen.type') : shown?.failed ? t('quickOpen.failed') : shown && !list.length ? [t('quickOpen.none', { q: query }), searchKey && t('quickOpen.searchText', { key: label(searchKey, bindings) })].filter(Boolean).join(' ') : '';
   return (
     <div ref={box} className="palette glass" role="dialog" aria-modal="true" aria-label={t('settings.kbd.cmd.files.quickOpen')}>
       <input {...PLAIN}

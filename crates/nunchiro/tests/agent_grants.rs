@@ -2338,6 +2338,8 @@ fn restart_reports_when_a_stopped_core_does_not_answer_stop() {
             .unwrap()
             .success()
     );
+    // The core runs again: no CONT from the watcher later, when the PID may be another process's.
+    fs::remove_file(h.home.join("stopped-core.pid")).unwrap();
     assert!(!result.status.success());
     assert!(
         String::from_utf8_lossy(&result.stderr).contains("core did not answer stop"),

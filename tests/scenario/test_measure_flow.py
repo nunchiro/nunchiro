@@ -177,6 +177,40 @@ class CiLog(UtcClock):
         self.assertEqual(text.splitlines()[1:], [f"17:00:00 testing {B}", f"17:20:00 RED {B}: Actions run 11", f"17:40:00 testing {B}",
                                                  f"17:50:00 GREEN {B}", f"19:00:00 testing {D}", f"19:30:00 RED {D}: Actions run 23"])
 
+    def test_a_run_reads_as_its_gate_job_says(self):
+        """A queue run that passed through a copy (ci.yml runner-1) still holds the job that got no runner, so the run
+        itself concludes failure while its gate passed: the log takes each attempt's gate job, the run only without one."""
+        jobs = {(11, 1): [["rust-build", "cancelled"], ["gate", "failure"]],
+                (11, 2): [["rust-build", "cancelled"], ["rust-build-2", "success"], ["gate", "success"]],
+                (12, 1): [["lint", "success"]]}  # a run from before the gate job
+        listed = [run(B, "2026-11-26T17:00:00Z", "2026-11-26T17:50:00Z", "failure", n=11, attempt=2, startedAt="2026-11-26T17:40:00Z"),
+                  run(C, "2026-11-26T18:00:00Z", "2026-11-26T18:20:00Z", "failure", n=12),
+                  run(D, "2026-11-26T19:00:00Z", n=13)]  # still running: not read
+        first = dict(status="completed", conclusion="failure", run_started_at="2026-11-26T17:00:00Z", updated_at="2026-11-26T17:20:00Z")
+        rows = cilog.gate_verdicts(cilog.attempts(listed, lambda run_id, n: first), lambda run_id, n: jobs[(run_id, n)])
+        self.assertEqual([r["conclusion"] for r in rows], ["failure", "success", "failure", None])
+        text = cilog.build("", None, rows)
+        self.assertEqual(text.splitlines()[1:5], [f"17:00:00 testing {B}", f"17:20:00 RED {B}: Actions run 11",
+                                                  f"17:40:00 testing {B}", f"17:50:00 GREEN {B}"])
+        self.assertIn("gate_verdicts(attempts(runs,", (ROOT / "scripts/measure/ci-log.py").read_text())
+
+    def test_a_build_on_the_macbook_counts_as_the_rust_jobs_ran(self):
+        """ci.yml's QUEUE_MAC_JOBS switch: a green rust-build-mac leaves the hosted rust-build skipped, and the tests ran."""
+        def ran(*jobs):
+            real, cilog.gh = cilog.gh, lambda *args: json.dumps([list(j) for j in jobs])
+            try:
+                return cilog.rust_ran({"databaseId": 1})
+            finally:
+                cilog.gh = real
+        self.assertTrue(ran(("rust-build", "success"), ("rust-test (1)", "success")))
+        self.assertTrue(ran(("rust-build", "failure")))
+        self.assertFalse(ran(("lint", "success"), ("rust-build", "skipped"), ("web-mac", "success")))
+        self.assertTrue(ran(("rust-build", "skipped"), ("rust-build-mac", "success")))
+        # a MacBook job that did not pass only sent the build to the hosted job, which is the one that counts
+        for conclusion in ("failure", "cancelled", "skipped", None):
+            self.assertFalse(ran(("rust-build", "skipped"), ("rust-build-mac", conclusion)), conclusion)
+            self.assertTrue(ran(("rust-build", "success"), ("rust-build-mac", conclusion)), conclusion)
+
     def test_a_revert_pull_request_names_its_culprit(self):
         reverts = [dict(createdAt="2026-11-26T17:40:00Z", body=f"This reverts commit {C}.\n\nMain CI failed on it."),
                    dict(createdAt="2026-11-26T17:45:00Z", body="A revert written by hand, naming no commit")]

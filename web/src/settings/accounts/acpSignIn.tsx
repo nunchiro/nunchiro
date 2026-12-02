@@ -7,7 +7,9 @@ import type { AcpAuthMethod, AcpCheck, AcpRow, AcpSignIn, CoreClient } from '../
 import type { Key } from '../../i18n';
 import { copyText } from '../../terminal/clipboard';
 import { ErrorDetails, plainError, rawError } from '../../errors';
-import { Chip, Ln, type T } from './providers';
+import { PLAIN } from '../../plainText';
+import { openExternal } from '../../sandbox/link';
+import { Chip, Ln, PINNED_ACP, type T } from './providers';
 
 const POLL_MS = 500;
 const TAB_POLL_MS = 2000;
@@ -31,6 +33,10 @@ const useLive = (name: string): Live => useSyncExternalStore(subscribe, () => li
 const inProgress = (run?: AcpSignIn) => run?.phase === 'starting' || run?.phase === 'waiting';
 const BUSY = 'a check is running';
 const following = new Set<string>();
+/** Attempts this window started whose link it has not opened yet. */
+const toOpen = new Set<string>();
+/** The core's fixed words for a pasted redirect it refused (acp/add.rs `state`). */
+const BAD_PASTE = 'not the redirect URL of this sign-in';
 
 /** The core runs one check at a time, so a check that loses that race waits for its turn. */
 async function readCheck(core: CoreClient, row: AcpRow, afterSignIn = false) {
@@ -65,6 +71,8 @@ function follow(core: CoreClient, row: AcpRow, attempt: string) {
     try {
       const run = await core.acpSignInState(attempt);
       update(row.name, { run });
+      // Only where the agent's own browser is Nunchiro's helper (`paste`): any other agent opens its own window.
+      if (run.paste && run.link && toOpen.delete(attempt)) void openExternal(run.link).catch(() => {});
       if (inProgress(run)) return void setTimeout(() => void tick(), POLL_MS);
       // The agent opened a session, so that is known even if the read below fails.
       const known = live.get(row.name)?.check;
@@ -118,6 +126,7 @@ export function AcpLogin({ t, core, row }: { t: T; core: CoreClient; row: AcpRow
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [details, setDetails] = useState(''); // ticket 476: the raw reason, under Details
+  const [pasted, setPasted] = useState('');
   const usable = row.acp && row.state === 'approved' && !row.refused && !!row.found_path;
 
   useEffect(() => {
@@ -133,7 +142,7 @@ export function AcpLogin({ t, core, row }: { t: T; core: CoreClient; row: AcpRow
   const showRow = active || (signedIn && (methods.length > 0 || !!check?.can_logout)) || (signedOut && methods.length > 0);
 
   // Two segments are the two kinds; several of one kind take the names the agent reported.
-  const label = (m: AcpAuthMethod) => (methods.filter((x) => x.kind === m.kind).length > 1 ? m.name : t(m.kind === 'agent' ? 'acpLogin.agent' : 'acpLogin.terminal'));
+  const label = (m: AcpAuthMethod) => (row.name === PINNED_ACP && m.id === 'oauth-personal' ? t('acpLogin.google') : methods.filter((x) => x.kind === m.kind).length > 1 ? m.name : t(m.kind === 'agent' ? 'acpLogin.agent' : 'acpLogin.terminal'));
   const chosen = methods.find((m) => m.id === (active ? run?.method : pick)) ?? methods[0];
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
@@ -144,6 +153,7 @@ export function AcpLogin({ t, core, row }: { t: T; core: CoreClient; row: AcpRow
       await work();
     } catch (e) {
       if (rawError(e).includes(BUSY)) setError(t('acpLogin.checkFailed'));
+      else if (rawError(e).includes(BAD_PASTE)) setError(t('acpLogin.badPaste'));
       else (setError(plainError(t, e)), setDetails(rawError(e)));
     } finally {
       setBusy(false);
@@ -162,12 +172,19 @@ export function AcpLogin({ t, core, row }: { t: T; core: CoreClient; row: AcpRow
         setNote(t('agents.sheet.loginOpened', { tab: started.session.label }));
         return followTab(core, row, started.session.id);
       }
+      toOpen.add(started.state.attempt);
       attach(core, row, started.state);
     });
+  // The field is emptied whatever the core answers: the address holds a sign-in code.
+  const send = () => {
+    const url = pasted.trim();
+    setPasted('');
+    return act(async () => update(row.name, { run: await core.acpSignInState(run!.attempt, url) }));
+  };
   const copy = (link: string) => {
     void copyText(link).then((ok) => (setCopied(ok), setTimeout(() => setCopied(null), COPIED_MS)));
   };
-  const failed = run?.phase === 'failed' ? t(run.reason === 'timed_out' ? 'acpLogin.timedOut' : run.reason === 'bad_link' ? 'acpLogin.badLink' : 'acpLogin.failed') : '';
+  const failed = run?.phase === 'failed' ? t(run.reason === 'timed_out' ? 'acpLogin.timedOut' : run.reason === 'bad_link' ? 'acpLogin.badLink' : run.reason === 'code_rejected' ? 'acpLogin.pasteRejected' : 'acpLogin.failed') : '';
   const line = error || failed || (stale && !active ? t('acpLogin.checkFailed') : '');
   if (!showRow && !line) return null;
 
@@ -200,9 +217,14 @@ export function AcpLogin({ t, core, row }: { t: T; core: CoreClient; row: AcpRow
           ) : active ? (
             <>
               {run?.link && (
-                <button type="button" className="btn" onClick={() => copy(run.link!)}>
-                  {t(copied === null ? 'settings.accounts.copyLink' : copied ? 'providersFailed.copied' : 'about.copyFailed')}
-                </button>
+                <>
+                  <button type="button" className="btn" onClick={() => void openExternal(run.link!).catch(() => {})}>
+                    {t('acpLogin.open')}
+                  </button>
+                  <button type="button" className="btn" onClick={() => copy(run.link!)}>
+                    {t(copied === null ? 'settings.accounts.copyLink' : copied ? 'providersFailed.copied' : 'about.copyFailed')}
+                  </button>
+                </>
               )}
               <button type="button" className="btn" disabled={busy} onClick={() => void act(() => core.acpSignInCancel(run!.attempt))}>
                 {t('providers.cancel')}
@@ -222,8 +244,18 @@ export function AcpLogin({ t, core, row }: { t: T; core: CoreClient; row: AcpRow
       )}
       {active && (
         <div className="prv-note" role="status" data-field="acp-note">
-          {t('acpLogin.waiting')}
+          {t(run?.paste ? 'acpLogin.waitingGoogle' : 'acpLogin.waiting')}
         </div>
+      )}
+      {active && run?.paste && (
+        <Ln k={t('acpLogin.paste')} sp>
+          <input {...PLAIN} className="prv-inp mono w" aria-label={t('acpLogin.paste')} placeholder="http://127.0.0.1:…" value={pasted} onChange={(e) => setPasted(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && pasted.trim() && void send()} />
+          <span className="prv-end">
+            <button type="button" className="btn" disabled={busy || !pasted.trim()} onClick={() => void send()}>
+              {t('acpLogin.send')}
+            </button>
+          </span>
+        </Ln>
       )}
       {note && !signedIn && (
         <p role="status" className="prv-note">

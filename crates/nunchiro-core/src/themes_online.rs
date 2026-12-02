@@ -12,9 +12,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::OpenOptions,
     io::Read,
-    os::unix::fs::OpenOptionsExt,
+    os::unix::{fs::OpenOptionsExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
@@ -101,17 +101,15 @@ impl Client {
     pub fn url(&self, path: &str) -> String {
         format!("{}{path}", self.origin)
     }
-    /// The body of a 200 answer at most `cap` bytes long. Any other status (3xx included, never followed), a larger
-    /// body, a connect failure or the deadline is an error. `path` must already be percent-encoded.
-    pub fn get(&self, path: &str, cap: usize) -> Result<Vec<u8>, String> {
+    fn curl_command(&self, max_bytes: u64) -> Command {
         let proto = if self.origin.starts_with("https://") {
             "=https"
         } else {
             "=http"
         };
-        let mut child = crate::process::command(CURL)
-            // `-q` first: no ~/.curlrc can add options.
-            .arg("-q")
+        let mut cmd = crate::process::command(CURL);
+        // `-q` first: no ~/.curlrc can add options.
+        cmd.arg("-q")
             .args([
                 "--proto",
                 proto,
@@ -124,13 +122,31 @@ impl Client {
             .arg("--max-time")
             .arg(format!("{:.3}", self.total.as_secs_f64()))
             .arg("--max-filesize")
-            .arg(cap.to_string())
+            .arg(max_bytes.to_string())
             .args(["--write-out", "%{stderr}\nstatus=%{http_code}\n"])
-            .arg(self.url(path))
             .env_clear()
             .stdin(Stdio::null())
+            .stderr(Stdio::piped());
+        cmd
+    }
+    /// Spawns a file download in its own process group (`-o dest`) with the same fixed curl policy as `get`.
+    pub fn spawn_download(&self, path: &str, max_bytes: u64, dest: &Path) -> Result<Child, String> {
+        self.curl_command(max_bytes)
+            .arg("-o")
+            .arg(dest)
+            .arg(self.url(path))
+            .stdout(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .map_err(|e| format!("could not run curl: {e}"))
+    }
+    /// The body of a 200 answer at most `cap` bytes long. Any other status (3xx included, never followed), a larger
+    /// body, a connect failure or the deadline is an error. `path` must already be percent-encoded.
+    pub fn get(&self, path: &str, cap: usize) -> Result<Vec<u8>, String> {
+        let mut child = self
+            .curl_command(cap as u64)
+            .arg(self.url(path))
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("could not run curl: {e}"))?;
         let mut guard = Reap(Some(child.id()));

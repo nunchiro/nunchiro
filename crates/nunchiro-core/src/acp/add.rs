@@ -6,13 +6,13 @@
 //! `authenticate` by a method it reported, or to `logout`. Behaviour after T3 Code's `provider-acp-registry` `auth.ts`; the
 //! agent keeps its own login, and Nunchiro stores no token and reads no credential.
 use super::{
-    antigravity,
+    antigravity, antigravity_runtime,
     config::{self, Entry},
     probe,
 };
 use crate::{
     account_signin::{self, Phase, Reason},
-    api::{AgentKind, Reply, Response, StartSession},
+    api::{AgentKind, Reply, Response, SessionState, StartSession},
     approval::{self, State},
     sessions::Sessions,
     store,
@@ -127,17 +127,70 @@ pub(crate) fn add(home: &Path, mut entry: Entry) -> Response {
     })
 }
 
+fn has_live_session(registry: &Mutex<Sessions>, name: &str) -> Result<bool, String> {
+    let mut sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?;
+    let Ok(Reply::Snapshot { sessions, .. }) = sessions.handle(crate::api::Request::Snapshot)
+    else {
+        return Ok(false);
+    };
+    Ok(sessions.iter().any(|s| {
+        s.state == SessionState::Running
+            && s.kind == AgentKind::Acp
+            && s.acp_agent.as_deref() == Some(name)
+    }))
+}
+
+fn has_live_attempt(name: &str) -> bool {
+    with(|all| {
+        all.values()
+            .any(|a| a.ended.is_none() && a.state.name == name)
+    })
+    .unwrap_or(true)
+}
+
 /// 제거: takes `name` out of `agents.toml` and revokes its grant, so the same content added back asks again. A session
-/// already running is left alone. The grant goes first: a failure in between leaves an entry that needs approval, never a
-/// grant waiting for the entry to come back.
-pub(crate) fn remove(home: &Path, name: &str) -> Result<(), String> {
+/// already running is left alone, except a managed Antigravity runtime entry, which is refused while a session, sign-in
+/// or install is live and deletes `providers/antigravity/runtime/` (keeping `providers/antigravity/profile/`).
+/// The grant goes first: a failure in between leaves an entry that needs approval, never a grant waiting for the entry
+/// to come back.
+pub(crate) fn remove(registry: &Mutex<Sessions>, home: &Path, name: &str) -> Result<(), String> {
     let _write = WRITE.lock().map_err(|_| "agents.toml is busy")?;
+    let existing = config::load(home)
+        .ok()
+        .and_then(|all| all.into_iter().find(|e| e.name == name));
+    let managed = existing
+        .as_ref()
+        .is_some_and(|e| antigravity_runtime::is_in_runtime(home, &e.command));
+    if managed {
+        if has_live_session(registry, name)? {
+            return Err(
+                "stop running Antigravity sessions before removing the Antigravity runtime".into(),
+            );
+        }
+        if has_live_attempt(name) {
+            return Err(
+                "finish or cancel Antigravity sign-in before removing the Antigravity runtime"
+                    .into(),
+            );
+        }
+    }
+    if (managed || name == antigravity::NAME)
+        && crate::agent_update::is_running(crate::agent_update::Tool::AntigravityRuntime)
+    {
+        return Err("cancel the Antigravity runtime install before removing Antigravity".into());
+    }
     let mut approvals = approval::store::load(home)?;
     if approvals.find(approval::SubjectKind::Agent, name).is_some() {
         approvals.remove(approval::SubjectKind::Agent, name);
         approvals.save(home)?;
     }
-    rewrite(home, name, None)
+    rewrite(home, name, None)?;
+    if managed {
+        antigravity_runtime::remove_runtime(home)?;
+    }
+    Ok(())
 }
 
 /// Replaces (or with `None` drops) the one `[[agent]]` table called `name`; every other table and comment stays. The caller
@@ -348,6 +401,7 @@ pub(crate) fn sign_in(
     project: Option<&Path>,
 ) -> Response {
     let view = approved(home, name)?;
+    antigravity_runtime::verify_command(home, &view.entry.command)?;
     let check = check_when_free(home, &view.entry)?;
     let Some(chosen) = check.auth_methods.iter().find(|m| m.id == method) else {
         return Err("the agent no longer reports this sign-in method".into());
@@ -473,7 +527,15 @@ fn authenticate(home: &Path, key: &str, entry: &Entry, path: &Path, method: &str
         return failed;
     };
     let record = account_signin::record(home, run.pid()); // a crashed core's agent goes at the next start
-    let end = converse(key, &mut run, &folder, method, google.as_ref());
+    let end = converse(
+        home,
+        &entry.name,
+        key,
+        &mut run,
+        &folder,
+        method,
+        google.as_ref(),
+    );
     drop(run);
     if let Some(record) = record {
         record.remove();
@@ -536,6 +598,7 @@ fn sign_in_run(
     folder: &probe::Folder,
     google: Option<&Google>,
 ) -> Result<probe::Run, String> {
+    antigravity_runtime::verify_command(home, &entry.command)?;
     if let Some(google) = google {
         account_signin::prepare_helper(&google.helper).map_err(|e| e.to_string())?;
         antigravity::choose_oauth(home, path)?;
@@ -545,6 +608,8 @@ fn sign_in_run(
 }
 
 fn converse(
+    home: &Path,
+    agent: &str,
     key: &str,
     run: &mut probe::Run,
     folder: &probe::Folder,
@@ -629,6 +694,9 @@ fn converse(
                     && message["result"]["sessionId"]
                         .as_str()
                         .is_some_and(|s| !s.is_empty());
+                if opened && message["result"]["configOptions"].is_array() {
+                    super::remember_options(home, agent, &message["result"]["configOptions"]);
+                }
                 return if opened {
                     (Phase::SignedIn, None)
                 } else {
@@ -705,6 +773,7 @@ impl Drop for SignOutSlot {
 /// Asks the agent to `logout`, only when it advertises that. It runs confined and off the lock, like the check.
 pub(crate) fn sign_out(home: &Path, name: &str) -> Response {
     let entry = approved(home, name)?.entry;
+    antigravity_runtime::verify_command(home, &entry.command)?;
     let slot = SignOutSlot::take(name)?; // first, so it is given back after the run below is killed
     let path =
         super::found(&entry.command).ok_or_else(|| format!("{} was not found", entry.command))?;

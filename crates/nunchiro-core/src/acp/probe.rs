@@ -21,6 +21,9 @@ use std::{
 
 /// The handshake's total time, spawn included.
 const CAP: Duration = Duration::from_secs(5);
+/// Measured cold start of the bundled Antigravity runtime (1.4.1 macOS arm64) is ~3.3 s (warm ~1.2 s),
+/// which can exceed `CAP` under load; only that runtime gets this longer handshake limit.
+const RUNTIME_CAP: Duration = Duration::from_secs(30);
 /// One agent message at most (the client's own limit).
 const LINE_MAX: u64 = 1024 * 1024;
 const INITIALIZE: u64 = 0;
@@ -196,6 +199,9 @@ pub(crate) fn check(home: &Path, entry: &Entry) -> Result<Check, String> {
     if let Err(e) = super::config::validate(entry) {
         return Ok(refuse(e.replace("invalid agents.toml: ", "")));
     }
+    if let Err(e) = super::antigravity_runtime::verify_command(home, &entry.command) {
+        return Ok(refuse(e));
+    }
     let Some(path) = super::found(&entry.command) else {
         return Ok(refuse(format!("{} was not found", entry.command)));
     };
@@ -353,19 +359,24 @@ fn handshake(
     extra_env: Vec<(String, String)>,
     out: &mut Check,
 ) -> Result<(), String> {
+    let cap = if super::antigravity::is_runtime(path) {
+        RUNTIME_CAP
+    } else {
+        CAP
+    };
     let began = Instant::now();
     let mut agent = run_with(entry, path, folder, extra_env, None)?;
     // No file, terminal or elicitation is answered here. `auth.terminal` only asks the agent to list its terminal sign-in.
     agent.send(initialize(json!({"auth": {"terminal": true}})))?;
     let mut stage = "initialize";
     loop {
-        let left = CAP.saturating_sub(began.elapsed());
+        let left = cap.saturating_sub(began.elapsed());
         let message = match agent.messages.recv_timeout(left) {
             Ok(message) => message,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 return Err(format!(
                     "the agent did not answer {stage} within {} s",
-                    CAP.as_secs()
+                    cap.as_secs()
                 ));
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {

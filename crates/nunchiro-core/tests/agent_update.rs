@@ -583,6 +583,8 @@ fn update_ops_are_refused_to_a_session_and_a_remote_caller() {
     for request in [
         json!({"op":"agent_update_start","tool":"claude"}),
         json!({"op":"agent_update_cancel","tool":"claude"}),
+        json!({"op":"agent_update_start","tool":"antigravity_runtime"}),
+        json!({"op":"agent_update_cancel","tool":"antigravity_runtime"}),
         json!({"op":"agent_update_state"}),
     ] {
         assert_eq!(

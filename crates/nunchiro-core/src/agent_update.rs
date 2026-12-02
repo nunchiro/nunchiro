@@ -40,6 +40,7 @@ pub enum Tool {
     Cursor,
     Grok,
     Antigravity,
+    AntigravityRuntime,
 }
 
 /// The install an update command belongs to, proved from the binary's real path.
@@ -161,6 +162,9 @@ pub struct Row {
     pub command: Option<String>,
     /// Tools naming the same installer must not update at once (`start` refuses the second); `None`: the tool updates itself.
     pub installer: Option<String>,
+    /// Pinned download size in bytes for a managed runtime row; absent for CLI rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
     pub run: Option<View>,
 }
 
@@ -173,6 +177,12 @@ pub struct View {
     pub text: String,
     pub reason: Option<Reason>,
     pub code: Option<i32>,
+    /// Bytes downloaded so far (managed runtime install only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_bytes: Option<u64>,
+    /// Expected total bytes (managed runtime install only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
 }
 
 /// A finished update that worked or was cancelled has no run: the row is back on its version.
@@ -257,7 +267,12 @@ pub(crate) fn running() -> usize {
     with(|s| s.runs.values().filter(|r| !r.ended).count()).unwrap_or(1)
 }
 
-/// The core is stopping: every update's group goes now.
+/// Whether `tool` has an update or runtime install currently running.
+pub(crate) fn is_running(tool: Tool) -> bool {
+    with(|s| s.runs.get(&tool).is_some_and(|r| !r.ended)).unwrap_or(true)
+}
+
+/// The core is stopping: every update's group goes now, and live jobs finish cleaning up.
 pub(crate) fn stop_all() {
     let _ = with(|s| {
         for run in s.runs.values_mut() {
@@ -267,6 +282,10 @@ pub(crate) fn stop_all() {
             }
         }
     });
+    let until = Instant::now() + POLL * 20;
+    while running() > 0 && Instant::now() < until {
+        thread::sleep(POLL);
+    }
 }
 
 /// Owner and window only: `check_agent`, the remote list and the browser role refuse these before this runs.
@@ -282,19 +301,23 @@ pub(crate) fn handle(home: &Path, request: Request) -> Response {
             run.cancel = true;
             Ok(Reply::Ack)
         })?,
-        Request::AgentUpdateState => state(),
+        Request::AgentUpdateState => state(home),
         _ => Err("not an update request".into()),
     }
 }
 
-fn state() -> Response {
+fn state(home: &Path) -> Response {
+    let runtime_asset = crate::acp::antigravity_runtime::current_asset();
+    let runtime_installed = runtime_asset
+        .as_ref()
+        .and_then(|_| crate::acp::antigravity_runtime::installed_info(home));
     with(|s| {
         if !s.reading && s.read_at.is_none_or(|t| t.elapsed() >= READ_EVERY) {
             s.reading = true;
             s.stale = false;
             thread::spawn(read_all);
         }
-        let rows = TABLE
+        let mut rows: Vec<Row> = TABLE
             .iter()
             .filter_map(|e| {
                 let info = s.info.get(&e.tool)?;
@@ -307,10 +330,31 @@ fn state() -> Response {
                     can_update: info.can_update,
                     command: info.command.clone(),
                     installer: info.installer.clone(),
+                    size_bytes: None,
                     run: s.runs.get(&e.tool).map(|r| r.view.clone()),
                 })
             })
             .collect();
+        if let Some(asset) = runtime_asset {
+            rows.push(Row {
+                tool: Tool::AntigravityRuntime,
+                path: runtime_installed
+                    .as_ref()
+                    .map(|(p, _)| p.clone())
+                    .unwrap_or_default(),
+                installed: runtime_installed.map(|(_, v)| v),
+                latest: Some(crate::acp::antigravity_runtime::VERSION.into()),
+                newer: false,
+                can_update: true,
+                command: None,
+                installer: None,
+                size_bytes: Some(asset.archive_bytes),
+                run: s
+                    .runs
+                    .get(&Tool::AntigravityRuntime)
+                    .map(|r| r.view.clone()),
+            });
+        }
         Reply::AgentUpdates {
             rows,
             checked: s.read_at.is_some() || s.stale,
@@ -458,6 +502,9 @@ fn program(e: &Entry, found: &Path) -> Option<PathBuf> {
 }
 
 fn start(home: &Path, tool: Tool) -> Response {
+    if tool == Tool::AntigravityRuntime {
+        return start_antigravity_runtime(home);
+    }
     let e = entry(tool);
     let update = e
         .update
@@ -484,6 +531,8 @@ fn start(home: &Path, tool: Tool) -> Response {
                     text: String::new(),
                     reason: None,
                     code: None,
+                    done_bytes: None,
+                    total_bytes: None,
                 },
                 group: None,
                 cancel: false,
@@ -496,6 +545,118 @@ fn start(home: &Path, tool: Tool) -> Response {
     let args = update.args;
     thread::spawn(move || run(&home, tool, &found, &program, args));
     Ok(Reply::Ack)
+}
+
+fn start_antigravity_runtime(home: &Path) -> Response {
+    let asset = crate::acp::antigravity_runtime::precheck(home)?;
+    let home = fs::canonicalize(home).map_err(|e| e.to_string())?;
+    with(|s| {
+        if s.runs
+            .get(&Tool::AntigravityRuntime)
+            .is_some_and(|r| !r.ended)
+        {
+            return Err("Antigravity runtime install is already running".to_string());
+        }
+        s.runs.insert(
+            Tool::AntigravityRuntime,
+            Run {
+                view: View {
+                    phase: Phase::Running,
+                    text: "Downloading Antigravity runtime".into(),
+                    reason: None,
+                    code: None,
+                    done_bytes: Some(0),
+                    total_bytes: Some(asset.archive_bytes),
+                },
+                group: None,
+                cancel: false,
+                ended: false,
+                npm: false,
+            },
+        );
+        Ok(())
+    })??;
+    thread::spawn(move || run_antigravity_runtime(&home));
+    Ok(Reply::Ack)
+}
+
+struct RuntimeHooks;
+impl crate::acp::antigravity_runtime::Hooks for RuntimeHooks {
+    fn cancelled(&self) -> bool {
+        with(|s| {
+            s.runs
+                .get(&Tool::AntigravityRuntime)
+                .is_none_or(|r| r.cancel)
+        })
+        .unwrap_or(true)
+    }
+    fn set_group(&self, group: Option<i32>) {
+        let _ = with(|s| {
+            if let Some(run) = s.runs.get_mut(&Tool::AntigravityRuntime) {
+                run.group = group;
+                if let Some(pgid) = group
+                    && run.cancel
+                {
+                    unsafe { libc::killpg(pgid, libc::SIGKILL) };
+                }
+            }
+        });
+    }
+    fn progress(&self, done: Option<u64>, total: Option<u64>, text: &str) {
+        let text: String = text
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_TEXT)
+            .collect();
+        let _ = with(|s| {
+            if let Some(run) = s.runs.get_mut(&Tool::AntigravityRuntime) {
+                run.view.done_bytes = done;
+                run.view.total_bytes = total;
+                run.view.text = text;
+            }
+        });
+    }
+}
+
+struct FinishRuntime(crate::acp::antigravity_runtime::Outcome);
+impl Drop for FinishRuntime {
+    fn drop(&mut self) {
+        use crate::acp::antigravity_runtime::Outcome;
+        let _ = with(|s| {
+            s.stale = true;
+            s.read_at = None;
+            let (reason, text) = match &self.0 {
+                Outcome::Installed | Outcome::Cancelled => {
+                    s.runs.remove(&Tool::AntigravityRuntime);
+                    return;
+                }
+                Outcome::TimedOut => (
+                    Some(Reason::TimedOut),
+                    "Antigravity runtime install timed out".to_string(),
+                ),
+                Outcome::Failed(msg) => (Some(Reason::StartFailed), msg.clone()),
+            };
+            if let Some(run) = s.runs.get_mut(&Tool::AntigravityRuntime) {
+                run.group = None;
+                run.view = View {
+                    phase: Phase::Failed,
+                    text,
+                    reason,
+                    code: None,
+                    done_bytes: None,
+                    total_bytes: None,
+                };
+                run.ended = true;
+            }
+        });
+    }
+}
+
+fn run_antigravity_runtime(home: &Path) {
+    let mut finish = FinishRuntime(crate::acp::antigravity_runtime::Outcome::Failed(
+        "Antigravity runtime install failed".into(),
+    ));
+    finish.0 = crate::acp::antigravity_runtime::install(home, &RuntimeHooks);
 }
 
 enum End {
@@ -538,6 +699,8 @@ fn run(home: &Path, tool: Tool, found: &Path, program: &Path, args: &[&str]) {
                 text,
                 reason,
                 code,
+                done_bytes: None,
+                total_bytes: None,
             };
             run.ended = true;
         }

@@ -25,6 +25,9 @@ Exit 0 pass, 1 a ratchet failed, 2 usage or no such base commit.
    changed, and nothing else changed outside the version files and changelog.d/. Every other change adds its line as
    changelog.d/<slug>.md, so open pull requests no longer conflict on the same lines under "## Next". changelog.d/ holds
    only README.md, .gitkeep and top-level lowercase <slug>.md files: the fold skips any other name.
+Not a failure: a "near limit" line for each source file the change touches (git diff against BASE_REF) within
+40 lines of its cap, and each function in such a file within 5 lines of the 100-line limit, so a change
+sees the ratchet before main moves under it.
 Self-test (no repository needed): python3 -B .github/scripts/ratchets.py --self-test
 """
 import importlib.util, io, re, subprocess, sys, tarfile, tempfile
@@ -35,6 +38,7 @@ RAW, SIZES = "scripts/raw-literals.baseline", "scripts/file-sizes.baseline"
 FNS, FN_LIMIT = "scripts/fn-sizes.baseline", 100  # scripts/fn-sizes.py
 DEADLINES = "scripts/test-deadlines.baseline"  # scripts/test-deadlines.py
 LIMIT = 2000  # scripts/file-size-ratchet.sh
+NEAR_FILE, NEAR_FN = 40, 5  # headroom that earns a "near limit" line
 # what a version pull request changes besides CHANGELOG.md and the folded fragments (as Version 0.1.1 did)
 VERSION_FILES = {"Cargo.toml", "Cargo.lock", "app/src-tauri/Cargo.toml", "app/src-tauri/Cargo.lock",
                  "app/src-tauri/tauri.conf.json"}
@@ -111,7 +115,20 @@ def fn_verdicts(listed, base_fns, head_fns, listed_head, head_all=None):
     return bad
 
 
+def near_limit(touched, files, fns):
+    """The non-failing headroom lines: `files` maps path -> (lines, cap), `fns` maps `path::name` -> code lines; only
+    paths in `touched` count, and only ones still within their cap (over it is a failure, reported elsewhere)."""
+    out = [f"near limit: {p}: {n} lines, cap {cap}" for p, (n, cap) in sorted(files.items())
+           if p in touched and cap - NEAR_FILE <= n <= cap]
+    out += [f"near limit: function {k}: {n} code lines, limit {FN_LIMIT}" for k, n in sorted(fns.items())
+            if k.rsplit("::", 1)[0] in touched and FN_LIMIT - NEAR_FN <= n <= FN_LIMIT]
+    return out
+
+
 def self_test():
+    near = near_limit({"a.rs", "b.rs"}, {"a.rs": (1960, 2000), "b.rs": (1959, 2000), "c.rs": (1999, 2000), "d.rs": (2001, 2000)},
+                      {"a.rs::f": 95, "a.rs::g": 94, "a.rs::h": 101, "c.rs::f": 100})
+    assert near == ["near limit: a.rs: 1960 lines, cap 2000", "near limit: function a.rs::f: 95 code lines, limit 100"], near
     base = {"big.rs::serve": 300, "big.rs::other": 150}
     listed = dict(base)
     # moved, same size, baseline entry moved too: passes
@@ -167,7 +184,7 @@ def main():
     if len(sys.argv) != 2:
         print(__doc__.split("\n\n")[0], file=sys.stderr)
         return 2
-    ref, bad = sys.argv[1], []
+    ref, bad, near_files, head_all = sys.argv[1], [], {}, None
     if subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"], capture_output=True).returncode:
         print(f"ratchets: no base commit {ref} (fetch it: the checkout needs fetch-depth 0)", file=sys.stderr)
         return 2
@@ -204,6 +221,7 @@ def main():
         for p in subprocess.run(["git", "ls-files"], capture_output=True, text=True, check=True).stdout.splitlines():
             if source(p):
                 cap = max(listed.get(p, LIMIT), size(base / p))
+                near_files[p] = (size(Path(p)), cap)
                 if size(Path(p)) > cap:
                     bad.append(f"file size: {p}: {size(Path(p))} lines, allowed {cap}")
         bad += [f"{SIZES} raised {p}: to {n}, allowed {max(listed.get(p, 0), size(base / p))}"
@@ -245,6 +263,10 @@ def main():
                            f"tests, allowed {allowed}; rose in: {', '.join(rose)}")
             if total(read(DEADLINES)) > allowed:
                 bad.append(f"{DEADLINES} raised to {total(read(DEADLINES))}, allowed {allowed}")
+        touched = set(subprocess.run(["git", "diff", "--name-only", ref], capture_output=True, text=True,
+                                     check=True).stdout.splitlines())
+    for n in near_limit(touched, near_files, head_all or {}):
+        print(f"ratchets: {n}")
     for b in bad:
         print(f"ratchets: {b}", file=sys.stderr)
     if bad:

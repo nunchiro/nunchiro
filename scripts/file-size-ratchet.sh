@@ -3,7 +3,9 @@
 # scripts/file-sizes.baseline may shrink, never grow, and an unlisted one may not pass 2,000 lines. "Source" and
 # "lines" are the scorecard judge's own (scripts/measure/scorecard.py SOURCE/NOT_SOURCE over `git ls-files`, wc -l),
 # so moving tests to a sibling tests.rs counts the way the judge counts it. Peer: Orca's max-lines baseline.
-# The CI lint job checks the same rule (.github/scripts/ratchets.py). Exit 0 pass, 1 a file grew or is new, 2 usage.
+# The CI lint job checks the same rule (.github/scripts/ratchets.py): a listed file may also stay at origin/main's own
+# count when main is already over its baseline (it got there before the gate; that is main's own fix), so this script
+# and the CI gate agree. Without an origin/main the baseline alone judges. Exit 0 pass, 1 a file grew or is new, 2 usage.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 base=$root/scripts/file-sizes.baseline
@@ -19,6 +21,11 @@ for line in open(sys.argv[1]):
     if line.strip() and not line.startswith("#"):
         n, p = line.split(None, 1)
         base[p.strip()] = int(n)
+def main_count(p):  # origin/main's own count of p, 0 when there is no origin/main or no such file there
+    r = subprocess.run(["git", "show", "origin/main:" + p], capture_output=True)
+    return r.stdout.count(b"\n") if r.returncode == 0 else 0
+
+
 files = subprocess.run(["git", "ls-files", "-z"], capture_output=True, check=True).stdout.decode().split("\0")
 bad, lower = [], []
 for p in files:
@@ -31,7 +38,11 @@ for p in files:
         continue
     if p in base:
         if n > base[p]:
-            bad.append(f"{p}: grew from {base[p]} to {n} lines")
+            on_main = main_count(p)
+            if n <= on_main:
+                print(f"file-size ratchet: {p}: {n} lines, over its baseline {base[p]} as on origin/main ({on_main}): split it")
+            else:
+                bad.append(f"{p}: grew from {base[p]} to {n} lines" + (f" (origin/main has {on_main})" if on_main > base[p] else ""))
         elif n < base[p]:
             lower.append(f"{p}: {n} (baseline {base[p]})")
     elif n > LIMIT:

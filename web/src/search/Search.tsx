@@ -33,7 +33,7 @@ type Result = Found | { error: string; plain?: string } | { over: true } | null;
 type Ask = { root: string; query: string; machine?: string };
 
 const bytes = (s: string) => new TextEncoder().encode(s).length;
-const same = (a: Ask | null, b: Ask | null) => !!a && !!b && a.root === b.root && a.query === b.query;
+const same = (a: Ask | null, b: Ask | null) => !!a && !!b && a.root === b.root && a.machine === b.machine && a.query === b.query;
 
 /** One file's hits in the order the core sent them. */
 function groups(matches: Match[]) {
@@ -100,6 +100,9 @@ export function Search({
   const flight = useRef(false);
   const rootRef = useRef(root);
   rootRef.current = root;
+  // Read when a query runs, as the root: the machine of the session it runs on.
+  const machineRef = useRef(session?.machine);
+  machineRef.current = session?.machine;
 
   const send = () => {
     const ask = want.current;
@@ -133,9 +136,9 @@ export function Search({
     if (bytes(q) > MAX_BYTES) {
       want.current = null;
       setBusy(false);
-      return setShown({ ask: { root: r, query: q }, result: { over: true } });
+      return setShown({ ask: { root: r, query: q, machine: machineRef.current }, result: { over: true } });
     }
-    want.current = { root: r, query: q, machine: session?.machine };
+    want.current = { root: r, query: q, machine: machineRef.current };
     setBusy(true); // also while it waits behind a reply still out
     send();
   };
@@ -156,7 +159,7 @@ export function Search({
     if (autoFocus && scope === 'files') input.current?.focus();
   }, [autoFocus, scope]);
 
-  const result = shown && shown.ask.root === root ? shown.result : null;
+  const result = shown && shown.ask.root === root && shown.ask.machine === session?.machine ? shown.result : null;
   const matches = result && 'matches' in result ? result.matches : [];
   const files = groups(matches);
   const flat = files.flatMap(([, ms]) => ms);

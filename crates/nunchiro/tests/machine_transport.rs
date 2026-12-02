@@ -985,6 +985,7 @@ fn merged_chat_files_and_approvals_remain_local_owner_only() {
         json!({"op":"files_list","root":"data","path":""}),
         json!({"op":"file_read","root":"data","path":"images/example.png"}),
         json!({"op":"files_search","root":"data","query":"example"}),
+        json!({"op":"file_write","root":"data","path":"images/example.png","text":"x","hash":"0".repeat(64)}),
         json!({"op":"approval_status","name":"example"}),
         json!({"op":"approval_grant","name":"example","level":"read","hash":"0".repeat(64)}),
     ] {
@@ -1087,6 +1088,10 @@ fn remote_file_write_saves_inside_the_session_folder_only() {
     fs::write(p.project.join(".nunchiro/playbook.toml"), "x = 1\n").unwrap();
     fs::create_dir(p.project.join(".git")).unwrap();
     fs::write(p.project.join(".git/config"), "[core]\n").unwrap();
+    // Links inside the folder that lead to Nunchiro's own files or to .git: refused by their real path on the other Mac.
+    std::os::unix::fs::symlink(".nunchiro/playbook.toml", p.project.join("safe.toml")).unwrap();
+    std::os::unix::fs::symlink(".nunchiro", p.project.join("cfg")).unwrap();
+    std::os::unix::fs::symlink(".git/config", p.project.join("gitcfg")).unwrap();
 
     let read = p
         .call(None, json!({"op":"file_read","root":id,"path":"notes.txt"}))
@@ -1119,6 +1124,9 @@ fn remote_file_write_saves_inside_the_session_folder_only() {
         (absolute, "path not allowed|outside root"),
         ("leak", "path not allowed|outside root"),
         (".git/config", "path not allowed|outside root"),
+        ("safe.toml", "path not allowed"),
+        ("cfg/playbook.toml", "path not allowed"),
+        ("gitcfg", "path not allowed"),
         (
             ".nunchiro/playbook.toml",
             "remote forwarding is not permitted",
@@ -1138,6 +1146,25 @@ fn remote_file_write_saves_inside_the_session_folder_only() {
             refusal.split('|').any(|r| error.contains(r)),
             "{path}: {error}"
         );
+    }
+    // The other Mac refuses its Nunchiro files itself, also for a write that never passed this Mac's check; the hash is
+    // the file's own, so only the path check can refuse it.
+    let policy = p
+        .call(
+            None,
+            json!({"op":"file_read","root":id,"path":".nunchiro/playbook.toml"}),
+        )
+        .unwrap()["hash"]
+        .clone();
+    for path in [".nunchiro/playbook.toml", "safe.toml", "cfg/playbook.toml"] {
+        let error = p
+            .remote
+            .call(
+                None,
+                json!({"op":"file_write","root":id,"path":path,"text":"x","hash":policy}),
+            )
+            .unwrap_err();
+        assert_eq!(error, "path not allowed", "{path}");
     }
     let error = p
         .call(

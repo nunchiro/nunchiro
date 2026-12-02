@@ -161,6 +161,8 @@ export function FileView({ core, file, cwd, machine, visible, jump }: Props) {
     setSaveError(null);
     try {
       const c = await writeFile(core, file.root, file.path, text, cur.hash, machine);
+      // The saved reply is the newest read: a check still out (an SSH round trip) read the old text and must not count.
+      seq.current.done = ++seq.current.next;
       setShown(c);
       setNext(null);
       setDraft(null);

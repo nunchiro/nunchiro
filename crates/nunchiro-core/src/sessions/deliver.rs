@@ -114,11 +114,12 @@ impl Sessions {
                 None
             };
             // v1a-24 r4: output that arrived after this pass's read is unread; the next pass decides on it. What is
-            // left is the time from this check to the write below (no screen work between).
+            // left is the time from this check to the write below (no screen work between). So is a screen that just
+            // changed and reads as a dialog outside the agent's prompt region (`shown_settling`).
             let unread = entry
                 .pty
                 .as_ref()
-                .is_some_and(|pty| pty.end() != entry.observer.output_offset);
+                .is_some_and(|pty| pty.end() != offset || shown_settling(entry));
             if live
                 && dropped.is_none()
                 && (entry.observer.behind
@@ -1081,6 +1082,15 @@ pub(super) const DIRECT_QUIET: std::time::Duration = std::time::Duration::from_s
 // A step reads the screen only after the agent redrew it and then stayed quiet, never a stale frame. v1a-24 r3:
 // an echoed Enter waits for the same quiet.
 pub(super) const SWITCH_SETTLE: std::time::Duration = std::time::Duration::from_millis(100);
+/// The screen reads as a dialog that the agent's own prompt region does not show, and output changed it less than
+/// `SWITCH_SETTLE` ago (`Screen::unsettled`): not current for a delivery, so no text and no Enter is written. A dialog
+/// still being drawn over the old input box is whole by then and is a card; text the agent only shows is still
+/// there, and the send goes. shortcut: a screen that never stops drawing while it shows such text holds its sends
+/// that long.
+pub(super) fn shown_settling(entry: &Entry) -> bool {
+    let screen = &entry.observer.screen;
+    screen.unsettled(entry.meta.kind, SWITCH_SETTLE)
+}
 
 // v1a-15: the Enter goes this long after the pasted text at the latest, echoed or not.
 pub(super) const SETTLE: std::time::Duration = std::time::Duration::from_secs(3);

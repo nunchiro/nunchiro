@@ -52,6 +52,9 @@ pub struct Screen {
     read_cache: std::sync::OnceLock<Option<String>>,
     // W35 picker: `read_fast`'s slot (Claude's fast mode ↯), dropped with `text_cache`.
     fast_cache: std::sync::OnceLock<Option<Option<bool>>>,
+    // `shows_dialog`'s slot, dropped with `text_cache`; and when output last changed this screen (`unsettled`).
+    shows_cache: std::sync::OnceLock<bool>,
+    changed: std::time::Instant,
 }
 impl Screen {
     pub fn new(cols: usize, rows: usize) -> Self {
@@ -75,6 +78,8 @@ impl Screen {
             text_cache: std::sync::OnceLock::new(),
             read_cache: std::sync::OnceLock::new(),
             fast_cache: std::sync::OnceLock::new(),
+            shows_cache: std::sync::OnceLock::new(),
+            changed: std::time::Instant::now(),
         }
     }
     pub(crate) fn drawn(&self) -> bool {
@@ -104,12 +109,17 @@ impl Screen {
         self.text_cache.take();
         self.read_cache.take();
         self.fast_cache.take();
+        self.shows_cache.take();
         self
     }
     pub fn feed(&mut self, bytes: &[u8]) {
         self.text_cache.take();
         self.read_cache.take();
         self.fast_cache.take();
+        self.shows_cache.take();
+        if !bytes.is_empty() {
+            self.changed = std::time::Instant::now();
+        }
         for &b in bytes {
             if !self.utf8.is_empty() && !(0x80..=0xbf).contains(&b) {
                 self.utf8.clear();
@@ -212,11 +222,7 @@ impl Screen {
             ch
         };
         self.x += 1;
-        if ('\u{1100}'..='\u{115f}').contains(&ch)
-            || ('\u{2e80}'..='\u{a4cf}').contains(&ch)
-            || ('\u{ac00}'..='\u{d7a3}').contains(&ch)
-            || ch as u32 >= 0x1f000
-        {
+        if wide(ch) {
             if self.x < self.cols {
                 self.cells[self.y][self.x] = '\0';
             }
@@ -448,7 +454,38 @@ impl Screen {
         if kind == AgentKind::Shell {
             return None;
         }
-        let normalized = text
+        // A dialog is read only where the agent draws its own: in the conversation column (`conversation`), under
+        // the agent's input row when its box is up (`under_box`), and by the words of the prompt's own region
+        // (`prompt_region`). Text the agent only shows (a file in the side pane, a diff, tool output, a quoted
+        // prompt) is outside it, whatever it says.
+        let column = conversation(kind, text);
+        let text = column.as_deref().unwrap_or(text);
+        self.read(kind, text, under_box(kind, text))
+    }
+    /// The whole screen reads as a dialog that holds a prompt (a permission, a question, a start dialog), though
+    /// `detect_in` reads none in the agent's own region. That is text the agent only shows above its input box, or a
+    /// dialog still being drawn over the frame before it (Claude draws top down, the old box under it erased last).
+    /// The screen cannot tell the two apart, so it is no card.
+    fn shows_dialog(&self, kind: AgentKind) -> bool {
+        *self.shows_cache.get_or_init(|| {
+            let text = self.text();
+            kind != AgentKind::Shell
+                && self.detect_in(kind, &text).is_none()
+                && self.read(kind, &text, &text).is_some_and(|d| {
+                    matches!(d.kind, Kind::Permission | Kind::Question | Kind::Dialog)
+                })
+        })
+    }
+    /// Such a screen (`shows_dialog`) that output changed less than `settle` ago: not current for typing into it. A
+    /// dialog being drawn is whole once its output has stopped, and is a card then; text the agent only shows is
+    /// still there, and a send may go.
+    pub(crate) fn unsettled(&self, kind: AgentKind, settle: std::time::Duration) -> bool {
+        self.changed.elapsed() < settle && self.shows_dialog(kind)
+    }
+    /// What `text` (the rows a dialog may be in) reads as; `shown` is the whole conversation: the input box and a
+    /// start dialog are read from it.
+    fn read(&self, kind: AgentKind, shown: &str, text: &str) -> Option<Detection> {
+        let normalized = prompt_region(kind, text)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
@@ -500,9 +537,9 @@ impl Screen {
                     .any(|p| normalized.contains(p));
         // A start dialog only before the start is over, never over a permission prompt (an edit to a file holding its
         // words), and only as the last fallback: it never changes a question, a plan or a notice.
-        let boxed = self.note_box(kind, text);
+        let boxed = self.note_box(kind, shown);
         let start = (!permission && !boxed && !self.started())
-            .then(|| start_dialog(text))
+            .then(|| start_dialog(shown))
             .flatten();
         let plan = choices.len() >= 2 && plan_dialog(&normalized);
         // Look 1117 v13 N13-S3-4: Codex's rate-limit nudge only switches this session's model or keeps it (its "never show
@@ -614,6 +651,141 @@ impl Screen {
 pub(crate) fn plan_dialog(normalized: &str) -> bool {
     normalized.contains("claude has written up a plan")
         && normalized.contains("would you like to proceed?")
+}
+
+/// Two cells on the screen: East Asian wide characters and emoji, as `put` writes them.
+fn wide(ch: char) -> bool {
+    ('\u{1100}'..='\u{115f}').contains(&ch)
+        || ('\u{2e80}'..='\u{a4cf}').contains(&ch)
+        || ('\u{ac00}'..='\u{d7a3}').contains(&ch)
+        || ch as u32 >= 0x1f000
+}
+
+/// Claude Code can draw a side pane (a file, a diff) right of the conversation, behind a `│` bar. What the pane shows
+/// is a file's words, never the agent's dialog, so a dialog is read from the conversation column alone. That column
+/// ends where the rules of Claude's input box do: both of them (the row over its `❯` row and the first rule under
+/// it) are a rule from column 0, 20 or more `─`, with the bar right after it in the same column. Each row is cut at
+/// the bar it holds in that column; a row without the bar there (the status line under both columns) stays whole.
+/// The cut decides what a card says (a command's end right of it would be hidden), so nothing less cuts: one row of
+/// rule characters and a bar that the agent only shows does not, and neither does a box with an option row under it
+/// (an earlier prompt in the transcript, as `under_box` reads it). `None` then: the rows are read whole, as before.
+/// shortcut: with a dialog in place of the box there are no two rules, so a dialog beside the pane is read with the
+/// pane's words in its rows (a card, never a miss); and a pane whose bar is another character, or one that leaves a
+/// gap after the rule, is not cut (its rows above the input box are still no dialog, `under_box`). Read the joint
+/// here once a recorded frame of the pane exists.
+fn conversation(kind: AgentKind, text: &str) -> Option<String> {
+    const BAR: char = '\u{2502}';
+    if kind != AgentKind::Claude {
+        return None;
+    }
+    let barred = |l: &str| {
+        let run = l.chars().take_while(|c| *c == '\u{2500}').count();
+        (run >= 20 && l.chars().nth(run) == Some(BAR)).then_some(run)
+    };
+    let rows: Vec<&str> = text.split('\n').collect();
+    let input = rows
+        .iter()
+        .rposition(|l| l.starts_with('\u{276f}') && choice_row(l).is_none())?;
+    let bar = barred(rows[input.checked_sub(1)?])?;
+    let below = &rows[input + 1..];
+    let under = below.iter().find(|l| l.starts_with('\u{2500}'))?;
+    if barred(under) != Some(bar) || below.iter().any(|l| choice_row(l).is_some()) {
+        return None;
+    }
+    // The rule's row holds no wide character, so its bar's column is its character count; other rows may.
+    fn cut(l: &str, bar: usize) -> Option<&str> {
+        let mut column = 0;
+        for (at, c) in l.char_indices() {
+            if column >= bar {
+                return (column == bar && c == BAR).then(|| l[..at].trim_end());
+            }
+            column += 1 + usize::from(wide(c));
+        }
+        None
+    }
+    Some(
+        rows.iter()
+            .map(|l| cut(l, bar).unwrap_or(l))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+/// Codex's composer by its shape (Codex 0.161.0), in `rows` (the screen without its blank rows at the end): the `›`
+/// row at `at`, no numbered option; indented rows of its text; one blank row; then one or two indented footer rows
+/// to the end of the screen, the first `<model> <effort> · <cwd>`. Gives that first footer row. One reading for
+/// both that need it: `sessions::screen::composer` (where a send is typed) and `under_box` (what is no dialog). A
+/// `›` row of any other shape is a dialog's own: its text field, its notes row, its cursor.
+pub(crate) fn codex_box<'a>(rows: &[&'a str], at: usize) -> Option<&'a str> {
+    let below = rows.get(at + 1..)?;
+    let inner = below.iter().take_while(|r| r.starts_with("  ")).count();
+    let footer = below.get(inner + 1..)?;
+    (choice_row(rows[at]).is_none()
+        && below[inner].is_empty()
+        && (1..=2).contains(&footer.len())
+        && footer
+            .iter()
+            .all(|r| r.starts_with("  ") && !r.trim().is_empty())
+        && footer[0].contains(" \u{b7} "))
+    .then(|| footer[0])
+}
+
+/// A dialog takes the place of the agent's input box, at the bottom of the conversation. So with the box on the
+/// screen, the rows down to it are the transcript: text the agent only shows (a diff, tool output, a file, a quoted
+/// prompt), never a dialog, whatever its words. The input row is the last row from column 0 that starts with `❯`
+/// (Claude) or `›` (Codex) and is no numbered option, with no option row under it. It is the box only by its frame:
+/// Claude's right under the rule that opens its box; Codex's with its composer's shape (`codex_box`) and a path at
+/// the end of its footer row (`<model> <effort> · <cwd>`: a list's key hints are no path). The rows under it are
+/// what is read: from the rule that closes Claude's box (its footer, and anything drawn there), or all of them
+/// without that rule. Any other such row is a dialog's own (a cursor row, a question's text field or notes row) or
+/// an earlier prompt in the transcript: the whole text is read, as before, so a dialog is never missed.
+/// Codex draws some of its own lists over its composer, which stays (its rate-limit question, look 1117 v12): their
+/// cursor row is a numbered option from column 0, where Codex draws nothing it only shows (that is indented under
+/// its bullet). With such a row over the composer the whole text is read, as before.
+/// ponytail: Codex's draft rows under its `›` row are read with its footer (both are indented); find its blank row
+/// if a typed draft is ever read as a prompt.
+fn under_box(kind: AgentKind, text: &str) -> &str {
+    let mark = match kind {
+        AgentKind::Claude => '\u{276f}',
+        AgentKind::Codex => '\u{203a}',
+        _ => return text,
+    };
+    let mut rows = vec![];
+    let mut at = 0;
+    for line in text.split('\n') {
+        rows.push((at, line));
+        at += line.len() + 1;
+    }
+    let Some(input) = rows
+        .iter()
+        .rposition(|(_, l)| l.starts_with(mark) && choice_row(l).is_none())
+    else {
+        return text;
+    };
+    let framed = if kind == AgentKind::Claude {
+        input > 0 && rows[input - 1].1.starts_with("\u{2500}\u{2500}")
+    } else {
+        let lines: Vec<&str> = rows.iter().map(|(_, l)| *l).collect();
+        let end = lines.iter().rposition(|l| !l.trim().is_empty());
+        codex_box(&lines[..=end.unwrap_or(input)], input).is_some_and(|footer| {
+            let cwd = footer.rsplit(" \u{b7} ").next().unwrap_or_default();
+            cwd.trim_start().starts_with(['~', '/'])
+        })
+    };
+    let below = &rows[input + 1..];
+    let own_list = kind == AgentKind::Codex
+        && rows[..input].iter().any(|(_, l)| {
+            !l.starts_with(' ') && choice_row(l).is_some_and(|(_, _, marked)| marked)
+        });
+    if !framed || own_list || below.iter().any(|(_, l)| choice_row(l).is_some()) {
+        return text;
+    }
+    let closing = |l: &str| l.chars().count() >= 20 && l.chars().all(|c| c == '\u{2500}');
+    below
+        .iter()
+        .find(|(_, l)| closing(l))
+        .or(below.first())
+        .map_or("", |(at, _)| &text[*at..])
 }
 
 /// Ticket 991 B3/B4: Claude draws its prompt below a full-width rule; the transcript above it (the banner, earlier output,

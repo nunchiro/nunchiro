@@ -13,6 +13,7 @@ declare module '../index' {
     'home.group.quiet': true;
     'home.group.broken': true;
     'home.empty': true;
+    'home.empty.how': true;
     'home.mates.next': true;
     'home.mates.add': true;
     'home.mates.none': true;
@@ -50,6 +51,7 @@ export const en = {
   'home.group.quiet': 'Quiet',
   'home.group.broken': "Lead can't start",
   'home.empty': 'No projects yet.',
+  'home.empty.how': 'Add one from the sidebar and it shows here.',
   'home.mates.next': 'next {when}',
   'home.mates.add': 'Add an assistant…',
   'home.mates.none': 'No assistants yet.',

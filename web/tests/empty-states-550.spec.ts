@@ -6,7 +6,11 @@ import { openBoard } from './fixtures/board/coord';
 import { openChat, test as chatTest } from './fixtures/chat/harness';
 import { paletteCommand } from './agent-pane';
 import { openWidget } from './schedules-seed';
+import { mates, tokenClaude } from './leader-990';
 import { openSettings } from './settings-modal';
+import fs from 'node:fs';
+import path from 'node:path';
+import { bom, dir, memoryTab } from './bot-memory-seed';
 import type { Session } from '../src/types';
 
 const LIST = { dir: '~/.nunchiro/extensions/', items: [], mcp: [], own: [] };
@@ -149,4 +153,21 @@ test('no_bot: the empty Bots view says what a bot is; New bot opens its dialog',
   await expect(app.locator('[data-bots] .bots-none')).toHaveText('No bot yet. A bot is a name and one sentence about its job.');
   await app.locator('[data-bots] [data-bots-new]').click();
   await expect(app.getByRole('dialog', { name: 'New bot' })).toBeVisible();
+});
+
+test('no_bot_topics: a bot with no topic file says when one gets written', async ({ app, core }) => {
+  bom(core);
+  fs.rmSync(path.join(dir(core), 'memory', 'mail-rules.md'));
+  await openWindow(app, {}, core);
+  const mem = await memoryTab(app);
+  await expect(mem.getByRole('region', { name: 'Topic files' }).locator('.dim').last()).toHaveText('None yet. The bot writes one when an index line grows too long to keep in MEMORY.md.');
+});
+
+test('no_home_projects: the Home Team view with no project says where one is added', async ({ app, core }) => {
+  tokenClaude(core);
+  mates(core, [{ id: 'mate-chief', name: 'Chief', lead: true }]);
+  await openWindow(app, {}, core);
+  await app.locator('.home-mate[data-mate="mate-chief"]').click();
+  await app.locator('.shead [data-team-chip]').click();
+  await expect(app.locator('.sbar[data-widget="team"] .teamv .lead-empty').first()).toHaveText('No projects yet. Add one from the sidebar and it shows here.');
 });

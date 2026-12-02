@@ -949,9 +949,11 @@ pub(crate) fn pass(
                 continue;
             };
             match staff(registry, home, task, &lead, rev, place.way == "strict") {
-                Ok(id) => {
+                Ok((id, untrusted)) => {
                     *busy.entry(task.place.clone()).or_default() += 1;
                     adv.done.push(format!("reviewer:{id}"));
+                    // The Digest's line for this task; a Reviewer of the other family takes it away again.
+                    adv.untrusted = untrusted.map(|agent| (agent, now));
                     note(home, &task.place, &lead, act, None);
                 }
                 Err(e) => {
@@ -1288,6 +1290,8 @@ pub(crate) fn release(registry: &Mutex<crate::sessions::Sessions>, home: &Path) 
 
 /// Part B rule 2: one fresh Reviewer through the lead's own staffing path (`staff_plan` with its level floor, then
 /// `seat_up`); `in_core` runs the steps. The started session; a seat that started but did not get its prompt is closed.
+/// With it, the agent that has not been trusted in the seat's folder when the Reviewer runs on the writer's family
+/// for that reason (`folder_trust::agent`).
 fn staff(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
@@ -1295,12 +1299,16 @@ fn staff(
     lead: &str,
     rev: &str,
     strict: bool,
-) -> Result<String, String> {
+) -> Result<(String, Option<String>), String> {
     let pick = crate::ledger::reviewer_kind(registry, home, task);
     if let Some((_, _, why)) = &pick {
         eprintln!("task {}: its Reviewer: {why}", task.id);
     }
-    reviewer_start(
+    let untrusted = pick
+        .as_ref()
+        .and_then(|(_, _, why)| crate::folder_trust::agent(why))
+        .map(String::from);
+    let started = reviewer_start(
         pick,
         &mut |kind| staff_on(registry, home, task, lead, rev, strict, kind),
         &mut |line| {
@@ -1318,7 +1326,8 @@ fn staff(
                 eprintln!("auto-advance: room line not written: {e}");
             }
         },
-    )
+    );
+    started.map(|id| (id, untrusted))
 }
 
 /// The Reviewer start of a family pick (`ledger::reviewer_kind`): on the picked agent; when that agent's own start

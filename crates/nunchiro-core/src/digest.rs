@@ -187,7 +187,8 @@ fn owner_line(d: &Decision, group: &str) -> Line {
     line
 }
 
-/// A task's lines since `since`: a merge the user's rules allowed, its latest review.
+/// A task's lines since `since`: a merge the user's rules allowed, its latest review, a Reviewer of the writer's own
+/// family where the other agent has not been trusted in the folder.
 fn task_lines(t: &Task, since: u64, counts: &mut Counts, lines: &mut Vec<Line>) {
     let line = |at, group: &str, text: String, detail: Option<String>| Line {
         at,
@@ -241,6 +242,11 @@ fn task_lines(t: &Task, since: u64, counts: &mut Counts, lines: &mut Vec<Line>) 
             .next()
             .map(|l| l.chars().take(80).collect::<String>());
         lines.push(line(r.at, "reviews", text, note.filter(|n| !n.is_empty())));
+    }
+    // Its Reviewer ran on the writer's own family: the other agent has not been trusted in the folder.
+    if let Some((agent, at)) = t.advance.untrusted.as_ref().filter(|u| u.1 >= since) {
+        let (text, detail) = crate::folder_trust::digest(&t.title, agent);
+        lines.push(line(*at, "reviews", text, Some(detail)));
     }
 }
 

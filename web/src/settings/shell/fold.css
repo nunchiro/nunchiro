@@ -85,3 +85,7 @@
 .settings[role='region'] .sfoldtop .acts:empty {
   display: none;
 }
+/* A page with no description and no actions leaves no gap. */
+.settings[role='region'] .sfoldtop:not(:has(p, .acts:not(:empty))) {
+  display: none;
+}

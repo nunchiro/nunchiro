@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Stdio},
     sync::{
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -206,8 +207,12 @@ pub(crate) fn check(home: &Path, entry: &Entry) -> Result<Check, String> {
     let result = folder(home).and_then(|folder| {
         // Both runs of the typed command are confined alike: the entry's allowed env names only, in the empty folder.
         out.version = version(&path, entry, &folder.0);
-        handshake(entry, &path, &folder, &mut out)
+        let extra = super::antigravity::env(home, entry, &path, None)?;
+        handshake(entry, &path, &folder, extra, &mut out)
     });
+    if entry.name == super::antigravity::NAME {
+        super::antigravity::offered(&mut out.auth_methods);
+    }
     if let Err(e) = result {
         out.error = Some(crate::problems::details(&e));
     }
@@ -258,16 +263,29 @@ impl Run {
     }
 }
 
-pub(super) fn run(entry: &Entry, path: &Path, folder: &Folder) -> Result<Run, String> {
+/// `extra_env` follows the allowed names (Antigravity's fixed variables). With `scan_stderr` the last bytes of the
+/// agent's stderr are kept there for a sign-in link; without it stderr goes nowhere.
+pub(super) fn run_with(
+    entry: &Entry,
+    path: &Path,
+    folder: &Folder,
+    extra_env: Vec<(String, String)>,
+    scan_stderr: Option<Arc<Mutex<String>>>,
+) -> Result<Run, String> {
     let mut command = crate::process::command(path);
     command
         .args(&entry.args)
         .env_clear()
         .envs(allowed_env(&entry.env))
+        .envs(extra_env)
         .current_dir(&folder.0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(if scan_stderr.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
     // Its own session, so the group is the agent and all it starts.
     unsafe { command.pre_exec(crate::process::setsid) };
     let child = command
@@ -280,6 +298,14 @@ pub(super) fn run(entry: &Entry, path: &Path, folder: &Folder) -> Result<Run, St
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
         return Err("the agent's input could not be set up".into());
+    }
+    if let Some(scan) = scan_stderr {
+        let stderr = agent.0.stderr.take().ok_or("no agent stderr")?;
+        // Ends when the pipe closes, as the reader below.
+        std::thread::Builder::new()
+            .name("acp-stderr".into())
+            .spawn(move || crate::account_signin::drain(Box::new(stderr), &scan))
+            .map_err(|e| e.to_string())?;
     }
     let stdout = agent.0.stdout.take().ok_or("no agent stdout")?;
     // Bounded: an agent that floods lines waits on its own stdout instead of growing the core.
@@ -320,9 +346,15 @@ pub(super) fn initialize(client_capabilities: Value) -> Value {
     }})
 }
 
-fn handshake(entry: &Entry, path: &Path, folder: &Folder, out: &mut Check) -> Result<(), String> {
+fn handshake(
+    entry: &Entry,
+    path: &Path,
+    folder: &Folder,
+    extra_env: Vec<(String, String)>,
+    out: &mut Check,
+) -> Result<(), String> {
     let began = Instant::now();
-    let mut agent = run(entry, path, folder)?;
+    let mut agent = run_with(entry, path, folder, extra_env, None)?;
     // No file, terminal or elicitation is answered here. `auth.terminal` only asks the agent to list its terminal sign-in.
     agent.send(initialize(json!({"auth": {"terminal": true}})))?;
     let mut stage = "initialize";

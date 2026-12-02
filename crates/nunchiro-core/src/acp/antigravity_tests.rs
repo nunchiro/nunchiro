@@ -1,0 +1,278 @@
+use super::*;
+use std::net::TcpListener;
+
+const LINK: &str = "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=c.apps.googleusercontent.com&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2F&scope=openid%20email&state=st4te&code_challenge=abc&code_challenge_method=S256";
+
+fn with_redirect(redirect: &str) -> String {
+    LINK.replace("http%3A%2F%2F127.0.0.1%3A5000%2F", redirect)
+}
+
+#[test]
+fn auth_link_gate() {
+    let pending = auth_request(LINK).expect("the measured shape");
+    assert_eq!((pending.port, pending.state.as_str()), (5000, "st4te"));
+    assert_eq!(pending.link, LINK);
+    assert!(auth_request(&LINK.replace("st4te", &"s".repeat(512))).is_some());
+    assert!(auth_request(&with_redirect("http://127.0.0.1:1024/")).is_some());
+    assert!(auth_request(&with_redirect("http://127.0.0.1:65535/")).is_some());
+    let mut bad = vec![
+        LINK.replace("accounts.google.com", "accounts.google.com.evil.example"),
+        LINK.replace("https://", "http://"),
+        LINK.replace("/o/oauth2/v2/auth", "/o/oauth2/auth"),
+        LINK.replace("https://", "https://user@"),
+        LINK.replace("google.com/", "google.com:443/"),
+        format!("{LINK}#x"),
+        format!("{LINK}&state=st4te"),
+        LINK.replace("state=st4te", "state="),
+        LINK.replace("st4te", &"s".repeat(513)),
+        LINK.replace("response_type=code", "response_type=token"),
+        format!("{LINK}&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2F"),
+        format!("{LINK}&redirect%5Furi=http%3A%2F%2F127.0.0.1%3A5000%2F"),
+        LINK.replace("openid%20email", "openid email"),
+        LINK.replace("openid%20email", "openid\temail"),
+        format!("{LINK}&pad={}", "x".repeat(4097 - 5 - LINK.len())),
+    ];
+    for redirect in [
+        "http://localhost:5000/",
+        "http://127.0.0.1/",
+        "http://127.0.0.1:0/",
+        "http://127.0.0.1:80/",
+        "http://127.0.0.1:1023/",
+        "http://127.0.0.1:65536/",
+        "http://127.0.0.1:01024/",
+        "http://127.0.0.1:5000/cb",
+        "https://127.0.0.1:5000/",
+        "http://127.0.0.1:5000/?x",
+    ] {
+        bad.push(with_redirect(redirect));
+    }
+    assert_eq!(bad[14].len(), 4097);
+    assert!(auth_request(&bad[14][..4096]).is_some(), "4,096 chars pass");
+    for link in bad {
+        assert!(auth_request(&link).is_none(), "{link}");
+    }
+}
+
+#[test]
+fn callback_gate() {
+    let pending = auth_request(LINK).unwrap();
+    let base = "http://127.0.0.1:5000/?state=st4te";
+    for (good, sent) in [
+        (format!("{base}&code=4/0abc"), "/?state=st4te&code=4/0abc"),
+        (
+            format!("{base}&error=access_denied"),
+            "/?state=st4te&error=access_denied",
+        ),
+        (
+            format!("{base}&code=c&iss=https%3A%2F%2Faccounts.google.com"),
+            "/?state=st4te&code=c&iss=https%3A%2F%2Faccounts.google.com",
+        ),
+    ] {
+        assert_eq!(callback(&pending, &good).as_deref(), Some(sent), "{good}");
+    }
+    let code = format!("{base}&code=c");
+    for bad in [
+        code.replace(":5000", ":5001"),
+        code.replace("127.0.0.1", "localhost"),
+        code.replace(":5000/", ":5000@evil.example/"),
+        code.replace(":5000/?", ":5000/cb?"),
+        format!("{code}#x"),
+        code.replace("st4te", "other"),
+        "http://127.0.0.1:5000/?code=c".to_string(),
+        format!("{code}&state=st4te"),
+        format!("{code}&error=access_denied"),
+        base.to_string(),
+        format!("{base}&code="),
+        format!("{code}&code=d"),
+        format!("{code}&iss=https%3A%2F%2Fevil.example"),
+        format!(
+            "{code}&iss=https%3A%2F%2Faccounts.google.com&iss=https%3A%2F%2Faccounts.google.com"
+        ),
+        code.replace("http://", "https://"),
+        format!("{code}&pad={}", "x".repeat(4097)),
+        format!("{code}&x=a b"),
+    ] {
+        assert!(callback(&pending, &bad).is_none(), "{bad}");
+    }
+}
+
+/// A listener on a free port of this machine that answers its first connection with `reply` and gives back the
+/// request's first line; none when nobody connected.
+fn listener(reply: &'static str) -> (u16, std::thread::JoinHandle<Option<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let served = std::thread::spawn(move || {
+        let until = Instant::now() + Duration::from_secs(2);
+        loop {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    let mut request = [0u8; 2048];
+                    let n = stream.read(&mut request).unwrap();
+                    stream.write_all(reply.as_bytes()).unwrap();
+                    let text = String::from_utf8_lossy(&request[..n]).to_string();
+                    return text.lines().next().map(String::from);
+                }
+                Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+                Err(_) => return None,
+            }
+        }
+    });
+    (port, served)
+}
+
+#[test]
+fn forward_reaches_only_the_recorded_port_and_follows_nothing() {
+    let limit = Duration::from_secs(5);
+    let (ok, served) = listener("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    assert!(forward(ok, "/?state=s&code=c", limit));
+    assert_eq!(
+        served.join().unwrap().as_deref(),
+        Some("GET /?state=s&code=c HTTP/1.1")
+    );
+    // A redirect to a second listener: the forward fails and the second sees no connection.
+    let (second, unseen) = listener("HTTP/1.1 200 OK\r\n\r\n");
+    let moved: &'static str = Box::leak(
+        format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{second}/\r\n\r\n")
+            .into_boxed_str(),
+    );
+    let (first, served) = listener(moved);
+    assert!(!forward(first, "/?state=s&code=c", limit));
+    assert!(served.join().unwrap().is_some());
+    assert_eq!(unseen.join().unwrap(), None, "the redirect was followed");
+    // A listener that never answers fails within the limit.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let began = Instant::now();
+    assert!(!forward(
+        silent.local_addr().unwrap().port(),
+        "/?state=s&code=c",
+        Duration::from_millis(300)
+    ));
+    assert!(began.elapsed() < Duration::from_secs(3));
+    // Nothing listens: failed, not a panic.
+    let closed = silent.local_addr().unwrap().port();
+    drop(silent);
+    assert!(!forward(closed, "/", Duration::from_millis(300)));
+}
+
+#[test]
+fn browser_value_refuses_unsafe_helper_paths() {
+    assert_eq!(
+        browser(Path::new("/h/acp-check/ab 12/helper")).unwrap(),
+        "'/h/acp-check/ab 12/helper' %s"
+    );
+    for bad in [
+        "/h/a:b/helper",
+        "/h/a'b/helper",
+        "/h/a%sb/helper",
+        "/h/a\nb/helper",
+    ] {
+        assert!(browser(Path::new(bad)).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn stderr_links_are_whole_lines_after_the_exact_prefix() {
+    let scan = format!(
+        "noise\n{STDERR_PREFIX}https://a.example/1\nnot {STDERR_PREFIX}https://a.example/2\n{STDERR_PREFIX}https://a.example/cut"
+    );
+    assert_eq!(
+        stderr_links(&scan).collect::<Vec<_>>(),
+        ["https://a.example/1"]
+    );
+}
+
+#[test]
+fn only_the_runtime_with_its_harness_gets_the_runtime_variables() {
+    let root = std::env::temp_dir().join(format!("nunchiro-agy-{}", std::process::id()));
+    let home = root.join("home");
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    let executable = |name: &str| {
+        let path = root.join("bin").join(name);
+        std::fs::write(&path, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let entry = |name: &str| Entry {
+        name: name.into(),
+        command: String::new(),
+        args: vec![],
+        env: vec![],
+        display: None,
+    };
+    let names = |vars: Vec<(String, String)>| vars.into_iter().map(|(k, _)| k).collect::<Vec<_>>();
+    let (par, cli) = (executable("agy_acp_server.par"), executable("agy"));
+    let agy = entry(NAME);
+    // No harness beside it yet: nothing, and no profile folder.
+    assert!(env(&home, &agy, &par, None).unwrap().is_empty());
+    choose_oauth(&home, &par).unwrap();
+    assert!(!home.exists());
+    let harness = executable("localharness_external");
+    assert!(env(&home, &agy, &cli, None).unwrap().is_empty());
+    assert_eq!(
+        names(env(&home, &agy, &cli, Some(Path::new("/h/helper"))).unwrap()),
+        ["BROWSER"]
+    );
+    assert!(
+        env(&home, &entry("other"), &par, Some(Path::new("/h/helper")))
+            .unwrap()
+            .is_empty()
+    );
+    let run = env(&home, &agy, &par, None).unwrap();
+    let profile = home.join("providers/antigravity/profile");
+    assert_eq!(
+        run,
+        [
+            (
+                "ANTIGRAVITY_HARNESS_PATH",
+                std::fs::canonicalize(&harness)
+                    .unwrap()
+                    .display()
+                    .to_string()
+            ),
+            ("GEMINI_HOME", profile.display().to_string()),
+            ("AGY_ACP_FORCE_FILE_STORAGE", "1".to_string()),
+            ("PYTHONUNBUFFERED", "1".to_string()),
+            ("BROWSER", "/usr/bin/true".to_string()),
+        ]
+        .map(|(k, v)| (k.to_string(), v))
+    );
+    assert_eq!(
+        profile.metadata().unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    let sign_in = env(&home, &agy, &par, Some(Path::new("/h/helper"))).unwrap();
+    assert_eq!(sign_in.last().unwrap().1, "'/h/helper' %s");
+    assert_eq!(sign_in.iter().filter(|(k, _)| k == "BROWSER").count(), 1);
+    assert!(env(&home, &agy, &par, Some(Path::new("/h/a:b"))).is_err());
+    choose_oauth(&home, &par).unwrap();
+    let settings = profile.join("antigravity-acp/settings.json");
+    assert_eq!(
+        std::fs::read_to_string(&settings).unwrap(),
+        r#"{"auth":{"type":"oauth-personal"}}"#
+    );
+    assert_eq!(
+        settings.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    // The second write fails (the settings folder is a file): an error, and the next sign-in writes again.
+    std::fs::remove_dir_all(profile.join("antigravity-acp")).unwrap();
+    std::fs::write(profile.join("antigravity-acp"), "").unwrap();
+    assert!(choose_oauth(&home, &par).is_err());
+    std::fs::remove_file(profile.join("antigravity-acp")).unwrap();
+    choose_oauth(&home, &par).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn offered_keeps_the_google_and_terminal_methods_only() {
+    let mut methods = super::super::probe::auth_methods(&serde_json::json!([
+        {"id":"oauth-personal","name":"Google"}, {"id":"oauth-business","name":"Work"},
+        {"id":"gemini-api-key","name":"Key"}, {"id":"agent-platform","name":"Platform"},
+        {"id":"terminal-login","name":"Terminal","type":"terminal","args":["--login"]},
+    ]));
+    offered(&mut methods);
+    let ids: Vec<_> = methods.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["oauth-personal", "terminal-login"]);
+}

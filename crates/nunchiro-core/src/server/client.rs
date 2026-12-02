@@ -39,14 +39,31 @@ fn call_with_token_by(
     request: Request,
     until: Option<Instant>,
 ) -> Response {
-    let mut stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
+    let stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
+    call_on(stream, token, request, until)
+}
+/// One request and its reply over a connected socket (apart from `connect`, so a test can let the core answer and
+/// close before the first call here).
+pub(super) fn call_on(
+    mut stream: UnixStream,
+    token: &str,
+    request: Request,
+    until: Option<Instant>,
+) -> Response {
     let wait = reply_wait(&request);
-    stream
-        .set_read_timeout(Some(wait))
-        .map_err(|e| e.to_string())?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(5)))
-        .map_err(|e| e.to_string())?;
+    // macOS answers EINVAL to a socket timeout once the peer has closed: a core that replied and hung up before this
+    // caller ran on (`refuse_stopping`, a busy machine). Its answer is still there to read, and a closed peer cannot
+    // make the write or the read wait, so the missing timeout costs nothing.
+    let set: [(fn(&UnixStream, Option<Duration>) -> std::io::Result<()>, _); 2] = [
+        (UnixStream::set_read_timeout, wait),
+        (UnixStream::set_write_timeout, Duration::from_secs(5)),
+    ];
+    for (set, time) in set {
+        match set(&stream, Some(time)) {
+            Err(e) if e.raw_os_error() != Some(libc::EINVAL) => return Err(e.to_string()),
+            _ => {}
+        }
+    }
     // V2-1b: `serve restart` asks the core to exit
     let stopping = matches!(
         request,

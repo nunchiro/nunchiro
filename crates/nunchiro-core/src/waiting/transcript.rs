@@ -52,8 +52,7 @@ fn events_of(kind: AgentKind, v: &Value) -> Vec<(String, Value)> {
                             })
                             .unwrap_or_default()
                     });
-                // Ticket 1059: /context's table is a hidden note of a local command, not a prompt: no turn starts.
-                if crate::session_context::context_usage(v).is_some() {
+                if note(v) {
                     return out;
                 }
                 if text.trim_start().starts_with("<task-notification>") {
@@ -174,6 +173,14 @@ fn events_of(kind: AgentKind, v: &Value) -> Vec<(String, Value)> {
         AgentKind::Shell | AgentKind::Acp => {} // V2-4a: an ACP chat comes from `session/update`
     }
     out
+}
+/// A user record Claude Code writes itself that is no prompt, so no turn starts.
+/// Ticket 1059: /context's table is a hidden note of a local command.
+/// A compaction's summary: Claude Code also compacts a session that sits at its prompt (idle compaction), and no Stop
+/// follows that one, so read as a prompt it started a turn that never ended. A compaction inside a turn leaves that
+/// turn as it is, up to its own Stop.
+fn note(v: &Value) -> bool {
+    v["isCompactSummary"] == true || crate::session_context::context_usage(v).is_some()
 }
 /// The task id of a `<task-notification>` that says its background task ended.
 fn task_done(text: &str) -> Option<&str> {

@@ -16,7 +16,8 @@ GitHub or GitLab and never changes a tracked file:
   M1          with --machine and --remote-project (and --nunchiro, an existing build; real mode never builds): a
               core with the real ssh starts a session on the machine and the remote's file list, read, Go to file,
               Search and one write are done on a scratch folder made inside --remote-project (p01-scratch-<time>,
-              removed at the end); `.nunchiro` and out-of-folder paths must be refused.
+              removed at the end); the core's own confinement must refuse `root: data`, `.git`, a write to `.nunchiro` and
+              `..` paths, each with a policy reason (never `not found` or an ssh failure); the evidence is scrubbed of tokens.
 Writes <evidence-dir>/p01-integrations-real-<date>.txt and .json: the commit, the tool versions, the times, each
 command's argv and exact exit code, and `real: true`. A row is yes, no (it ran and failed) or skip (it could not
 run: no tool, no sign-in, not asked). Exit 1 on a no, and with --strict on a skip too.
@@ -24,9 +25,11 @@ run: no tool, no sign-in, not asked). Exit 1 on a no, and with --strict on a ski
 import argparse
 import datetime
 import json
+import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 SCHEMA = "p01-real/1"
@@ -48,27 +51,71 @@ CLAUDE_ARGS = ["-p", "--model", "{model}", "--tools", "", "--strict-mcp-config",
                "--no-session-persistence", "--setting-sources", "project", "--output-format", "json"]
 
 
+# gh and glab flags that would print a token or open a browser, whatever the command.
+FORBIDDEN_FLAGS = {"--show-token", "--web", "-w"}
+REDACTED = "[REDACTED]"
+# Token shapes gh, glab and claude can print, and bearer headers. Scrubbed from everything written as evidence.
+SECRET_PATTERNS = [
+    (re.compile(r"Authorization:\s*Bearer\s+\S+", re.IGNORECASE), f"Authorization: {REDACTED}"),
+    (re.compile(r"Bearer\s+\S+"), f"Bearer {REDACTED}"),
+    (re.compile(r"gh[pousr]_[A-Za-z0-9_]+"), REDACTED),
+    (re.compile(r"github_pat_[A-Za-z0-9_]+"), REDACTED),
+    (re.compile(r"glpat-[A-Za-z0-9_-]+"), REDACTED),
+    (re.compile(r"sk-ant-[A-Za-z0-9_-]+"), REDACTED),
+]
+
+
+def redact(text):
+    """`text` with every token and bearer header replaced by [REDACTED]."""
+    text = text if isinstance(text, str) else str(text)
+    for pattern, replacement in SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def redact_obj(v):
+    """A copy of a JSON-like value with every string scrubbed (keys are kept)."""
+    if isinstance(v, str):
+        return redact(v)
+    if isinstance(v, dict):
+        return {k: redact_obj(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [redact_obj(x) for x in v]
+    return v
+
+
 def assert_read_only(argv):
-    """Raises ValueError unless argv is `--version` or one of the read-only gh or glab commands above."""
+    """Raises ValueError unless argv is `--version` or one of the read-only gh or glab commands above, and none of
+    them asks for a token or a browser. The tool is judged by its file name, so `/usr/bin/gh` is gh."""
     if not argv:
         raise ValueError("empty command")
-    tool = argv[0]
+    tool = Path(argv[0]).name
     if tool not in READ_ONLY:
         return
-    if argv[1:2] == ["--version"]:
+    rest = list(argv[1:])
+    if rest == ["--version"]:
         return
-    if tuple(argv[1:3]) not in READ_ONLY[tool]:
+    if tuple(rest[:2]) not in READ_ONLY[tool]:
         raise ValueError(f"not a read-only {tool} command: {' '.join(argv)}")
+    forbidden = set(FORBIDDEN_FLAGS)
+    if tuple(rest[:2]) == ("auth", "status"):
+        forbidden.add("-t")  # gh and glab: the short form of --show-token
+    for a in rest[2:]:
+        if a == "--":
+            break
+        if a in forbidden or any(a.startswith(f + "=") for f in forbidden if f.startswith("--")):
+            raise ValueError(f"{tool} {a} is not allowed (it shows a token or opens a browser): {' '.join(argv)}")
 
 
-def run_cmd(argv, timeout, stdin=None):
+def run_cmd(argv, timeout, stdin=None, cwd=None):
     """One command with a timeout: {argv, exit_code, stdout, stderr, timed_out, missing, seconds}; never raises
-    for a failing, slow or missing tool (a gh or glab write raises ValueError before it starts)."""
+    for a failing, slow or missing tool (a gh or glab write raises ValueError before it starts). `cwd` is the
+    folder it runs in (default: the caller's)."""
     assert_read_only(argv)
     out = {"argv": list(argv), "exit_code": None, "stdout": "", "stderr": "", "timed_out": False, "missing": False}
     t0 = datetime.datetime.now()
     try:
-        r = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout, cwd=cwd)
         out.update(exit_code=r.returncode, stdout=r.stdout, stderr=r.stderr)
     except subprocess.TimeoutExpired as e:
         out.update(timed_out=True, stdout=_text(e.stdout), stderr=_text(e.stderr))
@@ -106,20 +153,67 @@ def parse_args(argv=None):
     return a
 
 
+_SEGMENT = r"[A-Za-z0-9_.][A-Za-z0-9_.-]*"  # no leading `-`; no `@ ? # %`, space, control character or `/`
+GITHUB_REPO = re.compile(rf"{_SEGMENT}/{_SEGMENT}", re.ASCII)
+GITLAB_PROJECT = re.compile(rf"{_SEGMENT}(?:/{_SEGMENT})+", re.ASCII)
+
+
+def _plain(path):
+    return not any(seg in (".", "..") or ".." in seg for seg in path.split("/"))
+
+
+def valid_github_repo(v):
+    """OWNER/NAME, nothing else."""
+    return isinstance(v, str) and bool(GITHUB_REPO.fullmatch(v)) and _plain(v)
+
+
+def valid_gitlab_project(v):
+    """GROUP(/SUBGROUP)*/PROJECT, nothing else."""
+    return isinstance(v, str) and bool(GITLAB_PROJECT.fullmatch(v)) and _plain(v)
+
+
+def valid_number(v):
+    """A number gh or glab printed that may be passed back to them: a positive int (never a bool)."""
+    return isinstance(v, int) and not isinstance(v, bool) and v > 0
+
+
+def remote_project_problem(path):
+    """Why `path` may not hold M1's scratch folder, or None: it must be absolute, not `/`, with no `..` and no
+    control character."""
+    if not isinstance(path, str) or not path.startswith("/") or not path.rstrip("/"):
+        return f"{path!r} is not an absolute folder other than /"
+    if ".." in path.split("/") or any(ord(c) < 32 or ord(c) == 127 for c in path):
+        return f"{path!r} has a .. part or a control character"
+    return None
+
+
 def check_remote_flags(a, error):
+    """Every real-mode flag, checked before any command runs; `error` is the parser's (it exits)."""
     if bool(a.machine) != bool(a.remote_project):
         error("--machine and --remote-project go together")
+    for flag, v in (("--repo", a.repo), ("--issues-repo", a.issues_repo)):
+        if v is not None and not valid_github_repo(v):
+            error(f"{flag} must be OWNER/NAME (letters, digits, . _ -), got {v!r}")
+    if a.gitlab_project is not None and not valid_gitlab_project(a.gitlab_project):
+        error(f"--gitlab-project must be GROUP/PROJECT (subgroups allowed; letters, digits, . _ -), got {a.gitlab_project!r}")
+    if a.remote_project:
+        problem = remote_project_problem(a.remote_project)
+        if problem:
+            error(f"--remote-project: {problem}")
+    for flag, v in (("--timeout", a.timeout), ("--claude-timeout", a.claude_timeout)):
+        if v <= 0:
+            error(f"{flag} must be above 0 seconds, got {v}")
 
 
 def row(status, evidence, commands=()):
-    return {"status": status, "evidence": " ".join(str(evidence).split()), "commands": list(commands)}
+    return {"status": status, "evidence": redact(" ".join(str(evidence).split())), "commands": list(commands)}
 
 
 def brief(r):
     """The record kept of one command: argv, exact exit code, timing and a short head of what it said."""
     return {"argv": r["argv"], "exit_code": r["exit_code"], "timed_out": r.get("timed_out", False),
             "missing": r.get("missing", False), "seconds": r.get("seconds"),
-            "stdout_head": r["stdout"][:300], "stderr_head": r["stderr"][:300]}
+            "stdout_head": redact(r["stdout"])[:300], "stderr_head": redact(r["stderr"])[:300]}
 
 
 def why_failed(r):
@@ -136,6 +230,11 @@ def parse(r, kind=list):
     except ValueError:
         return None
     return v if isinstance(v, kind) else None
+
+
+def numbered(items, key="number"):
+    """The entries of a gh or glab list that carry a valid number, in order (an odd entry is dropped, never a crash)."""
+    return [i for i in items if isinstance(i, dict) and valid_number(i.get(key))] if isinstance(items, list) else []
 
 
 def check_gh(run, which, repo, timeout, issues_repo=None):
@@ -160,39 +259,43 @@ def check_gh(run, which, repo, timeout, issues_repo=None):
     if listing["exit_code"] == 0 and issues == []:  # nothing open: the list and view still show on a closed issue
         listing = go("issue", "list", "--repo", issues_repo, "--state", "all", "--limit", "5", "--json", "number,title,url")
         issues = parse(listing)
-    if listing["exit_code"] != 0 or issues is None or not issues:
-        why = why_failed(listing) if listing["exit_code"] != 0 else f"{issues_repo} has no issue, open or closed, to list and open (name another real repository with --issues-repo)"
-        out["X1"] = row("no", why, cmds[1:])
+    found = numbered(issues)
+    if listing["exit_code"] != 0 or not found:
+        why = why_failed(listing) if listing["exit_code"] != 0 else (
+            f"{issues_repo} has no issue, open or closed, to list and open (name another real repository with --issues-repo)"
+            if not issues else f"{issues_repo}'s issue list has no entry with a valid number")
+        out["X1"] = row("no", why, cmds)
     else:
-        n = str(issues[0]["number"])
-        view = go("issue", "view", n, "--repo", issues_repo, "--json", "number,title,url,state,comments")
+        n = str(found[0]["number"])
+        view = go("issue", "view", "--repo", issues_repo, "--json", "number,title,url,state,comments", "--", n)
         opened = parse(view, dict)
         good = view["exit_code"] == 0 and opened and str(opened.get("number")) == n
         out["X1"] = row("yes" if good else "no",
-                        f"gh issue list on {issues_repo}: {len(issues)} issue(s) {['#%s' % i['number'] for i in issues]}; "
+                        f"gh issue list on {issues_repo}: {len(found)} issue(s) {['#%s' % i['number'] for i in found]}; "
                         f"gh issue view {n} exit {view['exit_code']}: {opened.get('title') if opened else why_failed(view)!r}",
-                        cmds[1:])
+                        cmds)
     n_before = len(cmds)
     prs_r = go("pr", "list", "--repo", repo, "--state", "all", "--limit", "10", "--json",
                "number,title,url,state,statusCheckRollup")
-    prs = parse(prs_r)
-    if prs_r["exit_code"] != 0 or prs is None or not prs:
-        out["X8"] = row("no", why_failed(prs_r) if prs_r["exit_code"] != 0 else f"{repo} has no pull request to list",
-                        cmds[n_before:])
-        out["G3"] = row("no", "no pull request list, so no pull request's checks to read", cmds[n_before:])
+    prs = numbered(parse(prs_r))
+    auth_cmd = cmds[:1]  # `gh auth status`: every row it let through records it
+    if prs_r["exit_code"] != 0 or not prs:
+        out["X8"] = row("no", why_failed(prs_r) if prs_r["exit_code"] != 0 else
+                        f"{repo} has no pull request with a valid number to list", auth_cmd + cmds[n_before:])
+        out["G3"] = row("no", "no pull request list, so no pull request's checks to read", auth_cmd + cmds[n_before:])
         return out
     out["X8"] = row("yes", f"gh pr list on {repo}: {len(prs)} pull request(s) {['#%s' % p['number'] for p in prs]}",
-                    cmds[n_before:])
+                    auth_cmd + cmds[n_before:])
     pick = next((p for p in prs if p.get("statusCheckRollup")), prs[0])
-    view = go("pr", "view", str(pick["number"]), "--repo", repo, "--json", "number,url,state,statusCheckRollup")
+    view = go("pr", "view", "--repo", repo, "--json", "number,url,state,statusCheckRollup", "--", str(pick["number"]))
     data = parse(view, dict) or {}
     checks = data.get("statusCheckRollup")
-    names = [c.get("name") or c.get("context") for c in checks] if isinstance(checks, list) else []
+    names = [c.get("name") or c.get("context") for c in checks if isinstance(c, dict)] if isinstance(checks, list) else []
     good = view["exit_code"] == 0 and bool(names)
     out["G3"] = row("yes" if good else "no",
                     f"gh pr view {pick['number']} exit {view['exit_code']}: checks {names[:8]}" if good else
                     (why_failed(view) if view["exit_code"] != 0 else f"PR #{pick['number']} reported no checks"),
-                    cmds[n_before + 1:])
+                    auth_cmd + cmds[n_before + 1:])
     return out
 
 
@@ -201,7 +304,10 @@ def check_claude(run, which, timeout, model):
     if not which("claude"):
         return {"G6": row("skip", "claude is not installed (nothing was run)")}
     argv = ["claude", *[a.format(model=model) for a in CLAUDE_ARGS]]
-    r = run(argv, timeout, PROMPT)
+    # Like Write with AI (text_gen.rs): a fresh empty folder, so `--setting-sources project` finds no `.claude/` and
+    # no CLAUDE.md of this checkout.
+    with tempfile.TemporaryDirectory(prefix="p01-claude-") as empty:
+        r = run(argv, timeout, PROMPT, cwd=empty)
     cmd = [brief(r)]
     if r["timed_out"]:
         return {"G6": row("no", f"claude -p timed out after {timeout}s", cmd)}
@@ -238,11 +344,14 @@ def check_glab(run, which, project, timeout):
     url = f"https://gitlab.com/{project}"
     listing = run(["glab", "issue", "list", "-R", url, "--output", "json", "--per-page", "5"], timeout)
     cmds.append(brief(listing))
-    issues = parse(listing)
+    parsed = parse(listing)
+    issues = numbered(parsed, "iid")
     if listing["exit_code"] != 0 or not issues:
-        return row("no", why_failed(listing) if listing["exit_code"] != 0 else f"{project} has no issue to list", cmds)
-    n = str(issues[0].get("iid"))
-    view = run(["glab", "issue", "view", n, "-R", url, "--comments", "--per-page", "100", "--output", "json"], timeout)
+        return row("no", why_failed(listing) if listing["exit_code"] != 0 else
+                   (f"{project} has no issue to list" if not parsed else f"{project}'s issue list has no entry with a valid iid"),
+                   cmds)
+    n = str(issues[0]["iid"])
+    view = run(["glab", "issue", "view", "-R", url, "--comments", "--per-page", "100", "--output", "json", "--", n], timeout)
     cmds.append(brief(view))
     opened = parse(view, dict)
     good = view["exit_code"] == 0 and opened is not None
@@ -261,6 +370,9 @@ def scratch_dir(project, stamp):
     """The one folder M1 may write and remove inside the remote project."""
     if not stamp or "/" in stamp or ".." in stamp:
         raise ValueError(f"not a scratch stamp: {stamp!r}")
+    problem = remote_project_problem(project)
+    if problem:
+        raise ValueError(f"not a folder to make a scratch folder in: {problem}")
     return f"{project.rstrip('/')}/{SCRATCH}{stamp}"
 
 
@@ -292,10 +404,28 @@ def _hits(resp):
     return []
 
 
+# What the core says when its own policy refuses a request (files/confine.rs, files/mod.rs, server.rs). A refusal check
+# passes only on one of these: `not found`, a timeout or an ssh failure says nothing about confinement.
+REFUSE_FORWARD = "remote forwarding is not permitted"
+REFUSE_PATH = ("path not allowed", "outside root")
+FORBIDDEN_SIGNS = ("not found",)
+
+
+def refused_by_policy(resp, reasons):
+    """True when `resp` is an Err whose text carries one of the policy `reasons` and is not a mere `not found`."""
+    err = resp.get("Err") if isinstance(resp, dict) else None
+    if not isinstance(err, str):
+        return False
+    text = err.lower()
+    return any(r in text for r in reasons) and not any(f in text for f in FORBIDDEN_SIGNS)
+
+
 def check_remote(files, ssh, machine, remote_project, session, stamp):
     """M1: the remote session's file list, read, Go to file, Search and one write on a scratch folder, and the
-    refusals. `files(request)` is the window's request to the remote machine's core; `ssh(argv, timeout)` runs
-    the real ssh. The scratch folder is made and removed with ssh and is the only thing written."""
+    refusals the origin/main core makes: `root: data` is never forwarded, `.git` is never served, a write to
+    `.nunchiro` is refused (its read is not), `..` leads nowhere. A refusal counts only with a policy reason in its Err.
+    `files(request)` is the window's request to the remote machine's core; `ssh(argv, timeout)` runs the real ssh.
+    The scratch folder is made and removed with ssh and is the only thing written."""
     scratch = scratch_dir(remote_project, stamp)
     rel = f"{SCRATCH}{stamp}"
     marker = f"p01-marker-{stamp}"
@@ -306,24 +436,32 @@ def check_remote(files, ssh, machine, remote_project, session, stamp):
         cmds.append(brief(r))
         return r
 
-    def ask(label, req, expect_ok):
-        resp = files({**req, "root": session})
-        good = _ok(resp) == expect_ok
+    def ask(label, req, expect_ok, reasons=()):
+        resp = files({"root": session, **req})  # a request that names its own root (`data`) keeps it
+        if expect_ok:
+            good = _ok(resp)
+        else:
+            good = not _ok(resp) and refused_by_policy(resp, reasons)
         steps.append(f"{label} {'ok' if good else 'WRONG'}")
         if not good:
-            problems.append(f"{label} was refused: {str(resp)[:120]}" if expect_ok
-                            else f"{label} was accepted, not refused ({str(resp)[:80]})")
+            if expect_ok:
+                problems.append(f"{label} was refused: {str(resp)[:120]}")
+            elif _ok(resp):
+                problems.append(f"{label} was accepted, not refused ({str(resp)[:80]})")
+            else:
+                problems.append(f"{label} was not a confinement refusal (wanted {' or '.join(reasons)}): {str(resp)[:120]}")
         return resp
 
-    try:
-        made = sh(f"mkdir -p {shlex.quote(scratch)} && printf '%s\\n' {shlex.quote(marker)} > "
-                  f"{shlex.quote(scratch + '/probe.txt')}")
+    def body():
+        made = sh(f"mkdir -p {shlex.quote(scratch + '/.nunchiro')} && printf '%s\\n' {shlex.quote(marker)} > "
+                  f"{shlex.quote(scratch + '/probe.txt')} && printf 'policy\\n' > "
+                  f"{shlex.quote(scratch + '/.nunchiro/policy.txt')}")
         if made["exit_code"] != 0:
-            return row("no", f"could not make the scratch folder on {machine}: {why_failed(made)}", cmds)
+            return f"could not make the scratch folder on {machine}: {why_failed(made)}"
         ask("list", {"op": "files_list", "path": rel}, True)
         read = ask("read", {"op": "file_read", "path": f"{rel}/probe.txt"}, True)
-        body = read.get("Ok") if _ok(read) else None
-        text, digest = field(body, "text"), field(body, "hash")
+        res = read.get("Ok") if _ok(read) else None
+        text, digest = field(res, "text"), field(res, "hash")
         if not (text and marker in str(text)):
             problems.append("read did not return the scratch file's text")
         quick = ask("Go to file", {"op": "files_search", "query": "probe.txt", "path": rel, "names": True}, True)
@@ -337,18 +475,35 @@ def check_remote(files, ssh, machine, remote_project, session, stamp):
         landed = sh(f"cat {shlex.quote(scratch + '/probe.txt')}")
         if landed["exit_code"] != 0 or landed["stdout"].strip() != new.strip():
             problems.append("the write did not land on the remote file")
-        ask("read .nunchiro refused", {"op": "file_read", "path": ".nunchiro/config"}, False)
-        ask("list .nunchiro refused", {"op": "files_list", "path": ".nunchiro"}, False)
-        ask("write .nunchiro refused", {"op": "file_write", "path": ".nunchiro/p01-probe", "text": "x", "hash": ""}, False)
-        ask("read outside refused", {"op": "file_read", "path": "../p01-outside"}, False)
+        # Nunchiro's data stays on this Mac: a `data` root is never forwarded, whatever the op.
+        ask("data list refused", {"op": "files_list", "root": "data", "path": "artifacts"}, False, (REFUSE_FORWARD,))
+        ask("data read refused", {"op": "file_read", "root": "data", "path": "window.json"}, False, (REFUSE_FORWARD,))
+        ask("data write refused", {"op": "file_write", "root": "data", "path": "window.json", "text": "x", "hash": ""},
+            False, (REFUSE_FORWARD,))
+        # `.git` is never served, at any depth (it can hold remotes with tokens).
+        ask(".git read refused", {"op": "file_read", "path": ".git/config"}, False, REFUSE_PATH)
+        ask(".git list refused", {"op": "files_list", "path": ".git"}, False, REFUSE_PATH)
+        # `.nunchiro` is readable, but never written by the window.
+        ask("read .nunchiro allowed", {"op": "file_read", "path": f"{rel}/.nunchiro/policy.txt"}, True)
+        ask("write .nunchiro refused", {"op": "file_write", "path": f"{rel}/.nunchiro/policy.txt", "text": "x",
+                                        "hash": ""}, False, (REFUSE_FORWARD, *REFUSE_PATH))
+        ask("read outside refused", {"op": "file_read", "path": "../p01-outside"}, False, REFUSE_PATH)
         ask("write outside refused", {"op": "file_write", "path": f"../{SCRATCH}{stamp}-escape", "text": "x",
-                                      "hash": ""}, False)
+                                      "hash": ""}, False, REFUSE_PATH)
         escaped = sh(f"test ! -e {shlex.quote(remote_project.rstrip('/') + '/../' + SCRATCH + stamp + '-escape')}")
         if escaped["exit_code"] != 0:
             problems.append("a refused outside write left a file")
+        return None
+
+    try:
+        early = body()
     finally:
-        sh(f"rm -rf {shlex.quote(scratch)}")  # only the scratch folder (scratch_dir refused anything else)
+        cleanup = sh(f"rm -rf {shlex.quote(scratch)}")  # only the scratch folder (scratch_dir refused anything else)
+    if cleanup["exit_code"] != 0:
+        problems.append(f"scratch cleanup failed, {scratch} may remain on {machine}: {why_failed(cleanup)}")
     refused = [s for s in steps if "refused" in s]
+    if early:
+        problems.insert(0, early)
     if problems:
         return row("no", f"remote {machine}: {'; '.join(problems)} (refusal checks: {refused})", cmds)
     return row("yes", f"real ssh to {machine}: session {session}; {', '.join(steps)}; the write landed in "
@@ -417,12 +572,14 @@ def render_text(ev):
 
 
 def write_evidence(ev, directory):
+    """Writes the evidence .txt and .json with every token scrubbed (a copy is scrubbed; `ev` is left as it is)."""
     d = Path(directory)
     d.mkdir(parents=True, exist_ok=True)
-    stem = d / f"p01-integrations-real-{ev['started'][:10]}"
+    safe = redact_obj(ev)
+    stem = d / f"p01-integrations-real-{safe['started'][:10]}"
     txt, js = f"{stem}.txt", f"{stem}.json"
-    Path(txt).write_text(render_text(ev))
-    Path(js).write_text(json.dumps(ev, indent=2) + "\n")
+    Path(txt).write_text(redact(render_text(safe)))
+    Path(js).write_text(json.dumps(safe, indent=2) + "\n")
     return txt, js
 
 
@@ -432,22 +589,44 @@ def exit_code(ev, strict=False):
 
 
 def remote_runner(a, core_cls, ok, root):
-    """M1's caller: a core on the real ssh (a built nunchiro only), a session on the machine, then check_remote."""
+    """M1's caller: a core on the real ssh (a built nunchiro only), a session on the machine in `remote_project`
+    (the remote's folder, never the local `root`), then check_remote. A setup failure is a `no` that says so, never a
+    crash; the started session is closed and the core stopped whatever happens."""
     def go(machine, remote_project, stamp):
         if not a.nunchiro or not Path(a.nunchiro).is_file():
             return row("skip", f"no built nunchiro at {a.nunchiro}; real mode never builds (run cargo build first)")
         bin_ = str(Path(a.nunchiro).resolve())
-        local = core_cls(bin_, "r", settings={"machines": {machine: {"projects": {str(root): remote_project}}}},
-                         env={"NUNCHIRO_BIN": bin_})
+        local, session_id, result, close_problem = None, None, None, None
         try:
-            session = json.loads(local.ok("--machine", machine, "session", "start", "--kind", "shell", "--project",
-                                          str(root), "--label", "p01-real", "--", "/bin/cat"))["session"]
+            local = core_cls(bin_, "r", settings={"machines": {machine: {"projects": {str(root): remote_project}}}},
+                             env={"NUNCHIRO_BIN": bin_})
+            started = json.loads(local.ok("--machine", machine, "session", "start", "--kind", "shell", "--project",
+                                          remote_project, "--label", "p01-real", "--", "/bin/cat"))
+            session_id = started["session"]["id"]
+            if not isinstance(session_id, str) or not session_id:
+                raise ValueError(f"session id {session_id!r}")
 
             def files(req):
                 return local.window({"op": "remote", "machine": machine, "request": req})
-            return check_remote(files, run_cmd_ssh, machine, remote_project, session["id"], stamp)
+            result = check_remote(files, run_cmd_ssh, machine, remote_project, session_id, stamp)
+        except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+            # ValueError: json.JSONDecodeError too; SubprocessError: Core.run() timeouts
+            result = row("no", f"M1: could not set up or finish the remote session on {machine}: "
+                               f"{type(e).__name__}: {e}")
         finally:
-            local.stop()
+            try:
+                if local is not None and session_id:
+                    try:
+                        local.ok("--machine", machine, "session", "close", session_id)
+                    except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+                        close_problem = f"{type(e).__name__}: {e}"
+            finally:
+                if local is not None:
+                    local.stop()
+        if close_problem:
+            result = row("no", f"{result['evidence']} (M1: session close {session_id} on {machine} failed: "
+                               f"{close_problem})", result["commands"])
+        return result
     return go
 
 
@@ -455,10 +634,10 @@ def run_cmd_ssh(argv, timeout, stdin=None):
     return run_cmd(argv, timeout, stdin)
 
 
-def main(a, core_cls=None, ok=None, root=None):
+def main(a, core_cls=None, ok=None, root=None, **collect_kw):
     remote = remote_runner(a, core_cls, ok, root) if (a.machine and core_cls) else None
-    ev = collect(a, remote=remote)
-    text = render_text(ev)
+    ev = collect(a, remote=remote, **collect_kw)
+    text = redact(render_text(redact_obj(ev)))  # stdout is scrubbed like the evidence files
     print(text, end="")
     if a.evidence_dir:
         txt, js = write_evidence(ev, a.evidence_dir)

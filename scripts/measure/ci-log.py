@@ -139,18 +139,24 @@ def ci_needs(text):
 
 def capacity_only(jobs, notes, needs):
     """True when every failed or cancelled job but `gate` was never given a runner (GitHub's NOT_ACQUIRED annotation and
-    0 steps), there is at least one, and every skipped job but `gate` either needs one of them or needs only jobs that
-    all succeeded (a skip by its own condition, as the merge queue skips `app`). jobs: the REST jobs of one attempt;
-    notes(job id): its annotation messages; needs: ci_needs() of ci.yml. A matrix job "rust-test (1)" is its key
-    "rust-test"; a key passes only when every one of its jobs succeeded."""
+    0 steps), there is at least one, and every skipped job but `gate` is explained: it needs one of them, or needs
+    only jobs that succeeded or are themselves explained skips. The last kind covers a skip by its own condition (the
+    merge queue skips `app`) and the chain behind a switch that is off: `route` is skipped, so are `watch-idle`,
+    `rust-mac`, `web-mac`, `watch-rust` and `watch-web`. jobs: the REST jobs of one attempt; notes(job id): its
+    annotation messages; needs: ci_needs() of ci.yml. A matrix job "rust-test (1)" is its key "rust-test"; a key
+    passes only when every one of its jobs succeeded."""
     key = lambda j: j.get("name", "").split(" (")[0]  # noqa: E731
     bad = [j for j in jobs if j.get("conclusion") in ("failure", "cancelled", "timed_out") and j.get("name") != "gate"]
     if not bad or not all(not j.get("steps") and any(NOT_ACQUIRED in m for m in notes(j["id"])) for j in bad):
         return False
     lost = {key(j) for j in bad}
     ok = {key(j) for j in jobs} - {key(j) for j in jobs if j.get("conclusion") != "success"}
-    return all(lost & set(needs.get(key(j), ())) or set(needs.get(key(j), ())) <= ok
-               for j in jobs if j.get("conclusion") == "skipped" and j.get("name") != "gate")
+    skips = {key(j) for j in jobs if j.get("conclusion") == "skipped" and j.get("name") != "gate"}
+    explained, grew = set(), True
+    while grew:  # a skip behind an explained skip is explained in turn: route, then watch-idle, then rust-mac
+        more = {k for k in skips - explained if lost & set(needs.get(k, ())) or set(needs.get(k, ())) <= ok | explained}
+        explained, grew = explained | more, bool(more)
+    return explained == skips
 
 
 def mark_infra(runs, jobs_of, notes, needs=None):

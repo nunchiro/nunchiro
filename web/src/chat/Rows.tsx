@@ -1,15 +1,8 @@
 // One component per chat row kind (R8-final frame 1). Transcript text is untrusted agent output: Markdown renders
 // with raw HTML escaped, links leave only through the window's external-link path, and no image URL is loaded
 // (V2-10a: a local image is read through the core's confined `file_read` by Thumbnail, never by the webview).
-import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'; // v1b-12: useLayoutEffect, useRef, useState, MouseEvent
-import Markdown, { type Components, type Options } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { remarkCjkStrong } from './cjk-strong'; // ticket 1065
-import remarkMath from 'remark-math'; // ticket 258: math in chat, behind Settings > Appearance > Math in chat
-import rehypeKatex from 'rehype-katex';
-import 'katex/dist/katex.min.css'; // bundled with its fonts: no CDN, and nothing new in font-src
-import { MATH } from '../features/chat-type';
-import { useFeatureSetting } from '../settings/useFeatureSetting';
+import { createContext, lazy, memo, Suspense, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'; // v1b-12: useLayoutEffect, useRef, useState, MouseEvent
+import type { Components } from 'react-markdown';
 import { ArtifactCard, FrameCard, PROBLEM_TEXT, targetOf } from '../artifacts/Card'; // v1b-06, V2-10b: FrameCard, PROBLEM_TEXT
 import { select } from '../artifacts/store'; // ticket 1086
 import { Tr } from '../i18n';
@@ -39,6 +32,8 @@ import { useTeamNow } from '../lead/lead';
 import { agentState, status } from '../types';
 import { TurnFiles } from './TurnFiles'; // ticket 222
 import { MemoryHits, memoryHits } from './MemoryHits';
+import { MATH } from '../features/chat-type';
+import { useFeatureSetting } from '../settings/useFeatureSetting';
 
 /** Ticket 1072: what the lead's "View in Team" line calls (CentreView's openTeam); null where no Team view exists (a peek). */
 export const TeamOpen = createContext<(() => void) | null>(null);
@@ -231,28 +226,22 @@ const components: Components = {
   img: ({ src, alt }) => <MdImage src={typeof src === 'string' ? src : undefined} alt={alt} />,
 };
 
-// Agent text: KaTeX keeps `trust: false` (no \href, \url, \htmlId…: they render as text) and react-markdown still
-// escapes raw HTML, so math adds no live link and no markup of the agent's own. `maxSize` caps user sizes (\rule, \hspace)
-// at 10em; chat.css clips what is still pushed out.
-const KATEX: NonNullable<Options['rehypePlugins']>[number] = [rehypeKatex, { trust: false, strict: 'ignore', throwOnError: false, maxSize: 10 }];
-const WITH_MATH = { remark: [remarkGfm, remarkCjkStrong, remarkMath], rehype: [KATEX] };
-const PLAIN = { remark: [remarkGfm, remarkCjkStrong], rehype: [] };
+const loadMarkdown = () => import('./MarkdownImpl');
+const MarkdownImpl = lazy(loadMarkdown);
+
+export function prefetchMarkdown() {
+  void loadMarkdown();
+}
 
 export function Md({ text }: { text: string }) {
-  const plugins = useFeatureSetting(MATH)[0] ? WITH_MATH : PLAIN;
-  // Re-parsed only when the text or the plugin set changes, not on every feature write.
-  const md = useMemo(
-    () => (
-      <Markdown remarkPlugins={plugins.remark} rehypePlugins={plugins.rehype} components={components}>
-        {plain(text)}
-      </Markdown>
-    ),
-    [text, plugins],
-  );
+  const clean = plain(text);
+  const math = useFeatureSetting(MATH)[0];
   return (
     <div className="md">
-      {md}
-      <ClaudeLinkCards text={plain(text)} />
+      <Suspense fallback={<p>{clean}</p>}>
+        <MarkdownImpl text={clean} math={math} components={components} />
+      </Suspense>
+      <ClaudeLinkCards text={clean} />
     </div>
   );
 }

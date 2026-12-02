@@ -3,9 +3,10 @@ import { useNotesBridge } from './projectnotes/projectNotes';
 import { lineError, OwnWords, rawError, type Note } from './errors';
 import { PermissionSheet } from './approval/PermissionSheet';
 import { usePluginCommands, withPluginKeys } from './plugins/commands';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { CoreClient, type Boot } from './api';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { CoreClient, type Boot, type BrowserNotice, type PairRequest } from './api';
 import { hasTranscript } from './chat/ChatView'; // v1b-03
+import { prefetchMarkdown } from './chat/Rows';
 import { bindCore } from './artifacts/host'; // v1b-06
 import { select, setDock, useDock } from './artifacts/store'; // v1b-06; `dock` is the request "open Preview" (AGENTVIEW: the session's pane)
 import { useAutoOpen } from './pane/auto';
@@ -18,8 +19,6 @@ import { CopyMode } from './terminal/copymode';
 import { plainText } from './terminal/save'; // v1a-68
 import { label, merge, setLiveBindings, type Command } from './keys';
 import { PrefixHelp } from './PrefixHelp'; // v1a-57
-import { Palette } from './Palette';
-import { QuickOpen } from './files/QuickOpen';
 import { useRegistry } from './features/registry';
 import { Tooltip } from './Tooltip'; // v1a-65
 import { ContextMenu } from './menu/ContextMenu'; // V2-6a
@@ -46,7 +45,6 @@ import { ProjectDialogs } from './tree/Dialogs';
 import { useWorktrees, WorktreeLayer } from './tree/worktrees'; // V2-8a
 import { leadSeatMate, useTeam } from './lead/lead'; // ticket 990
 import { LeaderDialog } from './lead/LeaderDialog'; // ticket 990
-import { BotsView } from './bots/BotsView'; // ticket 1168
 import { askNewBot, onOpenBots } from './bots/bots';
 import { HandBot } from './bots/HandBot';
 import { NewBot } from './bots/NewBot';
@@ -66,14 +64,12 @@ import { useWaitingFlag } from './queue/useWaitingFlag'; // ticket 197
 import { useBoardItems } from './queue/board'; // v1b-18
 import { everStarted, markStarted } from './firstrun/ever';
 import { NEW_EVENT, NewSession, quickStartNoted, StopAsk } from './NewSession'; // v1a-59
-import { PairSheet } from './pairing/PairSheet'; // V2.5-15
 // v1b-11: Diff (±) widget
 import { DIFF_OPEN } from './diff/Diff';
 const NO_FOCUS = { n: 0 };
 // v1b-09: Files tree (▤ dock and `files` widget) and read-only file tabs
 import { FilesTree } from './files/FilesTree';
 import { fileOfTab } from './files/open';
-import { Search } from './search/Search'; // v1b-10
 // v1b-05: composer image chips and chat thumbnails
 import { useImages } from './images/attach';
 import { fileOf, imageOpener, imageScope, nameOf } from './images/Thumbnail';
@@ -82,7 +78,6 @@ import { useLifetime } from './settings/lifetime/useLifetime'; // needs 183
 import { useAgentsSheet, useAppSettings } from './settings/useAppSettings'; // needs 183
 import { useFirstSessionMark } from './settings/onboarding/state';
 import { loadOverlay, Overlay, saveOverlay, type OverlayKind } from './chrome/Overlay'; // v25f
-import { SettingsView } from './SettingsView';
 import { useMachineWake } from './settings/machines/wake';
 import { fieldCommand } from './settings';
 import { CENTRE } from './board/views';
@@ -112,6 +107,51 @@ import './pane/browser/view/browser-view.css'; // ticket 379: the startup failur
 import { useCacheTrack } from './tree/CacheTimer'; // ticket 257
 import './palette.css'; // the palette's scope chips and session row
 import './pr/pr.css'; // V2.5-8: the PR view dialog (PrChip.tsx is loaded by node tests, so the sheet loads here)
+
+const loadSettingsView = () => import('./SettingsView').then((m) => ({ default: m.SettingsView }));
+const SettingsView = lazy(loadSettingsView);
+// Palette Settings search needs every feature page's registered fields (features/index.ts, loaded by SettingsView).
+const Palette = lazy(() => Promise.all([import('./Palette'), loadSettingsView()]).then(([m]) => ({ default: m.Palette })));
+const QuickOpen = lazy(() => import('./files/QuickOpen').then((m) => ({ default: m.QuickOpen })));
+const BotsView = lazy(() => import('./bots/BotsView').then((m) => ({ default: m.BotsView }))); // ticket 1168
+const PairSheet = lazy(() => import('./pairing/PairSheet').then((m) => ({ default: m.PairSheet }))); // V2.5-15
+const Search = lazy(() => import('./search/Search').then((m) => ({ default: m.Search }))); // v1b-10
+
+function scheduleIdle(fn: () => void) {
+  const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+  if (typeof ric === 'function') ric(fn, { timeout: 1500 });
+  else window.setTimeout(fn, 0);
+}
+
+/** Keeps core.onBrowser wired from frame 0 while deferring PairSheet + pairing.css until a pairing request or fresh notice arrives. */
+function PairSheetHost({ core }: { core: CoreClient }) {
+  const [pending, setPending] = useState<PairRequest[]>([]);
+  const [notices, setNotices] = useState<BrowserNotice[]>([]);
+  const [seen, setSeen] = useState<number | null>(null);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    core.onBrowser = (p, n) => {
+      setPending(p);
+      setNotices(n);
+      // The first event after connecting: what it already lists is history, not news.
+      setSeen((s) => s ?? (n.at(-1)?.seq ?? 0));
+    };
+    return () => {
+      core.onBrowser = () => {};
+    };
+  }, [core]);
+  const hasFresh = seen !== null && notices.some((n) => n.seq > seen);
+  const active = mounted || pending.length > 0 || hasFresh;
+  useEffect(() => {
+    if (active && !mounted) setMounted(true);
+  }, [active, mounted]);
+  if (!active) return null;
+  return (
+    <Suspense fallback={null}>
+      <PairSheet core={core} pending={pending} notices={notices} seen={seen} onSeen={setSeen} />
+    </Suspense>
+  );
+}
 
 export function App({ core, boot }: { core: CoreClient; boot: Boot }) {
   const first = standIn(boot);
@@ -345,10 +385,17 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   // sessions (webview data cleared, flag lost) gets the flag set and stays where they are.
   const firstDecided = useRef(false);
   useEffect(() => {
+    if (import.meta.env.VITE_FEATURE_FIXTURES) void loadSettingsView();
+  }, []);
+  useEffect(() => {
     if (!firstSnapshot || firstDecided.current) return;
     firstDecided.current = true;
     // Ticket 549: the first snapshot has drawn; scripts/measure/startup.py times launch to the app's stderr line.
     if ('__TAURI_INTERNALS__' in window) void import('@tauri-apps/api/core').then(({ invoke }) => invoke('startup_drawn')).catch(() => {});
+    scheduleIdle(() => {
+      prefetchMarkdown();
+      void loadSettingsView();
+    });
     if (everStarted()) return;
     markStarted();
     if (firstSnapshot.length) return;
@@ -392,7 +439,11 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const [searchFocus, setSearchFocus] = useState(0);
   const [sessionsAsk, setSessionsAsk] = useState<{ n: number; only?: string }>({ n: 0 }); // v2-7; Q7 point 15: `only` scopes it to one chat
   // v2-7: its Sessions scope searches every session and opens a hit's tab.
-  const search = (s: Session | null, focus?: number, action?: ReactNode, ask?: { n: number; only?: string }) => <Search core={core} connected={connected} session={s} autoFocus={focus} action={action} sessions={sessions} onOpenSession={open} sessionsAsk={ask} />;
+  const search = (s: Session | null, focus?: number, action?: ReactNode, ask?: { n: number; only?: string }) => (
+    <Suspense fallback={null}>
+      <Search core={core} connected={connected} session={s} autoFocus={focus} action={action} sessions={sessions} onOpenSession={open} sessionsAsk={ask} />
+    </Suspense>
+  );
   // end v1b-10
   const { focusedZone, paneApi } = usePaneMode({ store, layout, editing, pane, setPane, paneNote, setPaneNote, setZoom, toSink, fromSink, before, active }); // v1a-43
   // Edit mode and a removed zone both end the zoom.
@@ -672,9 +723,13 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       {overlay && (
         <Overlay kind={overlay} label={overlay === 'settings' ? t('settings.region') : overlay === 'bots' ? t('bots.title') : t('board.region')} onClose={() => setOverlay(null)}>
           {overlay === 'bots' ? (
-            <BotsView key={botFirst ?? ''} core={core} t={t} sessions={sessions} first={botFirst} open={open} onNew={askNewBot} />
+            <Suspense fallback={null}>
+              <BotsView key={botFirst ?? ''} core={core} t={t} sessions={sessions} first={botFirst} open={open} onNew={askNewBot} />
+            </Suspense>
           ) : overlay === 'settings' ? (
-            <SettingsView core={core} settings={settings} commands={commands.filter((c) => !c.id.startsWith('session.open.') && !fieldCommand(c.id))} update={update} focus={settingsFocus} agent={agentSheet} toast={arrange.notify} hasProject={projectList.length > 0} projects={projectList.map((g) => g.project)} sessions={sessions} current={current} project={projectList[0] ? { path: projectList[0].project, name: projectList[0].name } : null} onClose={() => setOverlay(null)} />
+            <Suspense fallback={null}>
+              <SettingsView core={core} settings={settings} commands={commands.filter((c) => !c.id.startsWith('session.open.') && !fieldCommand(c.id))} update={update} focus={settingsFocus} agent={agentSheet} toast={arrange.notify} hasProject={projectList.length > 0} projects={projectList.map((g) => g.project)} sessions={sessions} current={current} project={projectList[0] ? { path: projectList[0].project, name: projectList[0].name } : null} onClose={() => setOverlay(null)} />
+            </Suspense>
           ) : (
             // A card's session opens as its tab; `open` closes the modal for it.
             renderWidget('board', true, { ...windowCtx(), open }, CENTRE)
@@ -683,9 +738,17 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       )}
       <NewBot core={core} t={t} projects={projectList.map((g) => g.project)} front={current?.project ?? null} open={open} />
       <HandBot core={core} t={t} list={wt.list} sessions={sessions} team={wt.team} open={open} />
-      {palette && <Palette commands={[...commands, ...pluginCommands]} recent={recent.current.filter((id) => id !== active)} bindings={bindings} onClose={() => setPalette(false)} t={t} />}
-      {quickOpen && <QuickOpen core={core} root={filesSession?.id ?? null} machine={filesSession?.machine} bindings={bindings} onClose={() => setQuickOpen(false)} t={t} />}
-      <PairSheet core={core} /> {/* V2.5-15 */}
+      {palette && (
+        <Suspense fallback={null}>
+          <Palette commands={[...commands, ...pluginCommands]} recent={recent.current.filter((id) => id !== active)} bindings={bindings} onClose={() => setPalette(false)} t={t} />
+        </Suspense>
+      )}
+      {quickOpen && (
+        <Suspense fallback={null}>
+          <QuickOpen core={core} root={filesSession?.id ?? null} machine={filesSession?.machine} bindings={bindings} onClose={() => setQuickOpen(false)} t={t} />
+        </Suspense>
+      )}
+      <PairSheetHost core={core} /> {/* V2.5-15 */}
       {starting && <NewSession core={core} ordered={ordered} current={current} project={starting.project} machine={starting.machine} prefer={starting.agent} go={starting.go} worktree={starting.worktree} soleProject={projectList.length === 1 ? projectList[0].project : undefined} home={team.home || undefined} bindings={bindings} onStarted={(s, background) => (background ? addTab(s.id) : openStarted(s))} onNote={setPaneNote} onClose={() => setStarting(null)} onReopen={() => void reopen()} onWorktree={wt.made} /> /* v1a-59 */}
       {stopping && byId.get(stopping.id) && (
         <StopAsk name={sessionName(byId.get(stopping.id)!)} error={stopping.error} onCancel={() => setStopping(null)} onStop={() => void stopSession(stopping.id, true)} />

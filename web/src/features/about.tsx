@@ -7,7 +7,6 @@
 // Copyright (c) 2026 T3 Tools Inc.); the install states follow Orca (see cli_install.rs).
 import { PLAIN } from '../plainText';
 import { useEffect, useMemo, useState } from 'react';
-import notices from '../../../THIRD_PARTY_NOTICES.md?raw';
 import type { PageContext } from './registry';
 import { registerSettingsPage } from './registry';
 import { Row, Sec, tilde, Why } from '../settings/shell/Row';
@@ -257,7 +256,18 @@ export function noticeRows(md: string): string[] {
   }
   return rows;
 }
-const ROWS = noticeRows(notices);
+let cachedRows: string[] | null = null;
+let loadingRows: Promise<string[]> | null = null;
+function loadNoticeRows(): Promise<string[]> {
+  if (cachedRows) return Promise.resolve(cachedRows);
+  if (!loadingRows) {
+    loadingRows = import('../../../THIRD_PARTY_NOTICES.md?raw').then((m) => {
+      cachedRows = noticeRows(m.default);
+      return cachedRows;
+    });
+  }
+  return loadingRows;
+}
 
 /** The Legal card. View licences opens the notices list and its search in place below the card. The search lives inside
  *  that block, so a search typed right after closing cannot race the toggle (round 2's fix for the old details block). */
@@ -265,15 +275,27 @@ function Legal({ t }: { t: T }) {
   const info = useInfo();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
+  const [allRows, setAllRows] = useState<string[] | null>(cachedRows);
+  useEffect(() => {
+    if (allRows !== null) return;
+    let live = true;
+    void loadNoticeRows().then((r) => live && setAllRows(r));
+    return () => {
+      live = false;
+    };
+  }, [allRows]);
   const q = query.trim().toLowerCase();
-  const rows = useMemo(() => (q ? ROWS.filter((r) => r.toLowerCase().includes(q)) : ROWS), [q]);
+  const rows = useMemo(() => {
+    const list = allRows ?? [];
+    return q ? list.filter((r) => r.toLowerCase().includes(q)) : list;
+  }, [allRows, q]);
   return (
     <>
       <Sec id="h-about-legal" title={t('about.section.legal')}>
         <Row
           setting="licences"
           label={t('about.licences.row')}
-          desc={t('about.licences.desc', { n: String(ROWS.length) })}
+          desc={allRows === null ? '' : t('about.licences.desc', { n: String(allRows.length) })}
           control={
             <button className="btn" aria-expanded={open} aria-controls="about-licences" onClick={() => setOpen(!open)}>
               {t('about.licences.view')}

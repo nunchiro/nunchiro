@@ -428,8 +428,8 @@
    "checks": [
     {
      "id": "AC1",
-     "verdict": "partial",
-     "evidence": "web/tests/settings-focus-walk-521.spec.ts, tree-keynav.spec.ts, pane-focus.spec.ts, palette-focus.spec.ts (the named walks); piecewise keyboard tests elsewhere: board-card-menu.spec.ts:153, decision-rows.spec.ts:462, chat-copy.spec.ts:48, search.spec.ts:293; no spec added since 11-26 walks a whole screen by keyboard | Still missing: a keyboard-only walk of chat, board, Home and the Bots view as whole screens. | Judged 2026-12-01 at 28eda6e6.",
+     "verdict": "pass",
+     "evidence": "web/tests/keyboard-walk.spec.ts (landed in #336 c51d717, Bots walk added in #347/#359 a15c429): keyboard_walk_chat (:52-99), keyboard_walk_board (:101-131), keyboard_walk_home (:133-203) and keyboard_walk_bots (:205-271) walk chat, the Board, Home and the Bots view end to end with zero pointer events (pointer(page) === 0), guarded by keyboard_walk_source (:273-288) which forbids pointer, focus and locator-key calls; Settings (#400 9c4b00a7): web/src/settings/shell/sections.ts:22-28 (five rail sections), web/src/settings/shell/PageFold.tsx:26-66 (fold headers id=\"snav-<page>\" with aria-expanded and aria-current), web/src/SettingsView.tsx:287-342 (onSearchKey, onResultKey, onNavKey, onRootKey: keys 1-5 switch sections, / focuses search, arrows walk nav/results, Escape clears/closes), walked across every fold in all five sections by web/tests/settings-focus-walk-521.spec.ts:28-86 with web/tests/settings-nav.ts:41-56 (Tab/Shift+Tab and WebKit Alt+Tab, 0 focus leaks), plus keyboard coverage in web/tests/settings.spec.ts:97-125 (Meta+Comma, arrows, Enter) and web/tests/settings-shell-phase3.spec.ts:29-59 (keys 1-5, /, Escape); tree, panes and palette: web/tests/tree-keynav.spec.ts:45, web/tests/pane-focus.spec.ts:14, web/tests/palette-focus.spec.ts:17 | Every main screen (chat, Board, Home, Bots, Settings, tree, panes, palette) now has a keyboard-only spec walk (was partial: missing chat, Board, Home and Bots). Rule 3 note: AC1 is in scripts/measure/scorecard.py:171 TEST_CHECKS (effective, :757-764), so it counts in the scorecard score only when `scorecard.py tests` runs the named AC1 command green into docs/measure/tests-<date>.json at the measured commit (no tests were run in this judge pass). | Judged 2026-12-02 at 9c4b00a7.",
      "tests": [
       [
        "pnpm",
@@ -521,8 +521,8 @@
    "checks": [
     {
      "id": "TR1",
-     "verdict": "partial",
-     "evidence": "Counted on main and in the gate of 28eda6e6 (merge-queue run 46567741269, web job log 'scenario: 83 units, 557 tests, 0 failing, skipped=9': test_check_guidance.py 4, test_rc_isolation.py 2, test_build_release.py 1, test_measure_v1b.py 1, test_ux_checks.py 1); `#[ignore]` 1 real (app/src-tauri/tests/dev_load.rs:96; crates/nunchiro/src/update/tests.rs:1332 is a child its parent test runs); inline skip 1 (web/tests/history-rail-1029.spec.ts:103, midnight guard); @live 3 tests in 3 files; no quarantine file | 14 skipped tests, over 5 and under 20. The 11-26 count of 5 left out the scenario suite's skips, which the gate prints; four of them (tests/scenario/test_check_guidance.py:125 RepoGuidance) can never run on public main because AGENTS.md is not there. | Judged 2026-12-01 at 28eda6e6."
+     "verdict": "pass",
+     "evidence": "Recounted on main at a220c9e (2026-12-02). Skips removed since the 12-01 count: #334 removed the six scenario skips and the midnight inline skip and lowered SKIP_LIMIT to 3; #335 moved ShellCheck to lint; #366 (rollup of #362 and #365) removed the remaining three scenario skips and set SKIP_LIMIT=0. Merge-queue run 46872785122 on a220c9e, web job 143431169239, printed 'scenario: 92 units, 671 tests, 0 failing, skipped=0'. Remaining: `#[ignore]` 1 real (app/src-tauri/tests/dev_load.rs:96); @live 3 tests in 3 files; no inline test.skip, no quarantine file | 4 skipped tests, 5 or fewer. The scenario skips counted 2026-12-01 (9 at 28eda6e6) are gone. | Recounted 2026-12-02 at a220c9e."
     },
     {
      "id": "TR2",
@@ -1206,13 +1206,13 @@
     },
     {
      "id": "SK2",
-     "verdict": "partial",
-     "evidence": "plugin/skills/*/SKILL.md descriptions each say when and when not ('Not for ...'): nunchiro 58 words, artifacts 52, orchestration 38; but the recorded trigger test (docs/measure/evidence/skill-eval-2026-11-26-trigger.json, 47 of 48) is of the descriptions before bc963aef (11-30), whose own message says the trigger evals were not run | Descriptions only: no trigger test of the descriptions main ships (was pass)."
+     "verdict": "pass",
+     "evidence": "plugin/skills/nunchiro/SKILL.md:3 (58 words, 'Use when...' / 'Not for...'), plugin/skills/orchestration/SKILL.md:3 (38 words, 'Use when...' / 'Not for...') and plugin/skills/artifacts/SKILL.md:3 (62 words, 'Required before...' / 'Not for...'); docs/measure/evidence/skill-eval-2026-12-01-trigger.json:1-15 (startedAt 2026-12-01T10:00:51.988Z, model haiku, Claude Code 2.1.333, partial false, casesTotal 48, casesPassed 48, overallScore 1.0: 24 should-load and 24 should-not across all three skills, 8+8 each); zero diff in plugin/skills/ between a15c429 (#359/#354) and origin/main 9c4b00a7 | Both descriptions (when and when not) and a passing 48/48 trigger test on the shipped descriptions (was partial: trigger eval predated bc963aef). Note: 14 of 48 cases hit the 4-turn eval cap while still grading 1.0 on skill-loaded/skill-not-loaded. | Judged 2026-12-02 at 9c4b00a7."
     },
     {
      "id": "SK3",
-     "verdict": "partial",
-     "evidence": "docs/measure/evidence/skill-eval-2026-11-25-tasks.json: task-artifact 1.0 and task-worker 1.0, but the nunchiro skill of that trial (9,740 B) was replaced by a 3,083 B one with four reference files in 1a77c461 (11-30); the artifacts skill's body is unchanged, so its half stands | A trial passes in part: the worker task has no trial with the skill main ships (was pass)."
+     "verdict": "pass",
+     "evidence": "docs/measure/evidence/skill-eval-2026-12-01-tasks.json:1-49 (mode tasks, model sonnet, Claude Code 2.1.333, evals 4, partial false, casesTotal 2, casesPassed 2, overallScore 1.0, errors []): task-artifact (plugin/evals/task-artifact/case.yaml:1-29) with_skill 1.0 vs baseline 0.5 (delta +0.5; published, titled, skill-loaded all true) and task-worker (plugin/evals/task-worker/case.yaml:1-38) with_skill 1.0 vs baseline 0.2 (delta +0.8; started, prompted, waited, read, answer, skill-loaded all true); zero diff in plugin/skills/ between a15c429 (#359/#354, which added --kind shell at plugin/skills/nunchiro/SKILL.md:13 before the passing rerun) and origin/main 9c4b00a7 | Recorded trial passes both standard tasks (publish an artifact; start a worker, prompt, wait, read) with the skills main ships (was partial: worker task predated 1a77c461). Note: startedAt is null in the tasks JSON (date in filename 2026-12-01); task-worker runs real Claude sonnet against a trial nunchiro serve core with a shell worker per case.yaml. | Judged 2026-12-02 at 9c4b00a7."
     },
     {
      "id": "SK4",
@@ -1221,8 +1221,8 @@
     },
     {
      "id": "SK5",
-     "verdict": "partial",
-     "evidence": "docs/measure/evidence/prompt-audit-2026-11-25.md:1-38 (dated 11-25, in its 14 days, 'Open findings: 0'), but what it read has been replaced since: the nunchiro skill rewritten and split into four reference files (1a77c461), two descriptions rewritten (bc963aef), the brief template changed (048bb548), AGENTS.md and CLAUDE.md no longer on main; :36 the lead and Home prompts were never read | An audit in date with nothing open, of texts that are mostly not the ones main ships (was pass). The machine check (SK1) covers commands only."
+     "verdict": "pass",
+     "evidence": "docs/measure/evidence/prompt-audit-2026-12-01.md:1-58 (dated 2026-12-01, valid through 2026-12-15, within 14 days on 2026-12-02; :46 'Open findings: 0', all 10 findings closed in #354/a15c429): read plugin/skills/{nunchiro,orchestration,artifacts}/SKILL.md, all 9 guide files under crates/nunchiro/guides/, seat prompt head (crates/nunchiro-core/src/sessions/seats.rs with_notes), lead and Home prompts (crates/nunchiro-core/src/team.rs, team/guide.rs, team/chief.rs, team/briefed.rs, team/bots/first.rs) and CONTRIBUTING.md (AGENTS.md and CLAUDE.md are absent from public main); sh scripts/check-guidance.sh exits 0 at 9c4b00a7 ('guidance names 163 documented commands; 12 guides and 3 instruction files checked') | Dated audit within 14 days covering the shipped skills, guides, seat/lead/Home prompts and brief template with 0 open findings (was partial: 11-25 audit predated rewrites and omitted lead/Home prompts). Post-audit check (a15c429..9c4b00a7): 5bfccc8 (#383) updated crates/nunchiro-core/src/team/guide.rs:12 in step with code; #400 (9c4b00a7) grouped Settings into five rail sections (web/src/settings/shell/sections.ts:22-28) so Settings > Team (crates/nunchiro/guides/orchestration/guide.md:97,201) and Settings > Artifact Libraries (plugin/skills/artifacts/SKILL.md:43) are now folds under Accounts & Models and Safety & Trust respectively, still inside Settings under those names and searchable/deep-linked (note for the next audit due by 2026-12-15). | Judged 2026-12-02 at 9c4b00a7."
     }
    ],
    "evidence": [

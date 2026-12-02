@@ -1,6 +1,9 @@
 // V2.5-33d (ticket 169): a feature registers its Settings page from one file. Pure model checks, no page.
+import fs from 'node:fs';
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { FIELDS, PAGES } from '../src/settings';
+import { FIELDS, PAGES, parse } from '../src/settings';
+import { BUILTIN_PAGES, FEATURE_PAGES, MOVED_PAGES } from '../src/features/builtin';
 import { registerSettingsPage } from '../src/features/registry';
 
 // Playwright reuses a worker across spec files and the registry is module state: leave it as found.
@@ -31,4 +34,30 @@ test('refuses_clashes: a repeated page id or field key is an error, nothing half
   const before = [PAGES.length, FIELDS.length];
   expect(() => registerSettingsPage({ id: 'clash-page', title: 'Clash', fields: [{ key: 'density', at: 'x' }], render: () => null })).toThrow(/density/);
   expect([PAGES.length, FIELDS.length]).toEqual(before);
+});
+
+test('feature_pages_parity: FEATURE_PAGES matches every page registered by features/*.tsx and parses cleanly before SettingsView loads', () => {
+  const dir = path.resolve(import.meta.dirname, '../src/features');
+  const discovered: string[] = [];
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.tsx')).sort()) {
+    const src = fs.readFileSync(path.join(dir, file), 'utf8');
+    if (!src.includes('registerSettingsPage(')) continue;
+    const direct = /registerSettingsPage\(\s*\{\s*id:\s*'([^']+)'/.exec(src);
+    if (direct) {
+      discovered.push(direct[1]);
+      continue;
+    }
+    const viaConst = /registerSettingsPage\(\s*\{\s*id:\s*PAGE\b/.test(src) && /(?:export\s+)?const\s+PAGE\s*=\s*'([^']+)'/.exec(src);
+    expect(viaConst, `could not extract registerSettingsPage id from ${file}`).toBeTruthy();
+    if (viaConst) discovered.push(viaConst[1]);
+  }
+  expect([...FEATURE_PAGES].sort()).toEqual(discovered.sort());
+  expect(new Set(FEATURE_PAGES).size).toBe(FEATURE_PAGES.length);
+  for (const id of FEATURE_PAGES) {
+    expect(BUILTIN_PAGES, `${id} should not duplicate BUILTIN_PAGES`).not.toContain(id);
+    expect(Object.hasOwn(MOVED_PAGES, id), `${id} should not collide with MOVED_PAGES`).toBe(false);
+    const { settings, clean } = parse(JSON.stringify({ settingsPage: id }));
+    expect(clean, `parse({ settingsPage: "${id}" }) stays clean`).toBe(true);
+    expect(settings.settingsPage, `parse preserves "${id}"`).toBe(id);
+  }
 });

@@ -8,30 +8,16 @@ import './pairing.css';
 
 const SHOWN_MS = 8000;
 
-export function PairSheet({ core }: { core: CoreClient }) {
+export function PairSheet({ core, pending, notices, seen, onSeen }: { core: CoreClient; pending: PairRequest[]; notices: BrowserNotice[]; seen: number | null; onSeen: (seq: number) => void }) {
   const t = useHtmlLangT();
-  const [pending, setPending] = useState<PairRequest[]>([]);
-  const [notices, setNotices] = useState<BrowserNotice[]>([]);
-  const [seen, setSeen] = useState<number | null>(null);
   const [error, setError] = useState<unknown>('');
-  useEffect(() => {
-    core.onBrowser = (p, n) => {
-      setPending(p);
-      setNotices(n);
-      // The first event after connecting: what it already lists is history, not news.
-      setSeen((seen) => seen ?? (n.at(-1)?.seq ?? 0));
-    };
-    return () => {
-      core.onBrowser = () => {};
-    };
-  }, [core]);
   const last = notices.at(-1)?.seq ?? 0;
   const fresh = notices.filter((n) => seen !== null && n.seq > seen && Date.now() - n.at_ms < SHOWN_MS);
   useEffect(() => {
     if (!fresh.length) return;
-    const t = setTimeout(() => setSeen(last), SHOWN_MS);
+    const t = setTimeout(() => onSeen(last), SHOWN_MS);
     return () => clearTimeout(t);
-  }, [fresh.length, last]);
+  }, [fresh.length, last, onSeen]);
   const r = pending[0];
   const dialog = useRef<HTMLDivElement>(null);
   const deny = useRef<HTMLButtonElement>(null);

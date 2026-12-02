@@ -304,9 +304,9 @@ fn loss_of_commits(path: &Path, project: &Path) -> Result<WorktreeLoss, String> 
     log.extend(range.iter().map(String::as_str));
     let mut count: Vec<&str> = vec!["rev-list", "--count"];
     count.extend(range.iter().map(String::as_str));
-    let kept_on = read(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+    let kept_on = read(path, &["symbolic-ref", "--quiet", "HEAD"])
         .ok()
-        .map(|b| b.trim().to_string())
+        .and_then(|b| b.trim().strip_prefix("refs/heads/").map(String::from))
         .filter(|b| !b.is_empty());
     Ok(WorktreeLoss {
         unpushed: lines(&read(path, &log)?).iter().map(|l| shown(l)).collect(),

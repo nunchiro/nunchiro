@@ -4,11 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 async function openExtensions(app: Page) {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Skills & hooks' }).click();
-  await expect(app.getByRole('heading', { level: 1, name: 'Skills & hooks', exact: true })).toBeVisible();
+  await goPage(app, 'Skills & hooks');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Skills & hooks' })).toBeVisible();
 }
 
 test('mcp_for_one_project: the For select sends the project, the row names it, and the same name for all projects is refused', async ({ app, core }) => {

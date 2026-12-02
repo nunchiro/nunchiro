@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 export const ROOT = path.resolve(import.meta.dirname, '../..');
 export const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugins/catalog.json'), 'utf8')).plugins as { id: string; version: string; dir: string; files: { path: string }[] }[];
@@ -39,7 +40,7 @@ export async function harness(app: Page, core: Core, version?: string) {
 /** Opens Settings > Plugins > Browse plugins and returns the catalogue. */
 export async function page(app: Page) {
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="plugins"]').click();
+  await goPage(app, 'plugins');
   await app.getByRole('button', { name: 'Browse plugins' }).click();
   const browse = app.locator('.plg-browse');
   await expect(browse).toBeVisible();

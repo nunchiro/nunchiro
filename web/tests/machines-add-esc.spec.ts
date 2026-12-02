@@ -2,6 +2,7 @@
 // nothing to the core and returns focus to the "Add machine" button; both are ignored while the add is in flight.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 type Frame = { id: number; request?: { op: string; alias?: string } };
 /** The window's requests, and a held `add_machine` the test answers by hand (the real core would try ssh). */
@@ -21,7 +22,7 @@ async function machines(app: Page, rows: unknown[] = []) {
   });
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'SSH machines', exact: true }).click();
+  await goPage(app, 'SSH machines');
   await expect(app.locator('.machines-page')).toBeVisible();
   return { sent, held };
 }

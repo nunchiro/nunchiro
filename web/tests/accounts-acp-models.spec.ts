@@ -7,6 +7,7 @@ import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { openRow } from './accounts-rows';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { closeSettings, openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 function approved(core: Core, modes: string[] = [], delay = 0) {
   fs.writeFileSync(agentsToml(core), tomlEntry('acme', fakeAcp(core, 'acme', 'acme 0.9.1', modes, delay)));
@@ -15,7 +16,7 @@ function approved(core: Core, modes: string[] = [], delay = 0) {
 const startAgent = (core: Core) => ownerOk(core, { op: 'start', session: { kind: 'acp', project: core.project('demo'), args: ['acme'], model: null, effort: null, resume: null } }).session.id as string;
 async function toRow(app: Page) {
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'acme');
   return app.locator('#s-accounts .acct-agent[data-agent="acme"]');
 }

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test('onboarding: the Providers step shows the ACP agent and no card for the OpenRouter service it runs', async ({ app, core }) => {
   const cmd = fakeAcp(core, 'opencode', '1.4.0');
@@ -12,7 +13,7 @@ test('onboarding: the Providers step shows the ACP agent and no card for the Ope
   for (const name of ['opencode', 'openrouter']) ownerOk(core, { op: 'acp_agent_grant', name, hash: ownerOk(core, { op: 'acp_agent_status', name }).view.hash });
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Onboarding' }).click();
+  await goPage(app, 'Onboarding');
   await app.locator('.ob-step[data-step="providers"]').click();
   const panel = app.locator('.ob-panel[data-panel="providers"]');
   await expect(panel.locator('[data-agent="opencode"]')).toBeVisible();
@@ -22,7 +23,7 @@ test('onboarding: the Providers step shows the ACP agent and no card for the Ope
 test('onboarding: its nav item draws its own icon, not the gear of General', async ({ app }) => {
   await openWindow(app);
   await openSettings(app);
-  const nav = app.getByRole('navigation', { name: 'Settings pages' });
-  const icon = (name: string) => nav.getByRole('button', { name, exact: true }).locator('svg').evaluate((s) => s.innerHTML);
-  expect(await icon('Onboarding')).not.toBe(await icon('General'));
+  await goPage(app, 'Onboarding');
+  const icon = (id: string) => app.locator(`#snav-${id} .nico svg`).evaluate((s) => s.innerHTML);
+  expect(await icon('onboarding')).not.toBe(await icon('general'));
 });

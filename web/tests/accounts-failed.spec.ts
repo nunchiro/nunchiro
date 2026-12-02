@@ -8,6 +8,7 @@ import { agentsToml, entryHash, fakeAcp, ownerOk, tomlEntry } from './acp-fakes'
 import { openAdd, openRow } from './accounts-rows';
 import { expect, openWindow, test, type Core, codexFake } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 // Inherited by the fixture's core (fixtures.ts keeps every variable but its own prefixes).
 const PLANTED = 'planted-value-7f3a91';
@@ -28,7 +29,7 @@ async function accounts(app: Page) {
   await stubs(app);
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await expect(app.locator('#s-accounts .prv-tile').first()).toBeVisible();
 }
 const row = (app: Page, name: string) => app.locator(`#s-accounts .acct-agent[data-agent="${name}"]`);

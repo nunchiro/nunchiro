@@ -12,6 +12,7 @@ import { closeModal, openSettings } from './settings-modal';
 import { BASE, buildSheetHarness, widget } from './sheet-harness-build';
 import { layoutButton, lib } from './d5b';
 import { startOf } from './start-op';
+import { goPage } from './settings-nav';
 
 // Internal words a user never needs to read, each matched as a whole word.
 const DENY: [RegExp, string][] = [
@@ -86,8 +87,8 @@ test('raw_words_none_on_seeded_pages: no absolute path, UUID-like id or internal
   await openSettings(app);
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
   for (const id of [...BUILTIN_PAGES, 'extensions']) {
-    await nav.locator(`button[data-page="${id}"]`).click();
-    await expect(app.locator('.spage h1').first()).toBeVisible();
+    await goPage(nav.page(), id);
+    await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toBeVisible();
     await app.evaluate(() => document.querySelectorAll('.sbody details').forEach((d) => ((d as HTMLDetailsElement).open = true)));
     await app.waitForTimeout(200);
     found.push(...(await scan(app, `settings/${id}`, ids, '[role="dialog"][aria-label="Settings"]')));
@@ -201,7 +202,7 @@ test('raw_words_widget_library_script_off: the off note names the Settings switc
   await note.getByRole('button', { name: 'Open setting' }).click();
   const box = app.locator('[data-setting="scriptWidgets"]');
   await expect(box).toBeFocused();
-  await expect(app.getByRole('navigation', { name: 'Settings pages' }).locator('button[data-page="layout"]')).toHaveAttribute('aria-current', /page|true/);
+  await expect(app.locator('#snav-layout')).toHaveAttribute('aria-current', /page|true/);
   await expect(box).not.toBeChecked();
   await box.click(); // checked once the core answers (a controlled box), so not check()
   await expect(box).toBeChecked();

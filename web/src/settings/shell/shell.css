@@ -140,8 +140,9 @@
   font-weight: 600;
   box-shadow: none;
 }
-/* Ticket 1043: one small rounded tile per page, a white glyph on the nav palette (tokens.css --nav-tone-*). */
-.settings[role='region'] > nav .sgrp button .nico {
+/* Ticket 1043: one small rounded tile per page, a white glyph on the nav palette (tokens.css --nav-tone-*). Phase 3: on the
+   rail's section buttons and on each fold's header. */
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico {
   flex: none;
   display: grid;
   place-items: center;
@@ -151,22 +152,22 @@
   background: var(--nav-tone-grey);
   color: var(--nav-glyph);
 }
-.settings[role='region'] > nav .sgrp button .nico[data-tone='purple'] {
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='purple'] {
   background: var(--nav-tone-purple);
 }
-.settings[role='region'] > nav .sgrp button .nico[data-tone='indigo'] {
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='indigo'] {
   background: var(--nav-tone-indigo);
 }
-.settings[role='region'] > nav .sgrp button .nico[data-tone='teal'] {
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='teal'] {
   background: var(--nav-tone-teal);
 }
-.settings[role='region'] > nav .sgrp button .nico[data-tone='green'] {
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='green'] {
   background: var(--nav-tone-green);
 }
-.settings[role='region'] > nav .sgrp button .nico[data-tone='pink'] {
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='pink'] {
   background: var(--nav-tone-pink);
 }
-.settings[role='region'] > nav .sgrp button .nico[data-tone='graphite'] {
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='graphite'] {
   background: var(--nav-tone-graphite);
 }
 .settings[role='region'] > nav .smatches {

@@ -5,11 +5,12 @@ import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { AREAS } from '../src/keys';
 import { expect, openWindow, REPO, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 async function keysPage(app: Page) {
   if (!(await nav(app).isVisible())) await app.keyboard.press('Meta+Comma'); // v25f: the shortcut toggles the modal
-  await nav(app).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await expect(app.locator('[data-keys-list]')).toBeVisible();
   return app.locator('[data-keys-list]');
 }
@@ -62,7 +63,7 @@ test('keys_change_fits_screen: recording on the last visible row and on a confli
   for (const [w, h] of [[1440, 900], [1024, 700], [800, 700]]) {
     await app.setViewportSize({ width: w, height: h });
     await keysPage(app);
-    const sbody = app.locator('.sbody');
+    const sbody = app.locator('.spage > .sbody');
     const noOverflow = async (el: Locator) => expect(await el.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
     // The last row that is fully on screen, and a row that will show a conflict line.
     // Not the shared Hand off row: its Change opens it into a row per agent (tickets 318, 319), so the row itself is gone. The
@@ -423,12 +424,12 @@ test('keys_hints_tab_kept: Hints keeps the alphabet field and the drawing; no Ke
   await expect(app.locator('.sbody .hk-board')).toHaveCount(1);
   await expect(app.getByRole('region', { name: 'Hints' }).locator('.hk-scroll')).toHaveCount(1);
   // The Options link opens it from the top of the list.
-  await app.locator('.settings .sbody').evaluate((el) => (el.scrollTop = 0));
+  await app.locator('.settings .spage > .sbody').evaluate((el) => (el.scrollTop = 0));
   await app.getByRole('button', { name: 'Options ↓' }).click();
   await expect(part).toBeFocused();
   await expect(app.getByRole('textbox', { name: 'Hint alphabet' })).toBeVisible();
   // So does a settings search hit for "Hint alphabet" (the search box, then its result).
-  await app.locator('.settings .sbody').evaluate((el) => (el.scrollTop = 0));
+  await app.locator('.settings .spage > .sbody').evaluate((el) => (el.scrollTop = 0));
   await app.getByRole('searchbox', { name: 'Search settings' }).fill('Hint label keys');
   await app.getByRole('list', { name: 'Matching settings' }).getByRole('button').filter({ hasText: /^Hint alphabet/ }).click(); // ticket 991 C14: the row's own title
   await expect(app.locator('[data-setting="hintKeys"]')).toBeFocused();
@@ -443,7 +444,7 @@ test('keys_list_conformance_frame_a: the app page carries the frame structure in
   for (const scheme of ['light', 'dark'] as const) {
     await app.emulateMedia({ colorScheme: scheme });
     await keysPage(app);
-    await expect(app.getByRole('heading', { level: 1, name: 'Keyboard' })).toBeVisible(); // needs 192 (ticket 250): the page title is the h1
+    await expect(app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Keyboard' })).toBeVisible(); // needs 192 (ticket 250): the page title is the h1
     const search = app.locator('.ksearch');
     await expect(search.getByRole('searchbox', { name: 'Search actions or keys' })).toBeVisible();
     await expect(app.locator('.kbar').getByRole('button', { name: 'Record' })).toBeVisible(); // final.html: beside the field, not in it
@@ -458,7 +459,7 @@ test('keys_reachable_within_two_clicks: Settings then Keyboard shows the list wi
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await nav(app).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await expect(app.locator('[data-keys-list]')).toBeVisible();
   const rows = await app.locator('[data-keys-list] tr[data-command]').count();
   expect(rows).toBeGreaterThan(40);
@@ -470,7 +471,7 @@ test('keys_reachable_within_two_clicks: Settings then Keyboard shows the list wi
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await app.keyboard.press('Meta+KeyK');
   await app.getByRole('dialog', { name: 'Command palette' }).locator('[data-command="settings.open"]').click();
-  await nav(app).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await expect(app.locator('[data-keys-list]')).toBeVisible();
 });
 

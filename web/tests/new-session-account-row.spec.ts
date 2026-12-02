@@ -10,6 +10,7 @@ import type { Session } from '../src/types';
 import { openRow } from './accounts-rows';
 import { expect, openWindow, test, type Core, stripOnTop, codexFake } from './fixtures';
 import { closeSettings, openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -101,7 +102,7 @@ test('new-session-account-row: a restart of a fresh account session stays on its
 /** Makes the added account the default in its card's 기본 계정, and returns its account card. */
 async function makeDefault(app: Page) {
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Claude');
   const card = app.locator(`#s-accounts .acct-card[data-account="${ID}"]`);
   // Ticket 391: the card's 새 세션 기본값 block picks the account (it was a button on the account card).
@@ -135,7 +136,7 @@ test('new-session-account-row: a removed default says the same on the Default ac
   const stored = fs.existsSync(settings) ? JSON.parse(fs.readFileSync(settings, 'utf8')) : {};
   fs.writeFileSync(settings, JSON.stringify({ ...stored, features: { ...stored.features, 'accounts.default.claude': 'fedcba9876543210fedcba9876543210' } }));
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Claude');
   const own = app.locator('#s-accounts .acct-card[data-account="own"]');
   await expect(own).toContainText('Default', { timeout: 15_000 });

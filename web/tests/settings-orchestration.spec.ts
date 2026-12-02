@@ -4,13 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const stored = (home: string) => JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8')).orchestration;
 
 async function open(app: import('@playwright/test').Page) {
   await openSettings(app); // click 1
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Skills & hooks', exact: true }).click(); // click 2
-  await expect(app.getByRole('heading', { name: 'Skills & hooks', level: 1 })).toBeVisible();
+  await goPage(app, 'Skills & hooks'); // click 2
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Skills & hooks' })).toBeVisible();
 }
 
 test('settings_orchestration_skill_card: switch persists, override opens, no limits', async ({ app, core }) => {

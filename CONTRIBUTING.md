@@ -15,7 +15,9 @@ review time is the limit: a small pull request with a clear reason gets in faste
 - **One change per pull request.** Link its issue (`Fixes #123`).
 - **Tests:** a bug fix comes with a test that failed before the fix. A new feature comes with tests of what it does.
 - **Run the checks** that the [README's CI section](README.md#ci) lists for the parts you touched. Changes in `app/`
-  also need `scripts/check-app.sh`.
+  also need `scripts/check-app.sh`. From inside a Nunchiro session, run each check as `sh scripts/test.sh <command>`
+  (for example `sh scripts/test.sh cargo nextest run --workspace`): a session's own `NUNCHIRO_` variables point at the
+  real home, and the runner clears them and runs the check outside the session's process tree.
 - **Tests a change can break:** before you open or update a pull request, run `sh scripts/changed-tests.sh` (base
   `origin/main`; `--print` shows the choice without running). It lists what changed, which Rust tests, window specs and
   scenario tests it chose and why, runs them, and says what share of the Rust set it ran; the merge queue runs the rest.

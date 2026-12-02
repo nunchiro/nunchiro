@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 const iso = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
 const jsonl = (file: string, ...lines: object[]) => {
@@ -12,7 +13,7 @@ const jsonl = (file: string, ...lines: object[]) => {
 const claudeLine = (id: string, model: string, input: number) => ({ type: 'assistant', timestamp: iso(1), message: { id, model, usage: { input_tokens: input, output_tokens: 0 } } });
 const openUsage = async (app: import('@playwright/test').Page) => {
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Usage' }).click();
+  await goPage(app, 'Usage');
 };
 
 test('usage_page_shows_loading_line_until_first_reply', async ({ app, core }) => {

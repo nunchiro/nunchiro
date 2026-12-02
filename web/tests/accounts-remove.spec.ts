@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test, type Core, codexFake } from './fixtures';
 import { clickRemove, openRow } from './accounts-rows';
+import { goPage } from './settings-nav';
 
 // \`--model quit\` makes an agent end at once (a resumable session). Status says signed out, login exits at once (stays open like a stale one while `login-hold` exists), logout prints its folder and after a second (its tab is seen running) exits with `logout-code` (0 when absent);
 // anything else is an agent that idles as `cat`.
@@ -49,7 +50,7 @@ const onAccount = (core: Core, kind: string, account: string, label: string) =>
   core.cli('session', 'start', '--kind', kind, '--project', core.project('demo'), '--label', label, '--account', account).session as { id: string };
 async function openAccounts(app: Page) {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Claude');
   await expect(app.getByRole('heading', { level: 2, name: /Providers/ })).toBeVisible();
 }

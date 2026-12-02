@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { showPreview } from './agent-pane';
 import { icon } from './d5b';
+import { goPage } from './settings-nav';
 
 type Call = [string, Record<string, unknown>];
 type Nav = { url: string; back: boolean; forward: boolean; loading: boolean; progress: number; popup?: { url: string | null } };
@@ -212,7 +213,7 @@ test('pane_text_follows_language', async ({ app, core }) => {
   await icon(app, 'right', 'Terminal').click();
   await icon(app, 'right', 'Browser').click();
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.locator('button[data-page="general"]').click();
+  await goPage(app, 'general');
   await app.locator('[data-setting="language"]').selectOption('ko');
   await app.keyboard.press('Escape');
   await expect(app.locator('.ovl')).toHaveCount(0);

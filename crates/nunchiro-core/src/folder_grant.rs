@@ -6,6 +6,11 @@
 //! Edit and plain `mkdir -p` / `mv -n` lines run unasked (`decide`); every other shell command asks as before. The
 //! Remove action on the chat's line ends a grant: the hook then refuses the file tools there. A new conversation is a
 //! new run and starts with none.
+//!
+//! A named path that is not there yet (a file to write, a folder to make) cannot be added: Claude takes existing
+//! folders only. The core adds the nearest existing folder above it instead, and writes that folder as refused first
+//! (`carry`), so Claude can reach the path while the hook lets nothing else in that folder run: the grant, and the
+//! chat's line, stay exactly the named path.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::os::unix::fs::MetadataExt;
@@ -46,6 +51,33 @@ pub(crate) fn save(home: &Path, session: &str, grants: &Grants) -> Result<(), St
         &file(home, session),
         &serde_json::to_vec(grants).map_err(|e| e.to_string())?,
     )
+}
+
+/// Claude holds `path` among its working folders although it is no grant: it is in or below a folder the owner
+/// removed, one that changed during its add, or one added only to carry a named path (`carry`). A grant below such a
+/// folder needs no `/add-dir` (Claude would answer that it has it already).
+pub(crate) fn kept(grants: &Grants, path: &Path) -> bool {
+    grants.removed.iter().any(|r| path.starts_with(r))
+}
+
+/// Before `/add-dir <at>` is typed only to carry a named path inside it: `at` is written as refused, so from the
+/// moment Claude has it the hook refuses its file tools there but for the run's granted paths. An `Err` means nothing
+/// was written, and the caller must not type the add.
+pub(crate) fn carry(home: &Path, session: &str, at: &Path) -> Result<(), String> {
+    let mut grants = load(home, session);
+    if kept(&grants, at) {
+        return Ok(());
+    }
+    grants.removed.push(at.to_path_buf());
+    save(home, session, &grants)
+}
+
+/// Claude said it did not add `at`: it is no folder of Claude's, so its mark goes (a later grant of it is added the
+/// usual way).
+pub(crate) fn uncarry(home: &Path, session: &str, at: &Path) -> Result<(), String> {
+    let mut grants = load(home, session);
+    grants.removed.retain(|r| r != at);
+    save(home, session, &grants)
 }
 
 /// The folders an owner's message names, as they would be granted. `text` is only what the owner typed in the window's
@@ -358,7 +390,7 @@ const READERS: [&str; 5] = ["ls", "cat", "grep", "head", "wc"];
 pub fn tool_rules() -> String {
     let (last, rest) = READERS.split_last().unwrap();
     format!(
-        "In folders the user granted you, these run without asking: {} and {last} on named files or simple globs, plus mkdir -p and mv -n inside the grant. Recursion (-r, -R, **) and other commands ask the user, so prefer listing the folder and naming files.",
+        "In folders the user granted you, these run without asking: {} and {last} on named files or simple globs (one command may name paths in several granted folders), plus mkdir -p and mv -n inside the grant. Recursion (-r, -R, **) and other commands ask the user, so prefer listing the folder and naming files.",
         rest.join(", ")
     )
 }
@@ -595,7 +627,9 @@ fn grep_args<'a>(args: &'a [(String, bool)], paths: &mut Vec<&'a (String, bool)>
 }
 
 /// cat, head, wc and ls: flags first and from each program's list; after the first file (or `--`) every word is a
-/// file, and one starting with `-` asks (it would be a file named so).
+/// file, and one starting with `-` asks (it would be a file named so). `ls -R` lists what a plain `ls` of each folder
+/// below would (macOS `ls`, the only one checked: it enters no dot folder and follows no link it finds), and
+/// `readable` refuses a start that holds a removed folder; with `-a` it would enter the dot folders, so that asks.
 fn reader_args<'a>(
     program: &str,
     args: &'a [(String, bool)],
@@ -604,9 +638,16 @@ fn reader_args<'a>(
     let flags_ok = |f: &str| match program {
         "cat" => f == "n",
         "wc" => f.chars().all(|c| "lwcm".contains(c)),
-        "ls" => f.chars().all(|c| "la1htrS".contains(c)),
+        "ls" => f.chars().all(|c| "la1htrSR".contains(c)),
         _ => false,
     };
+    let flag = |c| {
+        args.iter()
+            .any(|(w, _)| w.starts_with('-') && w.contains(c))
+    };
+    if program == "ls" && flag('R') && flag('a') {
+        return None;
+    }
     let (mut files, mut it) = (false, args.iter());
     while let Some(arg) = it.next() {
         let w = arg.0.as_str();
@@ -714,7 +755,7 @@ pub fn decide(tool: &str, input: &Value, cwd: Option<&Path>, grants: &Grants) ->
             .any(|t| gone(&t))
     {
         return Some(Verdict::Deny(
-            "Home seat: the owner removed this folder's access for this conversation",
+            "Home seat: this path is not the Assistant's in this conversation (the owner removed the folder's access, or named only another path inside it)",
         ));
     }
     const GIVEN: &str = "Home seat: a folder the owner gave for this conversation";
@@ -1165,6 +1206,10 @@ mod tests {
             format!("head -n 20 {i}/inbox/a.eml"),
             format!("wc -l {i}/inbox/a.eml"),
             format!("grep -l Subject {i}/inbox/?.eml"),
+            // Recursive ls shows the names a plain ls of each folder below shows: no dot folder, no link followed.
+            format!("ls -R {i}/inbox"),
+            format!("ls -lR {i}/inbox"),
+            format!("ls -l -R {i}"),
             "ls".to_string(),
             "grep -l Subject a.eml b.eml".to_string(),
         ] {
@@ -1223,8 +1268,13 @@ mod tests {
             format!("cat -v {i}/inbox/a.eml"),
             format!("head -5 {i}/inbox/a.eml"),
             format!("wc -L {i}/inbox/a.eml"),
-            format!("ls -R {i}/inbox"),
-            format!("ls -lR {i}/inbox"),
+            // Recursion together with -a would enter the dot folders.
+            format!("ls -Ra {i}/inbox"),
+            format!("ls -laR {i}"),
+            format!("ls -R -a {i}"),
+            format!("ls -a -lR {i}"),
+            format!("ls -R {i} {o}"),
+            format!("ls -R {i}/sub/.git"),
             // Globs whatever the shell's settings: a dot entry matched, or `**`.
             format!("cat {i}/sub/*"),
             format!("cat {i}/**/a.eml"),
@@ -1309,6 +1359,15 @@ mod tests {
         assert!(!run(&format!("cat {i}/inbox/a.eml"), &root, &nested));
         assert!(!run(&format!("grep -rl Subject {i}"), &root, &nested));
         assert!(!run(&format!("ls {i}/inbox"), &root, &nested));
+        // A recursive ls from the granted folder above would list the removed one: it asks, like one started in it
+        // or with no path from there. Beside the removed folder it runs.
+        assert!(!run(&format!("ls -R {i}"), &root, &nested));
+        assert!(!run(&format!("ls -R {i}/sub {i}"), &root, &nested));
+        assert!(!run(&format!("ls -R {i}/inbox"), &root, &nested));
+        assert!(!run("ls -R", &inside, &nested));
+        assert!(!run(&format!("cd {i} && ls -R"), &root, &nested));
+        assert!(run(&format!("ls -R {i}/sub {i}/dash"), &root, &nested));
+        assert!(!run(&format!("ls -R {i}"), &root, &gone));
         let write = |line: String| {
             matches!(
                 decide("Bash", &json!({"command": line}), Some(&root), &nested),
@@ -1317,6 +1376,75 @@ mod tests {
         };
         assert!(!write(format!("mkdir -p {i}/inbox/x")));
         assert!(write(format!("mkdir -p {i}/x")));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // One read line may name several paths when every one is inside a granted folder. A path outside, a second
+    // command, a substitution, a redirect, `..`, a link that leaves the grant, grep's recursion and `ls -Ra` keep
+    // asking; `ls -R` runs when no start holds a removed folder.
+    #[test]
+    fn one_read_line_over_several_granted_folders_runs_and_any_way_out_asks() {
+        let root = scratch("several");
+        let run = root.join("run");
+        for d in ["run/labels/Billing", "run/inbox", "run/private", "away"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(run.join("labels/Billing/a.eml"), "x").unwrap();
+        std::fs::write(run.join("inbox/b.eml"), "x").unwrap();
+        std::fs::write(root.join("away/secret.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(root.join("away"), run.join("inbox/link")).unwrap();
+        let mut grants = Grants {
+            granted: vec![run.join("labels"), run.join("inbox")],
+            ..Default::default()
+        };
+        let (r, away) = (run.display(), root.join("away").display().to_string());
+        let allowed = |line: &str, grants: &Grants| {
+            matches!(
+                decide("Bash", &json!({"command": line}), None, grants),
+                Some(Verdict::Allow(_))
+            )
+        };
+        for line in [
+            format!("ls {r}/labels {r}/inbox"),
+            format!("ls -la {r}/labels {r}/labels/Billing {r}/inbox"),
+            format!("cat {r}/labels/Billing/a.eml {r}/inbox/b.eml"),
+            format!("head -n 2 {r}/labels/Billing/a.eml {r}/inbox/b.eml"),
+            format!("wc -l {r}/labels/Billing/a.eml {r}/inbox/b.eml"),
+            format!("grep -l x {r}/labels/Billing/a.eml {r}/inbox/b.eml"),
+            format!("ls -R {r}/labels {r}/inbox"),
+        ] {
+            assert!(allowed(&line, &grants), "{line}");
+        }
+        for line in [
+            format!("ls {r}/labels {r}/private"),
+            format!("ls {r}/labels {away}"),
+            format!("cat {r}/inbox/b.eml {away}/secret.txt"),
+            format!("ls {r}/labels; rm -rf {r}/inbox"),
+            format!("ls {r}/labels && rm -rf {r}/inbox"),
+            format!("cat $(ls {r}/inbox)"),
+            format!("cat `ls {r}/inbox`"),
+            format!("cat {r}/inbox/b.eml > {r}/inbox/c.eml"),
+            format!("ls {r}/labels {r}/inbox/../private"),
+            format!("ls {r}/labels {r}/inbox/link"),
+            format!("cat {r}/inbox/b.eml {r}/inbox/link/secret.txt"),
+            format!("ls -R {r}/labels {r}/private"),
+            format!("ls -R {r}/labels {r}/inbox/link"),
+            format!("ls -Ra {r}/labels {r}/inbox"),
+            format!("ls -L {r}/labels {r}/inbox"),
+            format!("grep -r x {r}/labels {r}/inbox"),
+        ] {
+            assert!(!allowed(&line, &grants), "{line}");
+        }
+        // A folder the owner removed: a line that names it beside a granted one asks as a whole.
+        grants.removed = vec![run.join("labels/Billing")];
+        assert!(!allowed(
+            &format!("ls {r}/inbox {r}/labels/Billing"),
+            &grants
+        ));
+        assert!(allowed(&format!("ls {r}/inbox {r}/inbox/b.eml"), &grants));
+        // The same for a recursive one, also when it starts at the granted folder above the removed one.
+        assert!(!allowed(&format!("ls -R {r}/inbox {r}/labels"), &grants));
+        assert!(allowed(&format!("ls -R {r}/inbox"), &grants));
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -1333,6 +1461,10 @@ mod tests {
         );
         assert!(
             line.contains("Recursion (-r, -R, **) and other commands ask the user"),
+            "{line}"
+        );
+        assert!(
+            line.contains("one command may name paths in several granted folders"),
             "{line}"
         );
     }
@@ -1449,6 +1581,95 @@ mod tests {
             decide("Write", &w, None, &grants),
             Some(Verdict::Deny(_))
         ));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    // A file to write that is not there yet: its folder is written as refused before Claude is asked to add it. With
+    // the folder among Claude's folders, the hook lets the named file be written and nothing beside it. When the
+    // second write (the grant itself) fails, what is on disk still refuses the whole folder: nothing is half open.
+    #[test]
+    fn a_carried_path_is_all_that_opens_in_its_folder_and_a_failed_grant_write_opens_nothing() {
+        let root = scratch("carry");
+        let (home, plan) = (root.join("core"), root.join("plan"));
+        std::fs::create_dir_all(plan.join("calendar")).unwrap();
+        std::fs::write(plan.join("budget.txt"), "x").unwrap();
+        carry(&home, "s", &plan).unwrap();
+        assert_eq!(load(&home, "s").removed, vec![plan.clone()]);
+        let mut grants = load(&home, "s");
+        grants.granted = vec![plan.join("calendar"), plan.join("proposal.txt")];
+        // The second write fails (the grants' folder became a link, which `save` refuses), and so does taking the
+        // mark away.
+        std::fs::rename(home.join("folders"), home.join("kept")).unwrap();
+        std::os::unix::fs::symlink(home.join("kept"), home.join("folders")).unwrap();
+        assert!(save(&home, "s", &grants).is_err());
+        assert!(uncarry(&home, "s", &plan).is_err());
+        let on_disk = load(&home, "s");
+        assert_eq!(on_disk.removed, vec![plan.clone()]);
+        assert!(on_disk.granted.is_empty());
+        let verdict =
+            |tool: &str, input: Value, grants: &Grants| match decide(tool, &input, None, grants) {
+                Some(Verdict::Allow(_)) => "allow",
+                Some(Verdict::Ask(_)) => "ask",
+                Some(Verdict::Deny(_)) => "deny",
+                None => "lock",
+            };
+        let file = |name: &str| json!({"file_path": plan.join(name)});
+        for name in ["proposal.txt", "budget.txt", "calendar/week.ics"] {
+            assert_eq!(verdict("Write", file(name), &on_disk), "deny", "{name}");
+            assert_eq!(verdict("Read", file(name), &on_disk), "deny", "{name}");
+        }
+        // The next pass (the owner names the path again) writes the grant: exactly the named paths open.
+        std::fs::remove_file(home.join("folders")).unwrap();
+        std::fs::rename(home.join("kept"), home.join("folders")).unwrap();
+        save(&home, "s", &grants).unwrap();
+        let g = load(&home, "s");
+        for (tool, name, want) in [
+            ("Write", "proposal.txt", "allow"),
+            ("Edit", "proposal.txt", "allow"),
+            ("Read", "proposal.txt", "lock"),
+            ("Write", "calendar/notes.txt", "allow"),
+            ("Write", "budget.txt", "deny"),
+            ("Edit", "budget.txt", "deny"),
+            ("Read", "budget.txt", "deny"),
+            ("Write", "proposal.txt.bak", "deny"),
+            ("Write", "proposal.txt/../budget.txt", "deny"),
+            ("Write", "new/deep.txt", "deny"),
+        ] {
+            assert_eq!(verdict(tool, file(name), &g), want, "{tool} {name}");
+        }
+        assert_eq!(
+            verdict("Glob", json!({"path": plan, "pattern": "*"}), &g),
+            "deny"
+        );
+        assert_eq!(
+            verdict("Grep", json!({"path": plan, "pattern": "x"}), &g),
+            "deny"
+        );
+        let p = plan.display();
+        for (line, want) in [
+            (format!("cat {p}/calendar/../budget.txt"), "lock"),
+            (format!("cat {p}/budget.txt"), "lock"),
+            (format!("ls {p}"), "lock"),
+            (format!("ls -R {p}"), "lock"),
+            (format!("mkdir -p {p}/other"), "lock"),
+            (format!("mv -n {p}/budget.txt {p}/calendar/"), "lock"),
+            (format!("ls {p}/calendar"), "allow"),
+        ] {
+            assert_eq!(
+                verdict("Bash", json!({"command": line}), &g),
+                want,
+                "{line}"
+            );
+        }
+        // A link written where the file was named leads outside: the write through it is not the grant's.
+        std::os::unix::fs::symlink(root.join("elsewhere.txt"), plan.join("proposal.txt")).unwrap();
+        assert_ne!(verdict("Write", file("proposal.txt"), &g), "allow");
+        // A folder Claude holds already is not marked twice, and a mark Claude never took goes.
+        carry(&home, "s", &plan.join("calendar")).unwrap();
+        assert_eq!(load(&home, "s").removed, vec![plan.clone()]);
+        assert!(kept(&g, &plan.join("inbox")) && !kept(&g, &root));
+        uncarry(&home, "s", &plan).unwrap();
+        assert!(load(&home, "s").removed.is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { openAdd, openRow } from './accounts-rows';
 import { expect, openWindow, test, codexFake } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const help = (app: Page, agent: string) => app.locator(`#s-accounts .acct-agent[data-agent="${agent}"] .acct-add input.prv-inp`);
 
@@ -14,7 +15,7 @@ test('accounts: the new-account help names Skills & hooks, and each card names i
     fs.writeFileSync(path.join(core.home, 'bin', name), codexFake(`#!/bin/sh\ncase "$1" in --version) echo '${version}'; exit 0;; esac\nexit 1\n`), { mode: 0o700 });
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Claude');
   await openAdd(app, 'claude');
   await expect(help(app, 'claude')).toHaveAttribute('title', 'A new account starts empty. Skills, hooks, plugins and CLAUDE.md from ~/.claude are not loaded. Add what you need in Skills & hooks.');

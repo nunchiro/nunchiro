@@ -2,6 +2,7 @@
 // control spills out of its row, at the default window and at 1100x800.
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { allPageIds, goPage } from './settings-nav';
 
 async function open(app: Page, language: string, viewport: { width: number; height: number }) {
   await app.setViewportSize(viewport);
@@ -40,10 +41,10 @@ test('settings_korean_wraps_at_spaces', async ({ app, core }) => {
   await app.keyboard.press('Meta+Comma');
   const region = app.getByRole('region', { name: '설정' });
   await expect(region).toBeVisible();
-  const pages = await region.getByRole('navigation').getByRole('button').allTextContents();
+  const pages = await allPageIds(app);
   const broken: string[] = [];
   for (const page of pages) {
-    await region.getByRole('navigation').getByRole('button', { name: page, exact: true }).click();
+    await goPage(app, page);
     await app.waitForTimeout(150);
     broken.push(
       ...(await region.evaluate((root) => {
@@ -71,7 +72,7 @@ test('settings_korean_wraps_at_spaces', async ({ app, core }) => {
   }
   expect(broken).toEqual([]);
   // Q5: Notes' empty line sits inside its card's padding, as Team's does (it touched the card's edge).
-  await region.getByRole('navigation').getByRole('button', { name: '노트', exact: true }).click();
+  await goPage(app, 'notes');
   const none = region.locator('.notes-none');
   await expect(none).toBeVisible();
   expect(await none.evaluate((e) => parseFloat(getComputedStyle(e).paddingLeft))).toBeGreaterThan(0);
@@ -83,7 +84,7 @@ test('provider_tile_keeps_the_name_ja', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await open(app, 'ja', { width: 1440, height: 900 });
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('region', { name: '設定' }).getByRole('navigation').getByRole('button', { name: 'プロバイダー', exact: true }).click();
+  await goPage(app, 'providers');
   const tile = app.locator('#s-accounts .prv-slot > .prv-tile.go').filter({ has: app.locator('.prv-st') }).first();
   await expect(tile).toBeVisible();
   const got = await tile.evaluate((t) => {
@@ -103,7 +104,7 @@ test('settings_row_text_keeps_its_width_es', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await open(app, 'es', { width: 1100, height: 800 });
   await app.keyboard.press('Meta+Comma');
-  await app.locator('.settings > nav button[data-page="terminal"]').click();
+  await goPage(app, 'terminal');
   const rows = app.locator('.settings .srow:has(> .sctl)');
   await expect(rows.first()).toBeVisible();
   const narrow = await rows.evaluateAll((rs) => rs.filter((r) => (r as HTMLElement).offsetParent).map((r) => [r.querySelector('.slab')!.getBoundingClientRect().width, r.textContent!.slice(0, 30)] as const).filter(([w]) => w < 319));

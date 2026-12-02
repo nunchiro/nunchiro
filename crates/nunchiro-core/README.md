@@ -210,7 +210,9 @@ is not claimed, and sessions require explicit resume.
 
 `QueueConnect` is an owner-client heartbeat with a 3-second lease. A permission hook waits at
 most 1.4 seconds only while a client has a current lease; otherwise it returns no decision
-immediately. The hook subprocess has a 1.8-second overall bound, journals before delivery and
+immediately. The hook subprocess has a 1.8-second overall bound and sends to the core first: it
+writes its journal file only when the core is down, answers with an error, or has not answered within
+200 ms (an answer after that removes the file). It
 prints nothing on connection failure, timeout or no decision. `Answer {item, answer, confirmed}`
 accepts `allow_once`, `deny` or `choose {index}`. Only an explicit answer can return a hook allow.
 Questions use numbered choices read from the current screen. A numbered choice prompt that matches

@@ -32,9 +32,16 @@ pub fn run(home: &Path, done: bool) {
     };
     let ask = |event: &str| {
         let event = Event::new(id.clone(), event.into(), payload.clone()).ok()?;
-        crate::hook::exchange(home, event, nunchiro_core::queue::now_ms(), Duration::ZERO)
-            .ok()
-            .flatten()
+        let none = &mut || {};
+        crate::hook::exchange(
+            home,
+            &event,
+            nunchiro_core::queue::now_ms(),
+            Duration::ZERO,
+            none,
+        )
+        .ok()
+        .flatten()
     };
     if done {
         ask("MacDone");

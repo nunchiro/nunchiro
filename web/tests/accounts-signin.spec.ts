@@ -8,6 +8,7 @@ import { REPO, expect, grantClipboard, openWindow, test, type Core } from './fix
 import { openAdd, openRow } from './accounts-rows';
 import { LANGUAGES, type Key } from '../src/i18n';
 import { EN, TABLES } from './i18n-tables';
+import { goPage } from './settings-nav';
 
 const CODE = 'FAKE-CODE-91x#q';
 const LINK = 'https://claude.ai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&state=fake';
@@ -25,7 +26,7 @@ function fakes(core: Core) {
 const read = (core: Core, name: string) => (fs.existsSync(path.join(core.home, name)) ? fs.readFileSync(path.join(core.home, name), 'utf8') : '');
 async function openAccounts(app: Page) {
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await expect(app.getByRole('heading', { level: 2, name: /Providers/ })).toBeVisible();
 }
 const section = (app: Page, agent: string) => app.locator(`[data-agent="${agent}"]`);
@@ -164,9 +165,9 @@ test('signin_survives_page_change: leave Providers mid sign-in, come back, the p
   await setup(app, core);
   const panel = await startSignIn(app, 'claude', 'back');
   await expect(panel.getByRole('status')).toHaveText(/Your browser opened/);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'General', exact: true }).click();
+  await goPage(app, 'General');
   await expect(panel).toHaveCount(0);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers', exact: true }).click();
+  await goPage(app, 'Providers');
   await expect(panel).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Copy link' })).toBeEnabled();
   await expect(panel.getByRole('button', { name: 'Cancel' })).toBeVisible();
@@ -175,8 +176,8 @@ test('signin_survives_page_change: leave Providers mid sign-in, come back, the p
   await expect(panel).toHaveCount(0);
   await expect(app.getByRole('status').filter({ hasText: '“back” is signed in.' })).toBeVisible();
   // Signed in: nothing is held, so a later visit shows no panel.
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'General', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers', exact: true }).click();
+  await goPage(app, 'General');
+  await goPage(app, 'Providers');
   await expect(app.locator('#s-accounts')).toBeVisible();
   await expect(app.getByRole('group', { name: /^Sign in “/ })).toHaveCount(0);
 });

@@ -8,8 +8,8 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { harness } from './theme-harness';
 import { openSettings } from './settings-modal';
+import { allPageIds, goPage } from './settings-nav';
 
-const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 
 /** Where focus sat outside the Settings window on any frame since the last call (empty when it never left). */
 const leaks = (app: Page) =>
@@ -58,21 +58,21 @@ for (let part = 0; part < PARTS; part++)
     });
     await openWindow(app);
     await openSettings(app);
-    const ids = await nav(app).locator('button[data-page]').evaluateAll((bs) => bs.map((b) => (b as HTMLElement).dataset.page!));
+    const ids = await allPageIds(app);
     expect(ids.length).toBeGreaterThan(5);
     const mine = ids.filter((_, i) => i % PARTS === part);
     // WebKit's plain Tab skips buttons unless Full Keyboard Access is on; Option+Tab walks every control (ticket 478). Both run.
     const keys = browserName === 'webkit' ? ['Tab', 'Alt+Tab'] : ['Tab'];
     const found: string[] = [];
     for (const id of mine) {
-      await nav(app).locator(`button[data-page="${id}"]`).click();
-      await expect(nav(app).locator(`button[data-page="${id}"]`)).toHaveAttribute('aria-current', 'page');
+      await goPage(app, id);
+      await expect(app.locator(`#snav-${id}`)).toHaveAttribute('aria-current', 'page');
       if (id === 'libraries') await expect(app.locator('tr[data-lib]')).toHaveCount(2);
       // One lap and a bit past the end: every control in the window, plus the wrap.
       const n = Math.min(120, (await app.locator('.ovl-panel').evaluate((p) => p.querySelectorAll('a[href], button, input, select, textarea, [tabindex]').length)) + 3);
       for (const key of keys) {
         // From the nav button and from the page title, where a click on the nav leaves focus (SettingsView's heading focus).
-        for (const [from, start] of [['nav', nav(app).locator(`button[data-page="${id}"]`)], ['title', app.locator('.ovl-panel .phd h1')]] as const) {
+        for (const [from, start] of [['nav', app.locator(`#snav-${id}`)], ['title', app.locator('.ovl-panel .phd h1')]] as const) {
           for (const dir of [key, `Shift+${key}`]) {
             await start.focus();
             await leaks(app);

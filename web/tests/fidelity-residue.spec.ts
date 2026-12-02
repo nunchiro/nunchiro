@@ -10,6 +10,7 @@ import { PATHS } from '../src/icons/Icon';
 import { ENTRIES } from '../src/layout/registry';
 import { expect, openWindow, test } from './fixtures';
 import { bar, card, endEdit, icon, lib, sidebar, startEdit } from './d5b';
+import { goPage } from './settings-nav';
 
 const SRC = path.resolve(import.meta.dirname, '../src');
 // App.tsx and the modules needs 183 (APPSPLIT) split out of it: the glyph scan reads them all.
@@ -117,7 +118,7 @@ test('glyphs_replaced_by_octicons: bars, sidebar headers, edit mode and the libr
 test('glyphs_replaced_by_octicons: the appearance font picker caret is a chevron', async ({ app }) => {
   await openWindow(app);
   await icon(app, 'left', 'Settings').click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Terminal', exact: true }).click(); // needs 192: the font is on Terminal
+  await goPage(app, 'Terminal'); // needs 192: the font is on Terminal
   const picker = app.locator('button[aria-haspopup="listbox"]').filter({ has: app.locator('span[style*="font-family"]') }).first();
   await expect(picker).toBeVisible();
   expect(await textOf(picker)).not.toMatch(BANNED);
@@ -153,7 +154,7 @@ test('axe_clean: rail, both bars with a sidebar open, edit mode with the library
     await axe(`${scheme} edit mode with library`, ['nav.ib', '.lib']);
     await endEdit(app);
     await icon(app, 'left', 'Settings').click();
-    await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click();
+    await goPage(app, 'Appearance');
     await expect(app.getByRole('spinbutton', { name: 'Row height' })).toBeVisible();
     await axe(`${scheme} Appearance`, ['.settings']);
     await app.keyboard.press('Escape'); // v25f: the modal covers the rail

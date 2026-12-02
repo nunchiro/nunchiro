@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import { expect, nunchiro, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam, owner, repo, tokenClaude, tokenOf } from './leader-990';
 import type { Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 async function leadScene(app: Page, core: Core) {
   tokenClaude(core);
@@ -149,6 +150,6 @@ test('cohesion_gaps: every place has a palette row, the bar icons name their com
   await expect(app.locator('.qlevel-btn').first()).toHaveAttribute('data-level', 'muted');
   // A help line says the bound key, not a fixed one: Settings > Providers names New session's key.
   await app.keyboard.press('Meta+Comma');
-  await app.locator('.settings > nav button[data-page="providers"]').click();
+  await goPage(app, 'providers');
   await expect(app.locator('.settings')).toContainText('New session (⌘T) starts this agent.');
 });

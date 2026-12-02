@@ -6,6 +6,7 @@ import type { Page } from '@playwright/test';
 import { type Core, expect } from './fixtures';
 import { mates } from './leader-990';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const MARK = '<!-- One fact per line: date, fact, (from: source). Change it with `nunchiro memory add` and `nunchiro memory forget`. -->';
 export const dir = (core: Core) => path.join(core.home, 'team', 'bot-bom');
@@ -34,7 +35,7 @@ export function bom(core: Core) {
 
 export async function memoryTab(app: Page) {
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
+  await goPage(app, 'team');
   await app.locator('.sbody [data-open-bots]').click();
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   await view.locator('[data-bot="bot-bom"]').click();

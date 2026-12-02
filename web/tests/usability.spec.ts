@@ -9,6 +9,7 @@ import { windowTokens } from './window-tokens';
 import { DARK_PICK, LIGHT_PICK } from '../src/themes/nunchiro';
 import { expect, openWindow, REPO, test, stripOnTop } from './fixtures';
 import { openQuiet } from './tree-seed';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -176,7 +177,7 @@ test('tab-font-value: Appearance shows the real 13 px tab font default', async (
   core.shell(core.project('demo'), 'a');
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click(); // Settings opens on General (needs 149)
+  await goPage(app, 'Appearance'); // Settings opens on General (needs 149)
   // Ticket 162: a number field with steppers replaced the slider; the default is the field's heading note.
   const field = app.getByRole('spinbutton', { name: 'Tab font size' });
   await expect(field).toHaveValue('13'); // ticket 1041 lane 1 (owner 15.1 item 7): the new default

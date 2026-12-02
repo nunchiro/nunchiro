@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, openWindow, ORIGIN, test, terminalText, showComposer } from './fixtures';
+import { goPage } from './settings-nav';
 
 /** A keydown as a Korean input source produces it: the physical code with a Hangul key value. */
 type Key = { code: string; key: string; ctrlKey?: boolean; metaKey?: boolean; isComposing?: boolean; keyCode?: number };
@@ -100,7 +101,7 @@ test('rebinding: conflicts show at capture, Replace moves the key, a direct chor
   const ids = ['one', 'two'].map((l) => core.shell(p, l).id);
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   const row = app.locator('tr[data-command="session.next"]');
   await row.getByRole('button', { name: 'Change Go to the next tab' }).click(); // needs 166: press the key, no "prefix or chord" question
   await app.keyboard.press('Control+Period');
@@ -118,7 +119,7 @@ test('rebinding: conflicts show at capture, Replace moves the key, a direct chor
   expect(await activeTab(app)).toBe(ids[1]);
   // The prefix itself is rebindable too, and the change survives a reload.
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   const top = app.locator('[data-command="prefix"]');
   await expect(top.locator('.kcell')).toHaveText(/^⌃\.\s*or\s*⌃␣$/);
   await top.getByRole('button', { name: "Change Prefix (the key before a command's key)" }).click();
@@ -150,7 +151,7 @@ test('macOS Ctrl+Space input-source check offers Ctrl+B once', async ({ app, cor
   await expect(app.getByRole('alert').filter({ hasText: 'to switch the input source' })).toHaveCount(0);
   // The offer rebinds the prefix to ⌃B alone.
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await expect(app.locator('[data-command="prefix"] .kcell')).toHaveText('⌃B'); // needs 166: the prefix is the first row of the list
 });
 
@@ -207,7 +208,7 @@ test('capturing a key with no modifier, or Ctrl+C, warns before saving', async (
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   const row = app.locator('tr[data-command="session.next"]');
   await row.getByRole('button', { name: 'Change Go to the next tab' }).click();
   await app.keyboard.press('KeyJ');
@@ -270,6 +271,6 @@ test('session.last toggles between the two latest sessions and is in the palette
   await expect(palette.locator('[data-command="hints.copy"]')).toBeVisible();
   await app.keyboard.press('Escape');
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await expect(app.locator('tr[data-command="session.last"]').getByRole('button', { name: 'Change Go back to the last tab (toggle)' })).toBeVisible();
 });

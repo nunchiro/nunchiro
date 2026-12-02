@@ -87,6 +87,18 @@ test('new_lead_stuck_old_lead (1096): past the limit one sheet says so; only the
   await expect(app.locator(`.tab[data-tab="${alpha.id}"]`)).toHaveAttribute('aria-selected', 'true');
 });
 
+// Ticket 1191: the core's line for a stuck Lead (team/handover.rs STUCK), sent at once instead of after the limit.
+test('new_lead_agent_stuck (1191): a stuck Lead is said so at once and the close is offered', async ({ app, core }) => {
+  const { asked } = await setUp(app, core, { answer: (n) => (n === 1 ? { Err: 'Lead is stuck (its agent process makes no progress), so it is still open and no new conversation started; the handover message was withdrawn' } : undefined) });
+  await palette(app);
+  await app.locator('#palette-list [data-command="lead.fresh"]').click();
+  const sheet = app.getByRole('dialog', { name: 'New Lead conversation for demo' });
+  await expect(sheet).toContainText('Lead is stuck: its agent process makes no progress, so it cannot write what is unfinished.');
+  await sheet.getByRole('button', { name: 'Close the old Lead and open a new one' }).click();
+  await expect.poll(() => asked.length).toBe(2);
+  expect(asked[1]).toEqual({ id: 'lead-demo', fresh: 'close' });
+});
+
 test('new_lead_stuck_handed (1096 review): a Lead that already has the handover message is said so; Keep it open sends nothing', async ({ app, core }) => {
   const { asked } = await setUp(app, core, { answer: () => ({ Err: LATE + 'it already has the handover message and stops after its current turn' }) });
   await palette(app);

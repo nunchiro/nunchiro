@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 const iso = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
 const jsonl = (file: string, ...lines: object[]) => {
@@ -42,7 +43,7 @@ test('usage_tab_reachable: Settings then Usage, two clicks, and the numbers come
 
   await openWindow(app);
   await app.keyboard.press('Meta+Comma'); // click 1: Settings
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Usage' }).click(); // click 2
+  await goPage(app, 'Usage'); // click 2
   const usage = app.locator('#s-usage');
   await usage.getByRole('tab', { name: 'Agent' }).click();
   const card = (agent: string) => usage.locator(`.prov[data-agent-name="${agent}"]`);

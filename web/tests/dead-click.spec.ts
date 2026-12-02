@@ -13,6 +13,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
 import { icon } from './d5b';
+import { goPage } from './settings-nav';
 
 const BASELINE = path.join(REPO, 'scripts/dead-click.baseline');
 const FOUND = path.join(REPO, '.scratch/dead-click.found');
@@ -177,7 +178,7 @@ test('dead_click_gate: every state of the window passes against scripts/dead-cli
   const settings = app.getByRole('region', { name: 'Settings' });
   await expect(settings).toBeVisible();
   for (const page of ['Keyboard', 'Layout']) {
-    await settings.getByRole('button', { name: page, exact: true }).click();
+    await goPage(app, page); // Phase 3: the page is a fold inside a section
     await take(`settings-${page.toLowerCase()}`);
   }
   await app.getByRole('button', { name: 'Close Settings' }).click(); // Settings is a modal: what sits behind it cannot be clicked

@@ -3,6 +3,7 @@
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 const SHOTS = path.join(REPO, '.scratch/shots/389');
 
@@ -149,7 +150,7 @@ test('settings_shows_letters_and_no_layout_choice (shots)', async ({ app, core }
   ownerScreen(core);
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await app.getByRole('button', { name: 'Options ↓' }).click();
   await app.locator('details.hk-adv > summary').click();
   // QWERTY is the only drawing; no Display layout choice remains (owner 11-10).

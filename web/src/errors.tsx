@@ -231,6 +231,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^the Nunchiro home path has a space; a link's host key cannot be used$/, 'err.g.homeSpace'], // machines/discovery.rs
   // team.rs fresh_lead: LeaderDialog reads the same line for its own card; these rows are for any other place it shows.
   [/^(?<name>.+) did not finish its turn within (?<minutes>\d+) minutes, so it is still open and no new conversation started; the handover message was withdrawn$/, 'lead.freshStuck'],
+  // Ticket 1191: a stuck Lead gets the late line at once (team/handover.rs `STUCK`), with either ending.
+  [/^(?<name>.+) is stuck \(its agent process makes no progress\), so it is still open and no new conversation started; /, 'lead.freshAgentStuck'],
   // The core's only other ending is LATE_HANDED ("it already has the handover message ...").
   [/^(?<name>.+) did not finish its turn within (?<minutes>\d+) minutes, so it is still open and no new conversation started; /, 'lead.freshStuckHanded'],
   // Ticket 1130 B-L3, team.rs open_seat: Undo of a new conversation whose old one has no finished turn to continue.

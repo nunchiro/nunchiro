@@ -17,7 +17,7 @@ import { en as shellChrome } from '../src/i18n/areas/shell-chrome'; // ticket 10
 // confirmCloseRunning: close-ask).
 const LABELS: Record<string, string> = { ...settingsBase, ...settingsRows, ...common, ...settingsArea, ...gitArea, ...closeAsk, ...boardWords, ...shellChrome };
 import { expect, openWindow, test, stripOnTop } from './fixtures';
-import { BUILTIN_BUTTONS, BUILTIN_TITLES, groupsOf } from './settings-nav';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -33,9 +33,8 @@ test('settings_nine_pages: the nav lists the 9 pages in order and the search fin
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  // The built-in pages in final order; a registered feature page may only follow its group's built-in pages.
-  await expect(nav(app).locator(BUILTIN_BUTTONS)).toHaveText(BUILTIN_TITLES);
-  expect((await groupsOf(nav(app))).filter((g) => !g.after)).toEqual([]);
+  // Phase 3: the rail lists five sections, in order; every built-in page is a fold in one of them.
+  await expect(nav(app).locator('button[data-section]')).toHaveText([/^General/, /^Accounts & Models/, /^Machines/, /^Safety & Trust/, /^Appearance/]);
   await expect(nav(app).locator('.snav-sub')).toHaveCount(0); // needs 192 (ticket 250): no Hints nav entry; hints are the Keyboard page's last part
   await expect(app.getByText('Stored in this window')).toHaveCount(0);
   const search = nav(app).getByRole('searchbox', { name: 'Search settings' });
@@ -60,7 +59,7 @@ test('settings_nine_pages: the nav lists the 9 pages in order and the search fin
   ] as const) {
     await search.fill(label);
     await results.getByRole('button').filter({ hasText: page }).first().click();
-    await expect(nav(app).getByRole('button', { name: page, exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(app.locator('.sfoldhd[aria-current="page"]').filter({ hasText: page })).toBeVisible();
     await expect(app.locator(at).first()).toBeFocused();
   }
 });
@@ -89,9 +88,9 @@ for (const old of ['advanced', 'orchestration']) {
     );
     await openWindow(app);
     await openSettings(app);
-    await expect(nav(app).locator('button[data-page="extensions"]')).toHaveAttribute('aria-current', 'page');
-    await expect(app.getByRole('heading', { level: 1, name: 'Skills & hooks', exact: true })).toBeVisible();
-    await expect(nav(app).locator(`button[data-page="${old}"]`)).toHaveCount(0);
+    await expect(app.locator('.sfoldhd[data-page="extensions"]')).toHaveAttribute('aria-current', 'page');
+    await expect(app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Skills & hooks' })).toBeVisible();
+    await expect(app.locator(`.sfoldhd[data-page="${old}"]`)).toHaveCount(0);
     const search = app.getByRole('searchbox', { name: 'Search settings' });
     await search.fill('Hooks');
     await search.press('Enter');
@@ -123,7 +122,7 @@ test('store_version_migrates: an old store gets copy on select at start, one Und
   await expect(toast).toHaveCount(0);
   expect((await stored(app)).copyOnSelect).toBe(false);
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'Terminal', exact: true }).click(); // needs 192 (ticket 250): Copy on select lives on Terminal
+  await goPage(app, 'Terminal'); // needs 192 (ticket 250): Copy on select lives on Terminal
   await expect(app.locator('[data-setting="copyOnSelect"]')).not.toBeChecked();
 });
 
@@ -143,7 +142,7 @@ test('keys_page_ten_rows: at 1440x900 each Keyboard area section is whole (no in
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'Keyboard', exact: true }).click();
+  await goPage(app, 'Keyboard');
   await expect(app.locator('.keys-page section.karea').first()).toBeVisible();
   const cards = await app.locator('.keys-page section.karea').evaluateAll((els) =>
     els.map((card) => {
@@ -157,7 +156,7 @@ test('keys_page_ten_rows: at 1440x900 each Keyboard area section is whole (no in
   expect(cards.length).toBeGreaterThan(8); // the prefix section, the areas and the two mode groups (needs 166: one list, no cards)
   for (const c of cards) expect(c.cut, `${c.name} is cut by an inner scroller`).toBe(false);
   // The body scrolls to the last row.
-  const body = app.locator('.sbody');
+  const body = app.locator('.spage > .sbody');
   await body.evaluate((b) => b.scrollTo(0, b.scrollHeight));
   await expect(app.locator('.keys-page > :last-child')).toBeInViewport(); // needs 192 (ticket 250): the hints part ends the page
 });
@@ -166,11 +165,11 @@ test('General: Language is one collapsed picker, System by default; hooks read a
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'General', exact: true }).click();
+  await goPage(app, 'General');
   const lang = app.getByRole('combobox', { name: /Language/ });
   await expect(lang).toHaveValue('system');
   await expect(app.locator('input[name="language"]')).toHaveCount(0);
-  await nav(app).getByRole('button', { name: 'Skills & hooks', exact: true }).click();
+  await goPage(app, 'Skills & hooks');
   const hooks = app.getByRole('switch', { name: 'Add Nunchiro hooks to new sessions' });
   await expect(hooks).toBeChecked(); // disable_hook_injection is false by default
   await hooks.uncheck();
@@ -182,7 +181,7 @@ test('Advanced > Phone and web access: the toggle comes first with its status ch
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'Phone and web access', exact: true }).click(); // needs 192 (ticket 250): its own page again
+  await goPage(app, 'Phone and web access'); // needs 192 (ticket 250): its own page again
   const section = app.locator('section[aria-labelledby="h-browser"]');
   await expect(section.getByRole('switch', { name: 'Allow phone and web access' })).not.toBeChecked();
   await expect(section.locator('.snm .chip')).toHaveText('Off');

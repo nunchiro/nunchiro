@@ -29,7 +29,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-pub(crate) use wake::report_status; // ticket 1081: advance.rs and the task views read a seat's report
+pub(crate) use wake::{report_status, says_done}; // ticket 1081: advance.rs and the task views read a seat's report
 // Ticket 1143: the registry split by responsibility; each child says its own in one `//!` line.
 mod account_use;
 mod agent_calls;

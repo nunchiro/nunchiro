@@ -1,6 +1,7 @@
 // Ticket 1068: the Add form and the problem card name the login name ssh used and offer the alias whose HostName matches.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 type Req = { op: string; alias?: string };
 const HOST = 'Adas-MacBook-Pro.local';
@@ -23,7 +24,7 @@ async function machines(app: Page) {
   });
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'SSH machines', exact: true }).click();
+  await goPage(app, 'SSH machines');
   await expect(app.locator('.machines-page')).toBeVisible();
 }
 const host = (app: Page) => app.getByRole('combobox', { name: 'Host', exact: true });

@@ -1,6 +1,7 @@
 // Prefix help overlay (V1A-57; needs 64): which-key style list of prefix keys after a delay, `?` at once, render-only.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 const activeTab = (page: Page) => page.locator('.tab[aria-selected="true"]').getAttribute('data-tab');
 const sinkFocused = (page: Page) => page.evaluate(() => document.activeElement?.id === 'key-sink');
@@ -28,7 +29,7 @@ test('prefix-help-delay: absent at 200 ms, shown after 300 ms; ? opens it at onc
   await app.keyboard.press('Escape');
   // Delay 0 turns the overlay off.
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await app.getByRole('spinbutton', { name: 'Prefix help delay (ms, 0 = off)' }).fill('0');
   await app.keyboard.press('Escape'); // v25f: Settings is a modal over the tabs; Esc closes it first
   await app.locator('.tab').first().click();

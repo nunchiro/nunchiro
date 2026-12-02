@@ -5,6 +5,7 @@
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 const SHOTS = process.env.SHOTS_DIR ?? '../.scratch/shots';
 const TAG = process.env.SHOTS_TAG ?? 'after';
@@ -21,7 +22,7 @@ const shot = (app: Page, name: string) => app.screenshot({ path: path.join(SHOTS
 /** An existing user's window opens no onboarding by itself: they go back to it from Settings. */
 async function openOnboarding(app: Page) {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).locator('button[data-page="onboarding"]').click();
+  await goPage(app, 'onboarding');
   await expect(panel(app)).toBeVisible();
 }
 

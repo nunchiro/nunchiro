@@ -8,11 +8,12 @@ import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { openRow } from './accounts-rows';
 import { startOf } from './start-op';
+import { goPage } from './settings-nav';
 
 /** The visible route: the Settings button, then the Providers nav item, then the Claude card, whose 새 세션 기본값 block holds the rows. */
 async function openAgents(app: Page) {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await expect(app.getByRole('heading', { level: 2, name: 'Providers', exact: true })).toBeVisible();
   await openRow(app, 'Claude');
 }
@@ -236,7 +237,7 @@ test('agents_project_override_wins', async ({ app, core }) => {
   await claudeModel(app).selectOption('opus');
   await claudeEffort(app).selectOption('high');
   // Ticket 1040: the project's own value is set on its page in Settings > Projects.
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Projects' }).click();
+  await goPage(app, 'Projects');
   await app.locator('.pj-row').filter({ hasText: 'demo' }).locator('.pj-open').click();
   const mine = app.locator('.pj-one').getByRole('combobox', { name: 'Default model and effort · Claude' });
   await expect(mine).toHaveValue('');

@@ -8,24 +8,25 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
-import { REPO, expect, openWindow, test } from './fixtures';
+import { REPO, expect, openWindow, test, type Core } from './fixtures';
 import { installHost } from './fixtures/artifacts/cards/host';
 import { cardOf, openBoard, seed as boardSeed } from './fixtures/board/coord';
 import { fakes, gitRepo as decisionRepo, PERMISSION, show } from './decision-rows-seed';
 import { append, openChat, rec, test as chatTest } from './fixtures/chat/harness';
 import { openFile, setup as filesSetup, view as fileView } from './fixtures/files/harness';
 import { hits, search as findText, setup as searchSetup, status as searchStatus } from './fixtures/search/harness';
-import { icon } from './d5b';
+import { icon, sidebar } from './d5b';
 import { card as themeCard, openTheme, search as themeSearch } from './theme-harness';
 import { artifactServer } from './sandbox-server';
 import { openQuiet, seed as treeSeed } from './tree-seed';
 import { patchSnapshots } from './visual/compare';
 import { lowContrast } from './contrast-scan';
-import { agentsToml, ownerOk, tomlEntry } from './acp-fakes';
+import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
+import { card, localProject, mockMachines, openPage, row } from './machines-mock';
 import { openAdd, openRow } from './accounts-rows';
 import { leaderScene, mates, openSeat, openTeam, repo as leadRepo, tokenClaude } from './leader-990';
 import { shim as ghShim, URL as PR_URL } from './pr-shim';
-import { openSettings } from './settings-modal';
+import { closeSettings, openSettings } from './settings-modal';
 import { harness, page as pluginsPage } from './plugins-browse-seed';
 import { openWidget } from './schedules-seed';
 import { bom, memoryTab } from './bot-memory-seed';
@@ -50,6 +51,7 @@ import { board as decisionBoard, card as stripCard, cards as boardCards, flag as
 import { setup as pushScene } from './git-push-seed';
 import { added as addedBeta, palette as runCommand } from './tree-seed';
 import { goPage } from './settings-nav';
+import { SECTIONS, sectionOf } from '../src/settings/shell/sections';
 
 const outDir = (browser: string) => path.join(REPO, '.scratch', `${process.env.SWEEP_OUT ?? 'sweep'}${browser === 'webkit' ? '-webkit' : ''}`);
 const SCHEMES = ['dark', 'light'] as const;
@@ -74,11 +76,61 @@ async function shoot(app: Page, scheme: string, name: string, target?: Locator) 
   else await app.screenshot({ path: file, animations: 'disabled' });
   const low = await app.evaluate(lowContrast);
   fs.appendFileSync(path.join(out, `contrast-${scheme}.txt`), low.map((l) => `${name}\t${l}\n`).join(''));
+  return low;
+}
+
+/** Layout defects inside `root`, as text (runs in the page, so it stays self-contained): a box that cuts its own content
+ *  without an ellipsis, a control that runs past the root's side, and two controls whose boxes cross. A control inside a
+ *  scrolling box is judged only where that box shows it. Phase 4: the dark/light sweep of the Phase 3 surfaces holds all
+ *  three at zero. */
+function layoutProblems(rootSelector: string) {
+  const root = document.querySelector<HTMLElement>(rootSelector);
+  if (!root) return [`no ${rootSelector}`];
+  const out: string[] = [];
+  const box = root.getBoundingClientRect();
+  const name = (e: Element) => `${e.tagName.toLowerCase()}${e.className && typeof e.className === 'string' ? '.' + e.className.trim().split(/\s+/).join('.') : ''}${(e.getAttribute('aria-label') ?? e.textContent ?? '').trim().slice(0, 24) ? ` \"${(e.getAttribute('aria-label') ?? e.textContent ?? '').trim().slice(0, 24)}\"` : ''}`;
+  // The part of `e` a reader can see: its box cut by every scrolling or clipping ancestor up to the root.
+  const seen = (e: Element) => {
+    let r = e.getBoundingClientRect();
+    let [l, t, rt, b] = [r.left, r.top, r.right, r.bottom];
+    for (let a = e.parentElement; a && a !== root.parentElement; a = a.parentElement) {
+      const s = getComputedStyle(a);
+      if (/auto|scroll|hidden|clip/.test(s.overflowX + s.overflowY)) {
+        const p = a.getBoundingClientRect();
+        [l, t, rt, b] = [Math.max(l, p.left), Math.max(t, p.top), Math.min(rt, p.right), Math.min(b, p.bottom)];
+      }
+    }
+    return rt - l > 0 && b - t > 0 ? { l, t, r: rt, b } : null;
+  };
+  const shown = (e: Element) => {
+    const s = getComputedStyle(e);
+    return s.visibility !== 'hidden' && s.display !== 'none' && !e.closest('[aria-hidden="true"], [hidden]');
+  };
+  for (const e of root.querySelectorAll<HTMLElement>('*')) {
+    if (!shown(e)) continue;
+    const s = getComputedStyle(e);
+    if (/hidden|clip/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1 && s.textOverflow !== 'ellipsis' && e.clientWidth > 4 && !e.closest('svg, .sr')) out.push(`cut: ${name(e)} (${e.scrollWidth}px of ${e.clientWidth}px)`);
+  }
+  const controls = [...root.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [role="radio"], [role="switch"], [role="tab"]')]
+    .filter((e) => shown(e) && !(e instanceof HTMLInputElement && (e.type === 'radio' || e.type === 'checkbox')) && !e.closest('nav > .sgrp'))
+    .map((e) => ({ e, v: seen(e) }))
+    .filter((x): x is { e: HTMLElement; v: { l: number; t: number; r: number; b: number } } => !!x.v && x.v.r - x.v.l >= 4 && x.v.b - x.v.t >= 4);
+  for (const { e, v } of controls) if (v.r > box.right + 1 || v.l < box.left - 1) out.push(`outside: ${name(e)}`);
+  for (let i = 0; i < controls.length; i++)
+    for (let j = i + 1; j < controls.length; j++) {
+      const [a, b] = [controls[i], controls[j]];
+      if (a.e.contains(b.e) || b.e.contains(a.e)) continue;
+      const w = Math.min(a.v.r, b.v.r) - Math.max(a.v.l, b.v.l);
+      const h = Math.min(a.v.b, b.v.b) - Math.max(a.v.t, b.v.t);
+      if (w > 2 && h > 2) out.push(`overlap: ${name(a.e)} and ${name(b.e)}`);
+    }
+  return out;
 }
 
 /** Shoots the page (or one element) once per scheme; the theme follows prefers-color-scheme live. `hover` puts the
  *  pointer back on its target after each switch; without it the pointer parks in a corner, away from every control. */
-async function both(app: Page, name: string, target?: Locator, hover?: Locator, themed = true) {
+async function both(app: Page, name: string, target?: Locator, hover?: Locator, themed = true, strict?: string) {
+  const found: string[] = [];
   for (const scheme of SCHEMES) {
     await app.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     // `themed` false: a screen drawn before the theme is applied (crash, pairing) follows prefers-color-scheme in CSS only.
@@ -86,9 +138,14 @@ async function both(app: Page, name: string, target?: Locator, hover?: Locator, 
     if (hover) await hover.hover();
     else await app.mouse.move(1435, 895);
     await app.waitForTimeout(250);
-    await shoot(app, scheme, name, target);
+    const low = await shoot(app, scheme, name, target);
+    // `strict` (a selector): the shot also fails on any text under 4.5:1 and any layout defect inside that element.
+    if (strict) found.push(...low.map((l) => `${scheme} contrast ${l}`), ...(await app.evaluate(layoutProblems, strict)).map((l) => `${scheme} ${l}`));
   }
+  if (strict) expect(found, `${name}: contrast and layout`).toEqual([]);
 }
+/** A Phase 3 scene's shot: dark and light, with zero contrast failures and zero layout defects inside `root`. */
+const clean = (app: Page, name: string, root = '.settings') => both(app, name, undefined, undefined, true, root);
 
 const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args]);
 
@@ -125,8 +182,11 @@ function usageRecords(home: string) {
   }
 }
 
-test('settings: every page', { tag: '@shots' }, async ({ app, core }) => {
-  test.setTimeout(420_000);
+// Phase 3 (#400): Settings is five sections in a short rail, and each old page is a fold inside one. One landing shot per
+// section (its home fold open), then every fold opened in turn and shot part by part, as the old 22 pages were. The shots
+// are named `settings-<section>-<page>`; the old `settings-NN-<page>` names showed the 22-button list that is gone.
+test('settings: five sections and every fold', { tag: '@shots' }, async ({ app, core }) => {
+  test.setTimeout(600_000);
   const p = core.project('nunchiro');
   core.shell(p, 'core-serve');
   core.agent(p, 'ux-fix-2', 'never');
@@ -135,13 +195,27 @@ test('settings: every page', { tag: '@shots' }, async ({ app, core }) => {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
   await expect(nav).toBeVisible();
-  const names = await nav.getByRole('button').allInnerTexts();
-  expect(names.length).toBeGreaterThan(10);
-  for (const [i, raw] of names.entries()) {
-    await nav.getByRole('button').nth(i).click();
-    await app.waitForTimeout(400);
-    await settingsParts(app, `settings-${String(i + 1).padStart(2, '0')}-${slug(raw.trim().split('\n')[0])}`);
+  // The rail is the five sections and nothing else: no page button is left in it (the old list held 22).
+  const rail = nav.locator('button[data-section]');
+  await expect(rail).toHaveCount(SECTIONS.length);
+  await expect(nav.locator('button[data-page]')).toHaveCount(0);
+  let folds = 0;
+  for (const [i, section] of SECTIONS.entries()) {
+    await rail.nth(i).click();
+    await expect(rail.nth(i)).toHaveAttribute('aria-current', 'page');
+    await expect(app.locator('.settings button.sfoldhd[aria-expanded="true"]')).toHaveCount(1); // one fold open at a time
+    await clean(app, `settings-${section.id}`);
+    const pages = await app.locator('.settings .sfoldhd').evaluateAll((els) => els.map((e) => e.getAttribute('data-page')!));
+    expect(pages.length, `${section.id} has folds`).toBeGreaterThan(0);
+    for (const page of pages) expect(sectionOf(page), `${page} is hosted by ${section.id}`).toBe(section.id);
+    folds += pages.length;
+    for (const page of pages) {
+      await goPage(app, page);
+      await app.waitForTimeout(300);
+      await settingsParts(app, `settings-${section.id}-${page}`);
+    }
   }
+  expect(folds, 'every old page is a fold in one section').toBeGreaterThan(18);
 });
 
 // The Permissions page exists only inside the app (web/src/features/macos-perms.tsx registers it when
@@ -159,7 +233,7 @@ test('settings: permissions (app only)', { tag: '@shots' }, async ({ app, core }
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
   await goPage(app, 'permissions');
   await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Permissions');
-  await settingsParts(app, 'settings-19-permissions');
+  await settingsParts(app, 'settings-safety-permissions');
 });
 
 // Ticket 993: Schedules is a widget, no Settings page: its form, then its list with one schedule (as schedules-993.spec.ts).
@@ -889,7 +963,7 @@ test('git actions: the Diff dock button on a worktree branch and its tip', { tag
   fs.writeFileSync(path.join(s.cwd, 'login.ts'), 'export const a = 2;\n');
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Diff', exact: true }).click();
-  const button = app.getByRole('complementary', { name: 'Diff' }).getByRole('button', { name: 'Commit, push & PR', exact: true });
+  const button = app.getByRole('complementary', { name: 'Diff' }).getByRole('button', { name: 'Commit', exact: true }); // #279: the app's own Commit is the dock's button; the agent's "Commit, push & PR" is gone
   await expect(button).toBeVisible();
   await both(app, 'git-actions');
   await both(app, 'state-git-actions-hover', undefined, button);
@@ -928,6 +1002,171 @@ test('agent kinds and Accounts steps: an ACP card signing in, a Claude account, 
   const tab = app.getByRole('dialog', { name: 'New tab' });
   await expect(tab).toContainText('acme');
   await both(app, 'dialog-new-tab-agent-kinds');
+});
+
+// Phase 4 (DE2): the Phase 3 surfaces, each in dark and light with its states. `clean` shots also fail on any text under
+// 4.5:1 and any clipped, escaping or overlapping control inside Settings. The scenes are the specs' own
+// (accounts-default-picker, accounts-provider-rows, machines-access, machines-pair-flow, new-session-run-on).
+
+/** An approved fake ACP agent that has been started once, so it has listed its models and levels (as the picker spec). */
+function startedAcp(core: Core, name: string) {
+  fs.writeFileSync(agentsToml(core), tomlEntry(name, fakeAcp(core, name === 'antigravity' ? 'agy' : name, `${name} 0.9.1`)));
+  ownerOk(core, { op: 'acp_agent_grant', name, hash: ownerOk(core, { op: 'acp_agent_status', name }).view.hash });
+  ownerOk(core, { op: 'start', session: { kind: 'acp', project: core.project('demo'), args: [name], model: null, effort: null, resume: null } });
+}
+const pickerCol = (app: Page, col: 'provider' | 'model' | 'thinking') => app.locator(`[data-row="newDefaultAgent"] [data-col="${col}"]`);
+/** One radio of the picker by its own words (`.pk3-l`). */
+const pickerOpt = (app: Page, col: 'provider' | 'model' | 'thinking', label: string) =>
+  pickerCol(app, col).locator('[role="radio"]').filter({ has: app.locator('.pk3-l', { hasText: new RegExp(`^${label}$`) }) });
+
+test('accounts & models: the one default picker, Antigravity not yet approved', { tag: '@shots' }, async ({ app, core }) => {
+  test.setTimeout(180_000);
+  // Antigravity is found on the PATH and not approved: its pinned row says so and the picker offers it disabled, "Approve".
+  fakeAcp(core, 'agy', 'agy 1.0');
+  startedAcp(core, 'acme');
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await openSettings(app);
+  await goPage(app, 'Providers');
+  const picker = app.locator('[data-row="newDefaultAgent"]');
+  await expect(pickerOpt(app, 'provider', 'Antigravity')).toContainText('Approve');
+  await picker.scrollIntoViewIfNeeded();
+  await clean(app, 'accounts-picker');
+  await pickerOpt(app, 'provider', 'Claude').click();
+  await pickerOpt(app, 'model', 'Opus').click();
+  await pickerOpt(app, 'thinking', 'high').click();
+  await expect(app.locator('[data-pk3="preview"]')).toHaveText('Claude › Opus › high');
+  await clean(app, 'accounts-picker-claude');
+  await pickerOpt(app, 'provider', 'acme').click();
+  await expect(pickerOpt(app, 'model', 'Smart')).toBeVisible();
+  await pickerOpt(app, 'model', 'Smart').click();
+  await pickerOpt(app, 'thinking', 'Low').click();
+  await clean(app, 'accounts-picker-acp');
+  await pickerOpt(app, 'provider', 'Plain shell').click();
+  await expect(pickerCol(app, 'model')).toContainText('A terminal has no model');
+  await clean(app, 'accounts-picker-shell');
+  // The pinned Antigravity row, opened: its sign-in block and Advanced.
+  await openRow(app, 'antigravity');
+  const agy = app.locator('#s-accounts .acct-agent[data-agent="antigravity"]');
+  await expect(agy.locator('.prv-body')).toBeVisible();
+  await agy.scrollIntoViewIfNeeded();
+  await clean(app, 'accounts-antigravity-pinned');
+});
+
+test('accounts & models: Antigravity approved, its own models and levels in the picker', { tag: '@shots' }, async ({ app, core }) => {
+  test.setTimeout(120_000);
+  startedAcp(core, 'antigravity');
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await openSettings(app);
+  await goPage(app, 'Providers');
+  await expect(pickerOpt(app, 'provider', 'Antigravity')).not.toHaveAttribute('aria-disabled', 'true');
+  await pickerOpt(app, 'provider', 'Antigravity').click();
+  await expect(pickerOpt(app, 'model', 'Smart')).toBeVisible();
+  await expect(pickerOpt(app, 'thinking', 'High')).toBeVisible();
+  await app.locator('[data-row="newDefaultAgent"]').scrollIntoViewIfNeeded();
+  await clean(app, 'accounts-picker-antigravity');
+  await openRow(app, 'antigravity');
+  await app.locator('#s-accounts .acct-agent[data-agent="antigravity"]').scrollIntoViewIfNeeded();
+  await clean(app, 'accounts-antigravity-approved');
+});
+
+test('machines: access ceiling, project folders, the four-step pair flow, Safety list and Run on', { tag: '@shots' }, async ({ app, core }) => {
+  test.setTimeout(180_000);
+  const local = localProject(core);
+  await mockMachines(app, [row('macbook', 'up', { access: 'auto', projects: { [local]: '/srv/app' } }), row('studio', 'down')]);
+  await openPage(app, 'SSH machines');
+  await expect(card(app, 'macbook').locator('.machine-row .machine-access')).toHaveText('Auto');
+  await expect(card(app, 'studio').locator('.machine-row .machine-access')).toHaveText('Approval required');
+  await clean(app, 'machines-list');
+  // The open row: the four access levels (the ceiling), the project folders and More.
+  const mac = card(app, 'macbook');
+  await mac.locator('.machine-row').click();
+  const level = mac.getByRole('radiogroup', { name: 'Access on macbook', exact: true });
+  await expect(level.getByRole('radio')).toHaveCount(4);
+  await expect(level.getByRole('radio', { name: 'Auto', exact: true })).toBeChecked();
+  await mac.scrollIntoViewIfNeeded();
+  await clean(app, 'machines-access-levels');
+  await level.locator('label', { hasText: 'Full access' }).click();
+  await expect(mac.getByRole('group', { name: 'Full access', exact: true })).toContainText('Folder trust and new commands still ask you.');
+  await clean(app, 'machines-full-access-ask');
+  await mac.getByRole('group', { name: 'Full access', exact: true }).getByRole('button', { name: 'Cancel', exact: true }).click();
+  const folders = mac.getByRole('group', { name: 'Project folders', exact: true });
+  await expect(folders.locator('li')).toHaveText('local → /srv/app');
+  await folders.getByRole('button', { name: 'Edit folders', exact: true }).click();
+  const field = folders.getByRole('textbox', { name: 'Folder on macbook for local', exact: true });
+  await field.fill('srv/app/');
+  await folders.getByRole('button', { name: 'Save folders', exact: true }).click();
+  await expect(folders.getByRole('alert')).toContainText('Each folder is a full path on macbook');
+  await clean(app, 'machines-folders-error');
+  await field.fill('/srv/app2');
+  await clean(app, 'machines-folders-edit');
+  await folders.getByRole('button', { name: 'Save folders', exact: true }).click();
+  await expect(folders.locator('li')).toHaveText('local → /srv/app2');
+  await mac.getByRole('button', { name: 'More', exact: true }).click();
+  await expect(mac.getByRole('button', { name: 'Diagnostics', exact: true })).toBeVisible();
+  await clean(app, 'machines-more');
+  // Pair a machine: Address, Verify, Access, Project folders.
+  const form = app.locator('form.machine-add');
+  const step = form.locator('[aria-current="step"]');
+  const press = (name: string) => form.getByRole('button', { name, exact: true }).click();
+  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
+  await expect(step).toHaveText('1. Address');
+  await form.getByRole('combobox', { name: 'Host', exact: true }).fill('mini');
+  await clean(app, 'machines-pair-1-address');
+  await press('Continue');
+  await expect(step).toHaveText('2. Verify');
+  await clean(app, 'machines-pair-2-verify');
+  await press('Continue');
+  await expect(step).toHaveText('3. Access');
+  await form.locator('label', { hasText: 'Full access' }).click();
+  await expect(form).toContainText('Folder trust questions and new-command approvals stay yours');
+  await clean(app, 'machines-pair-3-access');
+  await press('Continue');
+  await expect(step).toHaveText('4. Project folders');
+  await press('Add a folder');
+  await form.getByRole('textbox', { name: 'Folder on mini for local', exact: true }).fill('/srv/app');
+  await clean(app, 'machines-pair-4-folders');
+  await app.keyboard.press('Escape');
+  await expect(form).toHaveCount(0);
+  // Safety & Trust lists each paired machine's level beside the rule that holds at every level.
+  await goPage(app, 'Assistants');
+  await app.locator('#sec-paired-machines').scrollIntoViewIfNeeded();
+  await expect(app.locator('.settings [data-paired="macbook"] .machine-access')).toHaveText('Auto');
+  await clean(app, 'safety-paired-machines');
+  // New tab: Run on lists This Mac and the paired machines, a machine that is not connected disabled.
+  await closeSettings(app);
+  await app.evaluate((project) => window.dispatchEvent(new CustomEvent('nunchiro:session.new', { detail: { project } })), local);
+  const tab = app.getByRole('dialog', { name: 'New tab', exact: true });
+  const runOn = tab.getByRole('combobox', { name: 'Run on', exact: true });
+  await expect(runOn.locator('option')).toHaveText(['This Mac', 'macbook · Auto', 'studio · Approval required (not connected)']);
+  await both(app, 'dialog-new-tab-run-on');
+  await runOn.selectOption('macbook');
+  await expect(tab.locator('.nt-in')).toHaveText('in app2 on macbook');
+  await both(app, 'dialog-new-tab-run-on-machine');
+});
+
+// The folder-trust question (a card, since ticket 1190): in the Decisions widget with Yes and No on it, in the empty chat
+// that waits for the answer, and as the tree's decision line.
+const TRUST = ' Accessing workspace:\r\n\r\n /work/repo\r\n\r\n Quick safety check: Is this a project you created or one you trust?\r\n\r\n ❯ 1. Yes, I trust this folder\r\n   2. No, exit\r\n';
+test('folder trust: the card, the tree line and the empty chat', { tag: '@shots' }, async ({ app, core }) => {
+  test.setTimeout(120_000);
+  fakes(core);
+  const repo = decisionRepo(core, 'repo');
+  const agent = core.agent(repo, 'wt-a', 'go-a', true);
+  await openWindow(app);
+  await app.locator(`.tab[data-tab="${agent.id}"]`).click();
+  const head = app.locator(`.chat[data-session="${agent.id}"] .empty .ehead`);
+  show(agent.cwd, 'go-a', TRUST.replace('/work/repo', agent.cwd));
+  await expect(head.locator('h3')).toHaveText('wt-a asks you something first', { timeout: 8000 });
+  await both(app, 'folder-trust-chat');
+  await icon(app, 'right', 'Decisions').click();
+  const item = sidebar(app, 'right').locator('.dc-item');
+  await expect(item).toHaveCount(1);
+  await expect(item.locator('[data-act="trust"]')).toHaveText('Yes, I trust this folder');
+  await expect(item.locator('[data-act="deny"]')).toHaveText('No, exit');
+  await both(app, 'folder-trust-card');
+  await both(app, 'folder-trust-card-only', item);
 });
 
 // Sweep part 3 (views): Night tidy card, Context widget, Room view, Home group.

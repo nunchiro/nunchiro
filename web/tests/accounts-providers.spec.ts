@@ -150,7 +150,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await providers(app);
       await openRow(app, 'Claude');
       const heads = app.locator('#s-accounts .prv-hd');
-      await expect(heads).toHaveCount(3);
+      await expect(heads).toHaveCount(4); // Claude, Codex, the fake ACP agent, and Antigravity, the pinned card since #398
       await expect(app.locator(`#s-accounts [data-row="${LONG}"] .prv-ver`)).toHaveText('1.4.0');
       const bad = await heads.evaluateAll((els) =>
         els.flatMap((h) => {
@@ -240,7 +240,7 @@ for (const scheme of ['light', 'dark'] as const) {
       );
       expect(bad).toEqual([]);
       const xs = await app.locator('#s-accounts .prv-hd .prv-chv').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
-      expect(xs.length).toBe(3);
+      expect(xs.length).toBe(4); // Claude, Codex, opencode, and the pinned Antigravity card (#398)
       expect(new Set(xs).size, `chevron x: ${xs.join(', ')}`).toBe(1);
       const dir = path.join(REPO, '.scratch/shots/391b');
       fs.mkdirSync(dir, { recursive: true });

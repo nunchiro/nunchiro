@@ -3,14 +3,14 @@
 Every page and view of the window, shot in the Nunchiro Dark and Nunchiro Light themes at 1440 x 900 by
 `web/tests/themes-sweep.spec.ts` (run: in `web/`, `PW_OPT_IN=shots pnpm exec playwright test tests/themes-sweep.spec.ts
 --project=shots`; it writes PNGs to `.scratch/sweep`). Kept here as WebP at 1200 px wide. Before each shot the
-machine's own paths read `~`. Settings pages longer than one screen have `-2`, `-3` parts. 162 pages and states per
+machine's own paths read `~`. Settings pages longer than one screen have `-2`, `-3` parts. 228 pages and states per
 theme.
 
 `contrast-dark.txt` and `contrast-light.txt` are the sweep's own scan: text under 4.5:1 on its background in that
 shot (page, ratio, colours, element, text). `fixes/` holds the before and after crops of the defects fixed with this
 sweep.
 
-## Pages added since mid-November (33)
+## Pages added since mid-November (32)
 
 | Page | Dark | Light |
 |---|---|---|
@@ -40,7 +40,6 @@ sweep.
 | project-notes | [dark](dark/project-notes.webp) | [light](light/project-notes.webp) |
 | schedules-form | [dark](dark/schedules-form.webp) | [light](light/schedules-form.webp) |
 | schedules-widget | [dark](dark/schedules-widget.webp) | [light](light/schedules-widget.webp) |
-| settings-15-plugins | [dark](dark/settings-15-plugins.webp) | [light](light/settings-15-plugins.webp) |
 | state-git-actions-hover | [dark](dark/state-git-actions-hover.webp) | [light](light/state-git-actions-hover.webp) |
 | team-side | [dark](dark/team-side.webp) | [light](light/team-side.webp) |
 | team-wide | [dark](dark/team-wide.webp) | [light](light/team-wide.webp) |
@@ -80,7 +79,7 @@ sweep.
 | room-view | [dark](dark/room-view.webp) | [light](light/room-view.webp) |
 | usage-popover | [dark](dark/usage-popover.webp) | [light](light/usage-popover.webp) |
 
-## Every other page and state (102)
+## Every other page and state (77)
 
 | Page | Dark | Light |
 |---|---|---|
@@ -140,31 +139,6 @@ sweep.
 | permission-sheet | [dark](dark/permission-sheet.webp) | [light](light/permission-sheet.webp) |
 | search-empty | [dark](dark/search-empty.webp) | [light](light/search-empty.webp) |
 | search-hits | [dark](dark/search-hits.webp) | [light](light/search-hits.webp) |
-| settings-01-general | [dark](dark/settings-01-general.webp) | [light](light/settings-01-general.webp) |
-| settings-01-general-2 | [dark](dark/settings-01-general-2.webp) | [light](light/settings-01-general-2.webp) |
-| settings-02-onboarding | [dark](dark/settings-02-onboarding.webp) | [light](light/settings-02-onboarding.webp) |
-| settings-02-onboarding-2 | [dark](dark/settings-02-onboarding-2.webp) | [light](light/settings-02-onboarding-2.webp) |
-| settings-03-appearance | [dark](dark/settings-03-appearance.webp) | [light](light/settings-03-appearance.webp) |
-| settings-04-terminal | [dark](dark/settings-04-terminal.webp) | [light](light/settings-04-terminal.webp) |
-| settings-05-layout | [dark](dark/settings-05-layout.webp) | [light](light/settings-05-layout.webp) |
-| settings-06-notifications | [dark](dark/settings-06-notifications.webp) | [light](light/settings-06-notifications.webp) |
-| settings-07-keyboard | [dark](dark/settings-07-keyboard.webp) | [light](light/settings-07-keyboard.webp) |
-| settings-08-in-app-browser | [dark](dark/settings-08-in-app-browser.webp) | [light](light/settings-08-in-app-browser.webp) |
-| settings-09-providers | [dark](dark/settings-09-providers.webp) | [light](light/settings-09-providers.webp) |
-| settings-10-usage | [dark](dark/settings-10-usage.webp) | [light](light/settings-10-usage.webp) |
-| settings-11-team | [dark](dark/settings-11-team.webp) | [light](light/settings-11-team.webp) |
-| settings-12-assistants | [dark](dark/settings-12-assistants.webp) | [light](light/settings-12-assistants.webp) |
-| settings-13-notes | [dark](dark/settings-13-notes.webp) | [light](light/settings-13-notes.webp) |
-| settings-14-skills-hooks | [dark](dark/settings-14-skills-hooks.webp) | [light](light/settings-14-skills-hooks.webp) |
-| settings-16-git-worktrees | [dark](dark/settings-16-git-worktrees.webp) | [light](light/settings-16-git-worktrees.webp) |
-| settings-17-projects | [dark](dark/settings-17-projects.webp) | [light](light/settings-17-projects.webp) |
-| settings-18-ssh-machines | [dark](dark/settings-18-ssh-machines.webp) | [light](light/settings-18-ssh-machines.webp) |
-| settings-19-permissions | [dark](dark/settings-19-permissions.webp) | [light](light/settings-19-permissions.webp) |
-| settings-19-permissions-2 | [dark](dark/settings-19-permissions-2.webp) | [light](light/settings-19-permissions-2.webp) |
-| settings-19-phone-and-web-access | [dark](dark/settings-19-phone-and-web-access.webp) | [light](light/settings-19-phone-and-web-access.webp) |
-| settings-20-artifact-libraries | [dark](dark/settings-20-artifact-libraries.webp) | [light](light/settings-20-artifact-libraries.webp) |
-| settings-21-terminal-history | [dark](dark/settings-21-terminal-history.webp) | [light](light/settings-21-terminal-history.webp) |
-| settings-22-about | [dark](dark/settings-22-about.webp) | [light](light/settings-22-about.webp) |
 | side-browser | [dark](dark/side-browser.webp) | [light](light/side-browser.webp) |
 | side-terminal | [dark](dark/side-terminal.webp) | [light](light/side-terminal.webp) |
 | state-chat-row-hover | [dark](dark/state-chat-row-hover.webp) | [light](light/state-chat-row-hover.webp) |
@@ -186,6 +160,114 @@ sweep.
 | tree-decision-line | [dark](dark/tree-decision-line.webp) | [light](light/tree-decision-line.webp) |
 | widget-library | [dark](dark/widget-library.webp) | [light](light/widget-library.webp) |
 | window | [dark](dark/window.webp) | [light](light/window.webp) |
+
+## Phase 3 surfaces, dark and light (92)
+
+Phase 4 re-shot the Settings shell, Accounts & Models, Machines and the folder-trust question after the Phase 3 pull
+requests (#400, #405, #402, #408, #399). Settings is five sections; each page is a fold inside one, shot as
+`settings-<section>-<page>` (`settings-<section>` is the section as it opens). Accounts & Models: the one Provider,
+Model and Thinking picker with Antigravity not yet approved and approved, and the pinned Antigravity row. Machines: the
+four access levels, project folders (edit and error), the four-step pair flow, Safety & Trust's paired machines, and New
+tab's Run on. The scenes named `accounts-*`, `machines-*`, `safety-*` and `folder-trust-*` also fail the test on any
+text under 4.5:1 or any clipped, escaping or overlapping control inside Settings (`clean` in the spec). Contrast lines in these shots repeat pairs this file already listed, none is new: the crossed-out key hints in
+Keyboard (`settings-general-keys-13`, the pair of `onboarding-keys`) and "needs you" on the light folder-trust shots
+(the pair of `tree-decision-line`). The old
+`settings-NN-<page>` shots of the 22-page list are gone with that list.
+
+| Page | Dark | Light |
+|---|---|---|
+| accounts-antigravity-approved | [dark](dark/accounts-antigravity-approved.webp) | [light](light/accounts-antigravity-approved.webp) |
+| accounts-antigravity-pinned | [dark](dark/accounts-antigravity-pinned.webp) | [light](light/accounts-antigravity-pinned.webp) |
+| accounts-picker | [dark](dark/accounts-picker.webp) | [light](light/accounts-picker.webp) |
+| accounts-picker-acp | [dark](dark/accounts-picker-acp.webp) | [light](light/accounts-picker-acp.webp) |
+| accounts-picker-antigravity | [dark](dark/accounts-picker-antigravity.webp) | [light](light/accounts-picker-antigravity.webp) |
+| accounts-picker-claude | [dark](dark/accounts-picker-claude.webp) | [light](light/accounts-picker-claude.webp) |
+| accounts-picker-shell | [dark](dark/accounts-picker-shell.webp) | [light](light/accounts-picker-shell.webp) |
+| dialog-new-tab-run-on | [dark](dark/dialog-new-tab-run-on.webp) | [light](light/dialog-new-tab-run-on.webp) |
+| dialog-new-tab-run-on-machine | [dark](dark/dialog-new-tab-run-on-machine.webp) | [light](light/dialog-new-tab-run-on-machine.webp) |
+| folder-trust-card | [dark](dark/folder-trust-card.webp) | [light](light/folder-trust-card.webp) |
+| folder-trust-card-only | [dark](dark/folder-trust-card-only.webp) | [light](light/folder-trust-card-only.webp) |
+| folder-trust-chat | [dark](dark/folder-trust-chat.webp) | [light](light/folder-trust-chat.webp) |
+| machines-access-levels | [dark](dark/machines-access-levels.webp) | [light](light/machines-access-levels.webp) |
+| machines-folders-edit | [dark](dark/machines-folders-edit.webp) | [light](light/machines-folders-edit.webp) |
+| machines-folders-error | [dark](dark/machines-folders-error.webp) | [light](light/machines-folders-error.webp) |
+| machines-full-access-ask | [dark](dark/machines-full-access-ask.webp) | [light](light/machines-full-access-ask.webp) |
+| machines-list | [dark](dark/machines-list.webp) | [light](light/machines-list.webp) |
+| machines-more | [dark](dark/machines-more.webp) | [light](light/machines-more.webp) |
+| machines-pair-1-address | [dark](dark/machines-pair-1-address.webp) | [light](light/machines-pair-1-address.webp) |
+| machines-pair-2-verify | [dark](dark/machines-pair-2-verify.webp) | [light](light/machines-pair-2-verify.webp) |
+| machines-pair-3-access | [dark](dark/machines-pair-3-access.webp) | [light](light/machines-pair-3-access.webp) |
+| machines-pair-4-folders | [dark](dark/machines-pair-4-folders.webp) | [light](light/machines-pair-4-folders.webp) |
+| safety-paired-machines | [dark](dark/safety-paired-machines.webp) | [light](light/safety-paired-machines.webp) |
+| settings-accounts | [dark](dark/settings-accounts.webp) | [light](light/settings-accounts.webp) |
+| settings-accounts-extensions | [dark](dark/settings-accounts-extensions.webp) | [light](light/settings-accounts-extensions.webp) |
+| settings-accounts-extensions-2 | [dark](dark/settings-accounts-extensions-2.webp) | [light](light/settings-accounts-extensions-2.webp) |
+| settings-accounts-extensions-3 | [dark](dark/settings-accounts-extensions-3.webp) | [light](light/settings-accounts-extensions-3.webp) |
+| settings-accounts-plugins | [dark](dark/settings-accounts-plugins.webp) | [light](light/settings-accounts-plugins.webp) |
+| settings-accounts-providers | [dark](dark/settings-accounts-providers.webp) | [light](light/settings-accounts-providers.webp) |
+| settings-accounts-providers-2 | [dark](dark/settings-accounts-providers-2.webp) | [light](light/settings-accounts-providers-2.webp) |
+| settings-accounts-providers-3 | [dark](dark/settings-accounts-providers-3.webp) | [light](light/settings-accounts-providers-3.webp) |
+| settings-accounts-providers-4 | [dark](dark/settings-accounts-providers-4.webp) | [light](light/settings-accounts-providers-4.webp) |
+| settings-accounts-team | [dark](dark/settings-accounts-team.webp) | [light](light/settings-accounts-team.webp) |
+| settings-accounts-team-2 | [dark](dark/settings-accounts-team-2.webp) | [light](light/settings-accounts-team-2.webp) |
+| settings-accounts-team-3 | [dark](dark/settings-accounts-team-3.webp) | [light](light/settings-accounts-team-3.webp) |
+| settings-accounts-team-4 | [dark](dark/settings-accounts-team-4.webp) | [light](light/settings-accounts-team-4.webp) |
+| settings-accounts-usage | [dark](dark/settings-accounts-usage.webp) | [light](light/settings-accounts-usage.webp) |
+| settings-accounts-usage-2 | [dark](dark/settings-accounts-usage-2.webp) | [light](light/settings-accounts-usage-2.webp) |
+| settings-appearance | [dark](dark/settings-appearance.webp) | [light](light/settings-appearance.webp) |
+| settings-appearance-appearance | [dark](dark/settings-appearance-appearance.webp) | [light](light/settings-appearance-appearance.webp) |
+| settings-appearance-appearance-2 | [dark](dark/settings-appearance-appearance-2.webp) | [light](light/settings-appearance-appearance-2.webp) |
+| settings-appearance-appearance-3 | [dark](dark/settings-appearance-appearance-3.webp) | [light](light/settings-appearance-appearance-3.webp) |
+| settings-appearance-appearance-4 | [dark](dark/settings-appearance-appearance-4.webp) | [light](light/settings-appearance-appearance-4.webp) |
+| settings-appearance-layout | [dark](dark/settings-appearance-layout.webp) | [light](light/settings-appearance-layout.webp) |
+| settings-appearance-terminal | [dark](dark/settings-appearance-terminal.webp) | [light](light/settings-appearance-terminal.webp) |
+| settings-appearance-terminal-2 | [dark](dark/settings-appearance-terminal-2.webp) | [light](light/settings-appearance-terminal-2.webp) |
+| settings-general | [dark](dark/settings-general.webp) | [light](light/settings-general.webp) |
+| settings-general-about | [dark](dark/settings-general-about.webp) | [light](light/settings-general-about.webp) |
+| settings-general-about-2 | [dark](dark/settings-general-about-2.webp) | [light](light/settings-general-about-2.webp) |
+| settings-general-alerts | [dark](dark/settings-general-alerts.webp) | [light](light/settings-general-alerts.webp) |
+| settings-general-alerts-2 | [dark](dark/settings-general-alerts-2.webp) | [light](light/settings-general-alerts-2.webp) |
+| settings-general-alerts-3 | [dark](dark/settings-general-alerts-3.webp) | [light](light/settings-general-alerts-3.webp) |
+| settings-general-general | [dark](dark/settings-general-general.webp) | [light](light/settings-general-general.webp) |
+| settings-general-general-2 | [dark](dark/settings-general-general-2.webp) | [light](light/settings-general-general-2.webp) |
+| settings-general-general-3 | [dark](dark/settings-general-general-3.webp) | [light](light/settings-general-general-3.webp) |
+| settings-general-general-4 | [dark](dark/settings-general-general-4.webp) | [light](light/settings-general-general-4.webp) |
+| settings-general-git | [dark](dark/settings-general-git.webp) | [light](light/settings-general-git.webp) |
+| settings-general-git-2 | [dark](dark/settings-general-git-2.webp) | [light](light/settings-general-git-2.webp) |
+| settings-general-git-3 | [dark](dark/settings-general-git-3.webp) | [light](light/settings-general-git-3.webp) |
+| settings-general-history | [dark](dark/settings-general-history.webp) | [light](light/settings-general-history.webp) |
+| settings-general-history-2 | [dark](dark/settings-general-history-2.webp) | [light](light/settings-general-history-2.webp) |
+| settings-general-inapp-browser | [dark](dark/settings-general-inapp-browser.webp) | [light](light/settings-general-inapp-browser.webp) |
+| settings-general-inapp-browser-2 | [dark](dark/settings-general-inapp-browser-2.webp) | [light](light/settings-general-inapp-browser-2.webp) |
+| settings-general-inapp-browser-3 | [dark](dark/settings-general-inapp-browser-3.webp) | [light](light/settings-general-inapp-browser-3.webp) |
+| settings-general-keys | [dark](dark/settings-general-keys.webp) | [light](light/settings-general-keys.webp) |
+| settings-general-keys-10 | [dark](dark/settings-general-keys-10.webp) | [light](light/settings-general-keys-10.webp) |
+| settings-general-keys-11 | [dark](dark/settings-general-keys-11.webp) | [light](light/settings-general-keys-11.webp) |
+| settings-general-keys-12 | [dark](dark/settings-general-keys-12.webp) | [light](light/settings-general-keys-12.webp) |
+| settings-general-keys-13 | [dark](dark/settings-general-keys-13.webp) | [light](light/settings-general-keys-13.webp) |
+| settings-general-keys-14 | [dark](dark/settings-general-keys-14.webp) | [light](light/settings-general-keys-14.webp) |
+| settings-general-keys-2 | [dark](dark/settings-general-keys-2.webp) | [light](light/settings-general-keys-2.webp) |
+| settings-general-keys-3 | [dark](dark/settings-general-keys-3.webp) | [light](light/settings-general-keys-3.webp) |
+| settings-general-keys-4 | [dark](dark/settings-general-keys-4.webp) | [light](light/settings-general-keys-4.webp) |
+| settings-general-keys-5 | [dark](dark/settings-general-keys-5.webp) | [light](light/settings-general-keys-5.webp) |
+| settings-general-keys-6 | [dark](dark/settings-general-keys-6.webp) | [light](light/settings-general-keys-6.webp) |
+| settings-general-keys-7 | [dark](dark/settings-general-keys-7.webp) | [light](light/settings-general-keys-7.webp) |
+| settings-general-keys-8 | [dark](dark/settings-general-keys-8.webp) | [light](light/settings-general-keys-8.webp) |
+| settings-general-keys-9 | [dark](dark/settings-general-keys-9.webp) | [light](light/settings-general-keys-9.webp) |
+| settings-general-notes | [dark](dark/settings-general-notes.webp) | [light](light/settings-general-notes.webp) |
+| settings-general-onboarding | [dark](dark/settings-general-onboarding.webp) | [light](light/settings-general-onboarding.webp) |
+| settings-general-onboarding-2 | [dark](dark/settings-general-onboarding-2.webp) | [light](light/settings-general-onboarding-2.webp) |
+| settings-general-onboarding-3 | [dark](dark/settings-general-onboarding-3.webp) | [light](light/settings-general-onboarding-3.webp) |
+| settings-general-projects | [dark](dark/settings-general-projects.webp) | [light](light/settings-general-projects.webp) |
+| settings-machines | [dark](dark/settings-machines.webp) | [light](light/settings-machines.webp) |
+| settings-machines-browser | [dark](dark/settings-machines-browser.webp) | [light](light/settings-machines-browser.webp) |
+| settings-machines-machines | [dark](dark/settings-machines-machines.webp) | [light](light/settings-machines-machines.webp) |
+| settings-safety | [dark](dark/settings-safety.webp) | [light](light/settings-safety.webp) |
+| settings-safety-assistants | [dark](dark/settings-safety-assistants.webp) | [light](light/settings-safety-assistants.webp) |
+| settings-safety-assistants-2 | [dark](dark/settings-safety-assistants-2.webp) | [light](light/settings-safety-assistants-2.webp) |
+| settings-safety-libraries | [dark](dark/settings-safety-libraries.webp) | [light](light/settings-safety-libraries.webp) |
+| settings-safety-libraries-2 | [dark](dark/settings-safety-libraries-2.webp) | [light](light/settings-safety-libraries-2.webp) |
+| settings-safety-permissions | [dark](dark/settings-safety-permissions.webp) | [light](light/settings-safety-permissions.webp) |
 
 ## Catalogue themes (10)
 

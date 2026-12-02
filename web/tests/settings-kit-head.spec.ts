@@ -78,8 +78,8 @@ test('kit_head: the default agent row shows a reset only while it differs from L
   const row = app.locator('[data-row="newDefaultAgent"]');
   const reset = row.getByRole('button', { name: /Reset/ });
   await expect(reset).toHaveCount(0);
-  await row.getByRole('combobox').selectOption({ label: 'Claude' });
+  await row.getByRole('radio', { name: 'Claude', exact: true }).click();
   await reset.click();
-  await expect(row.getByRole('combobox')).toHaveValue('');
+  await expect(row.getByRole('radio', { checked: true }).first()).toHaveText('Last used');
   await expect(reset).toHaveCount(0);
 });

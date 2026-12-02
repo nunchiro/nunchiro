@@ -1054,9 +1054,9 @@ and `progress.md`) are the only files of the project a clean check (the automati
   touches one until a Reviewer passed those files, whatever the way of working.
 - `small-fixes on|off` (on).
 - `reviewer-family on|off` (on): the Reviewer the core starts runs on another model family than the task's writer
-  (Codex for work Claude wrote, Claude for Codex's) when one is signed in: the account picked for new sessions of that
-  agent, or its own sign-in once checked. Else a fresh session of the writer's family reviews. A writer never reviews
-  its own task.
+  (Codex for work Claude wrote, Claude for Codex's) when one is signed in (the account picked for new sessions of that
+  agent, or its own sign-in once checked) and already trusted in the folder the Reviewer starts in. Else a fresh
+  session of the writer's family reviews, and the project's room says once why. A writer never reviews its own task.
 - `heavy auto|one` (auto): heavy work on this Mac. Every seat's builds and test suites already wait in one line for a
   free slot (one per five cores, one under memory pressure); `one` also keeps this place to one such job at a time.
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a

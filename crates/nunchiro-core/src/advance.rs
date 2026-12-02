@@ -1304,6 +1304,12 @@ fn staff(
         pick,
         &mut |kind| staff_on(registry, home, task, lead, rev, strict, kind),
         &mut |line| {
+            // The trust line names no task: a place's room holds it once, however many tasks and passes meet it. A
+            // line the room did not take (below: a full room) is not held, so the next Reviewer start says it again;
+            // a start that fails after the line was written finds it held on the next pass and says nothing twice.
+            if crate::folder_trust::said(home, &task.place, &line) {
+                return;
+            }
             if let Err(e) = crate::room::Log::open(home, &task.place).team(
                 lead,
                 line.clone(),
@@ -1324,9 +1330,14 @@ fn reviewer_start(
     start: &mut dyn FnMut(Option<crate::api::AgentKind>) -> Result<String, (String, bool)>,
     say: &mut dyn FnMut(String),
 ) -> Result<String, String> {
-    let Some((kind, same, _)) = pick else {
+    let Some((kind, same, why)) = pick else {
         return start(None).map_err(|(e, _)| e);
     };
+    // The other family is signed in but has not been trusted in the seat's folder: the pick is the writer's family
+    // already (nothing starts into that question), and the room hears why and how the owner trusts it.
+    if let Some(line) = crate::folder_trust::line(same, &why) {
+        say(line);
+    }
     match start(Some(kind)) {
         Err((e, true)) if kind != same && !e.starts_with("skipped") => {
             say(format!(

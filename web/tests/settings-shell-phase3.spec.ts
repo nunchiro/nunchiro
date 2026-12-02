@@ -1,5 +1,6 @@
 // Phase 3 settings shell: five sections in the rail, every older page rehoused inside one as a fold, nothing lost.
-// Written before the shell: each test below failed on the 22-page rail (no `data-section` buttons, no `.sfoldhd` folds).
+// The section, fold and search tests failed on the 22-page rail (no `data-section` buttons, no `.sfoldhd` folds). The parity
+// tests pass on both: they prove that every older page still shows its own content, which the move must not change.
 import type { Page } from '@playwright/test';
 import { FIELDS } from '../src/settings';
 import { SECTIONS, sectionOf } from '../src/settings/shell/sections';

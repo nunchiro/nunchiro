@@ -97,7 +97,7 @@ export function useKids(core: CoreClient, connected: boolean, sessions: Session[
   // The sessions whose line changed (all of them on a new connection) are read at once; the others are left to the timer.
   useEffect(() => {
     if (!connected) return;
-    rows.current = (key ? key.split('\n') : []).map((line) => ({ id: line.split(' ')[0], line, rest: !line.endsWith(' live') }));
+    rows.current = (key ? key.split('\n') : []).map((line) => ({ id: line.split(' ')[0], line, rest: line.split(' ')[1] !== 'live' }));
     const known = new Set(rows.current.map((s) => s.id));
     for (const id of [...changed.current.keys()]) if (!known.has(id)) (changed.current.delete(id), running.current.delete(id));
     const fresh = rows.current.filter((s) => changed.current.get(s.id)?.line !== s.line);

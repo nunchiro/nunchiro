@@ -1,3 +1,6 @@
+settings-general-keys-13	3.04	rgb(132, 137, 140) on rgb(237, 238, 236)	li.kbd	s
+settings-general-keys-13	3.04	rgb(132, 137, 140) on rgb(237, 238, 236)	span.sr	used as kind key
+settings-general-keys-13	3.04	rgb(132, 137, 140) on rgb(237, 238, 236)	li.kbd	p
 side-terminal	2.11	rgb(148, 151, 151) on rgb(217, 219, 217)	span.num	3
 side-browser	2.11	rgb(148, 151, 151) on rgb(217, 219, 217)	span.num	3
 onboarding-keys	3.04	rgb(132, 137, 140) on rgb(237, 238, 236)	li.kbd	s
@@ -10,6 +13,8 @@ decision-deny-instruction	3.39	rgb(134, 140, 146) on rgb(255, 255, 255)	span.dot
 decision-card	4.40	rgb(159, 80, 15) on rgb(223, 225, 223)	span.sw	needs you
 decision-card	3.39	rgb(134, 140, 146) on rgb(255, 255, 255)	span.dot	·
 decision-card	4.15	rgb(170, 65, 56) on rgb(214, 216, 214)	button.b.d	Deny
+history-side	4.40	rgb(159, 80, 15) on rgb(223, 225, 223)	span.sw	needs you
+history-side	3.39	rgb(134, 140, 146) on rgb(255, 255, 255)	span.dot	·
 dialog-quit	4.40	rgb(159, 80, 15) on rgb(223, 225, 223)	span.sw	needs you
 dialog-quit	3.39	rgb(134, 140, 146) on rgb(255, 255, 255)	span.dot	·
 dialog-quit	4.15	rgb(170, 65, 56) on rgb(214, 216, 214)	button.b.d	Deny
@@ -33,8 +38,9 @@ team-wide	2.17	rgb(159, 161, 161) on rgb(234, 235, 233)	span.num	3
 team-wide	4.09	rgb(138, 94, 14) on rgb(225, 218, 204)	span.skipm	!
 team-wide	3.50	rgb(132, 137, 140) on rgb(254, 254, 253)	span.	just now
 team-wide	3.50	rgb(132, 137, 140) on rgb(254, 254, 253)	button.lead-more	⋯
-history-side	4.40	rgb(159, 80, 15) on rgb(223, 225, 223)	span.sw	needs you
-history-side	3.39	rgb(134, 140, 146) on rgb(255, 255, 255)	span.dot	·
+folder-trust-chat	4.40	rgb(159, 80, 15) on rgb(223, 225, 223)	span.sw	needs you
+folder-trust-card	4.40	rgb(159, 80, 15) on rgb(223, 225, 223)	span.sw	needs you
+folder-trust-card-only	4.40	rgb(159, 80, 15) on rgb(223, 225, 223)	span.sw	needs you
 room-view	2.17	rgb(159, 161, 161) on rgb(234, 235, 233)	span.num	3
 dialog-projects-by-status	4.40	rgb(159, 80, 15) on rgb(223, 225, 223)	span.sw	needs you
 dialog-rename-project	4.40	rgb(159, 80, 15) on rgb(223, 225, 223)	span.sw	needs you

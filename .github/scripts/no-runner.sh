@@ -24,7 +24,8 @@ judged() {
     *) return 1 ;;
   esac
 }
-if failed=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" 2>/dev/null | jq -r '.jobs[]
+passed() { printf '%s' "$jobs" | jq -e --arg n "$1" 'any(.jobs[]; .name == $n and .conclusion == "success")' > /dev/null 2>&1; }
+if jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" 2>/dev/null) && failed=$(printf '%s' "$jobs" | jq -r '.jobs[]
     | select(.status != "completed" or (.conclusion != "success" and .conclusion != "skipped"))
     | select(.name | test("-mac$|^route$|^watch-|^runner-") | not)
     | "\(.id)\t\(.status)\t\(.conclusion)\t\(.steps | length)\t\(.name)"' 2>/dev/null); then
@@ -61,12 +62,16 @@ if [ "$ok" = true ] && [ -n "$none" ]; then
   has "rust-build$sfx" && build=true
   has "app$sfx" && app=true
   has "web$sfx" && web=true
-  # A build that got no runner left its tests skipped: both partitions run after its copy.
-  if [ "$build" = true ]; then parts='[1, 2]'; else
-    p=""
-    for n in 1 2; do has "rust-test$sfx ($n)" && p="${p:+$p, }$n"; done
-    parts="[$p]"
-  fi
+  # A build that got no runner left its tests skipped: after its copy, every partition runs that has not passed yet.
+  # That is both, but for the Intel build (rust-build-2), which also runs for one test partition after an arm64
+  # build that passed: the other partition passed in the first try and is not run again.
+  p=""
+  for n in 1 2; do
+    if [ "$build" = true ]; then passed "rust-test ($n)" || p="${p:+$p, }$n"; else
+      has "rust-test$sfx ($n)" && p="${p:+$p, }$n"
+    fi
+  done
+  parts="[$p]"
   [ "$parts" = '[]' ] || test=true
   why="got no runner: $(printf '%s' "$none" | tr '\n' ' ')"
 fi

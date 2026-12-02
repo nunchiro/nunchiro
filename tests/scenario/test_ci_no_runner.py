@@ -86,6 +86,25 @@ class NoRunner(unittest.TestCase):
         self.assertEqual(self.judge(jobs, "-2"), {**self.NONE, "web": "true", "any": "true"})
         self.assertEqual(self.judge([job("web", "cancelled"), job("web-2", "success", 20)], "-2"), self.NONE)
 
+    def test_after_a_copied_build_got_no_runner_only_the_partitions_that_have_not_passed_run(self):
+        # The Intel build (`rust-build-2`) also runs for a test partition alone: the arm64 build had passed, and an
+        # Intel test needs an Intel build. When that copy gets no runner, the arm64 copy of the tests (`rust-test-3`)
+        # runs only the partition that has not passed; run again, a passed partition could only lose its result.
+        jobs = [j for j in self.green() if j["name"] != "rust-test (2)"] + [
+            job("rust-test (2)", "cancelled"), job("rust-build-2", "cancelled"), job("rust-test-2", "skipped")]
+        self.assertEqual(self.judge(jobs, "-2"), {**self.NONE, "build": "true", "test": "true", "parts": "[2]", "any": "true"})
+        # the first build got no runner either: no partition has passed, both run
+        jobs = [job("lint", "success", 9), job("changes", "success", 7), job("rust-build", "cancelled"),
+                job("rust-test", "skipped"), job("web", "success", 20), job("rust-build-2", "cancelled"),
+                job("rust-test-2", "skipped")]
+        self.assertEqual(self.judge(jobs, "-2"), {**self.NONE, "build": "true", "test": "true", "parts": "[1, 2]",
+                                                  "any": "true"})
+        # the Intel build passed and one Intel partition got no runner: that partition, and no build is named
+        jobs = [job("lint", "success", 9), job("changes", "success", 7), job("rust-build", "cancelled"),
+                job("rust-test", "skipped"), job("web", "success", 20), job("rust-build-2", "success", 18),
+                job("rust-test-2 (1)", "success", 10), job("rust-test-2 (2)", "cancelled")]
+        self.assertEqual(self.judge(jobs, "-2"), {**self.NONE, "test": "true", "parts": "[2]", "any": "true"})
+
     def test_a_job_that_ran_a_step_is_never_run_again(self):
         # cancelled after its first step (a stale queue entry, a cancelled run): a result, not a missing runner
         for steps in (1, 3):

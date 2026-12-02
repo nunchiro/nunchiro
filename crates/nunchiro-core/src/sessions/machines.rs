@@ -34,6 +34,32 @@ pub(crate) fn forget_machine(registry: &std::sync::Mutex<Sessions>, alias: &str)
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
+/// A machine's project folder pairs: absolute, plain (no `.`, `..`, empty part or trailing `/` but the root), at most
+/// 4096 bytes, no control character; at most 64 pairs.
+fn check_machine_folders(projects: &BTreeMap<PathBuf, PathBuf>) -> Result<(), String> {
+    if projects.len() > 64 {
+        return Err("at most 64 project folders per machine".into());
+    }
+    let plain = |p: &PathBuf| {
+        p.to_str().is_some_and(|s| {
+            s.starts_with('/')
+                && s.len() <= 4096
+                && !s.chars().any(char::is_control)
+                && (s == "/"
+                    || s[1..]
+                        .split('/')
+                        .all(|part| !matches!(part, "" | "." | "..")))
+        })
+    };
+    match projects.iter().find(|(k, v)| !plain(k) || !plain(v)) {
+        Some((k, v)) => Err(format!(
+            "invalid project folder pair {} -> {}: use absolute paths without . or .. or a trailing /",
+            k.display(),
+            v.display()
+        )),
+        None => Ok(()),
+    }
+}
 impl Sessions {
     // v1a-06
     pub(crate) fn remote_home(&self) -> PathBuf {
@@ -50,6 +76,14 @@ impl Sessions {
             .children
             .get(&(alias.into(), id.into()))
             .is_some_and(|c| c.parent == caller.id)
+    }
+    /// The alias' saved settings; a machine with none (remembered by a CLI call only) has the defaults.
+    pub(crate) fn machine_config(&self, alias: &str) -> crate::machines::Config {
+        self.settings
+            .machines
+            .get(alias)
+            .cloned()
+            .unwrap_or_default()
     }
     pub(crate) fn machine_details(
         &self,
@@ -98,13 +132,7 @@ impl Sessions {
         if !replace && (listed || self.remote.refreshing.contains(&alias)) {
             return Err("machine alias already listed or closing".into());
         }
-        let path = self.home.join("settings.json");
-        let mut file = settings_file(&path)?;
-        let mut machines: BTreeMap<String, crate::machines::Config> = match file.get("machines") {
-            Some(v) => serde_json::from_value(v.clone())
-                .map_err(|e| format!("invalid machines settings: {e}"))?,
-            None => BTreeMap::new(),
-        };
+        let (path, file, mut machines) = self.saved_machines()?;
         if !replace && machines.contains_key(&alias) {
             return Err("machine alias already listed".into());
         }
@@ -121,16 +149,100 @@ impl Sessions {
                 host: Some(host),
                 user,
                 port,
+                access: old.access,
             },
         );
+        self.save_machines(&path, file, machines)
+    }
+    /// settings.json and the machines block it holds, read for one change.
+    fn saved_machines(
+        &self,
+    ) -> Result<
+        (
+            PathBuf,
+            serde_json::Value,
+            BTreeMap<String, crate::machines::Config>,
+        ),
+        String,
+    > {
+        let path = self.home.join("settings.json");
+        let file = settings_file(&path)?;
+        let machines = match file.get("machines") {
+            Some(v) => serde_json::from_value(v.clone())
+                .map_err(|e| format!("invalid machines settings: {e}"))?,
+            None => BTreeMap::new(),
+        };
+        Ok((path, file, machines))
+    }
+    fn save_machines(
+        &mut self,
+        path: &Path,
+        mut file: serde_json::Value,
+        machines: BTreeMap<String, crate::machines::Config>,
+    ) -> Response {
         file["machines"] = serde_json::to_value(&machines).map_err(|e| e.to_string())?;
         store::write_capped(
-            &path,
+            path,
             &serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?,
             store::SETTINGS_READ_MAX,
         )?;
         self.settings.machines = machines;
         Ok(Reply::Ack)
+    }
+    /// `AddMachine` and `MachineSet`: one arm in `handle`.
+    pub(super) fn machine_request(&mut self, request: Request) -> Response {
+        match request {
+            Request::AddMachine {
+                alias,
+                host,
+                user,
+                port,
+                replace,
+            } => self.add_machine(alias, host, user, port, replace),
+            Request::MachineSet {
+                alias,
+                access,
+                projects,
+            } => self.machine_set(alias, access, projects),
+            _ => Err("not a machine settings request".into()),
+        }
+    }
+    /// The owner's access ceiling and project folders for a listed machine. No disk access but settings.json: the
+    /// window offers only its own project paths, which are canonical, so nothing here resolves a path.
+    fn machine_set(
+        &mut self,
+        alias: String,
+        access: Option<crate::machines::MachineAccess>,
+        projects: Option<BTreeMap<PathBuf, PathBuf>>,
+    ) -> Response {
+        crate::machines::valid_alias(&alias)?;
+        if let Some(projects) = &projects {
+            check_machine_folders(projects)?;
+        }
+        if !self
+            .remote_aliases(crate::machines::known(&self.home)?)
+            .contains(&alias)
+        {
+            return Err("machine alias is not listed".into());
+        }
+        if self.remote.forgetting.contains(&alias) {
+            return Err("machine is being forgotten".into());
+        }
+        let (path, file, mut machines) = self.saved_machines()?;
+        // A remembered-only alias gets a Config with no host: ssh's own config still names the machine.
+        let old = machines.get(&alias).cloned().unwrap_or_default();
+        let new = crate::machines::Config {
+            access: access.unwrap_or(old.access),
+            projects: projects.unwrap_or_else(|| old.projects.clone()),
+            ..old.clone()
+        };
+        if machines.contains_key(&alias)
+            && (new.access, &new.projects) == (old.access, &old.projects)
+        {
+            return Ok(Reply::Ack);
+        }
+        machines.insert(alias, new);
+        self.save_machines(&path, file, machines)
     }
     fn check_machine_forget(&self, alias: &str) -> Result<(), String> {
         crate::machines::valid_alias(alias)?;
@@ -244,8 +356,17 @@ impl Sessions {
         alias: &str,
         request: &Request,
     ) -> Result<Request, String> {
+        let access = self.machine_config(alias).access;
         let Some(caller) = caller else {
-            return Ok(request.clone());
+            // The other Mac's core enforces this machine's access on the owner's starts there.
+            return match request {
+                Request::Start { .. } | Request::StartAnyway { .. } => Ok(Request::MachineStart {
+                    access,
+                    start: Box::new(request.clone()),
+                }),
+                Request::MachineStart { .. } => Err("machine_start is made by this core".into()),
+                _ => Ok(request.clone()),
+            };
         };
         let project = if let Request::Start { session, .. } = request {
             let mapped = self
@@ -275,14 +396,17 @@ impl Sessions {
                     .find(|s| s.pending.iter().any(|i| &i.id == item))
                     .map(|s| {
                         let decision = s.pending.iter().find(|i| &i.id == item).unwrap();
+                        // As the forwarded caller's `permission_answers` below: off below Full access.
                         crate::grants::check_answer(
                             decision,
                             answer,
-                            self.settings
-                                .permission_answers
-                                .get(&caller.project)
-                                .copied()
-                                .unwrap_or(false),
+                            access == crate::machines::MachineAccess::FullAccess
+                                && self
+                                    .settings
+                                    .permission_answers
+                                    .get(&caller.project)
+                                    .copied()
+                                    .unwrap_or(false),
                         )
                         .map(|()| s.id.as_str())
                     })
@@ -305,12 +429,14 @@ impl Sessions {
             caller: crate::machines::Caller {
                 id: format!("{}-{}", self.remote_epoch, caller.id),
                 project,
-                permission_answers: self
-                    .settings
-                    .permission_answers
-                    .get(&caller.project)
-                    .copied()
-                    .unwrap_or(false), // v1a-06
+                // v1a-06; below Full access its children's permission questions go to the owner.
+                permission_answers: access == crate::machines::MachineAccess::FullAccess
+                    && self
+                        .settings
+                        .permission_answers
+                        .get(&caller.project)
+                        .copied()
+                        .unwrap_or(false),
             },
             request: Box::new(request.clone()),
         })

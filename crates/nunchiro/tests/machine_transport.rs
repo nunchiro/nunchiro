@@ -685,6 +685,243 @@ fn quit_settings_preserves_machine_project_mapping() {
     let token = p.coordinator();
     p.start(Some(&token));
 }
+/// Machine access: the owner's start on a machine, as the window and the CLI send it, and its row on that Mac (the
+/// started reply names a Claude mode only once a footer shows it).
+fn owner_start(p: &Pair, kind: &str) -> Value {
+    let r = p.call(
+        None,
+        json!({"op":"start","session":{"kind":kind,"project":p.project,"label":kind}}),
+    );
+    let session = r.unwrap_or_else(|e| panic!("{kind}: {e}"))["session"].clone();
+    assert_eq!(session["machine"], "other");
+    stored_row(p, &session)
+}
+fn stored_row(p: &Pair, session: &Value) -> Value {
+    let row = p
+        .remote
+        .call(None, json!({"op":"agent_get","id":session["id"]}))
+        .unwrap()["session"]
+        .clone();
+    p.remote
+        .call(None, json!({"op":"close","id":session["id"]}))
+        .unwrap();
+    row
+}
+fn set_access(p: &Pair, access: &str) {
+    let r = p.local.call(
+        None,
+        json!({"op":"machine_set","alias":"other","access":access}),
+    );
+    assert!(r.is_ok(), "{r:?}");
+}
+fn store_choice(p: &Pair, agent: &str, choice: &str) {
+    let r = p.remote.call(
+        None,
+        json!({"op":"agent_permission_set","agent":agent,"choice":choice}),
+    );
+    assert!(r.is_ok(), "{r:?}");
+}
+#[test]
+fn an_approval_required_machine_starts_claude_in_manual_and_codex_in_ask() {
+    let p = Pair::new();
+    // No stored access: Approval required, whatever that Mac stores (absent there: Full access).
+    assert_eq!(owner_start(&p, "claude")["ran_mode"], "manual");
+    assert_eq!(owner_start(&p, "codex")["ran_mode"], "ask");
+    let status = p
+        .local
+        .call(None, json!({"op":"machine_status","label":"other"}))
+        .unwrap();
+    assert_eq!(status["machines"][0]["access"], "approval-required");
+}
+#[test]
+fn an_auto_accept_edits_and_auto_machine_cap_starts_to_their_ceiling() {
+    let p = Pair::new();
+    set_access(&p, "auto-accept-edits");
+    assert_eq!(owner_start(&p, "claude")["ran_mode"], "accept edits");
+    assert_eq!(owner_start(&p, "codex")["ran_mode"], "ask");
+    set_access(&p, "auto");
+    assert_eq!(owner_start(&p, "claude")["ran_mode"], "auto");
+    assert_eq!(owner_start(&p, "codex")["ran_mode"], "auto");
+    // The ceiling never widens what that Mac stores.
+    store_choice(&p, "claude", "ask");
+    store_choice(&p, "codex", "accept-edits");
+    assert_eq!(owner_start(&p, "claude")["ran_mode"], "manual");
+    assert_eq!(owner_start(&p, "codex")["ran_mode"], "ask");
+}
+#[test]
+fn a_full_access_machine_starts_with_that_macs_stored_choice() {
+    let p = Pair::new();
+    set_access(&p, "full-access");
+    assert_eq!(owner_start(&p, "claude")["ran_mode"], "bypass permissions");
+    assert_eq!(owner_start(&p, "codex")["ran_mode"], "full-access");
+    store_choice(&p, "claude", "accept-edits");
+    store_choice(&p, "codex", "auto");
+    assert_eq!(owner_start(&p, "claude")["ran_mode"], "accept edits");
+    assert_eq!(owner_start(&p, "codex")["ran_mode"], "auto");
+}
+#[test]
+fn a_capped_start_from_the_cli_is_capped_too() {
+    let p = Pair::new();
+    let project = p.project.to_str().unwrap();
+    let start = |args: &[&str]| {
+        let mut all = vec!["--machine", "other", "session", "start", "--kind", "claude"];
+        all.extend(["--project", project, "--label", "cli"]);
+        all.extend(args);
+        p.local.cli(&all)
+    };
+    let out = start(&[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(stored_row(&p, &value["session"])["ran_mode"], "manual");
+    // Arguments that state their own permission would decide past the cap: refused, never started.
+    let out = start(&["--", "--dangerously-skip-permissions"]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("capped below Full access"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+#[test]
+fn a_capped_start_to_a_core_without_machine_start_is_refused_with_the_update_line() {
+    // An older relay fails to read `machine_start` as serde does ("unknown variant"); everything else reaches the
+    // current one, the persistent channel included.
+    let remote = Harness::new("exit 255");
+    let project = remote.home.join("p");
+    fs::create_dir(&project).unwrap();
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/scenario/fake-ssh");
+    let shim = format!(
+        "case \"$*\" in *ControlMaster=yes*) exec '{0}' \"$@\";; esac\nr=$(cat)\ncase \"$r\" in *'\"op\":\"machine_start\"'*) echo 'unknown variant `machine_start`, expected one of `remote_service`, `remote`' >&2; exit 1;; esac\nprintf '%s' \"$r\" | exec '{0}' \"$@\"",
+        fake.display()
+    );
+    let local = Harness::configured(
+        &shim,
+        Some(json!({"machines":{"other":{}}})),
+        Some(&remote.home),
+    );
+    let p = Pair {
+        local,
+        remote,
+        project,
+    };
+    let before = p.remote.call(None, json!({"op":"snapshot"})).unwrap()["sessions"]
+        .as_array()
+        .unwrap()
+        .len();
+    let error = p
+        .call(None, json!({"op":"start","session":{"kind":"shell","project":p.project,"args":["/bin/cat"]}}))
+        .unwrap_err();
+    assert!(
+        error.contains("runs an older Nunchiro that cannot keep this machine's access level"),
+        "{error}"
+    );
+    assert!(error.contains("Update Nunchiro there"), "{error}");
+    let after = p.remote.call(None, json!({"op":"snapshot"})).unwrap()["sessions"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(after, before, "nothing falls back to an unwrapped start");
+    assert!(
+        p.call(None, json!({"op":"list"})).is_ok(),
+        "other requests still go"
+    );
+}
+#[test]
+fn a_window_machine_start_and_a_nested_one_are_refused() {
+    let p = Pair::new();
+    let start =
+        json!({"op":"start","session":{"kind":"shell","project":p.project,"args":["/bin/cat"]}});
+    let wrapped = json!({"op":"machine_start","access":"full-access","start":start});
+    let error = p.call(None, wrapped.clone()).unwrap_err();
+    assert!(
+        error.contains("machine_start is made by this core"),
+        "{error}"
+    );
+    // On the other Mac: one wrapper around one start, the owner's alone.
+    let nested = json!({"op":"machine_start","access":"full-access","start":wrapped});
+    let error = p.remote.call(None, nested).unwrap_err();
+    assert!(error.contains("carries a start only"), "{error}");
+    let other = json!({"op":"machine_start","access":"full-access","start":{"op":"list"}});
+    assert!(
+        p.remote
+            .call(None, other)
+            .unwrap_err()
+            .contains("carries a start only")
+    );
+    let token = p.coordinator();
+    let error = p.call(Some(&token), wrapped).unwrap_err();
+    assert!(error.contains("granted"), "{error}");
+}
+#[test]
+fn an_agents_remote_start_is_unchanged_and_loses_permission_answers_below_full_access() {
+    let remote = Harness::new("exit 255");
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .canonicalize()
+        .unwrap();
+    let key = project.to_str().unwrap();
+    let settings =
+        json!({"permission_answers":{key:true},"machines":{"other":{"projects":{key:project}}}});
+    let shim = format!(
+        "exec '{}' \"$@\"",
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../scripts/scenario/fake-ssh")
+            .display()
+    );
+    let local = Harness::configured(&shim, Some(settings), Some(&remote.home));
+    let p = Pair {
+        local,
+        remote,
+        project,
+    };
+    let token = p.coordinator();
+    for (access, refusal) in [
+        ("approval-required", "permission_answers_disabled"),
+        ("auto", "permission_answers_disabled"),
+        ("full-access", "an agent cannot allow a risky request"),
+    ] {
+        set_access(&p, access);
+        let child = p.call(Some(&token), json!({"op":"start","session":{"kind":"claude","project":p.project,"args":["--fixture-permission"]}})).unwrap()["session"].clone();
+        // A forwarded agent start is never the relay's: no cap, no stored choice, no approved arguments.
+        assert!(child["ran_mode"].is_null(), "{access}: {child}");
+        home::wait_for("a pending question", Duration::from_secs(5), || {
+            p.local.call(None, json!({"op":"snapshot"})).unwrap()["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["id"] == child["id"] && !s["pending"].as_array().unwrap().is_empty())
+        });
+        let result = p.call(
+            Some(&token),
+            json!({"op":"agent_keys","id":child["id"],"keys":["1","enter"]}),
+        );
+        assert!(
+            result.as_ref().is_err_and(|e| e.contains(refusal)),
+            "{access}: {result:?}"
+        );
+        p.call(Some(&token), json!({"op":"close","id":child["id"]}))
+            .unwrap();
+    }
+}
+#[test]
+fn quit_settings_preserves_machine_access() {
+    let p = Pair::new();
+    set_access(&p, "auto-accept-edits");
+    p.local
+        .call(
+            None,
+            json!({"op":"quit_settings","patch":{"start_at_login":true}}),
+        )
+        .unwrap();
+    let after: Value =
+        serde_json::from_slice(&fs::read(p.local.home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(after["machines"]["other"]["access"], "auto-accept-edits");
+    assert!(p.local.cli(&["serve", "restart"]).status.success());
+    assert_eq!(owner_start(&p, "claude")["ran_mode"], "accept edits");
+}
 #[test]
 fn malformed_machine_stores_are_left_unchanged() {
     let h = Harness::new("exit 255");
@@ -738,7 +975,9 @@ fn local_permission_policy_controls_remote_answers_in_both_directions() {
         let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .canonicalize()
             .unwrap();
-        let settings = json!({"permission_answers":{project.to_str().unwrap():local_enabled},"machines":{"other":{"projects":{project.to_str().unwrap():project}}}});
+        // Machine access: the local policy reaches the other Mac only on a Full access machine (the capped default
+        // sends its children's questions to the owner: `an_agents_remote_start_..._below_full_access`).
+        let settings = json!({"permission_answers":{project.to_str().unwrap():local_enabled},"machines":{"other":{"projects":{project.to_str().unwrap():project},"access":"full-access"}}});
         let shim = format!(
             "exec '{}' \"$@\"",
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -985,6 +1224,7 @@ fn merged_chat_files_and_approvals_remain_local_owner_only() {
         json!({"op":"files_list","root":"data","path":""}),
         json!({"op":"file_read","root":"data","path":"images/example.png"}),
         json!({"op":"files_search","root":"data","query":"example"}),
+        json!({"op":"file_write","root":"data","path":"images/example.png","text":"x","hash":"0".repeat(64)}),
         json!({"op":"approval_status","name":"example"}),
         json!({"op":"approval_grant","name":"example","level":"read","hash":"0".repeat(64)}),
     ] {
@@ -1012,7 +1252,7 @@ fn merged_chat_files_and_approvals_remain_local_owner_only() {
 
 // Integrations M1: the Files view of a session on another Mac goes over the owner's Remote path, and the other Mac's
 // core applies its own confinement: `..`, an absolute path and a link out of the folder are refused there. The data
-// root and the one write stay local.
+// root stays local.
 #[test]
 fn files_reach_another_mac_and_stay_confined_there() {
     let p = Pair::new();
@@ -1061,7 +1301,7 @@ fn files_reach_another_mac_and_stay_confined_there() {
     }
     for request in [
         json!({"op":"files_list","root":"data","path":""}),
-        json!({"op":"file_write","root":id,"path":"readme.md","text":"x","hash":"0".repeat(64)}),
+        json!({"op":"file_write","root":"data","path":"settings.json","text":"x","hash":"0".repeat(64)}),
     ] {
         let error = p.call(None, request.clone()).unwrap_err();
         assert!(
@@ -1070,6 +1310,132 @@ fn files_reach_another_mac_and_stay_confined_there() {
         );
     }
     assert_eq!(fs::read_to_string(&outside).unwrap(), "secret");
+}
+
+// Phase 4 M1: the owner saves a file of a session on another Mac; that Mac's own `files::write` confines it. Refused:
+// the data root, `..`, an absolute path, a link out, `.git`, `.nunchiro`, a changed file, and an agent's token.
+#[test]
+fn remote_file_write_saves_inside_the_session_folder_only() {
+    let p = Pair::new();
+    let token = p.coordinator();
+    let id = p.start(Some(&token))["id"].clone();
+    fs::write(p.project.join("notes.txt"), "before\n").unwrap();
+    let outside = p.remote.home.join("secret.txt");
+    fs::write(&outside, "secret").unwrap();
+    std::os::unix::fs::symlink(&outside, p.project.join("leak")).unwrap();
+    fs::create_dir(p.project.join(".nunchiro")).unwrap();
+    fs::write(p.project.join(".nunchiro/playbook.toml"), "x = 1\n").unwrap();
+    fs::create_dir(p.project.join(".git")).unwrap();
+    fs::write(p.project.join(".git/config"), "[core]\n").unwrap();
+    // Links inside the folder that lead to Nunchiro's own files or to .git: refused by their real path on the other Mac.
+    std::os::unix::fs::symlink(".nunchiro/playbook.toml", p.project.join("safe.toml")).unwrap();
+    std::os::unix::fs::symlink(".nunchiro", p.project.join("cfg")).unwrap();
+    std::os::unix::fs::symlink(".git/config", p.project.join("gitcfg")).unwrap();
+
+    let read = p
+        .call(None, json!({"op":"file_read","root":id,"path":"notes.txt"}))
+        .unwrap();
+    let hash = read["hash"].as_str().unwrap().to_string();
+    let saved = p
+        .call(
+            None,
+            json!({"op":"file_write","root":id,"path":"notes.txt","text":"after\n","hash":hash}),
+        )
+        .unwrap();
+    assert_eq!(saved["text"], "after\n", "{saved}");
+    assert_eq!(
+        fs::read_to_string(p.project.join("notes.txt")).unwrap(),
+        "after\n"
+    );
+
+    // The old hash no longer matches: the other Mac refuses to overwrite the newer text.
+    let stale = p
+        .call(
+            None,
+            json!({"op":"file_write","root":id,"path":"notes.txt","text":"lost\n","hash":hash}),
+        )
+        .unwrap_err();
+    assert!(stale.contains("changed on disk"), "{stale}");
+
+    let absolute = outside.to_str().unwrap();
+    for (path, refusal) in [
+        ("../secret.txt", "path not allowed|outside root"),
+        (absolute, "path not allowed|outside root"),
+        ("leak", "path not allowed|outside root"),
+        (".git/config", "path not allowed|outside root"),
+        ("safe.toml", "path not allowed"),
+        ("cfg/playbook.toml", "path not allowed"),
+        ("gitcfg", "path not allowed"),
+        (
+            ".nunchiro/playbook.toml",
+            "remote forwarding is not permitted",
+        ),
+        (
+            ".NUNCHIRO/playbook.toml",
+            "remote forwarding is not permitted",
+        ),
+    ] {
+        let error = p
+            .call(
+                None,
+                json!({"op":"file_write","root":id,"path":path,"text":"x","hash":hash}),
+            )
+            .unwrap_err();
+        assert!(
+            refusal.split('|').any(|r| error.contains(r)),
+            "{path}: {error}"
+        );
+    }
+    // The other Mac refuses its Nunchiro files itself, also for a write that never passed this Mac's check; the hash is
+    // the file's own, so only the path check can refuse it.
+    let policy = p
+        .call(
+            None,
+            json!({"op":"file_read","root":id,"path":".nunchiro/playbook.toml"}),
+        )
+        .unwrap()["hash"]
+        .clone();
+    for path in [".nunchiro/playbook.toml", "safe.toml", "cfg/playbook.toml"] {
+        let error = p
+            .remote
+            .call(
+                None,
+                json!({"op":"file_write","root":id,"path":path,"text":"x","hash":policy}),
+            )
+            .unwrap_err();
+        assert_eq!(error, "path not allowed", "{path}");
+    }
+    let error = p
+        .call(
+            None,
+            json!({"op":"file_write","root":"data","path":"settings.json","text":"x","hash":hash}),
+        )
+        .unwrap_err();
+    assert!(
+        error.contains("remote forwarding is not permitted"),
+        "{error}"
+    );
+    assert_eq!(
+        p.call(
+            Some(&token),
+            json!({"op":"file_write","root":id,"path":"notes.txt","text":"agent\n","hash":hash})
+        )
+        .unwrap_err(),
+        "remote operation not granted"
+    );
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "secret");
+    assert_eq!(
+        fs::read_to_string(p.project.join(".nunchiro/playbook.toml")).unwrap(),
+        "x = 1\n"
+    );
+    assert_eq!(
+        fs::read_to_string(p.project.join(".git/config")).unwrap(),
+        "[core]\n"
+    );
+    assert_eq!(
+        fs::read_to_string(p.project.join("notes.txt")).unwrap(),
+        "after\n"
+    );
 }
 
 // Guard tests (they pass on the change itself): the other Mac's own checks hold for a link to an outside folder

@@ -6,10 +6,13 @@ import type { CoreClient } from '../api';
 import { label, type Bindings } from '../keys';
 import type { Key } from '../i18n';
 import { pageFocus } from '../pane/browser/view/bridge';
+import { on } from './api';
 import { baseName, openFileAt } from './open';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
-type Found = { q: string; paths: string[]; more: boolean; failed?: boolean; skipped?: string[] };
+type Ask = { root: string; machine?: string; q: string };
+type Found = Ask & { paths: string[]; more: boolean; failed?: boolean; skipped?: string[] };
+const same = (a: Ask | null, b: Ask | null) => !!a && !!b && a.root === b.root && a.machine === b.machine && a.q === b.q;
 
 const SHOWN = 50;
 const WAIT_MS = 100; // one core walk per pause in typing, not per key
@@ -32,23 +35,34 @@ export function QuickOpen({ core, root, machine, bindings, onClose, t }: { core:
   const input = useRef<HTMLInputElement>(null);
   const back = useRef<Element | null>(document.activeElement);
   const query = q.trim();
-  useEffect(() => {
-    if (!root || !query || machine) return; // shortcut: this Mac's core only, as Search
-    let live = true;
-    const timer = setTimeout(
-      () =>
-        core.request({ op: 'files_search', root, query, path: '', names: true }).then(
-          (r) => {
-            const m = r as { matches?: { path: string }[]; truncated?: boolean; skipped_ignore_files?: string[] };
-            if (live) setFound({ q: query, paths: rankPaths((m.matches ?? []).map((x) => x.path), query).slice(0, SHOWN), more: !!m.truncated || (m.matches?.length ?? 0) > SHOWN, skipped: m.skipped_ignore_files });
-          },
-          () => live && setFound({ q: query, paths: [], more: false, failed: true }),
-        ),
-      WAIT_MS,
+  // One search out at a time, as Search: a remote one holds one of the window's 4 request slots for a whole SSH round
+  // trip. A reply for an older ask is kept (`shown` drops it) and the newest ask goes next.
+  const want = useRef<Ask | null>(null);
+  const flight = useRef(false);
+  const send = () => {
+    const ask = want.current;
+    if (!ask || flight.current) return;
+    flight.current = true;
+    const done = (f: Found) => {
+      flight.current = false;
+      setFound(f);
+      if (!same(ask, want.current)) send();
+    };
+    core.request(on(ask.machine, { op: 'files_search', root: ask.root, query: ask.q, path: '', names: true })).then(
+      (r) => {
+        const m = r as { matches?: { path: string }[]; truncated?: boolean; skipped_ignore_files?: string[] };
+        done({ ...ask, paths: rankPaths((m.matches ?? []).map((x) => x.path), ask.q).slice(0, SHOWN), more: !!m.truncated || (m.matches?.length ?? 0) > SHOWN, skipped: m.skipped_ignore_files });
+      },
+      () => done({ ...ask, paths: [], more: false, failed: true }),
     );
-    return () => ((live = false), clearTimeout(timer));
+  };
+  useEffect(() => {
+    if (!root || !query) return;
+    const timer = setTimeout(() => ((want.current = { root, machine, q: query }), send()), WAIT_MS);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [core, root, query, machine]);
-  const shown = found && found.q === query ? found : null;
+  const shown = found && same(found, root ? { root, machine, q: query } : null) ? found : null;
   const list = shown?.paths ?? [];
   useEffect(() => {
     input.current?.focus();
@@ -74,7 +88,7 @@ export function QuickOpen({ core, root, machine, bindings, onClose, t }: { core:
     setTimeout(() => openFileAt(root, p), 0); // after focus returns, so the file tab takes it
   };
   const searchKey = bindings['search.open']?.[0];
-  const empty = !root ? t('quickOpen.noFolder') : machine ? t('files.remoteNotYet') : !query ? t('quickOpen.type') : shown?.failed ? t('quickOpen.failed') : shown && !list.length ? [t('quickOpen.none', { q: query }), searchKey && t('quickOpen.searchText', { key: label(searchKey, bindings) })].filter(Boolean).join(' ') : '';
+  const empty = !root ? t('quickOpen.noFolder') : !query ? t('quickOpen.type') : shown?.failed ? t('quickOpen.failed') : shown && !list.length ? [t('quickOpen.none', { q: query }), searchKey && t('quickOpen.searchText', { key: label(searchKey, bindings) })].filter(Boolean).join(' ') : '';
   return (
     <div ref={box} className="palette glass" role="dialog" aria-modal="true" aria-label={t('settings.kbd.cmd.files.quickOpen')}>
       <input {...PLAIN}

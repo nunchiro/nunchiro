@@ -92,6 +92,10 @@ pub struct Details {
     pub error: Option<String>,
     #[serde(default)]
     pub saved: Saved,
+    #[serde(default)]
+    pub access: super::MachineAccess,
+    #[serde(default)]
+    pub projects: BTreeMap<std::path::PathBuf, std::path::PathBuf>,
 }
 pub(super) fn read(program: &str, args: &[&str]) -> Result<String, String> {
     let mut command = crate::process::command(program);
@@ -118,6 +122,8 @@ pub(crate) fn reply(registry: &Mutex<Sessions>, alias: Option<String>) -> Respon
                 port: c.port,
             },
             machine: alias.clone(),
+            access: c.access,
+            projects: c.projects,
             host: c.host.filter(|host| host != &alias),
             user: c.user,
             port: c.port,

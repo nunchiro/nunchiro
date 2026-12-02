@@ -52,7 +52,7 @@ export const signedWord = (state: Account['signed_in'], unchecked: boolean, chec
 /** Ticket 1041 (N085, N088): one near-limit rule with the status bar's usage block: yellow from 80 % used, red at 100 %. */
 export const pillTone = (limit: UsageLimit) => (limit.left_pct <= 0 ? 'full' : limit.left_pct <= 20 ? 'warn' : undefined);
 /** The chip's thin used-share bar (ticket 1041 N085), as the status bar block draws it. */
-const usedBar = (limit: UsageLimit) => ({ '--used': `${Math.max(0, Math.min(100, 100 - limit.left_pct))}%` }) as CSSProperties;
+export const usedBar = (limit: UsageLimit) => ({ '--used': `${Math.max(0, Math.min(100, 100 - limit.left_pct))}%` }) as CSSProperties;
 // ponytail: a module slot, because SettingsView's page map hands Usage only t and core; pass PageContext.focus to drop it.
 /** Ticket 324: the account "View usage" asked for; the Usage page takes it when it opens. */
 export const usageAsk = { account: '' };

@@ -559,7 +559,7 @@ impl Sessions {
             self.observe()?;
         }
         match request {
-            Request::AddMachine { alias, host, user, port, replace } => self.add_machine(alias, host, user, port, replace),
+            r @ (Request::AddMachine { .. } | Request::MachineSet { .. }) => self.machine_request(r),
             Request::ForgetMachine { .. } => Err("machine removal requires unlocked owner dispatch".into()),
             Request::MachineDetails { .. }
             | Request::MachineAliases
@@ -787,7 +787,7 @@ impl Sessions {
                 self.tree = Ok(next.clone());
                 Ok(Reply::Tree { tree: next })
             }
-            Request::Start { .. } | Request::StartAnyway { .. } | Request::StartOrWait { .. } => {
+            Request::Start { .. } | Request::StartAnyway { .. } | Request::StartOrWait { .. } | Request::MachineStart { .. } => {
                 Err("start requires launch preparation".into())
             }
             Request::MemoryWaitList | Request::MemoryWaitGo { .. } | Request::MemoryWaitCancel { .. } => {

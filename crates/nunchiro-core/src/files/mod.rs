@@ -204,6 +204,17 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// A path with a `.nunchiro`-named part, in any letter case (macOS volumes may not tell case apart). Nunchiro's own
+/// project files (`.nunchiro/playbook.toml`) are policy: the window's editor never saves them.
+pub(crate) fn touches_nunchiro(path: &Path) -> bool {
+    path.components().any(|c| {
+        c.as_os_str()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .starts_with(".nunchiro")
+    })
+}
+
 /// Ticket 820: replaces the text file at `rel` with `text` when its bytes still hash to `hash` (the `file_read` reply's),
 /// and returns it as read again. Session folders only, never the data root. Confinement is the read's (`confine::open`):
 /// `..`, absolute paths, `.git` and links out are refused. Then the file's own folder is opened and checked the same way
@@ -228,6 +239,15 @@ pub fn write(root: &Root, rel: &str, text: &str, hash: &str) -> Result<FileConte
         .and_then(|p| p.strip_prefix(&opened.base).ok())
         .ok_or("outside root")?;
     let dir = confine::open(root, &folder.to_string_lossy())?;
+    // Phase 4 M1: checked on the typed path and on both real paths, so a link inside the root to `.nunchiro` (a file or
+    // a folder) is refused too, before any temp file exists.
+    if touches_nunchiro(Path::new(rel))
+        || [&opened, &dir]
+            .iter()
+            .any(|o| touches_nunchiro(o.path.strip_prefix(&o.base).unwrap_or(&o.path)))
+    {
+        return Err("path not allowed".into());
+    }
     let name = CString::new(opened.path.file_name().ok_or("not a file")?.as_bytes())
         .map_err(|_| "path not allowed")?;
     let at = |name: &CString, flags: i32, mode: libc::c_uint| {

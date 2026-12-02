@@ -196,6 +196,11 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^that theme is not in the index$/, 'err.g.themeGone'], // themes_online.rs
   [/^(invalid machine (alias|host or user|port \(1-65535\))|duplicate machine alias)$/, 'err.g.machineInput'], // machines.rs, machines/discovery.rs
   [/^machine alias is not listed$/, 'err.g.machineGone'], // machines.rs, sessions.rs
+  // Phase 3 PR 3: machine access (machines.rs `send_start`, agent_permission.rs `capped_args`, sessions/launch.rs, sessions/machines.rs).
+  [/^(?<alias>\S+) runs an older Nunchiro that cannot keep this machine's access level/, 'machinesAccess.err.older'],
+  [/^this machine is capped below Full access; its start arguments set their own permission$/, 'machinesAccess.err.capped'],
+  [/^Home sessions start only on their own Mac unless the machine has Full access$/, 'machinesAccess.err.home'],
+  [/^(invalid project folder pair .*|at most 64 project folders per machine)$/, 'machinesAccess.err.folders'],
   [/^(project )?name must be 1-\d+ characters/, 'err.g.nameRule'], // tree.rs, projects/mod.rs
   [/^path is outside every project$/, 'err.g.pathProject'], // projects/mod.rs
   [/^this tool is not installed$/, 'err.g.updNotInstalled'], // agent_update.rs

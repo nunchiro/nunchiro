@@ -784,6 +784,7 @@ impl Sessions {
             account_tab: false,
             owner: false,
             owner_terminal: false,
+            machine: None,
             home_lock: meta.home_lock, // refused above for Claude, never set on Codex: `start` refuses it
             home_mode: None,
             no_mcp: meta.no_mcp, // Codex keeps its flags in `permission`; Claude's are added back above

@@ -10526,6 +10526,42 @@ fn an_owner_start_runs_the_approved_path_and_flag_and_stores_neither() {
     fs::remove_dir_all(home).unwrap();
 }
 
+// Machine access: a start another Mac's owner sent under a cap below Full access never takes Skip permissions, not from
+// a resume mode nor from approved arguments; at Full access it runs exactly as the owner's own start there.
+#[test]
+fn a_capped_machine_start_never_takes_skip_from_a_resume_or_approved_arguments() {
+    use crate::machines::MachineAccess;
+    let home = scratch("machine-cap");
+    let core = Sessions::open(&home).unwrap();
+    let relay = |access| {
+        core.launch(claude_start(&home, &[]))
+            .owner_terminal()
+            .on_machine(Some(access))
+    };
+    approve_fake_claude(&home, &[]);
+    let resumed = relay(MachineAccess::Auto)
+        .with_ran_mode(Some("bypass permissions".into()))
+        .prepare()
+        .unwrap();
+    assert_eq!(resumed.permission, ["--permission-mode", "auto"]);
+    assert_eq!(resumed.ran_mode.as_deref(), Some("auto"));
+    drop(resumed);
+    let full = relay(MachineAccess::FullAccess).prepare().unwrap();
+    assert_eq!(full.permission, [START_IN_SKIP], "that Mac's stored choice");
+    drop(full);
+    approve_fake_claude(&home, &[START_IN_SKIP]);
+    let refused = relay(MachineAccess::ApprovalRequired)
+        .prepare()
+        .err()
+        .unwrap();
+    assert!(refused.contains("capped below Full access"), "{refused}");
+    // At Full access the relay is that Mac's owner: its approved arguments go with the start.
+    let full = relay(MachineAccess::FullAccess).prepare().unwrap();
+    assert_eq!(full.approved_args, [START_IN_SKIP]);
+    drop(full);
+    fs::remove_dir_all(home).unwrap();
+}
+
 // Look 11-17 N2: a Claude session the owner set to Normal (manual) is resumed in manual, not in the stored choice
 // for new sessions (Full access when none is stored).
 #[test]

@@ -77,6 +77,7 @@ declare module '../index' {
     'lead.rules.cardLine': true;
     'lead.rules.cardUnreadable': true;
     'lead.rules.cardApply': true;
+    'lead.rules.cardReadFirst': true;
     'lead.rules.cardKeep': true;
   }
 }
@@ -157,5 +158,6 @@ export const en = {
   'lead.rules.cardLine': 'playbook.toml was edited outside Settings. Until you apply it, the old rules hold.',
   'lead.rules.cardUnreadable': 'playbook.toml was edited outside Settings and does not read as rules. The old rules hold.',
   'lead.rules.cardApply': 'Apply',
+  'lead.rules.cardReadFirst': 'Read all the changes first',
   'lead.rules.cardKeep': 'Keep my rules',
 };

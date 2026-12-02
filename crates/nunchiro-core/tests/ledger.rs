@@ -1035,6 +1035,27 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     assert_eq!(t["review"]["by"], reviewer.as_str());
 
     // Slice h: lessons from the task, the merge card, and the user's yes with one lesson kept as a note.
+    // A lesson with hidden characters is refused: the merge card would not show them, and its yes would keep them.
+    let hidden = task(
+        &reviewer_token,
+        json!({"operation":"learn","text":"Money is cents.\u{E0069}"}),
+    );
+    assert!(
+        hidden["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("hidden characters")),
+        "{hidden}"
+    );
+    let hidden = task(
+        &reviewer_token,
+        json!({"operation":"learn","text":"Money is cents.","cites":"tax.py\u{E0069}"}),
+    );
+    assert!(
+        hidden["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("hidden characters")),
+        "{hidden}"
+    );
     let learned = task(
         &reviewer_token,
         json!({"operation":"learn","text":"A test must fail without the fix before it counts."}),

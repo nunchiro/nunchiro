@@ -1077,6 +1077,8 @@ pub(crate) fn op(
                 return done("roadmap written".into());
             };
             let session = coordinator()?;
+            // The card shows the roadmap and its yes stores it: no hidden characters.
+            crate::sessions::schedules::shown_as_stored(text)?;
             lock()?.queue.ask_owner(
                 &session,
                 crate::queue::OwnerAsk::Roadmap {
@@ -1090,6 +1092,11 @@ pub(crate) fn op(
             let session = coordinator()?;
             if !designing(home, &place) {
                 return Err("the user did not ask to design first; act on the work".into());
+            }
+            // The card shows the question and its options, and the answer goes to the project's decisions.
+            crate::sessions::schedules::shown_as_stored(text)?;
+            for option in options {
+                crate::sessions::schedules::shown_as_stored(option)?;
             }
             let question = line(text);
             if question.is_empty() || options.is_empty() || options.len() > OPTIONS_MAX {

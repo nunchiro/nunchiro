@@ -210,6 +210,27 @@ pub enum OwnerAsk {
         place: PathBuf,
     },
 }
+impl OwnerAsk {
+    /// Whether this kind's yes may come from outside its card (the answer strip, a tree row, a key), where one cut
+    /// line is all the user saw. Every kind not named here, and a kind added later, takes its yes only with
+    /// `confirmed` (`Sessions::answer`): the card shows all of what the yes applies and its request says so.
+    /// Named: the two setting asks, which have no card and say the core's own sentence; the memory tidy and the
+    /// Codex reset, whose yes applies no text an agent wrote; and the kinds the answer op never approves (a widget,
+    /// a source and a setup script go through the permission sheet, a night tidy through `memory_tidy`), which keep
+    /// their own refusals.
+    pub(crate) fn yes_off_card(&self) -> bool {
+        matches!(
+            self,
+            OwnerAsk::PermissionAnswers { .. }
+                | OwnerAsk::LeadAccounts
+                | OwnerAsk::Tidy { .. }
+                | OwnerAsk::CodexReset { .. }
+                | OwnerAsk::Approval { .. }
+                | OwnerAsk::Setup { .. }
+                | OwnerAsk::NightTidy { .. }
+        )
+    }
+}
 /// The sentence an owner item says, from what it asks.
 fn owner_text(ask: &OwnerAsk) -> String {
     match ask {

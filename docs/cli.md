@@ -1178,8 +1178,10 @@ For a bot's own session (the seat of a teammate, a lead included): when the same
 no teammate's job covers it, the bot offers the user a new bot for it. `--why` says what it counted ("3 of the last 5
 tasks were release notes"). The user gets a card with the name, the job and the reason; nothing is made before
 their yes, which makes the bot in the offering bot's place (its project, or Home) with no seat. A second offer of the
-same name replaces the first card. Refused to any other caller ("only a bot offers a bot"), without a reason, and for
-a name a teammate of the place already has.
+same name replaces the first card. Refused to any other caller ("only a bot offers a bot"), without a reason, for
+a name a teammate of the place already has, and when the name, the job or the reason has a hidden character (one the
+card would not show, such as a zero-width space, a tag character or a variation selector): the user reads on the
+card all of what the new bot gets as its job. A line break or a tab is fine; the card shows the text as one line.
 
 ## Schedules
 

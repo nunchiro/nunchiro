@@ -13,6 +13,7 @@ import { acpAgent, acpSets, fakeCodex, setLevels } from './levels-seed';
 import { add, openWidget } from './schedules-seed';
 import { closeModal, openLevels, openSettings } from './settings-modal';
 import { cardsInThisFile } from './digest-cards';
+import { goPage } from './settings-nav';
 
 cardsInThisFile(test);
 
@@ -21,8 +22,8 @@ const features = (core: Core) => (JSON.parse(fs.readFileSync(path.join(core.home
 const schedules = (core: Core) => (JSON.parse(fs.readFileSync(path.join(core.home, 'schedules.json'), 'utf8')).schedules as { run: { label: string; level?: string } }[]).map((s) => s.run);
 async function teamPage(app: Page) {
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
-  return app.locator('.sbody');
+  await goPage(app, 'team');
+  return app.locator('.spage > .sbody');
 }
 /** The level's own words are drawn nowhere in `where` (they may be said by a tooltip or an accessible name). */
 const noLevelWords = async (where: Locator) => expect(await where.evaluateAll((all) => all.map((e) => (e as HTMLElement).innerText).join('\n'))).not.toMatch(/\b(Light|Standard|Deep)\b/);

@@ -7,6 +7,7 @@
 import { PLAIN } from '../plainText';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
+import { on } from '../files/api';
 import { baseName, openFileAt } from '../files/open';
 import type { Session } from '../types';
 import { SessionSearch } from './Sessions';
@@ -29,10 +30,10 @@ interface Match {
 type Shown = { id: string; cwd: string; machine?: string } | null;
 type Found = { matches: Match[]; truncated: boolean; skipped_ignore_files?: string[] };
 type Result = Found | { error: string; plain?: string } | { over: true } | null;
-type Ask = { root: string; query: string };
+type Ask = { root: string; query: string; machine?: string };
 
 const bytes = (s: string) => new TextEncoder().encode(s).length;
-const same = (a: Ask | null, b: Ask | null) => !!a && !!b && a.root === b.root && a.query === b.query;
+const same = (a: Ask | null, b: Ask | null) => !!a && !!b && a.root === b.root && a.machine === b.machine && a.query === b.query;
 
 /** One file's hits in the order the core sent them. */
 function groups(matches: Match[]) {
@@ -99,6 +100,9 @@ export function Search({
   const flight = useRef(false);
   const rootRef = useRef(root);
   rootRef.current = root;
+  // Read when a query runs, as the root: the machine of the session it runs on.
+  const machineRef = useRef(session?.machine);
+  machineRef.current = session?.machine;
 
   const send = () => {
     const ask = want.current;
@@ -112,7 +116,7 @@ export function Search({
       setShown({ ask, result });
       setAt(0);
     };
-    core.request({ op: 'files_search', root: ask.root, query: ask.query, path: '' }).then(
+    core.request(on(ask.machine, { op: 'files_search', root: ask.root, query: ask.query, path: '' })).then(
       // A reply without a match list (a newer or broken core) is an error, never an empty list.
       (r) => done(Array.isArray((r as { matches?: unknown }).matches) ? (r as Found) : { error: 'unexpected search reply', plain: t('leftovers.search.badReply') }),
       (e) => done({ error: rawError(e) }),
@@ -124,8 +128,6 @@ export function Search({
     timer.current = null;
     const r = rootRef.current;
     if (!r) return;
-    // shortcut: Search reads this Mac's core only; forward files_search when a remote search is wanted.
-    if (session?.machine) return setShown({ ask: { root: r, query: q }, result: { error: 'remote session', plain: t('files.remoteNotYet') } });
     if (!q.trim()) {
       want.current = null;
       setBusy(false);
@@ -134,9 +136,9 @@ export function Search({
     if (bytes(q) > MAX_BYTES) {
       want.current = null;
       setBusy(false);
-      return setShown({ ask: { root: r, query: q }, result: { over: true } });
+      return setShown({ ask: { root: r, query: q, machine: machineRef.current }, result: { over: true } });
     }
-    want.current = { root: r, query: q };
+    want.current = { root: r, query: q, machine: machineRef.current };
     setBusy(true); // also while it waits behind a reply still out
     send();
   };
@@ -157,7 +159,7 @@ export function Search({
     if (autoFocus && scope === 'files') input.current?.focus();
   }, [autoFocus, scope]);
 
-  const result = shown && shown.ask.root === root ? shown.result : null;
+  const result = shown && shown.ask.root === root && shown.ask.machine === session?.machine ? shown.result : null;
   const matches = result && 'matches' in result ? result.matches : [];
   const files = groups(matches);
   const flat = files.flatMap(([, ms]) => ms);

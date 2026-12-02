@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { openSettings, closeSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const EXAMPLE = path.resolve(import.meta.dirname, '../../docs/api/examples/plugins/quiet-hours');
 
@@ -16,7 +17,7 @@ function install(core: Core) {
 }
 async function page(app: Page) {
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="plugins"]').click();
+  await goPage(app, 'plugins');
   const row = app.locator('.plg[data-plugin="quiet-hours"]');
   await expect(row).toBeVisible();
   return row;
@@ -113,7 +114,7 @@ test('plugin_sheet_reads_row_lists_a_declared_folder', async ({ app, core }) => 
   fs.writeFileSync(path.join(dir, 's.sh'), '#!/bin/sh\necho hi\n');
   await openWindow(app);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="plugins"]').click();
+  await goPage(app, 'plugins');
   await app.locator('.plg[data-plugin="reader"]').getByRole('button', { name: 'Review Reader' }).click();
   const sheet = app.locator('.ps');
   await expect(sheet.locator('[data-field="read"]')).toContainText('~/notes');

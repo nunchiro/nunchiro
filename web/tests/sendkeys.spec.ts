@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { DEFAULT_BINDINGS, resolve } from '../src/keys';
 import { type Core, expect, openWindow, REPO, test, showComposer } from './fixtures';
+import { goPage } from './settings-nav';
 
 function fakeClaude(core: Core) {
   const src = path.join(REPO, 'crates/nunchiro-core/tests/fixtures/claude-mode');
@@ -191,7 +192,7 @@ test('keys_listed: both keys on the Keys page under Chat composer, rebindable by
   expect(resolve(DEFAULT_BINDINGS, 'Meta+Enter', false)).toEqual({ kind: 'command', id: 'composer.backgroundSend' });
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   const views = app.locator('[data-keys-list] section[data-area="chat-composer"]'); // needs 166: one list, an area section each
   const steer = views.locator('[data-command="composer.steerNow"]'); // the commands' titles are the window's own
   const background = views.locator('[data-command="composer.backgroundSend"]');

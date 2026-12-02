@@ -4,6 +4,7 @@ import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { openQuiet } from './tree-seed';
+import { goPage } from './settings-nav';
 
 const start = async (app: Page, core: Core) => {
   core.shell(core.project('demo'), 'alpha');
@@ -24,7 +25,7 @@ test('prefix_chip_everywhere: no "prefix +" or "After the prefix" in the UI; chi
   await app.keyboard.press('Escape');
   // Settings > Keys: the headings and the Edit chooser name the prefix by its symbol.
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await expect(app.locator('tr[data-command="session.next"] .kcaps').nth(1)).toContainText('◆'); // needs 166: the chip then the key, in the row
   const text = await bodyText(app);
   expect(text).not.toMatch(/prefix \+|After the prefix/i);

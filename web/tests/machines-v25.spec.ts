@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect, openWindow } from './fixtures';
+import { goPage } from './settings-nav';
 
 // V2.5-23 (ticket 144): state words, Diagnostics inside the opened row (ticket 336), latency.
 test.use({ locale: 'en-AU', viewport: { width: 900, height: 1500 } });
@@ -30,18 +31,19 @@ async function open(app: Page) {
   });
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'SSH machines', exact: true }).click({ timeout: 3000 });
+  await goPage(app, 'SSH machines');
   await expect(app.locator('.machines-page')).toBeVisible();
 }
 const card = (app: Page, alias: string) => app.locator(`[data-machine="${alias}"]`);
-const expand = (app: Page, alias: string) => card(app, alias).locator('.machine-row').click();
+// Phase 3 PR 3: Connect, Reconnect and Diagnostics sit under the open row's More.
+const expand = async (app: Page, alias: string) => { await card(app, alias).locator('.machine-row').click(); await card(app, alias).getByRole('button', { name: 'More', exact: true }).click(); };
 
 test('states_words', async ({ app }) => {
   await app.emulateMedia({ colorScheme: 'light' });
   await open(app);
   const words: Record<string, string> = { macbook: 'connected since 09:12', studio: 'unreachable since 08:40', fresh: 'connecting…', flaky: 'reconnecting since 09:40', old: 'protocol versions: remote 1, this Mac 2' };
   for (const [alias, text] of Object.entries(words)) await expect(card(app, alias).locator('.machine-row .pchip')).toHaveText(text);
-  await expect(app.locator('.settings header.phd .ssum')).toHaveText('Machines 5 · Connected 1 · Unreachable 2');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .ssum')).toHaveText('Machines 5 · Connected 1 · Unreachable 2');
   // Reconnecting is amber (--warn) and is not the connecting blue.
   const tone = (alias: string) => card(app, alias).locator('.machine-row .pchip').evaluate((e) => getComputedStyle(e).borderColor);
   await expect(card(app, 'flaky').locator('.machine-row .pchip')).toHaveClass(/warn/);

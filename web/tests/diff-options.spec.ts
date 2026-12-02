@@ -6,6 +6,7 @@ import path from 'node:path';
 import { collapseUnchanged, hideWhitespace, parsePatch, type DiffLine } from '../src/diff/patch';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { closeSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'gc.auto=0', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
@@ -153,7 +154,7 @@ test('diff_header_toggles_share_stored_value', async ({ app, core }) => {
   // The Settings row shows the same stored value, and turning it off there turns the header toggle off live: back on the
   // session, without a reload, Diff draws all three changes again.
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="appearance"]').click();
+  await goPage(app, 'appearance');
   const row = app.locator('[data-setting="diffHideWhitespace"]');
   await expect(row).toBeChecked();
   await expect(app.locator('[data-setting="diffWrap"]')).toBeChecked();
@@ -187,13 +188,13 @@ test('diff_options_rows_on_appearance_page_and_searchable', async ({ app, core }
   await openWindow(app);
   await openSettings(app);
   const nav = app.locator('.settings > nav');
-  await nav.locator('button[data-page="appearance"]').click();
+  await goPage(nav, 'appearance');
   const section = app.getByRole('region', { name: 'Diff', exact: true });
   await expect(section.getByRole('switch')).toHaveCount(4);
   for (const key of ['diffHideWhitespace', 'diffWrap', 'diffCollapse', 'diffHideList']) await expect(section.locator(`[data-setting="${key}"]`)).not.toBeChecked();
   await expect(section.locator('[data-setting="diffColours"]:checked')).toHaveValue('theme');
   // One search from another page lists the row with its page and focuses it.
-  await nav.locator('button[data-page="general"]').click();
+  await goPage(nav, 'general');
   await nav.getByRole('searchbox', { name: 'Search settings' }).fill('Wrap long lines');
   await app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: 'Wrap long lines · Appearance' }).click();
   await expect(app.locator('[data-setting="diffWrap"]')).toBeFocused();

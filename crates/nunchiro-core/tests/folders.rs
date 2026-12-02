@@ -130,11 +130,27 @@ fn mate(home: &Path, name: &str, project: Option<PathBuf>) -> Teammate {
 }
 
 /// A fake Claude in raw mode with bracketed paste on (a paste's markers are dropped): its input box (between two rules, with a faint suggested prompt, as Claude draws it), `/add-dir <folder>` with both questions (the cursor on "No, leave it out",
-/// then on "1. Yes, for this session"), the "Added" line; any other line is echoed as "got: <line>".
+/// then on "1. Yes, for this session"), the "Added" line; any other line is echoed as "got: <line>". A line
+/// `write <path> ...` is its Write tool under `--restricted`: outside its working folders (where it started, and each
+/// folder added) it answers "outside: <name>" without asking the hook; inside, the seat's real lock hook decides, and
+/// only its allow writes the file ("<decision>: <name>").
 const FAKE: &str = r#"#!/usr/bin/python3
-import os, sys, tty
+import json, os, subprocess, sys, tty
 if sys.argv[1:2] == ["--version"]:
     print("2.1.332 (Claude Code)"); sys.exit(0)
+dirs = [os.path.realpath(os.getcwd())]
+def write(path):
+    name = os.path.basename(path)
+    if not any(path == d or path.startswith(d + "/") for d in dirs):
+        return "outside: " + name
+    call = json.dumps({"tool_name": "Write", "tool_input": {"file_path": path}}).encode()
+    hook = subprocess.run(["@CLI@", "hook", "home-lock", "--mode", "ask"], input=call, capture_output=True,
+                          env=dict(os.environ, NUNCHIRO_HOME="@HOME@"))
+    try: decision = json.loads(hook.stdout)["hookSpecificOutput"]["permissionDecision"]
+    except Exception: decision = "mode"
+    if decision == "allow":
+        with open(path, "w") as f: f.write("2026-12-07 11:00\n")
+    return decision + ": " + name
 tty.setraw(0)
 out = lambda s: (os.write(1, s.encode()))
 # As Claude Code does: bracketed paste on, so a long brief comes as one paste (the core waits for it to be read).
@@ -157,12 +173,15 @@ while True:
     if state == "second":
         if "\r" in data:
             state = None
+            dirs.append(folder)
             out("\x1b[2J\x1b[H⎿ Added " + folder + " as a working directory for this session\r\n"); box()
         continue
     for c in data:
         if c == "\r":
             if line.startswith("/add-dir "):
                 folder, state, yes = line[9:], "first", False; first()
+            elif line.startswith("write "):
+                out("\x1b[2J\x1b[H" + write(line.split(" ")[1]) + "\r\n"); box()
             else:
                 out("\x1b[2J\x1b[Hgot: " + line[:60] + "\r\n"); box()
             line = ""
@@ -175,7 +194,10 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
     let home = home::short("folders");
     fs::create_dir_all(home.join("bin")).unwrap();
     let claude = home.join("bin/claude");
-    fs::write(&claude, FAKE).unwrap();
+    let fake = FAKE
+        .replace("@CLI@", &home::cli::path().to_string_lossy())
+        .replace("@HOME@", &home.to_string_lossy());
+    fs::write(&claude, fake).unwrap();
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
     let path = format!("{}:/usr/bin:/bin", home.join("bin").display());
     // The task folders live outside the core's home, as an owner's would.
@@ -222,6 +244,9 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
                 "CLAUDE_CONFIG_DIR",
                 &home.join("claude-home").to_string_lossy(),
             ),
+            // The fake draws nothing for typed text, so each send's Enter waits out the settle time (3 s); the test is
+            // about folders, not about that wait. 300 ms as prompt_enter.rs sets it (the hook's floor is 250 ms).
+            ("NUNCHIRO_SETTLE_MS", "300"),
         ],
         &log,
     );
@@ -524,6 +549,81 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
     );
     thread::sleep(Duration::from_millis(500));
     assert_eq!(adds(), before);
+    // A file to write that is not there yet, named beside a folder (the calendar task): Claude's file tools reach
+    // working folders only, so the core adds the folder the file goes in and the hook lets exactly the named file be
+    // written there. The row shows the file, never its folder; a file next to it is refused.
+    stop();
+    let plan = work.join("plan");
+    fs::create_dir_all(plan.join("calendar")).unwrap();
+    fs::write(plan.join("calendar/week.ics"), "BEGIN:VCALENDAR\n").unwrap();
+    fs::write(plan.join("budget.txt"), "private\n").unwrap();
+    let p = plan.display();
+    let text = format!("write {p}/proposal.txt with a free hour from {p}/calendar/week.ics");
+    let offered = window(&home, offer(&text));
+    assert_eq!(
+        offered["Ok"]["folders"],
+        json!([plan.join("calendar"), plan.join("proposal.txt")]),
+        "{offered}"
+    );
+    let sent = window(&home, json!({"op":"agent_prompt","id":seat.id,"text":text}));
+    assert!(sent["Err"].is_null(), "{sent}");
+    wait_for(
+        "the granted file was written by the seat's Write",
+        60,
+        || screen().contains(": proposal.txt"),
+    );
+    assert!(
+        screen().contains("allow: proposal.txt"),
+        "the Write tool's answer for the granted file"
+    );
+    assert_eq!(
+        fs::read_to_string(plan.join("proposal.txt")).unwrap(),
+        "2026-12-07 11:00\n"
+    );
+    let given = row().folders;
+    assert!(given.ends_with(&[plan.join("calendar"), plan.join("proposal.txt")]));
+    assert!(!given.contains(&plan), "the file's folder is no grant");
+    stop();
+    let beside = format!("write {p}/other.txt");
+    let sent = window(
+        &home,
+        json!({"op":"agent_prompt","id":seat.id,"text":beside}),
+    );
+    assert!(sent["Err"].is_null(), "{sent}");
+    wait("the Write next to the granted file was answered", || {
+        screen().contains(": other.txt")
+    });
+    assert!(screen().contains("deny: other.txt"), "refused by the hook");
+    assert!(!plan.join("other.txt").exists());
+    // The hook's own answers there: the granted file and the named folder, nothing else in the file's folder.
+    for (tool, path, want) in [
+        ("Edit", plan.join("proposal.txt"), "allow"),
+        ("Write", plan.join("calendar/notes.txt"), "allow"),
+        ("Read", plan.join("budget.txt"), "deny"),
+        ("Edit", plan.join("budget.txt"), "deny"),
+        ("Write", plan.join("proposal.txt.bak"), "deny"),
+    ] {
+        assert_eq!(
+            hook(tool, json!({"file_path": path})),
+            want,
+            "{tool} {path:?}"
+        );
+    }
+    for (line, want) in [
+        (
+            format!("cat {p}/proposal.txt {p}/calendar/week.ics"),
+            "allow",
+        ),
+        (format!("ls {p}/calendar {r}/inbox"), "allow"),
+        (format!("ls -R {p}/calendar {r}/inbox"), "allow"),
+        (format!("cat {p}/budget.txt"), "ask"),
+        // The folder that only carries the named file is no grant: a recursive listing of it asks.
+        (format!("ls -R {p}"), "ask"),
+        (format!("ls -Ra {p}/calendar"), "ask"),
+    ] {
+        assert_eq!(hook("Bash", json!({"command": line})), want, "{line}");
+    }
+    stop();
     // The grant file goes with the run.
     let grants = home.join("folders").join(format!("{}.json", seat.id));
     assert!(grants.exists());

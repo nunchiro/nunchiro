@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test('providers_rows_at_once_C10: the agents card never shows part of its rows', async ({ app, core }) => {
   fs.writeFileSync(agentsToml(core), tomlEntry('acme', fakeAcp(core, 'acme', 'acme 0.9.1', [])));
@@ -18,7 +19,7 @@ test('providers_rows_at_once_C10: the agents card never shows part of its rows',
   });
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await expect(app.locator('#s-accounts .acct-agent[data-agent="acme"]')).toBeVisible();
   const counts = await app.evaluate(() => [...(window as unknown as { __rows: Set<number> }).__rows]);
   expect(counts.filter((n) => n > 0)).toEqual([3]);

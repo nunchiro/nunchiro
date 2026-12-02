@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { stripOnTop, expect, openWindow, REPO, test, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -28,7 +29,7 @@ test('check_failed_offers_next_step: a failed status check says so and why, offe
   setup(core);
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await expect(head(app).locator('.prv-chips')).toHaveText("Could not check", { timeout: 20_000 });
   // Why, in plain words, and what to try next.
   await expect(note(app)).toContainText('gave no answer');

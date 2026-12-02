@@ -12,6 +12,13 @@ declare module '../index' {
     'acpLogin.timedOut': true;
     'acpLogin.badLink': true;
     'acpLogin.checkFailed': true;
+    'acpLogin.google': true;
+    'acpLogin.open': true;
+    'acpLogin.waitingGoogle': true;
+    'acpLogin.paste': true;
+    'acpLogin.send': true;
+    'acpLogin.badPaste': true;
+    'acpLogin.pasteRejected': true;
   }
 }
 
@@ -27,6 +34,13 @@ export const en = {
   'acpLogin.timedOut': 'The sign-in timed out.',
   'acpLogin.checkFailed': 'Could not read the sign-in state. Open this row again to retry.',
   'acpLogin.badLink': 'The agent sent a sign-in link that Nunchiro cannot open.',
+  'acpLogin.google': 'Google account',
+  'acpLogin.open': 'Open in browser',
+  'acpLogin.waitingGoogle': 'Sign in with Google in your browser. If you signed in on another device, paste the address that its browser ended on (it starts with http://127.0.0.1) and press Send.',
+  'acpLogin.paste': 'Redirect URL',
+  'acpLogin.send': 'Send',
+  'acpLogin.badPaste': 'That is not the redirect URL of this sign-in. Copy the whole address from the browser\'s address bar after you sign in.',
+  'acpLogin.pasteRejected': 'The agent did not accept that redirect URL. Start the sign-in again.',
 };
 
 export const ko = {

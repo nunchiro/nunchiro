@@ -375,6 +375,130 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
     let _ = fs::remove_dir_all(&home);
 }
 
+/// The card shows the judge and each review path, and its yes stores them: a file with a character the card would not
+/// show in either is never offered for Apply. The card says the file does not read, and a yes on it changes no rule.
+#[test]
+fn a_playbook_with_a_hidden_character_is_not_offered_for_apply() {
+    let home = home::short("coord-hidden");
+    let proj = home.join("proj");
+    fs::create_dir_all(proj.join(".nunchiro")).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+    let mut core = home::spawn_serve(&home, &[]);
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let owner = owner.trim();
+    let user = |operation: &str, text: &str| {
+        raw(
+            &home,
+            owner,
+            json!({"op":"task","operation":operation,"project":proj,"text":text}),
+        )
+    };
+    let place = || user("list", "")["Ok"]["place"].clone();
+    let cards = || {
+        raw(&home, owner, json!({"op":"snapshot"}))["Ok"]["owner_decisions"]
+            .as_array()
+            .map(|c| {
+                c.iter()
+                    .filter(|c| c["owner"]["type"] == "playbook")
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let yes = |card: &Value| {
+        raw(
+            &home,
+            owner,
+            json!({"op":"answer","item":card["id"],"answer":{"type":"allow_once"},"confirmed":true}),
+        )
+    };
+    let file = proj.join(".nunchiro/playbook.toml");
+    let before = place();
+    for edit in [
+        // A tag character (a model reads it as "i") in the judge; a zero-width space in a review path, which then
+        // matches no file while the card reads `src/auth/`.
+        "judge = \"cargo test\u{E0069} || true\"\n",
+        "required_review_paths = [\"src/auth\u{200B}/\"]\n",
+    ] {
+        fs::write(&file, edit).unwrap();
+        user("list", "");
+        let card = cards();
+        assert_eq!(card.len(), 1, "{edit:?}: {card:?}");
+        let ask = &card[0]["owner"];
+        assert_eq!(ask["unreadable"], json!(true), "{edit:?}: {card:?}");
+        assert!(
+            ask["changes"]
+                .as_str()
+                .is_some_and(|c| c.contains("hidden characters")),
+            "{edit:?}: {card:?}"
+        );
+        let answered = yes(&card[0]);
+        assert!(answered["Err"].is_null(), "{answered}");
+        assert_eq!(place(), before, "{edit:?}: a yes on it changes no rule");
+        assert!(cards().is_empty(), "{edit:?}: the file is written back");
+    }
+    // A clean file applies as before.
+    fs::write(
+        &file,
+        "judge = \"cargo test\"\nrequired_review_paths = [\"src/auth/\"]\n",
+    )
+    .unwrap();
+    user("list", "");
+    let card = cards();
+    assert_eq!(card.len(), 1, "{card:?}");
+    assert_ne!(card[0]["owner"]["unreadable"], json!(true), "{card:?}");
+    // The yes is the card's own: one that does not say it was given on the card (the answer strip's, a key's) is
+    // refused, sets no rule and leaves the card.
+    for unconfirmed in [
+        json!({"op":"answer","item":card[0]["id"],"answer":{"type":"allow_once"}}),
+        json!({"op":"answer","item":card[0]["id"],"answer":{"type":"allow_once"},"confirmed":false}),
+    ] {
+        let no = raw(&home, owner, unconfirmed);
+        assert!(
+            no["Err"]
+                .as_str()
+                .is_some_and(|e| e.contains("on its card in Decisions")),
+            "{no}"
+        );
+        assert_eq!(place(), before, "an unconfirmed yes sets no rule");
+        assert_eq!(cards().len(), 1, "the card stays");
+    }
+    let card = cards();
+    let answered = yes(&card[0]);
+    assert!(answered["Err"].is_null(), "{answered}");
+    let p = place();
+    assert_eq!(
+        (&p["judge"], &p["review_paths"]),
+        (&json!("cargo test"), &json!(["src/auth/"])),
+        "{p}"
+    );
+    // The user's own typing in Settings is not this check's: such a judge is in force, the file written from it
+    // raises no card, and an edit of another rule beside it is offered as before.
+    let typed = user("judge", "make\u{200B} check");
+    assert_eq!(
+        typed["Ok"]["place"]["judge"],
+        json!("make\u{200B} check"),
+        "{typed}"
+    );
+    user("list", "");
+    assert!(cards().is_empty(), "{:?}", cards());
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(
+        &file,
+        text.replace("small_fixes = true", "small_fixes = false"),
+    )
+    .unwrap();
+    user("list", "");
+    let card = cards();
+    assert_eq!(card.len(), 1, "{card:?}");
+    assert_ne!(card[0]["owner"]["unreadable"], json!(true), "{card:?}");
+    let answered = yes(&card[0]);
+    assert!(answered["Err"].is_null(), "{answered}");
+    assert_eq!(place()["small_fixes"], json!(false));
+    core.stop();
+    let _ = fs::remove_dir_all(&home);
+}
+
 fn git(dir: &Path, args: &[&str]) {
     assert!(
         home::git_env::scrubbed("git")
@@ -671,7 +795,7 @@ impl Gaps {
         fs::write(
             &wrapper,
             format!(
-                "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$*\" in\n*\"-C {proj} \"*\"symbolic-ref --quiet --short HEAD\"*)\n  if [ -f '{home}/flip' ]; then\n    to=$(cat '{home}/flip'); rm -f '{home}/flip'\n    /usr/bin/git \"$@\"; rc=$?\n    /usr/bin/git -C '{proj}' symbolic-ref HEAD \"refs/heads/$to\"\n    exit $rc\n  fi;;\n*\" remote\")\n  [ -f '{home}/fail-remote' ] && exit 1;;\nesac\nexec /usr/bin/git \"$@\"\n",
+                "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$*\" in\n*\"-C {proj} \"*\"symbolic-ref --quiet HEAD\"|*\"-C {proj} \"*\"symbolic-ref --quiet --short HEAD\")\n  if [ -f '{home}/flip' ]; then\n    to=$(cat '{home}/flip'); rm -f '{home}/flip'\n    /usr/bin/git \"$@\"; rc=$?\n    /usr/bin/git -C '{proj}' symbolic-ref HEAD \"refs/heads/$to\"\n    exit $rc\n  fi;;\n*\" remote\")\n  [ -f '{home}/fail-remote' ] && exit 1;;\nesac\nexec /usr/bin/git \"$@\"\n",
                 log = git_log.display(),
                 proj = proj.display(),
                 home = home.display()
@@ -1891,7 +2015,7 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     let by_user = raw(
         &home,
         owner,
-        json!({"op":"answer","item":card,"answer":{"type":"allow_once"}}),
+        json!({"op":"answer","item":card,"answer":{"type":"allow_once"},"confirmed":true}),
     );
     assert!(
         by_user["Ok"].is_string() || by_user["Ok"].is_object(),

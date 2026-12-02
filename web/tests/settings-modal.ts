@@ -2,6 +2,7 @@
 // and nothing behind it takes a click until it is closed.
 import type { Page } from '@playwright/test';
 import { expect } from './fixtures';
+import { goPage } from './settings-nav';
 
 const dialog = (app: Page) => app.getByRole('dialog', { name: 'Settings' });
 
@@ -36,7 +37,7 @@ export async function openLevels(app: Page) {
   // A reload keeps the Bots view open (as it keeps Settings), and nothing behind it takes a click.
   if (await app.getByRole('dialog', { name: 'Bots' }).isVisible()) await closeModal(app);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
+  await goPage(app, 'team');
   await app.locator('.sbody [data-open-levels]').click();
   const fold = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots-levels]');
   await expect(fold).toHaveAttribute('open', '');

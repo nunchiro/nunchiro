@@ -434,6 +434,14 @@ pub fn decide(tool: &str, input: &Value, mode: Mode, home: &Path) -> Decision {
             {
                 Decision::Allow(FULL)
             }
+            // The room's check only reads this seat's own messages, and the core itself tells the seat to run it
+            // ("1 new message: run nunchiro agent check"): exactly that line, in any mode. The hook pins its first
+            // word to the shipped CLI, and a `nunchiro` that is not that CLI asked before this (`hook::home_lock`).
+            "Bash"
+                if input.get("command").and_then(Value::as_str) == Some("nunchiro agent check") =>
+            {
+                Decision::Allow("Home seat: the room check only reads this seat's own messages")
+            }
             // Staging a card sends nothing (the card is the owner's ask), so it never asks first, in any mode.
             "Bash"
                 if input
@@ -730,6 +738,37 @@ mod tests {
 
     // A bot-task trial: the chief of staff's first turn asked twice before it was ready, for the two setup steps its
     // brief names. Those two run unasked in every mode; any other line, file or form still asks.
+    // The room's check only reads the seat's own messages (the core tells the seat to run it): exactly that line
+    // runs unasked in every mode, and nothing beside it.
+    #[test]
+    fn the_rooms_check_runs_unasked_and_nothing_beside_it() {
+        let home = std::env::temp_dir().join(format!("home-lock-check-{}", std::process::id()));
+        let b = |c: &str, m| decide("Bash", &json!({ "command": c }), m, &home);
+        for m in [Mode::Ask, Mode::AcceptEdits, Mode::Full] {
+            assert!(
+                matches!(b("nunchiro agent check", m), Decision::Allow(_)),
+                "{m:?}"
+            );
+        }
+        for line in [
+            "nunchiro agent check; rm -rf x",
+            "nunchiro agent check && rm -rf x",
+            "nunchiro agent check > x",
+            "nunchiro agent check $(x)",
+            "nunchiro agent check --machine x",
+            "nunchiro agent check x",
+            "nunchiro\tagent check",
+            "nunchiro agent\ncheck",
+            "X=1 nunchiro agent check",
+            "nunchiro agent send Lead hello",
+            "nunchiro agent list",
+        ] {
+            for m in [Mode::Ask, Mode::AcceptEdits] {
+                assert!(!matches!(b(line, m), Decision::Allow(_)), "{line:?} {m:?}");
+            }
+        }
+    }
+
     #[test]
     fn the_seats_own_setup_steps_run_unasked() {
         let home = std::env::temp_dir().join(format!("home-lock-setup-{}", std::process::id()));

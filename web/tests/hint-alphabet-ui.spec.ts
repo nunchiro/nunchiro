@@ -2,6 +2,7 @@
 import type { Page } from '@playwright/test';
 import { type Core, stripOnTop, expect, openWindow, test } from './fixtures';
 import { openQuiet } from './tree-seed';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -18,7 +19,7 @@ const hints = async (page: Page) => {
 const codesOf = async (page: Page, selector: string, n = 0) => (await page.locator(selector).nth(n).getAttribute('data-keys'))!.split(' ').map((k) => (/\d/.test(k) ? `Digit${k}` : `Key${k.toUpperCase()}`));
 const openHintsSettings = async (page: Page) => {
   await page.keyboard.press('Meta+Comma');
-  await page.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(page, 'Keyboard');
   await page.getByRole('button', { name: 'Options ↓' }).click(); // needs 192 (ticket 250): hints are the Keyboard page's last part, reached from the Options link
   return page.getByRole('region', { name: 'Hints' });
 };

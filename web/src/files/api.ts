@@ -1,6 +1,6 @@
 // Window side of the core's file API (crates/nunchiro-core README, "File access"): these requests and Search's
-// `files_search` (web/src/search) are its only file calls. `file_write` (ticket 820) is the one write: the file view's
-// Save, of a text file it read, refused by the core if the file changed since. // v1b-10
+// `files_search` (web/src/search, Quick Open) are its only file calls. `file_write` (ticket 820) is the one write: the
+// file view's Save, of a text file it read, refused by the core if the file changed since. // v1b-10
 import type { CoreClient } from '../api';
 import { rawError } from '../errors';
 
@@ -25,9 +25,9 @@ export interface FileContent {
   hash?: string | null;
 }
 
-/** Integrations M1: a read of a session on another machine goes over the core's Remote path, as the Diff panel's does;
- *  that machine's core confines it. The one write (`file_write`) is never wrapped: it stays local. */
-const on = (machine: string | undefined, request: { op: string; [k: string]: unknown }) => (machine ? { op: 'remote', machine, request } : request);
+/** Integrations M1: a request for a session on another machine goes over the core's Remote path, as the Diff panel's
+ *  does; that machine's core confines it. Phase 4 M1: Search, Quick Open and the one write (`file_write`) too. */
+export const on = (machine: string | undefined, request: { op: string; [k: string]: unknown }) => (machine ? { op: 'remote', machine, request } : request);
 
 export const listDir = (core: CoreClient, root: string, path: string, machine?: string) =>
   core.request(on(machine, { op: 'files_list', root, path })).then((r) => (r as { entries: Entry[] }).entries);
@@ -41,9 +41,9 @@ const bytes = (s: string) => new TextEncoder().encode(s).length;
 /** Ticket 820: saves `text` over the file whose read returned `hash`; the reply is the file as read again. A text over the
  *  limit is refused here in the core's words, before it is sent: the window socket drops a message over 1 MiB (its JSON
  *  escaping included; http/mod.rs MAX_MESSAGE). */
-export function writeFile(core: CoreClient, root: string, path: string, text: string, hash: string) {
+export function writeFile(core: CoreClient, root: string, path: string, text: string, hash: string, machine?: string) {
   if (bytes(text) > MAX_EDIT || bytes(JSON.stringify(text)) > 1_000_000) return Promise.reject(new Error('the text is over 512 KiB; nothing was saved'));
-  return core.request({ op: 'file_write', root, path, text, hash }) as Promise<FileContent>;
+  return core.request(on(machine, { op: 'file_write', root, path, text, hash })) as Promise<FileContent>;
 }
 
 /** What the viewer renders. A `kind` this window does not know (a newer core) is shown as binary. */

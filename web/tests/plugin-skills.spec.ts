@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 function skilled(core: Core, id: string, body: string) {
   const dir = path.join(core.home, `plugins/${id}`);
@@ -17,7 +18,7 @@ test('plugin_skill_sheet: the review sheet lists a skill; one that runs a comman
   skilled(core, 'runner', 'The log: !`git log -1`');
   await openWindow(app, core.boot(), core);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="plugins"]').click();
+  await goPage(app, 'plugins');
   await expect(app.locator('.plg[data-plugin="runner"]')).toContainText('Claude runs when the skill loads');
   await app.locator('.plg[data-plugin="notes"]').getByRole('button', { name: 'Review notes' }).click();
   await expect(app.locator('.ps [data-field="extras"] li')).toHaveText(['skill review instructs Claude sessions']);

@@ -8,6 +8,7 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { mates, roster, sessions } from './leader-990';
 import { closeSettings, openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const step = (app: Page, id: string) => app.locator(`.ob-step[data-step="${id}"]`);
 const panel = (app: Page) => app.locator('.ob-panel');
@@ -17,7 +18,7 @@ type Saved = { name: string; job: string; kind: string; lead?: boolean; project?
 const team = (core: Core) => roster<Saved>(core); // ticket 1168: the roster as the core keeps it
 const onboarding = async (app: Page) => {
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="onboarding"]').click();
+  await goPage(app, 'onboarding');
 };
 
 test('set_up_row (1032): with no assistant the tree shows the Assistants group with one quiet "Chief · Set up" row; a press opens the name field; folding hides the row', async ({ app, core }) => {
@@ -143,7 +144,7 @@ test('seat_follows_rename (1034): an open seat reads "Assistants · claude" with
   await expect(app.locator('.shead')).not.toContainText('Assistants:');
 
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="assistants"]').click();
+  await goPage(app, 'assistants');
   await nameField(app).fill('Jarvis');
   await nameField(app).press('Enter');
   await expect.poll(() => sessions(core).find((s) => s.id === seat.id)?.label).toBe('Jarvis');
@@ -158,7 +159,7 @@ test('seat_follows_rename (1034): an open seat reads "Assistants · claude" with
 test('mode_recommended_tag (S3-4): the tag sits beside the Mode name, outside the segment', async ({ app }) => {
   await openWindow(app);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="assistants"]').click();
+  await goPage(app, 'assistants');
   const seg = app.locator('.sseg:has(input[name="home-chief-mode"])');
   await expect(seg.locator('label')).toHaveText(['Ask every time', 'Accept edits', 'Full access', 'Full access, shell included']);
   await expect(seg.locator('.chip')).toHaveCount(0);
@@ -171,7 +172,7 @@ test('account_connectors_switch: off saves home.connectors_off true, on clears i
   const features = () => (JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {}) as Record<string, unknown>;
   await openWindow(app);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="assistants"]').click();
+  await goPage(app, 'assistants');
   const sw = app.locator('input[data-setting="homeConnectors"]');
   await expect(sw).toBeChecked();
   await sw.click();

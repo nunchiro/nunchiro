@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test, type Core, stripOnTop } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -132,7 +133,7 @@ test('the Alerts page picks a system sound per event, previews it, and keeps the
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Notifications' }).click();
+  await goPage(app, 'Notifications');
   const doneSound = app.getByRole('combobox', { name: 'Sound when a session is done' });
   await expect(doneSound).toHaveValue('Glass');
   await expect(app.getByRole('combobox', { name: 'Sound when a session is waiting' })).toHaveValue('Ping');
@@ -173,6 +174,7 @@ test('closing a running session or restarting the core plays nothing', async ({ 
 // A fake agent that shows a permission prompt once `<go>` exists and exits 0 once `<go>.exit` exists.
 const EXITING = `#!/bin/sh
 if [ "$1" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi
+if [ "$1 $2" = "auth status" ]; then exit 2; fi # the core's status check has no trigger: without this it polls for "" for ever
 go=""; prev=""
 for a in "$@"; do [ "$prev" = --model ] && go="$a"; prev="$a"; done
 printf 'fake agent ready\\r\\n'

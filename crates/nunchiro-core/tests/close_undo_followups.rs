@@ -192,18 +192,22 @@ fn resume_during_window_then_undo_no_duplicate_session_id() {
     };
     let id = first.id;
     let conversation = first.agent_session_id.unwrap();
+    // Looks at every poll, but types `exit` only every 1.5 s, as it did when it slept 1.5 s between looks.
+    let mut typed: Option<Instant> = None;
     wait("the agent never ended", || {
-        let _ = call(
-            &home,
-            Request::SendText {
-                id: id.clone(),
-                text: "exit\r".into(),
-                composer: false,
-                unheard: false,
-                seen: vec![],
-            },
-        );
-        thread::sleep(Duration::from_millis(1500));
+        if typed.is_none_or(|t| t.elapsed() >= Duration::from_millis(1500)) {
+            typed = Some(Instant::now());
+            let _ = call(
+                &home,
+                Request::SendText {
+                    id: id.clone(),
+                    text: "exit\r".into(),
+                    composer: false,
+                    unheard: false,
+                    seen: vec![],
+                },
+            );
+        }
         rows(&home)
             .iter()
             .any(|s| s.id == id && s.state != SessionState::Running)

@@ -10,6 +10,7 @@ import { openRow } from './accounts-rows';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { stripOnTop, expect, openWindow, REPO, test, type Core } from './fixtures';
 import { closeSettings, openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -30,8 +31,8 @@ function setup(core: Core) {
 }
 async function providers(app: Page) {
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
-  await expect(app.locator('.settings header.phd h1')).toHaveText('Providers');
+  await goPage(app, 'Providers');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Providers');
 }
 async function newTab(app: Page) {
   await app.keyboard.press('Meta+KeyK');
@@ -40,8 +41,9 @@ async function newTab(app: Page) {
   await expect(dlg).toBeVisible();
   return dlg;
 }
-const defaultAgent = (app: Page) => app.getByRole('combobox', { name: 'Default agent' });
-const options = (app: Page) => defaultAgent(app).locator('option').allTextContents();
+// Phase 3: the default agent is the Provider column of the default picker (radios); a radio's own words sit in `.pk3-l`.
+const defaultAgent = (app: Page) => app.getByRole('radiogroup', { name: 'Default agent' });
+const options = (app: Page) => defaultAgent(app).getByRole('radio').locator('.pk3-l').allTextContents();
 const feature = (app: Page, key: string) => app.evaluate((k) => JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}').features?.[k], key);
 const snap = (core: Core) => core.cli('snapshot', '--json').sessions as Session[];
 
@@ -101,8 +103,8 @@ for (const [stored, shown] of [['terminal', 'Plain shell'], ['acp:gone', 'acp:go
     await app.reload();
     await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
     await providers(app);
-    await expect(defaultAgent(app)).toHaveValue(stored);
-    expect(await defaultAgent(app).evaluate((e) => (e as HTMLSelectElement).selectedOptions[0].textContent)).toBe(shown);
+    expect(await feature(app, 'onboarding.default_agent')).toBe(stored);
+    await expect(defaultAgent(app).getByRole('radio', { checked: true }).locator('.pk3-l')).toHaveText(shown);
     await app.waitForTimeout(500);
     expect(await feature(app, 'onboarding.default_agent')).toBe(stored);
   });
@@ -125,7 +127,7 @@ test('providers: the AGENTS event with a name opens Providers with that card ope
   core.shell(core.project('alpha'), 'main');
   await openWindow(app);
   await app.evaluate(() => window.dispatchEvent(new CustomEvent('nunchiro:agents', { detail: { name: 'codex' } })));
-  await expect(app.locator('.settings header.phd h1')).toHaveText('Providers');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Providers');
   await expect(app.locator('#s-accounts .acct-agent[data-agent="codex"] .prv-chv')).toHaveAttribute('aria-expanded', 'true');
   await expect(app.locator('#s-accounts .acct-agent[data-agent="claude"] .prv-body')).toHaveCount(0);
 });

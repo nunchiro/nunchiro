@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, stripOnTop } from './fixtures';
+import { goPage } from './settings-nav';
 
 const src = path.resolve(import.meta.dirname, '../src');
-const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 const palette = (app: Page) => app.getByRole('dialog', { name: 'Command palette' });
 
 test.describe('window', () => {
@@ -19,7 +19,7 @@ test.describe('window', () => {
     await palette(app).getByRole('combobox').fill('Settings: Title bar');
     await expect(palette(app).getByRole('option', { name: /Settings: Title bar/ })).toBeVisible();
     await app.keyboard.press('Enter');
-    await expect(app.locator('[aria-current="page"]')).toHaveText('Appearance');
+    await expect(app.locator('.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Appearance');
     await expect.poll(() => app.evaluate(() => document.activeElement?.matches('input[name="titlebar"]'))).toBe(true);
   });
 
@@ -38,17 +38,17 @@ test.describe('window', () => {
     await openWindow(app);
     await app.getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(app.getByRole('combobox', { name: /Language/ })).toBeVisible(); // on General, the first page (v25-fix-settings)
-    await nav(app).getByRole('button', { name: 'Appearance' }).click();
+    await goPage(app, 'Appearance');
     await app.keyboard.press('Meta+KeyK');
     await palette(app).getByRole('option', { name: /^Settings: Language/ }).click();
-    await expect(app.locator('[aria-current="page"]')).toHaveText('General');
+    await expect(app.locator('.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('General');
   });
 
   test('lifetime_title_single_source (page): the old Lifetime page is now General (v25-fix-settings)', async ({ app, core }) => {
     core.shell(core.project('demo'), 'alpha');
     await openWindow(app);
     await app.getByRole('button', { name: 'Settings', exact: true }).click();
-    await nav(app).getByRole('button', { name: 'General' }).click();
+    await goPage(app, 'General');
     await expect(app.getByRole('region', { name: 'Settings' }).getByRole('heading', { level: 1 })).toHaveText(/^General/); // needs 192 (ticket 250): the page title is the h1
   });
 

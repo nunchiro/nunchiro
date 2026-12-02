@@ -44,7 +44,9 @@ pub use hooks::{HOLD_MS, SESSION_ALLOW};
 use once::once_per_place;
 use owner::OWNER_KINDS;
 pub use owner::OwnerAsk;
-use screen::{asked_on_screen, other_prompt, own_request, redrawn, unprovable};
+use screen::{
+    another_request, asked_on_screen, other_prompt, own_frame, own_request, redrawn, unprovable,
+};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -121,6 +123,15 @@ pub struct Choice {
     pub label: String,
     pub keys: Vec<String>,
     pub changes_settings: bool,
+}
+/// Ticket 1190: the Yes row of Claude's folder-trust question.
+pub const TRUST_YES: &str = "Yes, I trust this folder";
+/// Ticket 1190 (needs 230): the Yes to Claude's folder-trust question, the one dialog choice the core takes. Only the
+/// owner's window sends it: `grants::check_answer` refuses it from agents, the socket (`server`) and a paired browser
+/// (`http::browser::Role::check`) refuse it from every caller.
+pub fn trusts_folder(item: &Decision, answer: &Answer) -> bool {
+    item.kind == Kind::Dialog
+        && matches!(answer, Answer::Choose { index } if item.choices.get(*index).is_some_and(|c| c.label == TRUST_YES))
 }
 // v1b-12: the one allow-once rule (the window's `cardPlan` mirrors it; both are tested against
 // tests/fixtures/allow-once-labels.json).
@@ -233,6 +244,10 @@ pub struct Attention {
     /// snapshot, never stored; left out while false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub input_blocked: bool,
+    /// Ticket 1191: the agent process makes no progress (it is stopped), so the seat reads stuck, not idle. Set per
+    /// snapshot from `Sessions::seat_stuck`, never stored; left out while false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stuck: bool,
     /// Its `Bash` call waits for the Mac (`crate::governor`): its place in line, 1 next. Set per snapshot, never stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mac_wait: Option<u32>,
@@ -699,8 +714,14 @@ impl Queue {
         self.revision
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Self::validate(&self.disk)?;
-        let bytes = if self.foreign_owner.is_empty() {
-            serde_json::to_vec(&self.disk)
+        let path = self.home.join("queue.json");
+        // The text goes to the file as it is made, not built whole in memory first: the replayed ids alone are up to
+        // `SEEN_MAX` rows, written with every real change. Over the limit, or on a failed write, queue.json stays as
+        // the last save left it and the caller (`change`) puts the store back.
+        let written = if self.foreign_owner.is_empty() {
+            store::atomic_write_with(&path, MAX_STORE, |file| {
+                serde_json::to_writer(file, &self.disk).map_err(std::io::Error::from)
+            })?
         } else {
             let mut value = serde_json::to_value(&self.disk).map_err(|e| e.to_string())?;
             let owner = value
@@ -711,32 +732,38 @@ impl Queue {
             if let Some(owner) = owner.as_array_mut() {
                 owner.extend(self.foreign_owner.iter().cloned());
             }
-            serde_json::to_vec(&value)
-        }
-        .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > MAX_STORE {
-            return Err("queue store exceeds limit".into());
-        }
-        store::atomic_write(&self.home.join("queue.json"), &bytes)
+            store::atomic_write_with(&path, MAX_STORE, |file| {
+                serde_json::to_writer(file, &value).map_err(std::io::Error::from)
+            })?
+        };
+        written.map_err(|_| "queue store exceeds limit".to_string())
     }
     /// Ticket 1133: writes the replayed ids `change` kept in memory (once, after the startup replay).
     pub fn flush(&self) -> Result<(), String> {
         self.save()
     }
     fn change(&mut self, f: impl FnOnce(&mut Self) -> Result<(), String>) -> Result<(), String> {
+        // The copy a refusal goes back to is made without the replayed ids: there are up to `SEEN_MAX` of them, and
+        // this runs on every hook event. Only `replay` changes the ids, and it undoes its own change to them when
+        // this returns an error.
+        let seen = std::mem::take(&mut self.disk.seen);
         let old = self.disk.clone();
+        self.disk.seen = seen;
         if let Err(e) = f(self).and_then(|()| {
             // Ticket 1133: a change of the replayed ids alone is not saved. Most hooks (every tool call) change
             // nothing else, and a full rewrite of a 1.6 MB queue.json per hook wrote 137 GB in 2.4 h on 11-23.
-            // Safe: the hook deletes its journal file after the core's ack, startup deletes each file it replayed,
-            // and the next real save (or `flush` after startup replay) writes the ids too.
+            // Safe: the hook keeps a journal file only for an event the core did not answer (one written while a slow
+            // answer was waited for is deleted at the ack), startup deletes each file it replayed, and the next real
+            // save (or `flush` after startup replay) writes the ids too.
             if !same_except_seen(&self.disk, &old) {
                 self.save()
             } else {
                 Ok(())
             }
         }) {
+            let seen = std::mem::take(&mut self.disk.seen);
             self.disk = old;
+            self.disk.seen = seen;
             return Err(e);
         }
         let disk = &self.disk;
@@ -1484,10 +1511,12 @@ impl Queue {
             // that request in the prompt region (`own_request`); those become what a late answer is checked against.
             // While its hook still waits, other frames are ignored (the hook answers for its own request); after
             // that, any other frame ends the item as before, so a replaced prompt can never inherit this card.
+            // Question card id: a question's hook item had no such rule, so the first frame of its own dialog gave the
+            // card a second id a moment after the hook's. `own_frame` pairs a Claude question with the frames of its
+            // dialog (`question_redrawn`); a permission is matched by `own_request` as before.
             let mut other = false;
             if source == "screen" && !item.reconciled && item.sources.contains("hook") {
-                if item.kind == kind && !choices.is_empty() && own_request(agent, &text, &item.text)
-                {
+                if own_frame(agent, &kind, &text, &choices, item) {
                     item.sources.insert(source.into());
                     item.choices = choices;
                     item.screen_text = screen_text;
@@ -1530,6 +1559,7 @@ impl Queue {
             if item.reconciled
                 || other
                 || foreign
+                || another_request(source, &kind, &text, item) // Question card id
                 || (source == "screen" && item.screen_text.as_ref().is_some_and(|old| *old != text))
                 || (source == "screen" && item.kind != kind)
                 || (hook.is_some() && item.hook_event_id.is_some() && hook != item.hook_event_id)
@@ -1617,10 +1647,23 @@ impl Queue {
         // working for hours. Only the session's own evidence (its transcript, read from the saved cursor) starts a turn.
         let stale = matches!(event.event.as_str(), "UserPromptSubmit")
             && now_ms().saturating_sub(event.created) >= REPLAY_PROMPT_STALE_MS;
-        self.change(|q| {
-            q.disk
-                .seen
-                .retain(|_, at| event.created.saturating_sub(*at) <= journal::MAX_AGE_MS);
+        // `change` keeps no copy of the ids to go back to, so the ids this pass drops are kept here until it has held.
+        let mut dropped: Vec<(String, u64)> = vec![];
+        let result = self.change(|q| {
+            let mut drop_ids = |seen: &mut BTreeMap<String, u64>, gone: &dyn Fn(u64) -> bool| {
+                let ids: Vec<String> = (seen.iter())
+                    .filter(|(_, at)| gone(**at))
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for id in ids {
+                    if let Some(at) = seen.remove(&id) {
+                        dropped.push((id, at));
+                    }
+                }
+            };
+            drop_ids(&mut q.disk.seen, &|at| {
+                event.created.saturating_sub(at) > journal::MAX_AGE_MS
+            });
             // Ticket 1094: a full set refused every hook from then on (a day of tool calls from a few busy seats fills
             // 32768 ids), and no Stop reached the queue. The oldest quarter goes instead: an id is needed only while its
             // journal file may still be replayed, and the journal holds at most `journal::MAX_EVENTS` files.
@@ -1628,7 +1671,7 @@ impl Queue {
                 let mut ages: Vec<u64> = q.disk.seen.values().copied().collect();
                 ages.sort_unstable();
                 let cut = ages[SEEN_MAX / 4];
-                q.disk.seen.retain(|_, at| *at > cut);
+                drop_ids(&mut q.disk.seen, &|at| at <= cut);
             }
             if !stale {
                 q.apply(
@@ -1641,7 +1684,15 @@ impl Queue {
             }
             q.disk.seen.insert(event.event_id.clone(), event.created);
             Ok(())
-        })
+        });
+        if result.is_err() {
+            // Refused, or its save failed: `change` put the store back, and the ids go back to what they were too.
+            // The hook is not acknowledged, so its journal file stays and the next replay of it (the hook's retry, or
+            // the next start) finds its id unseen and applies it then.
+            self.disk.seen.remove(&event.event_id);
+            self.disk.seen.extend(dropped);
+        }
+        result
     }
     pub fn transcript_cursor(&self, id: &str) -> (String, u64) {
         self.disk
@@ -1838,13 +1889,14 @@ fn holds(items: &[Decision], stacked: &BTreeSet<String>) -> bool {
 
 /// v1a-71: a screen-only item that can keep its id through a resize redraw: actionable, unreconciled and never
 /// hook-backed (a hook item keeps its id through `own_request`).
+/// Question card id: a question stays one after its hook item took its dialog's frame (`question_redrawn`, which
+/// proves no frame of another width), as it was while that frame re-filed it as a screen-only item.
 fn redrawable(i: &Decision) -> bool {
     matches!(i.kind, Kind::Permission | Kind::Question | Kind::Dialog)
         && i.actionable
         && !i.reconciled
         && i.sources.contains("screen")
-        && !i.sources.contains("hook")
-        && i.hook_event_id.is_none()
+        && (i.kind == Kind::Question || !i.sources.contains("hook") && i.hook_event_id.is_none())
         && i.screen_text.is_some()
 }
 
@@ -1890,6 +1942,8 @@ mod turn_ends;
 
 #[cfg(test)]
 mod order_tests;
+#[cfg(test)]
+mod question_id_tests;
 #[cfg(test)]
 mod resize_tests;
 

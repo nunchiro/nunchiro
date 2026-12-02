@@ -51,6 +51,17 @@ impl Spent {
             .saturating_sub(self.start)
             .saturating_add(self.carried)
     }
+    /// How `used` was made: the reading the count starts from, the last one, and what was counted before a fall.
+    fn how(&self) -> String {
+        let mut how = format!("{}% → {}%", self.start, self.last);
+        if self.carried > 0 {
+            how += &format!(
+                ", plus {} before the reading fell or the week reset",
+                self.carried
+            );
+        }
+        how
+    }
 }
 
 /// What one budget has used so far, by account (`<agent>:<account id>`).
@@ -129,12 +140,15 @@ impl Tally {
                         last: w.used,
                         carried: 0,
                     });
-                    // A new week began when its reset moved on by more than an hour, or the share dropped; a reset
-                    // that moves by seconds is the records disagreeing. What the old week used since the start is
-                    // kept; the new one counts from 0.
-                    if w.resets_at > s.window.saturating_add(WEEK_JITTER) || w.used < s.last {
+                    // A new week began when its reset moved on by more than an hour; a reset that moves by seconds is
+                    // the records disagreeing. What was used up to then is kept, and the new week counts from 0. A
+                    // share that drops in the same week (the owner reset the account's meter, or a record was behind)
+                    // is a new baseline: use since the fall counts, the fall itself is not use (a bot trial read "43
+                    // of 40" for a project that used a few points).
+                    let new_week = w.resets_at > s.window.saturating_add(WEEK_JITTER);
+                    if new_week || w.used < s.last {
                         s.carried = s.carried.saturating_add(s.last.saturating_sub(s.start));
-                        s.start = 0;
+                        s.start = if new_week { 0 } else { w.used };
                     }
                     s.window = w.resets_at;
                     s.last = w.used;
@@ -181,6 +195,15 @@ impl Tally {
             )
             .collect()
     }
+
+    /// Each known account's readings behind the figure, for the room line (`Spent::how`).
+    pub fn how(&self, name: &dyn Fn(&str) -> String) -> String {
+        self.accounts
+            .iter()
+            .map(|(k, s)| format!("{} {}", name(k), s.how()))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
 }
 
 /// Which budget a step is about.
@@ -200,6 +223,8 @@ pub struct Found {
     pub used: u8,
     /// The card's lines (`Tally::lines`).
     pub lines: Vec<String>,
+    /// The readings behind `used` (`Tally::how`).
+    pub how: String,
     /// The run's draft (`Direction.at`) or the day (days since 1970, local): a card answers only this one.
     pub key: i64,
     /// The user said Stop at the limit on its card: the stop raises no card again.
@@ -296,6 +321,7 @@ impl super::Ledger {
                         limit: day_share.saturating_add(day.tally.extra),
                         used: day.tally.used(),
                         lines: day.tally.lines(day_share, name),
+                        how: day.tally.how(name),
                         key: today,
                         declined: day.tally.declined,
                         step,
@@ -310,6 +336,7 @@ impl super::Ledger {
                         limit: run_share.saturating_add(t.extra),
                         used: t.used(),
                         lines: t.lines(run_share, name),
+                        how: t.how(name),
                         key: d.at as i64,
                         declined: t.declined,
                         step: Step::Near,
@@ -325,6 +352,7 @@ impl super::Ledger {
                     limit: run_share.saturating_add(t.extra),
                     used: t.used(),
                     lines: t.lines(run_share, name),
+                    how: t.how(name),
                     key: d.at as i64,
                     declined: t.declined,
                     step: Step::Out,
@@ -500,7 +528,7 @@ mod tests {
         assert_eq!(
             t.step(
                 &use_,
-                &week(&[("claude:own", 4, 2), ("claude:work", 12, 7)]),
+                &week(&[("claude:own", 4, 1 + 7 * 86_400), ("claude:work", 12, 7)]),
                 25
             ),
             Step::Quiet
@@ -509,8 +537,8 @@ mod tests {
         assert_eq!(t.used(), 12);
     }
 
-    /// A reset time that moves by a second (the records disagree a little) is the same week; one an hour later, or a
-    /// share that drops, is a new one.
+    /// A reset time that moves by a second (the records disagree a little) is the same week; one an hour later is a new
+    /// one (a share that drops in the same week: `a_fall_in_the_same_week_is_a_new_baseline`).
     #[test]
     fn a_jitter_of_the_reset_time_is_the_same_week() {
         let use_ = ["claude:own".to_string()];
@@ -520,6 +548,36 @@ mod tests {
         assert_eq!(t.used(), 5, "same week");
         t.step(&use_, &week(&[("claude:own", 2, 1_002 + 7 * 86_400)]), 25);
         assert_eq!(t.used(), 7, "a new week: 5 carried and 2 more");
+    }
+
+    /// A reading that falls in the same week (the owner reset the account's meter, or a record was behind) starts a
+    /// new baseline: use since the fall counts, the fall itself is not use, and what came before it is kept. A bot
+    /// trial read "43 of 40" for a project that used a few points.
+    #[test]
+    fn a_fall_in_the_same_week_is_a_new_baseline() {
+        let use_ = ["claude:own".to_string()];
+        let mut t = Tally::default();
+        for used in [57, 11, 20] {
+            t.step(&use_, &week(&[("claude:own", used, 9)]), 40);
+        }
+        assert_eq!(t.used(), 9);
+        assert!(!t.out);
+        assert_eq!(t.how(&|k| k.to_string()), "claude:own 11% → 20%");
+        let mut before = Tally::default();
+        for used in [50, 57, 11, 20] {
+            before.step(&use_, &week(&[("claude:own", used, 9)]), 40);
+        }
+        assert_eq!(before.used(), 16, "7 before the fall, 9 after");
+        assert_eq!(
+            before.how(&|k| k.to_string()),
+            "claude:own 11% → 20%, plus 7 before the reading fell or the week reset"
+        );
+        // A real overspend after the fall still stops.
+        assert_eq!(
+            t.step(&use_, &week(&[("claude:own", 51, 9)]), 40),
+            Step::Out
+        );
+        assert_eq!(t.used(), 40);
     }
 
     /// Out follows the share in force: a raised or removed budget, or the card's added points, lift it.

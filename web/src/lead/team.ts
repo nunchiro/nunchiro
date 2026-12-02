@@ -24,5 +24,6 @@ export const closeTeamTab = (place: string) => writeFeature(TEAM_AT, { ...curren
 /** "Open as a tab" from outside a component (the palette, look 1117 v11-A-S3-1): moves the place's Team view to a tab and shows it. */
 export const teamToTab = (place: string, folder: string) => (writeFeature(TEAM_AT, { ...currentFeature(TEAM_AT), [place]: { tab: true } }), showTeamTab(folder));
 
-/** Puts focus in the side's Team view (a press on the chip while it is already open still shows where it is). */
-export const focusTeam = () => requestAnimationFrame(() => document.querySelector<HTMLElement>('.teamv [role="tab"][aria-selected="true"], .teamv button')?.focus());
+/** Puts focus in the side's Team view (a press on the chip while it is already open still shows where it is): on the
+ *  selected tab, else (the wide view has no tabs) its first button. One selector list would take the first tab in the page. */
+export const focusTeam = () => requestAnimationFrame(() => (document.querySelector<HTMLElement>('.teamv [role="tab"][aria-selected="true"]') ?? document.querySelector<HTMLElement>('.teamv button'))?.focus());

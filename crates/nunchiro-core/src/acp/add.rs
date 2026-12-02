@@ -2,16 +2,17 @@
 //! `agents.toml` and never approves; `login` opens a visible shell tab running an approved entry's own command. The
 //! hash a later grant quotes is the one `add` returns (`approval::agent_status`), so the sheet approves what it showed.
 //!
-//! Ticket 358: `sign_in` and `sign_out` run the approved command confined as the check is (`probe::run`) and ask it to
+//! Ticket 358: `sign_in` and `sign_out` run the approved command confined as the check is (`probe::run_with`) and ask it to
 //! `authenticate` by a method it reported, or to `logout`. Behaviour after T3 Code's `provider-acp-registry` `auth.ts`; the
 //! agent keeps its own login, and Nunchiro stores no token and reads no credential.
 use super::{
+    antigravity, antigravity_runtime,
     config::{self, Entry},
     probe,
 };
 use crate::{
     account_signin::{self, Phase, Reason},
-    api::{AgentKind, Reply, Response, StartSession},
+    api::{AgentKind, Reply, Response, SessionState, StartSession},
     approval::{self, State},
     sessions::Sessions,
     store,
@@ -21,7 +22,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        LazyLock, Mutex,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::RecvTimeoutError,
     },
@@ -126,17 +127,78 @@ pub(crate) fn add(home: &Path, mut entry: Entry) -> Response {
     })
 }
 
+fn has_live_session(registry: &Mutex<Sessions>, name: &str) -> Result<bool, String> {
+    let mut sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?;
+    let Ok(Reply::Snapshot { sessions, .. }) = sessions.handle(crate::api::Request::Snapshot)
+    else {
+        return Ok(false);
+    };
+    Ok(sessions.iter().any(|s| {
+        s.state == SessionState::Running
+            && s.kind == AgentKind::Acp
+            && s.acp_agent.as_deref() == Some(name)
+    }))
+}
+
+fn has_live_attempt(name: &str) -> bool {
+    with(|all| {
+        all.values()
+            .any(|a| a.ended.is_none() && a.state.name == name)
+    })
+    .unwrap_or(true)
+}
+
 /// 제거: takes `name` out of `agents.toml` and revokes its grant, so the same content added back asks again. A session
-/// already running is left alone. The grant goes first: a failure in between leaves an entry that needs approval, never a
-/// grant waiting for the entry to come back.
-pub(crate) fn remove(home: &Path, name: &str) -> Result<(), String> {
+/// already running is left alone, except a managed Antigravity runtime entry, which is refused while a session, sign-in
+/// or install is live and deletes `providers/antigravity/runtime/` (keeping `providers/antigravity/profile/`).
+/// The grant goes first: a failure in between leaves an entry that needs approval, never a grant waiting for the entry
+/// to come back.
+pub(crate) fn remove(registry: &Mutex<Sessions>, home: &Path, name: &str) -> Result<(), String> {
     let _write = WRITE.lock().map_err(|_| "agents.toml is busy")?;
+    let existing = config::load(home)
+        .ok()
+        .and_then(|all| all.into_iter().find(|e| e.name == name));
+    let managed = existing
+        .as_ref()
+        .is_some_and(|e| antigravity_runtime::is_in_runtime(home, &e.command));
+    if managed {
+        if has_live_session(registry, name)? {
+            return Err(
+                "stop running Antigravity sessions before removing the Antigravity runtime".into(),
+            );
+        }
+        if has_live_attempt(name) {
+            return Err(
+                "finish or cancel Antigravity sign-in before removing the Antigravity runtime"
+                    .into(),
+            );
+        }
+    }
+    if (managed || name == antigravity::NAME)
+        && crate::agent_update::is_running(crate::agent_update::Tool::AntigravityRuntime)
+    {
+        return Err("cancel the Antigravity runtime install before removing Antigravity".into());
+    }
     let mut approvals = approval::store::load(home)?;
     if approvals.find(approval::SubjectKind::Agent, name).is_some() {
         approvals.remove(approval::SubjectKind::Agent, name);
         approvals.save(home)?;
     }
-    rewrite(home, name, None)
+    rewrite(home, name, None)?;
+    if managed {
+        let still_used = config::load(home)
+            .map(|all| {
+                all.iter()
+                    .any(|e| antigravity_runtime::is_in_runtime(home, &e.command))
+            })
+            .unwrap_or(true);
+        if !still_used {
+            antigravity_runtime::remove_runtime(home)?;
+        }
+    }
+    Ok(())
 }
 
 /// Replaces (or with `None` drops) the one `[[agent]]` table called `name`; every other table and comment stays. The caller
@@ -246,9 +308,13 @@ pub struct SignIn {
     pub name: String,
     pub method: String,
     pub phase: Phase,
-    /// Only ever a link `account_signin::allowed_acp` let through. Copied by the owner; the core does not open it.
+    /// Only ever a link `account_signin::allowed_acp` let through (Antigravity: `antigravity::auth_request`). The core
+    /// does not open it.
     pub link: Option<String>,
     pub reason: Option<Reason>,
+    /// The attempt takes the redirect URL of a sign-in that was finished on another device (Antigravity).
+    #[serde(default)]
+    pub paste: bool,
 }
 
 struct Attempt {
@@ -257,6 +323,32 @@ struct Attempt {
     ended: Option<Instant>,
     /// A sign-out holding the agent's slot: counted and stopped like a sign-in, never shown as one.
     sign_out: bool,
+    /// Antigravity: the Google request this attempt showed.
+    google: Option<antigravity::Pending>,
+    /// A pasted redirect passed the gate (once an attempt), and its path and query until the attempt's thread sends it.
+    pasted: bool,
+    deliver: Option<String>,
+}
+impl Attempt {
+    fn new(attempt: &str, name: &str, method: &str, sign_out: bool) -> Self {
+        Self {
+            state: SignIn {
+                attempt: attempt.to_string(),
+                name: name.to_string(),
+                method: method.to_string(),
+                phase: Phase::Starting,
+                link: None,
+                reason: None,
+                paste: false,
+            },
+            cancel: false,
+            ended: None,
+            sign_out,
+            google: None,
+            pasted: false,
+            deliver: None,
+        }
+    }
 }
 static ATTEMPTS: LazyLock<Mutex<HashMap<String, Attempt>>> = LazyLock::new(Default::default);
 const LIVE_AT_ONCE: usize = 4;
@@ -317,6 +409,7 @@ pub(crate) fn sign_in(
     project: Option<&Path>,
 ) -> Response {
     let view = approved(home, name)?;
+    antigravity_runtime::verify_command(home, &view.entry.command)?;
     let check = check_when_free(home, &view.entry)?;
     let Some(chosen) = check.auth_methods.iter().find(|m| m.id == method) else {
         return Err("the agent no longer reports this sign-in method".into());
@@ -354,23 +447,9 @@ fn start(home: &Path, entry: Entry, path: PathBuf, method: &str) -> Response {
             return Err(format!("{} is already signing in", entry.name));
         }
         let attempt = store::new_id()?;
-        let state = SignIn {
-            attempt: attempt.clone(),
-            name: entry.name.clone(),
-            method: method.to_string(),
-            phase: Phase::Starting,
-            link: None,
-            reason: None,
-        };
-        all.insert(
-            attempt.clone(),
-            Attempt {
-                state: state.clone(),
-                cancel: false,
-                ended: None,
-                sign_out: false,
-            },
-        );
+        let new = Attempt::new(&attempt, &entry.name, method, false);
+        let state = new.state.clone();
+        all.insert(attempt.clone(), new);
         let (home, method) = (home.to_path_buf(), method.to_string());
         thread::spawn(move || {
             run_attempt(&attempt, || {
@@ -381,13 +460,26 @@ fn start(home: &Path, entry: Entry, path: PathBuf, method: &str) -> Response {
     })?
 }
 
-pub(crate) fn state(attempt: &str) -> Response {
+/// The attempt's state. With `callback`, first takes the redirect URL the owner pasted: only for a live attempt that
+/// showed a Google request, once, and only when `antigravity::callback` passes it. The attempt's own thread sends it
+/// at its next poll, so this never waits on the agent. The pasted text is never stored, logged or repeated.
+// shortcut: the paste rides the state request so no owner-only list changes, give it its own request when those files are next open.
+pub(crate) fn state(attempt: &str, callback: Option<&str>) -> Response {
     with(|all| {
-        all.get(attempt)
-            .map(|a| Reply::AcpSignIn {
-                state: a.state.clone(),
-            })
-            .ok_or_else(|| "unknown sign-in".to_string())
+        let a = all.get_mut(attempt).ok_or("unknown sign-in")?;
+        if let Some(pasted) = callback {
+            let send = a
+                .google
+                .as_ref()
+                .filter(|_| a.ended.is_none() && !a.pasted)
+                .and_then(|shown| antigravity::callback(shown, pasted))
+                .ok_or("this is not the redirect URL of this sign-in: copy the whole address from the browser's address bar after you sign in")?;
+            a.pasted = true;
+            a.deliver = Some(send);
+        }
+        Ok(Reply::AcpSignIn {
+            state: a.state.clone(),
+        })
     })?
 }
 
@@ -413,6 +505,7 @@ impl Drop for Finish<'_> {
                 a.state.phase = phase;
                 a.state.reason = reason;
                 a.ended = Some(Instant::now());
+                a.deliver = None; // a pasted redirect never outlives its attempt
             }
         });
     }
@@ -432,11 +525,25 @@ fn authenticate(home: &Path, key: &str, entry: &Entry, path: &Path, method: &str
     let Ok(folder) = probe::folder(home) else {
         return failed;
     };
-    let Ok(mut run) = probe::run(entry, path, &folder) else {
+    // The helper lives in the attempt's folder, so every way out removes it with the folder.
+    let google =
+        (entry.name == antigravity::NAME && method == antigravity::OAUTH).then(|| Google {
+            helper: folder.0.join("sign-in-browser"),
+            stderr: Arc::default(),
+        });
+    let Ok(mut run) = sign_in_run(home, entry, path, &folder, google.as_ref()) else {
         return failed;
     };
     let record = account_signin::record(home, run.pid()); // a crashed core's agent goes at the next start
-    let end = converse(key, &mut run, &folder, method);
+    let end = converse(
+        home,
+        &entry.name,
+        key,
+        &mut run,
+        &folder,
+        method,
+        google.as_ref(),
+    );
     drop(run);
     if let Some(record) = record {
         record.remove();
@@ -444,7 +551,79 @@ fn authenticate(home: &Path, key: &str, entry: &Entry, path: &Path, method: &str
     end
 }
 
-fn converse(key: &str, run: &mut probe::Run, folder: &probe::Folder, method: &str) -> End {
+/// What an Antigravity `oauth-personal` attempt watches beside the agent's messages: the agent hands its link to
+/// `$BROWSER` (the helper writes it to `<helper>.link`) and writes it to stderr.
+struct Google {
+    helper: PathBuf,
+    stderr: Arc<Mutex<String>>,
+}
+impl Google {
+    /// One poll. An end: a link that is not Google's, a second and different link, or a pasted redirect that the
+    /// agent's listener did not take.
+    fn poll(&self, key: &str) -> Option<End> {
+        let scan = self.stderr.lock().map(|s| s.clone()).unwrap_or_default();
+        let helper = account_signin::helper_link(&self.helper.with_extension("link"));
+        let stderr = antigravity::stderr_links(&scan).map(String::from);
+        if !helper
+            .into_iter()
+            .chain(stderr)
+            .all(|link| show(key, &link))
+        {
+            return Some((Phase::Failed, Some(Reason::BadLink)));
+        }
+        let (port, send) = with(|all| {
+            let a = all.get_mut(key)?;
+            Some((a.google.as_ref()?.port, a.deliver.take()?))
+        })
+        .ok()??;
+        // Not delivered: the redirect is spent (`pasted` stays set), so the attempt ends and the owner starts a new one.
+        (!antigravity::forward(port, &send, antigravity::FORWARD_LIMIT))
+            .then_some((Phase::Failed, Some(Reason::CodeRejected)))
+    }
+}
+
+/// Puts an Antigravity link on the attempt when it passes the Google gate; false for any other link and for a second,
+/// different one.
+fn show(key: &str, link: &str) -> bool {
+    let request = antigravity::auth_request(link);
+    with(|all| match (all.get_mut(key), request) {
+        (Some(a), Some(request)) if a.google.as_ref().is_none_or(|g| *g == request) => {
+            a.state.link = Some(request.link.clone());
+            a.state.paste = true;
+            a.google = Some(request);
+            true
+        }
+        _ => false,
+    })
+    .unwrap_or(false)
+}
+
+/// The confined run of a sign-in; Antigravity's gets its helper, its settings file and its fixed variables first.
+fn sign_in_run(
+    home: &Path,
+    entry: &Entry,
+    path: &Path,
+    folder: &probe::Folder,
+    google: Option<&Google>,
+) -> Result<probe::Run, String> {
+    antigravity_runtime::verify_command(home, &entry.command)?;
+    if let Some(google) = google {
+        account_signin::prepare_helper(&google.helper).map_err(|e| e.to_string())?;
+        antigravity::choose_oauth(home, path)?;
+    }
+    let env = antigravity::env(home, entry, path, google.map(|g| g.helper.as_path()))?;
+    probe::run_with(entry, path, folder, env, google.map(|g| g.stderr.clone()))
+}
+
+fn converse(
+    home: &Path,
+    agent: &str,
+    key: &str,
+    run: &mut probe::Run,
+    folder: &probe::Folder,
+    method: &str,
+    google: Option<&Google>,
+) -> End {
     let failed = |reason| (Phase::Failed, Some(reason));
     // `auth.terminal` too, so the agent reports the same list here as at the check.
     let hello = json!({"auth": {"terminal": true}, "elicitation": {"url": {}}});
@@ -461,6 +640,9 @@ fn converse(key: &str, run: &mut probe::Run, folder: &probe::Folder, method: &st
         if Instant::now() >= deadline {
             return failed(Reason::TimedOut);
         }
+        if let Some(end) = google.and_then(|g| g.poll(key)) {
+            return end;
+        }
         let message = match run.messages.recv_timeout(POLL) {
             Ok(message) => message,
             Err(RecvTimeoutError::Timeout) => continue,
@@ -475,7 +657,7 @@ fn converse(key: &str, run: &mut probe::Run, folder: &probe::Folder, method: &st
         // A request of the agent: only a sign-in link is answered with anything but a refusal.
         if let Some(asked) = message["method"].as_str() {
             if !message["id"].is_null() {
-                bad_link |= answer(key, run, asked, &message);
+                bad_link |= answer(key, run, asked, &message, google.is_some());
             }
             continue;
         }
@@ -520,6 +702,9 @@ fn converse(key: &str, run: &mut probe::Run, folder: &probe::Folder, method: &st
                     && message["result"]["sessionId"]
                         .as_str()
                         .is_some_and(|s| !s.is_empty());
+                if opened && message["result"]["configOptions"].is_array() {
+                    super::remember_options(home, agent, &message["result"]["configOptions"]);
+                }
                 return if opened {
                     (Phase::SignedIn, None)
                 } else {
@@ -539,7 +724,7 @@ fn set_waiting(key: &str) {
 }
 
 /// Answers one request of the agent; true when it was a sign-in link that failed the gate.
-fn answer(key: &str, run: &mut probe::Run, asked: &str, message: &Value) -> bool {
+fn answer(key: &str, run: &mut probe::Run, asked: &str, message: &Value, google: bool) -> bool {
     let id = message["id"].clone();
     let elicitation = matches!(
         asked,
@@ -552,8 +737,12 @@ fn answer(key: &str, run: &mut probe::Run, asked: &str, message: &Value) -> bool
         let _ = run.send(json!({"jsonrpc":"2.0","id":id,"error":error}));
         return false;
     }
-    let link = url.filter(|url| account_signin::allowed_acp(url));
-    if let Some(link) = link {
+    // Antigravity's card shows no link but Google's, whichever way the agent hands it over.
+    let link = url.filter(|url| match google {
+        true => show(key, url),
+        false => account_signin::allowed_acp(url),
+    });
+    if let Some(link) = link.filter(|_| !google) {
         let _ = with(|all| {
             if let Some(a) = all.get_mut(key) {
                 a.state.link = Some(link.to_string());
@@ -578,22 +767,7 @@ impl SignOutSlot {
                 return Err(format!("{name} is signing in"));
             }
             let key = store::new_id()?;
-            all.insert(
-                key.clone(),
-                Attempt {
-                    state: SignIn {
-                        attempt: key.clone(),
-                        name: name.to_string(),
-                        method: String::new(),
-                        phase: Phase::Starting,
-                        link: None,
-                        reason: None,
-                    },
-                    cancel: false,
-                    ended: None,
-                    sign_out: true,
-                },
-            );
+            all.insert(key.clone(), Attempt::new(&key, name, "", true));
             Ok(Self(key))
         })?
     }
@@ -607,11 +781,13 @@ impl Drop for SignOutSlot {
 /// Asks the agent to `logout`, only when it advertises that. It runs confined and off the lock, like the check.
 pub(crate) fn sign_out(home: &Path, name: &str) -> Response {
     let entry = approved(home, name)?.entry;
+    antigravity_runtime::verify_command(home, &entry.command)?;
     let slot = SignOutSlot::take(name)?; // first, so it is given back after the run below is killed
     let path =
         super::found(&entry.command).ok_or_else(|| format!("{} was not found", entry.command))?;
     let folder = probe::folder(home)?;
-    let mut run = probe::run(&entry, &path, &folder)?;
+    let env = antigravity::env(home, &entry, &path, None)?;
+    let mut run = probe::run_with(&entry, &path, &folder, env, None)?;
     run.send(probe::initialize(json!({})))?;
     let deadline = Instant::now() + LOGOUT_CAP;
     let mut stage = STAGE_INITIALIZE;
@@ -689,25 +865,8 @@ mod tests {
     #[test]
     fn a_panicking_attempt_still_ends() {
         let key = "panic-test-attempt";
-        with(|all| {
-            all.insert(
-                key.to_string(),
-                Attempt {
-                    state: SignIn {
-                        attempt: key.into(),
-                        name: "panic-test".into(),
-                        method: String::new(),
-                        phase: Phase::Starting,
-                        link: None,
-                        reason: None,
-                    },
-                    cancel: false,
-                    ended: None,
-                    sign_out: false,
-                },
-            )
-        })
-        .unwrap();
+        with(|all| all.insert(key.to_string(), Attempt::new(key, "panic-test", "", false)))
+            .unwrap();
         let panicked = thread::spawn(|| run_attempt(key, || panic!("agent parser bug"))).join();
         assert!(panicked.is_err());
         let (ended, phase) = with(|all| {

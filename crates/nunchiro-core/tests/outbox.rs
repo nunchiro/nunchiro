@@ -521,6 +521,18 @@ fn outbox_card_stage_yes_no_and_expiry() {
         task(&main_t, promise.clone())["Err"].is_string(),
         "a project's lead"
     );
+    // Hidden characters in an open loop's words are refused: the card would not show them, and the yes would keep them.
+    for field in ["text", "who", "cites"] {
+        let mut hidden = promise.clone();
+        hidden[field] = json!("Mina\u{E0069}");
+        let refused = task(&chief_t, hidden);
+        assert!(
+            refused["Err"]
+                .as_str()
+                .is_some_and(|e| e.contains("hidden characters")),
+            "{field}: {refused}"
+        );
+    }
     for _ in 0..2 {
         let asked = task(&chief_t, promise.clone());
         assert!(asked["Err"].is_null(), "{asked}");
@@ -569,6 +581,17 @@ fn outbox_card_stage_yes_no_and_expiry() {
     );
     assert_eq!(counts()["overdue"], 2);
     // The lead found the promise done: a close card (one per loop); the yes closes it. A yes on the overdue card closes too.
+    // A reason with hidden characters is refused.
+    let hidden = task(
+        &chief_t,
+        json!({"op":"task","operation":"loop-close","id":"L2","text":"sent\u{E0069}"}),
+    );
+    assert!(
+        hidden["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("hidden characters")),
+        "{hidden}"
+    );
     for _ in 0..2 {
         let asked = task(
             &chief_t,

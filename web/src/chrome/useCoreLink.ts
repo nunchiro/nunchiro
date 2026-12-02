@@ -1,6 +1,6 @@
 // Shell: the window's link to the core and the turn-end cue (split out of App.tsx, needs 183).
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { CoreClient } from '../api';
+import { CoreClient, share } from '../api';
 import { warmUsage } from '../usage/UsagePage';
 import { isPaneShell } from '../pane/store';
 import { failures, isChild, turnEnds } from '../queue/turns';
@@ -32,7 +32,7 @@ type Deps = {
   setSessions: Set<Session[]>;
   setFirstSnapshot: Set<Session[] | null>; // the first list this window ever got; set once (ticket 305)
   setBoardList: (list: BoardDecision[]) => void;
-  setOwnerList: (list: Decision[]) => void;
+  setOwnerList: Set<Decision[]>;
   settings: Settings;
   setSettings: Set<Settings>;
   setTabs: Set<string[]>;
@@ -73,7 +73,9 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
       setFirstSnapshot((f) => f ?? list); // batched with setSessions: the first-run choice reads this very list
       setBoardList(board); // v1b-18
       rawOwner.current = owner;
-      setOwnerList(cards(owner)); // v1a-23; m5 F3: a kind in the Digest is a line there, not a card
+      // v1a-23; m5 F3: a kind in the Digest is a line there, not a card. `cards` may filter into a new array on every
+      // snapshot: the same cards keep the old one (`share`), so a snapshot that changed nothing draws nothing.
+      setOwnerList((old) => share(old, cards(owner)));
       // Ticket 991: sessions first seen together keep the snapshot's order, which is the order they were started in
       // (sessions.rs `started_order`). They were ordered by pid, and pids wrap around (seen under load: the newest of
       // three tabs came first). As before, one with no process (ended before this window saw it) comes after those that

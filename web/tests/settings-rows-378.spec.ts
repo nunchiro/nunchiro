@@ -3,12 +3,13 @@
 import type { Page } from '@playwright/test';
 import { stripOnTop, expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
 async function page(app: Page, name: string) {
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name, exact: true }).click();
-  await expect(app.locator('.settings header.phd h1')).toHaveText(name);
+  await goPage(app, name);
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText(name);
 }
 
 test('prefix_live: the line under the branch prefix shows the branch, one slash however it is typed, and a refused prefix is not saved', async ({ app }) => {
@@ -86,7 +87,7 @@ test('machine_one_line: an SSH machine is one line (icon, name, ssh line, chip, 
   await openSettings(app);
   await page(app, 'SSH machines');
   const row = app.locator('[data-machine="macbook"] .machine-row');
-  await expect(app.locator('.settings header.phd .ssum')).toHaveText('Machines 1 · Connected 1 · Unreachable 0');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .ssum')).toHaveText('Machines 1 · Connected 1 · Unreachable 0');
   const parts = [row.locator('svg').first(), row.locator('.prv-name'), row.locator('.machine-line'), row.locator('.pchip'), row.locator('.sctl')];
   const mids = await Promise.all(parts.map(async (p) => { const b = (await p.boundingBox())!; return b.y + b.height / 2; }));
   for (const m of mids) expect(Math.abs(m - mids[0])).toBeLessThan(4);
@@ -142,7 +143,7 @@ test('where_it_applies: Providers and Connected services say the accounts are on
   await openWindow(app);
   await openSettings(app);
   await page(app, 'Providers');
-  await expect(app.locator('.settings header.phd')).toContainText('for this Mac here; an SSH machine has its own accounts.'); // plain wording since d4294e012 // two-line lede (accounts-head-414)
+  await expect(app.locator('.settings .sfoldtop')).toContainText('for this Mac here; an SSH machine has its own accounts.'); // plain wording since d4294e012 // two-line lede (accounts-head-414)
   await page(app, 'Git & worktrees');
   await expect(app.locator('#h-providers').locator('..')).toContainText(line);
   // Orchestration now sits in Skills & hooks' Nunchiro defaults card (ticket 391).
@@ -158,7 +159,7 @@ test('onboarding_worktree_folder: Browse on Onboarding sets the worktree folder 
   }, folder);
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).locator('button[data-page="onboarding"]').click();
+  await goPage(app, 'onboarding');
   const section = app.locator('section[data-step="worktrees"]');
   await section.getByRole('button', { name: 'Browse' }).click();
   await expect(section.getByRole('textbox', { name: 'Folder for new worktrees' })).toHaveValue(folder);

@@ -204,9 +204,21 @@ export interface AcpTurn {
   error: string | null;
   at: number;
 }
+/** Ticket 358: crates/nunchiro-core/src/agent_update.rs `Tool`. */
+export type UpdateTool =
+  | 'claude'
+  | 'codex'
+  | 'gemini'
+  | 'opencode'
+  | 'goose'
+  | 'aider'
+  | 'cursor'
+  | 'grok'
+  | 'antigravity'
+  | 'antigravity_runtime';
 /** Ticket 358: crates/nunchiro-core/src/agent_update.rs `Row`. `run` is absent once an update worked or was cancelled. */
 export interface ToolUpdate {
-  tool: string;
+  tool: UpdateTool;
   path: string;
   installed: string | null;
   latest: string | null;
@@ -216,7 +228,16 @@ export interface ToolUpdate {
   command: string | null;
   /** Tools naming the same installer run one at a time; absent: the tool updates itself. */
   installer: string | null;
-  run: { phase: 'running' | 'failed' | 'unchanged'; text: string; reason: 'exited' | 'timed_out' | 'start_failed' | null; code: number | null } | null;
+  /** Pinned archive size in bytes for managed runtime downloads. */
+  size_bytes?: number | null;
+  run: {
+    phase: 'running' | 'failed' | 'unchanged';
+    text: string;
+    reason: 'exited' | 'timed_out' | 'start_failed' | null;
+    code: number | null;
+    done_bytes?: number | null;
+    total_bytes?: number | null;
+  } | null;
 }
 export interface TerminalAgent {
   agent: AccountAgent;
@@ -258,6 +279,8 @@ export interface AcpSignIn {
   phase: 'starting' | 'waiting' | 'signed_in' | 'failed' | 'cancelled';
   link: string | null;
   reason: string | null;
+  /** The attempt takes the redirect URL of a sign-in that was finished on another device (Antigravity). */
+  paste?: boolean;
 }
 /** Ticket 358: Claude's or Codex's own command; `state` null means no override (the agent on PATH runs). */
 export interface CommandView {
@@ -813,10 +836,10 @@ export class CoreClient {
     return this.request({ op: 'agent_update_state' }) as Promise<{ rows: ToolUpdate[]; checked: boolean }>;
   }
   /** Runs the tool's one fixed command from the core's table; refused when its install path does not prove that command. */
-  agentUpdateStart(tool: string) {
+  agentUpdateStart(tool: UpdateTool) {
     return this.request({ op: 'agent_update_start', tool });
   }
-  agentUpdateCancel(tool: string) {
+  agentUpdateCancel(tool: UpdateTool) {
     return this.request({ op: 'agent_update_cancel', tool });
   }
   /** Ticket 370: answers at once. A refused or existing target comes back as a failed state with no job. */
@@ -888,8 +911,9 @@ export class CoreClient {
   acpSignIn(name: string, method: string, project?: string) {
     return this.request({ op: 'acp_agent_sign_in', name, method, ...(project ? { project } : {}) }) as Promise<{ state: AcpSignIn } | { session: Session }>;
   }
-  async acpSignInState(attempt: string) {
-    return ((await this.request({ op: 'acp_agent_sign_in_state', attempt })) as { state: AcpSignIn }).state;
+  /** `callback`: the redirect URL the owner pasted; the core checks it against the attempt and never stores it. */
+  async acpSignInState(attempt: string, callback?: string) {
+    return ((await this.request({ op: 'acp_agent_sign_in_state', attempt, ...(callback ? { callback } : {}) })) as { state: AcpSignIn }).state;
   }
   acpSignInCancel(attempt: string) {
     return this.request({ op: 'acp_agent_sign_in_cancel', attempt });

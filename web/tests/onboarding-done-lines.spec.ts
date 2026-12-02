@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test, type Core } from './fixtures';
 import { mates } from './leader-990';
+import { goPage } from './settings-nav';
 
 const CLAUDE = `#!/bin/sh
 case "$1 $2" in "--version ") echo '2.1.311 (Claude Code)'; exit 0;; "auth status") echo '{"loggedIn": true}'; exit 0;; esac
@@ -23,7 +24,6 @@ const turn = (core: Core, id: string) => {
 };
 
 const step = (app: Page, id: string) => app.locator(`.ob-step[data-step="${id}"]`);
-const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 const panel = (app: Page) => app.locator('.ob-panel');
 
 test.use({ firstRun: true });
@@ -42,7 +42,7 @@ test('onboarding_every_done_step_says_what_it_did', async ({ app, core }) => {
   await app.goto('/');
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await app.keyboard.press('Meta+Comma'); // a window with a session does not open Settings by itself
-  await nav(app).locator('button[data-page="onboarding"]').click();
+  await goPage(app, 'onboarding');
   const steps = ['look', 'providers', 'notify', 'keys', 'project', 'macos', 'skills', 'assistant', 'session']; // ticket 1034: the assistant step
   // The project step names a project only when its own Add project added it (tickets 472, 479; onboarding-tail.spec.ts), so it is not asked for a line here.
   const named = steps.filter((id) => id !== 'project');
@@ -52,7 +52,7 @@ test('onboarding_every_done_step_says_what_it_did', async ({ app, core }) => {
   for (const [id, page] of [['look', 'appearance'], ['macos', 'permissions']]) {
     await step(app, id).click();
     await panel(app).locator(`[data-go="${page}"]`).click();
-    await nav(app).locator('button[data-page="onboarding"]').click();
+    await goPage(app, 'onboarding');
   }
 
   const lines: Record<string, string> = {};

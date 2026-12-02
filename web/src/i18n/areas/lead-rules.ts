@@ -77,6 +77,7 @@ declare module '../index' {
     'lead.rules.cardLine': true;
     'lead.rules.cardUnreadable': true;
     'lead.rules.cardApply': true;
+    'lead.rules.cardReadFirst': true;
     'lead.rules.cardKeep': true;
   }
 }
@@ -104,7 +105,7 @@ export const en = {
   'lead.rules.small': 'Small fixes',
   'lead.rules.smallNote': 'The coordinator makes small fixes itself, on its own branch.',
   'lead.rules.family': 'Reviewer from another model family',
-  'lead.rules.familyNote': 'The Reviewer runs on Codex when Claude wrote the task, or on Claude when Codex did. With only one signed in, a fresh session of it reviews.',
+  'lead.rules.familyNote': 'The Reviewer runs on Codex when Claude wrote the task, or on Claude when Codex did, where that agent is signed in and already trusted in the folder. Otherwise a fresh session of the agent that wrote it reviews.',
   'lead.rules.turns': 'Coordinator turn budget',
   'lead.rules.runBudget': 'Goal run budget',
   'lead.rules.runBudgetNote': 'The share of your week one goal run may use, for each account. A card comes at 80%; at 100% the run stops cleanly.',
@@ -157,5 +158,6 @@ export const en = {
   'lead.rules.cardLine': 'playbook.toml was edited outside Settings. Until you apply it, the old rules hold.',
   'lead.rules.cardUnreadable': 'playbook.toml was edited outside Settings and does not read as rules. The old rules hold.',
   'lead.rules.cardApply': 'Apply',
+  'lead.rules.cardReadFirst': 'Read all the changes first',
   'lead.rules.cardKeep': 'Keep my rules',
 };

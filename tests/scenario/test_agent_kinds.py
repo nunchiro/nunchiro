@@ -10,8 +10,12 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 BINARY = os.environ.get("NUNCHIRO_BIN") or os.path.join(os.environ.get("CARGO_TARGET_DIR") or os.path.join(ROOT, "target"), "debug", "nunchiro")
 
 
-@unittest.skipUnless(os.access(BINARY, os.X_OK), "build first: cargo build -p nunchiro")
+# The gate (CI) builds the core before this suite, so there a missing binary fails the test instead of skipping it.
+@unittest.skipUnless(os.access(BINARY, os.X_OK) or os.environ.get("CI"), "build first: cargo build -p nunchiro")
 class AgentKinds(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(os.access(BINARY, os.X_OK), "build first: cargo build -p nunchiro")
+
     def test_self_test_passes_and_is_marked(self):
         out = subprocess.run(["sh", os.path.join(ROOT, "scripts/scenario/agent-kinds.sh"), "--self-test"], cwd=ROOT,
                              capture_output=True, text=True, timeout=180, env={**os.environ, "NUNCHIRO_BIN": BINARY})

@@ -140,8 +140,9 @@
   font-weight: 600;
   box-shadow: none;
 }
-/* Ticket 1043: one small rounded tile per page, a white glyph on the nav palette (tokens.css --nav-tone-*). */
-.settings[role='region'] > nav .sgrp button .nico {
+/* Ticket 1043: one small rounded tile per page, a white glyph on the nav palette (tokens.css --nav-tone-*). Phase 3: on the
+   rail's section buttons and on each fold's header. */
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico {
   flex: none;
   display: grid;
   place-items: center;
@@ -151,22 +152,22 @@
   background: var(--nav-tone-grey);
   color: var(--nav-glyph);
 }
-.settings[role='region'] > nav .sgrp button .nico[data-tone='purple'] {
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='purple'] {
   background: var(--nav-tone-purple);
 }
-.settings[role='region'] > nav .sgrp button .nico[data-tone='indigo'] {
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='indigo'] {
   background: var(--nav-tone-indigo);
 }
-.settings[role='region'] > nav .sgrp button .nico[data-tone='teal'] {
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='teal'] {
   background: var(--nav-tone-teal);
 }
-.settings[role='region'] > nav .sgrp button .nico[data-tone='green'] {
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='green'] {
   background: var(--nav-tone-green);
 }
-.settings[role='region'] > nav .sgrp button .nico[data-tone='pink'] {
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='pink'] {
   background: var(--nav-tone-pink);
 }
-.settings[role='region'] > nav .sgrp button .nico[data-tone='graphite'] {
+.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='graphite'] {
   background: var(--nav-tone-graphite);
 }
 .settings[role='region'] > nav .smatches {
@@ -676,7 +677,7 @@
   height: var(--knob-d);
   border-radius: 50%;
   background: var(--knob);
-  box-shadow: 0 1px 2px var(--shade-30);
+  box-shadow: var(--shadow-knob);
   transition: transform var(--dur-fade) var(--ease-out);
 }
 :is(.settings[role='region'], .schedv, .bep) input.stog:checked::before {
@@ -698,7 +699,7 @@
   cursor: default;
 }
 /* Segmented choice (final.html .seg). */
-:is(.settings[role='region'], .mcard, .schedv, .dgv) .sseg {
+:is(.settings[role='region'], .mcard, .schedv, .dgv, .mem-tidy) .sseg {
   /* Ticket 1041 A: a tint track, no outline (owner 15.1 item 1: neutral controls); ticket 1043: the chosen part is raised. */
   display: inline-flex;
   gap: 2px;
@@ -710,7 +711,7 @@
   font-size: var(--fs-sm);
   font-weight: 500;
 }
-:is(.settings[role='region'], .mcard, .schedv, .dgv) .sseg label {
+:is(.settings[role='region'], .mcard, .schedv, .dgv, .mem-tidy) .sseg label {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -720,10 +721,10 @@
   color: var(--muted);
   white-space: nowrap;
 }
-:is(.settings[role='region'], .mcard, .schedv, .dgv) .sseg label:hover:not(:has(input:checked)) {
+:is(.settings[role='region'], .mcard, .schedv, .dgv, .mem-tidy) .sseg label:hover:not(:has(input:checked)) {
   color: var(--text);
 }
-:is(.settings[role='region'], .mcard, .schedv, .dgv) .sseg input {
+:is(.settings[role='region'], .mcard, .schedv, .dgv, .mem-tidy) .sseg input {
   position: absolute;
   inset: 0;
   width: auto;
@@ -732,19 +733,19 @@
   opacity: 0;
   cursor: pointer;
 }
-:is(.settings[role='region'], .mcard, .schedv, .dgv) .sseg label:has(input:checked) {
+:is(.settings[role='region'], .mcard, .schedv, .dgv, .mem-tidy) .sseg label:has(input:checked) {
   /* Ticket 1043 (mockup .seg span.on): the chosen part is a raised piece of the panel on the tint track (macOS). */
   background: var(--raised);
   color: var(--text);
   box-shadow: var(--shadow-card);
 }
-:is(.settings[role='region'], .mcard, .schedv, .dgv) .sseg label:has(input:focus-visible) {
+:is(.settings[role='region'], .mcard, .schedv, .dgv, .mem-tidy) .sseg label:has(input:focus-visible) {
   outline: var(--focus-width) solid var(--focus-ring);
   outline-offset: -2px;
 }
 /* Look v22 d: a chip inside the selected segment (Assistants, "Recommended") was muted grey on the accent fill: it takes the
    segment's own text colour. */
-:is(.settings[role='region'], .mcard, .schedv, .dgv) .sseg label:has(input:checked) .chip {
+:is(.settings[role='region'], .mcard, .schedv, .dgv, .mem-tidy) .sseg label:has(input:checked) .chip {
   color: inherit;
 }
 /* Radio cards (final.html .radios / .rc), side by side with .cols. */
@@ -822,7 +823,8 @@
   padding: 0 var(--sp-8) 0 var(--field-pad);
   border-radius: var(--field-r);
   background: var(--tint-1);
-  box-shadow: inset 0 0 0 1px var(--line); /* the book's select: a field */
+  /* the book's select: a field */
+  box-shadow: var(--ring-line);
   font-size: var(--fs-13);
 }
 .settings[role='region'] .font-pick > button svg {

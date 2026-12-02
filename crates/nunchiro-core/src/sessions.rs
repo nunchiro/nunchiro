@@ -29,7 +29,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-pub(crate) use wake::report_status; // ticket 1081: advance.rs and the task views read a seat's report
+pub(crate) use wake::{report_status, says_done}; // ticket 1081: advance.rs and the task views read a seat's report
 // Ticket 1143: the registry split by responsibility; each child says its own in one `//!` line.
 mod account_use;
 mod agent_calls;
@@ -53,7 +53,7 @@ mod persist;
 mod program;
 mod read;
 mod refresh;
-mod schedules;
+pub(crate) mod schedules; // `shown_as_stored`: one hidden-character check for every agent-written text of an owner card
 mod screen;
 mod seats;
 mod send;
@@ -559,7 +559,7 @@ impl Sessions {
             self.observe()?;
         }
         match request {
-            Request::AddMachine { alias, host, user, port, replace } => self.add_machine(alias, host, user, port, replace),
+            r @ (Request::AddMachine { .. } | Request::MachineSet { .. }) => self.machine_request(r),
             Request::ForgetMachine { .. } => Err("machine removal requires unlocked owner dispatch".into()),
             Request::MachineDetails { .. }
             | Request::MachineAliases
@@ -787,7 +787,7 @@ impl Sessions {
                 self.tree = Ok(next.clone());
                 Ok(Reply::Tree { tree: next })
             }
-            Request::Start { .. } | Request::StartAnyway { .. } | Request::StartOrWait { .. } => {
+            Request::Start { .. } | Request::StartAnyway { .. } | Request::StartOrWait { .. } | Request::MachineStart { .. } => {
                 Err("start requires launch preparation".into())
             }
             Request::MemoryWaitList | Request::MemoryWaitGo { .. } | Request::MemoryWaitCancel { .. } => {
@@ -889,11 +889,10 @@ impl Sessions {
                 // Seventh look: nor its answers to an agent's questions (Claude asks for the terminal's name and
                 // colours when it starts and xterm.js answers through this request): a device or mode report
                 // (`CSI ?` or `CSI >`), a DCS or an OSC string. No key sends one of these.
-                let report = text == "\x1b[I"
-                    || text == "\x1b[O"
-                    || ["\x1b[<", "\x1b[M", "\x1b[?", "\x1b[>", "\x1bP", "\x1b]"]
-                        .iter()
-                        .any(|start| text.starts_with(start));
+                let report = terminal_report(&text);
+                if report && self.report_held(&id, &text)? {
+                    return Ok(Reply::Ack);
+                }
                 // Look 11-17 v6r B6-S2-1: nor do they edit Claude's input box. A lead's terminal shown for a question
                 // sent its focus reports; marked as edited by hand, the box refused every worker's finish line and room
                 // notice (`Input::submit`), and the lead heard nothing until the user wrote to it.

@@ -387,6 +387,7 @@ fn acp_new_requests_owner_only() {
         // Ticket 358: sign-in and sign-out run the agent and change its login: never a session's or a remote's.
         json!({"op":"acp_agent_sign_in","name":"fake","method":"oauth","project":core.project}),
         json!({"op":"acp_agent_sign_in_state","attempt":"x"}),
+        json!({"op":"acp_agent_sign_in_state","attempt":"x","callback":"http://127.0.0.1:5000/?state=s&code=c"}),
         json!({"op":"acp_agent_sign_in_cancel","attempt":"x"}),
         json!({"op":"acp_agent_sign_out","name":"fake"}),
         // The test message runs the agent and spends its allowance.
@@ -1555,6 +1556,376 @@ fn acp_terminal_method_opens_a_tab_with_its_own_args() {
     }
 }
 
+// Antigravity: the pinned card's Google sign-in, its link gate and the pasted redirect
+
+const AGY: &str = "antigravity";
+const GOOGLE: &str = "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=c&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2F&scope=openid&state=st4te&code_challenge=x&code_challenge_method=S256";
+
+/// An Antigravity sign-in by Google, polled until `done`; gives the attempt and that state.
+fn google_sign_in(core: &Core, modes: &[&str], done: impl Fn(&Value) -> bool) -> (String, Value) {
+    approved_signin(core, AGY, modes);
+    let attempt = attempt_of(&sign_in(core, AGY, "oauth-personal"));
+    let state = sign_in_until(core, &attempt, done);
+    (attempt, state)
+}
+fn shown(state: &Value) -> bool {
+    !state["link"].is_null()
+}
+/// The redirect URL a browser on another device ends on, for the port in the shown link.
+fn redirect(state: &Value, query: &str) -> String {
+    let link = state["link"].as_str().unwrap();
+    let port = link
+        .split("127.0.0.1%3A")
+        .nth(1)
+        .unwrap()
+        .split("%2F")
+        .next()
+        .unwrap();
+    format!("http://127.0.0.1:{port}/?{query}")
+}
+fn paste(attempt: &str, url: &str) -> Value {
+    json!({"op":"acp_agent_sign_in_state","attempt":attempt,"callback":url})
+}
+fn got(core: &Core) -> String {
+    fs::read_to_string(core.home.join("antigravity.state.get")).unwrap_or_default()
+}
+fn check_folders_left(core: &Core) -> usize {
+    fs::read_dir(core.home.join("acp-check")).unwrap().count()
+}
+
+#[test]
+fn antigravity_sign_in_shows_the_google_link_and_a_pasted_redirect_finishes_it() {
+    let core = Core::new("agy-paste", "");
+    let (attempt, state) = google_sign_in(&core, &["methods:google", "callback"], shown);
+    let link = state["link"].as_str().unwrap();
+    assert!(
+        link.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"),
+        "{state}"
+    );
+    assert_eq!(
+        (&state["paste"], &state["phase"]),
+        (&json!(true), &json!("waiting")),
+        "{state}"
+    );
+    assert!(!core.home.join("antigravity.state").exists());
+    let url = redirect(&state, "state=st4te&code=4/0secret-code");
+    let reply = core.ok(paste(&attempt, &url));
+    assert!(
+        !reply.to_string().contains("secret-code"),
+        "the paste was echoed: {reply}"
+    );
+    let state = sign_in_until(&core, &attempt, ended);
+    assert_eq!(state["phase"], "signed_in", "{state}");
+    assert_eq!(
+        got(&core),
+        "GET /?state=st4te&code=4/0secret-code HTTP/1.1\n"
+    );
+    assert!(!state.to_string().contains("secret-code"), "{state}");
+    let log = fs::read_to_string(core.home.join("core.log")).unwrap();
+    assert!(!log.contains("secret-code"), "the paste was logged");
+    assert_eq!(
+        check_folders_left(&core),
+        0,
+        "the helper's folder was left behind"
+    );
+}
+
+#[test]
+fn a_link_that_is_not_googles_fails_the_attempt_and_leaves_no_agent_or_helper() {
+    let core = Core::new("agy-evil", "");
+    let evil = GOOGLE.replace("accounts.google.com", "accounts.google.com.evil.example");
+    for (n, mode) in [format!("browser:{evil}"), format!("stderr-link:{evil}")]
+        .iter()
+        .enumerate()
+    {
+        let (_, state) = google_sign_in(&core, &["methods:google", mode, "hold"], ended);
+        assert!(state["link"].is_null(), "{n}: {state}");
+        assert_eq!(
+            (&state["phase"], &state["reason"]),
+            (&json!("failed"), &json!("bad_link")),
+            "{n}: {state}"
+        );
+        wait_gone(pid_of(&core, AGY), "the agent outlived its bad link");
+        assert_eq!(
+            check_folders_left(&core),
+            0,
+            "{n}: the helper was left behind"
+        );
+    }
+    // A second link that differs from the one shown ends the attempt too.
+    let other = GOOGLE.replace("st4te", "other");
+    let both = [format!("browser:{GOOGLE}"), format!("stderr-link:{other}")];
+    let (_, state) = google_sign_in(
+        &core,
+        &["methods:google", &both[0], &both[1], "hold"],
+        ended,
+    );
+    assert_eq!(state["reason"], "bad_link", "{state}");
+    assert!(!core.home.join("antigravity.state").exists());
+}
+
+#[test]
+fn a_pasted_redirect_for_another_port_or_state_is_refused_and_nothing_is_sent() {
+    let core = Core::new("agy-refuse", "");
+    let (attempt, state) = google_sign_in(&core, &["methods:google", "callback"], shown);
+    let good = redirect(&state, "state=st4te&code=secret-code");
+    let port = good
+        .split(':')
+        .nth(2)
+        .unwrap()
+        .split('/')
+        .next()
+        .unwrap()
+        .to_string();
+    for bad in [
+        good.replace(&port, "1"),
+        good.replace("st4te", "other"),
+        good.replace("127.0.0.1", "localhost"),
+        format!("{good}&error=access_denied"),
+        "https://evil.example/?state=st4te&code=secret-code".to_string(),
+    ] {
+        let refused = core.err(paste(&attempt, &bad));
+        assert!(refused.contains("not the redirect URL"), "{refused}");
+        assert!(
+            !refused.contains("secret-code") && !refused.contains("127.0.0.1"),
+            "{refused}"
+        );
+    }
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(got(&core), "", "a refused paste reached the agent");
+    let state = sign_in_until(&core, &attempt, |_| true);
+    assert_eq!(state["phase"], "waiting", "{state}");
+    // A refusal does not spend the attempt's one paste.
+    core.ok(paste(&attempt, &good));
+    assert_eq!(sign_in_until(&core, &attempt, ended)["phase"], "signed_in");
+}
+
+#[test]
+fn a_second_paste_is_refused() {
+    let core = Core::new("agy-twice", "");
+    let (attempt, state) = google_sign_in(&core, &["methods:google", "callback", "hold"], shown);
+    let url = redirect(&state, "state=st4te&code=c1");
+    core.ok(paste(&attempt, &url));
+    assert!(
+        core.err(paste(&attempt, &url))
+            .contains("not the redirect URL")
+    );
+    home::wait_for(
+        "the redirect reached the agent",
+        Duration::from_secs(10),
+        || !got(&core).is_empty(),
+    );
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(got(&core).lines().count(), 1, "the redirect went out twice");
+    core.ok(json!({"op":"acp_agent_sign_in_cancel","attempt":attempt}));
+    assert_eq!(sign_in_until(&core, &attempt, ended)["phase"], "cancelled");
+    // An ended attempt takes none.
+    assert!(
+        core.err(paste(&attempt, &url))
+            .contains("not the redirect URL")
+    );
+}
+
+#[test]
+fn a_redirect_the_agent_does_not_take_ends_the_attempt_as_failed() {
+    let core = Core::new("agy-500", "");
+    let modes = ["methods:google", "callback", "refuse-get", "hold"];
+    let (attempt, state) = google_sign_in(&core, &modes, shown);
+    core.ok(paste(&attempt, &redirect(&state, "state=st4te&code=c1")));
+    let state = sign_in_until(&core, &attempt, ended);
+    assert_eq!(
+        (&state["phase"], &state["reason"]),
+        (&json!("failed"), &json!("code_rejected")),
+        "{state}"
+    );
+    wait_gone(pid_of(&core, AGY), "the agent outlived the failed delivery");
+    assert_eq!(got(&core).lines().count(), 1);
+    assert_eq!(check_folders_left(&core), 0);
+    assert!(!core.home.join("antigravity.state").exists());
+}
+
+#[test]
+fn cancel_and_timeout_remove_the_helper_and_the_agent_group() {
+    let link = format!("stderr-link:{GOOGLE}");
+    let core = Core::new("agy-cancel", "");
+    let (attempt, state) = google_sign_in(&core, &["methods:google", &link, "hold"], shown);
+    assert_eq!(state["link"], GOOGLE);
+    let folder = fs::read_dir(core.home.join("acp-check"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let helper = folder.join("sign-in-browser");
+    assert_eq!(
+        helper.metadata().unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    let pid = pid_of(&core, AGY);
+    assert!(alive(pid));
+    core.ok(json!({"op":"acp_agent_sign_in_cancel","attempt":attempt}));
+    assert_eq!(sign_in_until(&core, &attempt, ended)["phase"], "cancelled");
+    wait_gone(pid, "the agent outlived the cancel");
+    assert!(!helper.exists() && check_folders_left(&core) == 0);
+
+    let core = Core::with_env("agy-time", &[("NUNCHIRO_SIGNIN_TIMEOUT_MS", "1500")]);
+    let (_, state) = google_sign_in(&core, &["methods:google", &link, "hold"], ended);
+    assert_eq!(state["reason"], "timed_out", "{state}");
+    assert_eq!(state["link"], GOOGLE, "{state}");
+    wait_gone(pid_of(&core, AGY), "the agent outlived the timeout");
+    assert_eq!(check_folders_left(&core), 0);
+}
+
+#[test]
+fn other_agents_keep_the_generic_link_gate_and_offer_no_paste() {
+    let core = Core::new("agy-other", "");
+    let modes = [
+        "methods:google",
+        "link:https://acme.example/login?x=1",
+        "env",
+        "hold",
+    ];
+    approved_signin(&core, "sg", &modes);
+    let attempt = attempt_of(&sign_in(&core, "sg", "oauth-personal"));
+    let state = sign_in_until(&core, &attempt, shown);
+    assert_eq!(state["link"], "https://acme.example/login?x=1");
+    assert_eq!(state["paste"], false, "{state}");
+    assert!(
+        core.err(paste(&attempt, "http://127.0.0.1:5000/?state=st4te&code=c"))
+            .contains("not the redirect URL")
+    );
+    let env = fs::read_to_string(core.home.join("sg.state.env")).unwrap();
+    assert!(!env.contains("BROWSER="), "{env}");
+    core.ok(json!({"op":"acp_agent_sign_in_cancel","attempt":attempt}));
+    // Antigravity's own card never shows a link that is not Google's, also when the agent asks by elicitation.
+    let (_, state) = google_sign_in(
+        &core,
+        &["methods:google", "link:https://acme.example/login?x=1"],
+        ended,
+    );
+    assert!(state["link"].is_null(), "{state}");
+    assert_eq!(state["reason"], "bad_link", "{state}");
+}
+
+#[test]
+fn antigravity_runs_get_only_the_fixed_variables() {
+    let core = Core::new("agy-env", "");
+    let seen = |core: &Core| -> Vec<String> {
+        let text = fs::read_to_string(core.home.join("antigravity.state.env")).unwrap();
+        // Only the names a core could pass: macOS and its python3 add some of their own (CPATH, LC_CTYPE, ...).
+        let ours = [
+            "AGY_",
+            "ANTIGRAVITY_",
+            "BROWSER=",
+            "GEMINI_",
+            "PYTHONUNBUFFERED=",
+            "HOME=",
+            "PATH=",
+            "TMPDIR=",
+            "NUNCHIRO_",
+            "ACP_TEST_",
+        ];
+        text.lines()
+            .filter(|l| ours.iter().any(|name| l.starts_with(name)))
+            .map(String::from)
+            .collect()
+    };
+    let link = format!("stderr-link:{GOOGLE}");
+    let modes = [
+        "methods:google,apikey,term-login,agent",
+        "env",
+        &link,
+        "hold",
+    ];
+    // The CLI (any command that is not the runtime): only the helper, only at sign-in.
+    let entry = approved_signin(&core, AGY, &modes);
+    let check = check_of(&core, &entry);
+    let ids: Vec<_> = check["auth_methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].clone())
+        .collect();
+    assert_eq!(ids, ["oauth-personal", "terminal-login"], "{check}");
+    assert_eq!(seen(&core), Vec::<String>::new());
+    assert!(
+        core.err(json!({"op":"acp_agent_sign_in","name":AGY,"method":"gemini-api-key"}))
+            .contains("no longer reports")
+    );
+    let attempt = attempt_of(&sign_in(&core, AGY, "oauth-personal"));
+    sign_in_until(&core, &attempt, shown);
+    let env = seen(&core);
+    assert_eq!(env.len(), 1, "{env:?}");
+    assert!(
+        env[0].starts_with("BROWSER='") && env[0].ends_with("/sign-in-browser' %s"),
+        "{env:?}"
+    );
+    core.ok(json!({"op":"acp_agent_sign_in_cancel","attempt":attempt}));
+    sign_in_until(&core, &attempt, ended);
+    assert!(
+        !core.home.join("providers").exists(),
+        "the CLI got a profile folder"
+    );
+
+    // The runtime by its file name, with its harness beside it: the runtime's variables on every run.
+    let bin = core.project.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let fixture = entry["args"][0].as_str().unwrap();
+    for (name, text) in [
+        (
+            "agy_acp_server.par",
+            format!("#!/bin/sh\nexec /usr/bin/python3 {fixture} \"$@\"\n"),
+        ),
+        ("localharness_external", "#!/bin/sh\n".to_string()),
+    ] {
+        fs::write(bin.join(name), text).unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut runtime = entry.clone();
+    runtime["command"] = json!(bin.join("agy_acp_server.par"));
+    runtime["args"].as_array_mut().unwrap().remove(0);
+    core.ok(json!({"op":"acp_agent_add","entry":runtime}));
+    core.approve(AGY);
+    check_of(&core, &runtime);
+    let profile = core.home.join("providers/antigravity/profile");
+    let fixed = |browser: &str| {
+        vec![
+            "AGY_ACP_FORCE_FILE_STORAGE=1".to_string(),
+            format!(
+                "ANTIGRAVITY_HARNESS_PATH={}",
+                fs::canonicalize(bin.join("localharness_external"))
+                    .unwrap()
+                    .display()
+            ),
+            format!("BROWSER={browser}"),
+            format!("GEMINI_HOME={}", profile.display()),
+            "PYTHONUNBUFFERED=1".to_string(),
+        ]
+    };
+    assert_eq!(seen(&core), fixed("/usr/bin/true"));
+    let attempt = attempt_of(&sign_in(&core, AGY, "oauth-personal"));
+    sign_in_until(&core, &attempt, shown);
+    let env = seen(&core);
+    let helper = env[2].strip_prefix("BROWSER=").unwrap().to_string();
+    assert!(helper.ends_with("/sign-in-browser' %s"), "{env:?}");
+    assert_eq!(env, fixed(&helper));
+    let settings = profile.join("antigravity-acp/settings.json");
+    assert_eq!(
+        fs::read_to_string(&settings).unwrap(),
+        r#"{"auth":{"type":"oauth-personal"}}"#
+    );
+    assert_eq!(
+        settings.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        profile.metadata().unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    core.ok(json!({"op":"acp_agent_sign_in_cancel","attempt":attempt}));
+    sign_in_until(&core, &attempt, ended);
+}
+
 fn pid_of(core: &Core, name: &str) -> i32 {
     fs::read_to_string(core.home.join(format!("{name}.state.pid")))
         .unwrap()
@@ -1908,4 +2279,593 @@ fn acp_try_stores_the_version_cut_and_clean() {
     let version = turn["version"].as_str().unwrap();
     assert!(version.chars().count() <= 80, "{} chars", version.len());
     assert!(!version.chars().any(char::is_control), "{version:?}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Antigravity PR 2: managed runtime install, verification, removal, and sign-in model discovery
+
+fn rt_crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn rt_build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let offset = out.len() as u32;
+        let nb = name.as_bytes();
+        let crc = rt_crc32(data);
+        let len = data.len() as u32;
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(nb);
+        out.extend_from_slice(data);
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&0x031eu16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&(0o100755u32 << 16).to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(nb);
+    }
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+fn rt_sha256(bytes: &[u8]) -> String {
+    let out = std::process::Command::new("/usr/bin/shasum")
+        .args(["-a", "256"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            c.stdin.take().unwrap().write_all(bytes)?;
+            c.wait_with_output()
+        })
+        .unwrap();
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+fn fake_runtime_zip() -> (Vec<u8>, String, usize, usize) {
+    let fixture_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp/fake_runtime.py");
+    let server = fs::read(&fixture_path).unwrap();
+    let harness = b"#!/bin/sh\nexit 0\n".to_vec();
+    let zip = rt_build_zip(&[
+        ("agy_acp_server.par", &server),
+        ("localharness_external", &harness),
+    ]);
+    let hash = rt_sha256(&zip);
+    (zip, hash, server.len(), harness.len())
+}
+
+fn rt_serve(handler: impl Fn(&mut std::net::TcpStream) + Send + 'static) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                line.clear();
+            }
+            handler(&mut stream);
+        }
+    });
+    format!("http://127.0.0.1:{port}/")
+}
+
+fn rt_update_row(core: &Core) -> Value {
+    let rows = core.ok(json!({"op":"agent_update_state"}))["rows"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    rows.into_iter()
+        .find(|r| r["tool"] == "antigravity_runtime")
+        .unwrap_or(Value::Null)
+}
+
+fn rt_wait_row(core: &Core, what: &str, pred: impl Fn(&Value) -> bool) -> Value {
+    let began = Instant::now();
+    loop {
+        let row = rt_update_row(core);
+        if pred(&row) {
+            return row;
+        }
+        assert!(
+            began.elapsed() < Duration::from_secs(20),
+            "never: {what}: {row}"
+        );
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+fn rt_test_env(
+    origin: &str,
+    hash: &str,
+    zip_len: usize,
+    server_len: usize,
+    harness_len: usize,
+) -> String {
+    json!({
+        "asset": {
+            "origin": origin,
+            "path": "runtime.zip",
+            "sha256": hash,
+            "archive_bytes": zip_len,
+            "server_bytes": server_len,
+            "harness_bytes": harness_len,
+        }
+    })
+    .to_string()
+}
+
+#[test]
+fn install_writes_the_entry_and_never_grants() {
+    let (zip, hash, server_len, harness_len) = fake_runtime_zip();
+    let zip_len = zip.len();
+    let origin = rt_serve(move |stream| {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            zip.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&zip);
+    });
+    let cfg = rt_test_env(&origin, &hash, zip_len, server_len, harness_len);
+    let core = Core::with_env("agy-inst", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
+    // Pre-populate an entry with a custom display name to confirm display is preserved.
+    core.ok(json!({
+        "op": "acp_agent_add",
+        "entry": {"name": AGY, "command": "/usr/bin/true", "args": [], "env": [], "display": "My AGY"}
+    }));
+    core.approve(AGY);
+
+    let before = rt_update_row(&core);
+    assert_eq!(before["size_bytes"], zip_len, "{before}");
+    assert!(before["installed"].is_null(), "{before}");
+
+    core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
+    let done = rt_wait_row(&core, "runtime installed", |r| {
+        r["run"].is_null() && r["installed"] == "1.4.1"
+    });
+    let expected_cmd = fs::canonicalize(&core.home)
+        .unwrap()
+        .join("providers/antigravity/runtime")
+        .join(&hash)
+        .join("agy_acp_server.par")
+        .display()
+        .to_string();
+    assert_eq!(done["path"], expected_cmd, "{done}");
+
+    // Activated in agents.toml, display preserved, and NEVER granted (needs approval again).
+    let row = acp_row(&core, AGY);
+    assert_eq!(row["command"], expected_cmd, "{row}");
+    assert_eq!(row["display"], "My AGY", "{row}");
+    assert_eq!(row["state"], "changed", "{row}");
+    assert!(
+        core.start(AGY)["Err"].is_string(),
+        "unapproved runtime must not start"
+    );
+
+    // Record permissions and staging cleanup.
+    let rec = core
+        .home
+        .join("providers/antigravity/runtime")
+        .join(&hash)
+        .join(".install-complete.json");
+    assert_eq!(rec.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    let staging: Vec<_> = fs::read_dir(core.home.join("providers/antigravity/runtime"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".install-"))
+        .collect();
+    assert!(staging.is_empty(), "leftover staging: {staging:?}");
+
+    // Approve and verify check succeeds (runtime speaks ACP v1 and asks for Google sign-in).
+    core.approve(AGY);
+    let check = check_of(
+        &core,
+        &json!({"name": AGY, "command": expected_cmd, "args": [], "env": []}),
+    );
+    assert!(check["acp_v1_ms"].is_number(), "{check}");
+    assert_eq!(check["signed_in"], false, "{check}");
+    assert_eq!(check["can_logout"], true, "{check}");
+}
+
+#[test]
+fn a_failed_install_leaves_the_old_entry_and_runtime_untouched() {
+    let (zip, hash, server_len, harness_len) = fake_runtime_zip();
+    let zip_len = zip.len();
+    let origin = rt_serve(move |stream| {
+        let head =
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let _ = stream.write_all(head.as_bytes());
+    });
+    let cfg = rt_test_env(&origin, &hash, zip_len, server_len, harness_len);
+    let core = Core::with_env("agy-fail", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
+    let old_entry = core.fake(AGY, &[], &[]);
+    core.ok(json!({"op": "acp_agent_add", "entry": old_entry}));
+    core.approve(AGY);
+    let old_rt_dir = core
+        .home
+        .join("providers/antigravity/runtime")
+        .join("a".repeat(64));
+    fs::create_dir_all(&old_rt_dir).unwrap();
+    fs::write(old_rt_dir.join("sentinel"), b"keep").unwrap();
+
+    core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
+    let failed = rt_wait_row(&core, "runtime failed", |r| r["run"]["phase"] == "failed");
+    assert!(
+        !failed["run"]["text"].as_str().unwrap_or("").is_empty(),
+        "{failed}"
+    );
+
+    let row = acp_row(&core, AGY);
+    assert_eq!(row["command"], old_entry["command"], "{row}");
+    assert_eq!(row["state"], "approved", "{row}");
+    assert_eq!(fs::read(old_rt_dir.join("sentinel")).unwrap(), b"keep");
+}
+
+#[test]
+fn cancel_and_core_stop_kill_download_and_remove_staging() {
+    let origin = rt_serve(|stream| {
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 500000\r\nConnection: close\r\n\r\n");
+        let _ = stream.write_all(b"chunk");
+        let _ = stream.flush();
+        thread::sleep(Duration::from_secs(30));
+    });
+    let cfg = rt_test_env(&origin, &"d".repeat(64), 500_000, 100, 100);
+
+    // Part A: explicit cancel
+    let core = Core::with_env("agy-canc", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
+    core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
+    rt_wait_row(&core, "running", |r| {
+        r["run"]["phase"] == "running" && r["run"]["total_bytes"] == 500_000
+    });
+    core.ok(json!({"op": "agent_update_cancel", "tool": "antigravity_runtime"}));
+    rt_wait_row(&core, "cancelled", |r| r["run"].is_null());
+    let rt_dir = core.home.join("providers/antigravity/runtime");
+    assert!(
+        !rt_dir.exists() || fs::read_dir(&rt_dir).unwrap().next().is_none(),
+        "staging remained after cancel"
+    );
+
+    // Part B: core stop cleans staging
+    core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
+    rt_wait_row(&core, "running before stop", |r| {
+        r["run"]["phase"] == "running"
+    });
+    core.raw(json!({"op": "stop"}));
+    let began = Instant::now();
+    loop {
+        let empty = !rt_dir.exists() || fs::read_dir(&rt_dir).unwrap().next().is_none();
+        if empty {
+            break;
+        }
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "staging remained after core stop"
+        );
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+#[test]
+fn a_second_install_while_one_runs_is_refused() {
+    let origin = rt_serve(|stream| {
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 500000\r\nConnection: close\r\n\r\n");
+        let _ = stream.write_all(b"chunk");
+        let _ = stream.flush();
+        thread::sleep(Duration::from_secs(30));
+    });
+    let cfg = rt_test_env(&origin, &"e".repeat(64), 500_000, 100, 100);
+    let core = Core::with_env("agy-dup", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
+    core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
+    rt_wait_row(&core, "running", |r| r["run"]["phase"] == "running");
+    let err = core.err(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
+    assert!(err.contains("already running"), "{err}");
+    core.ok(json!({"op": "agent_update_cancel", "tool": "antigravity_runtime"}));
+    rt_wait_row(&core, "cancelled", |r| r["run"].is_null());
+}
+
+#[test]
+fn a_changed_or_missing_runtime_file_is_refused_across_all_entry_points() {
+    let (zip, hash, server_len, harness_len) = fake_runtime_zip();
+    let zip_len = zip.len();
+    let origin = rt_serve(move |stream| {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            zip.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&zip);
+    });
+    let cfg = rt_test_env(&origin, &hash, zip_len, server_len, harness_len);
+    let core = Core::with_env("agy-tamp", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
+    core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
+    let done = rt_wait_row(&core, "installed", |r| {
+        r["run"].is_null() && r["installed"] == "1.4.1"
+    });
+    core.approve(AGY);
+    let cmd = done["path"].as_str().unwrap().to_string();
+
+    // Tamper harness size -> every entry point refuses with "reinstall the Antigravity runtime".
+    let harness = core
+        .home
+        .join("providers/antigravity/runtime")
+        .join(&hash)
+        .join("localharness_external");
+    fs::write(&harness, b"tampered").unwrap();
+
+    let check = check_of(
+        &core,
+        &json!({"name": AGY, "command": cmd, "args": [], "env": []}),
+    );
+    assert!(
+        check["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("reinstall the Antigravity runtime"),
+        "{check}"
+    );
+    assert!(
+        core.err(json!({"op": "acp_agent_sign_in", "name": AGY, "method": "oauth-personal"}))
+            .contains("reinstall the Antigravity runtime")
+    );
+    assert!(
+        core.err(json!({"op": "acp_agent_sign_out", "name": AGY}))
+            .contains("reinstall the Antigravity runtime")
+    );
+    let try_reply = core.ok(json!({"op": "acp_agent_try", "name": AGY}));
+    assert!(
+        try_reply["turn"]["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("reinstall the Antigravity runtime"),
+        "{try_reply}"
+    );
+    assert!(
+        core.start(AGY)["Err"]
+            .as_str()
+            .unwrap_or("")
+            .contains("reinstall the Antigravity runtime")
+    );
+    // Listing skips `--version` on the tampered runtime.
+    let row = acp_row(&core, AGY);
+    assert!(row["version"].is_null(), "{row}");
+}
+
+#[test]
+fn removing_the_entry_removes_the_runtime_keeps_the_profile_and_is_refused_while_in_use() {
+    let (zip, hash, server_len, harness_len) = fake_runtime_zip();
+    let zip_len = zip.len();
+    let req_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let req_count_c = req_count.clone();
+    let origin = rt_serve(move |stream| {
+        let n = req_count_c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if n == 0 {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                zip.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&zip);
+        } else {
+            // Second install request stalls so we can test refusal while an install is live.
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                zip.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&zip[..10]);
+            let _ = stream.flush();
+            thread::sleep(Duration::from_secs(30));
+        }
+    });
+    let cfg = rt_test_env(&origin, &hash, zip_len, server_len, harness_len);
+    let core = Core::with_env("agy-rm", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
+    core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
+    rt_wait_row(&core, "installed", |r| {
+        r["run"].is_null() && r["installed"] == "1.4.1"
+    });
+    core.approve(AGY);
+
+    let profile_dir = core.home.join("providers/antigravity/profile");
+    fs::create_dir_all(&profile_dir).unwrap();
+    fs::write(profile_dir.join("signed-in"), b"").unwrap();
+    let profile_marker = profile_dir.join("keep.txt");
+    fs::write(&profile_marker, b"signed-in-profile").unwrap();
+    let rt_dir = core.home.join("providers/antigravity/runtime");
+    assert!(rt_dir.exists());
+    let remove_req = json!({"op": "acp_agent_add", "entry": {"name": AGY, "command": "", "args": [], "env": []}});
+
+    // 1. Refused while an Antigravity session is running.
+    let sid = core.start(AGY)["Ok"]["session"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let began = Instant::now();
+    while core.session(&sid)["model"].is_null() {
+        assert!(began.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(30));
+    }
+    assert!(
+        core.err(remove_req.clone())
+            .contains("stop running Antigravity sessions"),
+        "must refuse remove while session runs"
+    );
+    assert!(rt_dir.exists());
+    core.ok(json!({"op": "close", "id": sid}));
+    let began = Instant::now();
+    while core.session(&sid)["state"] == "running" {
+        assert!(began.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(30));
+    }
+
+    // 2. Refused while a sign-in is live.
+    let hold_flag = profile_dir.join("hold-auth");
+    fs::write(&hold_flag, b"").unwrap();
+    let attempt = attempt_of(&sign_in(&core, AGY, "oauth-personal"));
+    sign_in_until(&core, &attempt, |s| s["phase"] == "waiting");
+    assert!(
+        core.err(remove_req.clone())
+            .contains("finish or cancel Antigravity sign-in"),
+        "must refuse remove while sign-in is live"
+    );
+    assert!(rt_dir.exists());
+    core.ok(json!({"op": "acp_agent_sign_in_cancel", "attempt": attempt}));
+    sign_in_until(&core, &attempt, ended);
+    let _ = fs::remove_file(&hold_flag);
+
+    // 3. Refused while a runtime install is live.
+    core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
+    rt_wait_row(&core, "reinstall running", |r| {
+        r["run"]["phase"] == "running"
+    });
+    assert!(
+        core.err(remove_req.clone())
+            .contains("cancel the Antigravity runtime install"),
+        "must refuse remove while install runs"
+    );
+    assert!(rt_dir.exists());
+    core.ok(json!({"op": "agent_update_cancel", "tool": "antigravity_runtime"}));
+    rt_wait_row(&core, "reinstall cancelled", |r| r["run"].is_null());
+
+    // 4. Succeeds once idle: deletes runtime/ and keeps profile/.
+    core.ok(remove_req);
+    assert!(!rt_dir.exists(), "runtime folder must be deleted on remove");
+    assert_eq!(
+        fs::read(&profile_marker).unwrap(),
+        b"signed-in-profile",
+        "profile must stay on remove"
+    );
+}
+
+#[test]
+fn removing_antigravity_keeps_runtime_while_another_entry_uses_it() {
+    let (zip, hash, server_len, harness_len) = fake_runtime_zip();
+    let zip_len = zip.len();
+    let origin = rt_serve(move |stream| {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            zip.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&zip);
+    });
+    let cfg = rt_test_env(&origin, &hash, zip_len, server_len, harness_len);
+    let core = Core::with_env("agy-shr", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
+    core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
+    rt_wait_row(&core, "installed", |r| {
+        r["run"].is_null() && r["installed"] == "1.4.1"
+    });
+    let agy_cmd = acp_row(&core, AGY)["command"].as_str().unwrap().to_string();
+    let rt_dir = core.home.join("providers/antigravity/runtime");
+    assert!(rt_dir.exists());
+
+    // Add a second ACP entry pointing into the same managed runtime directory.
+    core.ok(json!({
+        "op": "acp_agent_add",
+        "entry": {"name": "agy_copy", "command": agy_cmd, "args": [], "env": []}
+    }));
+
+    // Removing antigravity must NOT delete the runtime while agy_copy still points inside it.
+    core.ok(json!({
+        "op": "acp_agent_add",
+        "entry": {"name": AGY, "command": "", "args": [], "env": []}
+    }));
+    assert!(
+        rt_dir.exists(),
+        "runtime must stay while another entry still references it"
+    );
+
+    // Removing the last remaining entry pointing into the runtime cleans it up.
+    core.ok(json!({
+        "op": "acp_agent_add",
+        "entry": {"name": "agy_copy", "command": "", "args": [], "env": []}
+    }));
+    assert!(
+        !rt_dir.exists(),
+        "runtime must be deleted once no entry references it"
+    );
+}
+
+#[test]
+fn sign_in_stores_the_models_and_thinking_levels() {
+    let core = Core::new("sg-mod", "");
+    approved_signin(&core, "sg", &["methods:agent", "models"]);
+    let before = acp_row(&core, "sg");
+    assert_eq!(before["models"].as_array().unwrap().len(), 0, "{before}");
+    assert_eq!(before["efforts"].as_array().unwrap().len(), 0, "{before}");
+
+    let attempt = attempt_of(&sign_in(&core, "sg", "oauth"));
+    let state = sign_in_until(&core, &attempt, ended);
+    assert_eq!(state["phase"], "signed_in", "{state}");
+
+    // Without starting any session, models and thinking levels are already stored and listed.
+    let after = acp_row(&core, "sg");
+    let models: Vec<_> = after["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["value"].as_str().unwrap())
+        .collect();
+    let efforts: Vec<_> = after["efforts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(models, ["gemini-2.5-pro", "gemini-2.5-flash"], "{after}");
+    assert_eq!(efforts, ["low", "medium", "high"], "{after}");
 }

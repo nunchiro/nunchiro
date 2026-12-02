@@ -4,17 +4,19 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
 
+import { allPageIds, goPage } from './settings-nav';
+
 const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
-const go = (app: Page, id: string) => nav(app).locator(`button[data-page="${id}"]`).click();
+const go = goPage;
 
 test('frame_1043: summary line under the title, none on a page without one', async ({ app }) => {
   await openWindow(app);
   await openSettings(app);
   await go(app, 'appearance');
-  const sum = app.locator('.settings header.phd .ssum');
+  const sum = app.locator('.settings button.sfoldhd[aria-current="page"] .ssum');
   // Look v35 c S3-5: the mockup's summary names the chat text size, not the tab text.
   await expect(sum).toHaveText(/^Theme Nunchiro (Light|Dark) \(follows the system\) · Rows 32 px · Chat text 14\.5 px$/);
-  expect(await app.locator('.settings header.phd h1').evaluate((e) => getComputedStyle(e).fontSize)).toBe('26px');
+  expect(await app.locator('.settings h1').evaluate((e) => getComputedStyle(e).fontSize)).toBe('26px');
   // A value change shows at once.
   await app.locator('[data-row="type.chatSize"] input').fill('16');
   await app.locator('[data-row="type.chatSize"] input').blur();
@@ -26,9 +28,9 @@ test('frame_1043: every Settings page shows a summary line under its title', asy
   test.setTimeout(90_000);
   await openWindow(app);
   await openSettings(app);
-  const ids = await nav(app).locator('button[data-page]').evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.page!));
+  const ids = await allPageIds(app);
   expect(ids.length).toBeGreaterThanOrEqual(21);
-  const sum = app.locator('.settings header.phd .ssum');
+  const sum = app.locator('.settings button.sfoldhd[aria-current="page"] .ssum');
   for (const id of ids) {
     await go(app, id);
     await expect(app.locator(`#snav-${id}`)).toHaveAttribute('aria-current', 'page');
@@ -40,8 +42,8 @@ test('frame_1043: every Settings page shows a summary line under its title', asy
 test('frame_1043: page tiles are coloured, never the your-turn, broken or working hue; chosen segment is raised', async ({ app }) => {
   await openWindow(app);
   await openSettings(app);
-  const tiles = await nav(app).locator('button[data-page] .nico').evaluateAll((all) => all.map((e) => getComputedStyle(e).backgroundColor));
-  expect(tiles.length).toBeGreaterThan(10);
+  const tiles = await nav(app).locator('button[data-section] .nico').evaluateAll((all) => all.map((e) => getComputedStyle(e).backgroundColor));
+  expect(tiles.length).toBe(5);
   const banned = await app.evaluate(() => ['--you', '--bad', '--run'].map((v) => {
     const d = document.createElement('i');
     d.style.color = `var(${v})`;
@@ -68,30 +70,15 @@ test('frame_1043: page tiles are coloured, never the your-turn, broken or workin
   expect(s.sh).not.toBe('none');
 });
 
-// Look v35 c S3-5: group headings in sentence case, as the mockup ("Agents & sessions", "Git & worktrees").
-test('frame_1043: nav group headings are sentence case', async ({ app }) => {
-  await openWindow(app);
-  await openSettings(app);
-  await expect(nav(app).locator('.sgrp h3')).toHaveText(['Interface', 'Agents & sessions', 'Git & worktrees', 'Remote hosts', 'Privacy & permissions', 'Advanced']);
-});
-
 // Review w111 M2: a page that reads its values first keeps the summary line's place, so its body does not move down when
 // the values arrive. Samples the body's top on every frame from the click until the line is filled.
 test("frame_1043: the body does not move when a page's summary arrives", async ({ app }) => {
   test.setTimeout(90_000);
   await openWindow(app);
   await openSettings(app);
-  const sum = app.locator('.settings header.phd .ssum');
-  // The rule itself: an empty line (a page still reading) is as tall as a filled one.
+  const sum = app.locator('.settings button.sfoldhd[aria-current="page"] .ssum');
+  // Phase 3: the summary is on the fold's own line, a row of fixed height, so only the body's top is sampled.
   await go(app, 'general');
-  const heights = await sum.evaluate((e) => {
-    const empty = e.cloneNode() as HTMLElement;
-    e.after(empty);
-    const h = [e.getBoundingClientRect().height, empty.getBoundingClientRect().height];
-    empty.remove();
-    return h;
-  });
-  expect(heights[1]).toBe(heights[0]);
   for (const id of ['team', 'notes', 'extensions', 'git', 'machines', 'browser', 'libraries', 'history', 'providers']) {
     await go(app, 'general');
     await expect(sum).toHaveText(/\S/);
@@ -101,8 +88,8 @@ test("frame_1043: the body does not move when a page's summary arrives", async (
       // Each frame: the title shown and the body's top; only the new page's frames count (a description of another length moves it).
       w.__stop = false;
       const tick = () => {
-        const b = document.querySelector('.settings .sbody');
-        if (b) w.__tops.push([document.querySelector('.settings header.phd h1')?.textContent ?? '', Math.round(b.getBoundingClientRect().top)]);
+        const b = document.querySelector('.settings .spage > .sbody');
+        if (b) w.__tops.push([document.querySelector('.settings button.sfoldhd[aria-current="page"] .sfoldtt')?.textContent ?? '', Math.round(b.getBoundingClientRect().top)]);
         if (!w.__stop) requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
@@ -110,7 +97,7 @@ test("frame_1043: the body does not move when a page's summary arrives", async (
     await go(app, id);
     await expect(sum, id).toHaveText(/\S/, { timeout: 15_000 });
     await app.waitForTimeout(100);
-    const title = await app.locator('.settings header.phd h1').textContent();
+    const title = await app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt').textContent();
     const all = await app.evaluate(() => ((window as unknown as { __stop: boolean }).__stop = true, (window as unknown as { __tops: [string, number][] }).__tops));
     const tops = all.filter(([h]) => h === title).map(([, top]) => top);
     expect(tops.length, id).toBeGreaterThan(0);
@@ -123,7 +110,7 @@ test("frame_1043: Skills & hooks summary counts the page's switches", async ({ a
   await openWindow(app);
   await openSettings(app);
   await go(app, 'extensions');
-  const sum = app.locator('.settings header.phd .ssum');
+  const sum = app.locator('.settings button.sfoldhd[aria-current="page"] .ssum');
   const count = () => app.locator('.settings .sbody input[role="switch"]').evaluateAll((all) => [all.filter((e) => (e as HTMLInputElement).checked).length, all.length]);
   await expect(sum).toContainText('Turned on');
   const [on, all] = await count();

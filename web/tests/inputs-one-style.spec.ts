@@ -13,6 +13,7 @@ import { openSettings } from './settings-modal';
 import { icon } from './d5b';
 import { cardOf, seed } from './fixtures/board/coord';
 import { fakes, gitRepo, PERMISSION, show } from './decision-rows-seed';
+import { goPage } from './settings-nav';
 
 const SCHEMES = ['dark', 'light'] as const;
 
@@ -94,8 +95,8 @@ async function settingsPages(app: Page, found: string[]) {
   const want = await reference(app);
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
   for (const id of [...BUILTIN_PAGES, 'extensions']) {
-    await nav.locator(`button[data-page="${id}"]`).click();
-    await expect(app.locator('.spage h1').first()).toBeVisible();
+    await goPage(nav.page(), id);
+    await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toBeVisible();
     // Closed folds hold inputs too (Terminal > Look > Advanced): open every one.
     await app.evaluate(() => document.querySelectorAll('.sbody details').forEach((d) => ((d as HTMLDetailsElement).open = true)));
     if (id === 'extensions') await expect(app.locator('form.ext-add input').first()).toBeVisible(); // the MCP form

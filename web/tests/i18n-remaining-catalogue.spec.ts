@@ -94,7 +94,7 @@ const LATER_KEYS = new Set([
   'settings.accounts.cleanClaude', 'settings.accounts.cleanCodex', // a380f8d0 (ticket 391): a new account starts clean, per agent
 ]);
 // rc2b-fb 58084cbc (V2.5-41): the Keyboard page's command names, under this slice's settings.keys. prefix.
-const later = (k: string) => LATER_KEYS.has(k) || /^settings\.(keys\.cmd|err|kit)\./.test(k) || /^agents\.new\./.test(k); // err, kit: tickets 311, 312; agents.new: ticket 223
+const later = (k: string) => LATER_KEYS.has(k) || /^settings\.(keys\.cmd|err|kit|shell)\./.test(k) || /^agents\.new\./.test(k); // err, kit: tickets 311, 312; shell: the five-section Settings rail; agents.new: ticket 223
 const NEW = Object.keys(EN).filter((k) => (/^(chrome|agents|firstrun|problem)\./.test(k) || /^settings\.[a-z]+\./.test(k)) && !LATER.test(k) && !later(k));
 // The keys v2-14a and v2-14b added (the catalogue on main before this slice).
 const BEFORE_KEYS = [

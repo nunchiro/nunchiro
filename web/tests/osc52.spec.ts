@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import { STORE_VERSION } from '../src/settings';
 import { expect, grantClipboard, openWindow, test, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 // Waits until the window is attached (so the write is live output, not a replay), then writes.
 const after = (seq: string) => `until [ -f attached ]; do sleep 0.05; done; printf '${seq}'; exec cat`;
@@ -167,7 +168,7 @@ test('copy on select: off copies nothing, on puts a drag selection on the clipbo
 
   await app.keyboard.press('Meta+Comma');
   // needs 149/150 (309459ab): Settings opens on General; needs 192 (ticket 250): Copy on select lives on Terminal.
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Terminal', exact: true }).click();
+  await goPage(app, 'Terminal');
   await app.getByRole('switch', { name: 'Copy on select' }).check();
   await app.keyboard.press('Escape'); // Settings is a modal (v25f): close it before the session tab
   await app.getByRole('tab', { name: /copier/ }).click();

@@ -38,7 +38,7 @@
   width: var(--dot);
   height: var(--dot);
   border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px var(--light-done);
+  box-shadow: var(--ring-done);
 }
 .tree .row.head > button.dbar:is(:hover, [aria-expanded='true']) {
   background: var(--tint-2);

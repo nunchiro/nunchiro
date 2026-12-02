@@ -5,7 +5,7 @@ import { expect, openWindow, test } from './fixtures';
 
 const openSettings = async (app: Page) => {
   await app.keyboard.press('Meta+Comma');
-  await expect(app.locator('.sbody')).toBeVisible();
+  await expect(app.locator('.spage > .sbody')).toBeVisible();
 };
 
 /** Every element above the settings pane, with its scroll offset and on-screen top: a 4 px shift shows in one of them. */
@@ -23,12 +23,12 @@ test('settings-no-window-shift: scrolling Settings to the bottom shifts no eleme
   await openWindow(app);
   await openSettings(app);
   const before = await offsets(app);
-  const pane = (await app.locator('.sbody').boundingBox())!;
+  const pane = (await app.locator('.spage > .sbody').boundingBox())!;
   await app.mouse.move(pane.x + pane.width / 2, pane.y + pane.height / 2);
   for (let i = 0; i < 12; i++) await app.mouse.wheel(0, 600);
-  await expect.poll(() => app.locator('.sbody').evaluate((e) => Math.round(e.scrollTop + e.clientHeight) >= e.scrollHeight - 1)).toBe(true);
+  await expect.poll(() => app.locator('.spage > .sbody').evaluate((e) => Math.round(e.scrollTop + e.clientHeight) >= e.scrollHeight - 1)).toBe(true);
   // Tab through to the last control too: focus moving to the end must not scroll an ancestor either.
-  await app.locator('.sbody').evaluate((e) => [...e.querySelectorAll<HTMLElement>('input, button, select')].at(-1)?.focus());
+  await app.locator('.spage > .sbody').evaluate((e) => [...e.querySelectorAll<HTMLElement>('input, button, select')].at(-1)?.focus());
   expect(await offsets(app)).toEqual(before);
 });
 

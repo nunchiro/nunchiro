@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const HOOK = `const net = require('net'), fs = require('fs'), path = require('path'); const [h, id, event] = process.argv.slice(1);
 const s = net.connect(path.join(h, 'core.sock')); let b = '';
@@ -69,7 +70,7 @@ test('chat_width_setting_survives_reload: the bar sets --chat-w and reload keeps
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click(); // v25-fix-settings: Settings opens on General
+  await goPage(app, 'Appearance'); // v25-fix-settings: Settings opens on General
   const bar = app.getByRole('spinbutton', { name: 'Chat width' }) /* needs 192 (ticket 250 r3): a stepper */;
   await expect(bar).toHaveValue('100');
   await bar.fill('140');

@@ -11,6 +11,7 @@ import { mates, openSeat, openTeam, owner, tokenClaude, tokenOf } from './leader
 import { closeSettings, openSettings } from './settings-modal';
 import { add, listed, openWidget, row, stored } from './schedules-seed';
 import { cardsInThisFile } from './digest-cards';
+import { goPage } from './settings-nav';
 
 cardsInThisFile(test);
 
@@ -650,7 +651,7 @@ for (const lang of ['en', 'ko', 'ja', 'es', 'fr', 'pt', 'zh-Hans', 'zh-Hant'])
     await openWindow(app);
     if (lang !== 'en') {
       await openSettings(app);
-      await app.locator('.settings > nav button[data-page="general"]').click();
+      await goPage(app, 'general');
       await app.locator('[data-setting="language"]').selectOption(lang);
       await app.locator('.ovl .ovl-x').click();
       await expect(app.locator('.ovl')).toHaveCount(0);
@@ -711,16 +712,17 @@ test('schedule_settings_gone: Settings has no Schedules page; its search for "sc
   await openWindow(app);
   await openSettings(app);
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
-  await expect(nav.getByRole('button', { name: 'Team', exact: true })).toBeVisible();
-  await expect(nav.getByRole('button', { name: 'Schedules', exact: true })).toHaveCount(0);
-  await expect(app.locator('.settings > nav button[data-page="schedule"]')).toHaveCount(0);
+  await goPage(app, 'team');
+  await expect(app.locator('#snav-team')).toBeVisible();
+  await expect(app.locator('.settings .sfoldhd').filter({ hasText: 'Schedules' })).toHaveCount(0);
+  await expect(app.locator('#snav-schedule')).toHaveCount(0);
   // The search: one result, which closes Settings and opens the widget.
   const search = nav.getByRole('searchbox', { name: 'Search settings' });
   await search.fill('schedule');
   const results = nav.getByRole('list', { name: 'Matching settings' });
   await expect(results.getByRole('button')).toHaveCount(1);
   await expect(results.getByRole('button')).toHaveText('Schedules · Open the widget');
-  await expect(app.locator('.settings').getByRole('status')).toHaveCount(0); // not "no setting matches"
+  await expect(app.locator('.settings .sempty')).toHaveCount(0); // not "no setting matches"
   await results.getByRole('button').click();
   await expect(app.getByRole('dialog', { name: 'Settings' })).toBeHidden();
   const widget = app.locator('.sbar[data-widget="schedules"] .schedv');
@@ -753,7 +755,7 @@ test('schedule_settings_gone: Settings has no Schedules page; its search for "sc
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await openSettings(app);
-  await expect(app.locator('.settings > nav button[data-page="general"]')).toHaveAttribute('aria-current', 'page');
+  await expect(app.locator('#snav-general')).toHaveAttribute('aria-current', 'page');
   await closeSettings(app);
 });
 

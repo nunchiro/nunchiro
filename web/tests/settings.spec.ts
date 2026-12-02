@@ -3,12 +3,11 @@ import { DEFAULTS, load, parse } from '../src/settings';
 import { expect, openWindow, test, stripOnTop } from './fixtures';
 import { openQuiet } from './tree-seed';
 import { harness } from './theme-harness';
-import { BUILTIN_BUTTONS, BUILTIN_TITLES, groupsOf } from './settings-nav';
+import { goPage } from './settings-nav';
 import { openSettings } from './settings-modal';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
-const page = (app: Page, name: string) => app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name, exact: true }); // needs 192 (ticket 250): Terminal / Terminal History
 // needs 192 (ticket 250): the final draft's pages in 7 groups; the built-in list lives in tests/settings-nav.ts.
 
 const heights = (page: Page) =>
@@ -34,12 +33,12 @@ test('density, tab font, waiting strip and theme persist across a reload', async
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click(); // the visible control: an early chord can be dropped (ticket 106)
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click(); // v25-fix-settings: Settings opens on General
+  await goPage(app, 'Appearance'); // v25-fix-settings: Settings opens on General
   await app.getByRole('spinbutton', { name: 'Row height' }).fill('24'); // D-20261108-07: the Density presets are gone; 24 px is compact's height (design book) // comfortable is the default (STYLE 2026-10-28)
   await app.getByRole('spinbutton', { name: 'Tab font size' }).fill('13'); // ticket 162: a number field with steppers
-  await page(app, 'Notifications').click();
+  await goPage(app, 'Notifications');
   await app.getByRole('radio', { name: /No answer strip/ }).check();
-  await page(app, 'Appearance').click();
+  await goPage(app, 'Appearance');
   await app.getByRole('radio', { name: 'One theme' }).check();
   await app.getByRole('button', { name: 'Nunchiro Dark', exact: true }).press('Enter'); // ticket 162: a click previews, Enter keeps
   await app.reload();
@@ -67,7 +66,7 @@ test('a broken settings store falls back to defaults field by field', async ({ a
   await expect(app.locator('#waiting-strip')).toHaveAttribute('data-mode', 'off');
   // The malformed prefix (a string, not a list) is dropped: Settings > Keys shows the default pair again.
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await expect(app.locator('[data-command="prefix"] .kcell')).toHaveText(/^⌃\.\s*or\s*⌃␣$/); // ticket 318: the prefix has its own card above the list
   // The rejected original is kept, byte for byte, before defaults are written over it.
   expect(JSON.parse((await app.evaluate(() => localStorage.getItem('nunchiro.settings.v1.bak')))!)).toMatchObject({ density: 'huge', tabFont: '13' });
@@ -95,40 +94,36 @@ test('a rejected field whose backup cannot be written keeps the rest of the stor
   }
 });
 
-test('nine pages: the nav shows one page at a time, is keyboard-operable and marks the current page', async ({ app, core }) => {
+test('five sections: the rail shows one section at a time, is keyboard-operable and marks the current one', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
-  // The built-in pages in final order; a registered feature page may only follow its group's built-in pages.
-  await expect(nav.locator(BUILTIN_BUTTONS)).toHaveText(BUILTIN_TITLES);
-  expect((await groupsOf(nav)).filter((g) => !g.after)).toEqual([]);
-  // needs 192 (ticket 250): every nav button is a page (no Hints entry; hints end the Keyboard page).
-  await expect(nav.getByRole('button')).toHaveCount(await nav.locator('button[data-page]').count());
-  await expect(page(app, 'General')).toHaveAttribute('aria-current', 'page');
+  await expect(nav.locator('button[data-section]')).toHaveText([/^General/, /^Accounts & Models/, /^Machines/, /^Safety & Trust/, /^Appearance/]);
+  await expect(nav.getByRole('button')).toHaveCount(5 + (await nav.locator('.smatch').count()));
   const region = app.getByRole('region', { name: 'Settings' });
-  await expect(region.getByRole('heading', { level: 1 })).toHaveText(/^General/); // needs 192 (ticket 250): the page title is the h1
-  await expect(region.locator('.sbody > section')).toHaveCount(4); // Language, Window and agents, ticket 375's Editor, then m5 F3's What comes to you
-  // Arrow keys move along the nav; Enter opens the page and focus lands on its heading.
-  await page(app, 'General').focus();
-  for (let i = 0; i < 5; i++) await app.keyboard.press('ArrowDown'); // General, Onboarding (ticket 305, the general group's registered page), Appearance, Terminal, Layout, Notifications
-  await expect(page(app, 'Notifications')).toBeFocused();
+  await expect(nav.locator('button[data-section="general"]')).toHaveAttribute('aria-current', 'page');
+  await expect(region.getByRole('heading', { level: 1 })).toHaveText('General');
+  await expect(region.locator('.sfoldhd[data-page="general"]')).toHaveAttribute('aria-expanded', 'true');
+  // Arrow keys move along the rail; Enter opens the section and focus lands on its heading.
+  await nav.locator('button[data-section="general"]').focus();
+  for (let i = 0; i < 4; i++) await app.keyboard.press('ArrowDown');
+  await expect(nav.locator('button[data-section="appearance"]')).toBeFocused();
   await app.keyboard.press('Enter');
-  await expect(page(app, 'Notifications')).toHaveAttribute('aria-current', 'page');
-  await expect(page(app, 'General')).not.toHaveAttribute('aria-current', 'page');
-  await expect(region.getByRole('heading', { level: 1 })).toHaveText(/^Notifications/);
+  await expect(nav.locator('button[data-section="appearance"]')).toHaveAttribute('aria-current', 'page');
+  await expect(nav.locator('button[data-section="general"]')).not.toHaveAttribute('aria-current', 'page');
+  await expect(region.getByRole('heading', { level: 1 })).toHaveText('Appearance');
   await expect(region.getByRole('heading', { level: 1 })).toBeFocused();
-  await expect(region.getByRole('heading', { level: 2 }).first()).toHaveText(/^When an answer is needed/); // needs 192 (ticket 250 r3): the draft's three cards
-  await expect(region.locator('.sbody > section')).toHaveCount(4); // the three cards, then ticket 270's Alerts per machine
-  await expect(region.locator('.sbody > section').last()).toHaveAttribute('aria-labelledby', 'h-alert-machines');
+  await goPage(app, 'alerts');
   await expect(region.locator('#h-alert-machines')).toHaveText('Machines');
-  await page(app, 'Skills & hooks').click(); // ticket 391: Advanced is gone; its hook switch heads Skills & hooks
-  await expect(region.getByRole('heading', { level: 2 }).first()).toHaveText(/^Nunchiro defaults/);
-  // The last page is remembered in this window.
+  await goPage(app, 'Skills & hooks'); // ticket 391: Advanced is gone; its hook switch heads Skills & hooks
+  await expect(region.locator('#spage-extensions').getByRole('heading', { level: 2 }).first()).toHaveText(/^Nunchiro defaults/);
+  // The last page is remembered in this window: its section and its fold open again.
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await expect(app.getByRole('dialog', { name: 'Settings' })).toBeVisible(); // v25f: the reload keeps the modal open
-  await expect(page(app, 'Skills & hooks')).toHaveAttribute('aria-current', 'page');
+  await expect(app.locator('.sfoldhd[data-page="extensions"]')).toHaveAttribute('aria-current', 'page');
+  await expect(nav.locator('button[data-section="accounts"]')).toHaveAttribute('aria-current', 'page');
 });
 
 test('terminal font size and family change the open terminal at once and survive a reload', async ({ app, core }) => {
@@ -142,7 +137,7 @@ test('terminal font size and family change the open terminal at once and survive
   await rows.evaluate(() => ((window as { __same?: number }).__same = 1));
   await app.locator(`.term[data-session="${a.id}"] .xterm`).evaluate((el) => el.setAttribute('data-mark', '1'));
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Terminal', exact: true }).click(); // needs 192 (ticket 250): the terminal font is on Terminal
+  await goPage(app, 'Terminal'); // needs 192 (ticket 250): the terminal font is on Terminal
   await app.getByRole('spinbutton', { name: 'Terminal font size' }).fill('16');
   await app.getByRole('button', { name: /^Terminal font/ }).click();
   await app.getByRole('option', { name: /^Custom…/ }).click();
@@ -180,7 +175,7 @@ test('copy on select and OSC 52 mode are set on Appearance and survive a reload'
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Terminal', exact: true }).click(); // needs 192 (ticket 250): the clipboard rows are on Terminal
+  await goPage(app, 'Terminal'); // needs 192 (ticket 250): the clipboard rows are on Terminal
   const copy = app.getByRole('switch', { name: 'Copy on select' });
   await expect(copy).toBeChecked(); // ticket 162: on by default
   await expect(app.getByRole('radio', { name: /^Ask/ })).toBeChecked();
@@ -253,8 +248,8 @@ for (const old of ['accounts', 'agents']) {
     await app.reload();
     await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
     await openSettings(app);
-    await expect(page(app, 'Providers')).toHaveAttribute('aria-current', 'page');
-    await expect(app.locator('.settings header.phd h1')).toHaveText('Providers');
+    await expect(app.locator('.sfoldhd[data-page="providers"]')).toHaveAttribute('aria-current', 'page');
+    await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Providers');
     await expect(app.locator('#s-accounts [data-row="newDefaultAgent"]')).toBeVisible();
   });
 }

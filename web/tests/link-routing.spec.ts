@@ -10,6 +10,7 @@ import { append, chat, openChat, rec, test as chatTest, type ChatCore } from './
 import { openAt, view as fileView } from './fixtures/files/harness';
 import { icon } from './d5b';
 import { labelHost, labelled, route, type Prefs } from '../src/pane/browser/route';
+import { goPage } from './settings-nav';
 
 type W = { __opened: string[]; __go: string[] };
 /** Records where links go; `features` is the window store's feature values (Settings › In-app browser › Links). */
@@ -104,7 +105,7 @@ chatTest('terminal_link_opens_in_inapp_browser_when_set', async ({ page, chatCor
 chatTest('terminal_link_opens_in_inapp_browser_when_set: journey through Settings › In-app browser › Links', async ({ page: app, chatCore }) => {
   const s = await agentTerminal(app, chatCore);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.locator('.settings > nav button[data-page="inapp-browser"]').click();
+  await goPage(app, 'inapp-browser');
   const links = app.getByRole('radiogroup', { name: 'Open http(s) links in' });
   await expect(links.getByRole('radio', { name: 'Your browser' })).toBeChecked(); // the default is unchanged
   await links.getByRole('radio', { name: 'In-app browser' }).click(); // the radio covers its text

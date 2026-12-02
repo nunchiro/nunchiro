@@ -549,14 +549,11 @@ fn read(dir: PathBuf, mut base: Option<Base>, request: Request) -> Response {
 /// later has no origin/HEAD).
 fn origin_default(dir: &Path) -> Option<String> {
     let text = |args: &[&str]| git(dir, args).ok().map(|o| lossy(&o).trim().to_string());
-    if let Some(name) = text(&[
-        "symbolic-ref",
-        "--quiet",
-        "--short",
-        "refs/remotes/origin/HEAD",
-    ]) && name.starts_with("origin/")
+    if let Some(full) = text(&["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+        && let Some(name) = full.strip_prefix("refs/remotes/")
+        && name.starts_with("origin/")
     {
-        return Some(name);
+        return Some(name.to_string());
     }
     ["origin/main", "origin/master"]
         .into_iter()
@@ -576,9 +573,12 @@ fn branch(dir: &Path) -> Branch {
     let Some(default) = origin_default(dir) else {
         return Branch::NoOrigin;
     };
-    let head = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .map(|o| lossy(&o).trim().to_string());
-    if head.ok().as_deref() == default.strip_prefix("origin/") {
+    let head = git(dir, &["symbolic-ref", "--quiet", "HEAD"]).map(|o| lossy(&o).trim().to_string());
+    let head = head
+        .as_deref()
+        .ok()
+        .and_then(|h| h.strip_prefix("refs/heads/"));
+    if head == default.strip_prefix("origin/") {
         return Branch::OnDefault;
     }
     Branch::Ready { default }

@@ -7,6 +7,7 @@ import { openRow } from './accounts-rows';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { closeSettings, openSettings } from './settings-modal';
 import { cleanCustomModels } from '../src/settings/agents/newDefaults';
+import { goPage } from './settings-nav';
 
 const KEY = 'agents.custom_models';
 const FIXTURES = path.join(REPO, 'crates/nunchiro/tests/fixtures');
@@ -24,7 +25,7 @@ const models = (app: Page, kind: string) => app.locator(`#s-accounts [data-field
 const row = (app: Page, kind: string, id: string) => models(app, kind).locator('.prv-mr').filter({ hasText: id });
 async function accounts(app: Page, agent: string) {
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, agent);
 }
 async function add(app: Page, kind: string, id: string, name = '') {
@@ -162,7 +163,7 @@ test('358-custom-models: a stored id is offered as the default model, not as a t
   await openWindow(app);
   await seed(app, { claude: [{ id: 'claude-x-preview', name: '내 모델' }] });
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Claude'); // ticket 391: the default model is in the Claude card
   const pick = app.getByRole('combobox', { name: 'Default model and effort · Claude' });
   await expect.poll(() => pick.locator('option').allTextContents()).toContain('내 모델');

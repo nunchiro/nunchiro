@@ -44,7 +44,7 @@ registerSettingsSection({
   id: 'agents.new_session',
   order: 10,
   fields: [
-    { key: 'newDefaultAgent', at: '[data-row="newDefaultAgent"] select' },
+    { key: 'newDefaultAgent', at: '[data-row="newDefaultAgent"] [role="radio"][aria-checked="true"]' },
     { key: 'newDefaultModel', at: '[data-row="newDefaultModel"] select' },
     { key: 'newDefaultPermissions', at: '[data-field="permission"] select' },
   ],

@@ -12,7 +12,9 @@ fn git_line(project: &Path, args: &[&str]) -> Option<String> {
 
 /// The branch the project's checkout is on; `None` for a detached HEAD or an unreadable checkout.
 pub(crate) fn current_branch(project: &Path) -> Option<String> {
-    git_line(project, &["symbolic-ref", "--quiet", "--short", "HEAD"])
+    // The full ref, cut here: a short name is `heads/main` beside a tag `main`, and cut inside a character before git 2.40.
+    let head = git_line(project, &["symbolic-ref", "--quiet", "HEAD"])?;
+    head.strip_prefix("refs/heads/").map(String::from)
 }
 
 /// The branch the checkout is on while that branch's tip is `commit`, a commit the caller already read: one name for

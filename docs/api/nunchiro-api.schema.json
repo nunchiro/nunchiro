@@ -680,6 +680,25 @@
             "$ref": "#/$defs/Stalled"
           },
           "type": "array"
+        },
+        "untrusted": {
+          "description": "The core's latest Reviewer ran on the writer's own family because this agent (\"Claude\", \"Codex\") has not been\ntrusted in the seat's folder, and when it started (unix ms): the task's Digest line.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -767,6 +786,15 @@
             }
           ]
         },
+        "size_bytes": {
+          "description": "Pinned download size in bytes for a managed runtime row; absent for CLI rows.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "tool": {
           "$ref": "#/$defs/Tool"
         }
@@ -788,6 +816,15 @@
             "null"
           ]
         },
+        "done_bytes": {
+          "description": "Bytes downloaded so far (managed runtime install only).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "phase": {
           "$ref": "#/$defs/AgentUpdatePhase"
         },
@@ -804,6 +841,15 @@
         "text": {
           "description": "The last line the updater printed, sampled; installers report no percent.",
           "type": "string"
+        },
+        "total_bytes": {
+          "description": "Expected total bytes (managed runtime install only).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1163,6 +1209,10 @@
           "type": "integer"
         },
         "stale": {
+          "type": "boolean"
+        },
+        "stuck": {
+          "description": "Ticket 1191: the agent process makes no progress (it is stopped), so the seat reads stuck, not idle. Set per\nsnapshot from `Sessions::seat_stuck`, never stored; left out while false.",
           "type": "boolean"
         },
         "waiting": {
@@ -2886,6 +2936,10 @@
     },
     "Details": {
       "properties": {
+        "access": {
+          "$ref": "#/$defs/MachineAccess",
+          "default": "approval-required"
+        },
         "channel": {
           "anyOf": [
             {
@@ -2930,6 +2984,13 @@
             "integer",
             "null"
           ]
+        },
+        "projects": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
         },
         "saved": {
           "$ref": "#/$defs/Saved",
@@ -5510,8 +5571,22 @@
       ],
       "type": "object"
     },
+    "MachineAccess": {
+      "description": "The highest permission a session this Mac starts on a paired machine may run with (T3 Code's access words). A\nceiling: below `FullAccess` the core caps that Mac's own stored choice and never passes a skip or bypass flag.",
+      "enum": [
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access"
+      ],
+      "type": "string"
+    },
     "MachinesStatus": {
       "properties": {
+        "access": {
+          "$ref": "#/$defs/MachineAccess",
+          "default": "approval-required"
+        },
         "channel": {
           "anyOf": [
             {
@@ -5530,6 +5605,13 @@
         },
         "machine": {
           "type": "string"
+        },
+        "projects": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
         },
         "status": {
           "type": "string"
@@ -11622,6 +11704,67 @@
           "x-stability": "window"
         },
         {
+          "description": "The owner's access ceiling and project folders for a listed machine; an omitted field keeps its value and\n`projects` replaces the map whole. Applies from the machine's next start.",
+          "properties": {
+            "access": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MachineAccess"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "alias": {
+              "type": "string"
+            },
+            "op": {
+              "const": "machine_set",
+              "type": "string"
+            },
+            "projects": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "alias"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Made by this core only (`remote_authorize`): the owner's start on another machine with that machine's access,\nwhich the other Mac's core enforces. An older core fails to read it, so a start never goes there uncapped.",
+          "properties": {
+            "access": {
+              "$ref": "#/$defs/MachineAccess"
+            },
+            "op": {
+              "const": "machine_start",
+              "type": "string"
+            },
+            "start": {
+              "$ref": "#/$defs/Request"
+            }
+          },
+          "required": [
+            "op",
+            "access",
+            "start"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "properties": {
             "alias": {
               "type": [
@@ -14326,9 +14469,17 @@
           "x-stability": "window"
         },
         {
+          "description": "`callback`: the redirect URL of a sign-in that was finished on another device (Antigravity); never stored.",
           "properties": {
             "attempt": {
               "type": "string"
+            },
+            "callback": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "op": {
               "const": "acp_agent_sign_in_state",
@@ -17827,7 +17978,7 @@
           "type": "string"
         },
         "link": {
-          "description": "Only ever a link `account_signin::allowed_acp` let through. Copied by the owner; the core does not open it.",
+          "description": "Only ever a link `account_signin::allowed_acp` let through (Antigravity: `antigravity::auth_request`). The core\ndoes not open it.",
           "type": [
             "string",
             "null"
@@ -17838,6 +17989,11 @@
         },
         "name": {
           "type": "string"
+        },
+        "paste": {
+          "default": false,
+          "description": "The attempt takes the redirect URL of a sign-in that was finished on another device (Antigravity).",
+          "type": "boolean"
         },
         "phase": {
           "$ref": "#/$defs/AccountSigninPhase"
@@ -18718,7 +18874,8 @@
         "aider",
         "cursor",
         "grok",
-        "antigravity"
+        "antigravity",
+        "antigravity_runtime"
       ],
       "type": "string"
     },

@@ -219,6 +219,76 @@ fn a_call_from_inside_a_judge_run_is_never_the_owner() {
     let _ = fs::remove_dir_all(dir);
 }
 
+/// Ticket 1190 (needs 230): a folder-trust Yes on the core socket (the CLI with the owner token) is refused; only the
+/// owner's window sends it.
+#[test]
+fn owner_socket_refuses_a_folder_trust_yes() {
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("srv-trust-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let choice = |label: &str, changes_settings| crate::queue::Choice {
+        label: label.into(),
+        keys: vec![],
+        changes_settings,
+    };
+    let id = {
+        let mut s = sessions.lock().unwrap();
+        let now = crate::queue::now_ms();
+        (s.queue)
+            .register("some-session", crate::api::AgentKind::Claude, now)
+            .unwrap();
+        let rows = vec![
+            choice("No, exit", false),
+            choice(crate::queue::TRUST_YES, true),
+        ];
+        (s.queue)
+            .screen(
+                "some-session",
+                crate::queue::Kind::Dialog,
+                "x".into(),
+                rows,
+                now,
+            )
+            .unwrap();
+        s.queue.items_of("some-session")[0].id.clone()
+    };
+    let (stopping, quitting) = (Arc::new(AtomicBool::new(false)), AtomicBool::new(false));
+    let (mut client, mut server) = UnixStream::pair().unwrap();
+    let request = serde_json::json!({ "op": "answer", "item": id, "answer": { "type": "choose", "index": 1 }, "confirmed": false });
+    writeln!(
+        client,
+        "{}",
+        serde_json::json!({ "token": "t", "request": request })
+    )
+    .unwrap();
+    connection(
+        &mut server,
+        "t",
+        &sessions,
+        &stopping,
+        &quitting,
+        &home,
+        &(0, String::new()),
+    )
+    .unwrap();
+    let mut line = String::new();
+    BufReader::new(client).read_line(&mut line).unwrap();
+    let reply: Response = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        reply.err().as_deref(),
+        Some("trust this folder in the Nunchiro window")
+    );
+    assert!(
+        sessions.lock().unwrap().queue.decision(&id).is_ok(),
+        "the card stays"
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
 /// A winding-down core answers NOT_SERVED and closes without reading a late request (`refuse_stopping`). The
 /// caller's write then fails with a broken pipe, but the answer is still read, so the CLI reruns the request on the
 /// next core instead of failing. A request larger than the socket buffer makes the write fail every time.
@@ -241,4 +311,32 @@ fn an_answer_sent_before_the_request_was_read_is_still_the_reply() {
     core.join().unwrap();
     assert_eq!(reply.unwrap_err(), NOT_SERVED);
     let _ = fs::remove_dir_all(dir);
+}
+
+/// The same answer when the core replied and closed before the caller did anything on its socket (a busy machine:
+/// the caller's thread ran late). macOS then refuses the socket's timeouts with EINVAL; the answer is still there to
+/// read. The order is forced: the core's thread has ended before the first call on the caller's socket.
+#[test]
+fn an_answer_sent_and_closed_before_the_callers_first_step_is_still_the_reply() {
+    for (case, text) in [("small", 16), ("large", 256 * 1024)] {
+        let dir = std::env::temp_dir().join(format!("srv-closed-{case}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(dir.join("core.sock")).unwrap();
+        let stream = std::os::unix::net::UnixStream::connect(dir.join("core.sock")).unwrap();
+        thread::spawn(move || {
+            let (mut peer, _) = listener.accept().unwrap();
+            let reply: Response = Err(NOT_SERVED.into());
+            writeln!(peer, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+        })
+        .join()
+        .unwrap();
+        let request = serde_json::from_value(
+            serde_json::json!({"op": "send_text", "id": "s", "text": "x".repeat(text)}),
+        )
+        .unwrap();
+        let reply = client::call_on(stream, "t", request, None);
+        assert_eq!(reply.unwrap_err(), NOT_SERVED, "{case} request");
+        let _ = fs::remove_dir_all(dir);
+    }
 }

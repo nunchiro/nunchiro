@@ -1,0 +1,1 @@
+- A question from an agent no longer shows as two cards.

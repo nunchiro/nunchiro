@@ -1,7 +1,8 @@
 // Needs 171, 172 (ticket 206): the Machines add form closes with Escape and a Cancel button, drops the typed alias, sends
-// nothing to the core and returns focus to the "Add machine" button; both are ignored while the add is in flight.
+// nothing to the core and returns focus to the "Pair a machine" button; both are ignored while the add is in flight.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 type Frame = { id: number; request?: { op: string; alias?: string } };
 /** The window's requests, and a held `add_machine` the test answers by hand (the real core would try ssh). */
@@ -21,11 +22,11 @@ async function machines(app: Page, rows: unknown[] = []) {
   });
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'SSH machines', exact: true }).click();
+  await goPage(app, 'SSH machines');
   await expect(app.locator('.machines-page')).toBeVisible();
   return { sent, held };
 }
-const addButton = (app: Page) => app.getByRole('button', { name: 'Add machine', exact: true });
+const addButton = (app: Page) => app.getByRole('button', { name: 'Pair a machine', exact: true });
 const form = (app: Page) => app.locator('form.machine-add');
 const alias = (app: Page) => app.getByRole('combobox', { name: 'Host', exact: true });
 
@@ -54,15 +55,18 @@ test('machines_add_cancel_button: Cancel closes it the same way; both are ignore
   await expect(alias(app)).toHaveValue('');
   // In flight: the add is sent and not yet answered.
   await alias(app).fill('studio');
-  await form(app).getByRole('button', { name: 'Add', exact: true }).click();
+  for (let i = 0; i < 3; i++) await form(app).getByRole('button', { name: 'Continue', exact: true }).click();
+  await form(app).getByRole('button', { name: 'Pair machine', exact: true }).click();
   await expect.poll(() => sent.filter((op) => op === 'add_machine').length).toBe(1);
   await expect(form(app).getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
-  await alias(app).press('Escape');
+  // The last step has no Host field and its buttons are disabled in flight: Esc goes to the form itself.
+  await form(app).dispatchEvent('keydown', { key: 'Escape' });
   await expect(form(app)).toBeVisible();
   // The core refuses it: the form stays with its alias and works again.
   held.answer!({ Err: 'no such host' });
   await expect(app.getByRole('alert')).toContainText('no such host');
   await expect(form(app).getByRole('button', { name: 'Cancel', exact: true })).toBeEnabled();
+  for (let i = 0; i < 3; i++) await form(app).getByRole('button', { name: 'Back', exact: true }).click();
   await expect(alias(app)).toHaveValue('studio');
   await alias(app).press('Escape');
   await expect(form(app)).toHaveCount(0);

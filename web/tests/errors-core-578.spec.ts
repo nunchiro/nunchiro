@@ -18,6 +18,7 @@ import { expect, openWindow, test } from './fixtures';
 import { openAt, setup, view } from './fixtures/files/harness';
 import { openQuiet } from './tree-seed';
 import { startOf } from './start-op';
+import { goPage } from './settings-nav';
 
 const TABLES = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { core578, errors, kit, dialog, exitWidgets, accounts, accountAdd });
 const words = (lang: Lang) => makeT<string>(lang, lang, TABLES as never);
@@ -44,7 +45,7 @@ async function refuse(app: Page) {
 
 async function language(app: Page, lang: Lang) {
   await app.keyboard.press('Meta+Comma');
-  await app.locator('button[data-page="general"]').click();
+  await goPage(app, 'general');
   await app.locator('[data-setting="language"]').selectOption(lang);
 }
 
@@ -87,7 +88,7 @@ for (const lang of LANGS) {
     await openWindow(app);
     await language(app, lang);
     arm((r) => r.op === 'quit_settings' && !r.patch, 'core disconnected', 2);
-    await app.locator('button[data-page="git"]').click();
+    await goPage(app, 'git');
     const lost = app.locator('.err[role="alert"]').first();
     await says(lost, t('settings.err.core'), 'core disconnected');
     await expect(lost.locator('.sretry')).toBeVisible();
@@ -133,7 +134,7 @@ for (const lang of LANGS) {
     const arm = await refuse(app);
     await openWindow(app);
     await language(app, lang);
-    await app.locator('button[data-page="providers"]').click();
+    await goPage(app, 'providers');
     await openRow(app, 'Claude');
     const card = app.locator('[data-agent="claude"]');
     await card.locator('.acct-add button.btn').click();

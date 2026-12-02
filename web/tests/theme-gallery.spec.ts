@@ -6,6 +6,7 @@ import { card, cards, colors, harness, menu, openTheme, PIN, rgb, search, stored
 import { luminance } from '../src/themes/derive';
 import { parseGhostty } from '../src/themes/ghostty';
 import { DARK_PICK, LIGHT_PICK } from '../src/themes/nunchiro';
+import { goPage } from './settings-nav';
 
 const XSS = '"><img src=x onerror="window.__xss=1">';
 const INDEX: Entry[] = [
@@ -217,7 +218,7 @@ test('gallery-hide-builtin: Hide removes a built-in from the grid, it has no Rem
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await expect(app.getByRole('dialog', { name: 'Settings' })).toBeVisible(); // v25f: the reload keeps the Settings modal open
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click();
+  await goPage(app, 'Appearance');
   await expect(card(app, 'Catppuccin Mocha')).toBeVisible();
   await expect(card(app, 'Catppuccin Latte')).toHaveCount(0);
   await show.click();
@@ -440,8 +441,8 @@ test('gallery-request-budget: one screen sends at most 24 file ops and never mor
   await expect(cards(app)).toHaveCount(10);
   // Each name is asked at most once per window session.
   await search(app, '');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Notifications' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click();
+  await goPage(app, 'Notifications');
+  await goPage(app, 'Appearance');
   await app.getByRole('button', { name: 'Show all', exact: true }).click(); // ticket 162: the page opens on the short list
   await expect(cards(app).locator('.tpick[data-state="ok"]')).toHaveCount(4 + 24);
   expect(new Set(h.files()).size).toBe(h.files().length);
@@ -574,7 +575,7 @@ test('gallery catalog load failure: bundled themes never show as online cards to
   await app.route(/catalog\.gen-[^/]*\.js$/, (r) => r.abort());
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click();
+  await goPage(app, 'Appearance');
   await expect(app.getByRole('alert').filter({ hasText: 'The built-in themes did not load.' })).toBeVisible();
   await app.waitForTimeout(500);
   await expect(card(app, 'Catppuccin Mocha')).toHaveCount(0);

@@ -3,6 +3,7 @@
 import { STORE_VERSION } from '../src/settings';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test('default_agent_off_named: a stored Claude default with Claude off reads "Claude (Off)" and stays stored', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
@@ -14,10 +15,9 @@ test('default_agent_off_named: a stored Claude default with Claude off reads "Cl
   }, STORE_VERSION);
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
-  const select = app.getByRole('combobox', { name: 'Default agent' });
-  await expect(select).toHaveValue('claude');
-  await expect(select.locator('option:checked')).toHaveText('Claude (Off)');
+  await goPage(app, 'Providers');
+  const checked = app.getByRole('radiogroup', { name: 'Default agent' }).getByRole('radio', { checked: true });
+  await expect(checked.locator('.pk3-l')).toHaveText('Claude (Off)');
   // The stored value is not rewritten by opening the page.
   const stored = () => app.evaluate(() => JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}').features?.['onboarding.default_agent']);
   expect(await stored()).toBe('claude');

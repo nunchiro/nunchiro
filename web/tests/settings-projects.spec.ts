@@ -7,12 +7,13 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
 import { seed } from './tree-seed';
 import { startOf } from './start-op';
+import { goPage } from './settings-nav';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 // A home folder is shown as ~ (Row.tsx `tilde`); the test's projects may sit under one.
 const shown = (p: string) => p.replace(/^\/(Users|home)\/[^/]+/, '~');
 const MODEL = 'Default model and effort · Claude';
-const page = (app: Page) => app.locator('.settings .sbody');
+const page = (app: Page) => app.locator('.settings .spage > .sbody');
 const rows = (app: Page) => page(app).locator('.pj-row');
 const row = (app: Page, name: string) => rows(app).filter({ has: app.locator('.pj-name', { hasText: new RegExp(`^${name}$`) }) });
 const one = (app: Page) => page(app).locator('.pj-one');
@@ -34,8 +35,8 @@ const added = (core: Core, name: string) => {
 async function openProjects(app: Page, core?: Core) {
   await openWindow(app, {}, core);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.locator('.settings nav button[data-page="projects"]').click();
-  await expect(app.locator('.settings header.phd h1')).toHaveText('Projects');
+  await goPage(app, 'projects');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Projects');
 }
 async function openOne(app: Page, name: string) {
   await row(app, name).locator('.pj-open').click();
@@ -60,10 +61,10 @@ test('projects_page_lists_every_project: a folded group, a project with no sessi
   seed(core, { op: 'fold', key: 'group:Work', folded: true });
   await app.reload();
   await openProjects(app);
-  await expect(app.locator('.settings nav [data-group="git"] button')).toHaveText(['Git & worktrees', 'Projects']);
-  await expect(app.locator('.settings header.phd p')).toHaveText('Every project Nunchiro knows, also the ones folded away in the tree. Open one to set its name, its defaults for new sessions and its worktrees. Add projects and start sessions from the tree.');
+  await expect(app.locator('.sfoldhd[data-page="git"], .sfoldhd[data-page="projects"]').locator('.sfoldtt')).toHaveText(['Git & worktrees', 'Projects']);
+  await expect(app.locator('.settings .sfoldbody .sfoldtop p')).toHaveText('Every project Nunchiro knows, also the ones folded away in the tree. Open one to set its name, its defaults for new sessions and its worktrees. Add projects and start sessions from the tree.');
   await expect(rows(app).locator('.pj-name')).toHaveText(order as string[]);
-  await expect(app.locator('.settings header.phd .ssum')).toHaveText('Projects 3');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .ssum')).toHaveText('Projects 3');
   // A renamed project shows its folder name beside the name; the group is a chip; the path is under the name.
   await expect(row(app, 'Docs site').locator('.pj-was')).toHaveText('folder: beta');
   await expect(row(app, 'alpha').locator('.pj-chip')).toHaveText(['Work']);
@@ -98,7 +99,7 @@ test('projects_page_folder_states: a deleted folder is "Folder not found" with L
     await expect(row(app, 'shut').locator('.pj-chip')).toHaveText(['No access']);
     await expect(row(app, 'shut').getByRole('button', { name: 'Locate…' })).toHaveCount(0);
     await expect(row(app, 'fine').locator('.pj-chip')).toHaveCount(0);
-    await expect(app.locator('.settings header.phd .ssum')).toHaveText('Projects 3 · Not found 1');
+    await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .ssum')).toHaveText('Projects 3 · Not found 1');
     // Opened: the red banner with Locate, and Locate in place of Reveal in Finder; the other cards stay.
     await openOne(app, 'gone');
     const banner = one(app).getByRole('alert');
@@ -318,8 +319,8 @@ test('projects_page_new_session_defaults: a model set on the project page is wha
   await expect.poll(async () => (await stored())?.projects?.[dir]?.claude).toBeUndefined();
   await model.selectOption('sonnet');
   // Providers: all-projects values only.
-  await app.locator('.settings nav button[data-page="providers"]').click();
-  await expect(app.locator('.settings header.phd h1')).toHaveText('Providers');
+  await goPage(app, 'providers');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Providers');
   await expect(app.locator('.settings .setscope')).toHaveCount(0);
   await expect(app.locator('.settings')).not.toContainText('Applying settings for');
   // A new session of this project gets the model (last: a started session takes the window from Settings).
@@ -346,18 +347,18 @@ test('projects_page_scripts_and_files_moved: a setup script saved before shows o
   await sec.getByRole('switch', { name: 'Agent waits for setup' }).click();
   await expect.poll(() => settingsOf(core)['worktree.scripts']?.[dir]).toEqual({ setup: 'make deps', cleanup: '', policy: 'ask', wait: true });
   // Git & Worktrees: the global worktree folder stays; the two sections are one line with a link.
-  await app.locator('.settings nav button[data-page="git"]').click();
-  const git = app.locator('.settings .sbody');
+  await goPage(app, 'git');
+  const git = app.locator('.settings .spage > .sbody');
   await expect(git.locator('[data-setting="worktreeRoot"]')).toBeVisible();
   await expect(git.getByRole('region', { name: 'Setup scripts' })).toHaveCount(0);
   await expect(git.getByRole('region', { name: 'Shared files' })).toHaveCount(0);
   await expect(git).toContainText('Setup scripts and shared files are set per project.');
   await git.getByRole('button', { name: 'Open Projects' }).click();
-  await expect(app.locator('.settings header.phd h1')).toHaveText('Projects');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Projects');
   await expect(rows(app)).toHaveCount(1);
   // The search entry of a moved field opens Projects (the list: the field needs a project).
   await app.getByRole('searchbox', { name: 'Search settings' }).fill('cleanup script');
   await app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: /Cleanup script/ }).click();
-  await expect(app.locator('.settings nav button[data-page="projects"]')).toHaveAttribute('aria-current', 'page');
+  await expect(app.locator('#snav-projects')).toHaveAttribute('aria-current', 'page');
   await expect(rows(app)).toHaveCount(1);
 });

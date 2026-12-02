@@ -16,6 +16,7 @@ import { openQuiet } from './tree-seed';
 import { mockup } from './visual/mockups';
 import { windowTokens } from './window-tokens';
 import { DARK_PICK, LIGHT_PICK } from '../src/themes/nunchiro';
+import { goPage } from './settings-nav';
 
 const SRC = path.resolve(import.meta.dirname, '../src');
 const read = (f: string) => fs.readFileSync(path.join(SRC, f), 'utf8');
@@ -71,6 +72,46 @@ test('tokens_match_mockup: the default theme computes the design book values, li
   }
 });
 
+test('rule_values_read_tokens: the last rule-file literals (radius 5, 13.5px, the toast edge, the key ring, the done ring, the field line and the one-use rings) compute as written, light and dark', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'a');
+  await openWindow(app);
+  // [markup, selector of the element, property, the value as it was written in the rule]
+  const CASES: [string, string, string, string][] = [
+    ['<div class="tabw"><span class="x"></span></div>', '.tabw > .x', 'border-top-left-radius', '5px'],
+    ['<div class="deccard docked"><div class="dc-what"></div></div>', '.dc-what', 'font-size', '13.5px'],
+    ['<div class="toast"></div>', '.toast', 'box-shadow', 'var(--shadow-float), 0 0 0 0.5px color-mix(in srgb, var(--text) 12%, transparent)'],
+    ['<button class="btn" style="color: rgb(200, 40, 40)"><span class="kbd"></span></button>', '.btn .kbd', 'box-shadow', 'inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent)'],
+    ['<span class="sdot" data-dot="done"></span>', '.sdot', 'box-shadow', 'inset 0 0 0 1.5px var(--light-done)'],
+    ['<div class="field-box"></div>', '.field-box', 'box-shadow', 'inset 0 0 0 1px var(--line)'],
+    ['<input type="checkbox">', 'input[type=checkbox]', 'box-shadow', 'inset 0 0 0 1.5px var(--faint)'],
+    ['<input type="radio" checked>', 'input[type=radio]', 'box-shadow', 'inset 0 0 0 5px var(--text)'],
+    ['<div class="tdir-line"></div>', '.tdir-line', 'box-shadow', '0 0 0 1px var(--tint-2)'],
+    ['<div class="face" data-you=""></div>', '.face', 'box-shadow', '0 0 14px 2px color-mix(in srgb, var(--you-glow) 45%, transparent)'],
+  ];
+  for (const scheme of ['light', 'dark'] as const) {
+    await app.emulateMedia({ colorScheme: scheme });
+    await expect(app.locator('html')).toHaveAttribute('data-theme', scheme);
+    const got = await app.evaluate((cases) =>
+      cases.map(([html, sel, prop, written]) => {
+        const host = document.createElement('div');
+        host.innerHTML = html;
+        document.body.append(host);
+        const el = host.querySelector(sel) as HTMLElement;
+        // The same element with the old literal inline: equal computed values mean the token holds exactly that value.
+        const twin = el.cloneNode() as HTMLElement;
+        el.after(twin);
+        twin.style.setProperty(prop, written);
+        const r = [sel, getComputedStyle(el).getPropertyValue(prop), getComputedStyle(twin).getPropertyValue(prop)];
+        host.remove();
+        return r;
+      }), CASES);
+    for (const [sel, rule, written] of got) {
+      expect(rule, `${scheme} ${sel}`).not.toBe('none');
+      expect(rule, `${scheme} ${sel}`).toBe(written);
+    }
+  }
+});
+
 plain('tokens_cited: every custom property in tokens.css names its ko/ mockup source or says derived:', () => {
   const lines = read('tokens.css').split('\n').filter((l) => /^\s*--[\w-]+\s*:/.test(l));
   expect(lines.length).toBeGreaterThan(40);
@@ -110,7 +151,7 @@ test('row_height_34_default: a fresh profile draws the design book\'s 34px sessi
   expect(await box(grp.locator('.row.head'))).toEqual({ h: 25, r: '8px' });
   expect(await box(grp.locator('.row.wt2'))).toEqual({ h: 34, r: '8px' });
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click(); // v25-fix-settings: Settings opens on General
+  await goPage(app, 'Appearance'); // v25-fix-settings: Settings opens on General
   await app.getByRole('spinbutton', { name: 'Row height' }).fill('24'); // D-20261108-07: the Density presets are gone; 24 px is compact's height (design book)
   await app.keyboard.press('Escape'); // v25f: Settings is a modal over the tabs; Esc closes it first
   await app.locator('.tab:not([data-tab="settings"])').first().click(); // back to a session tab
@@ -129,7 +170,7 @@ test('density_migration: a stored compact without the explicit-choice flag (the 
 test('density_migration: compact picked in Settings keeps 24px across a reload; a stored explicit compact survives', async ({ app, core }) => {
   const { grp } = await tree(app, core);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click(); // v25-fix-settings: Settings opens on General
+  await goPage(app, 'Appearance'); // v25-fix-settings: Settings opens on General
   await app.getByRole('spinbutton', { name: 'Row height' }).fill('24'); // D-20261108-07: the Density presets are gone; 24 px is compact's height (design book)
   await expect.poll(() => app.evaluate(() => JSON.parse(localStorage.getItem('nunchiro.settings.v1')!))).toMatchObject({ density: 'compact', densityPicked: true });
   await app.reload();
@@ -275,11 +316,11 @@ test('icons_svg_not_glyphs: live controls render the svg and keep their names (F
   // Settings > Keys: a row's Change button (the unbound fold left with Keyboard page A, f34bb5cf); Settings > Alerts: the sound preview.
   await app.keyboard.press('Meta+Comma');
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
-  await nav.getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(nav.page(), 'Keyboard');
   const change = app.locator('tr[data-command] button.kedit').first();
   await expect(change.locator('svg[data-icon="pencil"]')).toHaveCount(1);
   await noGlyph(change);
-  await nav.getByRole('button', { name: 'Notifications' }).click();
+  await goPage(nav.page(), 'Notifications');
   const play = app.getByRole('button', { name: 'Preview the done sound' });
   await expect(play.locator('svg[data-icon="triangle-right"]')).toHaveCount(1);
   await noGlyph(play);
@@ -310,7 +351,7 @@ test('axe_clean: the tree, Settings > Appearance and the Tidy panel, light and d
     await expect(app.locator('html')).toHaveAttribute('data-theme', scheme);
     found.push(...(await axe(app, '.tree')));
     await app.keyboard.press('Meta+Comma');
-    await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click();
+    await goPage(app, 'Appearance');
     await expect(app.getByRole('spinbutton', { name: 'Row height' })).toBeVisible();
     found.push(...(await axe(app, '.settings')));
     await app.keyboard.press('Escape');

@@ -11,6 +11,14 @@ is (an earlier log in the same line format, whose first line is on --history-sta
 PR flow still count in "the last 30 runs"), then one "testing <sha>" line per run at its start and "GREEN <sha>" or
 "RED <sha>: ..." at its end, then the lines of ci-installs.log (beside ci-main.log).
 
+A failed run whose only failures are GitHub capacity cancels (owner decision 2026-12-01, method) ends in
+"INFRA <sha>: Actions run <id> (runner not acquired)" instead of RED: every failed or cancelled job of the attempt
+except `gate` (which fails because of them) carries GitHub's annotation "The job was not acquired by Runner
+of type hosted even after multiple attempts" and ran 0 steps, there is at least one, and every skipped job except `gate` needs one of them or needs only jobs that succeeded
+(ci.yml `needs`). The scorecard counts such a run neither green nor red. Each failed attempt's jobs are read with
+"gh api .../actions/runs/<id>/attempts/<n>/jobs" and each failed or cancelled job's annotations with
+"gh api .../check-runs/<job id>/annotations".
+
 --install adds one line to ci-installs.log (exit 0: "owner install <sha>: <line>"; 3 or 4: "owner wait", which is no
 outcome; any other: "owner install <sha>: FAILED: ..."), then writes the log again. It installs nothing.
 
@@ -40,7 +48,7 @@ shortcut: a commit is rerun again while its green is held: that green is not cou
 testing line when that is ever seen.
 shortcut: the last 500 runs; older ones leave the log (the --history part stays).
 """
-import argparse, datetime, json, os, re, subprocess, sys
+import argparse, datetime, json, os, re, subprocess, sys, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -50,6 +58,7 @@ REPO = os.environ.get("MEASURE_REPO") or "nunchiro/nunchiro"
 OUT = scorecard.CI_LOG
 INSTALLS = OUT.parent / "ci-installs.log"
 ZERO, FIRST = "0" * 40, ("", 0)
+NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts"
 
 
 def local(utc):
@@ -86,6 +95,7 @@ def build(old, start, runs, installs=(), since="0001-01-01", reverts=()):
         rows.append((local(r["startedAt"]), f"testing {sha}", commit))
         if r["status"] == "completed":
             rows.append((local(r["updatedAt"]), f"GREEN {sha}" if c == "success" else
+                         f"INFRA {sha}: Actions run {r['databaseId']} (runner not acquired)" if r.get("infra") else
                          f"RED {sha}: Actions run {r['databaseId']}" if c in ("failure", "timed_out") else
                          f"red at {sha} with no named failure ({c}): infra or unnamed", commit))
     for created, sha in culprits(reverts):
@@ -114,6 +124,43 @@ def build(old, start, runs, installs=(), since="0001-01-01", reverts=()):
     return "".join(f"{x}\n" for x in ([f"# first day {first_day:%Y-%m-%d}"] if first_day else []) + out)
 
 
+def ci_needs(text):
+    """{job key: the jobs it needs} from a workflow file (one-line `needs: x` or `needs: [x, y]`, as ci.yml writes them)."""
+    out, job = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^  ([\w-]+):\s*$", line)
+        if m:
+            job = m[1]
+        m = re.match(r"^    needs:\s*\[?([^\]#]*)\]?", line)
+        if m and job:
+            out[job] = [x.strip() for x in m[1].split(",") if x.strip()]
+    return out
+
+
+def capacity_only(jobs, notes, needs):
+    """True when every failed or cancelled job but `gate` was never given a runner (GitHub's NOT_ACQUIRED annotation and
+    0 steps), there is at least one, and every skipped job but `gate` either needs one of them or needs only jobs that
+    all succeeded (a skip by its own condition, as the merge queue skips `app`). jobs: the REST jobs of one attempt;
+    notes(job id): its annotation messages; needs: ci_needs() of ci.yml. A matrix job "rust-test (1)" is its key
+    "rust-test"; a key passes only when every one of its jobs succeeded."""
+    key = lambda j: j.get("name", "").split(" (")[0]  # noqa: E731
+    bad = [j for j in jobs if j.get("conclusion") in ("failure", "cancelled", "timed_out") and j.get("name") != "gate"]
+    if not bad or not all(not j.get("steps") and any(NOT_ACQUIRED in m for m in notes(j["id"])) for j in bad):
+        return False
+    lost = {key(j) for j in bad}
+    ok = {key(j) for j in jobs} - {key(j) for j in jobs if j.get("conclusion") != "success"}
+    return all(lost & set(needs.get(key(j), ())) or set(needs.get(key(j), ())) <= ok
+               for j in jobs if j.get("conclusion") == "skipped" and j.get("name") != "gate")
+
+
+def mark_infra(runs, jobs_of, notes, needs=None):
+    """runs with infra=True on each failed attempt that capacity_only() reads as a capacity cancel.
+    jobs_of(run id, attempt n): that attempt's jobs; needs: default ci_needs() of this checkout's ci.yml."""
+    needs = ci_needs((Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()) if needs is None else needs
+    return [dict(r, infra=True) if r["status"] == "completed" and r.get("conclusion") in ("failure", "timed_out")
+            and capacity_only(jobs_of(r["databaseId"], r.get("attempt") or 1), notes, needs) else r for r in runs]
+
+
 def culprits(reverts):
     """(opened, sha) of each revert pull request whose body names a reverted commit, as git revert writes it."""
     out = []
@@ -135,11 +182,18 @@ def install_line(sha, rc, line, now):
     return f"{now:%Y-%m-%dT%H:%M:%S} {what}"
 
 
+GH_TRIES, GH_WAIT = 4, 5  # GitHub answers a read with a 502 or a cut stream now and then; every call here only reads
+
+
 def gh(*args):
-    r = subprocess.run(["gh", *args], capture_output=True, text=True)
-    if r.returncode:  # a run or an attempt that cannot be read must not leave a log without it
-        sys.exit(f"ci-log: gh {' '.join(args[:2])} failed, {OUT} is unchanged: {r.stderr.strip()}")
-    return r.stdout
+    for left in range(GH_TRIES - 1, -1, -1):
+        r = subprocess.run(["gh", *args], capture_output=True, text=True)
+        if not r.returncode:
+            return r.stdout
+        if left:
+            time.sleep(GH_WAIT)
+    # a run or an attempt that cannot be read must not leave a log without it
+    sys.exit(f"ci-log: gh {' '.join(args[:2])} failed {GH_TRIES} times, {OUT} is unchanged: {r.stderr.strip()}")
 
 
 def main_runs(tips, queue_runs, push_runs, ran):
@@ -156,12 +210,28 @@ def main_runs(tips, queue_runs, push_runs, ran):
     return out
 
 
+def gate_verdicts(rows, jobs):
+    """Each completed attempt reads as its `gate` job concluded, the run's own conclusion only when it has no gate job
+    (a run from before it). A queue run that passed through a copy (ci.yml `runner-1`, `rust-build-2` and the like)
+    still holds the job that got no runner, so the run concludes failure while its gate passed. rows: one per attempt in
+    the order of attempts() (a run's earlier attempts 1, 2, ..., then its last); jobs(run id, n): [[name, conclusion]]."""
+    out, seen = [], {}
+    for r in rows:
+        n = seen[r["databaseId"]] = seen.get(r["databaseId"], 0) + 1
+        if r.get("status") == "completed":
+            gate = [c for name, c in jobs(r["databaseId"], n) if name == "gate"]
+            if gate:
+                r = dict(r, conclusion=gate[0])
+        out.append(r)
+    return out
+
+
 def rust_ran(run):
     """The run's rust-build job ran (its latest attempt; the tests need it, so a skip means no test ran), or the MacBook
-    built it: ci.yml's QUEUE_MAC_JOBS switch skips rust-build when rust-build-mac passed. A MacBook job that did not
-    pass only sent the build to rust-build, which then counts."""
-    jobs = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run['databaseId']}/jobs", "--jq", "[.jobs[] | [.name, .conclusion]]"))
-    return any(c != "skipped" if name == "rust-build" else c == "success" for name, c in jobs if name in ("rust-build", "rust-build-mac"))
+    built and tested it: ci.yml's QUEUE_MAC_JOBS switch skips rust-build and rust-test when rust-mac passed. A MacBook
+    job that did not pass only sent the slot to rust-build, which then counts."""
+    jobs = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run['databaseId']}/jobs?per_page=100", "--jq", "[.jobs[] | [.name, .conclusion]]"))
+    return any(c != "skipped" if name == "rust-build" else c == "success" for name, c in jobs if name in ("rust-build", "rust-mac"))
 
 
 def main():
@@ -194,7 +264,13 @@ def main():
     # The auto-revert workflow's pull requests (head revert-<n>-<branch>); with --runs (a fixture) none are asked.
     reverts = [] if a.runs else json.loads(gh("pr", "list", "--repo", REPO, "--state", "all", "--search", "head:revert-",
                                               "--limit", "200", "--json", "createdAt,body"))
-    runs = attempts(runs, lambda run, n: json.loads(gh("api", f"repos/{REPO}/actions/runs/{run}/attempts/{n}")))
+    # Order matters: the gate's verdict first (a run that passed through a copy is green), then a still-failed
+    # attempt is asked whether only capacity cancels failed it (INFRA).
+    runs = gate_verdicts(attempts(runs, lambda run, n: json.loads(gh("api", f"repos/{REPO}/actions/runs/{run}/attempts/{n}"))),
+                         lambda run, n: json.loads(gh("api", f"repos/{REPO}/actions/runs/{run}/attempts/{n}/jobs?per_page=100",
+                                                      "--jq", "[.jobs[] | [.name, .conclusion]]")))
+    runs = mark_infra(runs, lambda run, n: json.loads(gh("api", f"repos/{REPO}/actions/runs/{run}/attempts/{n}/jobs?per_page=100"))["jobs"],
+                      lambda job: [x.get("message") or "" for x in json.loads(gh("api", f"repos/{REPO}/check-runs/{job}/annotations"))])
     old = Path(a.history).read_text() if a.history else ""
     installs = [x for x in INSTALLS.read_text().splitlines() if x.strip()] if INSTALLS.is_file() else []
     text = build(old, a.history_start and datetime.date.fromisoformat(a.history_start), runs, installs, a.since, reverts)

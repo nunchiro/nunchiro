@@ -1464,7 +1464,9 @@ pub(crate) fn fresh_lead(
                 }
                 let until = std::time::Instant::now() + wait;
                 loop {
-                    {
+                    // Ticket 1191: a stuck agent writes no handover note however long it is given: the owner's choice
+                    // to close it comes at once, by the same late path.
+                    let stuck = {
                         let mut sessions = lock()?;
                         // Ended or closed meanwhile (its own exit, the owner's Close): nothing left to close.
                         if sessions.seat_of(id).as_deref() != Some(old.as_str()) {
@@ -1476,8 +1478,9 @@ pub(crate) fn fresh_lead(
                             handed(&old, false);
                             break;
                         }
-                    }
-                    if std::time::Instant::now() >= until {
+                        sessions.seat_stuck(&old)
+                    };
+                    if stuck || std::time::Instant::now() >= until {
                         // A prompt still waiting in the queue is taken back, so a Lead left open is not told it is
                         // closed. One already typed in cannot be: it is remembered, and the line says what follows.
                         let withdrawn = {
@@ -1499,16 +1502,7 @@ pub(crate) fn fresh_lead(
                         };
                         let withdrawn = withdrawn || !prompt;
                         handed(&old, !withdrawn);
-                        return Err(format!(
-                            "{} did not finish its turn within {} minutes, so it is still open and no new conversation started; {}",
-                            mate.name,
-                            wait.as_secs().div_ceil(60),
-                            if withdrawn {
-                                LATE_WITHDRAWN
-                            } else {
-                                LATE_HANDED
-                            }
-                        ));
+                        return Err(late_line(&mate.name, wait, stuck, withdrawn));
                     }
                     std::thread::sleep(std::time::Duration::from_millis(200));
                 }

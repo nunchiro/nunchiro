@@ -1,6 +1,6 @@
 // Tree C model (spec Window (v1a), needs 34, 36, 49): pure, so placement rules are testable without a DOM.
 import { tEn, type T } from './i18n';
-import { agentState, blockedInput, shownStatus, status, type AgentKind, type Decision, type Session, type Status, type TreeState } from './types';
+import { agentState, blockedInput, stuckAgent, shownStatus, status, type AgentKind, type Decision, type Session, type Status, type TreeState } from './types';
 import { askTitle, asks } from './tree/decisions';
 import { askedOn, promptPart } from './decisions/readable';
 import { summary as askSummary } from './queue/answer';
@@ -353,6 +353,7 @@ function baseRowState(w: Worktree, sessions: Session[], fact: WorktreeFact | und
   if (!working && !asked && fact?.gone) return { kind: 'gone', tone: 'idle', tip: [t('dialog.tidy.group.gone'), t('walk8.tip.goneWhy')] };
   if (!working && !asked && fact?.pr?.state === 'merged') return { kind: 'merge', tone: 'done', tip: [`${t('walk8.tip.merged', { n: fact.pr.number })}${fact.pr.age === undefined ? '' : ` · ${span(fact.pr.age)}`}`, t('walk8.tip.branchKept')] };
   const failed = by('failed');
+  if (failed && stuckAgent(failed)) return { kind: 'fail', tone: 'bad', tip: [`${t('mw.status.stuck')} · ${who(failed)}`, t('mw.stuckTip')] }; // ticket 1191
   if (failed && blockedInput(failed)) return { kind: 'fail', tone: 'bad', tip: [`${t('mw.status.inputBlocked')} · ${who(failed)}`, t('mw.inputBlockedTip')] }; // v19-Q9-cx
   if (failed) return { kind: 'fail', tone: 'bad', tip: [t('walk8.tip.failed'), `${who(failed)} · ${span(now - failed.attention.last_activity)}`] };
   if (working) {

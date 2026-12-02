@@ -17,7 +17,7 @@ import { ComposerStash } from './ComposerStash';
 import { getDraft, setDraft } from '../composer-drafts';
 import { ContextRing, useSessionContext } from './ContextRing';
 import { PlusMenu } from '../chrome/PlusMenu';
-import { agentState, status, type Session } from '../types';
+import { agentState, status, stuckAgent, type Session } from '../types';
 import { Picker } from '../picker/Picker';
 import { PermChip } from './PermChip';
 import { HandoffChip } from './HandoffChip';
@@ -220,6 +220,7 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
   // Ticket 1121: rows the core will not paste again (dropped past its re-paste bound, or no clean box read).
   const stopped = (target as (Session & { stopped_sends?: string[] }) | null)?.stopped_sends ?? [];
   const heldWhy = (id?: string) => {
+    if (target && stuckAgent(target)) return t('chat.held.stuck'); // ticket 1191: held in the core, never pasted
     if (target && asks(target)) return t('chat.held.card');
     // Ticket 1094: the agent did not take it (its Enter was dropped); the core tries again when the agent is ready.
     if (id && stopped.includes(id)) return t('chat.held.stopped');

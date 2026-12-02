@@ -66,6 +66,7 @@ declare module '../index' {
     'lead.freshWait': true;
     'lead.freshStuck': true;
     'lead.freshStuckHanded': true;
+    'lead.freshAgentStuck': true; // ticket 1191
     'lead.freshLost': true;
     'lead.freshClose': true;
     'lead.freshKeep': true;
@@ -150,6 +151,7 @@ export const en = {
   'lead.freshWait': '{name} first writes what is unfinished. The new conversation opens when that turn ends; if it does not end in time, this says so.',
   'lead.freshStuck': '{name} did not finish its turn within {minutes} minutes. It is still open, no new conversation started, and the handover message was withdrawn.',
   'lead.freshStuckHanded': '{name} did not finish its turn within {minutes} minutes. It is still open and already has the handover message, so it stops after its current turn. Choose New Lead conversation again then; no second message is sent.',
+  'lead.freshAgentStuck': '{name} is stuck: its agent process makes no progress, so it cannot write what is unfinished. It is still open and no new conversation started.', // ticket 1191
   'lead.freshLost': 'The window lost the core while the new Lead conversation was opening. It may still open; it shows in the tree when it does.',
   'lead.freshClose': 'Close the old Lead and open a new one',
   'lead.freshKeep': 'Keep it open',

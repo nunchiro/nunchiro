@@ -1211,6 +1211,10 @@
         "stale": {
           "type": "boolean"
         },
+        "stuck": {
+          "description": "Ticket 1191: the agent process makes no progress (it is stopped), so the seat reads stuck, not idle. Set per\nsnapshot from `Sessions::seat_stuck`, never stored; left out while false.",
+          "type": "boolean"
+        },
         "waiting": {
           "type": "boolean"
         },

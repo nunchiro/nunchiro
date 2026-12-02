@@ -41,8 +41,9 @@ async function newTab(app: Page) {
   await expect(dlg).toBeVisible();
   return dlg;
 }
-const defaultAgent = (app: Page) => app.getByRole('combobox', { name: 'Default agent' });
-const options = (app: Page) => defaultAgent(app).locator('option').allTextContents();
+// Phase 3: the default agent is the Provider column of the default picker (radios); a radio's own words sit in `.pk3-l`.
+const defaultAgent = (app: Page) => app.getByRole('radiogroup', { name: 'Default agent' });
+const options = (app: Page) => defaultAgent(app).getByRole('radio').locator('.pk3-l').allTextContents();
 const feature = (app: Page, key: string) => app.evaluate((k) => JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}').features?.[k], key);
 const snap = (core: Core) => core.cli('snapshot', '--json').sessions as Session[];
 
@@ -102,8 +103,8 @@ for (const [stored, shown] of [['terminal', 'Plain shell'], ['acp:gone', 'acp:go
     await app.reload();
     await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
     await providers(app);
-    await expect(defaultAgent(app)).toHaveValue(stored);
-    expect(await defaultAgent(app).evaluate((e) => (e as HTMLSelectElement).selectedOptions[0].textContent)).toBe(shown);
+    expect(await feature(app, 'onboarding.default_agent')).toBe(stored);
+    await expect(defaultAgent(app).getByRole('radio', { checked: true }).locator('.pk3-l')).toHaveText(shown);
     await app.waitForTimeout(500);
     expect(await feature(app, 'onboarding.default_agent')).toBe(stored);
   });

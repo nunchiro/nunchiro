@@ -32,7 +32,7 @@ import { queueBrowserGo } from './tree/browserGo';
 import { useClosed } from './chrome/closedTabs';
 import { defineSetting, useFeatureSetting } from './settings/useFeatureSetting';
 import { DEFAULT_AGENT } from './settings/onboarding/state';
-import { AGENTS_OFF, agentOff, leadAgent } from './settings/agents/newDefaults';
+import { acpNewDefaults, AGENTS_OFF, agentOff, leadAgent } from './settings/agents/newDefaults';
 import { likeNew } from './likeNew';
 import './tree/newtab.css';
 import './search/search.css'; // Q7 point 1: the place choice is the Search scope toggle (.sscopes)
@@ -75,8 +75,22 @@ export function lastAccount(ordered: Session[], kind: AgentKind, project: string
  *  stays in that project. Null in the project's own folder. */
 const shellIn = (current: Session | null, project: string) => (current?.project === project && current.cwd && current.cwd !== project && !current.machine ? current.cwd : null);
 
-export async function quickStart(core: CoreClient, ordered: Session[], current: Session | null, kind: 'shell' | 'claude' | 'codex', project = current?.project, anyway = false, wait = false) {
+/** What the tree's "+" and the keys start: a terminal, Claude, Codex, or an approved ACP agent (`acp:<name>`, the owner's default). */
+export type QuickKind = 'shell' | 'claude' | 'codex' | `acp:${string}`;
+const isAcp = (k: QuickKind): k is `acp:${string}` => k.startsWith('acp:');
+/** An ACP agent's model and level the owner stored; the core applies them once the agent has listed its options. */
+const acpLike = (name: string) => ({ model: acpNewDefaults(name).model ?? null, effort: acpNewDefaults(name).effort ?? null });
+
+export async function quickStart(core: CoreClient, ordered: Session[], current: Session | null, kind: QuickKind, project = current?.project, anyway = false, wait = false) {
   if (agentOff(kind) || !project) return; // ticket 358: its key does nothing and says nothing
+  if (isAcp(kind)) {
+    const name = kind.slice(4);
+    // A default whose agent is no longer approved opens New tab: never a start the core refuses.
+    const ready = await core.acpAgents().then((r) => r.acp.some((x) => x.name === name && x.acp && x.state === 'approved'), () => false);
+    if (!ready) return void askNew(project);
+    const reply = (await core.request(startOp({ op: 'start', session: { kind: 'acp', project, args: [name], ...acpLike(name), resume: null } }, anyway, wait))) as { session?: Session };
+    return reply.session;
+  }
   const agent = kind !== 'shell';
   const accounts = agent ? await core.accounts().then((r) => r.accounts, () => [] as Account[]) : [];
   const account = agent ? lastAccount(ordered, kind, project, accounts) : null;
@@ -89,10 +103,10 @@ export async function quickStart(core: CoreClient, ordered: Session[], current: 
 /** quickStart from the tree's +, the keys and the palette: the started session opens; a refusal is the status bar's note.
  *  A start held for low memory waits and starts by itself (the status bar's waiting item); a core that refuses it instead
  *  (another version) gets the note with Start anyway, which runs the same start past it. */
-export function quickStartNoted(core: CoreClient, ordered: Session[], current: Session | null, kind: 'shell' | 'claude' | 'codex', project: string | undefined, opened: (s: Session) => void, setNote: (n: Note) => void, t: T, anyway = false) {
+export function quickStartNoted(core: CoreClient, ordered: Session[], current: Session | null, kind: QuickKind, project: string | undefined, opened: (s: Session) => void, setNote: (n: Note) => void, t: T, anyway = false) {
   void quickStart(core, ordered, current, kind, project, anyway, !anyway).then(
     (s) => s && opened(s),
-    (e) => setNote(heldNote(t, e, agentName(kind), () => quickStartNoted(core, ordered, current, kind, project, opened, setNote, t, true)) ?? errorNote(t('err.note.notStarted', { error: notePlain(t, e) }), e)),
+    (e) => setNote(heldNote(t, e, isAcp(kind) ? agentName('acp', kind.slice(4)) : agentName(kind), () => quickStartNoted(core, ordered, current, kind, project, opened, setNote, t, true)) ?? errorNote(t('err.note.notStarted', { error: notePlain(t, e) }), e)),
   );
 }
 
@@ -282,7 +296,7 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
     setHeld(null);
     try {
       // Ticket 980: on a machine the remote core starts it with its own accounts, model and effort (this Mac's do not apply there).
-      const like = !machine && (kind === 'claude' || kind === 'codex') ? likeNew(current, ordered, kind, path) : { model: null, effort: null };
+      const like = machine ? { model: null, effort: null } : kind === 'acp' && opts.acp ? acpLike(opts.acp) : kind === 'claude' || kind === 'codex' ? likeNew(current, ordered, kind, path) : { model: null, effort: null };
       const account = machine ? null : opts.account !== undefined ? opts.account : kind === 'claude' || kind === 'codex' ? lastAccount(ordered, kind, path, accounts) : null;
       const session = { kind, project: path, ...like, resume: null, ...(account ? { account } : {}), ...(opts.acp ? { args: [opts.acp] } : {}) };
       // Only a place picked in this opening is remembered: a default (above) never changes it.

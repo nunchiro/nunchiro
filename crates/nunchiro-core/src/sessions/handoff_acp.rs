@@ -379,7 +379,11 @@ impl Sessions {
         let [name] = start.args.as_slice() else {
             return Err("an ACP session takes its agent name only (acp:<name>)".into());
         };
-        if start.model.is_some() || start.effort.is_some() {
+        // shortcut: the window sends only values the agent last reported; the agent's own list decides at apply time
+        // (`Acp::want` says an unlisted value in the chat and leaves the agent's own). Only the owner's start may carry one.
+        // `owner_terminal` is the owner's own socket call (no session token), so an agent caller is neither.
+        let owner = launch.owner || launch.owner_terminal;
+        if !owner && (start.model.is_some() || start.effort.is_some()) {
             return Err("an ACP agent's model and effort are set in the agent".into());
         }
         if start.account.is_some() || launch.account.is_some() || launch.config.is_some() {
@@ -517,6 +521,9 @@ impl Sessions {
             }
             self.acp_loading.remove(&id);
             return Err(e);
+        }
+        if owner && (start.model.is_some() || start.effort.is_some()) {
+            self.seat_wants(&id, start.model.clone(), start.effort.clone());
         }
         Ok(self.snapshot_session(&meta))
     }

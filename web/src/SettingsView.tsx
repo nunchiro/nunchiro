@@ -80,7 +80,7 @@ const BUILTIN_VIEWS: Record<string, (c: PageContext) => ReactNode> = {
   // Ticket 391: Agents and Accounts as one page; the Codex reset blocks sit in the Codex card.
   providers: ({ t, core, agent, focus, reveal, projects, sessions }) => {
     const hooks = FIELDS.find((f) => f.key === 'hooks');
-    return <AccountsPage t={t} core={core} open={agent} focus={focus} projects={projects} live={sessions} onViewUsage={(agent, id) => reveal('usage', `[data-limit="${CSS.escape(`${agent}:${id}`)}"]`)} onHooks={() => hooks && reveal(hooks.page, hooks.at)} />;
+    return <AccountsPage t={t} core={core} open={agent} focus={focus} projects={projects} live={sessions} onViewUsage={(agent, id) => reveal('usage', `[data-limit="${CSS.escape(`${agent}:${id}`)}"]`)} onHooks={() => hooks && reveal(hooks.page, hooks.at)} onOpenPage={(page) => reveal(page, '')} />;
   },
   usage: ({ t, core }) => <UsagePage t={t} core={core} />,
   git: ({ core, t, settings }) => <GitPage core={core} t={t} bindings={settings.bindings} />,

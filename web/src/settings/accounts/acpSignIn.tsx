@@ -100,6 +100,9 @@ function followTab(core: CoreClient, row: AcpRow, id: string) {
   void tick();
 }
 
+/** What the last check of agent `name` said about its sign-in: undefined while nothing is known (the default picker reads it). */
+export const useAcpSigned = (name: string) => useLive(name).check?.signed_in;
+
 /** The row's status while the agent's sign-in is known: it takes the place of 승인됨 (`.upd-st` hides the chip after it). */
 export function AcpLoginChip({ t, name, bad }: { t: T; name: string; bad: boolean }) {
   const { check, run } = useLive(name);

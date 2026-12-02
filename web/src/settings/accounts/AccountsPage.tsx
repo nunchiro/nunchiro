@@ -17,7 +17,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 're
 // 연결·로그인, 모델 and 고급. The default agent (defaults.tsx) and agents.toml moved here from the Agents page.
 import { accountName, type Account, type AccountAgent, type AccountUsage, type AcpRow, type AcpTurn, type CommandView, type CoreClient, type SignInState, type TerminalAgent } from '../../api';
 import { AcpTry, TryChip } from './acpTry';
-import { AcpSteps, costWord } from './steps';
+import { AcpSteps } from './steps';
 import { AcpLogin, AcpLoginChip } from './acpSignIn';
 import type { Key } from '../../i18n';
 import { ageText } from '../../chat/PrChip';
@@ -29,9 +29,9 @@ import type { WithLog } from '../../picker/Picker';
 import { RefreshIcon } from '../git/logos';
 import { INSTALL } from '../onboarding/state';
 import { Icon } from '../../icons/Icon';
-import { AGENT_TILES, Chip, KEY_TILES, Mark, MissingVars, PINNED_ACP, ProviderForm, UNCONFIRMED, missingOf } from './providers';
+import { Chip, Mark, MissingVars, PINNED_ACP, ProviderForm, missingOf } from './providers';
 import { DOCS } from '../onboarding/state';
-import { FailedActions, TileSlot, loginDiagnostics } from './failed';
+import { FailedActions, loginDiagnostics } from './failed';
 import { AccountsSection, CommandSection, DefaultAccountRow, ModelSection, PermissionRow, UseSwitch, blockers, quoted, runningOn, shownSigned, usageAsk } from './sections';
 import { AcpModelSection } from './sections';
 import { renameAccount } from './rename';
@@ -43,7 +43,9 @@ import { UpdateAll, UpdateMark } from './updates';
 import { joinWords } from '../agents/words';
 import { checkOnOpen, checkOwn, ownLogin, sessionEnded, useOwnChecks, withOwnChecks } from './ownCheck';
 import { Block, ProviderHead } from './head';
-import { DefaultAgentRow, ModelDefaults } from './defaults';
+import { ModelDefaults } from './defaults';
+import { DefaultPicker, type PickerPage } from './DefaultPicker';
+import { AddAgentRow, UsageLine, UseAsDefault, type AddForm } from './rows';
 import { CodexResetSettings } from '../../usage/CodexResets';
 import { PageActions, PageSummary } from '../shell/PageActions';
 import { StrokeIcon } from '../shell/NavIcon';
@@ -52,6 +54,7 @@ import { reveal } from '../../files/open';
 import { inApp } from '../lifetime/tauri';
 import '../agents/agents.css';
 import './accounts.css';
+import './picker3.css';
 
 const AGENTS: [AccountAgent, string][] = [
   ['claude', 'Claude'],
@@ -108,23 +111,12 @@ const loginEnded = new Set<string>();
 const accountKey = (a: Account) => `${a.agent}:${a.id}`;
 /** `--version` prints its own wording; the column shows the number. */
 const versionOf = (v: string | null | undefined) => v?.match(/\d+(\.\d+)+/)?.[0] ?? '';
-const CHECK_MARK = (
-  <svg className="tl-check" viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M3 8.5l3.2 3.2L13 4.8" />
-  </svg>
-);
-const EXT_MARK = (
-  <svg className="tl-ext" viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M9.5 2.5h4v4M13.5 2.5L8 8M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3" />
-  </svg>
-);
-
 /** Which card a search hit or palette jump opens, by field key (FIELDS): the control is inside that card. */
 const CARD_OF: Record<string, string> = { 'usage.codex_resets': 'codex', 'usage.codex_reset_agent': 'codex', newDefaultModel: 'claude', newDefaultPermissions: 'claude' };
 const jumped: { last: object | null } = { last: null };
 const dirOf = (p: string) => p.replace(/\/[^/]*$/, '') || '/';
 
-export function AccountsPage({ t, core, onViewUsage, open: asked, focus, projects, onHooks, live }: {
+export function AccountsPage({ t, core, onViewUsage, open: asked, focus, projects, onHooks, onOpenPage, live }: {
   t: T;
   core: CoreClient;
   /** The window's live sessions (PageContext.sessions): what proves a sign-in, read at once and not at the page's next poll. */
@@ -138,6 +130,8 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
   projects?: string[];
   /** The "인수 있음: 훅 꺼짐" chip: opens the hook switch wherever FIELDS holds it. */
   onHooks: () => void;
+  /** The picker's links (Team, Assistants, Usage) open that Settings page. */
+  onOpenPage: (page: PickerPage) => void;
 }) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [error, setError] = useState('');
@@ -154,14 +148,15 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
   const [removing, setRemoving] = useState('');
   // The tile whose form is showing: a known row, a name from UNCONFIRMED, or 'custom' for 직접 입력.
   // `steps`: a listed agent's four add steps (steps.tsx); its Change, and every other tile, is the form.
-  const [form, setForm] = useState<{ row: AcpRow | null; start?: { name: string; label: string }; id: string; steps?: boolean } | null>(null);
+  const [form, setForm] = useState<AddForm>(null);
+  const [addOpen, setAddOpen] = useState(true); // the add-an-agent row: open by default, closable
   const [, setEnded] = useState(0); // redraws when `loginEnded` changes
   const [agentsOff] = useFeatureSetting(AGENTS_OFF); // ticket 358
   /** The card another surface asked for: an unapproved ACP entry opens its form under 추가; an approved one goes straight to its command form. */
   const take = (acp: AcpRow[], name: string) => {
     read.current = true;
     const row = acp.find((x) => x.name === name);
-    if (row?.state == null && row?.acp) setForm({ row, id: row.name });
+    if (row?.state == null && row?.acp) (setAddOpen(true), setForm({ row, id: row.name }));
     else if (name) {
       setOpenRow(name);
       if (row?.state === 'approved') setChanging(name); // "Fix command": straight to its form
@@ -698,6 +693,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
           open={open}
           onToggle={() => toggle(agent)}
         />
+        <UsageLine t={t} account={pick && ((st) => !(st === 'no' || (!pick.default && st === 'unknown')))(shownSigned(sessions, pick)) ? pick : undefined} usage={usage} />
         {!open && (
           <div className="prv-closed">
             {login}
@@ -744,6 +740,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
             </Block>
             <ModelSection t={t} kind={agent} />
             <Block title={t('agents.new.title')} note={t('providersPage.emptyIsDefault')}>
+              <UseAsDefault t={t} id={agent} />
               <DefaultAccountRow t={t} name={name} accounts={mine} picked={picked} onPick={(id) => void pickDefault(agent, id)} />
               <PermissionRow t={t} core={core} agent={agent} name={name} />
               <ModelDefaults t={t} core={core} kind={agent} name={name} known={projects} />
@@ -848,6 +845,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
               <span className="prv-calm">{t('providersPage.calm')}</span>
             </Block>
             {!form && <AcpModelSection t={t} row={r} />}
+            {!form && r.acp && <UseAsDefault t={t} id={`acp:${r.name}`} block />}
             <Block title={t('providersPage.advanced')}>
               {r.state == null && r.setup && changing !== r.name ? (
                 // The pinned card before it is added: the same add steps its tile opened.
@@ -905,68 +903,6 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
     );
   };
 
-  const tile = (id: string) => {
-    const unconfirmed = UNCONFIRMED.find((u) => u.name === id);
-    const r = rows.find((x) => x.name === id);
-    const name = r?.label ?? unconfirmed?.label ?? id;
-    const label = <span className="prv-tname" title={name}>{name}</span>;
-    const service = KEY_TILES.includes(id);
-    const on = form?.id === id;
-    const steps = !!r?.setup && r.acp && !service;
-    const pick = () => setForm(on ? null : { row: r ?? null, start: unconfirmed && { name: unconfirmed.name, label: unconfirmed.label }, id, steps });
-    if (r?.state != null)
-      return (
-        <div key={id} className="prv-tile done" data-tile={id}>
-          <Mark name={id} service={service} />
-          {label}
-          <span className="prv-st">{CHECK_MARK}</span>
-        </div>
-      );
-    // Aider and the like run in a terminal: there is no ACP form for them.
-    if (r && !r.acp && r.found_path)
-      return (
-        <div key={id} className="prv-tile" data-tile={id} title={t('providersSteps.terminalOnly')}>
-          <Mark name={id} />
-          {label}
-          <span className="prv-st">{t('providers.terminalOnly')}</span>
-        </div>
-      );
-    const install = !service && (r ? !r.found_path : unconfirmed?.url);
-    const url = r?.install_url ?? unconfirmed?.url;
-    return (
-      <button key={id} type="button" className={`prv-tile go${on ? ' on' : ''}`} data-tile={id} aria-pressed={on} onClick={() => {
-        // A listed agent's steps show its install command; only a tool with no steps sends you to its page.
-        if (steps) return pick();
-        if (install && url) void openExternal(url);
-        if (!r || r.found_path || service) pick();
-      }}>
-        <Mark name={id} service={service} />
-        {label}
-        <span className="prv-st">
-          {steps && r?.setup ? (
-            t(costWord(r.setup.cost))
-          ) : install ? (
-            <>
-              {t('providers.install')}
-              {EXT_MARK}
-            </>
-          ) : !service && r ? (
-            t('providers.installed')
-          ) : (
-            t('providers.setUp') // vc-4 (look 1117): a tile set up by hand (an API key, a tool with no install page) says so
-          )}
-        </span>
-      </button>
-    );
-  };
-  // Look 1117 v10 C-N3: at a 900 pt window three columns cut the names ("Gemini…", "OpenC…") and wrapped "Set up"; a tile
-  // keeps about 200 px, so a narrow page takes fewer columns (at most `n`, the gap is the grid's 8 px).
-  const tiles = (ids: string[], n = ids.length === 4 ? 4 : 3) => (
-    <div className="prv-grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(max(200px, calc((100% - ${n - 1} * var(--sp-8)) / ${n})), 1fr))` }}>
-      {ids.map((id) => <TileSlot key={id} t={t} id={id} row={rows.find((r) => r.name === id)}>{tile(id)}</TileSlot>)}
-    </div>
-  );
-
   // agents.toml (from the Agents page): Finder shows it in the app; the path line under the lede is always there to copy.
   const openFile = () => {
     // Ticket 354: before the first agent is added the file is not written, and the click showed nothing.
@@ -982,7 +918,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
           heading (Check again on Connected), and the agent list file is the page's last row. */}
       <PageSummary parts={accounts && listed ? [[t('summary.agents'), AGENTS.filter(([agent]) => !agentsOff.includes(agent)).length + entries.length], [t('summary.accounts'), accounts.length]] : []} />
       <PageActions>
-        <button className="btn withicon" onClick={() => addAt.current?.scrollIntoView({ block: 'start' })}>
+        <button className="btn withicon" onClick={() => (setAddOpen(true), addAt.current?.scrollIntoView({ block: 'start' }))}>
           <Icon name="plus" size={14} />
           {t('providers.addAgent')}
         </button>
@@ -1006,7 +942,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
           </h3>
         </div>
         <div className="scard prv-top">
-          <DefaultAgentRow t={t} acp={rows} />
+          <DefaultPicker t={t} core={core} acp={rows} known={projects} onOpenPage={onOpenPage} onOpenRow={(name) => (setOpenRow(name), document.querySelector(`[data-row="${name}"]`)?.scrollIntoView({ block: 'nearest' }))} />
         </div>
       </div>
       <div className="prv-sec">
@@ -1028,27 +964,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
           {listed && cards.map(entryRow)}
         </div>
       </div>
-      <div className="prv-sec" ref={addAt}>
-        <div className="prv-head">
-          <h3>{t('providers.addAgent')}</h3>
-          <button type="button" className="btn prv-ghost flush" aria-pressed={form?.id === 'custom'} onClick={() => setForm(form?.id === 'custom' ? null : { row: null, id: 'custom' })}>
-            <Icon name="plus" size={14} />
-            {t('providers.custom')}
-          </button>
-        </div>
-        <div className="scard prv-card">
-          <div className="prv-pick">
-            <h6>{t('providers.groupAgents')}</h6>
-            {tiles(AGENT_TILES.filter((id) => rows.some((r) => r.name === id) || UNCONFIRMED.some((u) => u.name === id)))}
-          </div>
-          <div className="prv-pick">
-            <h6>{t('providers.groupKeys')}</h6>
-            {tiles(KEY_TILES.filter((id) => rows.some((r) => r.name === id)))}
-          </div>
-          {form?.steps && form.row && <AcpSteps key={form.id} t={t} core={core} row={rows.find((x) => x.name === form.row!.name) ?? form.row} onChange={() => setForm({ ...form, steps: false })} onRecheck={recheckRows} onApproved={() => (approved(form.row!.label), setOpenRow(form.row!.name))} />}
-          {form && !form.steps && <ProviderForm key={form.id} t={t} core={core} row={form.row} start={form.start} taken={entries.map((r) => r.name)} onClose={() => setForm(null)} onApproved={(view) => approved(form.row?.label ?? form.start?.label ?? view.name)} />}
-        </div>
-      </div>
+      <AddAgentRow t={t} core={core} rows={rows} entries={entries} form={form} setForm={setForm} open={addOpen} setOpen={setAddOpen} at={addAt} onRecheck={recheckRows} onApproved={approved} onStepsApproved={(row) => (approved(row.label), setOpenRow(row.name))} />
       {file && (
         <div className="prv-sec">
           <div className="prv-head">

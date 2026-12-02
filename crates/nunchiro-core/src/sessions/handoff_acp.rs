@@ -551,6 +551,7 @@ impl Sessions {
                         &screen,
                     )
                     && !dialog_up(&screen, snapshot.kind)
+                    && !shown_settling(entry)
             }
         })
     }
@@ -562,6 +563,7 @@ impl Sessions {
         let entry = self.entry(id)?;
         Ok(!blocked
             && !entry.observer.behind
+            && !shown_settling(entry)
             && composer(&entry.observer.screen.text(), entry.meta.kind).is_some())
     }
     /// An ACP send: Esc or Ctrl+C cancels the turn; text is one prompt. No other key reaches the agent.

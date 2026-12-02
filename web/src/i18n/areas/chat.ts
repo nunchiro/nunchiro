@@ -16,6 +16,7 @@ declare module '../index' {
     // Ticket 1056: the true reason a held message waits (English only until ticket 1035).
     'chat.held.working': true;
     'chat.held.behind': true;
+    'chat.held.starting': true; // a held message of a Codex seat whose start is not over (English only until ticket 1035)
     // Ticket 1094: a message the agent did not take waits and goes again (English only until ticket 1035).
     'chat.held.retry': true;
     // Ticket 1121: a dropped message the core stopped pasting (English only until ticket 1035).
@@ -81,6 +82,7 @@ export const en = {
   'home.note': 'Your text from the terminal is now in the composer.', 'home.undo': 'Undo',
   'knock.putBack': "Put back. {name}'s message waits on the row again.",
   'chat.held.working': 'Waiting for the agent to finish its turn:', 'chat.held.behind': 'Waiting for earlier messages to go first ({n}):', // ticket 1056
+  'chat.held.starting': 'Waiting for the agent to finish starting:',
   'chat.held.retry': 'The agent did not take it yet. It goes again when the agent is ready:', // ticket 1094
   'chat.held.stopped': 'The agent did not take it and it will not be pasted again. Cancel send puts it back in the box:', // ticket 1121
   'chat.held.stuck': 'Not delivered: the agent is stuck. It goes when the agent runs again; Cancel send puts it back in the box:', // ticket 1191
@@ -144,6 +146,7 @@ export const ko = {
   'knock.putBack': '되돌렸습니다. {name}의 메시지가 다시 줄에서 기다립니다.',
   'chat.held.working': '에이전트가 턴을 끝내기를 기다리는 중:',
   'chat.held.behind': '앞의 메시지가 먼저 가기를 기다리는 중({n}):',
+  'chat.held.starting': '에이전트 시작이 끝나기를 기다리는 중:',
   'chat.held.retry': '에이전트가 아직 받지 않았습니다. 에이전트가 준비되면 다시 보냅니다:',
   'chat.held.stopped': '에이전트가 받지 않았고 다시 붙여 넣지 않습니다. 보내기 취소를 누르면 입력창으로 돌아옵니다:',
   'chat.held.stuck': '전달되지 않음: 에이전트가 멈췄습니다. 에이전트가 다시 실행되면 전달되며, 보내기 취소를 누르면 입력창으로 돌아옵니다:',
@@ -192,6 +195,7 @@ export const ja = {
   'knock.putBack': '戻しました。{name} のメッセージは再び行で待機しています。',
   'chat.held.working': 'エージェントがターンを終えるのを待っています：',
   'chat.held.behind': '先のメッセージが送られるのを待っています（{n}）：',
+  'chat.held.starting': 'エージェントの起動が終わるのを待っています：',
   'chat.held.retry': 'エージェントはまだ受け取っていません。準備ができたら再送します：',
   'chat.held.stopped': 'エージェントは受け取らず、もう貼り付けられません。「送信を取り消す」で入力欄に戻せます：',
   'chat.held.stuck': '未配信：エージェントが停滞しています。エージェントが再び動くと送信されます。「送信を取り消す」で入力欄に戻せます：',
@@ -240,6 +244,7 @@ export const zhHans = {
   'knock.putBack': '已放回。{name} 的消息重新在该行等待。',
   'chat.held.working': '等待代理完成这一轮：',
   'chat.held.behind': '等待更早的消息先发送 ({n})：',
+  'chat.held.starting': '等待代理完成启动：',
   'chat.held.retry': '代理还没有接收。代理就绪时会再次发送：',
   'chat.held.stopped': '代理没有接收，也不会再次粘贴。“取消发送”会把它放回输入框：',
   'chat.held.stuck': '未送达：代理已停滞。代理再次运行时会送达；“取消发送”会把它放回输入框：',
@@ -288,6 +293,7 @@ export const zhHant = {
   'knock.putBack': '已放回。{name} 的訊息再次在列上等待。',
   'chat.held.working': '正在等代理完成這一輪：',
   'chat.held.behind': '正在等較早的訊息先送出（{n}）：',
+  'chat.held.starting': '正在等代理完成啟動：',
   'chat.held.retry': '代理還沒接收。代理準備好時會再送一次：',
   'chat.held.stopped': '代理沒有接收，也不會再貼上。「取消傳送」會把它放回輸入框：',
   'chat.held.stuck': '尚未送達：代理已停滯。代理再次執行時會送達；「取消傳送」會把它放回輸入框：',
@@ -336,6 +342,7 @@ export const es = {
   'knock.putBack': 'Devuelto. El mensaje de {name} vuelve a esperar en la fila.',
   'chat.held.working': 'Esperando a que el agente termine su turno:',
   'chat.held.behind': 'Esperando a que salgan antes los mensajes anteriores ({n}):',
+  'chat.held.starting': 'Esperando a que el agente termine de iniciarse:',
   'chat.held.retry': 'El agente aún no lo tomó. Se vuelve a enviar cuando el agente esté listo:',
   'chat.held.stopped': 'El agente no lo tomó y no se volverá a pegar. Cancelar el envío lo devuelve al cuadro:',
   'chat.held.stuck': 'No entregado: el agente está atascado. Se entregará en cuanto el agente reanude; Cancelar el envío lo devuelve al cuadro:',
@@ -384,6 +391,7 @@ export const fr = {
   'knock.putBack': 'Remis en place. Le message de {name} attend de nouveau sur la ligne.',
   'chat.held.working': 'En attente de la fin du tour de l’agent :',
   'chat.held.behind': 'En attente du passage des messages précédents ({n}) :',
+  'chat.held.starting': 'En attente de la fin du démarrage de l’agent :',
   'chat.held.retry': 'L’agent ne l’a pas encore pris. Il repart quand l’agent est prêt :',
   'chat.held.stopped': 'L’agent ne l’a pas pris et il ne sera plus collé. Annuler l’envoi le remet dans la zone :',
   'chat.held.stuck': 'Non remis : l’agent est bloqué. Il sera remis quand l’agent redémarrera ; Annuler l’envoi le remet dans la zone :',
@@ -432,6 +440,7 @@ export const pt = {
   'knock.putBack': 'Devolvida. A mensagem de {name} espera na linha de novo.',
   'chat.held.working': 'Esperando o agente terminar o turno:',
   'chat.held.behind': 'Esperando mensagens anteriores irem primeiro ({n}):',
+  'chat.held.starting': 'Esperando o agente terminar de iniciar:',
   'chat.held.retry': 'O agente ainda não a recebeu. Ela vai de novo quando o agente estiver pronto:',
   'chat.held.stopped': 'O agente não a recebeu e ela não será colada de novo. Cancelar envio a devolve à caixa:',
   'chat.held.stuck': 'Não entregue: o agente está sem progresso. Ela será entregue quando o agente rodar de novo; Cancelar envio a devolve à caixa:',

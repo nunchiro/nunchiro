@@ -1234,7 +1234,7 @@ impl Sessions {
                 // slow start, before it reads keys at all): the window sent its held first message at that moment.
                 if event != "SessionStart" {
                     let entry = self.entry(&id)?;
-                    entry.observer.before_box = false;
+                    (entry.observer.before_box, entry.observer.unlisted) = (false, false);
                     if !entry.observer.screen.started() {
                         entry.observer.screen.mark_started(); // start dialogs make no card from here
                         self.unsaved // saved by the tick, so a core restart keeps it

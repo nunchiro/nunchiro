@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 const FILE: &str = "triggers.json";
 const MAX_TRIGGERS: usize = 50;
@@ -193,7 +194,22 @@ fn save(home: &Path, mut triggers: Vec<Trigger>) -> Result<(), String> {
         triggers,
     })
     .map_err(|e| e.to_string())?;
-    crate::store::atomic_write(&home.join(FILE), &bytes)
+    crate::store::atomic_write(&home.join(FILE), &bytes)?;
+    SAVES.fetch_add(1, Ordering::SeqCst);
+    crate::stop::wake();
+    Ok(())
+}
+static SAVES: AtomicU64 = AtomicU64::new(0);
+/// How long a trigger thread with none of its kind on sleeps unless a save or the stop ends it; this bounds how late
+/// a file changed from outside this core is seen.
+const UNWATCHED: Duration = Duration::from_secs(5);
+/// The count of saves so far; read it before `on_cached`, so a save between the two still ends `wait_saved`.
+pub(super) fn saves() -> u64 {
+    SAVES.load(Ordering::SeqCst)
+}
+/// An unwatched trigger thread's sleep: until a save after `seen`, the stop, or `UNWATCHED`.
+pub(super) fn wait_saved(stopping: &AtomicBool, seen: u64) {
+    crate::stop::wait_stop_or(stopping, UNWATCHED, || saves() != seen);
 }
 /// One read-modify-write of the file at a time in this core.
 static WRITE: Mutex<()> = Mutex::new(());
@@ -894,6 +910,23 @@ mod tests {
             teammate: None,
             level: None,
         }
+    }
+
+    /// A save ends an unwatched trigger thread's sleep at once, long before `UNWATCHED`.
+    #[test]
+    fn a_save_wakes_an_unwatched_trigger_thread() {
+        let home = std::env::temp_dir().join(format!("trg-wake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let seen = saves();
+        let waiter = std::thread::spawn(move || {
+            wait_saved(&std::sync::atomic::AtomicBool::new(false), seen)
+        });
+        let at = std::time::Instant::now();
+        save(&home, vec![]).unwrap();
+        waiter.join().unwrap();
+        assert!(at.elapsed() < UNWATCHED / 2, "{:?}", at.elapsed());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// The cached answer follows each write of the file (and only then reads it again).

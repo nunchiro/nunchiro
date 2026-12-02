@@ -10768,6 +10768,7 @@ fn approved_arguments_reach_owner_starts_only() {
 mod advance_start_tests; // ticket 1081 part B security round
 mod agent_turn_tests; // VC1 part A: the canary's own turn
 mod budget_tests; // a goal run's and a day's budget
+mod codex_start_gate_tests; // the mark of a Codex start whose launch read no config
 mod compaction_tests; // a compaction is no prompt
 mod copy_tests; // a turn copies no history (send log, replayed hook ids)
 mod gap_tests; // the gap rule
@@ -10779,6 +10780,7 @@ mod lock_followups_tests; // S-m1, Q9 en-b-J7-2, ticket 1002
 mod mac_tests; // the Mac's line for heavy work
 mod memory_tests;
 mod own_review_tests; // a builder's own review child is its own work
+mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region
 mod staff_note_tests; // a staffing note is taken only by its planner's own start // a bot's memory marks
 mod start_dialog_report_tests; // a terminal report never answers a dialog
 // Ticket 39: a core that starts stopping after the first decision (set by the hook) refuses the hand-off under

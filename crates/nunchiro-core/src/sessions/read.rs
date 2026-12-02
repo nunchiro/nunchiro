@@ -446,16 +446,10 @@ impl Sessions {
         meta.agent_ended = shell_left;
         let live = meta.state == SessionState::Running && !shell_left;
         // CHAT-PERMCHIP: read from the live screen, never stored. S9: read once per screen change, not per snapshot.
-        meta.starting = live
-            && self.entries.get(&meta.id).is_some_and(|e| {
-                e.observer.before_box
-                    && e.observer
-                        .quiet_since
-                        .is_none_or(|t| t.elapsed() < waiting::startup_quiet())
-                    && e.observer
-                        .silent_since
-                        .is_none_or(|t| t.elapsed() < waiting::STARTUP_SILENT)
-            });
+        let observer = self.entries.get(&meta.id).filter(|_| live);
+        let observer = observer.map(|e| &e.observer);
+        meta.starting = observer.is_some_and(|o| o.starting());
+        meta.start_held = observer.is_some_and(|o| o.start_holds());
         meta.permission_mode = self
             .entries
             .get(&meta.id)

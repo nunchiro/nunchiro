@@ -520,6 +520,9 @@ fn browser_role_allowlist_table() {
         r#"{"id":1,"request":{"op":"git_push","session":"s","head":"0123456789abcdef0123456789abcdef01234567"}}"#,
         r#"{"id":1,"request":{"op":"pr_draft","session":"s"}}"#,
         r#"{"id":1,"request":{"op":"pr_write","session":"s"}}"#,
+        r#"{"id":1,"request":{"op":"pr_write","session":"s","commit":true}}"#,
+        r#"{"id":1,"request":{"op":"git_commit","session":"s","message":"m"}}"#,
+        r#"{"id":1,"request":{"op":"commit_draft","session":"s"}}"#,
         r#"{"id":1,"request":{"op":"pr_create","session":"s","head":"0123456789abcdef0123456789abcdef01234567","title":"t","body":"b","base":"main"}}"#,
         // Ticket 264: the profile ops are the Mac window's alone, and no core request carries them.
         r#"{"id":1,"request":{"op":"browser_profiles"}}"#,
@@ -643,6 +646,8 @@ fn browser_role_allowlist_table() {
         "PrCreate",
         "PrWrite",
         "PrWriteCancel",
+        "GitCommit",
+        "CommitDraft",
     ] {
         assert!(
             names(no).iter().any(|n| n == refused),
@@ -1005,6 +1010,53 @@ fn browser_port_taken_shows_problem() {
             .unwrap();
     assert_eq!(saved["enabled"], true);
     assert_eq!(saved["port"], port);
+}
+
+/// Ticket 1190 (needs 230): Yes to a folder-trust question is the owner's click in the Mac window only; a paired browser
+/// gets the refusal and the card stays.
+#[test]
+fn browser_cannot_trust_a_folder() {
+    let c = core("trust");
+    let addr = c.enable();
+    let token = c.pair(addr, "Phone");
+    let choice = |label: &str, changes_settings| crate::queue::Choice {
+        label: label.into(),
+        keys: vec![],
+        changes_settings,
+    };
+    let id = {
+        let mut sessions = c.registry.lock().unwrap();
+        let now = crate::queue::now_ms();
+        (sessions.queue)
+            .register("some-session", crate::api::AgentKind::Claude, now)
+            .unwrap();
+        sessions
+            .queue
+            .screen(
+                "some-session",
+                crate::queue::Kind::Dialog,
+                " Accessing workspace:\n /tmp/p\n Quick safety check".into(),
+                vec![
+                    choice("No, exit", false),
+                    choice("Yes, I trust this folder", true),
+                ],
+                crate::queue::now_ms(),
+            )
+            .unwrap();
+        sessions.queue.items_of("some-session")[0].id.clone()
+    };
+    let mut b = browser_ws(addr, &token).unwrap();
+    let frame = serde_json::json!({"id":9,"request":{"op":"answer","item":id,"answer":{"type":"choose","index":1}}});
+    b.send(tungstenite::Message::Text(frame.to_string().into()))
+        .unwrap();
+    assert_eq!(
+        reply(&mut b, 9)["Err"],
+        "trust this folder in the Nunchiro window"
+    );
+    assert!(
+        c.registry.lock().unwrap().queue.decision(&id).is_ok(),
+        "left for the Mac"
+    );
 }
 
 #[test]

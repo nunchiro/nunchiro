@@ -309,16 +309,15 @@ fn checked(dir: &Path, shown: &Shown) -> Result<(String, PushTo), String> {
         &[
             "symbolic-ref",
             "--quiet",
-            "--short",
             &format!("refs/remotes/{}/HEAD", to.remote),
         ],
         READ_TIMEOUT,
     )
     .ok()
     .map(|o| String::from_utf8_lossy(&o).trim().to_string());
-    if remote_default
-        .is_some_and(|d| d.strip_prefix(&format!("{}/", to.remote)) == Some(to.branch.as_str()))
-    {
+    if remote_default.is_some_and(|d| {
+        d.strip_prefix(&format!("refs/remotes/{}/", to.remote)) == Some(to.branch.as_str())
+    }) {
         return Err("not pushed: this is the default branch".into());
     }
     if facts.behind > 0 {
@@ -451,11 +450,13 @@ pub(crate) fn default_base(dir: &Path, remote: &str) -> Option<String> {
         &[
             "symbolic-ref",
             "--quiet",
-            "--short",
             &format!("refs/remotes/{remote}/HEAD"),
         ],
     )
-    .and_then(|d| d.strip_prefix(&format!("{remote}/")).map(String::from))
+    .and_then(|d| {
+        d.strip_prefix(&format!("refs/remotes/{remote}/"))
+            .map(String::from)
+    })
     .or_else(|| {
         ["main", "master"].into_iter().map(String::from).find(|b| {
             text(
@@ -729,6 +730,145 @@ pub fn create(
     })
 }
 
+/// A commit message as the Commit form sends it: a subject line of 1 to 256 characters, then up to 60,000 more;
+/// tabs and line ends are its only control characters.
+pub fn check_message(message: &str) -> Result<(), String> {
+    let subject = message.lines().next().unwrap_or_default();
+    if subject.trim().is_empty() || subject.chars().count() > TITLE_MAX {
+        return Err("not committed: the first line must be 1 to 256 characters".into());
+    }
+    if message.chars().count() > TITLE_MAX + 2 + BODY_MAX
+        || message
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
+    {
+        return Err("not committed: the message must be at most 60,000 characters of text".into());
+    }
+    Ok(())
+}
+
+/// What a commit of `dir`'s repository would take, as one fingerprint: `git status` at the repository's top folder
+/// and the bytes of every file it names (a link's target, not what it points to). The files are read directly, so no
+/// filter or diff driver runs and no cap cuts a large change. The Commit form takes it when it opens and when Write
+/// with AI reads its input; `commit` refuses when it differs, so a file an agent wrote meanwhile is never committed
+/// unseen. shortcut: a submodule's own new commits do not change it; hash `git submodule status` if that matters.
+pub fn changes(dir: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let unread = || "not committed: the changes could not be read".to_string();
+    let top =
+        std::path::PathBuf::from(text(dir, &["rev-parse", "--show-toplevel"]).ok_or_else(unread)?);
+    let status = crate::process::git_read(
+        &top,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        READ_TIMEOUT,
+    )
+    .map_err(|_| unread())?;
+    let mut h = Sha256::new();
+    h.update(&status);
+    let mut fields = status.split(|b| *b == 0);
+    while let Some(entry) = fields.next() {
+        if entry.len() < 4 {
+            continue; // the empty field after the last NUL
+        }
+        // `R`/`C` entries carry the old path as the next field; only the new path is on disk.
+        if matches!(entry[0], b'R' | b'C') {
+            fields.next();
+        }
+        let path = top.join(String::from_utf8_lossy(&entry[3..]).as_ref());
+        h.update([0]);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_symlink() => {
+                h.update(b"l");
+                h.update(
+                    std::fs::read_link(&path)
+                        .map_err(|_| unread())?
+                        .as_os_str()
+                        .as_encoded_bytes(),
+                );
+            }
+            Ok(m) if m.is_file() => {
+                h.update(m.len().to_le_bytes());
+                let mut f = std::fs::File::open(&path).map_err(|_| unread())?;
+                let mut buf = vec![0; 64 * 1024];
+                loop {
+                    match std::io::Read::read(&mut f, &mut buf).map_err(|_| unread())? {
+                        0 => break,
+                        n => h.update(&buf[..n]),
+                    }
+                }
+            }
+            Ok(_) => h.update(b"d"), // a folder (a submodule) or another kind: its status line says enough
+            Err(_) => h.update(b"-"),
+        }
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Commits every change in `dir`'s repository (`git add --all -- :/`, then `git commit`) with `message`, when HEAD is
+/// still `head` (empty on an unborn branch), the files are still `seen` (`changes`), and on a branch that is not the
+/// default one. The folder's hooks run, as for a commit in a terminal. The new commit and its subject.
+pub fn commit(
+    dir: &Path,
+    message: &str,
+    head: &str,
+    seen: &str,
+) -> Result<(String, String), String> {
+    check_message(message)?;
+    if !head.is_empty() && !diff::valid_sha(head) {
+        return Err("commit needs the head commit the form showed".into());
+    }
+    if seen.is_empty() {
+        return Err("commit needs the changes the form showed".into());
+    }
+    let facts = diff::facts(dir).ok_or("not committed: git's state could not be read")?;
+    if facts.branch.is_none() {
+        return Err("not committed: HEAD is not on a branch".into());
+    }
+    if facts.is_default {
+        return Err("not committed: this is the default branch".into());
+    }
+    let now = facts.head.as_deref().unwrap_or_default();
+    if now != head {
+        let short = now.get(..7).unwrap_or(now);
+        return Err(format!(
+            "not committed: the branch changed after this was shown (new head {short})"
+        ));
+    }
+    if !facts.dirty {
+        return Err("not committed: there are no changes to commit".into());
+    }
+    if changes(dir)? != seen {
+        return Err("not committed: the files changed since you opened this; review again".into());
+    }
+    let run = |args: &[&str]| {
+        crate::process::git_write(dir, args, PUSH_TIMEOUT).map_err(|e| {
+            let sentence = if e.contains("nothing to commit") {
+                "not committed: there are no changes to commit"
+            } else if e.contains("tell me who you are") || e.contains("user.email") {
+                "not committed: git needs your name and email (git config user.name and user.email)"
+            } else if e.contains("command timed out") {
+                "not committed: git did not finish in 120 seconds"
+            } else {
+                "not committed: git commit failed"
+            };
+            format!("{sentence}\n{}", tail(&e))
+        })
+    };
+    // A failed commit (a pre-commit hook) leaves the changes staged, as `git commit -a` in a terminal would.
+    run(&["add", "--all", "--", ":/"])?;
+    run(&["commit", "--quiet", &format!("--message={message}")])?;
+    let commit = diff::facts(dir)
+        .and_then(|f| f.head)
+        .ok_or("committed, but the new commit could not be read")?;
+    let subject = message
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    Ok((commit, subject))
+}
+
 /// gh's "already exists" refusal: the number and link of that PR.
 fn existing(e: &str) -> Option<(u64, String)> {
     if !e.contains("already exists") {
@@ -746,8 +886,22 @@ fn folder(registry: &Mutex<Sessions>, session: &str) -> Result<std::path::PathBu
         .session_folder(session)
 }
 
-/// The window's `git_push`, `pr_draft` and `pr_create` (window only); they run git and gh, so off the frame loop.
-/// `pr_write` and its cancel go to `text_gen`, which runs the agent CLI for up to 60 s.
+/// The Diff panel's git ops, which `answer` takes.
+pub(crate) fn form_op(r: &Request) -> bool {
+    matches!(
+        r,
+        Request::GitPush { .. }
+            | Request::GitCommit { .. }
+            | Request::CommitDraft { .. }
+            | Request::PrDraft { .. }
+            | Request::PrCreate { .. }
+            | Request::PrWrite { .. }
+            | Request::PrWriteCancel { .. }
+    )
+}
+
+/// The window's `git_push`, `git_commit`, `pr_draft` and `pr_create` (window only); they run git and gh, so off the
+/// frame loop. `pr_write` (the Commit form's too) and its cancel go to `text_gen`, which runs the agent CLI for up to 60 s.
 pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
     match request {
         Request::GitPush { session, shown } => {
@@ -795,6 +949,25 @@ pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
                 number: made.number,
                 pushed: made.pushed,
             })
+        }
+        Request::CommitDraft { session } => {
+            let dir = folder(registry, &session)?;
+            let changes = changes(&dir)?;
+            let head = diff::facts(&dir)
+                .ok_or("not committed: git's state could not be read")?
+                .head
+                .unwrap_or_default();
+            Ok(Reply::CommitDraft { head, changes })
+        }
+        Request::GitCommit {
+            session,
+            message,
+            head,
+            changes,
+        } => {
+            let (commit, subject) =
+                commit(&folder(registry, &session)?, &message, &head, &changes)?;
+            Ok(Reply::GitCommitted { commit, subject })
         }
         r @ (Request::PrWrite { .. } | Request::PrWriteCancel { .. }) => {
             crate::text_gen::answer(registry, r)

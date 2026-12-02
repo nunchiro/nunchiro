@@ -16,16 +16,11 @@ use std::{
     io::{BufRead, BufReader, Write},
     os::unix::fs::PermissionsExt,
     path::Path,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-fn wait(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(10);
-    while !done() {
-        assert!(Instant::now() < until, "{what}");
-        thread::sleep(Duration::from_millis(20));
-    }
+fn wait(what: &str, done: impl FnMut() -> bool) {
+    crate::home::wait_for(what, Duration::from_secs(10), done)
 }
 fn raw(home: &Path, token: &str, request: Value) -> Value {
     let mut sock = std::os::unix::net::UnixStream::connect(home.join("core.sock")).unwrap();
@@ -364,7 +359,8 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     let (builder_token, reviewer_token) = (token_of(&home, &builder), token_of(&home, &reviewer));
 
     // A Codex Reviewer is read-only by its role (its launch cannot say so): the core staffs it beside the live builder,
-    // with no extra args, and it records a verdict. A hand start of the same name is a writer, refused.
+    // and it records a verdict. Its only argument is the core's own no-MCP directive, which the launch takes out; no
+    // argument of the role or the owner is added. A hand start of the same name is a writer, refused.
     let role = json!({"name":"Codex reviewer","job":"Reviews. Edits nothing.","kind":"codex","writes":false});
     let saved = raw(
         &home,
@@ -376,7 +372,11 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         &lead,
         json!({"operation":"staff","id":"t1","text":"codex reviewer"}),
     );
-    assert_eq!(staff["Ok"]["session"]["args"], json!([]), "{staff}");
+    assert_eq!(
+        staff["Ok"]["session"]["args"],
+        json!([NO_MCP_ARG]),
+        "{staff}"
+    );
     let started = raw(
         &home,
         &lead,
@@ -510,9 +510,16 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         "{staff}"
     );
     assert_eq!(staff["Ok"]["folder"], wt.as_str());
+    // Outside Home a staffed seat names its mode, and the core's own no-MCP directive (the launch takes it out) follows.
     assert_eq!(
         staff["Ok"]["session"]["args"],
-        json!(["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"])
+        json!([
+            "--disallowedTools",
+            "Edit,Write,MultiEdit,NotebookEdit",
+            "--permission-mode",
+            "manual",
+            NO_MCP_ARG
+        ])
     );
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does: standard when none is asked, the
     // level table gives the model; before, it took the agent's own default (the strongest model).
@@ -693,6 +700,51 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     assert!(saved["Err"].is_null(), "{saved}");
     let roles = raw(&home, owner, json!({"op":"role","operation":"list"}));
     assert_eq!(roles["Ok"]["roles"].as_array().unwrap().len(), 4, "{roles}");
+    // Lead structure m5 F3: the Digest. Only the user moves a kind between a card and the Digest; a lead is refused
+    // (and reads no Digest: only the user and the Home lead do). The user's switch holds.
+    for ask in [
+        json!({"operation":"digest-group","text":"suggestions digest"}),
+        json!({"operation":"digest-shows","text":"off"}),
+        json!({"operation":"daily","text":"0"}),
+    ] {
+        let r = task(&lead, ask.clone());
+        assert!(r["Err"].is_string(), "{ask}: {r}");
+    }
+    let refused = task(
+        &lead,
+        json!({"operation":"digest-group","text":"stalls card"}),
+    );
+    assert!(
+        refused["Err"]
+            .as_str()
+            .is_some_and(|e| e.contains("only the user moves a kind between a card and the Digest")),
+        "{refused}"
+    );
+    let daily = task(owner, json!({"operation":"daily","text":"0"}));
+    assert_eq!(
+        daily["Ok"]["digest"]["modes"]["suggestions"], "digest",
+        "{daily}"
+    );
+    let set = task(
+        owner,
+        json!({"operation":"digest-group","text":"suggestions card"}),
+    );
+    assert_eq!(set["Ok"]["digest"]["modes"]["suggestions"], "card", "{set}");
+    assert!(
+        task(
+            owner,
+            json!({"operation":"digest-group","text":"outbox digest"})
+        )["Err"]
+            .is_string()
+    );
+    let set = task(
+        owner,
+        json!({"operation":"digest-group","text":"suggestions digest"}),
+    );
+    assert_eq!(
+        set["Ok"]["digest"]["modes"]["suggestions"], "digest",
+        "{set}"
+    );
     // Lead structure m5 F4: no seat number to set or to ask for. `cap` and `ask-cap` are gone for the lead and the user
     // alike, no card comes, and the place carries no cap.
     for (token, ask) in [
@@ -882,7 +934,12 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         &lead,
         json!({"operation":"staff","id":docs,"text":"builder"}),
     );
-    assert_eq!(staff["Ok"]["session"]["args"], json!([]), "{staff}");
+    // Outside Home each seat names its mode and carries the core's own no-MCP directive (the launch takes it out).
+    assert_eq!(
+        staff["Ok"]["session"]["args"],
+        json!(["--permission-mode", "manual", NO_MCP_ARG]),
+        "{staff}"
+    );
     task(
         owner,
         json!({"operation":"grant","text":"edits","project":proj}),
@@ -893,7 +950,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     assert_eq!(
         staff["Ok"]["session"]["args"],
-        json!(["--permission-mode", "acceptEdits"])
+        json!(["--permission-mode", "acceptEdits", NO_MCP_ARG])
     );
     let staff = task(
         &lead,
@@ -901,7 +958,13 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     assert_eq!(
         staff["Ok"]["session"]["args"],
-        json!(["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"])
+        json!([
+            "--disallowedTools",
+            "Edit,Write,MultiEdit,NotebookEdit",
+            "--permission-mode",
+            "manual",
+            NO_MCP_ARG
+        ])
     );
     let listed = task(&lead, json!({"operation":"list"}));
     assert_eq!(

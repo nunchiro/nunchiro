@@ -108,9 +108,61 @@ fn wait(what: &str, mut done: impl FnMut() -> bool) {
     // 30 s, not 10: a hosted CI runner ran this in over 10 s where a Mac takes 2 s; the wait is on a condition.
     let until = Instant::now() + Duration::from_secs(30);
     while !done() {
-        assert!(Instant::now() < until, "{what}");
+        if Instant::now() >= until {
+            let said = DUMP.with(|d| d.borrow().as_ref().map(|d| d()).unwrap_or_default());
+            panic!("{what}\n{said}");
+        }
         thread::sleep(Duration::from_millis(20));
     }
+}
+/// What a failed wait prints, as in folders.rs; per test thread, since the tests in this file run side by side.
+type Dump = Box<dyn Fn() -> String>;
+thread_local! {
+    static DUMP: std::cell::RefCell<Option<Dump>> = const { std::cell::RefCell::new(None) };
+}
+fn on_failure(dump: Dump) {
+    DUMP.with(|d| *d.borrow_mut() = Some(dump));
+}
+/// The last `n` lines of a file, for a failure's report.
+fn tail(path: &Path, n: usize) -> String {
+    let text = fs::read_to_string(path).unwrap_or_else(|e| format!("({}: {e})", path.display()));
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+/// The core log's tail, then each session's row and the end of its screen.
+fn report(home: &Path, log: &Path) -> String {
+    let mut said = format!("--- core log (last 80 lines)\n{}\n", tail(log, 80));
+    let last = |s: &str, n: usize| {
+        s.chars()
+            .skip(s.chars().count().saturating_sub(n))
+            .collect::<String>()
+    };
+    // A send's content is a whole brief: its first 60 characters name it.
+    let sends = |v: &[nunchiro_core::delivery::Send]| -> Vec<String> {
+        v.iter()
+            .map(|s| {
+                let short: String = s.content.chars().take(60).collect();
+                format!(
+                    "{} {} {} at={} seq={} {short:?}",
+                    s.id, s.sender, s.status, s.at, s.completion_seq
+                )
+            })
+            .collect()
+    };
+    for r in rows(home) {
+        said += &format!(
+            "--- {} {} {:?}\nattention {:?}\npending {:?}\nsend_queue {:#?}\nsend_log {:#?}\nscreen (last 1500 chars, escaped)\n{:?}\n",
+            r.label,
+            r.id,
+            r.state,
+            r.attention,
+            r.pending,
+            sends(&r.send_queue),
+            sends(&r.send_log),
+            last(&output(home, &r.id), 1500)
+        );
+    }
+    said
 }
 fn raw(home: &Path, token: &str, request: Value) -> Value {
     let mut sock = std::os::unix::net::UnixStream::connect(home.join("core.sock")).unwrap();
@@ -1530,13 +1582,20 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
     hook(&home, &row.id, "UserPromptSubmit");
     wait_state(&home, since, &row.id, "working");
     call(&home, Request::Close { id: row.id.clone() }).unwrap();
+    // Lead structure m5 F3: the user closed it, so it is no run to try again: its failure is the user's at once.
     wait("a session closed in its turn is not a failed run", || {
         entry(&home, &ok.id).last.unwrap().result == Some(Outcome::Failed)
     });
 
-    // The removed teammate: both runs failed with the reason, in words the list can show.
+    // The removed teammate: both runs failed with the reason, in words the list can show, and were tried once more
+    // (a due run that cannot start is retried at once).
     for id in [&daily_gone.id, &once_gone.id] {
-        let last = entry(&home, id).last.unwrap();
+        let e = entry(&home, id);
+        assert_eq!(
+            e.earlier.first().and_then(|l| l.result),
+            Some(Outcome::Failed)
+        );
+        let last = e.last.unwrap();
         assert_eq!(
             (last.session, last.result, last.reason.as_deref()),
             (
@@ -1592,6 +1651,135 @@ fn a_run_is_recorded_and_a_run_that_cannot_start_is_a_failed_run() {
             Some("the session ended before the task was done"),
             Some(row.id.as_str())
         )
+    );
+    assert!(
+        entry(&home, &ok.id)
+            .earlier
+            .iter()
+            .all(|l| l.session.as_deref() != Some(row.id.as_str())),
+        "no second run after the user's close"
+    );
+}
+
+/// A fake Claude that ends by itself, failing, each time the test drops an `end` file in its home (one end per file).
+fn ending_claude(home: &Path) {
+    fs::write(
+        home.join("bin/claude"),
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nprintf '\\342\\235\\257 \\n'\nuntil rm '{}' 2>/dev/null; do sleep 0.2; done\nexit 1\n",
+            home.join("end").display()
+        ),
+    )
+    .unwrap();
+}
+/// A due daily run of `ending_claude` started under a serving core: the core, the entry's id and the run's session.
+fn retry_run(tag: &str) -> (PathBuf, home::ServeGuard, String, String) {
+    let (home, proj, path) = setup(tag);
+    ending_claude(&home);
+    let mut core = serve(&home, &path);
+    shell(&home, &proj, "exec cat");
+    core.stop();
+    let mut s = Schedules::load(&home);
+    let due = s
+        .add(
+            Run {
+                task: Some("retry task".into()),
+                ..run(&proj, "retry")
+            },
+            "21:00".into(),
+            true,
+            None,
+            &known(&proj),
+            0,
+            UTC,
+        )
+        .unwrap();
+    drop(s);
+    let core = serve(&home, &path);
+    let mut first = None;
+    wait("the due run did not start", || {
+        first = last_session(&entry(&home, &due.id));
+        first.is_some()
+    });
+    let first = first.unwrap();
+    wait("the agent did not answer before its end", || {
+        rows(&home).iter().any(|r| r.id == first)
+    });
+    (home, core, due.id, first)
+}
+fn last_session(e: &nunchiro_core::schedule::Entry) -> Option<String> {
+    e.last.as_ref().and_then(|l| l.session.clone())
+}
+/// Whether the Digest shows entry `id`'s failure as the owner's (a red line under Went wrong).
+fn went_wrong(home: &Path, id: &str) -> bool {
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let d = raw(
+        home,
+        owner.trim(),
+        json!({"op":"task","operation":"daily","text":"0"}),
+    );
+    d["Ok"]["digest"]["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|l| l["wrong"] == true && l["kind"] == "schedule" && l["entry"] == id)
+}
+
+/// Lead structure m5 F3: a due run whose agent ends by itself mid-task (no close or key of the user's) is run again
+/// once, at a session's level; when the retry ends the same way, the failure is the user's: a failed-run item, which
+/// the Digest shows as a red line under Went wrong.
+#[test]
+fn a_run_that_ends_by_itself_is_run_again_once_then_it_is_the_users() {
+    use nunchiro_core::schedule::Outcome;
+    let (home, _core, due, first) = retry_run("sch-retry");
+    fs::write(home.join("end"), "").unwrap();
+    let mut second = None;
+    wait("the failed run was not run again", || {
+        second = last_session(&entry(&home, &due)).filter(|s| *s != first);
+        second.is_some()
+    });
+    let e = entry(&home, &due);
+    assert_eq!(
+        e.earlier.first().map(|l| (l.session.clone(), l.result)),
+        Some((Some(first.clone()), Some(Outcome::Failed)))
+    );
+    assert!(
+        !went_wrong(&home, &due),
+        "the first failure is no line: it was tried again"
+    );
+    let second = second.unwrap();
+    wait("the retry did not answer before its end", || {
+        rows(&home).iter().any(|r| r.id == second)
+    });
+    fs::write(home.join("end"), "").unwrap();
+    wait("the retry's failure did not reach the user", || {
+        went_wrong(&home, &due)
+    });
+}
+
+/// The rule's other half: a run the user ended from its terminal (Ctrl-C, a typed `/exit`) is never run again; its
+/// failure is the user's at once.
+#[test]
+fn a_run_the_user_ends_from_its_terminal_is_not_run_again() {
+    let (home, _core, due, first) = retry_run("sch-userend");
+    call(
+        &home,
+        Request::SendKeys {
+            id: first.clone(),
+            keys: vec!["ctrl+c".into()],
+            seen: vec![],
+            composer: false,
+        },
+    )
+    .unwrap();
+    wait(
+        "the user's stop did not reach the user as a failure",
+        || went_wrong(&home, &due),
+    );
+    assert_eq!(
+        last_session(&entry(&home, &due)),
+        Some(first),
+        "no second run after the user's Ctrl-C"
     );
 }
 
@@ -1757,7 +1945,12 @@ fn leads_with(tag: &str, env: &[(&str, &str)]) -> Leads {
         ("CLAUDE_CONFIG_DIR", claude_home.as_str()),
     ];
     envs.extend_from_slice(env);
-    let core = home::spawn_serve(&home, &envs);
+    let log = home.join("test-core.log");
+    let core = home::spawn_serve_logged(&home, &envs, &log);
+    {
+        let home = home.clone();
+        on_failure(Box::new(move || report(&home, &log)));
+    }
     let (chief, main) = (token_of(&home, "Chief"), token_of(&home, "Main"));
     // The two once entries fired and stay listed (switched off); the tests start from an empty list.
     for e in schedules(&home) {
@@ -2746,12 +2939,8 @@ fn waiting_list(home: &Path) -> Vec<Value> {
         .unwrap_or_else(|| panic!("{list}"))
         .clone()
 }
-fn wait_long(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(60);
-    while !done() {
-        assert!(Instant::now() < until, "{what}");
-        thread::sleep(Duration::from_millis(20));
-    }
+fn wait_long(what: &str, done: impl FnMut() -> bool) {
+    crate::home::wait_for(what, Duration::from_secs(60), done)
 }
 
 /// A lead's `team open` held at warning waits, and the seat opens by itself once memory is free: it gets its brief,

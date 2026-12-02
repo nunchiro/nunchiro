@@ -1,12 +1,15 @@
 // Ticket 358, mock #update: a tool's update progress, 취소 and 다시 시도 (the 새 버전 mark is updates.tsx). Mounted beside a
 // row's version cell; `tool` and `path` pick the row, so a row running some other binary than the table's shows nothing.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { CoreClient, ToolUpdate } from '../../api';
-import { Chip, type T } from './providers';
+import type { AcpRow, CoreClient, ToolUpdate } from '../../api';
+import { Chip, Ln, type T } from './providers';
 import { plainError, tipError } from '../../errors';
 
 const ACTIVE_MS = 1_000;
 const IDLE_MS = 5_000; // the core answers from memory; an update started elsewhere shows within this
+
+const formatBytes = (n: number) =>
+  n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;
 
 // One poll for every row on the page, while any row is mounted.
 let rows: ToolUpdate[] = [];
@@ -113,5 +116,91 @@ export function UpdateRow({ t, core, tool, path, onChanged }: { t: T; core: Core
         </>
       )}
     </>
+  );
+}
+
+/** Antigravity managed runtime installer row: pinned version & size, CLI-replacement warning, live progress, cancel, retry. */
+export function AntigravityRuntimeRow({ t, core, acpRow, onChanged }: { t: T; core: CoreClient; acpRow: AcpRow; onChanged: () => Promise<unknown> }) {
+  const row = useUpdates(core).find((r) => r.tool === 'antigravity_runtime');
+  const run = row?.run;
+  const running = run?.phase === 'running';
+  const failed = run?.phase === 'failed';
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>('');
+
+  // When the runtime install finishes, reload the ACP rows so the approval step appears immediately.
+  const was = useRef(false);
+  useEffect(() => {
+    if (was.current && !running) void onChanged().catch(() => {});
+    was.current = running;
+  }, [running, onChanged]);
+
+  if (!row || !row.can_update) return null;
+  const act = (op: () => Promise<unknown>) => {
+    setBusy(true);
+    setError('');
+    op().then(
+      () => void poll(core),
+      (e) => setError(e),
+    ).finally(() => setBusy(false));
+  };
+  const version = row.latest ?? '';
+  const size = row.size_bytes != null ? formatBytes(row.size_bytes) : '';
+  const installedHere = !!row.installed && !!row.path && (acpRow.command === row.path || acpRow.found_path === row.path);
+  const replacesCli = acpRow.state === 'approved' && !acpRow.command.includes('/providers/antigravity/runtime/');
+  const done = run?.done_bytes ?? null;
+  const total = run?.total_bytes ?? null;
+  const pct = done != null && total != null && total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
+  const progressText = done != null && total != null && total > 0 ? t('providerUpdate.runtimeProgress', { done: formatBytes(done), total: formatBytes(total) }) : '';
+  const runLine = [run?.text || t('providerUpdate.runtimeInstalling', { version }), progressText].filter(Boolean).join(' · ');
+  const reason = run?.reason === 'timed_out' ? t('providerUpdate.timedOut') : run?.reason === 'start_failed' ? t('providerUpdate.startFailed') : '';
+  const failLine = [t('providerUpdate.runtimeFailed'), reason, run?.text].filter(Boolean).join(' · ');
+
+  return (
+    <div data-field="antigravity-runtime">
+      <Ln k={t('providerUpdate.runtimeLabel')} sp>
+        {running ? (
+          <>
+            <span className="upd-meta" title={run.text || undefined}>
+              <span className="upd-line">{runLine}</span>
+              <span className="bar" role="progressbar" aria-label={t('providerUpdate.progress')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}>
+                {pct != null ? <i style={{ width: `${pct}%` }} /> : <i className="ind" />}
+              </span>
+            </span>
+            <span className="prv-end">
+              <button type="button" className="btn" disabled={busy} onClick={() => act(() => core.agentUpdateCancel('antigravity_runtime'))}>
+                {t('providerUpdate.cancel')}
+              </button>
+            </span>
+          </>
+        ) : (
+          <>
+            <span data-field="antigravity-runtime-meta">
+              {installedHere ? t('providerUpdate.runtimeInstalled', { version: row.installed ?? version }) : size ? t('providerUpdate.runtimeMeta', { version, size }) : version}
+            </span>
+            <span className="prv-end">
+              <button type="button" className={`btn${installedHere ? '' : ' p'}`} disabled={busy} onClick={() => act(() => core.agentUpdateStart('antigravity_runtime'))}>
+                {t(failed ? 'providerUpdate.retry' : 'providerUpdate.runtimeInstall')}
+              </button>
+            </span>
+          </>
+        )}
+      </Ln>
+      {replacesCli && !running && (
+        <p className="prv-note" data-field="antigravity-runtime-warning">
+          {t('providerUpdate.runtimeReplaceCli')}
+        </p>
+      )}
+      {!!error && (
+        <p role="alert" className="prv-note bad" data-field="antigravity-runtime-error" title={tipError(t, error)}>
+          {plainError(t, error)}
+        </p>
+      )}
+      {failed && !error && (
+        <p role="alert" className="prv-note bad" data-field="antigravity-runtime-error">
+          {failLine}
+        </p>
+      )}
+    </div>
   );
 }

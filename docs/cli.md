@@ -269,6 +269,12 @@ reviewers, remote (`--machine`) callers and ACP sessions stay on their own accou
 default. Run outside a session it is your own switch; run from inside a session, `on` puts a card in the Decisions
 widget and waits for your yes, and `off` is refused.
 
+### `nunchiro account version-check on|off`
+
+Whether the core checks a new Claude Code or Codex version with one short turn of its own on your default account
+(on by default; see New agent versions under Agents). Stored as `agents.version_check_turn` in `settings.json`
+`features`, by the same owner-only write as `leads-any`.
+
 ## Agents
 
 An `<agent>` is a session id or label. A label that matches two sessions is refused as ambiguous; use the id.
@@ -291,7 +297,22 @@ with what it asks in `pending`, and stderr says `agent_blocked: ...`. Per verb:
 `nunchiro agent` alone, or any agent verb with `--help` among its options (before `--`), prints every agent and room
 verb's usage and exits 0; it starts nothing and sends nothing.
 
-### `nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
+New agent versions: when the core first sees a Claude Code or Codex version, seats that sessions start on it wait
+until a typed message is seen to land, Enter to submit it and its turn end to be read. The core checks this itself
+once per version: it starts one session on your default account in a throwaway folder under `$NUNCHIRO_HOME/canary`,
+at the lightest level through launch arguments (Claude `--model haiku --tools "" --strict-mcp-config
+--permission-mode manual`, so none of your MCP servers or connectors and never Skip permissions; Codex low effort, a
+read-only sandbox and that folder trusted for this run only), types `Reply with the single word ok. Use no tools.`,
+reads the three steps, closes the session and removes the folder. One line goes to the Home room, such as `Checked
+Claude Code 2.1.400: delivery ok`. A step not seen there is a failure: the agent-version card names it and the
+seats keep waiting (Start anyway, or Trust this version on the card). No answer in 5 minutes leaves the check to the
+first message one of your sessions gets on that version; a core that stops during the turn writes no line and closes
+the turn's session when it starts again. Claude records the temporary folder's trust in its own config and keeps a
+transcript of the turn, as it does for Home folders. The version is recorded in `agent-canary.json` (the last 8 per
+agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off` turns this turn off; the seats then wait
+for your own session's first message. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
+
+### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the
@@ -850,6 +871,7 @@ then: one card in the Chief's chat (each bot's own chat without a Chief, and in 
 remove and add, checked, and the proposals, unchecked. Apply checked keeps the checked lines, with the index before it
 as a saved copy; Discard keeps every index as it is. A bot turns night tidy on or off for itself on its Memory tab.
 Codex is not offered: its exec mode keeps its shell tool and the account's MCP servers.
+The Codex sessions the core starts on its own (a side chat, a seat it staffs, the version check's turn) turn off each MCP server in the account's `config.toml` by name (`-c mcp_servers.<name>.enabled=false`), because Codex 0.161 has no switch for all servers; servers from a project `.codex/config.toml`, a profile or a Codex plugin, and a name with a dot, stay on.
 
 An index from before this format is rewritten once into it, newest first, each line a fact from a conversation dated by
 the file (a line that starts with a date keeps it); the old file is kept as a saved copy for good. The user's own
@@ -1032,9 +1054,9 @@ and `progress.md`) are the only files of the project a clean check (the automati
   touches one until a Reviewer passed those files, whatever the way of working.
 - `small-fixes on|off` (on).
 - `reviewer-family on|off` (on): the Reviewer the core starts runs on another model family than the task's writer
-  (Codex for work Claude wrote, Claude for Codex's) when one is signed in: the account picked for new sessions of that
-  agent, or its own sign-in once checked. Else a fresh session of the writer's family reviews. A writer never reviews
-  its own task.
+  (Codex for work Claude wrote, Claude for Codex's) when one is signed in (the account picked for new sessions of that
+  agent, or its own sign-in once checked) and already trusted in the folder the Reviewer starts in. Else a fresh
+  session of the writer's family reviews, and the project's room says once why. A writer never reviews its own task.
 - `heavy auto|one` (auto): heavy work on this Mac. Every seat's builds and test suites already wait in one line for a
   free slot (one per five cores, one under memory pressure); `one` also keeps this place to one such job at a time.
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a
@@ -1301,6 +1323,14 @@ whole page instead of the viewport (up to 60,000 characters of text, 1,000 rows)
 are capped: title 200 characters, address 1,000, field value 200, a select's first 5 other options and `… N more`. Over
 the row or answer budget the first 80% and the last 20% of rows are listed and `N more elements in the middle not listed`
 counts the rest. In `--tree` every quoted string is one line with its quotes escaped.
+
+### `nunchiro browser screenshot [--full] [--out FILE]`
+Saves a PNG of the current tab as drawn (the viewport; `--full` the whole page, cut at 8,000 px tall, and then says so)
+and prints the tab line inside the fence and, after it, `screenshot: <path> (W x H px, N bytes)`. The app writes the
+image to `<home>/browser-shots/<session>.png` (each screenshot replaces the session's last one, and the file is deleted
+when the session closes); `--out FILE` copies it to `FILE` and prints that path. A picture over 16 million pixels (a
+tall page on a Retina screen) is drawn narrower to fit, and an image over 20 MB is refused. A reading verb: it changes nothing on the page, though
+`--full` lays the page out at its full height for the moment of the picture.
 
 ### `nunchiro browser click <n>`
 Clicks element `n` with a native mouse click at its centre (pages see a trusted event), after scrolling it into view.
@@ -1589,6 +1619,13 @@ Nunchiro reads and starts it; an older Nunchiro starts no one-project entry.
 `~/.claude`. For Codex, copy the file by hand into the skills folder of your own Codex setup.
 
 ## Skills
+
+### `nunchiro skill get nunchiro [--file <name>] [--full]`
+Prints a reference file of the `nunchiro` skill compiled into this binary: `dialogs.md` by default, one file with
+`--file` (`dialogs.md`, `workers.md`, `widgets.md`, `browser.md`; any other name is refused), or every file with
+`--full`. The skill every Claude session loads stays short (what Nunchiro adds to each agent's context is kept under
+4 KB) and names these files for an agent to read when its task needs one. The user's folder
+`$NUNCHIRO_HOME/skills/nunchiro/` overrides a file by name, as for orchestration below. Needs no core.
 
 ### `nunchiro skill get orchestration [--file <name>] [--full]`
 Prints the orchestration guide compiled into this binary: `guide.md` by default, one file with `--file`

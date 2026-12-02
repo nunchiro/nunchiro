@@ -374,16 +374,20 @@ pub fn agent_servers(user_home: &Path) -> (Vec<McpServer>, Vec<TooLarge>) {
     (out, large)
 }
 
+/// An agent's own JSON config (Claude's `.claude.json`), read as `agent_servers` reads it: a link is followed; absent,
+/// no regular file, over the cap or not JSON is `None`. Only reads.
+pub(crate) fn agent_json(path: &Path) -> Option<serde_json::Value> {
+    match read_capped(path, MAX_AGENT_FILE, true) {
+        Text::Read(text) => serde_json::from_str(&text).ok(),
+        _ => None,
+    }
+}
+
 /// Ticket 1002 lane 1: the claude.ai connectors Claude has connected on this machine (`claudeAiMcpEverConnected` in
 /// `~/.claude.json`, read as `agent_servers` reads it). Best effort for the Home seat's wildcard deny: the seat's hook
 /// refuses a connector missing here.
 pub(crate) fn claude_connectors(user_home: &Path) -> Vec<String> {
-    let Text::Read(text) = read_capped(&user_home.join(".claude.json"), MAX_AGENT_FILE, true)
-    else {
-        return vec![];
-    };
-    serde_json::from_str::<serde_json::Value>(&text)
-        .ok()
+    agent_json(&user_home.join(".claude.json"))
         .and_then(|v| v.get("claudeAiMcpEverConnected")?.as_array().cloned())
         .into_iter()
         .flatten()

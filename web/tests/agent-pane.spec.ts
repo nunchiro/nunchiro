@@ -85,9 +85,11 @@ test('header_has_no_icons', async ({ app, core }) => {
   // control. The header's buttons are: notify (needs 121, 130), "Side chat" for a running Claude or Codex session
   // (needs 124, V2-CF5), and the mockup's Diff only while Diff sits on neither bar. needs 109 (one Diff control per
   // screen, ticket 180, 8c00145e) leaves the right bar's Diff icon as the control in the default window, so Diff is
-  // not here (the off-bar header Diff is pinned in fidelity-composer.spec.ts `header_controls_styled`). Still no view toggle.
-  await expect(head.getByRole('button')).toHaveCount(2);
+  // not here (the off-bar header Diff is pinned in fidelity-composer.spec.ts `header_controls_styled`). The session's ⋯
+  // menu (Session actions) opens the same menu as the tree row and the tab. Still no view toggle.
+  await expect(head.getByRole('button')).toHaveCount(3);
   await expect(head.getByRole('button', { name: 'Side chat' })).toBeVisible();
+  await expect(head.getByRole('button', { name: 'Session actions' })).toBeVisible();
   await expect(head.getByRole('button', { name: 'Diff' })).toHaveCount(0);
   await expect(app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Diff', exact: true })).toHaveCount(1);
   await expect(head.getByRole('button', { name: /notifications/i })).toBeVisible();
@@ -415,6 +417,26 @@ test('pane_auto_open_blocked_tui', async ({ app, core }) => {
   state.items[a.id] = [];
   state.push();
   await expect(pane(app)).not.toHaveClass(/tui/);
+  await expect(pane(app)).toBeVisible();
+});
+
+// Ticket 1190: Claude's folder-trust question is answered on the chat card: the side terminal does not open for it.
+test('pane_stays_closed_for_the_trust_question', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  const state = await injectPending(app);
+  await openWindow(app, {}, core);
+  await open(app, a.id);
+  const rows = [
+    { label: 'No, exit', keys: ['esc'], changes_settings: false },
+    { label: 'Yes, I trust this folder', keys: ['down', 'enter'], changes_settings: true },
+  ];
+  state.items[a.id] = [{ ...item(a.id, 'dialog', ['screen']), text: ' Accessing workspace:\n /tmp/p\n Quick safety check', choices: rows, actionable: true, reconciled: true }];
+  state.push();
+  await expect(app.locator(`.dc-item [data-act="trust"]`).first()).toBeVisible();
+  await expect(pane(app)).toHaveCount(0);
+  // Any other dialog still opens it.
+  state.items[a.id] = [item(a.id, 'dialog', ['screen'])];
+  state.push();
   await expect(pane(app)).toBeVisible();
 });
 

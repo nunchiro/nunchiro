@@ -1,0 +1,8 @@
+# Generated or machine-kept files: folded in GitHub diffs so reviewers read the logic first.
+Cargo.lock linguist-generated=true
+app/src-tauri/Cargo.lock linguist-generated=true
+pnpm-lock.yaml linguist-generated=true
+docs/api/nunchiro-api.schema.json linguist-generated=true
+docs/api/plugin.schema.json linguist-generated=true
+web/tests/i18n-pending.json linguist-generated=true
+scripts/*.baseline linguist-generated=true

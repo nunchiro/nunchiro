@@ -56,6 +56,8 @@ import { closeNotes, NOTES_TAB, onShowNotesTab, useNotesShown } from '../project
 import { DocIcon, NotesView } from '../projectnotes/NotesView'; // lead structure F5
 import { SchedulesView } from '../schedule/SchedulesView';
 import { closeHistTab, HIST_TAB, onShowHistTab, useHistAt } from '../history/history'; // ticket 1022
+import { closeDigestTab, DIGEST_TAB, onShowDigestTab, useDigestAt } from '../digest/digest'; // lead structure m5 F3
+import { DigestView } from '../digest/DigestView';
 import { HistoryView } from '../history/HistoryView';
 import { BROWSER_TAB, closeBrowserTab, onShowBrowserTab, useBrowserTab } from '../pane/browser/view/centreTab'; // ticket 997 L1
 import { BrowserSpaces } from '../pane/browser/view/BrowserView';
@@ -158,11 +160,12 @@ type Props = { pin?: string } & Pick<ReturnType<typeof useTabs>, 'renaming' | 's
     pinned: (pin: string) => Session | null;
   };
 
-/** Ticket 1145 round 3: focus a shown chat may take: on nothing, or still on what opened it (a tree row, a tab, the chat).
+/** Ticket 1145 round 3: focus a shown chat may take: on nothing, or still on what opened it (a tree row, a session tab, the
+ *  chat). Only the session strip's own tabs: a view's tabs (the Team view's parts) open no chat and keep their focus.
  *  WebKit (the app's own view) does not focus a clicked button: the click focuses its pane zone (`.lz`, tabindex -1)
  *  instead, which counts as nothing. */
 const openerHolds = (el: Element | null) =>
-  !el || el === document.body || el.matches('section.lz') || (!!el.closest('.tree, [role="tablist"], .chat, .cbox') && !el.closest('.peek, .kidpeek, [role="menu"], [role="dialog"], [role="listbox"], input, [contenteditable="true"], [contenteditable=""]'));
+  !el || el === document.body || el.matches('section.lz') || (!!el.closest('.tree, .tabs[role="tablist"], .chat, .cbox') && !el.closest('.peek, .kidpeek, [role="menu"], [role="dialog"], [role="listbox"], input, [contenteditable="true"], [contenteditable=""]'));
 
 /** The terminal widget: the session tab strip, the session head and the session's panes (chat, terminal,
  *  file and imported tabs, splits, side pane); with a pin, that one session's terminal. */
@@ -267,6 +270,16 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     if (wantNotes && notesTab) (setActive(NOTES_TAB), setWantNotes(false));
     else if (!notesFor && !wantNotes && active === NOTES_TAB) setActive(strip[0] ?? null);
   }, [wantNotes, notesTab, notesFor, active, strip, setActive]);
+  // Lead structure m5 F3: the Digest as a centre tab, after the History tab, shown as that one is.
+  const [digestAt] = useDigestAt();
+  const digestTab = !!digestAt.open && !pin;
+  const digestOpen = digestTab && active === DIGEST_TAB;
+  const [wantDigest, setWantDigest] = useState(false);
+  useEffect(() => onShowDigestTab(() => setWantDigest(true)), []);
+  useEffect(() => {
+    if (wantDigest && digestTab) (setActive(DIGEST_TAB), setWantDigest(false));
+    else if (!digestAt.open && !wantDigest && active === DIGEST_TAB) setActive(strip[0] ?? null);
+  }, [wantDigest, digestTab, digestAt.open, active, strip, setActive]);
   // Ticket 997 L1 (A6): My browser as a centre tab, the first after the session tabs, in whichever project is shown; drawn and
   // shown as the Schedules tab above.
   const [browserAt] = useBrowserTab();
@@ -390,7 +403,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   };
   // needs 171: arrows move to the neighbour and activate it (wrap), Home/End the first/last. Ticket 571: the project's Room tab is
   // the last stop of the walk.
-  const walk = [...(notesTab ? [NOTES_TAB] : []), ...strip, ...(browserTab ? [BROWSER_TAB] : []), ...(schedTab ? [SCHED_TAB] : []), ...(histTab ? [HIST_TAB] : []), ...(roomTab ? [roomTabId(project!)] : [])];
+  const walk = [...(notesTab ? [NOTES_TAB] : []), ...strip, ...(browserTab ? [BROWSER_TAB] : []), ...(schedTab ? [SCHED_TAB] : []), ...(histTab ? [HIST_TAB] : []), ...(digestTab ? [DIGEST_TAB] : []), ...(roomTab ? [roomTabId(project!)] : [])];
   const walkKey = (e: React.KeyboardEvent, id: string) => {
     if (e.key === 'Enter') return setActive(id);
     const at = walk.indexOf(id);
@@ -595,6 +608,19 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
             </button>
           </div>
         )}
+        {digestTab && (
+          <div className="tabw" role="presentation" data-tip={t('digest.title')} onPointerDown={(e) => grabTab(e, DIGEST_TAB)} onClick={() => setActive(DIGEST_TAB)}>
+            <div className="stab" role="tab" aria-selected={digestOpen} aria-label={t('digest.title')} data-digest-tab data-tab={DIGEST_TAB} tabIndex={digestOpen ? 0 : -1} onKeyDown={(e) => e.target === e.currentTarget && walkKey(e, DIGEST_TAB)}>
+              <span className="ticon" aria-hidden>
+                <Icon name="list-unordered" size={14} />
+              </span>
+              <span className="tname">{t('digest.title')}</span>
+            </div>
+            <button className="x" aria-label={t('chrome.closeTab', { name: t('digest.title') })} data-tip={t('chrome.closeTip')} data-tip-cmd="tab.close" onClick={(e) => (e.stopPropagation(), closeDigestTab())}>
+              <Icon name="x" size={12} />
+            </button>
+          </div>
+        )}
         {roomTab && project && (
           <div className="tabw" role="presentation" data-tip={teamTab ? t('shell.widget.team') : t('room.tab')} onPointerDown={(e) => grabTab(e, roomTabId(project))} onClick={() => setActive(roomTabId(project))}>
             <div
@@ -767,13 +793,14 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
         ))}
         {browserOpen && <BrowserSpaces initial={YOU_SPACE} sessions={sessions} insert={windowCtx().notes?.insert} to={windowCtx().notes?.name} t={t} />}
         {schedOpen && <SchedulesView core={core} t={t} sessions={sessions} open={open} where="tab" />}
+        {digestOpen && <DigestView core={core} t={t} home={team.home} openDecisions={() => document.querySelector<HTMLElement>('#icon-decisions')?.click()} />}
         {notesOpen && notesFor && <NotesView t={t} project={notesFor} />}
         {histOpen && <HistoryView core={core} t={t} sessions={sessions} open={open} where="tab" settled={wtc?.settled} places={wtc?.list} projects={windowCtx().projects} />}
         {roomOpen && teamTab && <TeamView core={core} t={t} folder={project} sessions={sessions} open={open} wt={wtc} owner={owner} decide={windowCtx().decide} where="tab" term={(id) => paneTerm(id, true, true)} />}
         {roomOpen && !teamTab && <RoomView core={core} t={t} project={project} sessions={sessions} byId={byId} messages={room.messages} pins={room.pins} names={room.names} delivery={room.delivery} dropped={room.dropped} toggle={room.toggle} refresh={room.refresh} open={open} />}
         {tabs.filter((id) => isFileTab(id) && everShown(id)).map((id) => {
           const f = fileOfTab(id)!;
-          return <FileView key={id} core={core} file={f} cwd={byId.get(f.root)?.cwd} visible={active === id} jump={jumps[id]} />;
+          return <FileView key={id} core={core} file={f} cwd={byId.get(f.root)?.cwd} machine={byId.get(f.root)?.machine} visible={active === id} jump={jumps[id]} />;
         })}
       </div>
       {paneSession && <SidePane core={core} session={paneSession} all={sessions} term={paneTerm} insert={insertQuote(composer)} t={t} />}

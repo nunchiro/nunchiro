@@ -261,7 +261,8 @@ function result() {
       if (req.watch) watch();
       // The document's name and address: another key after an action means another page (B6).
       return { ...page(), key: DOC + ' ' + location.href, ready: document.readyState, shown: !document.hidden,
-        idle: S.last ? performance.now() - S.last : null }; // ms since the last change seen, null: none since `watch`
+        idle: S.last ? performance.now() - S.last : null, // ms since the last change seen, null: none since `watch`
+        ...(req.height ? { height: document.documentElement.scrollHeight } : {}) }; // `screenshot --full`'s page height
     case 'point': {
       // Geometry is read just before input: the element is brought into view, then hit-tested at its centre.
       const e = node(req.i);
@@ -312,10 +313,13 @@ function result() {
     }
     case 'password': {
       // Debug builds only (agent.rs `test_owner`, the scenario test playing the owner): where the owner would click to type.
+      // The field takes the focus first, as a fill's does ('focus'): when another field holds it (the user name the agent
+      // just filled), WebKit may handle the click after the text, and the password would land in that field.
       const e = [...document.querySelectorAll('input[type="password"]')].find(visible);
       if (!e) throw new Error('No password field on this page');
+      e.focus({ preventScroll: true });
       const r = e.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, focused: document.activeElement === e };
     }
     case 'scroll':
       scrollBy(0, (req.down ? 1 : -1) * Math.round(innerHeight * 0.8));

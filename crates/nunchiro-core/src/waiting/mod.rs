@@ -28,6 +28,10 @@ pub struct Observer {
     /// stops answering it and it shows as a card; while it waits the observer reads the screen even with no new output
     /// (`recheck`), so a key Claude did not take is pressed again.
     pub own_folder_since: Option<Instant>,
+    /// Ticket 1190: the folder the owner trusted with a click on the trust question's card. The core answers that
+    /// question about exactly this folder as it answers its own (Down, then Enter once the screen shows the cursor on
+    /// Yes); cleared with `own_folder`, by the Enter, or when the core gives up (the card comes back).
+    pub trusted: Option<PathBuf>,
     pub recheck: bool,
     /// Seventh look (B S1-1): the screen as the agent last drew it, kept when a resize blanks `screen`, and since when.
     /// An agent that draws nothing after the resize (no SIGWINCH reached it, or it saw no change) leaves the terminal
@@ -39,6 +43,8 @@ pub struct Observer {
     /// Claude. Claude 2.1.326 fires no hook and may write no record when a turn is interrupted, so its input box back
     /// with no "esc to interrupt" footer is the only sign the turn ended (look 11-17 N0).
     pub interrupted: Option<Instant>,
+    /// When the user last sent keys or text to the session (`Sessions::user_input`): an agent end soon after is his.
+    pub user_input: Option<Instant>,
     /// Look 1117 v12 N12-S2-3: since when the screen has shown that box with no working footer, frame after frame. Only
     /// a box that stays a second ends the turn: a Claude that goes on after a hook's deny (it did not honour the deny's
     /// `interrupt`) draws its box for a frame between the dialog and its next step, and the deny's instruction was
@@ -63,6 +69,8 @@ pub struct Observer {
     /// Ticket 1010: Claude's fast mode pause notice on the last screen read (`claude_modes::fast_read`): one that stays
     /// up is read once.
     pub fast_notice: Option<String>,
+    /// Idle CPU: set once the agent's session id is known, which ends the Codex identity watch (`identity::watch`).
+    pub identified: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 /// Ticket 501: a Codex search walks the whole sessions folder. The first waits are short (a new session writes its
 /// transcript within a turn); each search doubles the wait, up to `SEARCH_MAX`. A found transcript is not searched for
@@ -100,10 +108,12 @@ impl Default for Observer {
             own_folder: None,
             own_folder_key: None,
             own_folder_since: None,
+            trusted: None,
             recheck: false,
             unredrawn: None,
             reread: None,
             interrupted: None,
+            user_input: None,
             at_box: None,
             before_box: false,
             quiet_since: None,
@@ -111,10 +121,16 @@ impl Default for Observer {
             clear_box: false,
             footer_seen: false,
             fast_notice: None,
+            identified: Default::default(),
         }
     }
 }
 impl Observer {
+    /// Idle CPU: the agent's session id is known; the Codex identity watch ends.
+    pub(crate) fn identify(&self) {
+        self.identified
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
     /// Whether a search for the transcript is due at `now`; when it is, the next one is set `search_wait` later and
     /// the wait after it doubles. Here, not after the search: the observer drops a search that found nothing without
     /// coming back to the registry.

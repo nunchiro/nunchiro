@@ -787,7 +787,7 @@ pub(crate) fn drain(mut out: Box<dyn Read + Send>, scan: &Mutex<String>) {
 }
 
 /// The BROWSER helper, new (never through a planted name) and 0700, inside the 0700 account folder.
-fn prepare_helper(helper: &Path) -> std::io::Result<()> {
+pub(crate) fn prepare_helper(helper: &Path) -> std::io::Result<()> {
     for path in helper_files(helper) {
         match fs::remove_file(path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
@@ -803,7 +803,7 @@ fn prepare_helper(helper: &Path) -> std::io::Result<()> {
         .write_all(HELPER_SCRIPT.as_bytes())
 }
 
-fn helper_link(path: &Path) -> Option<String> {
+pub(crate) fn helper_link(path: &Path) -> Option<String> {
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -884,12 +884,12 @@ pub(crate) fn allowed_acp(link: &str) -> bool {
 }
 
 /// The path part of `rest` (before the query or fragment).
-fn path(rest: &str) -> &str {
+pub(crate) fn path(rest: &str) -> &str {
     rest.split(['?', '#']).next().unwrap_or("")
 }
 
 /// (authority, rest) of `link` under `scheme`, when the link is visible ASCII and the authority has no user part.
-fn split<'a>(link: &'a str, scheme: &str) -> Option<(&'a str, &'a str)> {
+pub(crate) fn split<'a>(link: &'a str, scheme: &str) -> Option<(&'a str, &'a str)> {
     if link.len() > MAX_LINK || !link.bytes().all(|b| b.is_ascii_graphic()) {
         return None;
     }
@@ -917,7 +917,7 @@ fn param(rest: &str, name: &str) -> Option<String> {
 }
 
 /// Percent-decoding; none for a bad escape or bytes that are not UTF-8.
-fn decode(value: &str) -> Option<String> {
+pub(crate) fn decode(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

@@ -900,6 +900,50 @@ fn remote_start_question_is_one_card_on_the_driving_machine_and_keeps_the_prompt
             .any(|s| s["content"] == "hello" && s["status"] == "delivered")
     });
 }
+/// Ticket 1190: Yes to the folder-trust question of a session on another machine is refused: it reaches that machine's
+/// core through its socket, which takes this Yes from no one. No key is typed and the card stays.
+#[test]
+fn remote_folder_trust_yes_is_refused_and_types_nothing() {
+    let p = Pair::new();
+    let child = p
+        .call(None, json!({"op":"start","session":{"kind":"claude","project":p.project,"label":"worker","args":["--fixture-trust"]}}))
+        .unwrap()["session"]
+        .clone();
+    let row = || {
+        p.local.call(None, json!({"op":"snapshot"})).unwrap()["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == child["id"])
+            .cloned()
+            .unwrap_or_default()
+    };
+    wait_for("the question's card with its Yes row", || {
+        row()["pending"][0]["choices"][1]["label"] == nunchiro_core::queue::TRUST_YES
+    });
+    let item = row()["pending"][0]["id"].clone();
+    let refused = p
+        .call(
+            None,
+            json!({"op":"answer","item":item,"answer":{"type":"choose","index":1},"confirmed":true}),
+        )
+        .unwrap_err();
+    assert!(refused.contains("in the Nunchiro window"), "{refused}");
+    // The fixture prints `CHOICE:` for an Enter and `ESC_ACCEPTED` for an arrow or Esc: no key reached it.
+    thread::sleep(Duration::from_millis(500));
+    let shown = p
+        .call(
+            None,
+            json!({"op":"agent_read","id":child["id"],"source":"screen","lines":50}),
+        )
+        .unwrap()["text"]
+        .to_string();
+    assert!(
+        !shown.contains("CHOICE:") && !shown.contains("ESC_ACCEPTED"),
+        "a refused Yes typed a key"
+    );
+    assert_eq!(row()["pending"][0]["id"], item);
+}
 #[test]
 fn stopping_core_reaps_inflight_snapshot_transport() {
     let h = Harness::new("echo $$ > \"$NUNCHIRO_HOME/helper.pid\"; sleep 30");
@@ -964,6 +1008,118 @@ fn merged_chat_files_and_approvals_remain_local_owner_only() {
         !p.local.home.join("machines.json").exists(),
         "refused operations must not reach SSH registration"
     );
+}
+
+// Integrations M1: the Files view of a session on another Mac goes over the owner's Remote path, and the other Mac's
+// core applies its own confinement: `..`, an absolute path and a link out of the folder are refused there. The data
+// root and the one write stay local.
+#[test]
+fn files_reach_another_mac_and_stay_confined_there() {
+    let p = Pair::new();
+    let id = p.start(None)["id"].clone();
+    fs::write(p.project.join("readme.md"), "# 원격\nhello remote\n").unwrap();
+    let outside = p.remote.home.join("secret.txt");
+    fs::write(&outside, "secret").unwrap();
+    std::os::unix::fs::symlink(&outside, p.project.join("leak")).unwrap();
+
+    let list = p
+        .call(None, json!({"op":"files_list","root":id,"path":""}))
+        .unwrap();
+    assert!(
+        list["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["name"] == "readme.md"),
+        "{list}"
+    );
+    let read = p
+        .call(None, json!({"op":"file_read","root":id,"path":"readme.md"}))
+        .unwrap();
+    assert_eq!(read["text"], "# 원격\nhello remote\n", "{read}");
+    let found = p
+        .call(
+            None,
+            json!({"op":"files_search","root":id,"query":"hello remote"}),
+        )
+        .unwrap();
+    assert_eq!(found["matches"][0]["path"], "readme.md", "{found}");
+
+    let absolute = outside.to_str().unwrap();
+    for request in [
+        json!({"op":"file_read","root":id,"path":"../secret.txt"}),
+        json!({"op":"file_read","root":id,"path":absolute}),
+        json!({"op":"file_read","root":id,"path":"leak"}),
+        json!({"op":"files_list","root":id,"path":".."}),
+        json!({"op":"files_search","root":id,"query":"secret","path":".."}),
+    ] {
+        let error = p.call(None, request.clone()).unwrap_err();
+        assert!(
+            error.contains("path not allowed") || error.contains("outside root"),
+            "{request}: {error}"
+        );
+    }
+    for request in [
+        json!({"op":"files_list","root":"data","path":""}),
+        json!({"op":"file_write","root":id,"path":"readme.md","text":"x","hash":"0".repeat(64)}),
+    ] {
+        let error = p.call(None, request.clone()).unwrap_err();
+        assert!(
+            error.contains("remote forwarding is not permitted"),
+            "{request}: {error}"
+        );
+    }
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "secret");
+}
+
+// Guard tests (they pass on the change itself): the other Mac's own checks hold for a link to an outside folder
+// deep in the tree and for .git, and an agent's token reaches no remote session's files.
+#[test]
+fn remote_files_refuse_deep_links_git_and_agent_tokens() {
+    let p = Pair::new();
+    let token = p.coordinator();
+    let id = p.start(Some(&token))["id"].clone();
+    let outside = p.remote.home.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "secret words").unwrap();
+    fs::create_dir_all(p.project.join("a/b")).unwrap();
+    std::os::unix::fs::symlink(&outside, p.project.join("a/b/out")).unwrap();
+    fs::create_dir(p.project.join(".git")).unwrap();
+    fs::write(p.project.join(".git/config"), "[core]\n").unwrap();
+
+    for request in [
+        json!({"op":"file_read","root":id,"path":"a/b/out/secret.txt"}),
+        json!({"op":"files_list","root":id,"path":"a/b/out"}),
+        json!({"op":"files_search","root":id,"query":"secret","path":"a/b/out"}),
+        json!({"op":"file_read","root":id,"path":".git/config"}),
+        json!({"op":"file_read","root":id,"path":".GIT/config"}),
+        json!({"op":"files_list","root":id,"path":".git"}),
+    ] {
+        let error = p.call(None, request.clone()).unwrap_err();
+        assert!(
+            error.contains("path not allowed") || error.contains("outside root"),
+            "{request}: {error}"
+        );
+    }
+    let found = p
+        .call(
+            None,
+            json!({"op":"files_search","root":id,"query":"secret words"}),
+        )
+        .unwrap();
+    assert_eq!(found["matches"], json!([]), "{found}");
+
+    for request in [
+        json!({"op":"files_list","root":id,"path":""}),
+        json!({"op":"file_read","root":id,"path":"a"}),
+        json!({"op":"files_search","root":id,"query":"x"}),
+    ] {
+        assert_eq!(
+            p.call(Some(&token), request.clone()).unwrap_err(),
+            "remote operation not granted",
+            "{request}"
+        );
+    }
 }
 
 // V2-12m-a: a local core whose ssh is the scripted fake remote in `nunchiro-core/tests/fixtures/machines/fake-ssh`.

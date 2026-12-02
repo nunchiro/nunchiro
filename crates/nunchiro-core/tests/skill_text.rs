@@ -55,8 +55,9 @@ struct Core {
 impl Core {
     fn new() -> Self {
         let home = home::short("skilltext");
-        // Fake claude: a trust dialog with --fixture-dialog, otherwise a ready composer; then it just reads.
-        let script = "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nfor a in \"$@\"; do [ \"$a\" = --fixture-dialog ] && printf 'Trust this folder?\\n1. Yes, trust this folder\\n2. No, exit\\n' && exec cat; done\nprintf '❯ \\n'\nexec cat\n";
+        // Fake claude: a trust dialog with --fixture-dialog, its first row led by the cursor as the live screen draws it
+        // (ticket 1192; the question in two shell pieces, so a diff of this file is no dialog), otherwise a ready composer.
+        let script = "#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi\nfor a in \"$@\"; do [ \"$a\" = --fixture-dialog ] && printf 'Trust this ''folder?\\n❯ 1. Yes, trust this folder\\n  2. No, exit\\n' && exec cat; done\nprintf '❯ \\n'\nexec cat\n";
         fs::write(home.join("claude"), script).unwrap();
         fs::set_permissions(home.join("claude"), fs::Permissions::from_mode(0o700)).unwrap();
         let bin = cli::path();
@@ -139,9 +140,13 @@ impl Core {
                 )
                 .unwrap();
             let screen = shown["text"].as_str().unwrap_or("");
-            if screen.contains("Trust this folder") && !me["pending"].as_array().unwrap().is_empty()
-                || screen.contains('❯')
-            {
+            // The dialog's cursor row holds `❯` too: a dialog is ready only with its card, a composer by its `❯`.
+            let ready = if screen.contains("Trust this folder") {
+                !me["pending"].as_array().unwrap().is_empty()
+            } else {
+                screen.contains('❯')
+            };
+            if ready {
                 return id;
             }
             assert!(Instant::now() < until, "worker not ready: {screen:?}");
@@ -210,14 +215,23 @@ fn skill_teaches_only_slash_commands_a_session_token_may_send() {
     assert!(r.unwrap_err().contains("only /clear and /compact"));
 }
 
-// v1b-19
+// v1b-19. The widgets part is a reference file the skill sends an agent to (`nunchiro skill get nunchiro --file
+// widgets.md`), so it stays out of every session's context.
 #[test]
 fn skill_widgets_section_matches_the_core() {
-    let text = skill();
+    assert!(
+        skill().contains("`widgets.md`"),
+        "the skill names its widgets file"
+    );
+    let text = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../nunchiro/guides/nunchiro/widgets.md"
+    ))
+    .unwrap();
     let section = text
         .split("## Widgets\n")
         .nth(1)
-        .expect("SKILL.md has a Widgets section")
+        .expect("widgets.md has a Widgets section")
         .split("\n## ")
         .next()
         .unwrap();

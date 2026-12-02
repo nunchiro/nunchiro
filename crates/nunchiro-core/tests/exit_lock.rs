@@ -63,12 +63,8 @@ fn call_as(home: &Path, token: &str, request: Request) -> Response {
     serde_json::from_str(&reply).unwrap()
 }
 
-fn wait(what: &str, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(20);
-    while !done() {
-        assert!(Instant::now() < until, "timed out: {what}");
-        thread::sleep(Duration::from_millis(10));
-    }
+fn wait(what: &str, done: impl FnMut() -> bool) {
+    crate::home::wait_for(what, Duration::from_secs(20), done)
 }
 
 /// Sends queued behind the exiting agent: as many as its send log keeps (`delivery::SEND_LOG_LIMIT`, 256), so each is

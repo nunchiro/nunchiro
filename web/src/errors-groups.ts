@@ -114,7 +114,7 @@ export const GROUPS: Record<string, string[]> = {
     "the repository is owner/name", "a labeled trigger needs the label", // schedule/triggers.rs: Add trigger, if the core's check is stricter than the form's
   ],
   'err.h.notFor': [
-    'not a repository of a PR an agent created or you watch', "no config folder for the agent's own account", 'only Claude and Codex have a command to approve', 'this service has no sign-in command', 'this service has no sign-out command', 'merge is only for a PR an agent made or you pinned', 'a shell session has no model picker', "an ACP agent has no model picker here", "an ACP agent's effort is set in the agent",
+    'not a repository of a PR an agent created or you watch', 'no project here has this GitLab project as its origin', "no config folder for the agent's own account", 'only Claude and Codex have a command to approve', 'this service has no sign-in command', 'this service has no sign-out command', 'merge is only for a PR an agent made or you pinned', 'a shell session has no model picker', "an ACP agent has no model picker here", "an ACP agent's effort is set in the agent",
     'only Claude and Codex have a permission setting', 'only Claude sessions have a live permission-mode cycle', 'skip permissions is not in this session\'s mode cycle: {}', 'this session\'s mode cycle has no {}', 'Side chat requires Claude or Codex', 'an account is only for claude or codex sessions', 'an account is only for claude or codex seats',
     'an ACP agent has no PTY', 'an ACP session takes its agent name only (acp:<name>)', "an ACP agent's model and effort are set in the agent", 'an ACP agent has no account; it signs in on its own', 'an ACP agent takes a text prompt or Esc', 'this agent does not offer sign-out',
     '{} is not a script widget', '{} is not a web widget', 'shell sessions have no agent transcript',
@@ -128,7 +128,8 @@ export const GROUPS: Record<string, string[]> = {
   'err.h.noLimit': ["no usage limit with a reset time ahead is on this session's screen"],
   'err.h.nothingInterrupt': ['nothing to send now'],
   'err.h.signIn': ['glab reports no signed-in host'],
-  'err.h.ghAnswer': ['gh gave no squash message for this PR', 'gh output too large', 'gh output is not a PR', 'gh answered for another PR', 'gh gave no head commit', 'gh output is not a PR list', 'gh output is not JSON', 'gh output has no repository', 'gh failed: {}', 'gh answered something else: {}', 'gh answered something else'], // schedule/github.rs: a GitHub trigger's last fire
+  'err.h.ghAnswer': ['gh gave no squash message for this PR', 'gh output too large', 'gh output is not a PR', 'gh answered for another PR', 'gh gave no head commit', 'gh output is not a PR list', 'gh output is not JSON', 'gh output has no repository', 'gh failed: {}', 'gh answered something else: {}', 'gh answered something else', 'gh output is not an issue list', 'gh output is not an issue', 'gh answered another issue'], // schedule/github.rs: a GitHub trigger's last fire; pr/issues.rs: the Issues tab
+  'err.h.glabAnswer': ['glab failed: {}', 'glab output is not an issue list', 'glab output is not an issue', 'glab answered another issue'], // pr_live.rs, pr/issues.rs: the Issues tab's GitLab source
   'err.h.checkFirst': [
     'this entry is identical to one in agents.toml and is not approved: press Run check on its row in Settings > Agents (an entry you typed here that matches the file counts as that entry)', 'check the command first', 'the command changed since it was checked; check it again', 'merge needs the confirmed head commit',
   ],

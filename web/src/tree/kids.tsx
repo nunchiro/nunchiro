@@ -1,10 +1,11 @@
-// V2-CF4: the sub-agents under a session row, read-only. One `subagents` read per session, refreshed on a timer; the
-// request only ever reads the core's copy of the agent's own transcript, so opening or folding a row writes nothing.
-import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+// V2-CF4: the sub-agents under a session row, read-only. One `subagents` read per session, refreshed on a timer while
+// its children can change; the request only ever reads the core's copy of the agent's own transcript, so opening or
+// folding a row writes nothing.
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { sessionKids, type Linked, type T } from './state';
 import { openSession } from '../tree';
 import type { CoreClient } from '../api';
-import { agentState, type Kid, type Session } from '../types';
+import { agentState, status, type Kid, type Session } from '../types';
 
 /** A working child can change without the snapshot moving, so the count is re-read at this pace while the window is connected. */
 export const REFRESH_MS = 5000;
@@ -22,20 +23,37 @@ const sessionState = (s: Linked): Kid['state'] =>
 /** The children, and the moment they were last read: a child's age moves with this read, not with a timer of its own. */
 export type KidRead = { map: KidMap; now: number };
 
+/** Idle CPU: a Claude or Codex session at rest (its turn over, nothing in the background) writes nothing to its
+ *  transcript, so its children cannot change until its state does. An ACP agent reports children on its own, at any time. */
+const atRest = (s: Session) => s.kind !== 'acp' && status(s) === 'idle' && !s.pending.length; // a background note is a pending item
+
+/** A session whose state just changed is read at once and on the timer for this long, whatever it says of itself: the
+ *  timed read catches a child whose last record landed just after its turn's end. */
+const SETTLE_MS = REFRESH_MS * 1.5;
+
+type Row = { id: string; line: string; rest: boolean };
+const sorted = (m: KidMap) => JSON.stringify([...m].sort(([a], [b]) => (a < b ? -1 : 1)));
+
 export function useKids(core: CoreClient, connected: boolean, sessions: Session[]): KidRead {
   const [kids, setKids] = useState<KidMap>(new Map());
   const [now, setNow] = useState(() => Date.now());
   // A shell never reports children, and neither does an ACP agent that sends no `subagent_update`: no read for them.
+  // A line per session, `id state`: a turn that starts or ends (or one finished between two snapshots) changes its line.
   const key = sessions
     .filter((s) => s.kind !== 'shell' && s.state === 'running')
-    .map((s) => s.id)
+    .map((s) => `${s.id} ${atRest(s) ? (s.completion_seq ?? 0) : 'live'}`)
     .sort()
     .join('\n');
-  useEffect(() => {
-    if (!connected) return;
-    let live = true;
-    const read = () => {
-      const ids = key ? key.split('\n') : [];
+  // What the one timer reads from: the sessions now, when each one's line last changed, and which had a child still
+  // running at their last read (those are read on, whatever the session says of itself).
+  const rows = useRef<Row[]>([]);
+  const changed = useRef(new Map<string, { line: string; at: number }>());
+  const running = useRef(new Set<string>());
+  const link = useRef(0); // grows when the connection or the core goes: a reply to an older one is dropped
+  const ask = useCallback(
+    (ids: string[]) => {
+      if (!ids.length) return;
+      const asked = link.current;
       void Promise.all(
         ids.map((id) =>
           core.request({ op: 'subagents', id }).then(
@@ -46,18 +64,47 @@ export function useKids(core: CoreClient, connected: boolean, sessions: Session[
             (): readonly [string, Kid[]] => [id, []],
           ),
         ),
-      ).then((rows) => {
-        if (!live) return;
-        const next = new Map(rows.filter(([, list]) => list.length));
-        // The same read dates the ages: one timer, so a child's "1m" never ticks on a frame of its own.
-        setNow(Date.now());
-        setKids((old) => (JSON.stringify([...old]) === JSON.stringify([...next]) ? old : next));
+      ).then((read) => {
+        if (asked !== link.current) return;
+        const known = new Set(rows.current.map((s) => s.id));
+        for (const [id, list] of read) (known.has(id) && list.some((k) => shown(k) === 'running') ? running.current.add(id) : running.current.delete(id));
+        // The same read dates the ages: one timer, so a child's "1m" never ticks on a frame of its own. Only a running
+        // child shows an age, so a read that found none leaves the clock (and the tree it would redraw) alone.
+        if (running.current.size) setNow(Date.now());
+        setKids((old) => {
+          // A session not read this time keeps the children of its last read; one that is gone keeps none.
+          const next = new Map<string, Nest[]>([...old].filter(([id]) => known.has(id)));
+          for (const [id, list] of read) if (known.has(id)) (list.length ? next.set(id, list) : next.delete(id));
+          return sorted(old) === sorted(next) ? old : next;
+        });
       });
+    },
+    [core],
+  );
+  // Idle CPU: one timer for all sessions. It reads the ones whose children can still change; with every session at rest
+  // a tick sends nothing and draws nothing.
+  useEffect(() => {
+    if (!connected) return;
+    const due = (s: Row, t: number) => !s.rest || running.current.has(s.id) || t - (changed.current.get(s.id)?.at ?? 0) < SETTLE_MS;
+    const timer = window.setInterval(() => ask(rows.current.filter((s) => due(s, Date.now())).map((s) => s.id)), REFRESH_MS);
+    return () => {
+      window.clearInterval(timer);
+      link.current++;
+      changed.current.clear(); // the next connection reads every session again
+      running.current.clear();
     };
-    read();
-    const timer = window.setInterval(read, REFRESH_MS);
-    return () => ((live = false), window.clearInterval(timer));
-  }, [core, connected, key]);
+  }, [ask, connected]);
+  // The sessions whose line changed (all of them on a new connection) are read at once; the others are left to the timer.
+  useEffect(() => {
+    if (!connected) return;
+    rows.current = (key ? key.split('\n') : []).map((line) => ({ id: line.split(' ')[0], line, rest: !line.endsWith(' live') }));
+    const known = new Set(rows.current.map((s) => s.id));
+    for (const id of [...changed.current.keys()]) if (!known.has(id)) (changed.current.delete(id), running.current.delete(id));
+    const fresh = rows.current.filter((s) => changed.current.get(s.id)?.line !== s.line);
+    for (const s of fresh) changed.current.set(s.id, { line: s.line, at: Date.now() });
+    setKids((old) => ([...old.keys()].every((id) => known.has(id)) ? old : new Map([...old].filter(([id]) => known.has(id)))));
+    ask(fresh.map((s) => s.id));
+  }, [ask, connected, key]);
   // V2.5-30: the sessions each session started (its `parent` link) join its transcript's children, after them.
   const map = useMemo(() => {
     const tree = sessionKids(sessions);

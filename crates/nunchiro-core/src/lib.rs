@@ -26,6 +26,7 @@ pub mod delivery;
 pub mod projects; // V2.5-15
 // v1b-11
 pub mod diff;
+pub mod digest; // lead structure m5 F3: the daily Digest
 pub mod events; // ticket 573 slice 2
 pub mod governor; // the Mac's line for heavy work
 pub mod grants;
@@ -47,6 +48,7 @@ pub mod process; // V2-1b r3: `setsid` for the CLI restart helper
 mod user_env; // ticket 260
 // v1a-13
 mod codex_sandbox; // v1b-38
+mod folder_trust; // whether an agent already trusts a folder: the core's Reviewer never starts into that question
 mod peer;
 mod pty;
 pub mod queue;

@@ -401,6 +401,8 @@ const CLI: &str = "cli";
 const REFUSED: &str = "refused";
 /// The core did not answer in time.
 const TIMEOUT: &str = "timeout";
+/// The core's `server::NOT_SERVED` text, matched exactly: the app is kept out of the core workspace, so it cannot import it.
+const NOT_SERVED: &str = "core is stopping; request not served";
 
 /// Ticket 430: a raw reason as the local log may keep it: the core token, and any value after `token=` or `token:`
 /// (also `"token":"…"`), become `[redacted]`.
@@ -437,25 +439,7 @@ fn redact(reason: &str, token: Option<&str>) -> String {
 // inside a Nunchiro session; window.json holds only the port.
 fn boot() -> Result<String, Failed> {
     ensure_core()?;
-    let until = Instant::now() + Duration::from_secs(5);
-    let auth = loop {
-        match core_reply(serde_json::json!({"op": "window_auth"})) {
-            Some(reply) if reply.get("Ok").is_some() => break reply["Ok"].clone(),
-            Some(reply) if reply.get("Err").is_some() => {
-                return Err((
-                    REFUSED,
-                    format!(
-                        "the core refused the window: {}",
-                        reply["Err"].as_str().unwrap_or("refused")
-                    ),
-                ));
-            }
-            _ if Instant::now() > until => {
-                return Err((TIMEOUT, "core did not answer window_auth".into()));
-            }
-            _ => thread::sleep(Duration::from_millis(50)),
-        }
-    };
+    let auth = window_auth(|| core_reply(serde_json::json!({"op": "window_auth"})))?;
     if let Some(port) = auth["port"].as_u64().and_then(|p| u16::try_from(p).ok()) {
         browser::note_core_port(port); // v25-19: the browser view never navigates to it
     }
@@ -469,6 +453,33 @@ fn boot() -> Result<String, Failed> {
         "coreForeign": FOREIGN_RUN.load(Ordering::Relaxed),
     })
     .to_string())
+}
+
+/// `boot`'s wait for `window_auth`: up to 5 s, asking again every 50 ms while `ask` has no answer.
+fn window_auth(
+    mut ask: impl FnMut() -> Option<serde_json::Value>,
+) -> Result<serde_json::Value, Failed> {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        match ask() {
+            Some(reply) if reply.get("Ok").is_some() => return Ok(reply["Ok"].clone()),
+            // A core winding down means "ask the next core": NOT_SERVED waits like no answer. NOT_SERVED_QUIT
+            // (quitting, no next core) still ends here.
+            Some(reply) if reply.get("Err").is_some() && reply["Err"] != NOT_SERVED => {
+                return Err((
+                    REFUSED,
+                    format!(
+                        "the core refused the window: {}",
+                        reply["Err"].as_str().unwrap_or("refused")
+                    ),
+                ));
+            }
+            _ if Instant::now() > until => {
+                return Err((TIMEOUT, "core did not answer window_auth".into()));
+            }
+            _ => thread::sleep(Duration::from_millis(50)),
+        }
+    }
 }
 
 /// Gives the page its port and token. Each core start makes new ones, so this also runs when the core is replaced: the
@@ -672,6 +683,26 @@ fn core_call(request: serde_json::Value) -> Option<serde_json::Value> {
 fn core_reply(request: serde_json::Value) -> Option<serde_json::Value> {
     core_reply_at(&home().ok()?, request, None)
 }
+/// A core reply read where each read waits at most until `.1`, so the deadline is the whole reply's, not each read's.
+struct Until(std::os::unix::net::UnixStream, Instant);
+impl std::io::Read for Until {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.1.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        // macOS refuses the timeout (EINVAL) once the core has closed its end; that read never blocks, so it goes on.
+        match self
+            .0
+            .set_read_timeout(Some(left.min(Duration::from_secs(3))))
+        {
+            Err(e) if e.kind() != std::io::ErrorKind::InvalidInput => return Err(e),
+            _ => {}
+        }
+        self.0.read(buf)
+    }
+}
+
 /// `core_reply` to the core at `home`. With `bound` (until, bytes), the whole reply must be in by `until` and within
 /// `bytes`: ticket 1130 A-D3 round 2, a core that drips bytes cannot keep the blocking worker or grow its buffer.
 fn core_reply_at(
@@ -683,19 +714,6 @@ fn core_reply_at(
         io::{BufRead, BufReader, Read, Write},
         os::unix::net::UnixStream,
     };
-    /// Each read waits at most until `until`, so the deadline is the whole reply's, not each read's.
-    struct Until(UnixStream, Instant);
-    impl Read for Until {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            let left = self.1.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(std::io::ErrorKind::TimedOut.into());
-            }
-            self.0
-                .set_read_timeout(Some(left.min(Duration::from_secs(3))))?;
-            self.0.read(buf)
-        }
-    }
     let token = std::fs::read_to_string(home.join("core.token")).ok()?;
     let mut stream = UnixStream::connect(home.join("core.sock")).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
@@ -703,7 +721,15 @@ fn core_reply_at(
         .set_write_timeout(Some(Duration::from_secs(3)))
         .ok()?;
     let line = serde_json::json!({"token": token.trim(), "request": request}).to_string() + "\n";
-    stream.write_all(line.as_bytes()).ok()?;
+    // A winding-down core may answer and close before it reads the request: still read its reply (as the CLI does).
+    if let Err(e) = stream.write_all(line.as_bytes())
+        && !matches!(
+            e.kind(),
+            std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+        )
+    {
+        return None;
+    }
     let mut reply = String::new();
     match bound {
         None => BufReader::new(stream).read_line(&mut reply),

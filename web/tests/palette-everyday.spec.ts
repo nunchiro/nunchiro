@@ -56,6 +56,7 @@ const QUERIES: Record<'en' | 'ko', [string, string[]][]> = {
     ['debug info', ['about.copy', 'settings.about.buildInfo']],
     ['needs my attention', ['waiting.next']],
     ['github', ['pr.list']],
+    ['github issues', ['issues.list']],
     ['undo close', ['tab.reopen']],
     ['run in background', ['window.detach']],
     ['open website', WEB],

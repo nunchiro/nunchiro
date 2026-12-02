@@ -125,9 +125,20 @@ pub(crate) struct Replay {
 impl Replay {
     pub(crate) fn push(&mut self, data: &[u8]) {
         self.end += data.len() as u64;
-        self.bytes.extend(data);
-        let excess = self.bytes.len().saturating_sub(REPLAY_BYTES);
+        // Room is made before the bytes go in and the buffer grows to `REPLAY_BYTES` at most, so a full ring holds
+        // 1 MiB of memory. Filled first and cut after, its buffer doubled past the bound (up to 2 MiB), and a ring
+        // writes through all of its buffer in time.
+        // The buffer is the bound from the first byte and room is made before bytes go in, so a ring holds 1 MiB of
+        // memory at most and a page of it counts only once written. Filled first and cut after, the buffer doubled
+        // on its way up (each step left its old buffer behind, used) and past the bound (up to 2 MiB), and a ring
+        // writes through all of its buffer in time.
+        let data = &data[data.len().saturating_sub(REPLAY_BYTES)..];
+        if self.bytes.capacity() < REPLAY_BYTES && !data.is_empty() {
+            self.bytes.reserve_exact(REPLAY_BYTES - self.bytes.len());
+        }
+        let excess = (self.bytes.len() + data.len()).saturating_sub(REPLAY_BYTES);
         self.bytes.drain(..excess);
+        self.bytes.extend(data);
     }
     /// V2-1b: the ring's bytes and end cursor, as a holder hands them to a reattaching core.
     pub(crate) fn parts(&self) -> (Vec<u8>, u64) {
@@ -247,8 +258,9 @@ pub(crate) const QUICK_WAIT: Duration = Duration::from_secs(2);
 const SLOW_WAIT: Duration = Duration::from_secs(15);
 /// How long an ended agent's last output may take to arrive before the session counts as ended.
 const TAIL_WAIT: Duration = Duration::from_secs(1);
-/// S9 r3: the slowest a live session's holder is asked `alive` when no event said its agent ended.
-const ALIVE_RECHECK: Duration = Duration::from_secs(1);
+/// S9 r3: the slowest a live session's holder is asked `alive` when no event said its agent ended. Idle CPU: an end
+/// is seen at the next tick by the closed link or the process table; this round trip only backs those up.
+const ALIVE_RECHECK: Duration = Duration::from_secs(10);
 const ATTACH_TRIES: u32 = 5;
 const ATTACH_GAP: Duration = Duration::from_millis(100);
 const CORE_HELD: &str = "holder already has its core";
@@ -790,6 +802,32 @@ mod tests {
             crate::api::Reply::Output { data, .. } => String::from_utf8_lossy(&data).into(),
             _ => unreachable!(),
         }
+    }
+
+    // A day of turns leaves the replay ring at its bound, in memory too: the buffer under the last `REPLAY_BYTES`
+    // never grows past them, whatever the sizes of the reads (a buffer that doubled held up to twice that per ring).
+    #[test]
+    fn replay_ring_memory_stays_at_its_bound() {
+        let mut replay = Replay::default();
+        let mut sent = Vec::new();
+        for turn in 0..4000usize {
+            let chunk = vec![b'a' + (turn % 26) as u8; 300 + turn % 1700];
+            sent.extend_from_slice(&chunk);
+            replay.push(&chunk);
+            assert!(
+                replay.bytes.capacity() <= REPLAY_BYTES,
+                "turn {turn}: the ring holds {} bytes of memory for its {REPLAY_BYTES}",
+                replay.bytes.capacity()
+            );
+        }
+        replay.push(&vec![b'z'; REPLAY_BYTES + 5]); // one read larger than the whole ring
+        sent.extend_from_slice(&vec![b'z'; REPLAY_BYTES + 5]);
+        replay.push(b"end");
+        sent.extend_from_slice(b"end");
+        assert!(replay.bytes.capacity() <= REPLAY_BYTES);
+        let (kept, end) = replay.parts();
+        assert_eq!(end, sent.len() as u64);
+        assert!(kept == sent[sent.len() - REPLAY_BYTES..]);
     }
 
     // V2-1a acceptance: v1a's `Pty` interface, served by a holder (in this test process: no `use_executable`).
@@ -1614,6 +1652,28 @@ mod tests {
         wait("exit", || !pty.alive().unwrap());
         assert_ne!(pty.asked, asked);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Idle CPU: an end only the holder knows (the agent still in the process table, the link open, no end of output) is
+    // not asked for a few seconds after the last ask, and is seen once ALIVE_RECHECK has passed.
+    #[test]
+    fn an_end_only_the_holder_knows_is_seen_at_the_recheck() {
+        let (child, started) = agent();
+        let (mut pty, _holder, replies) = fake(&child, started);
+        // The holder's answer when asked: the agent ended with exit code 7.
+        replies.send((frame::OK, vec![0, 0, 0, 0, 7])).unwrap();
+        let now = std::time::Instant::now();
+        pty.asked = Some(now - Duration::from_secs(5));
+        assert!(pty.alive().unwrap());
+        assert!(
+            pty.ended.is_none(),
+            "the holder was asked 5 s after the last ask"
+        );
+        pty.asked = Some(now - ALIVE_RECHECK);
+        assert!(pty.alive().unwrap(), "its last output may still come");
+        assert!(pty.ended.is_some(), "the recheck did not see the end");
+        assert_eq!(pty.exit, Some(7));
+        reap(child);
     }
 
     #[test]

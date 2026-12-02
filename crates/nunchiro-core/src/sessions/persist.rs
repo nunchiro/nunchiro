@@ -17,7 +17,7 @@ impl Sessions {
                 meta.account = Some(label.clone());
             }
         }
-        let entries: BTreeMap<String, Entry> = rows
+        let mut entries: BTreeMap<String, Entry> = rows
             .into_iter()
             .map(|meta| {
                 (
@@ -51,7 +51,6 @@ impl Sessions {
                 )
             })
             .collect();
-        let mut entries = entries;
         for entry in entries.values_mut() {
             crate::delivery::validate(&entry.meta.send_log)?;
             crate::delivery::validate_queue(&entry.meta.send_queue, &entry.meta.send_log)?;
@@ -408,6 +407,7 @@ impl Sessions {
             }
         }
         sessions.end_pre_lock_home_seats();
+        sessions.close_canary_turns();
         sessions.drop_orphan_asides(); // a closed session's words that never came home
         Ok(sessions)
     }
@@ -473,16 +473,11 @@ impl Sessions {
                 (m.state, m.closed_at, m.pid) = (SessionState::Closed, Some(queue::now_ms()), None);
                 m
             });
-        store::save_all(
-            &self.home,
-            self.entries
-                .values()
-                .map(|e| e.meta.clone())
-                .chain(pending)
-                .collect(),
-            live,
-            self.token_conversations.clone(),
-        )?;
+        // The rows are written from where they are: no session and no send log is copied for a save.
+        let rows: Vec<&Session> = (self.entries.values().map(|e| &e.meta))
+            .chain(&pending)
+            .collect();
+        store::save_rows(&self.home, &rows, &live, &self.token_conversations)?;
         // Ticket 1073: the conversations of the rows (and of the one in its close window) are Nunchiro's; logged, not
         // fatal: a lost write only lets History call that conversation "started in a terminal" after its close.
         if let Ok(mut ran) = self.ran.lock()

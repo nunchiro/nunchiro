@@ -146,11 +146,7 @@ impl Core {
         }
     }
     fn wait(&self, what: &str, f: impl Fn() -> bool) {
-        let until = Instant::now() + Duration::from_secs(10);
-        while !f() {
-            assert!(Instant::now() < until, "timed out waiting for {what}");
-            thread::sleep(Duration::from_millis(20));
-        }
+        crate::home::wait_for(what, Duration::from_secs(10), f)
     }
     fn mode(&self, id: &str) -> Option<String> {
         self.session(id).permission_mode

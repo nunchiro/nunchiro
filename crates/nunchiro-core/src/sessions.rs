@@ -37,6 +37,7 @@ mod answer;
 mod close;
 mod codex_config;
 mod deliver;
+mod digest; // lead structure m5 F3: the Digest's inputs and switches
 mod folders; // the Assistant's folders, given in the owner's message
 mod handoff;
 mod home;
@@ -56,7 +57,7 @@ mod schedules;
 mod screen;
 mod seats;
 mod send;
-use send::typed_error;
+use send::{hand_edits, typed_error};
 mod settings;
 mod spawn;
 mod start;
@@ -80,11 +81,6 @@ pub(crate) use spawn::*;
 pub(crate) use start::*;
 pub(crate) use worktrees::*;
 
-/// The agents whose input box the core follows: keys or words typed there by hand mark it edited (`Input::edited`)
-/// until the owner's Enter, and a dropped prompt is never pasted behind them.
-fn hand_edits(kind: AgentKind) -> bool {
-    matches!(kind, AgentKind::Claude | AgentKind::Codex)
-}
 #[derive(Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
@@ -522,7 +518,7 @@ impl Sessions {
     /// Ctrl+Enter once accepted (project_notes.rs `said`).
     pub fn handle_heard(&mut self, request: Request) -> Response {
         let said = crate::project_notes::said(&request);
-        let reply = self.handle(request);
+        let reply = self.user_input(&request).handle(request);
         crate::project_notes::heard_if(self, said, reply.is_ok());
         reply
     }
@@ -557,7 +553,8 @@ impl Sessions {
             self.leave()?;
             return Ok(Reply::Ack);
         }
-        if !matches!(request, Request::Close { .. }) {
+        // Idle CPU: the window's once-a-second heartbeat only stamps the queue's clock; no pass over the sessions.
+        if !matches!(request, Request::Close { .. } | Request::QueueConnect) {
             self.refresh()?;
             self.observe()?;
         }
@@ -591,7 +588,7 @@ impl Sessions {
             | Request::PrLiveSet { .. }
             | Request::PrWatch { .. }
             | Request::PrFront { .. } => Err("live PR status requires the window".into()),
-            Request::PrView { .. } | Request::PrList | Request::PrMerge { .. } => {
+            Request::PrView { .. } | Request::PrList { .. } | Request::PrMerge { .. } => {
                 Err("the PR view requires the window".into())
             }
             Request::PrBranch { .. } => Err("the PR view requires the window".into()), // ticket 373
@@ -599,9 +596,9 @@ impl Sessions {
             | Request::PrDraft { .. }
             | Request::PrCreate { .. }
             | Request::PrWrite { .. }
-            | Request::PrWriteCancel { .. } => {
-                Err("push requires the window".into())
-            }
+            | Request::PrWriteCancel { .. }
+            | Request::GitCommit { .. }
+            | Request::CommitDraft { .. } => Err("push requires the window".into()),
             Request::LibsResolve { .. } | Request::LibsEntry { .. } => {
                 Err("libraries require owner dispatch".into()) // the socket server answers after its owner check
             }
@@ -677,7 +674,6 @@ impl Sessions {
                 Err("extensions require unlocked transport dispatch".into()) // ticket 276
             }
             Request::ProblemFix { .. } => Err("problem fix requires unlocked transport dispatch".into()), // v2-5b
-
             Request::Worktree { .. } => Err("worktree requires off-lock preparation".into()),
             Request::SetupStatus { .. } | Request::SetupGrant { .. } => {
                 Err("setup requests run off the registry lock".into()) // ticket 259: `worktree_setup::serve`
@@ -893,11 +889,10 @@ impl Sessions {
                 // Seventh look: nor its answers to an agent's questions (Claude asks for the terminal's name and
                 // colours when it starts and xterm.js answers through this request): a device or mode report
                 // (`CSI ?` or `CSI >`), a DCS or an OSC string. No key sends one of these.
-                let report = text == "\x1b[I"
-                    || text == "\x1b[O"
-                    || ["\x1b[<", "\x1b[M", "\x1b[?", "\x1b[>", "\x1bP", "\x1b]"]
-                        .iter()
-                        .any(|start| text.starts_with(start));
+                let report = terminal_report(&text);
+                if report && self.report_held(&id, &text)? {
+                    return Ok(Reply::Ack);
+                }
                 // Look 11-17 v6r B6-S2-1: nor do they edit Claude's input box. A lead's terminal shown for a question
                 // sent its focus reports; marked as edited by hand, the box refused every worker's finish line and room
                 // notice (`Input::submit`), and the lead heard nothing until the user wrote to it.
@@ -1282,6 +1277,7 @@ impl Sessions {
                             return Err("Claude session id changed".into());
                         }
                         entry.meta.agent_session_id = Some(agent_id.into());
+                        entry.observer.identify();
                         self.save()?;
                     }
                 }

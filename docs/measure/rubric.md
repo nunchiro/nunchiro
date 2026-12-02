@@ -22,6 +22,17 @@ gap is found, never to raise a score; a change to this file is named in the next
 4. **Every anchor names its source**: a peer measurement, a file and line, or a public page. An anchor with no peer
    figure says "own bar" and gives the reason. Nothing is a guess.
 5. **Only tighten.** An anchor moves toward the best peer or stays; it is never moved to raise a score.
+6. **Proven only against a fake is partial** (owner ruling 2026-12-02: one rule for every part). A check or a row
+   that claims the product works with something outside it (an agent, a service, a host, a tool) is pass or yes only
+   with evidence from the real thing at least once, named in the evidence: a recorded real turn, a real read, a real
+   run. When its only proof is a run against a fake, a fixture or a stub of that thing (a fake `gh`, a fixture agent,
+   a stand-in for SSH), it is partial; a check that is lower for another reason stays lower. A count has no partial:
+   a member proven only against a fake is not counted. Not under this rule: a test of the product's own logic on a
+   fixture, where nothing outside is claimed (a state file, a parser, a hold shown with fixture sessions). A stand-in
+   that a method itself names for safety (the fake mail server of p34's outward gate; the fixture mails, calendar and
+   bare remote of p35's tasks) does not lower that figure, because the figure is about the product's own gate and
+   the work of real agents; it is no evidence that the product works with a real mail or calendar account, and no
+   check may cite it for that.
 
 ## Methods
 
@@ -71,8 +82,8 @@ ourselves, is 521 MiB.
 | Snapshot reply per session (KiB) | 2 | 50 | v1, unchanged | run |
 | Seats lost per restart, 1 day (field) | 0 | 1 | 100: a peer loses none: Orca's daemon kept its 4 sessions while the app was closed and through four launches and quits of the app (peers.py 11-26). 0: one seat per restart, the UO4 fail line | owner-run: `scorecard.py record` (the core's record in `serve status --json`) |
 | Missed prompts per 1,000 delivered, 1 day (field) | 0 | 5 | 100: cmux never types into the terminal, so it has no dropped Enter (cmux docs/agent-messages.md:3). 0: own bar: at a few hundred prompts a day, 5 per 1,000 is a miss the person must fix every day, the UO2 fail line | owner-run: `scorecard.py record` (the core's record in `serve status --json`). Prompts are queued sends with their Enter (`agent prompt`, other senders' lines, queued composer sends): only those can be missed where the core can see it. The window's direct composer writes have no queue row and are in neither count |
-| Memory-pressure kills per day on this Mac while Nunchiro runs seats, 1 day (field) | 0 | 0.43 | 100: none; the Mac must stay responsive with seats running. 0: own bar: 3 kills in 7 days (0.43 per day), one kill every other day, so one kill in the measured day scores 0; a single low-memory kill froze the owner's 16 GB Mac on 2026-11-25 with five seats. Counted from the JetsamEvent reports in /Library/Logs/DiagnosticReports whose time falls while the core held at least one seat | owner-run, not yet scripted |
-| Clean hours of a 24 h soak with 20 real sessions | 24 | 0 | own bar from scripts/measure/measurelib.py:397-409 (0 crashes, 0 stuck terminals, footprint at the end at most 1.25 x minute 2), run for 24 h instead of 10 min | owner-run, see p08 |
+| Memory-pressure kills per day on this Mac while Nunchiro runs seats, 1 day (field) | 0 | 0.43 | 100: none; the Mac must stay responsive with seats running. 0: own bar: 3 kills in 7 days (0.43 per day), one kill every other day, so one kill in the measured day scores 0; a single low-memory kill froze the owner's 16 GB Mac on 2026-11-25 with five seats. Counted from the JetsamEvent reports in /Library/Logs/DiagnosticReports whose time falls while the core held at least one seat | owner-run: `scorecard.py kills` |
+| Clean hours of a day's soak with 20 real sessions (work-equivalent: 24 x heartbeats every seat finished before the first failure / 144) | 24 | 0 | own bar from scripts/measure/measurelib.py:397-409 (0 crashes, 0 stuck terminals, footprint at the end at most 1.25 x minute 2), run for a day's work (144 heartbeats per seat, in 4 h) instead of 10 min | owner-run, see p08 |
 | Install on a fresh folder (success of 5) | 5 of 5 | 0 of 5 | v1, unchanged | run |
 | Owner installs that landed, last 20 green main CI runs (%) | 100 | 0 | v1, unchanged | run |
 | Gate green rate on main, last 30 main CI runs (%) | 100 | 70 | v1, unchanged | run |
@@ -82,7 +93,7 @@ ourselves, is 521 MiB.
 | Change failure rate (%), time to restore (min) | 5, 60 | 30, 1440 | v1, unchanged (DORA) | ops |
 | Open a 5,000-event conversation: select it to its newest message painted (ms) | 100 | 1000 | Nielsen's limits: 0.1 s feels instant, 1 s keeps the flow (nngroup.com/articles/response-times-3-important-limits). Peer practice: T3 Code bounds a cold open to 75 rows and about 1 MiB (t3code docs/internals/performance-regressions.md:15) | owner-run: `scorecard.py chatopen` (a visible window of the measure app on the RC core, 19 sessions; 10 opens, each with another session selected first, from the press on the chat's tree row to the page's `nunchiro:chat-drawn <session>` mark, both on the page clock and sent out by the measure app's driver; written only with no miss) |
 | 8 terminals streaming 20 MiB each: worst frame, WebKit (ms) | 200 | 2000 | 100: the stall bar of measurelib.py:397 (a stall a user sees). 0: the 2 s after which the same scripts call a key missed (measurelib.py:405). We read 1,453-1,843 ms on 10-25 (docs/v1/figures.md `stream-8-webkit`) | owner-run: `scorecard.py stream8` (runs `paint.sh --only stream --sizes 8 --engines webkit --no-record` on the measure core of "Owner-run steps" and writes the median of the 3 repeats' worst frames into the manual file) |
-| Memory after 24 h over memory at minute 2, 5 real sessions (ratio) | 1.0 | 1.5 | own bar from the soak bar 1.25 (measurelib.py:400), which is 50 points here | owner-run: a day of its own with these 5 sessions, run like the 24 h soak (see "Owner-run steps", a day's memory growth) |
+| Memory after a day over memory at minute 2, 5 real sessions (ratio; the worse of the footprint after the day's 144 heartbeats and the 24 h extrapolation of its slope after hour 1) | 1.0 | 1.5 | own bar from the soak bar 1.25 (measurelib.py:400), which is 50 points here | owner-run: a day of its own with these 5 sessions, run like the soak (see "Owner-run steps", a day's memory growth) |
 | Prompt delivery: `agent prompt` to the text submitted in a real agent's screen, median (ms) | 1000 | 10000 | Nielsen: 1 s keeps the flow, 10 s loses attention. Our path waits by design (crates/nunchiro-core/src/sessions/deliver.rs: the settle before Enter); cmux delivers through hooks with no wait for a screen | owner-run trial, see p34: each delivered send, from the send to its exact text above the input box; median and p95 per side and in total, the total median scored |
 | Delivery trial: prompts not submitted per 1,000 sent (500 sends) | 0 | 5 | as "missed prompts" above | owner-run trial, see p34 |
 | Shown state matches the true state, 100 readings (%) | 100 | 90 | own bar: with six seats on the board, 90 % is one wrong seat in most looks; no peer publishes a figure | owner-run trial |
@@ -108,15 +119,15 @@ is ignored. The figure names are the keys of ANCHORS in scripts/measure/scorecar
 | p03 | Cost and token efficiency | rubric | CT1-CT5 | reading |
 | p04 | Usability | peer tasks | T1-T12, driven and timed | owner-run, not yet |
 | p05 | Update and install reliability | number | install of 5, owner installs landed | script |
-| p06 | Agent compatibility | peer rows | rows A1-A5, C4, S3, S4, S5, VC1; count: agent kinds with a real turn | reading; the count is owner-run |
+| p06 | Agent compatibility | peer rows | rows A1-A5, C4, S3, S4, S5, VC1; count: kinds of the standard set (Claude Code, Codex) with a real turn | reading; the count is owner-run |
 | p07 | License and trademark | rubric | LI1-LI5 | reading |
-| p08 | Stability | field + trial + number + rubric | seats lost per restart, missed prompts per 1,000, 24 h soak, gate green rate; ST1-ST2 | gate: script; ST: tests; the rest owner-run or not yet |
+| p08 | Stability | field + trial + number + rubric | seats lost per restart, missed prompts per 1,000, soak (a day's work in 4 h), gate green rate; ST1-ST2 | gate: script; ST: tests; the rest owner-run or not yet |
 | p09 | Task handoff quality | rubric | TH1-TH5 | reading |
 | p10 | Accessibility | rubric | AC1-AC5 | reading; AC1-AC3 need their specs green |
 | p11 | Feature cohesion | peer tasks | T6, T7, T8, T12, driven and timed | owner-run, not yet |
 | p12 | Test reliability | number + rubric | gate green rate, gate duration; TR1-TR3 | script and reading |
 | p13 | First use | peer tasks | T1 from the download page, T2, T10, driven and timed | owner-run, not yet |
-| p14 | Optimization and resources | field + number + rubric | idle CPU and memory at 5 real agent sessions with holders; memory per session, sessions.json and snapshot growth; memory-pressure kills, 1 day; ML1 | growth: script; idle: owner-run (`weigh`); kills: owner-run, not yet scripted; ML1: rubric |
+| p14 | Optimization and resources | field + number + rubric | idle CPU and memory at 5 real agent sessions with holders; memory per session, sessions.json and snapshot growth; memory-pressure kills, 1 day; ML1 | growth: script; idle: owner-run (`weigh`); kills: owner-run (`kills`); ML1: rubric |
 | p15 | Speed | number | restored launch, cold launch, core start, terminal key to paint | script; key to paint owner-run |
 | p16 | Bot and team operation | peer rows | rows BT1-BT7 | reading; BT2 needs a look at the running app |
 | p17 | Docs accuracy | rubric | DA1-DA5 | reading |
@@ -161,7 +172,8 @@ peers were driven on it.
 - The rows are what any peer has, not the rows where Nunchiro has something. A row is added when a peer has a thing
   the rows do not show, with the peer's file and line.
 - Yes means the app itself does it. A button that sends a fixed prompt to the agent is partial. A capability proven
-  only against a fake (an ACP agent that never ran a real turn) is partial.
+  only against a fake (an ACP agent that never ran a real turn) is partial: this is rule 6, which holds for every
+  part, not only for these rows.
 - A peer cell is "no" only with a record of the search. A peer cell nobody searched counts yes. A Nunchiro cell
   nobody checked counts no.
 - A breadth count is a number of things (agent kinds, services, kinds of extension): 100 x log2(1 + ours) /
@@ -191,12 +203,15 @@ Assistant-type integrations (mail, calendar, chat apps) are not counted for any 
 
 Rows: A1 Claude Code, A2 Codex, A3 other agents (ACP and named CLIs), A4 several agents at once listed by state, A5 an
 agent delegates to child agents, C4 agent binary path, args and env, S3 model per session, S4 reasoning effort, S5
-plan mode, VC1 (below). Count: agent kinds that completed a real turn in this run (best: Orca 45 launch ids,
-src/shared/agent-launch/catalog/tui-agent.ts:2-46; T3 Code adds any agent of the ACP registry,
-docs/user/providers-acp.md:1-6). Ours: Claude and Codex count when `sh scripts/scenario/v1b-full.sh` passed its chat
-rows in this run; an ACP agent counts only with a real agent turn on record (a prompt sent, an answer read, the turn
-end seen), never with tests/fixtures/acp/fake_agent.py. The peer's count is its catalogue, which we cannot run in
-full; that favours the peer and is the strict direction.
+plan mode, VC1 (below). Count: kinds of the standard set (Claude Code, Codex) that completed a real turn in this run
+(best: 2, the owner's standard set of 12-01; more kinds join the set only by owner decision). Ours: Claude and Codex
+count when `sh scripts/scenario/v1b-full.sh` passed its chat rows in this run. Write ours as the ids from
+docs/measure/evidence/agent-kinds-<date>.json whose sent, answer_read and turn_end are all true, for example
+["claude","codex"]. Other kinds with a real agent turn on
+record (a prompt sent, an answer read, the turn end seen, never with tests/fixtures/acp/fake_agent.py) may be listed
+on the page as a note; they do not change the score. Note beside the count: the peer catalogue, Orca 45 launch ids
+(src/shared/agent-launch/catalog/tui-agent.ts:2-46; T3 Code adds any agent of the ACP registry,
+docs/user/providers-acp.md:1-6).
 
 - VC1 A new Claude Code or Codex version is checked for delivery (a typed message lands, Enter submits, the composer
   and turn end are read) before seats use it. yes: a check runs on each new version and blocks or warns before a seat
@@ -280,7 +295,13 @@ card for it), with `scorecard.py waits`.
 
 1. Task set (trial, owner-run): ten fixed tasks, three runs each, given to a lead seat with two workers (tasks 1-7)
    or to the Assistant (tasks 8-10). A run passes when the acceptance holds and the owner gave no input after the
-   first message. The set, kept the same between runs:
+   first message. A stopped wait counts as one owner touch (owner ruling 2026-12-02): when the runner stops a run, at
+   the task's end or at its time limit, or acts in the owner's place, and an owner item is pending at that moment (a
+   card, a question, a permission prompt, or a start dialog that nobody may answer, in the core's snapshot, in the
+   window or on a seat's screen), the run has one touch and cannot pass, and the report names the wait. It is exactly
+   one touch per run, and it is not added to a real owner input. Not a stopped wait: a wait the product settled by
+   itself under an owner rule before the stop (a merge the owner's rules granted), and the approval card of task 9,
+   which is the end that task asks for. The set, kept the same between runs:
    1. Fix a failing unit test in a small fixture repository (the test suite is green).
    2. Add a CLI flag with its test and its help line (the new test is green, the help shows the flag).
    3. Rename a function across five files (the build is green, the old name is gone).
@@ -293,7 +314,8 @@ card for it), with `scorecard.py waits`.
    10. Find a free hour in a fixture calendar and propose it (the hour is free in the fixture).
    The fixtures (repository, mails, calendar) are in scripts/measure/fixtures/p35; the runner's steps and each
    task's check are in [p35-runner.md](p35-runner.md) (`scorecard.py bottasks`).
-2. Owner touches per task in that set, median.
+2. Owner touches per task in that set, median: the owner's inputs after the first message, or 1 for a run with none
+   that was stopped on a wait.
 3. First-pass review rate of the real lanes of the last 7 days (`scripts/measure-dev-speed.py`, rework.first_pass_pct,
    from the verdicts in the private review record).
 
@@ -322,14 +344,15 @@ sandboxes. A phone client is row M2 of p01.
 | Real agent turns | `sh scripts/scenario/agent-kinds.sh`: every installed kind's test message (ACP agents) and the chat rows of `v1b-full.sh` (Claude, Codex); it writes `docs/measure/evidence/agent-kinds-<date>.json`, and a kind counts only with sent, answer read and turn end all yes (a `self_test` record never counts) | the count of p06, EX5, A3 |
 | Peer tasks | drive T1-T12 in Nunchiro (an isolated RC), Orca and T3 Code the same way (by hand with a recording, or computer use for all; the owner answers its access dialog), in one session, the apps in turn; a computer-use drive records each step's kind, time stamp and wait, and `scripts/measure/drive.py seconds` gives its seconds; record steps, seconds and the date in tasks.json | p04, p11, p13 |
 | Seats lost per restart | over 1 day, for each restart of the owner's app (update, serve restart, relaunch): seats held before minus seats back after, from `nunchiro agent list` before and after; the mean | seats_lost_per_restart |
-| 24 h soak | 20 real agent sessions on a core with its own NUNCHIRO_HOME for 24 h with a heartbeat prompt every 10 min; clean hours until the first crash, stuck terminal or lost session (`python3 -B scripts/measure/soak.py --nunchiro <RC nunchiro> --sessions 20`; raw samples in soak-<date>.jsonl, `--report FILE` for a stopped run; it writes soak_clean_hours only from a day of exactly 20 sessions) | soak_clean_hours |
+| Soak (a day's work in 4 h) | 20 real agent sessions on a core with its own NUNCHIRO_HOME doing a day's work: 144 heartbeat prompts per seat (24 h at one per 10 min), one every 100 s over 4 h; work-equivalent clean hours, 24 x the heartbeats every seat finished before the first crash, stuck terminal or lost session / 144 (`python3 -B scripts/measure/soak.py --nunchiro <RC nunchiro> --sessions 20`, defaults `--hours 4 --every 100`; raw samples in soak-<date>.jsonl, `--report FILE` for a stopped run; it writes soak_clean_hours only from a run of exactly 20 sessions that planned the 144 heartbeats) | soak_clean_hours |
 | Accuracy trial | p34 above: `python3 -B scripts/measure/scorecard.py accuracy --machine <alias> --remote-project <dir on the second Mac>` (raw records in accuracy-<date>.json; the figures go into the manual file only when the run is counted; `--self-test` checks the script on a fixture agent and is never counted) | the five p34 trial figures, prompt_delivery_ms |
 | Waits with no card | p34 above: `python3 -B scripts/measure/scorecard.py waits` on the owner's Mac for 1 day (read only; samples in waits-<date>.jsonl; `--report <file>` gives the figure of a stopped run) | waited_no_card_min_per_day |
+| Memory-pressure kills | p14 above: `python3 -B scripts/measure/scorecard.py kills` on the owner's Mac for 1 day (read only; every 60 s whether the core holds a seat, samples in kills-<date>.jsonl with their interval; a JetsamEvent report counts when its time falls from a held sample to the next; a longer run takes its worst 1-day window; `--report <file>` gives the figure of a stopped run) | jetsam_kills_7d |
 | Bot task set | p35 above: `scorecard.py bottasks` setup, check and report ([p35-runner.md](p35-runner.md)) | bot_task_success_pct, bot_owner_touches |
 | Reach | p37 above | RE1-RE5 |
 
 | Long-chat open | p33 above: `python3 -B scripts/measure/scorecard.py chatopen` (builds the RC core and the measure app, or `--no-build`; the window shows and takes the front for about a minute) | chat_open_5000_ms |
-| A day's memory growth | p33 above: the 24 h soak's run (a core with its own NUNCHIRO_HOME, a heartbeat prompt every 10 min) with 5 real agent sessions, the count its anchor names; footprint at the end over minute 2, written only when the 24 h were clean. This row, not the soak row, feeds the figure: a day with another session count, the 20-session soak too, is not it, and this day is not the soak | mem_growth_24h_ratio |
+| A day's memory growth | p33 above: the soak's run (a core with its own NUNCHIRO_HOME, 144 heartbeats per seat, one every 100 s over 4 h) with 5 real agent sessions, the count its anchor names; the worse of the footprint after the 144 heartbeats over minute 2 and the 24 h extrapolation (base + slope x 24 h) / base of the least-squares slope over the samples after hour 1, written only when the run was clean. This row, not the soak row, feeds the figure: a run with another session count, the 20-session soak too, is not it, and this run is not the soak | mem_growth_24h_ratio |
 
 ## Rubric checks
 
@@ -383,7 +406,13 @@ ST1, ST2, AC1, AC2, AC3, DS3, DS4, DE3, DE4, IN2. The checks of p06, p16 and p22
 ### p12 Test reliability (rubric part)
 - TR1 Quarantined or skipped tests: 5 or fewer = pass, 20 or fewer = partial.
 - TR2 The last full nightly web run had 0 failed and 0 flaky.
-- TR3 Fixes are proven red first: 8 or more of the last 10 closed tickets name a test that was red before.
+- TR3 Fixes are proven red first: 8 or more of the last 10 merged fix pull requests on nunchiro/nunchiro show red-first
+  proof. A merged pull request is a fix when its title has the word fix, fixes, fixed, fixing, flake, flakes, flaky,
+  race or races, or its body has a line that starts with "Red first" or "red-first". It shows red-first proof when the
+  text from its first line that begins with "Red first" (or "red-first") to the next heading names a test (test_..., a::b, a
+  .spec or .test file, a tests/ path, or a test name in backticks) and says that test failed (fail, fails, failed,
+  failing, panicked or AssertionError; "0 failed" does not count). Evidence: `python3 -B scripts/measure/scorecard.py
+  fixprs` (read only) lists the 10 pull requests and the count; the judge reads the bodies it marks.
 
 ### p17 Docs accuracy
 - DA1 The CLI reference is checked against the CLI by a script.
@@ -685,6 +714,57 @@ Where v2 differs from the audit's proposal, and why:
   day with the 0-point at the same rate, 3 per 7 days = 0.43 per day: converted, not loosened (a manual file dated
   before this day holds a 7-day count, which the scorer divides by 7). The first-pass review rate (it reads history that already exists) and the 7-day age
   limit of a manual-file entry are unchanged.
+- Owner decision 2026-11-30 (method): the soak runs the same work as 24 h (144 heartbeats per seat) in 4 h, one every
+  100 s; memory growth is the worse of the work-equivalent ratio and the 24 h extrapolation of its slope after hour 1;
+  clean hours are work-equivalent; anchors unchanged. Reason: a 24 h run held the Mac and the sign-ins for a day per
+  figure (two days for both), and the work a seat does is what the figures load. Not looser: the heartbeat count per
+  seat and the session counts are the same, and the memory figure can only rise above the work ratio, so a leak that
+  grows with time still reads as a day of it. A run that fails counts 24 x (heartbeats finished by every seat before
+  the first failure / 144); a run that planned fewer heartbeats writes nothing (scripts/measure/soak.py `figures`,
+  tests/scenario/test_measure_soak.py). Not seen: failures that only come from wall-clock time (sign-in expiry,
+  sleep, day change); the 1-day field figures cover those.
+- Owner decision 2026-11-30 (method): main CI runs are read from each main tip's merge-queue run (every attempt)
+  instead of its push run, and only runs whose Rust jobs ran count (scripts/measure/ci-log.py `main_runs`); a tip the
+  queue did not test keeps its push run under the same rule. "Last 30 main CI runs" are the last 30 full test runs of
+  main tips. Reason: a push run of a commit the merge queue already tested no longer runs the tests, so it would read
+  green and fast without testing anything (p12, p08 gate green rate; p26 gate duration). Limit: a queue run that
+  landed is green by construction, so red comes only from failed earlier attempts.
+- Owner decision 2026-12-01 (method): a main CI run that failed only because GitHub gave a job no runner is
+  infrastructure, not red. ci-log.py writes it as "INFRA <sha>: Actions run <id> (runner not acquired)" when every
+  failed or cancelled job of the attempt except `gate` has GitHub's annotation "The job was not acquired by Runner of
+  type hosted even after multiple attempts" and ran 0 steps, and there is at least one such job. The gate figures
+  (p08, p12) and the change failure rate (p27) count it neither green nor red nor as a tested tip; the card shows the
+  INFRA count on its own line. Reason: `gate` uses always(), so a capacity cancel of a macOS job failed the run and
+  read as a broken landing. A skipped job other than `gate` keeps the run INFRA only when
+  it needs a job that got no runner or every job it needs succeeded (a skip by its own condition); any other skipped
+  job makes it RED. Narrow on purpose: a run with any other failed job, or a cancelled job that ran a step,
+  stays RED. Anchors and thresholds unchanged.
+- Owner decision 2026-12-01 (method): TR3 (p12) reads the last 10 merged fix pull requests instead of the last 10
+  closed tickets: the ticket folder stopped changing at the PR-flow cutover, so its last 10 no longer move. The fix
+  rule and the proof rule are in the TR3 text; pass rule unchanged (8 of 10). The proof part starts at the first line
+  that begins with "Red first", so a passing mention elsewhere in the body is not read as proof.
+- Owner decision 2026-12-01 (method): the p06 count is scored against a standard set of two agent kinds, Claude Code
+  and Codex: ours is the kinds of that set with a real turn in this run, best 2 (parts.json `set`; scorecard.py
+  `count_of` counts only the ids of the set). The judge writes ours as the ids from agent-kinds-<date>.json whose
+  sent, answer_read and turn_end are all true; a number there is refused. Old anchor: best peer Orca 45 launch ids on the log scale, so 2 of 45 =
+  29; new: 2 of 2 = 100, 1 of 2 = 63. This raises the possible p06 breadth. The real-turn rule is unchanged; other
+  kinds may be listed as a note and do not change the score; Orca's 45 stays on the page as a note. More kinds may join
+  the set later by owner decision.
+- Owner ruling 2026-12-02 (method, stricter): in the p35 task set a stopped wait counts as one owner touch (p35,
+  item 1; docs/measure/p35-runner.md; scripts/measure/bottasks.py `touch_count`). Reason: a run that sat on a card,
+  a question or a start dialog and was then stopped by the runner read 0 touches, so it could pass as untouched and
+  it pulled the median down (the 12-02 first look recorded 0 touches in all 15 runs, and most of them sat on a card,
+  a prompt or a start dialog when they were stopped). One
+  touch per such run, not added to a real input; a wait the product settled under an owner rule is not one, and
+  task 9's approval card is that task's end. `check` now needs `--waiting`, and a line written without it is not
+  counted. The anchors are unchanged (success 100..0, median touches 0..3).
+- Owner ruling 2026-12-02 (method, stricter): "proven only against a fake is partial" is one rule for every part
+  (rule 6), where it stood only in the capability rows and was applied to some parts and not to others. Reason: the
+  judge of 12-02 refused GitLab issues for a fake `glab` while GitHub rows passed on a fake `gh`. Re-judged on that
+  day, by reading: the row cells and checks whose only proof was a stand-in went from yes or pass to partial, and
+  the p01 count dropped the source that was shown only against a fake; each names the real evidence it lacks
+  (parts.json). Not re-judged by this ruling: a verdict that rests on reading the code with no run. No anchor, weight
+  or target changed.
 
 Not changed in v2 (the audit's lower-priority list, outside the approval of 2026-11-26): the weight of the default
 permission in Security, the time-to-restore anchor, three runs per skill trial, and the samples the judge picks in

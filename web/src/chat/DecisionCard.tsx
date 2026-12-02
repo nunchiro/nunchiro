@@ -5,7 +5,7 @@
 // widget header and the group header name the place); the answer, risky and focus logic is the same either way.
 import { PLAIN } from '../plainText';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { answered, DENY_NOTE_MAX, dropDenyNote, setDenyNote, takesText, whoOf, withNote, type Answer } from '../queue/answer';
+import { answered, DENY_NOTE_MAX, dropDenyNote, setDenyNote, takesText, trustYes, whoOf, withNote, type Answer } from '../queue/answer';
 import { asks, isRisky, optionRows, rowPlan, whatWhy, type Item } from '../tree/decisions';
 import { tEn, type OnAnswer, type T } from '../tree/DecisionLine';
 import type { Session } from '../types';
@@ -235,9 +235,15 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
   const body = shown?.body ?? d.text;
   // Real-app 11-10 defect 5: a dialog (an agent's folder-trust prompt) is answered in the terminal, never "before it runs this".
   const dialog = d.kind === 'dialog';
+  // Ticket 1190 (needs 230): Claude's folder-trust question is answered on this card with the screen's own two rows; the
+  // owner's click is the only Yes the core takes, and only for the session's own folder: the card shows that, never a
+  // path read off the screen (a folder name can hold the screen's own headings).
+  const trust = trustYes(d);
+  const no = trust >= 0 ? d.choices.find((_, i) => i !== trust)?.label : undefined;
+  const folder = trust >= 0 ? session.cwd : null;
   // A risky item read only from the screen is risky because the core could not match it to the agent's request.
   const screenOnly = risky && !d.text.trimStart().startsWith('{');
-  const why = dialog ? t('decisions.dialogWhy') : screenOnly ? t('decisions.whyScreen') : asksWhy;
+  const why = trust >= 0 ? t('decisions.trustWhy') : dialog ? t('decisions.dialogWhy') : screenOnly ? t('decisions.whyScreen') : asksWhy;
   const done = answered(d.id);
   const send = (a: Answer, confirmed = false) => {
     const p = onAnswer(d, a, confirmed);
@@ -291,12 +297,17 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
           </>
         ) : (
           <>
-            {d.kind !== 'question' && !docked && <b>{t('decisions.what')}</b>} {plain(what)}
+            {d.kind !== 'question' && !docked && trust < 0 && <b>{t('decisions.what')}</b>} {trust >= 0 ? t('decisions.trustAsk') : plain(what)}
           </>
         )}
       </p>
-      <p className="dc-why">
-        {!docked && <b>{t('decisions.why')}</b>} {plain(why)}
+      {folder && (
+        <p className="dc-path">
+          <code>{plain(folder)}</code>
+        </p>
+      )}
+      <p className={`dc-why${trust >= 0 ? ' dc-full' : ''}`}>
+        {!docked && trust < 0 && <b>{t('decisions.why')}</b>} {plain(why)}
       </p>
       {edit && (
         <Pending.Provider value={{ session, boot: null, matched: NONE }}>
@@ -308,7 +319,7 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
       )}
       {/* The whole request, scrollable: a focus stop so a keyboard can scroll it. Shown through `plain` (V2.5-82); the
           answer, the risky rule and `asked()` read the raw item. */}
-      {!docked && body.trim() && body.trim() !== what.trim() && (d.kind !== 'question' || questionRest(body, what, d.choices.map((c) => c.label))) && (
+      {!docked && trust < 0 && body.trim() && body.trim() !== what.trim() && (d.kind !== 'question' || questionRest(body, what, d.choices.map((c) => c.label))) && (
         <code className="dc-code" tabIndex={0} aria-label={t('decisions.fullRequest')}>
           {plain(body)}
         </code>
@@ -322,7 +333,20 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
       ) : (
         <div className="dc-btns">
           {d.kind === 'question' && opts.map((o) => optButton(o, o === opts.find((x) => x.act)))}
-          {dialog && (
+          {trust >= 0 && (
+            <>
+              <button type="button" className="b y" data-act="trust" disabled={done} onClick={() => send({ type: 'choose', index: trust })}>
+                {plain(d.choices[trust].label)}
+              </button>
+              <button type="button" className="b" data-act="deny" disabled={done} title={t('decisions.dialogEscTip')} onClick={() => send({ type: 'deny' })}>
+                {plain(no ?? t('decisions.escExits'))}
+              </button>
+              <button type="button" className="dc-link" data-act="terminal" title={t('decisions.openTerminalTip')} onClick={() => toTerminal(session)}>
+                {t('decisions.openTerminal')}
+              </button>
+            </>
+          )}
+          {dialog && trust < 0 && (
             <button type="button" className="b y" data-act="terminal" title={t('decisions.openTerminalTip')} onClick={() => toTerminal(session)}>
               {t('decisions.openTerminal')}
             </button>
@@ -367,7 +391,7 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
               )}
             </button>
           )}
-          {plan.deny && !risky && (
+          {plan.deny && !risky && trust < 0 && (
             <button type="button" className="b d" data-act="deny" disabled={done} title={d.kind === 'question' ? t('decisions.cancel') : dialog ? t('decisions.dialogEscTip') : t('decisions.denyTip')} onClick={deny}>
               {d.kind === 'question' ? t('decisions.cancel') : dialog ? t('decisions.dialogEsc', { effect: plain(escEffect(d, t)) }) : t('decisions.deny')}
               {docked && !dialog && d.kind !== 'question' && <kbd className="k">3</kbd>}

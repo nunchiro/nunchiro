@@ -6,9 +6,13 @@
 # Env: SCENARIO_DIR (test dir, default tests/scenario), SCENARIO_JOBS (default half the cores, min 1).
 # Biggest files start first so the longest one is not left for the end. Output goes to .scratch/ (removed on exit).
 # Cross-check: the units' test total must equal what `unittest discover` would load (it matches test*.py and recurses into
-# packages, this runner lists test_*.py only), else the run fails naming both numbers. Skips print as skipped=N per unit and in the last line.
+# packages, this runner lists test_*.py only), else the run fails naming both numbers. Skips print as skipped=N per unit and in the last line;
+# more than SKIP_LIMIT of them fail the run.
 # Every unit runs from the repo root; a class unit finds its module through PYTHONPATH=$dir.
 set -u
+# Tests skipped at run time, summed over all units (the last line's skipped=N). A skip hides a test, so a run with more
+# than SKIP_LIMIT skips fails. This number may only fall: make a skipped test run, then lower it.
+SKIP_LIMIT=0
 # Ticket 457: a core started under this run keeps no start secrets in the owner's login keychain (hand-run scenario
 # scripts give a core the real HOME). Empty means no keychain; a value set by the caller wins, as in lib.py and cargo.
 export NUNCHIRO_KEYCHAIN="${NUNCHIRO_KEYCHAIN-}"
@@ -65,9 +69,9 @@ start=$(date +%s)
 results=$(printf '%s\n' $units | xargs -P "$jobs" -I{} sh -c '
   u=$1; f=${u%%:*}; s=$(date +%s)
   if [ "$f" = "$u" ]; then
-    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$dir" -p "$f" >"$out/$u.log" 2>&1
+    PYTHONDONTWRITEBYTECODE=1 sh "$root/scripts/test.sh" python3 -m unittest discover -s "$dir" -p "$f" >"$out/$u.log" 2>&1
   else
-    (cd "$root" && PYTHONPATH=$dir PYTHONDONTWRITEBYTECODE=1 python3 -m unittest "${f%.py}.${u#*:}" >"$out/$u.log" 2>&1)
+    (cd "$root" && PYTHONPATH=$dir PYTHONDONTWRITEBYTECODE=1 sh "$root/scripts/test.sh" python3 -m unittest "${f%.py}.${u#*:}" >"$out/$u.log" 2>&1)
   fi
   rc=$?; echo $(( $(date +%s) - s )) >"$out/$u.secs"; echo "$u $rc"' _ {}); xargs_rc=$?
 wait "$discover_pid"
@@ -99,6 +103,10 @@ if [ "$bad" != 0 ]; then
     # a test may have planted a link here: remove it, then create exclusively (noclobber never follows a link)
     rm -rf "$st/scenario-failed"; gone scenario-failed && (set -C; printf '%s\n' $failed >"$st/scenario-failed") && named=1 || { echo "scenario: cannot write $st/scenario-failed (infra)" >&2; exit 75; }
   fi
+  exit 1
+fi
+if [ "$skipped" -gt "$SKIP_LIMIT" ]; then
+  echo "scenario: skipped=$skipped is over the limit of $SKIP_LIMIT (SKIP_LIMIT in scripts/scenario-tests.sh): make the skipped tests run" >&2
   exit 1
 fi
 rm -rf "$st/web-smoke" "$st/scenario-passed"; gone web-smoke scenario-passed || exit 75

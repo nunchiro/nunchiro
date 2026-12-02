@@ -34,6 +34,46 @@ pub(crate) struct Ask {
     pub after: Vec<String>,
 }
 
+/// Lead structure m5 F3: the daily Digest (`task daily`: `text` is since when, ms), read by the user and the Home lead;
+/// `digest-group` and `digest-shows` are the user's alone: a session is refused, so no agent moves a kind out of the
+/// cards.
+fn daily(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    caller: Option<&crate::grants::Caller>,
+    operation: &str,
+    text: &str,
+) -> crate::api::Response {
+    let mut sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let who = sessions.task_caller(caller, None)?;
+    let team = crate::team::Team::open(sessions.home());
+    let home_lead = who.decides
+        && who
+            .lead
+            .as_ref()
+            .is_some_and(|l| team.lead_of(None).is_some_and(|t| t.id == *l));
+    if who.session.is_some() && operation != "daily" {
+        return Err(
+            "only the user moves a kind between a card and the Digest, or sets when the Digest \
+                    shows (Settings > General > What comes to you)"
+                .into(),
+        );
+    }
+    if who.session.is_some() && !home_lead {
+        return Err("only the user and the Home lead read the Digest".into());
+    }
+    if operation != "daily" {
+        sessions.digest_set(operation, text)?;
+    }
+    let since = text.trim().parse::<u64>().unwrap_or(0);
+    let inputs = sessions.digest_inputs();
+    let tasks = Ledger::open(sessions.home()).list()?;
+    Ok(crate::api::Reply::Daily {
+        digest: crate::digest::build(&tasks, inputs, since),
+    })
+}
+
 /// The three requests of slices g to i, for the socket and the window alike.
 pub(crate) fn dispatch(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
@@ -42,6 +82,15 @@ pub(crate) fn dispatch(
 ) -> crate::api::Response {
     use crate::api::Request;
     match request {
+        Request::Task {
+            operation, text, ..
+        } if matches!(
+            operation.as_str(),
+            "daily" | "digest-group" | "digest-shows"
+        ) =>
+        {
+            daily(registry, caller, &operation, &text)
+        }
         Request::Task {
             operation,
             id,
@@ -1404,7 +1453,8 @@ pub(super) fn checkout_branch(project: &Path) -> Option<(String, bool)> {
             .ok()
             .map(|o| String::from_utf8_lossy(&o).trim().to_string())
     };
-    let branch = read(&["symbolic-ref", "--quiet", "--short", "HEAD"]).filter(|b| !b.is_empty())?;
+    let head = read(&["symbolic-ref", "--quiet", "HEAD"])?;
+    let branch = head.strip_prefix("refs/heads/")?.to_string();
     let default = crate::auto_pull::origin_default(project).ok();
     let main = ["main", "master"].contains(&branch.as_str())
         || default.as_deref() == Some(branch.as_str());

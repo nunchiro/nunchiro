@@ -167,6 +167,16 @@ const CONTEXT_HEX: &str = "2f636f6e74657874";
 fn t1059_context_refresh_only_into_idle_claude() {
     let core = Core::new();
     let s = core.start(AgentKind::Claude, vec![]);
+    // The hooks below are made up, so the core may type /context before the fake Claude runs: its `tty.setraw` flushes
+    // input typed before it. A real Claude sends hooks only once it is up; here the fake's drawn box stands for that.
+    let until = Instant::now() + Duration::from_secs(60);
+    while !matches!(
+        call(&core.home, Request::Read { id: s.id.clone(), after: 0 }),
+        Ok(Reply::Output { data, .. }) if String::from_utf8_lossy(&data).contains('❯')
+    ) {
+        assert!(Instant::now() < until, "the fake Claude drew no input box");
+        thread::sleep(Duration::from_millis(20));
+    }
     core.transcript(&s, "");
     let refresh = |id: &str| core.window(json!({"op":"session_context","id":id,"refresh":true}));
     let shell = core.start(
@@ -197,8 +207,7 @@ fn t1059_context_refresh_only_into_idle_claude() {
     hook("Stop", json!({}));
     let reply = refresh(&s.id);
     assert!(reply["Ok"].is_object(), "{reply}");
-    // The send queue types it once the turn has ended and Claude's box is free; on a loaded runner the delivery took
-    // longer than the 10 s this waited before (a merge-queue run saw nothing typed by then).
+    // The send queue types it once the turn has ended and Claude's box is free.
     let until = Instant::now() + Duration::from_secs(60);
     while !core.reads(&s.id).concat().contains(CONTEXT_HEX) {
         assert!(

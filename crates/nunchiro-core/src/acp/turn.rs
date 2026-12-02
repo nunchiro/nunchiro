@@ -1,5 +1,5 @@
 //! The test message of an approved ACP agent's row (Settings > Accounts): one real turn on record. It runs confined as the
-//! setup check does (`probe::run`: its own process group, only the entry's allowed env names, a fresh empty folder under
+//! setup check does (`probe::run_with`: its own process group, only the entry's allowed env names, a fresh empty folder under
 //! `<home>/acp-check/`), sends `initialize`, `session/new` and one `session/prompt` with a fixed sentence, reads the
 //! agent's text and waits for the prompt's `stopReason`, for at most `CAP`. Every request of the agent (a permission, a
 //! file, a terminal) is refused. Only the owner's click starts it; the last result per agent is kept in `agent-turns.json`.
@@ -142,12 +142,14 @@ fn run(
     stop: &dyn Fn() -> bool,
     turn: &mut Turn,
 ) -> Result<(), Failed> {
+    super::antigravity_runtime::verify_command(home, &entry.command)?;
     let path =
         super::found(&entry.command).ok_or_else(|| format!("{} was not found.", entry.command))?;
     let folder = probe::folder(home)?;
     turn.version = probe::version(&path, entry, &folder.0).map(|v| clean(&v, 80));
     let began = Instant::now();
-    let mut agent = probe::run(entry, &path, &folder)?;
+    let env = super::antigravity::env(home, entry, &path, None)?;
+    let mut agent = probe::run_with(entry, &path, &folder, env, None)?;
     // A core that dies mid-try leaves no agent behind: the next start kills the recorded group.
     let record = crate::account_signin::record(home, agent.pid());
     let result = converse(&mut agent, &folder, began, cap, stop, turn);

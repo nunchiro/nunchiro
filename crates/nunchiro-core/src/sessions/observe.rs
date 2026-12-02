@@ -1,6 +1,19 @@
 //! The tick's reads: each session's screen and transcript into state, events, titles and the board.
 use super::*;
+/// An agent that ends this soon after the user's own keys or text in its terminal (Ctrl-C twice, `/exit`) was ended by
+/// the user: long enough for the agent to exit and the next tick to see it, short of a run that ends later by itself.
+const USER_END_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 impl Sessions {
+    /// The owner's keys or text for a session's terminal (`handle_heard`: the window or the owner's socket, never an
+    /// agent or the core's own send) are noted on it, so an agent end soon after is his (`USER_END_WINDOW`).
+    pub(super) fn user_input(&mut self, request: &Request) -> &mut Self {
+        if let Request::SendText { id, .. } | Request::SendKeys { id, .. } = request
+            && let Some(e) = self.entries.get_mut(id)
+        {
+            e.observer.user_input = Some(std::time::Instant::now());
+        }
+        self
+    }
     /// Ticket 573 slice 2: the state changes since the last tick, into the event log.
     pub(super) fn observe_events(&mut self) {
         let rows = self
@@ -34,12 +47,41 @@ impl Sessions {
                 continue;
             }
             // Look 11-17 v8 (Home S2-B): a run that failed after its start is a failed run too: the same card.
+            // Lead structure m5 F3: its first failure is run again once (the next tick, at a session's own level); only
+            // the retry's failure is the owner's. One the user caused (a close, the app quit, his keys or
+            // text in its terminal just before the end) is never run again.
             for e in self.schedules.list().unwrap_or_default() {
-                if let Some(last) = &e.last
-                    && last.session.as_deref() == Some(id.as_str())
-                    && last.result == Some(crate::schedule::Outcome::Failed)
-                {
-                    self.failed_run_card(&e.id, last.reason.as_deref().unwrap_or_default());
+                let Some(last) = e
+                    .last
+                    .as_ref()
+                    .filter(|l| l.session.as_deref() == Some(id.as_str()))
+                else {
+                    continue;
+                };
+                let by_user = self
+                    .entries
+                    .get(&id)
+                    .is_none_or(|x| x.meta.state == SessionState::Closed)
+                    || last.reason.as_deref() == Some(crate::schedule::APP_CLOSED)
+                    || self.entries.get(&id).is_some_and(|x| {
+                        x.observer
+                            .user_input
+                            .is_some_and(|t| t.elapsed() < USER_END_WINDOW)
+                    });
+                match last.result {
+                    Some(crate::schedule::Outcome::Failed)
+                        if !by_user && crate::schedule::retry_after(&id) =>
+                    {
+                        self.schedule_reruns.push(crate::schedule::retry_key(&e.id))
+                    }
+                    Some(crate::schedule::Outcome::Failed) => {
+                        self.failed_run_card(&e.id, last.reason.as_deref().unwrap_or_default())
+                    }
+                    // Done: the mark is forgotten.
+                    Some(crate::schedule::Outcome::Finished) => {
+                        _ = crate::schedule::retry_after(&id)
+                    }
+                    _ => {}
                 }
             }
             self.schedules_changed();
@@ -52,14 +94,6 @@ impl Sessions {
         fn own_artifacts(home: &Path, meta: &crate::api::Session) -> Option<PathBuf> {
             let id = meta.artifacts.as_deref().unwrap_or(&meta.id);
             unloaded(fs::canonicalize(home.join("artifacts").join(id)).ok()?)
-        }
-        /// Look 11-17 C7: the Home folder the core made for Home teammates, when the session runs in it and it holds
-        /// nothing Claude would load: Claude's folder-trust question about it is the core's to answer.
-        fn own_home(home: &Path, meta: &crate::api::Session) -> Option<PathBuf> {
-            let folder = crate::team::Team::open(home).home();
-            (fs::canonicalize(&meta.cwd).ok()? == folder)
-                .then_some(folder)
-                .and_then(unloaded)
         }
         fn unloaded(folder: PathBuf) -> Option<PathBuf> {
             [
@@ -136,6 +170,7 @@ impl Sessions {
                 ran_changed |= !past && entry.observer.screen.started(); // saved, so a core restart keeps it
                 if waiting::screen::past_start(&text) {
                     entry.observer.own_folder = None;
+                    entry.observer.trusted = None;
                     entry.observer.before_box = false;
                 }
                 // w25-m: a question cut off by a short window takes only "No": no key, a card at once (`detect_in`).
@@ -146,8 +181,10 @@ impl Sessions {
                     && text.contains("Accessing workspace:")
                     && !text.contains("Adding a new directory");
                 let adding = starting && text.contains("Adding a new directory") || trusting;
+                // Ticket 1190: or the folder the owner trusted on the card, answered by this same method.
                 let folder = if trusting {
-                    own_home(&self.home, &entry.meta)
+                    (entry.observer.trusted.clone())
+                        .or_else(|| own_home(&self.home, &entry.meta).and_then(unloaded))
                 } else {
                     adding
                         .then(|| own_artifacts(&self.home, &entry.meta))
@@ -184,6 +221,7 @@ impl Sessions {
                     let since = *entry.observer.own_folder_since.get_or_insert(at);
                     if at.duration_since(since) > waiting::OWN_GIVE_UP {
                         entry.observer.own_folder = None;
+                        entry.observer.trusted = None;
                         entry.observer.own_folder_key = None;
                         entry.observer.own_folder_since = None;
                         None
@@ -209,6 +247,7 @@ impl Sessions {
                         if !trusting {
                             entry.observer.own_folder = None;
                         }
+                        entry.observer.trusted = None; // one click, one Enter
                         entry.observer.own_folder_key = None;
                         entry.observer.own_folder_since = None;
                     } else if on_yes {
@@ -464,7 +503,8 @@ impl Sessions {
                     .map(|e| {
                         let mut row = self.snapshot_session(&e.meta);
                         // The board never reads these; the cache keeps rows cheap to hand out.
-                        (row.send_log, row.send_queue, row.pending) = (vec![], vec![], vec![]);
+                        (row.send_log, row.send_queue, row.pending) =
+                            (Default::default(), vec![], vec![]);
                         row
                     })
                     .collect();
@@ -604,4 +644,13 @@ pub(super) fn auto_title(prompt: &str) -> Option<String> {
         "{}…",
         words.trim_end_matches([' ', ',', '.', ':', ';'])
     ))
+}
+
+/// Look 11-17 C7: the Home folder the core made for Home teammates, when the session runs in it (and, checked by the
+/// caller, it holds nothing Claude would load): Claude's folder-trust question about it is the core's to answer. VC1:
+/// so is the throwaway folder of the agent canary's own turn.
+fn own_home(home: &Path, meta: &crate::api::Session) -> Option<PathBuf> {
+    let cwd = fs::canonicalize(&meta.cwd).ok()?;
+    let canary = crate::agent_canary::turn_folder(home, &cwd);
+    (canary || cwd == crate::team::Team::open(home).home()).then_some(cwd)
 }

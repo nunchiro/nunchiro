@@ -52,9 +52,13 @@ thread_local! {
 pub(crate) type Park = (String, mpsc::Sender<()>, mpsc::Receiver<()>);
 #[cfg(test)]
 pub(crate) static BEFORE_RELEASE: Mutex<Option<Park>> = Mutex::new(None);
+/// The same park for the holder whose home is `.0`, between reading an ALIVE and sending its answer, so a test can
+/// break the core's link before the answer goes out.
 #[cfg(test)]
-fn park(id: &str) {
-    let hook = BEFORE_RELEASE
+pub(crate) static BEFORE_ALIVE_ANSWER: Mutex<Option<Park>> = Mutex::new(None);
+#[cfg(test)]
+fn park(hook: &Mutex<Option<Park>>, id: &str) {
+    let hook = hook
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take_if(|(want, ..)| want == id);
@@ -467,7 +471,7 @@ fn serve(listener: UnixListener, link: UnixStream, home: &Path, id: &str) {
             }
             *held.out.lock().unwrap_or_else(|e| e.into_inner()) = None;
             #[cfg(test)]
-            park(id);
+            park(&BEFORE_RELEASE, id);
             attached.store(false, Ordering::SeqCst);
         }
         let Some(pty) = held.pty.as_mut() else { break };
@@ -657,7 +661,7 @@ fn admit(stream: &mut UnixStream, attached: &AtomicBool) -> Result<(), String> {
 /// Serves one core's requests until its link ends.
 fn own(
     link: UnixStream,
-    #[cfg_attr(not(test), allow(unused_variables))] home: &Path,
+    home: &Path,
     note: &(impl Fn(String) + Clone + Send + 'static),
     held: &mut Held,
 ) -> Result<(), String> {
@@ -754,23 +758,28 @@ fn own(
             )?,
             (ALIVE, Some(pty)) => {
                 let alive = pty.alive();
-                let ended = matches!(alive, Ok(false));
                 // V2-5b: "ended" carries the exit code when known; a core of an earlier version reads any answer but
                 // [1] as ended.
                 let code = pty.exit_code().map(i32::to_be_bytes);
-                answer(alive.map(|alive| {
+                before_alive_answer(home);
+                answer(alive.clone().map(|alive| {
                     std::iter::once(alive as u8)
                         .chain(code.filter(|_| !alive).into_iter().flatten())
                         .collect()
                 }))?;
                 // Q9 fr-J8-2: collected only once the answer went out; a lost reply leaves the end for the next core.
-                held.collected |= ended;
+                held.collected |= alive == Ok(false);
             }
             (SPAWN, Some(_)) => answer(Err("agent already started".into()))?,
             (WRITE | RESIZE | ALIVE | ATTACH, None) => answer(Err("no agent started".into()))?,
             _ => answer(Err(format!("unknown holder request {op:#04x}")))?,
         }
     }
+}
+/// Test seam: `BEFORE_ALIVE_ANSWER` parks the holder here; a no-op outside tests.
+fn before_alive_answer(#[cfg_attr(not(test), allow(unused_variables))] home: &Path) {
+    #[cfg(test)]
+    park(&BEFORE_ALIVE_ANSWER, &home.to_string_lossy());
 }
 fn command(spawn: &Spawn) -> portable_pty::CommandBuilder {
     use std::ffi::OsString;

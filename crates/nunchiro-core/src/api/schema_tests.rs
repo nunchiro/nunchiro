@@ -43,12 +43,71 @@ fn ops(request: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The definitions as the core writes them (the serialize contract): they also hold the `skip_deserializing` fields,
+/// which schemars marks `readOnly` and leaves out of the default (deserialize) contract.
+fn serialized_defs() -> Value {
+    let mut settings = schemars::generate::SchemaSettings::draft2020_12();
+    settings.contract = schemars::generate::Contract::Serialize;
+    let mut generator = settings.into_generator();
+    generator.subschema_for::<Envelope>();
+    generator.subschema_for::<Response>();
+    generator.subschema_for::<crate::events::Event>();
+    serde_json::to_value(generator.definitions()).unwrap()
+}
+
+/// A definition without what the two contracts may differ in (`required` lists, read-only properties), so a merge by
+/// name is checked to join the same type: names follow the order types are met in.
+fn shape(v: &Value) -> Value {
+    match v {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .filter(|(k, v)| !(*k == "required" && v.is_array()) && v["readOnly"] != true)
+                .map(|(k, v)| (k.clone(), shape(v)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(shape).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Adds what only the core sends (read-only properties, and definitions only they use) from `ser` into `de`, walking
+/// both in step. The rest of `de` stays as callers write it, so `required` keeps the deserialize contract's list.
+fn add_output_only(de: &mut Value, ser: &Value) {
+    match (de, ser) {
+        (Value::Object(d), Value::Object(s)) => {
+            for (k, sv) in s {
+                match d.get_mut(k) {
+                    Some(dv) => add_output_only(dv, sv),
+                    // A key of a `properties` map, or a definition name: what only the serialize contract has.
+                    None if sv.is_object() => {
+                        d.insert(k.clone(), sv.clone());
+                    }
+                    None => {}
+                }
+            }
+        }
+        (Value::Array(d), Value::Array(s)) if d.len() == s.len() => {
+            for (dv, sv) in d.iter_mut().zip(s) {
+                add_output_only(dv, sv);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn generate() -> Value {
     let mut generator = schemars::generate::SchemaSettings::draft2020_12().into_generator();
     let envelope = generator.subschema_for::<Envelope>();
     let response_ref = generator.subschema_for::<Response>();
     let event = generator.subschema_for::<crate::events::Event>();
     let mut defs = serde_json::to_value(generator.definitions()).unwrap();
+    let sent = serialized_defs();
+    for (name, def) in sent.as_object().unwrap() {
+        if let Some(own) = defs.get(name) {
+            assert_eq!(shape(own), shape(def), "`{name}` names two types");
+        }
+    }
+    add_output_only(&mut defs, &sent);
     // `Response` is an alias of `Result<Reply, String>`; give it its own name in the schema.
     if let Some(map) = defs.as_object_mut()
         && let Some(result) = map.remove("Result_of_Reply_or_string")
@@ -92,6 +151,77 @@ pub(crate) fn generate() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every property name under `path` in `ser` is also under the same path in `published`.
+    fn missing(ser: &Value, published: &Value, path: &str, out: &mut Vec<String>) {
+        match ser {
+            Value::Object(map) => {
+                for (k, v) in map {
+                    let here = format!("{path}/{k}");
+                    match published.get(k) {
+                        Some(p) => missing(v, p, &here, out),
+                        None if path.ends_with("/properties") => out.push(here),
+                        None => {}
+                    }
+                }
+            }
+            Value::Array(items) => {
+                for (i, v) in items.iter().enumerate() {
+                    if let Some(p) = published.get(i) {
+                        missing(v, p, &format!("{path}/{i}"), out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn every_field_the_core_sends_is_in_the_schema() {
+        let mut ser = serialized_defs();
+        let map = ser.as_object_mut().unwrap();
+        let result = map.remove("Result_of_Reply_or_string").unwrap();
+        map.insert("Response".into(), result);
+        let schema = generate();
+        let defs = &schema["$defs"];
+        let mut out = Vec::new();
+        for (name, def) in ser.as_object().unwrap() {
+            match defs.get(name) {
+                Some(p) => missing(def, p, name, &mut out),
+                None => out.push(name.clone()),
+            }
+        }
+        assert!(out.is_empty(), "sent but not in the schema: {out:?}");
+
+        // A real session line with its snapshot-only fields set: every key it carries is a Session property.
+        let mut session: Session = serde_json::from_value(json!({
+            "id": "s", "kind": "claude", "project": "/p", "cwd": "/p", "label": "", "state": "running",
+            "agent_session_id": null, "agent_version": null, "untested": false, "pid": null,
+        }))
+        .unwrap();
+        session.at_box = true;
+        session.take_back = true;
+        session.design_first = true;
+        session.stopped_sends = vec!["x".into()];
+        session.send_waits.insert("x".into(), "turn".into());
+        session.draft_home = Some(DraftHome {
+            words: "hi".into(),
+            at: 1,
+        });
+        let props = defs["Session"]["properties"].as_object().unwrap();
+        for key in serde_json::to_value(&session)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .keys()
+        {
+            assert!(
+                props.contains_key(key),
+                "Session.{key} is sent but not in the schema"
+            );
+        }
+        assert_eq!(props["at_box"]["readOnly"], true);
+    }
 
     #[test]
     fn api_schema_is_current() {

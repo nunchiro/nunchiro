@@ -581,7 +581,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | PrWatch { .. }
         | PrFront { .. }
         | PrView { .. } // V2.5-8/9: owner items stay on the Mac
-        | PrList
+        | PrList { .. }
         | PrMerge { .. }
         | PrBranch { .. } // ticket 373: runs the user's gh on the Mac
         | GitPush { .. } // pushes as the user: the Mac window's confirm alone
@@ -753,7 +753,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | OutboxStage { .. } // ticket 1002
         | OutboxSpend { .. }
         | SessionTidy { .. } => false, // ticket 1113: local lead CLI only
-        FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } => false, // the app's window only
+        FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } | GitCommit { .. } | CommitDraft { .. } => false, // the app's window only
     }
 }
 
@@ -777,6 +777,18 @@ impl Role {
             && lock(registry).queue.owner_decision(&item).is_some()
         {
             return Err("answer this on the Mac".into());
+        }
+        // Ticket 1190 (needs 230): Yes to a folder-trust question is the owner's click in the Mac window only.
+        if let Ok(Frame {
+            request: Some(Request::Answer { item, answer, .. }),
+            ..
+        }) = serde_json::from_str::<Frame>(text)
+            && lock(registry)
+                .queue
+                .decision(&item)
+                .is_ok_and(|d| crate::queue::trusts_folder(&d, &answer))
+        {
+            return Err(crate::server::TRUST_WINDOW_ONLY.into());
         }
         self.browser.notice(&self.device, action);
         Ok(())

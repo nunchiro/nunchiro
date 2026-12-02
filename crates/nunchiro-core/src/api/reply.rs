@@ -196,6 +196,15 @@ pub enum Reply {
     PrMerged {
         url: String,
     },
+    // The Issues tab: the open issues of the same repositories, unsorted; `hint` is the last repository's error.
+    IssueList {
+        issues: Vec<crate::pr::issues::Issue>,
+        hint: Option<String>,
+    },
+    // `PrView` of an issue link: the issue, and the local project whose `origin` is its repository (for a session).
+    IssueView {
+        issue: crate::pr::issues::IssueView,
+    },
     // `git_push`: how many commits went to which remote branch.
     GitPushed {
         pushed: u64,
@@ -212,6 +221,23 @@ pub enum Reply {
         title: String,
         body: String,
         agent: String,
+    },
+    // `commit_draft`: what the Commit form opens on.
+    CommitDraft {
+        head: String,
+        changes: String,
+    },
+    // `pr_write` with `commit`: the agent's commit message for the form, which agent wrote it, and the fingerprint of
+    // the changes it read (`commit_draft`'s `changes`).
+    CommitWritten {
+        message: String,
+        agent: String,
+        changes: String,
+    },
+    // `git_commit`: the new commit and its subject.
+    GitCommitted {
+        commit: String,
+        subject: String,
     },
     // `pr_create`: the new PR, and how many commits were pushed first.
     PrCreated {
@@ -620,6 +646,10 @@ pub enum Reply {
         /// Ticket 1003: the open-loop cards waiting for the user (each needs the user, as a decision does).
         #[serde(default, skip_serializing_if = "is_zero")]
         loop_cards: usize,
+    },
+    /// Lead structure m5 F3: the daily Digest (`task daily`), built by the core from its own records.
+    Daily {
+        digest: crate::digest::Daily,
     },
     /// Ticket 1003: the open loops (`task loops`), oldest first, with their counts and the local date they were
     /// counted on.

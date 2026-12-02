@@ -11,6 +11,8 @@ declare module '../index' {
     "decisions.escExits": true;
     "decisions.escCancels": true;
     "decisions.windowShort": true;
+    "decisions.trustAsk": true;
+    "decisions.trustWhy": true;
   }
 }
 
@@ -24,6 +26,9 @@ export const en = {
   "decisions.escExits": "the agent exits",
   "decisions.escCancels": "the prompt's own cancel",
   "decisions.windowShort": "The window is too short to show this question. Make the window taller, then answer it in the terminal.",
+  // Ticket 1190: English only until the translation pass.
+  "decisions.trustAsk": "Do you trust this folder?",
+  "decisions.trustWhy": "Claude can read, edit and run files here, and loads this folder's own settings and hooks.",
 };
 
 export const ko = {

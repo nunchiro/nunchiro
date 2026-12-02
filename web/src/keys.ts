@@ -249,6 +249,7 @@ export const AREA: Record<string, Area> = {
   'pane.shell.new': VIEWS,
   'diff.open': VIEWS,
   'pr.list': VIEWS, // ticket 373: opens the PR list view, like diff.open
+  'issues.list': VIEWS, // the PR dialog on its Issues tab
   'search.open': VIEWS,
   'search.sessions': VIEWS, // v2-7
   'sidebar.left.toggle': VIEWS,

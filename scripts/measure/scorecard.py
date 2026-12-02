@@ -19,6 +19,24 @@ Usage:
       (core, window, WebKit helpers, holders) by ps and footprint, with the number of Claude and Codex sessions it
       holds. Opens no file of the owner's home and sends the core nothing. Writes its two figures into
       docs/measure/manual-<date>.json. Run it while the agents wait at their prompts.
+  scorecard.py weigh --rc [--settle 60] [--secs 60] [--no-build] [--self-test]
+      The same reading on an RC of its own, for when the owner's app does not hold 5 agents: the RC bundle's core on a
+      fresh NUNCHIRO_HOME with its window open, 5 real Claude seats (haiku, no MCP server, a folder Claude trusts, the
+      owner's sign-ins through the real HOME, inside the config guard of v1b-full.sh) waiting at their prompts. Writes
+      rc_idle_mib_5 and rc_idle_cpu_pct_5 only when 5 seats run a Claude process, the window drew its main workspace
+      and the guard stayed clean. These keys are a lower bound for checking, not the rubric figure: the scorecard does
+      not score them (idle_mib_5 and idle_cpu_pct_5 come only from `weigh` on the owner's app). --self-test (fixture
+      agent, throwaway HOME) never writes.
+  scorecard.py kills [--days 1] [--every 60] [--home DIR] | --report FILE
+      Read only, p14's memory-pressure kills by the rubric's method: every --every s whether the owner's core holds a
+      seat (ps and lsof; a holder with a Claude or Codex process), samples in docs/measure/kills-<date>.jsonl; then the
+      JetsamEvent reports in /Library/Logs/DiagnosticReports whose time falls from a held sample to the next. After
+      1 day writes jetsam_kills_7d: the kills in the worst 1-day window. The raw file keeps --every, so --report uses
+      the run's own interval. --home samples another core and never writes.
+  scorecard.py paint [--no-build] [--out FILE]
+      p15's terminal key to paint as its anchor names it: paint.py --only echo --engines webkit --repeats 5 on the
+      measure core of stream8 (3 busy fake sessions, headless WebKit, no window, no dialog). Writes term_paint_p95_ms
+      only when all 5 repeats ran with unthrottled frames; exit 1 otherwise.
   scorecard.py accuracy --machine ALIAS --remote-project DIR [--project-root DIR] | --self-test
       The owner-run trial of part p34 (scripts/measure/accuracy.py, real agents on the owner's sign-ins, one Claude seat
       on a second Mac). Writes the raw records to docs/measure/accuracy-<date>.json, and the p34 trial figures and
@@ -32,7 +50,7 @@ Usage:
       record holds prompts delivered and those that needed a person, and the sessions before and after each core
       restart. Writes missed_prompts_per_1000 and seats_lost_per_restart into the manual file once the record holds 7
       days (the seats figure only when a restart fell in them).
-  scorecard.py bottasks setup TASK RUN | check DIR --touches N ... | report [FILE...]
+  scorecard.py bottasks setup TASK RUN | check DIR --touches N --waiting WHAT ... | report [FILE...]
       Part p35's bot task set (bottasks.py; the coordinator's steps in docs/measure/p35-runner.md): a fresh fixture
       copy per run, each task's acceptance checked into docs/measure/bottasks-<date>.jsonl, and `report` writes
       bot_task_success_pct and bot_owner_touches into the manual file only when all ten tasks have three runs.
@@ -61,6 +79,9 @@ Usage:
       Supply chain: lockfiles tracked, audit and outdated tools present (nothing is fetched: an audit that needs the
       network is reported as not run), an SBOM, and two clean clones of origin/main (scripts/update-clone.sh from a
       local bare copy) built with --locked --offline, whose nunchiro binaries are compared. Writes ops-<date>.json.
+  scorecard.py fixprs [--prs FILE]
+      Read only, evidence for TR3 (p12): the last 10 merged fix pull requests (gh pr list) by the rubric's rule, each
+      with whether its body shows red-first proof (a named test and that test failing), and the count.
   scorecard.py merge OUT RUN...
       One results file from several runs: every value kept, median and range over all repeats (the reported range).
   scorecard.py check FIRST SECOND
@@ -182,12 +203,18 @@ def parse_main_log(text, runs=30, installs=20):
     """Gate runs ("testing <sha>" then "GREEN|RED <sha>") with their minutes, and what became of each of the last
     `installs` green runs on the owner's app: installed when an owner install of its commit is recorded, failed when
     only a failed one is, skipped otherwise (a wait, or nobody tried). landed_pct needs all `installs` green runs.
-    A run that crosses midnight adds 24 h. Lines of other kinds are ignored."""
+    A run that crosses midnight adds 24 h. An INFRA run (ci-log.py: no runner was given) is neither green nor red, only
+    counted in infra. Lines of other kinds are ignored."""
     def secs(hms):
         h, m, s = map(int, hms.split(":"))
         return h * 3600 + m * 60 + s
-    gates, pending, inst = [], {}, {}
+    gates, pending, inst, infra = [], {}, {}, 0
     for line in text.splitlines():
+        m = re.match(r"^\d\d:\d\d:\d\d INFRA ([0-9a-f]{40})\b", line)
+        if m:
+            pending.pop(m[1], None)
+            infra += 1
+            continue
         m = re.match(r"^(\d\d:\d\d:\d\d) testing ([0-9a-f]{40})$", line)
         if m:
             pending[m[2]] = secs(m[1])
@@ -204,7 +231,7 @@ def parse_main_log(text, runs=30, installs=20):
     last = gates[-runs:]
     li = [inst.get(g["commit"], "skipped") for g in gates if g["verdict"] == "GREEN"][-installs:]
     green = sum(g["verdict"] == "GREEN" for g in last)
-    return dict(runs=len(last), green=green, green_pct=round(100 * green / len(last), 1) if last else None,
+    return dict(runs=len(last), green=green, infra=infra, green_pct=round(100 * green / len(last), 1) if last else None,
                 median_min=statistics.median([g["minutes"] for g in last]) if last else None,
                 min_min=min((g["minutes"] for g in last), default=None), max_min=max((g["minutes"] for g in last), default=None),
                 installs=dict(n=len(li), installed=li.count("installed"), skipped=li.count("skipped"), failed=li.count("failed"),
@@ -225,15 +252,15 @@ def parse_deploys(text, start=None):
     """Red episodes on main from the main CI log: from the first RED after green to the next GREEN. The log has times
     only; a time earlier than the one before it starts a new day (shortcut: a gap of more than a day is not seen; the
     log is read in one sitting by its owner's loop, so gaps are hours). Infra reds ("red at ... no named failure") are
-    not change failures."""
-    day, last, tested, episodes, open_, culprits = 0, None, 0, [], None, set()
+    not change failures, and an INFRA run (no runner was given) is not a tested tip either: counted in infra only."""
+    day, last, tested, episodes, open_, culprits, infra = 0, None, 0, [], None, set(), 0
     import datetime
     label = lambda d, hh, mm: f"{(start + datetime.timedelta(days=d)).isoformat() if start else f'day {d}'} {hh}:{mm}"  # noqa: E731
     for line in text.splitlines():
         c = re.match(r"^\d\d:\d\d:\d\d culprit ([0-9a-f]{40})", line)
         if c:
             culprits.add(c[1][:9])
-        m = re.match(r"^(\d\d):(\d\d):(\d\d) (testing|GREEN|RED) ([0-9a-f]{40})", line)
+        m = re.match(r"^(\d\d):(\d\d):(\d\d) (testing|GREEN|RED|INFRA) ([0-9a-f]{40})", line)
         if not m:
             continue
         t = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3])
@@ -243,6 +270,8 @@ def parse_deploys(text, start=None):
         at = day * 86400 + t
         if m[4] == "testing":
             tested += 1
+        elif m[4] == "INFRA":
+            tested, infra = tested - 1, infra + 1
         elif m[4] == "RED" and open_ is None:
             open_ = dict(sha=m[5][:9], red_at=label(day, m[1], m[2]), t=at)
         elif m[4] == "GREEN" and open_ is not None:
@@ -252,7 +281,7 @@ def parse_deploys(text, start=None):
     mins = [e["minutes"] for e in episodes]
     # A change failure is a landing that broke main: a culprit lane, or a red episode with none named.
     failures = max(len(episodes) + (open_ is not None), len(culprits))
-    return dict(tested=tested, episodes=episodes, still_red=open_ is not None, culprits=sorted(culprits), failures=failures,
+    return dict(tested=tested, infra=infra, episodes=episodes, still_red=open_ is not None, culprits=sorted(culprits), failures=failures,
                 change_failure_pct=round(100 * failures / tested, 1) if tested else None,
                 restore_median_min=statistics.median(mins) if mins else None, restore_max_min=max(mins, default=None))
 
@@ -270,7 +299,7 @@ def attempts(runs, fetch):
     for r in runs:
         for n in range(1, r.get("attempt") or 1):
             a = fetch(r["databaseId"], n)
-            out.append(dict(r, status=a["status"], conclusion=a["conclusion"], startedAt=a["run_started_at"], updatedAt=a["updated_at"]))
+            out.append(dict(r, attempt=n, status=a["status"], conclusion=a["conclusion"], startedAt=a["run_started_at"], updatedAt=a["updated_at"]))
         out.append(r)
     return out
 
@@ -309,6 +338,50 @@ def reverts_landed(main_subjects, subjects=None):
         if m and revert_of(m[1], (subjects or {}).get(m[1], ())) is not None or not m and REVERT_SUBJECT.match(s):
             out.append(m[1] if m else s)
     return out
+
+
+# TR3 (p12): a merged pull request is a fix when its title has one of these words or its body a "Red first" line; it
+# shows red-first proof when the text from its first line that starts with "Red first" to the next heading names a test
+# and says it failed (docs/measure/rubric.md p12).
+FIX_TITLE = re.compile(r"\b(fix|fixes|fixed|fixing|flake|flakes|flaky|race|races)\b", re.I)
+RED_FIRST = re.compile(r"^\W*red[- ]first\b", re.I | re.M)
+RED_FIRST_PART = re.compile(r"^\W*red[- ]first\b.*?(?=^#|\Z)", re.I | re.M | re.S)
+TEST_NAME = re.compile(r"\btest_\w+|`[\w-]+[-_][\w-]+`|\b\w+\.(?:spec|test)\.[jt]sx?\b|\btests?/\S+|\b\w+::\w+")
+FAILED = re.compile(r"\bfail(?:s|ed|ing)?\b|panicked|AssertionError", re.I)
+# A fail word right after one of these ("did not fail", "would fail", "0 tests failed") or before ": 0" says it passed.
+NOT_FAILED = re.compile(r"^(?:not|no|never|would|can|0|\w+n't)$", re.I)
+
+
+def failed_in(text):
+    for m in FAILED.finditer(text):
+        before = re.findall(r"[\w']+", text[:m.start()].rsplit("\n", 1)[-1])[-3:]
+        if not any(NOT_FAILED.match(w) for w in before) and not re.match(r"\s*:\s*0\b", text[m.end():]):
+            return True
+    return False
+
+
+def fix_prs(prs, n=10):
+    """The last n merged fix pull requests (gh pr list --json number,title,body,mergedAt), newest first, each with
+    red_first: its "Red first" part names a test and says it failed."""
+    fixes = sorted((p for p in prs if p.get("mergedAt") and (FIX_TITLE.search(p["title"]) or RED_FIRST.search(p.get("body") or ""))),
+                   key=lambda p: p["mergedAt"], reverse=True)[:n]
+    return [dict(number=p["number"], title=p["title"], mergedAt=p["mergedAt"],
+                 red_first=red_first(p.get("body") or "")) for p in fixes]
+
+
+def red_first(body):
+    m = RED_FIRST_PART.search(body)
+    return bool(m and TEST_NAME.search(m[0]) and failed_in(m[0]))
+
+
+def fixprs_cmd(a):
+    prs = json.loads(Path(a.prs).read_text()) if a.prs else json.loads(subprocess.run(
+        ["gh", "pr", "list", "--repo", os.environ.get("MEASURE_REPO") or "nunchiro/nunchiro", "--state", "merged",
+         "--limit", "300", "--json", "number,title,body,mergedAt"], capture_output=True, text=True, check=True).stdout)
+    rows = fix_prs(prs)
+    for r in rows:
+        print(f"#{r['number']} {r['mergedAt'][:10]} {'red-first' if r['red_first'] else 'NO proof '} {r['title']}")
+    print(f"TR3: {sum(r['red_first'] for r in rows)} of {len(rows)} show red-first proof (pass: 8 of 10)")
 
 
 def largest(paths_lines, limit=2000):
@@ -359,7 +432,7 @@ def open_lanes():
     still show that lane's files as shared: worse, never better; compare their own commits pair by pair if it hides
     the real figure."""
     refs = [line.split(" ") for line in git("for-each-ref", "refs/heads", "--format=%(refname:short) %(objectname) %(committerdate:short) %(committerdate:iso-strict)").splitlines()]
-    r = subprocess.run(["gh", "pr", "list", "--repo", os.environ.get("MEASURE_REPO") or "develku/nunchiro", "--state", "all", "--limit", "300",
+    r = subprocess.run(["gh", "pr", "list", "--repo", os.environ.get("MEASURE_REPO") or "nunchiro/nunchiro", "--state", "all", "--limit", "300",
                         "--json", "state,headRefName,headRefOid,mergedAt"], capture_output=True, text=True)
     contains = lambda a, b: a == b or subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", a, b]).returncode == 0  # noqa: E731
     names = live_lanes([x for x in refs if git("rev-list", "-1", f"origin/main..{x[0]}").strip()], json.loads(r.stdout) if r.returncode == 0 else [],
@@ -619,17 +692,32 @@ def peer_scores(tasks, apps, run=None, us="Nunchiro"):
 ROW = {"yes": 1, "partial": 0.5, "no": 0}
 
 
+def count_of(c, us="Nunchiro"):
+    """Our value of one count: a number, or with a standard set the ids of the set in our list. With a set, None or a
+    missing value counts 0 and any other non-list (a number names no kind) raises, so a judge's number is not lost."""
+    if "set" in c:
+        v = c.get(us)
+        if v is None:
+            return 0
+        if not isinstance(v, list):
+            raise ValueError('p06 count: write the ids of the set, e.g. ["claude","codex"]')
+        return len(set(c["set"]) & set(v))
+    return c.get(us) or 0
+
+
 def rows_score(rows, peers, counts=(), us="Nunchiro"):
     """Capability parts (rubric.md, "Capability rows"): (score, depth, breadth). depth = 100 x our row sum / the best
     peer's row sum; a peer cell nobody searched counts yes, ours counts no. breadth = the mean over the counts of
     100 x log2(1 + ours) / log2(1 + the best peer's count): each further agent or service serves fewer people, and a
-    count of ours that was not proven in this run is 0. With counts the score is the mean of depth and breadth."""
+    count of ours that was not proven in this run is 0. With counts the score is the mean of depth and breadth.
+    A count with a "set" (the owner's standard set of ids) takes ours as the list of ids proven in this run and counts
+    only the ids of the set: another kind may be listed, but it does not change the score."""
     ours = sum(ROW[r.get(us, "no")] for r in rows.values())
     best = max((sum(ROW[r.get(p, "yes")] for r in rows.values()) for p in peers), default=0)
     depth = round(min(1.0, ours / best) * 100) if best else 0
     if not counts:
         return depth, depth, None
-    breadth = round(statistics.mean(min(1.0, math.log2(1 + (c.get(us) or 0)) / math.log2(1 + c["best"])) for c in counts) * 100)
+    breadth = round(statistics.mean(min(1.0, math.log2(1 + count_of(c, us)) / math.log2(1 + c["best"])) for c in counts) * 100)
     return round((depth + breadth) / 2), depth, breadth
 
 
@@ -714,8 +802,8 @@ def ps_args():
 
 # ---------------------------------------------------------------- run (needs the RC build and macOS)
 
-def owner_core_pid():
-    sock = OWNER_HOME / "core.sock"
+def owner_core_pid(home=OWNER_HOME):
+    sock = home / "core.sock"
     if not sock.exists():
         return None
     out = subprocess.run(["lsof", "-t", str(sock)], capture_output=True, text=True).stdout.split()
@@ -1117,7 +1205,8 @@ def render(res, parts, tasks, results_name, dev=None, manual=None, tests=None):
             sc, depth, breadth = rows_score(p["rows"], p["peers"], p.get("counts", ()))
             ev.append(f"rows against {', '.join(p['peers'])}: depth {depth}" + ("" if breadth is None else f", breadth {breadth} (counts, log scale)"))
             ev += [f"{k}: " + "; ".join(f"{a} {v}" for a, v in r.items()) for k, r in p["rows"].items()]
-            ev += [f"count {c['id']}: Nunchiro {c.get('Nunchiro') or 0}, best {c['best']} ({c['source']})" for c in p.get("counts", ())]
+            ev += [f"count {c['id']}: Nunchiro {count_of(c)}{' ' + json.dumps(c['Nunchiro']) if isinstance(c.get('Nunchiro'), list) else ''}, "
+                   f"best {c['best']} ({c['source']})" + (f"; note: {c['note']}" if c.get("note") else "") for c in p.get("counts", ())]
         elif method == "peer-rows":
             sc = p["score"]
         elif pid in nums and checks:
@@ -1137,6 +1226,7 @@ def render(res, parts, tasks, results_name, dev=None, manual=None, tests=None):
         devsec += (f"<h2>Deploy stability and supply chain (scorecard.py ops, {e(ops['date'])}, origin/main {e(ops['commit'])})</h2><ul>"
                    f"<li>Tested main tips: {d['tested']}; landings that broke main (culprit lanes): {d['failures']}; red episodes: {len(d['episodes'])}{' (main is red now)' if d['still_red'] else ''}; "
                    f"change failure rate {d['change_failure_pct']} %; minutes red: median {d['restore_median_min']}, max {d['restore_max_min']}</li>"
+                   + f"<li>Infrastructure runs (no runner given; neither green nor red): {d.get('infra', 0)}</li>"
                    + "".join(f"<li>{e(x['sha'])}: red {e(x['red_at'])}, green {e(x['green_at'])}, {x['minutes']} min</li>" for x in d["episodes"])
                    + f"<li>Reverts landed: {e(', '.join(d['reverts_landed'] or []))}</li>"
                    f"<li>Supply: {e(json.dumps({k: v for k, v in sp.items() if k != 'not_run'}))}</li><li>{e(sp['not_run'])}</li></ul>")
@@ -1199,6 +1289,7 @@ names scores 0 ({unmeasured} figures here), and a check that rests on a test cou
 <table><tr><th>Figure</th><th>Median</th><th>Range (all repeats)</th><th>Run medians (run-to-run spread)</th><th>n</th></tr>{numtab}</table>
 <div class=n>1-min load per run: {e(json.dumps(res.get('run_loads') or [res['load']]))}</div>
 <div class=n>Gate on main, last {(res.get('main_log') or {}).get('runs')} runs: {e(json.dumps(res.get('main_log'), ensure_ascii=False))}<br>
+Infrastructure runs on main (no runner given; neither green nor red): {(res.get('main_log') or {}).get('infra', 0)}<br>
 Locale: {e(json.dumps(res.get('locale'), ensure_ascii=False))}<br>Owner check: {e(json.dumps(res['owner_check']))}</div>
 </body></html>
 """
@@ -1239,40 +1330,243 @@ def weigh_cpu(groups, secs, cputime, sleep=time.sleep, clock=time.monotonic):
     return round(sum(delta[g] for g in WEIGHED) / dt * 100, 2), {g: round(d / dt * 100, 2) for g, d in delta.items()}
 
 
-def weigh_cmd(a):
+def agent_holders(table, holders):
+    """(holders with a Claude or Codex process under them, every process under the holders) from peers.ps_table()."""
+    import peers
+    under = {h: peers.tree(table, h)[1:] for h in holders}
+    agents = [h for h, kids in under.items() if any(os.path.basename(table[p][1]).startswith(("claude", "codex")) for p in kids)]
+    return agents, [p for ks in under.values() for p in ks]
+
+
+def weigh_app(core, window, holders, kids, secs):
+    """(MiB, idle_cpu_pct, CPU % per group, process count) of core + window + its helpers (WebKit, by responsible pid) +
+    holders, over `secs`; the agents' own CPU (`kids`) is a group beside it, never in the figure."""
     import baseline as bl
     import measurelib as ml
+    import release as rel
+    procs = ml.parse_ps(subprocess.run(["ps", "-A", "-o", "pid=,comm="], capture_output=True, text=True).stdout)
+    helpers = ml.attribute(procs, {p: ml.responsible_pid(p) for p in procs}, window, set(holders) | set(kids) | {core})[0]
+    pids = [core, window, *helpers, *holders]
+    mib = rel.mib(sum(rel.footprint(pids).values()))
+    cpu, by_group = weigh_cpu(dict(core=[core], window=[window], helpers=helpers, holders=holders, agents=kids), secs, bl.cputime)
+    return mib, cpu, by_group, len(pids)
+
+
+def weigh_cmd(a):
+    if a.rc:
+        return weigh_rc(a)
     import peers
     import release as rel
     core = owner_core_pid() or []
     if len(core) != 1:
         raise SystemExit(f"needs the owner's Nunchiro running: one process on {OWNER_HOME / 'core.sock'}, found {core}")
-    core, args, table = int(core[0]), ps_args(), peers.ps_table()
+    core, table = int(core[0]), peers.ps_table()
     exe = table[core][1]
-    holders = holder_pids(args, exe=exe)
-    under = {h: [p for p in peers.tree(table, h)[1:]] for h in holders}
-    agents = [h for h, kids in under.items() if any(os.path.basename(table[p][1]).startswith(("claude", "codex")) for p in kids)]
+    holders = holder_pids(ps_args(), exe=exe)
+    agents, kids = agent_holders(table, holders)
     window = [p for p, (_, cmd) in table.items() if cmd == exe + "-app"]
     if len(window) != 1:
         raise SystemExit(f"needs the owner's window open: one {exe}-app, found {window}")
-    procs = {p: cmd for p, (_, cmd) in table.items()}
-    helpers = ml.attribute(procs, {p: ml.responsible_pid(p) for p in procs}, window[0], set(holders) | {core})[0]
-    pids, kids = [core, window[0], *helpers, *holders], [p for ks in under.values() for p in ks]
-    mib = rel.mib(sum(rel.footprint(pids).values()))
-    groups = dict(core=[core], window=[window[0]], helpers=helpers, holders=holders, agents=kids)
-    cpu, by_group = weigh_cpu(groups, a.secs, bl.cputime)
-    agent_cpu = by_group["agents"]
+    mib, cpu, by_group, n = weigh_app(core, window[0], holders, kids, a.secs)
     now = time.strftime("%Y-%m-%d %H:%M")
     split = ", ".join(f"{g} {v} %" for g, v in by_group.items())
     evidence = (f"scorecard.py weigh {now}: the owner's running app ({exe}), window open, {len(holders)} sessions held, {len(agents)} with a "
-                f"Claude or Codex process; {len(pids)} processes (core, window, {len(helpers)} helpers, holders); the agents' own CPU in the "
-                f"same {a.secs} s was {agent_cpu} % (idle means near 0); by group: {split}; 1-min load {rel.load()}")
-    print(json.dumps(dict(idle_mib=mib, idle_cpu_pct=cpu, sessions=len(holders), agent_sessions=len(agents), agents_cpu_pct=agent_cpu,
-                          cpu_pct_by_group=by_group), indent=1))
+                f"Claude or Codex process; {n} processes (core, window, helpers, holders); the agents' own CPU in the "
+                f"same {a.secs} s was {by_group['agents']} % (idle means near 0); by group: {split}; 1-min load {rel.load()}")
+    print(json.dumps(dict(idle_mib=mib, idle_cpu_pct=cpu, sessions=len(holders), agent_sessions=len(agents),
+                          agents_cpu_pct=by_group["agents"], cpu_pct_by_group=by_group), indent=1))
     if len(agents) < 5:
         print(f"not written: the rubric's figure needs at least 5 Claude or Codex sessions, this app holds {len(agents)}")
         return
     write_manual(a.out, dict(idle_mib_5=mib, idle_cpu_pct_5=cpu), evidence)
+
+
+WEIGH_SEATS = 5  # the anchor's "5 real agent sessions waiting"
+READY = re.compile(r"for shortcuts|mode on|context left|^❯ ", re.M | re.I)  # soak.py's: a Claude seat at its prompt
+
+
+def weigh_rc(a):
+    """`weigh --rc`: the same reading on an RC of its own instead of the owner's app. The RC bundle's core on a fresh
+    NUNCHIRO_HOME with its window open (own bundle id), 5 Claude seats (haiku, no MCP server, in lib.TRUSTED_CWD) on the
+    real HOME's sign-ins inside the config guard of v1b-full.sh, waiting at their prompts; --settle s, then --secs of
+    reading. --self-test: the fixture agent of accuracy.py on a throwaway HOME, never written."""
+    import accuracy as acc
+    import lib
+    import release as rel
+    import startup as su
+    app = su.BUILD / su.NAME if a.no_build else su.build()
+    rel.CORE, rel.APP = app / "Contents/MacOS/nunchiro", app
+    if not rel.CORE.is_file():
+        raise SystemExit(f"no build at {app}; run without --no-build")
+    tmp, extra, mcp = Path(tempfile.mkdtemp(prefix="ns-wr-")), {}, []
+    if a.self_test:
+        (tmp / "bin").mkdir()
+        shutil.copy(acc.FAKE, tmp / "bin/claude")
+        os.chmod(tmp / "bin/claude", 0o700)
+        extra = dict(PATH=f"{tmp / 'bin'}:/usr/bin:/bin", HOME=str(tmp), CLAUDE_CONFIG_DIR=str(tmp / "claude-data"),
+                     NUNCHIRO_LOGIN_PATH="off", NUNCHIRO_KEYCHAIN="")
+        project = tmp / "proj"
+    else:
+        free = rel.memory_free_pct()
+        if free is not None and free < 25:
+            raise SystemExit(f"memory free {free} % (< 25 %): not starting {WEIGH_SEATS} real seats")
+        project, mcp = Path(lib.TRUSTED_CWD), ["--", "--strict-mcp-config", "--mcp-config", '{"mcpServers": {}}']
+    project.mkdir(parents=True, exist_ok=True)
+
+    def seated():  # a stop inside the reading still reports the config guard below
+        try:
+            return weigh_rc_seats(a, extra, project, mcp)
+        except (Exception, SystemExit) as e:
+            return e
+    try:
+        res, problems = (seated(), None) if a.self_test else acc.guarded(seated)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if isinstance(res, BaseException):
+        print(json.dumps(dict(config_guard=problems or "clean"), indent=1))
+        raise res
+    print(json.dumps(dict(res, config_guard=problems or "clean"), indent=1))
+    if a.self_test or res["agent_sessions"] < WEIGH_SEATS or problems:
+        print("not written: " + ("self-test on the fixture agent" if a.self_test else
+                                 f"config guard: {problems}" if problems else
+                                 f"{res['agent_sessions']} of {WEIGH_SEATS} seats run a Claude process"))
+        return
+    split = ", ".join(f"{g} {v} %" for g, v in res["cpu_pct_by_group"].items())
+    # Own keys, never scored (not in MANUAL): a fresh RC home is a lower bound of the owner's app, not the rubric figure.
+    write_manual(a.out, dict(rc_idle_mib_5=res["idle_mib"], rc_idle_cpu_pct_5=res["idle_cpu_pct"]), (
+        f"scorecard.py weigh --rc {time.strftime('%Y-%m-%d %H:%M')} (a lower bound for checking, not the rubric figure): "
+        f"the RC bundle's core on its own NUNCHIRO_HOME, window open on the main workspace, "
+        f"{res['sessions']} real seats ({res['agent']}) waiting at their prompts; {res['processes']} processes (core, window, "
+        f"helpers, holders) over {a.secs} s after {a.settle} s settled; by group: {split}; config guard clean; 1-min load {res['load']}"))
+
+
+def weigh_rc_seats(a, extra, project, mcp):
+    """weigh_rc's reading: the core, the seats at their prompts, then the window on the main workspace, then weigh_app.
+    Stops only what it started."""
+    import accuracy as acc
+    import lib
+    import peers
+    import release as rel
+    import startup as su
+    clean = rel.clean_env
+    rel.clean_env = lambda e=None: clean(dict(e or {}, **extra))
+    try:
+        arm = rel.Nunchiro()
+    finally:
+        rel.clean_env = clean
+    seats = []
+    cli = lambda *args, t=90: subprocess.run([str(rel.CORE), *args], env=arm.env, capture_output=True, text=True, timeout=t)  # noqa: E731
+    try:
+        for i in range(WEIGH_SEATS):
+            r = cli("agent", "start", f"weigh-c{i}", "--kind", "claude", "--project", str(project), "--model", acc.CLAUDE_MODEL, *mcp)
+            if r.returncode:  # a memory hold too: never --anyway
+                raise SystemExit(f"agent start weigh-c{i}: {(r.stderr or r.stdout).strip()}")
+            seats.append(json.loads(r.stdout.splitlines()[-1])["session"]["id"])
+        for sid in seats:
+            def ready(sid=sid):
+                text = cli("agent", "read", sid, "--lines", "60", t=20).stdout
+                if acc.TRUST.search(text):
+                    raise SystemExit(f"{sid}: a trust dialog shows (never answered here)")
+                return READY.search(text)
+            acc.until(ready, 120, f"seat {sid} at its prompt")
+        # The seats exist before the window opens: web/src/App.tsx opens onboarding only on an empty first snapshot and
+        # prints DRAWN once that first snapshot has drawn, so DRAWN with the seats held means the main workspace shows.
+        listed = len(arm.call({"op": "snapshot"})["sessions"])
+        if listed < WEIGH_SEATS:
+            raise SystemExit(f"the core lists {listed} sessions before the window opens, needs {WEIGH_SEATS}; not read")
+        arm.open()
+        acc.until(lambda: su.DRAWN in (arm.home / "app.log").read_bytes(), su.WAIT_S,
+                  "the window's first snapshot drawn on the main workspace; not read")
+        time.sleep(a.settle)
+        table = peers.ps_table()
+        held = holder_pids(ps_args(), ids=set(seats))
+        agents, kids = agent_holders(table, held)
+        mib, cpu, by_group, n = weigh_app(arm.core.pid, arm.app.pid, held, kids, a.secs)
+        version = subprocess.run(["claude", "--version"], env=arm.env, capture_output=True, text=True).stdout.strip()
+        return dict(idle_mib=mib, idle_cpu_pct=cpu, sessions=len(held), agent_sessions=len(agents), processes=n,
+                    agent=f"claude {version} --model {acc.CLAUDE_MODEL}", cpu_pct_by_group=by_group, load=rel.load())
+    finally:
+        held = holder_pids(ps_args(), ids=set(seats))
+        kids = [p for h in held for p in lib.descendants(h)]
+        for sid in seats:
+            try:  # a stuck close must not skip the stops below
+                cli("session", "close", sid, t=30)
+            except (OSError, subprocess.SubprocessError) as e:
+                print(f"session close {sid}: {e}", file=sys.stderr)
+        arm.stop()
+        rel.kill_pids([*held, *kids])  # only this run's own holders and agents
+
+
+JETSAM = Path("/Library/Logs/DiagnosticReports")  # the rubric's source of memory-pressure kills
+
+
+def jetsam_times(folder=JETSAM):
+    """{report name: epoch seconds} of the JetsamEvent reports, from each report's first line (its JSON header)."""
+    import datetime
+    out = {}
+    for f in folder.glob("JetsamEvent-*.ips"):
+        try:
+            with f.open() as fh:
+                stamp = json.loads(fh.readline())["timestamp"]
+            out[f.name] = datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S.%f %z").timestamp()
+        except (OSError, ValueError, KeyError):
+            continue
+    return out
+
+
+def kills_per_day(samples, every, reports):
+    """(kills per day or None, the reports counted, days sampled): reports whose time falls from a sample in which the
+    core held at least one seat up to the next sample (the last one up to `every`), since ps and lsof can stall past
+    `every` under pressure. From 1 day on, the figure is the worst 1-day window (a kill is never diluted by a longer
+    run); shorter runs give the rate. The days as `waits` counts them."""
+    spans = [(x["t"], nxt["t"] if nxt else x["t"] + every)
+             for x, nxt in zip(samples, [*samples[1:], None]) if x["seats"]]
+    hit = {n: at for n, at in reports.items() if any(a <= at < b for a, b in spans)}
+    days = (samples[-1]["t"] - samples[0]["t"] + every) / 86400 if samples else 0
+    if days >= 1:
+        value = max((sum(t <= at < t + 86400 for at in hit.values()) for t in hit.values()), default=0)
+    else:
+        value = round(len(hit) / days, 2) if days else None
+    return value, sorted(hit), round(days, 2)
+
+
+def seats_held(home):
+    """Seats (holders with a Claude or Codex process) of the core on home/core.sock, by ps and lsof; 0 when none runs."""
+    import peers
+    core = owner_core_pid(home) or []
+    if len(core) != 1:
+        return 0
+    table = peers.ps_table()
+    exe = table.get(int(core[0]), (0, ""))[1]
+    return len(agent_holders(table, holder_pids(ps_args(), exe=exe))[0]) if exe else 0
+
+
+def kills_cmd(a):
+    """p14's memory-pressure kills, the rubric's method: every --every s whether the core holds a seat (read only), then
+    the JetsamEvent reports whose time falls in a held sample; written after 1 day as kills per day."""
+    home = Path(a.home) if a.home else OWNER_HOME
+    raw = Path(a.report) if a.report else Path(a.raw) if a.raw else OUT_DIR / f"kills-{time.strftime('%Y-%m-%d')}.jsonl"
+    if not a.report:
+        end = time.time() + a.days * 86400
+        while True:
+            with raw.open("a") as f:
+                f.write(json.dumps(dict(t=round(time.time()), seats=seats_held(home), every=a.every)) + "\n")
+            if time.time() + a.every > end:
+                break
+            time.sleep(a.every)
+    samples = [json.loads(x) for x in raw.read_text().splitlines() if x.strip()]
+    every = next((x["every"] for x in samples if "every" in x), a.every)  # the run's own interval, not today's flag
+    value, hits, days = kills_per_day(samples, every, jetsam_times())
+    held = sum(bool(x["seats"]) for x in samples)
+    print(json.dumps(dict(kills_per_day=value, reports=hits, days=days, samples=len(samples), held_samples=held,
+                          raw=str(raw)), indent=1))
+    if days < 1 or home != OWNER_HOME:
+        print(f"not written: {days} days of samples, the rubric's figure needs 1" if days < 1 else "not written: not the owner's app")
+        return
+    write_manual(a.out, dict(jetsam_kills_7d=value), (
+        f"scorecard.py kills: {len(samples)} samples every {every} s over {days} days of the owner's own app (a seat held "
+        f"in {held}); JetsamEvent reports in {JETSAM} from a held sample to the next: {', '.join(hits) or 'none'}; the "
+        f"figure is the worst 1-day window; raw {raw.name}"))
 
 
 def waits_cmd(a):
@@ -1309,12 +1603,16 @@ def bottasks_cmd(a):
         return
     if not res["complete"]:
         print(f"not written: {res['runs']} of 30 runs" + (f", missing {' '.join(res['missing'])}" if res["missing"] else "")
-              + ("" if len(res["versions"]) < 2 else f", fixture versions {', '.join(res['versions'])} mixed"))
+              + ("" if len(res["versions"]) < 2 else f", fixture versions {', '.join(res['versions'])} mixed")
+              + (f", checked before the stopped-wait rule (check them again with --waiting): {' '.join(res['before_rule'])}"
+                 if res["before_rule"] else ""))
         return
+    waits = [w.split(":")[0] for w in res["stopped_waits"]]
     write_manual(None, res["figures"],
                  f"scorecard.py bottasks report: the p35 set, 10 tasks x 3 runs on fixture {res['versions'][0]} "
                  f"(scripts/measure/fixtures/p35), {res['passed']} of 30 runs passed with no owner input; "
-                 f"raw lines {', '.join(res['files'])}")
+                 f"{len(waits)} runs were stopped while they waited for the owner"
+                 + (f" (one touch each: {', '.join(waits)})" if waits else "") + f"; raw lines {', '.join(res['files'])}")
 
 
 def chat_open_verdict(opens, want):
@@ -1382,9 +1680,9 @@ def stream8_verdict(row):
     return (None, "; ".join(why)) if why else (statistics.median(row["worst_frame_ms"]), None)
 
 
-def stream8_cmd(a):
-    """p33's streaming figure: paint.py's stream phase as the anchor table names it (`--only stream --sizes 8
-    --engines webkit --no-record`, fake agents on an RC core, headless WebKit), its row read back into the manual file."""
+def measure_core_paint(no_build, *args):
+    """(result.json of paint.py, its folder): paint.py with `args` and --no-record on the measure core (release
+    optimisation with debug assertions, MEASURE_TARGET + "-assert"), detached from any Nunchiro holder."""
     import interact_window as iw
     os.environ.setdefault("CARGO_BUILD_JOBS", "2")
     # The page takes its window token straight from the core, which a release core gives only to the app (peer.rs
@@ -1392,7 +1690,7 @@ def stream8_cmd(a):
     # in a target of its own.
     target = iw.TARGET.with_name(iw.TARGET.name + "-assert")
     core = target / "release/nunchiro"
-    if not a.no_build:
+    if not no_build:
         subprocess.run(["cargo", "build", "--release", "--locked", "-p", "nunchiro"], cwd=ROOT, check=True,
                        env=dict(os.environ, CARGO_TARGET_DIR=str(target), NUNCHIRO_BUILD="1",
                                 CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS="true"))
@@ -1402,13 +1700,19 @@ def stream8_cmd(a):
     before = set(runs.glob("*-paint")) if runs.is_dir() else set()
     env = {k: v for k, v in os.environ.items() if not k.startswith("NUNCHIRO_")}
     # Detached, as `tests` runs: no Nunchiro holder above the run.
-    secs, rc, log = outside_holder([sys.executable, "-B", str(HERE / "paint.py"), "--only", "stream", "--sizes", "8",
-                                    "--engines", "webkit", "--no-record"], dict(env, NUNCHIRO_MEASURE_CORE=str(core)))
+    secs, rc, log = outside_holder([sys.executable, "-B", str(HERE / "paint.py"), *args, "--no-record"],
+                                   dict(env, NUNCHIRO_MEASURE_CORE=str(core)))
     print(log[-3000:])
     if rc:
         raise SystemExit(f"paint.py ended {rc} after {secs} s; nothing written")
     out = max(set(runs.glob("*-paint")) - before)
-    res = json.loads((out / "result.json").read_text())
+    return json.loads((out / "result.json").read_text()), out
+
+
+def stream8_cmd(a):
+    """p33's streaming figure: paint.py's stream phase as the anchor table names it (`--only stream --sizes 8
+    --engines webkit --no-record`, fake agents on an RC core, headless WebKit), its row read back into the manual file."""
+    res, out = measure_core_paint(a.no_build, "--only", "stream", "--sizes", "8", "--engines", "webkit")
     row = res["rows"]["stream-8-webkit"]
     value, why = stream8_verdict(row)
     if why:
@@ -1420,6 +1724,37 @@ def stream8_cmd(a):
                  f"{row.get('browser')}); worst frame per repeat {row['worst_frame_ms']} ms, the median written; stalls "
                  f"{row['stalls']}, probe max {row['probe_max_ms']} ms, wall {row['wall_s']} s; 1-min load "
                  f"{res['load_start']} to {res['load_end']}; raw {out.relative_to(ROOT)}/result.json")
+
+
+PAINT_REPEATS = 5  # the anchor table's `--repeats 5`
+
+
+def paint_verdict(row, repeats=PAINT_REPEATS):
+    """(term_paint_p95_ms, why it is not written or None) from paint.py's paint-busy3-webkit row: its p95 (a missed key
+    is judged as the 2 s miss inside it), written only when all `repeats` ran with unthrottled frames."""
+    if row.get("not_run"):
+        return None, row["not_run"]
+    ran = len(row.get("p95_per_repeat", []))
+    why = ([f"{repeats - ran} repeats not run"] if ran != repeats else []) + \
+          (["frames throttled (idle rAF under the floor), frame figures invalid"] if not row["frames_valid"] else [])
+    return (None, "; ".join(why)) if why else (row["p95_ms"], None)
+
+
+def paint_cmd(a):
+    """p15's terminal key to paint as the anchor table names it (`paint.sh --only echo --engines webkit --repeats 5
+    --no-record`: 3 busy fake sessions, headless WebKit) on the measure core, its row read back into the manual file."""
+    res, out = measure_core_paint(a.no_build, "--only", "echo", "--engines", "webkit", "--repeats", str(PAINT_REPEATS))
+    row = res["rows"]["paint-busy3-webkit"]
+    value, why = paint_verdict(row)
+    if why:
+        print(f"not written: {why}; see {out / 'result.json'}")
+        sys.exit(1)
+    write_manual(a.out, dict(term_paint_p95_ms=value),
+                 f"scorecard.py paint {time.strftime('%Y-%m-%d %H:%M')}: paint.py --only echo --engines webkit --repeats 5 on the RC "
+                 f"core built with release optimisation and debug assertions (fake agents, 3 busy sessions, headless WebKit "
+                 f"{row.get('browser')}); n {row['n']}, misses {row['misses']}, p50 {row['p50_ms']} ms, p95 {row['p95_ms']} ms, "
+                 f"max {row['max_ms']} ms, p95 per repeat {row['p95_per_repeat']}; 1-min load {res['load_start']} to "
+                 f"{res['load_end']}; raw {out.relative_to(ROOT)}/result.json")
 
 
 def write_manual(out, values, evidence):
@@ -1505,6 +1840,21 @@ def main():
     w = sub.add_parser("weigh")
     w.add_argument("--secs", type=int, default=60)
     w.add_argument("--out")
+    w.add_argument("--rc", action="store_true", help="an RC of its own with 5 real Claude seats; writes rc_idle_mib_5 and "
+                   "rc_idle_cpu_pct_5, a lower bound for checking, not the rubric figure (never scored)")
+    w.add_argument("--self-test", action="store_true", help="with --rc: the fixture agent, never written")
+    w.add_argument("--settle", type=int, default=60, help="with --rc: seconds the seats wait at their prompts first")
+    w.add_argument("--no-build", action="store_true")
+    k = sub.add_parser("kills")
+    k.add_argument("--days", type=float, default=1)
+    k.add_argument("--every", type=int, default=60)
+    k.add_argument("--report", help="a raw file of an earlier run: its figure, no sampling")
+    k.add_argument("--raw", help="where the samples go (default docs/measure/kills-<date>.jsonl)")
+    k.add_argument("--home", help="a NUNCHIRO_HOME other than the owner's (a check run; never written)")
+    k.add_argument("--out")
+    pt = sub.add_parser("paint", help="p15 key to paint: 3 busy fake sessions into headless WebKit, 5 repeats")
+    pt.add_argument("--no-build", action="store_true")
+    pt.add_argument("--out")
     co = sub.add_parser("chatopen", help="p33 long-chat open; the measure app's window shows and takes the front "
                                          "for about a minute")
     co.add_argument("--repeats", type=int, default=10)
@@ -1514,6 +1864,8 @@ def main():
     st = sub.add_parser("stream8", help="p33 streaming: 8 fake agents stream 20 MiB each into headless WebKit")
     st.add_argument("--no-build", action="store_true")
     st.add_argument("--out")
+    fp = sub.add_parser("fixprs", help="TR3 evidence: the last 10 merged fix pull requests and their red-first proof")
+    fp.add_argument("--prs", help='a file with the JSON of "gh pr list --json number,title,body,mergedAt" (default: ask gh)')
     a, rest = ap.parse_known_args()
     if a.cmd in ("accuracy", "waits", "record", "bottasks"):
         # accuracy.py's own options, --help too, in the order given: parse_known_args splits "--days 7" into
@@ -1521,9 +1873,10 @@ def main():
         a.args = sys.argv[sys.argv.index(a.cmd) + 1:]
     elif rest:
         ap.error("unrecognized arguments: " + " ".join(rest))
-    {"run": run_cmd, "ops": ops_cmd, "dev": dev_cmd, "merge": merge_cmd, "check": check_cmd, "page": page_cmd,
+    {"run": run_cmd, "ops": ops_cmd, "dev": dev_cmd, "merge": merge_cmd, "check": check_cmd, "page": page_cmd, "fixprs": fixprs_cmd,
      "tests": tests_cmd, "weigh": weigh_cmd, "accuracy": accuracy_cmd, "waits": waits_cmd,
-     "record": record_cmd, "bottasks": bottasks_cmd, "chatopen": chatopen_cmd, "stream8": stream8_cmd}[a.cmd](a)
+     "record": record_cmd, "bottasks": bottasks_cmd, "chatopen": chatopen_cmd, "stream8": stream8_cmd,
+     "kills": kills_cmd, "paint": paint_cmd}[a.cmd](a)
 
 
 if __name__ == "__main__":

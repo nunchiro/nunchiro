@@ -42,6 +42,7 @@ import { closeTeamTab } from '../lead/team';
 import { closeSchedTab, NEW_SCHEDULE, openSchedules, SCHED_TAB } from '../schedule/schedules';
 import { closeNotes, notesCommands, NOTES_TAB } from '../projectnotes/projectNotes';
 import { closeHistTab, HIST_TAB, openHistory } from '../history/history';
+import { closeDigestTab, DIGEST_TAB } from '../digest/digest';
 import { BROWSER_TAB, closeBrowserTab as closeCentreBrowser, openBrowserTab } from '../pane/browser/view/centreTab'; // ticket 997 L1
 import { agentOff } from '../settings/agents/newDefaults';
 import { openDiff } from '../diff/Diff';
@@ -74,6 +75,7 @@ import type { Bars } from '../layout/bars';
 import { askNewBot } from '../bots/bots';
 import { openKnock } from '../queue/Knock';
 import { isDirect, setDirect } from '../terminal/direct';
+import { entryRow } from '../tree/keynav';
 
 async function detach() {
   if (!('__TAURI_INTERNALS__' in window)) return;
@@ -229,7 +231,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     { id: 'session.next', title: t('settings.keys.cmd.next'), run: () => cycle(1) },
     { id: 'session.prev', title: t('settings.keys.cmd.prev'), run: () => cycle(-1) },
     { id: 'tab.rename', title: t('settings.keys.cmd.rename'), enabled: !!current, run: () => current && setRenaming({ id: current.id, error: '' }) }, // v1a-41
-    { id: 'tab.close', title: t('settings.keys.cmd.close'), enabled: !!active || !!overlay, run: () => (overlay ? setOverlay(null) : isRoomTab(active) ? closeRoomTab(roomOfTab(active)!) : active === SCHED_TAB ? closeSchedTab() : active === HIST_TAB ? closeHistTab() : active === NOTES_TAB ? closeNotes() : active === BROWSER_TAB ? closeCentreBrowser() : active && closeTab(active)) }, // v25f: with a modal open, ⌘W closes the modal, never the tab hidden behind it // needs 171: acts on the right-clicked tab (the menu makes it active first), else the active one
+    { id: 'tab.close', title: t('settings.keys.cmd.close'), enabled: !!active || !!overlay, run: () => (overlay ? setOverlay(null) : isRoomTab(active) ? closeRoomTab(roomOfTab(active)!) : active === SCHED_TAB ? closeSchedTab() : active === HIST_TAB ? closeHistTab() : active === NOTES_TAB ? closeNotes() : active === DIGEST_TAB ? closeDigestTab() : active === BROWSER_TAB ? closeCentreBrowser() : active && closeTab(active)) }, // v25f: with a modal open, ⌘W closes the modal, never the tab hidden behind it // needs 171: acts on the right-clicked tab (the menu makes it active first), else the active one
     // Absent (not greyed) with one tab. One Undo restores them all.
     ...(tabs.length > 1 ? [{ id: 'tab.close.others', title: t('settings.keys.cmd.closeOthers'), run: () => active && closeTabs(tabs.filter((id) => id !== active)) }] : []),
     // v25-tab-menu-close (ticket 215 B20): the right-clicked tab is the active one when these run. Greyed (not absent) when nothing would close.
@@ -289,7 +291,11 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
       title: 'Focus the tree',
       run: () => {
         // The Files tree counts too; with neither on screen, the Tree opens first.
-        const target = () => document.querySelector<HTMLElement>('.ftree [tabindex="0"], .tree button');
+        // Whichever is drawn first; in the Tree a row, never the first button (a chevron, where the arrows did nothing).
+        const target = () => {
+          const first = document.querySelector<HTMLElement>('.ftree [tabindex="0"], nav.tree'); // the Files tree is a .tree too
+          return first?.matches('nav.tree') ? entryRow(first) : first;
+        };
         if (target()) return target()!.focus();
         openCmd('tree')();
         setTimeout(() => target()?.focus(), 0);
@@ -354,6 +360,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     // v1b-11: `diff.open <path>` for other widgets; from the palette or a key it opens the list.
     { id: 'diff.open', title: t('settings.kbd.cmd.diff.open'), run: (path?: string) => (foldOf('diff') && fold.unfold(foldOf('diff')!), openDiff(path)) },
     { id: 'pr.list', title: t('prChecks.openList'), run: () => openPrList(t) }, // ticket 373: no chip or session needed
+    { id: 'issues.list', title: t('issues.openList'), run: () => openPrList(t, 'issues') }, // the open issues of the PR list's repositories
     // system4: the path and message menus hand their `data-menu-arg` here (a string: clipboard or opener only). Run without one (palette) they do nothing.
     { id: 'path.copy', title: t('shell.menu.pathCopy'), enabled: false, enabledFor: ({ arg }) => !!arg, run: (arg) => arg && void copyText(arg) },
     { id: 'path.reveal', title: t('shell.menu.pathReveal'), enabled: false, enabledFor: ({ arg }) => !!arg && arg.startsWith('/') && '__TAURI_INTERNALS__' in window, run: (arg) => arg && arg.startsWith('/') && '__TAURI_INTERNALS__' in window && void import('@tauri-apps/plugin-opener').then((o) => o.revealItemInDir(arg)).catch(() => {}) },

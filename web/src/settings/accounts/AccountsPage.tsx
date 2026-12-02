@@ -29,7 +29,7 @@ import type { WithLog } from '../../picker/Picker';
 import { RefreshIcon } from '../git/logos';
 import { INSTALL } from '../onboarding/state';
 import { Icon } from '../../icons/Icon';
-import { AGENT_TILES, Chip, KEY_TILES, Mark, MissingVars, ProviderForm, UNCONFIRMED, missingOf } from './providers';
+import { AGENT_TILES, Chip, KEY_TILES, Mark, MissingVars, PINNED_ACP, ProviderForm, UNCONFIRMED, missingOf } from './providers';
 import { DOCS } from '../onboarding/state';
 import { FailedActions, TileSlot, loginDiagnostics } from './failed';
 import { AccountsSection, CommandSection, DefaultAccountRow, ModelSection, PermissionRow, UseSwitch, blockers, quoted, runningOn, shownSigned, usageAsk } from './sections';
@@ -38,7 +38,7 @@ import { renameAccount } from './rename';
 import { AGENTS_OFF } from '../agents/newDefaults';
 import { useFeatureSetting } from '../useFeatureSetting';
 import { AgentCommandRow } from './command';
-import { UpdateRow } from './updateRow';
+import { AntigravityRuntimeRow, UpdateRow } from './updateRow';
 import { UpdateAll, UpdateMark } from './updates';
 import { joinWords } from '../agents/words';
 import { checkOnOpen, checkOwn, ownLogin, sessionEnded, useOwnChecks, withOwnChecks } from './ownCheck';
@@ -829,7 +829,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
           }
           chips={
             <>
-              {absent ? <Chip word={t('agents.page.stMissing')} tone="bad" /> : bad ? <Chip word={t('providers.failed')} tone="bad" /> : review ? <Chip word={t('providers.needsApproval')} tone="warn" /> : <Chip word={t('providers.approved')} />}
+              {r.state == null ? <Chip word={t(r.found_path ? 'providers.installed' : 'providers.install')} /> : absent ? <Chip word={t('agents.page.stMissing')} tone="bad" /> : bad ? <Chip word={t('providers.failed')} tone="bad" /> : review ? <Chip word={t('providers.needsApproval')} tone="warn" /> : <Chip word={t('providers.approved')} />}
               <AcpLoginChip t={t} name={r.name} bad={bad} />
               {tryable && <TryChip t={t} turn={turns[r.name]} version={r.version} />}
             </>
@@ -842,13 +842,17 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
           <div className="prv-exp prv-body">
             <Block title={t('providersPage.login')}>
               {login}
-              {!form && <AcpLogin t={t} core={core} row={r} />}
+              {r.name === PINNED_ACP && <AntigravityRuntimeRow t={t} core={core} acpRow={r} onChanged={readAgents} />}
+              {!form && <AcpLogin t={t} core={core} row={r} onSignedIn={recheckRows} />}
               {!form && tryable && <AcpTry t={t} core={core} name={r.name} label={r.label} turn={turns[r.name]} onDone={() => void readAgents().catch(() => {})} />}
               <span className="prv-calm">{t('providersPage.calm')}</span>
             </Block>
             {!form && <AcpModelSection t={t} row={r} />}
             <Block title={t('providersPage.advanced')}>
-              {form ? (
+              {r.state == null && r.setup && changing !== r.name ? (
+                // The pinned card before it is added: the same add steps its tile opened.
+                <AcpSteps key={r.name} t={t} core={core} row={r} onChange={() => setChanging(r.name)} onRecheck={recheckRows} onApproved={() => approved(r.label)} />
+              ) : form ? (
                 <ProviderForm key={`${r.name}:${r.hash}`} t={t} core={core} row={r} taken={[]} onClose={() => (setChanging(''), review && setOpenRow(''))} onApproved={() => approved(r.label)} />
               ) : (
                 <CommandSection t={t} row={r} removing={removing === r.name} onRemove={() => (removing === r.name ? void removeEntry(r) : setRemoving(r.name))} onChange={() => setChanging(r.name)} />
@@ -861,6 +865,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
   };
 
   const entries = rows.filter((r) => r.state != null);
+  const cards = [...rows.filter((r) => r.name === PINNED_ACP), ...entries.filter((r) => r.name !== PINNED_ACP)];
   // Accounts probe 11-10: a "Your own" signed out by the page's opening check changes its word, not the page: "Nothing
   // connected" still follows only the owner's Check and the added accounts, as before that check existed.
   const counted = (a: Account) => !a.default || !!checks[a.agent]?.forced;
@@ -1020,7 +1025,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
         </div>
         <div className="scard prv-card">
           {accounts && listed ? AGENTS.map(empty ? emptyRow : agentRow) : <p className="prv-closed" role="status">{t('agents.page.checking')}</p>}
-          {listed && entries.map(entryRow)}
+          {listed && cards.map(entryRow)}
         </div>
       </div>
       <div className="prv-sec" ref={addAt}>

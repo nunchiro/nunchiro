@@ -4,11 +4,22 @@ declare module '../index' {
     'pr.dialog': true;
     'pr.tabThis': true;
     'pr.tabList': true;
+    'issues.tab': true;
+    'issues.openList': true;
+    'issues.empty': true;
+    'issues.comments': true;
+    'issues.commentsTitle': true;
+    'issues.by': true;
+    'issues.start': true;
+    'issues.noProject': true;
+    'issues.noWorktree': true;
+    'issues.noAgent': true;
     'pr.close': true;
     'pr.loading': true;
     'pr.off': true;
     'pr.turnOn': true;
     'pr.github': true;
+    'issues.gitlab': true;
     'pr.summary': true;
     'pr.timeline': true;
     'pr.changes': true;
@@ -56,11 +67,22 @@ export const en = {
   'pr.dialog': 'Pull request',
   'pr.tabThis': 'This PR',
   'pr.tabList': 'PRs',
+  'issues.tab': 'Issues',
+  'issues.openList': 'Open the issue list',
+  'issues.empty': 'No open issues in repositories where your agents opened PRs, or that you watch.',
+  'issues.comments': 'comments: {n}',
+  'issues.commentsTitle': 'Comments',
+  'issues.by': 'Opened by {who} in {repo}',
+  'issues.start': 'Start a session on this issue',
+  'issues.noProject': 'No project here has {repo} as its origin, so a session cannot start from this issue.',
+  'issues.noWorktree': 'The worktree for this issue was not made.',
+  'issues.noAgent': 'A session starts from an issue with Claude or Codex as the default agent. Choose one in Settings › Agents.',
   'pr.close': 'Close',
   'pr.loading': 'Loading with the GitHub CLI (gh)…',
   'pr.off': 'The PR view uses the GitHub CLI (gh) on this Mac. Turn on live PR status to use it.',
   'pr.turnOn': 'Turn on',
   'pr.github': 'Open on GitHub',
+  'issues.gitlab': 'Open on GitLab',
   'pr.summary': 'Summary',
   'pr.timeline': 'Timeline',
   'pr.changes': 'Changed code',
@@ -111,6 +133,7 @@ export const ko = {
   'pr.off': 'PR 보기는 내 gh로 읽습니다. 쓰려면 실시간 PR 상태를 켜세요.',
   'pr.turnOn': '켜기',
   'pr.github': 'GitHub에서 열기',
+  'issues.gitlab': 'GitLab에서 열기',
   'pr.summary': '요약',
   'pr.timeline': '타임라인',
   'pr.changes': '바뀐 코드',
@@ -161,6 +184,7 @@ export const ja = {
   'pr.off': 'PR ビューはこの Mac の GitHub CLI（gh）を使います。使うにはライブ PR ステータスをオンにしてください。',
   'pr.turnOn': 'オンにする',
   'pr.github': 'GitHub で開く',
+  'issues.gitlab': 'GitLab で開く',
   'pr.summary': '概要',
   'pr.timeline': 'タイムライン',
   'pr.changes': '変更されたコード',
@@ -211,6 +235,7 @@ export const zhHans = {
   'pr.off': 'PR 视图使用这台 Mac 上的 GitHub CLI (gh)。要使用它，请打开实时 PR 状态。',
   'pr.turnOn': '打开',
   'pr.github': '在 GitHub 上打开',
+  'issues.gitlab': '在 GitLab 上打开',
   'pr.summary': '摘要',
   'pr.timeline': '时间线',
   'pr.changes': "更改的代码",
@@ -261,6 +286,7 @@ export const zhHant = {
   'pr.off': 'PR 檢視透過 GitHub CLI（gh）讀取。要使用它，請開啟即時 PR 狀態。',
   'pr.turnOn': '開啟',
   'pr.github': '在 GitHub 上開啟',
+  'issues.gitlab': '在 GitLab 上開啟',
   'pr.summary': '摘要',
   'pr.timeline': '時間軸',
   'pr.changes': '變更的程式碼',
@@ -311,6 +337,7 @@ export const es = {
   'pr.off': 'La vista de PR usa la CLI de GitHub (gh) de este Mac. Activa el estado del PR en vivo para usarla.',
   'pr.turnOn': 'Activar',
   'pr.github': 'Abrir en GitHub',
+  'issues.gitlab': 'Abrir en GitLab',
   'pr.summary': 'Resumen',
   'pr.timeline': 'Cronología',
   'pr.changes': 'Código cambiado',
@@ -361,6 +388,7 @@ export const fr = {
   'pr.off': 'La vue de la PR utilise la CLI GitHub (gh) sur ce Mac. Activez l’état de la PR en direct pour l’utiliser.',
   'pr.turnOn': 'Activer',
   'pr.github': 'Ouvrir sur GitHub',
+  'issues.gitlab': 'Ouvrir sur GitLab',
   'pr.summary': 'Résumé',
   'pr.timeline': 'Chronologie',
   'pr.changes': 'Code modifié',
@@ -411,6 +439,7 @@ export const pt = {
   'pr.off': 'A visualização do PR usa a CLI do GitHub (gh) deste Mac. Ative o status do PR ao vivo para usá-la.',
   'pr.turnOn': 'Ativar',
   'pr.github': 'Abrir no GitHub',
+  'issues.gitlab': 'Abrir no GitLab',
   'pr.summary': 'Resumo',
   'pr.timeline': 'Linha do tempo',
   'pr.changes': 'Código alterado',

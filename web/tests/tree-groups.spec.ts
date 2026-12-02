@@ -8,7 +8,7 @@ import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { MENU_ONLY, SURFACES } from '../src/menu/surfaces';
 import { boxes, expect, HANGUL, openWindow, showComposer, test, unmoved, type Core, stripOnTop, stripBeside, openSessionFromPalette } from './fixtures';
-import { seed } from './tree-seed';
+import { palette, seed } from './tree-seed';
 
 // tree/commands registers the project and group surfaces; it reaches NewSession's CSS import, which Node cannot load.
 registerHooks({ load: (url, context, next) => (url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context)) });
@@ -30,17 +30,6 @@ const grpOf = (app: Page, name: string) => app.locator(`.grp[data-project="${nam
 const leave = async (app: Page) => (await showComposer(app), await app.mouse.move(900, 400), await app.locator('.cbox textarea').focus()); // V2.5-34: a shell's composer is asked for
 const group = (app: Page, name: string) => app.locator(`.pgrp[data-group="${name}"]`);
 const menu = (p: Page) => p.getByRole('menu', { name: 'Actions' });
-/** Runs a palette command by its title. */
-async function palette(app: Page, query: string) {
-  // A name or picker dialog wears the class "palette" too and stays up until the core answers its edit: wait for it to go, or
-  // `.palette input` matches two inputs (strict-mode violation) and Meta+K opens the palette over it.
-  await expect(app.locator('.palette')).toHaveCount(0);
-  await app.keyboard.press('Meta+KeyK');
-  const box = app.getByRole('dialog', { name: 'Command palette' });
-  await box.getByRole('combobox').fill(query);
-  await app.keyboard.press('Enter');
-  await expect(box).toHaveCount(0); // the command ran; a dialog it opens is a different element
-}
 /** Composes text through its jamo stages over CDP, as hangul.spec does. */
 async function compose(app: Page, text: string, leaveLast = false) {
   const cdp = await app.context().newCDPSession(app);
@@ -284,6 +273,8 @@ test('group_name_field_composes_hangul: composing text stays, Enter commits only
 });
 
 test('group_commands_map_to_palette_ids: every menu item and button of the tree maps to a registered palette command', async ({ app, core }) => {
+  // Listed only in a state this project is not in: New Lead conversation while it has a lead, Turn on while its notes are off.
+  const WHILE = new Set(['lead.fresh', 'notes.on']);
   const a = core.project('alpha');
   core.shell(a, 's1');
   await openWindow(app);
@@ -291,10 +282,11 @@ test('group_commands_map_to_palette_ids: every menu item and button of the tree 
   const ids = await app.locator('.palette [data-command]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.command));
   for (const surface of ['project', 'project-loose', 'group'] as const) {
     expect(SURFACES[surface].length, surface).toBeGreaterThan(0);
-    for (const id of SURFACES[surface]) if (!MENU_ONLY.has(id) && id !== 'lead.fresh') expect(ids, `${surface}: ${id}`).toContain(id); // ticket 991 A10: row-only items are not in the palette
+    for (const id of SURFACES[surface]) if (!MENU_ONLY.has(id) && !WHILE.has(id)) expect(ids, `${surface}: ${id}`).toContain(id); // ticket 991 A10: row-only items are not in the palette
   }
   // Ticket 1096: New Lead conversation is listed only while the project has a lead; this one has none, so Add a leader… is.
   expect(ids).not.toContain('lead.fresh');
+  expect(ids).not.toContain('notes.on');
   for (const id of ['group.create', 'group.rename', 'group.dissolve', 'group.move', 'group.remove', 'project.pin', 'tree.expand-all', 'projects.pick']) expect(ids, id).toContain(id);
   // The head button is the command: running the command presses it.
   await app.keyboard.press('Escape');

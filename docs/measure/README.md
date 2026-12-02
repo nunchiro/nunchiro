@@ -19,7 +19,7 @@ counts only when the test ran green in the same run, and anchors come from measu
 - tests-<date>.json: which of those test commands ran green in the run (`scorecard.py tests`).
 - [p35-runner.md](p35-runner.md): the runner's steps for p35's bot task set; its checked runs go to
   bottasks-<date>.jsonl (`scorecard.py bottasks`).
-- soak-<date>.jsonl: the samples of a 24 h soak (`scripts/measure/soak.py`), one line per heartbeat round.
+- soak-<date>.jsonl: the samples of a soak (`scripts/measure/soak.py`, a day's 144 heartbeats per seat in 4 h), one line per heartbeat round.
 - manual-<date>.json: figures no script measures yet, each with how it was measured (rubric.md, "Owner-run steps").
 - evidence/peers-<date>-<app>.json: launch, idle memory and idle CPU of an installed peer (`scripts/measure/peers.py`).
 - shots/: Nunchiro pictures from the run, and peer pictures from the 2026-11-02 timed run.
@@ -84,6 +84,9 @@ alone. Never on a machine whose accounts are not the owner's own.
    reads that log and the git log of origin/main (read only) for deploy stability and checks the supply chain: lockfiles, audit tools (nothing is fetched), an SBOM, and two
    clean clones of origin/main built and compared (about 6 minutes). Writes ops-<today>.json.
 5. `python3 -B scripts/measure/scorecard.py page results-<date>.json` renders scorecard.html (with the newest dev and ops files).
+6. A run-and-keep step (p36_examples.py, p01_integrations.py, browser_tasks.py, p32_unattended.py, the reach check) keeps
+   its output in evidence/<name>-<date>.txt. `python3 -B scripts/measure/card_steps.py` lists each step of the run with
+   done or MISSING and the command that fills it (read only; exit 1 while one is MISSING).
 
 The run opens the app window (an own copy under its own bundle id). Every process it starts gets a fresh HOME and
 NUNCHIRO_HOME in the system temp folder (from run 4 of 2026-11-24; runs 1-3 gave the window phase's core and window the

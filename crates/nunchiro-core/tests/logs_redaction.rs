@@ -26,12 +26,8 @@ fn random() -> String {
         .unwrap();
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
-fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(10);
-    while !ready() {
-        assert!(Instant::now() < until, "timed out waiting for {what}");
-        thread::sleep(Duration::from_millis(10));
-    }
+fn wait_for(what: &str, ready: impl FnMut() -> bool) {
+    crate::home::wait_for(what, Duration::from_secs(10), ready)
 }
 fn start_shell(home: &Path, script: &str) -> String {
     let Reply::Started { session } = server::call(
@@ -84,6 +80,11 @@ fn logs_fixture_child() {
         let home = home.clone();
         thread::spawn(move || server::serve_recording(&home))
     };
+    // "serve": the parent waits for the core itself and may stop it before a wait here saw it ready.
+    if mode == "serve" {
+        core.join().unwrap().unwrap();
+        return;
+    }
     wait_for("core", || {
         home.join("window.json").exists()
             && matches!(
@@ -156,12 +157,7 @@ fn logs_fixture_child() {
         eprintln!("after rotation");
         assert!(thread::spawn(|| panic!("rotated panic")).join().is_err());
     }
-    if mode != "serve" {
-        server::call(&home, Request::Stop).unwrap();
-        core.join().unwrap().unwrap();
-        return;
-    }
-    // "serve": the parent drives the core and stops it.
+    server::call(&home, Request::Stop).unwrap();
     core.join().unwrap().unwrap();
 }
 

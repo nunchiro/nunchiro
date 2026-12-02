@@ -119,6 +119,8 @@ export function App({ core, boot }: { core: CoreClient; boot: Boot }) {
 }
 
 function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
+  // Test seam, built in only for the suite (VITE_FEATURE_FIXTURES, as Hints.tsx): how often the window was drawn.
+  if (import.meta.env.VITE_FEATURE_FIXTURES) ((w) => (w.__windowDraws = (w.__windowDraws ?? 0) + 1))(window as unknown as { __windowDraws?: number });
   const { settings, setSettings, update, t, settingsFocus, setSettingsFocus } = useAppSettings(); // needs 183: settings, `t` and their page effects
   const [sessions, setSessions] = useState<Session[]>([]);
   const [firstSnapshot, setFirstSnapshot] = useState<Session[] | null>(null); // the list the first snapshot carried
@@ -127,7 +129,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const [ownerList, setOwnerList] = useState<Decision[]>([]); // v1a-23
   const [connected, setConnected] = useState(false);
   // v25-shell-chrome (ticket 282 item 1): the window opens as it was left (tabs, the focused tab, the sessions it has shown).
-  const restored = useRef(loadWindow());
+  const [restored] = useState(() => ({ current: loadWindow() })); // read once: as a useRef argument it read storage on every draw
   const shownRef = useRef<{ selected: string | null; inStrip: (id: string) => boolean }>({ selected: null, inStrip: () => true }); // ticket 570: read by useCoreLink, set once the project tabs are known
   const [tabs, setTabs] = useState<string[]>(restored.current?.tabs ?? []);
   const [active, setActive] = useState<string | null>(restored.current?.active ?? null);

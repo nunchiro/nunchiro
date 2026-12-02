@@ -137,9 +137,9 @@ direction card. Digest is `요약`, `ダイジェスト`, `摘要`, `Resumen`, `
   zh-Hant `完全取用磁碟` (Apple writes `完整磁碟取用權限`), zh-Hant `指標`/`游標`, ko `두 번 클릭`/`더블클릭`,
   pt `Esperando`/`Aguardando`, fr `en cours`/`au travail` for Working.
 
-## Delta addendum, 2026-12-02 (merge with main)
+## Delta addendum, 2026-12-02–2026-12-03 (merges with main and review polish)
 
-The third and fourth merges with `origin/main` brought 26 English keys that had no line in any language yet (182 lines
+The third and fourth merges with `main` brought 26 English keys that had no line in any language yet (182 lines
 added across the seven languages). Twenty-three came first: Antigravity sign-in with a pasted redirect URL (`acpLogin.*`, 7 keys), the ACP runtime install
 (`providerUpdate.runtime*`, 8 keys), the folder-trust question (`decisions.trustAsk`, `decisions.trustWhy`), the empty
 chat that waits for an answer (`chat.empty.waitAnswer`), the remote-session file view lines (`files.remoteNotYet`,
@@ -148,8 +148,32 @@ chat that waits for an answer (`chat.empty.waitAnswer`), the remote-session file
 the rail names `settings.shell.accounts`, `.machines` and `.safety` (`계정 및 모델`, `アカウントとモデル`, `账户与模型`,
 `帳戶與模型`, `Cuentas y modelos`, `Comptes et modèles`, `Contas e modelos`; `안전 및 신뢰`, `安全と信頼`, `安全与信任`,
 `安全與信任`, `Seguridad y confianza`, `Sécurité et confiance`, `Segurança e confiança`; Machines follows `page.machines`).
-`web/tests/i18n-pending.json` stays
-deleted: no key is pending. The lines use the catalogue's existing words and docs/i18n-terms.md: sign in is `로그인`,
+
+The fifth merge with `main` brought 77 Phase 3 Settings/Accounts/Machines and stuck-session keys (539 lines added across
+the seven languages, from #402, #403 and #405): the Accounts picker (`picker3.*`, 15 keys in `accounts-picker.ts`),
+Machines & Access (`machinesAccess.*`, 57 keys in `machines-access.ts`), and five stuck-session lines
+(`chat.held.stuck`, `knock.why.stuck`, `lead.freshAgentStuck`, `mw.status.stuck`, `mw.stuckTip`).
+
+The sixth merge with `main` (post-#410 rollup, #410 and #412) added 5 new keys across all seven languages
+(`home.empty.how`, `lead.rules.cardReadFirst`, `notes.merge.noJudge`, `notes.merge.hostGone`, `schedule.card.readFirst`)
+and updated `memory.topics.none` across all seven languages.
+
+With these merges and the two command-palette titles wired through `t(...)` at `web/src/chrome/commands.ts:400`
+(`settings.kbd.cmd.tab.split.right` and `settings.kbd.cmd.tab.split.down`), the catalogue stands at **6,426 English keys**
+with **100% coverage across all seven languages** (1,463 lines added per language relative to `main`: 1,461 formerly
+pending keys plus the 2 new split-tab command keys). `web/tests/i18n-pending.json` stays deleted: no key is pending.
+
+The delta lines use the catalogue's existing words and `docs/i18n-terms.md`: sign in is `로그인`,
 `ログイン`, `登录`/`登入`, `iniciar sesión`, `connexion`, `entrar`/`login`; runtime is `런타임`, `ランタイム`, `运行时`,
 `執行階段`, `entorno de ejecución`, `environnement d’exécution`, `ambiente de execução`; hooks are `훅`, `フック`, `钩子`,
-`掛鉤` and `hooks`; the zh-Hant send button is `傳送`. These lines have had one drafting pass, not a separate native read.
+`掛鉤` and `hooks`; the zh-Hant send button is `傳送`. These delta lines have had one drafting pass, not a separate native read.
+
+Review polish applied after the delta merges:
+- `ko` `settings.kbd.cmd.composer.steerNow`: restored the full parenthetical explanation matching English and the other
+  six locales ("Claude takes it at its next step; other agents stop the running turn").
+- `usage.reset.agentTitle`: kept the brand name `Codex` in `ko`, `ja`, `es` and `pt`, matching `zh-Hans`, `zh-Hant` and `fr`.
+- `pt` `usage.reset.rule.codex_error`: capitalized `"o codex"` to `"O Codex"`.
+- `notes.rolePh`: kept the literal role IDs (`reviewer, builder…`) in `ko` and `es` per `docs/i18n-terms.md`, matching
+  `ja`, `zh-Hans`, `zh-Hant`, `fr` and `pt`.
+- `schedule.projectHint`: kept the literal sample path `/path/to/project` in `es`, `fr` and `pt`, matching `ko`, `ja`,
+  `zh-Hans`, `zh-Hant` and `firstrun.folderPlaceholder`.

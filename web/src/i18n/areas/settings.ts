@@ -1941,7 +1941,7 @@ function r3Ko() {
     "settings.kbd.cmd.quit.all": "종료하고 모든 에이전트 중지",
     "settings.kbd.cmd.window.detach": "창만 닫기 (에이전트는 계속 실행)",
     "settings.kbd.cmd.composer.toggle": "입력창 숨기기·보이기",
-    "settings.kbd.cmd.composer.steerNow": "지금 바로 보내기",
+    "settings.kbd.cmd.composer.steerNow": "입력창의 글을 지금 바로 보내기 (Claude는 다음 단계에서 받고, 다른 에이전트는 실행 중인 턴을 멈춤)",
     "settings.kbd.cmd.composer.backgroundSend": "새 세션으로 보내고 여기 머물기",
     "settings.kbd.cmd.files.show": "파일 보기·숨기기",
     "settings.kbd.cmd.files.dock.side": "파일을 반대쪽으로 옮기기",

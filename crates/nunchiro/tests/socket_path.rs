@@ -104,3 +104,13 @@ fn watcher_resumes_a_core_its_test_stopped() {
     assert!(!state.contains('T'), "still stopped: {state:?}");
     fs::remove_dir_all(base).unwrap();
 }
+
+#[test]
+fn watcher_does_not_carry_the_mark_of_a_test_sh_run() {
+    let watcher = home::reaper("1", Path::new("list"), Path::new("cli"));
+    assert!(
+        watcher
+            .get_envs()
+            .any(|(name, value)| name == "TEST_SH_RUN" && value.is_none())
+    );
+}

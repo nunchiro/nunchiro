@@ -144,6 +144,8 @@ pub fn reaper(pid: &str, list: &Path, cli: &Path) -> std::process::Command {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        // Not a part of the run for scripts/test.sh to name and stop: on Linux it reads the mark of a /bin/sh too.
+        .env_remove("TEST_SH_RUN")
         .process_group(0);
     watcher
 }

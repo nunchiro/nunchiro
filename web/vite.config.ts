@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -38,24 +38,75 @@ function gitHead(root: string): string | null {
   return sha(read(packed).split('\n').find((l) => l.endsWith(` ${ref}`))?.split(' ')[0]);
 }
 
-/** Per-language catalogues: `virtual:i18n/<lang>` imports every src/i18n/areas file by its own `?locale=<lang>` id, so each
- *  language is its own module instance and tree-shakes down to that one export; the area files stay untouched. */
+const LANGS = ['en', 'ko', 'ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt'];
+const VIRTUAL = '\0virtual:i18n/';
+
+/** Per-language catalogues, merged at build time: `virtual:i18n/<lang>` is one flat `{ key: text }` table holding that language's rows
+ *  from every src/i18n/areas file and nothing else (no other language, no unrelated export), so each chunk costs only its own text.
+ *  The area files are loaded by Node itself (they have no imports), and the table is read by the rule `mergeAreas` (i18n/index.ts)
+ *  uses: the area's `<lang>` export, else the one without its hyphen (`zhHans` for `zh-Hans`). The duplicate-key and
+ *  "not an English key" errors of `mergeAreas` are raised here too, so a build never ships a table the tests would reject. */
 export function i18nLocales(): Plugin {
   const dir = fileURLToPath(new URL('./src/i18n/areas', import.meta.url));
+  let dev = false;
+  const loaded = new Map<string, { mtime: number; mod: Record<string, Record<string, string> | undefined> }>();
+  /** An area file's exports. In dev the mtime is in the URL, so Node loads an edited file afresh (its module cache is by URL). */
+  async function area(file: string) {
+    const mtime = fs.statSync(file).mtimeMs;
+    const seen = loaded.get(file);
+    if (seen?.mtime === mtime) return seen.mod;
+    const mod = (await import(`${pathToFileURL(file).href}${dev ? `?t=${mtime}` : ''}`)) as Record<string, Record<string, string> | undefined>;
+    loaded.set(file, { mtime, mod });
+    return mod;
+  }
+  const areaFiles = () =>
+    fs
+      .readdirSync(dir)
+      .filter((f) => f.endsWith('.ts'))
+      .sort((a, b) => a.localeCompare(b));
   return {
     name: 'nunchiro-i18n-locales',
+    configResolved: (config) => void (dev = config.command === 'serve'),
     resolveId: (id) => (id.startsWith('virtual:i18n/') ? `\0${id}` : null),
-    load(id) {
-      if (!id.startsWith('\0virtual:i18n/')) return null;
-      const lang = id.slice('\0virtual:i18n/'.length);
-      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.ts')).sort();
-      // An area file exports `zhHans` / `zhHant` (a hyphen is no identifier). Only a name the file really exports is read:
-      // a language it does not translate yet is left out, not a missing export.
-      const source = (f: string) => fs.readFileSync(path.join(dir, f), 'utf8');
-      const exported = (f: string) => [lang, lang.replace('-', '')].find((n) => new RegExp(`export const ${n}\\b`).test(source(f)));
-      const imports = files.map((f, i) => `import * as m${i} from ${JSON.stringify(`${dir}/${f}?locale=${lang}`)};`);
-      const rows = files.map((f, i) => `  ${JSON.stringify(`./areas/${f}`)}: ${exported(f) ? `m${i}[${JSON.stringify(exported(f))}]` : 'undefined'},`);
-      return `${imports.join('\n')}\nexport default {\n${rows.join('\n')}\n};\n`;
+    async load(id) {
+      if (!id.startsWith(VIRTUAL)) return null;
+      const lang = id.slice(VIRTUAL.length);
+      if (!LANGS.includes(lang)) throw new Error(`virtual:i18n/${lang}: not a UI language`);
+      const table: Record<string, string> = {};
+      const owner: Record<string, string> = {};
+      for (const f of areaFiles()) {
+        const file = path.join(dir, f);
+        this.addWatchFile(file);
+        const mod = await area(file);
+        const english = mod.en ?? {};
+        if (lang === 'en') {
+          for (const [key, text] of Object.entries(english)) {
+            if (key in table) throw new Error(`i18n key "${key}" defined twice: ${owner[key]} and ./areas/${f}`);
+            table[key] = text;
+            owner[key] = `./areas/${f}`;
+          }
+          continue;
+        }
+        for (const [key, text] of Object.entries(mod[lang] ?? mod[lang.replace('-', '')] ?? {})) {
+          if (!(key in english)) throw new Error(`i18n key "${key}" in ./areas/${f} (${lang}) is not one of its English keys`);
+          table[key] = text;
+        }
+      }
+      // JSON.parse of one string is cheaper for the engine to parse than the same object literal, and keeps the bundler's hands off the keys.
+      return `export default JSON.parse(${JSON.stringify(JSON.stringify(table))});\n`;
+    },
+    configureServer(server) {
+      // An edit to an area file (or a new or removed one) rebuilds every catalogue: the tables are merged into TABLES at load, so the page reloads.
+      const stale = (file: string) => {
+        if (path.dirname(file) !== dir || !file.endsWith('.ts')) return;
+        for (const lang of LANGS) {
+          const mod = server.moduleGraph.getModuleById(`${VIRTUAL}${lang}`);
+          if (mod) server.moduleGraph.invalidateModule(mod);
+        }
+        server.hot.send({ type: 'full-reload' });
+      };
+      server.watcher.add(dir);
+      for (const event of ['add', 'change', 'unlink'] as const) server.watcher.on(event, stale);
     },
   };
 }

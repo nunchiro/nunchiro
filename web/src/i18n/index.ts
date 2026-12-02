@@ -52,17 +52,18 @@ export function mergeAreas(legacy: Record<Lang, Record<string, string>>, files: 
   return out;
 }
 
-// English is bundled (lib/catalogue.vite.ts, via the build's virtual module); the node test runner has no Vite, so it loads
-// none (tests call mergeAreas). Every other language loads through `loadLocale`.
-let enFiles: Record<string, Record<string, string>> = {};
-let locales: Record<string, () => Promise<{ default: Record<string, Record<string, string> | undefined> }>> = {};
+// English is bundled (lib/catalogue.vite.ts, via the build's virtual module, already merged into one table); the node test runner has no
+// Vite, so it loads none (tests call mergeAreas). Every other language loads through `loadLocale`.
+type Table = Record<string, string>;
+let enTable: Table = {};
+let locales: Record<string, () => Promise<{ default: Table }>> = {};
 try {
-  const c = Object.values(import.meta.glob<{ enFiles: typeof enFiles; locales: typeof locales }>('./lib/catalogue.vite.ts', { eager: true }))[0];
-  if (c) ({ enFiles, locales } = c);
+  const c = Object.values(import.meta.glob<{ enTable: Table; locales: typeof locales }>('./lib/catalogue.vite.ts', { eager: true }))[0];
+  if (c) ({ enTable, locales } = c);
 } catch {
   /* no Vite */
 }
-const MERGED = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, Object.fromEntries(Object.entries(enFiles).map(([f, en]) => [f, { en }])));
+const MERGED: Record<Lang, Table> = { en: { ...enTable }, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} };
 export const EN = MERGED.en as Record<Key, string>;
 export const TABLES = MERGED as unknown as Tables<Key>;
 
@@ -79,8 +80,8 @@ export function loadLocale(lang: Lang): Promise<void> {
   let pending = loading.get(lang);
   if (!pending) {
     pending = load()
-      .then(({ default: files }) => {
-        for (const table of Object.values(files)) Object.assign(MERGED[lang], table);
+      .then(({ default: table }) => {
+        Object.assign(MERGED[lang], table);
         loaded.add(lang);
         listeners.forEach((f) => f());
       })

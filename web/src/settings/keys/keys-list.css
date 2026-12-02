@@ -178,6 +178,7 @@
   align-items: center;
   min-width: 24px;
   min-height: 24px; /* the 24 px target floor (needs 149) */
+  padding: 0; /* a native button now: no button box */
   cursor: pointer;
 }
 .klist .kcaps {
@@ -287,6 +288,7 @@
   align-items: center;
   min-width: 24px;
   min-height: 24px; /* the 24 px target floor, as .klist's slots (hit_targets_24); the row's buttons are taller, so it keeps its height */
+  padding: 0;
   cursor: pointer;
 }
 .kpfx .kor {

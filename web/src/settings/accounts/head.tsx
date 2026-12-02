@@ -26,12 +26,21 @@ export function ProviderHead({ id, mark, name, sub, mid, chips, toggle, open, la
 }) {
   const click = (e: MouseEvent) => onToggle && !(e.target as HTMLElement).closest(OWN_CLICK) && onToggle();
   return (
+    // The row cannot be one button (the chips, the switch and the update popover inside it are buttons too), so its click is
+    // only the large pointer target. The two controls an assistive tool or a keyboard finds are native buttons: the name,
+    // which says the visible words and answers an Accessibility press and Space or Enter, and the chevron, the tab stop.
     <div className={`prv-row prv-hd${onToggle ? ' go' : ''}`} data-row={id} onClick={click}>
       {mark}
       <span className="prv-nm">
-        <span className="prv-name" title={label}>
-          {name}
-        </span>
+        {onToggle ? (
+          <button type="button" className="prv-name prv-nmbtn" tabIndex={-1} aria-expanded={!!open} title={label} onClick={onToggle}>
+            {name}
+          </button>
+        ) : (
+          <span className="prv-name" title={label}>
+            {name}
+          </span>
+        )}
         {sub && <small className="prv-sub">{sub}</small>}
       </span>
       <span className="prv-meta">{mid}</span>

@@ -32,7 +32,7 @@ async function machines(app: Page, replies: Record<string, unknown>) {
 }
 const form = (app: Page) => app.locator('form.machine-add');
 async function pasteLink(app: Page, text: string) {
-  await app.getByRole('button', { name: 'Add machine', exact: true }).click();
+  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
   await form(app).getByRole('button', { name: 'Paste link', exact: true }).click();
   await form(app).getByRole('textbox', { name: 'Share link', exact: true }).fill(text);
 }
@@ -70,6 +70,7 @@ test('machines_paste_link: Paste fills host, user and port, shows the fingerprin
 test('machines_paste_mismatch: a live key that differs from the link is refused with both fingerprints', async ({ app }) => {
   const sent = await machines(app, { machine_trust: { type: 'machine_trust', live: LIVE, trusted: false, error: null } });
   await pasteLink(app, LINK);
+  await form(app).getByRole('button', { name: 'Continue', exact: true }).click();
   await form(app).getByRole('button', { name: 'Test', exact: true }).click();
   const alert = form(app).getByRole('alert');
   await expect(alert).toContainText('Not trusted');
@@ -82,11 +83,15 @@ test('machines_paste_mismatch: a live key that differs from the link is refused 
 test('machines_paste_test_holds_add: Add stays disabled while the Test of a pasted link runs', async ({ app }) => {
   const sent = await machines(app, { machine_trust: HOLD });
   await pasteLink(app, LINK);
-  const add = form(app).getByRole('button', { name: 'Add', exact: true });
+  const add = form(app).getByRole('button', { name: 'Continue', exact: true });
+  await expect(add).toBeEnabled();
+  await add.click();
   await expect(add).toBeEnabled();
   await form(app).getByRole('button', { name: 'Test', exact: true }).click();
   await expect(add).toBeDisabled();
-  await form(app).getByRole('combobox', { name: 'Host', exact: true }).press('Enter');
+  // Enter while the Test runs (the Verify step has no Host field): the form's submit is ignored.
+  await form(app).evaluate((f: HTMLFormElement) => f.requestSubmit());
+  await expect(form(app).locator('[aria-current="step"]')).toHaveText('2. Verify');
   expect(sent.map((r) => r?.op)).not.toContain('add_machine');
 });
 
@@ -96,21 +101,24 @@ test('machines_paste_then_choose: choosing a host suggestion drops the pasted li
     machine_trust: { type: 'machine_trust', live: LIVE, trusted: false, error: null },
     machine_probe: { type: 'machine_probe', error: null },
   });
-  await app.getByRole('button', { name: 'Add machine', exact: true }).click();
+  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
   const host = form(app).getByRole('combobox', { name: 'Host', exact: true });
   // The focused Host field opens its suggestions over the buttons below; close them before Paste link.
   await expect(form(app).getByRole('listbox')).toBeVisible();
   await host.press('Escape');
   await form(app).getByRole('button', { name: 'Paste link', exact: true }).click();
   await form(app).getByRole('textbox', { name: 'Share link', exact: true }).fill(LINK);
+  await form(app).getByRole('button', { name: 'Continue', exact: true }).click();
   await form(app).getByRole('button', { name: 'Test', exact: true }).click();
   await expect(form(app).getByRole('alert')).toContainText('Not trusted');
+  await form(app).getByRole('button', { name: 'Back', exact: true }).click();
   await host.focus();
   await host.press('ArrowDown');
   await host.press('Enter');
   await expect(host).toHaveValue('studio.local-work');
   await expect(form(app).getByRole('alert')).toHaveCount(0);
   await expect(form(app)).not.toContainText(KEY);
+  await form(app).getByRole('button', { name: 'Continue', exact: true }).click();
   await form(app).getByRole('button', { name: 'Test', exact: true }).click();
   await expect(form(app).getByRole('status')).toContainText('reachable');
   expect(sent.filter((r) => r?.op === 'machine_trust')).toHaveLength(1);

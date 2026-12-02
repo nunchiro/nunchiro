@@ -2913,6 +2913,10 @@
     },
     "Details": {
       "properties": {
+        "access": {
+          "$ref": "#/$defs/MachineAccess",
+          "default": "approval-required"
+        },
         "channel": {
           "anyOf": [
             {
@@ -2957,6 +2961,13 @@
             "integer",
             "null"
           ]
+        },
+        "projects": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
         },
         "saved": {
           "$ref": "#/$defs/Saved",
@@ -5520,8 +5531,22 @@
       ],
       "type": "object"
     },
+    "MachineAccess": {
+      "description": "The highest permission a session this Mac starts on a paired machine may run with (T3 Code's access words). A\nceiling: below `FullAccess` the core caps that Mac's own stored choice and never passes a skip or bypass flag.",
+      "enum": [
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access"
+      ],
+      "type": "string"
+    },
     "MachinesStatus": {
       "properties": {
+        "access": {
+          "$ref": "#/$defs/MachineAccess",
+          "default": "approval-required"
+        },
         "channel": {
           "anyOf": [
             {
@@ -5540,6 +5565,13 @@
         },
         "machine": {
           "type": "string"
+        },
+        "projects": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
         },
         "status": {
           "type": "string"
@@ -11621,6 +11653,67 @@
           "required": [
             "op",
             "alias"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The owner's access ceiling and project folders for a listed machine; an omitted field keeps its value and\n`projects` replaces the map whole. Applies from the machine's next start.",
+          "properties": {
+            "access": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MachineAccess"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "alias": {
+              "type": "string"
+            },
+            "op": {
+              "const": "machine_set",
+              "type": "string"
+            },
+            "projects": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "alias"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Made by this core only (`remote_authorize`): the owner's start on another machine with that machine's access,\nwhich the other Mac's core enforces. An older core fails to read it, so a start never goes there uncapped.",
+          "properties": {
+            "access": {
+              "$ref": "#/$defs/MachineAccess"
+            },
+            "op": {
+              "const": "machine_start",
+              "type": "string"
+            },
+            "start": {
+              "$ref": "#/$defs/Request"
+            }
+          },
+          "required": [
+            "op",
+            "access",
+            "start"
           ],
           "type": "object",
           "x-stability": "window"

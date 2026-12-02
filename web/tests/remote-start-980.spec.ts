@@ -44,7 +44,7 @@ test('remote_start_from_machines_page: the folder is typed on the machine, the a
   await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'SSH machines', exact: true }).click();
   const card = app.locator('[data-machine="macbook"]');
   await card.locator('.machine-row').click();
-  await card.getByRole('button', { name: 'New session', exact: true }).click();
+  await card.getByRole('button', { name: 'New session here', exact: true }).click();
   const form = card.getByRole('group', { name: 'New session', exact: true });
   const folder = form.getByRole('textbox', { name: 'Folder on macbook', exact: true });
   // A relative path is refused in place: a folder on another machine cannot be browsed, so it is typed in full.

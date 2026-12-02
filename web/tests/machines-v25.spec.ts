@@ -34,7 +34,8 @@ async function open(app: Page) {
   await expect(app.locator('.machines-page')).toBeVisible();
 }
 const card = (app: Page, alias: string) => app.locator(`[data-machine="${alias}"]`);
-const expand = (app: Page, alias: string) => card(app, alias).locator('.machine-row').click();
+// Phase 3 PR 3: Connect, Reconnect and Diagnostics sit under the open row's More.
+const expand = async (app: Page, alias: string) => { await card(app, alias).locator('.machine-row').click(); await card(app, alias).getByRole('button', { name: 'More', exact: true }).click(); };
 
 test('states_words', async ({ app }) => {
   await app.emulateMedia({ colorScheme: 'light' });

@@ -1,0 +1,5 @@
+{
+  "machine_start carries a start only": "guard: the window never sends machine_start; this core wraps a start in it for the relay, so only a hand-made request sees this",
+  "not a machine settings request": "internal: machine_request is only called with add_machine or machine_set",
+  "machine_start is made by this core": "guard: the window never sends machine_start (its own window and browser requests refuse it first)"
+}

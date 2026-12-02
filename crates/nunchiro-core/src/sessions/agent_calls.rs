@@ -145,6 +145,7 @@ impl Sessions {
             | Request::AgentUpdateState
             | Request::SessionContext { .. }
             | Request::AddMachine { .. }
+            | Request::MachineSet { .. } // machine_start: the server refuses a non-owner's first
             | Request::ForgetMachine { .. }
             | Request::MachineDetails { .. }
             | Request::MachineAliases // v25f: reads the owner's ~/.ssh, runs ssh

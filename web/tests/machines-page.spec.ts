@@ -39,7 +39,7 @@ test('machines_page_shows_every_field', async ({ app }) => {
   for (const text of ['macbook', 'connected since 09:12', 'me@macbook.local:22', '~/.ssh/id_ed25519_work', data[0].fingerprint!, '0.9.4, protocol 2 (this Mac: 2)']) await expect(card(app, 'macbook')).toContainText(text);
 });
 test('keys_are_labelled_configured', async ({ app }) => { await machines(app); await expand(app, 'macbook'); await expect(card(app, 'macbook')).toContainText('Keys (configured)'); expect(await app.locator('.machines-page').innerText()).not.toMatch(/\bused\b/i); });
-test('version_mismatch_shows_problem_card_without_restart', async ({ app }) => { await machines(app); await expand(app, 'studio'); await expect(card(app, 'studio').getByRole('alert')).toContainText('agents keep running'); await expect(card(app, 'studio').getByRole('button', { name: 'Connect', exact: true })).toBeVisible(); await expect(card(app, 'studio').getByRole('button', { name: /restart/i })).toHaveCount(0); });
+test('version_mismatch_shows_problem_card_without_restart', async ({ app }) => { await machines(app); await expand(app, 'studio'); await expect(card(app, 'studio').getByRole('alert')).toContainText('agents keep running'); await card(app, 'studio').getByRole('button', { name: 'More', exact: true }).click(); await expect(card(app, 'studio').getByRole('button', { name: 'Connect', exact: true })).toBeVisible(); await expect(card(app, 'studio').getByRole('button', { name: /restart/i })).toHaveCount(0); });
 test('machines_only_in_settings', async ({ app }) => { await machines(app); await expect(app.locator('.first-run').getByText(/machine/i)).toHaveCount(0); expect(fs.readFileSync(path.resolve(import.meta.dirname, '../src/settings/onboarding/OnboardingPage.tsx'), 'utf8')).not.toMatch(/machines|add_machine/); });
 test('no_install_no_restart_control', async ({ app }) => { await machines(app); await expect(app.locator('.machines-page').getByRole('button', { name: /install|restart|setup/i })).toHaveCount(0); await expect(app.locator('.machines-page').getByRole('menuitem', { name: /install|restart|setup/i })).toHaveCount(0); });
 test('unknown_is_not_blank', async ({ app }) => { await machines(app); for (const alias of ['down', 'unknown']) { await expand(app, alias); await expect(card(app, alias)).toContainText('unknown'); for (const dd of await card(app, alias).locator('dd').allTextContents()) { expect(dd.trim()).not.toBe(''); expect(dd.trim()).not.toBe('0'); expect(dd).not.toMatch(/\bused\b/); } } });
@@ -118,11 +118,16 @@ test('remove_forgets_alias_only', async ({ app, core }) => {
   expect(fs.readFileSync(path.join(core.home, 'discovery.log'), 'utf8')).toBe(log);
   paths.forEach((p, i) => { expect(fs.readFileSync(p)).toEqual(before[i].bytes); expect(fs.statSync(p).mtimeMs).toBe(before[i].mtime); });
   // Adding the alias uses the same owner settings operation and the existing SSH config, with no edit to it.
-  await app.getByRole('button', { name: 'Add machine', exact: true }).click();
+  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
   await app.getByRole('combobox', { name: 'Host', exact: true }).fill('macbook');
-  // Q6 C15: the form's buttons are the Settings pages' shared buttons, not the page's own style.
-  for (const name of ['Test', 'Add', 'Cancel']) await expect(app.locator('.machine-add').getByRole('button', { name, exact: true })).toHaveClass(/(^| )btn( |$)/);
-  await app.getByRole('button', { name: 'Add', exact: true }).click();
+  // Q6 C15: the form's buttons are the Settings pages' shared buttons, not the page's own style (each pair step's own).
+  for (const name of ['Continue', 'Cancel']) await expect(app.locator('.machine-add').getByRole('button', { name, exact: true })).toHaveClass(/(^| )btn( |$)/);
+  await app.getByRole('button', { name: 'Continue', exact: true }).click();
+  for (const name of ['Test', 'Back']) await expect(app.locator('.machine-add').getByRole('button', { name, exact: true })).toHaveClass(/(^| )btn( |$)/);
+  await app.getByRole('button', { name: 'Continue', exact: true }).click();
+  await app.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(app.locator('.machine-add').getByRole('button', { name: 'Pair machine', exact: true })).toHaveClass(/(^| )btn( |$)/);
+  await app.getByRole('button', { name: 'Pair machine', exact: true }).click();
   await expand(app, 'macbook');
   await expect(card(app, 'macbook')).toContainText('me@macbook.local:22');
   expect(JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).machines.macbook).toBeTruthy();

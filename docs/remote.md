@@ -149,7 +149,9 @@ Requests are capped at 512 KiB and replies at 8 MiB, like the local socket proto
 Owner calls (no `NUNCHIRO_TOKEN`, from outside every Nunchiro session) carry SSH user authority; the remote
 CLI the SSH relay runs is outside the remote core's sessions, so it stays the owner there. A session's CLI always authenticates
 to its local core first. For remote starts, the owner must configure a project mapping in the
-local `NUNCHIRO_HOME/settings.json` **before starting the core**:
+local `NUNCHIRO_HOME/settings.json`. Settings > Machines edits the folders in the window (Project folders), and the
+owner's `machine_set` request writes them too; neither needs a core restart. A hand edit of settings.json is read at
+the next core start:
 
 ```json
 {
@@ -188,6 +190,40 @@ rows immediately; the first owner snapshot starts the channel, so it can have no
 outage cached rows carry a problem card until the channel is up again; use `machine status` for its
 state and an explicit remote read before acting. Session-token snapshots filter
 remote rows by the local child registry. The window's machine group is outside this ticket.
+
+## Machine access
+
+Each machine has an access level: the highest permission a session this Mac starts there may run with. The levels
+use T3 Code's words: `approval-required` (Approval required, the default), `auto-accept-edits` (Auto-accept edits),
+`auto` (Auto) and `full-access` (Full access). Settings > Machines sets it per machine (the window sends
+`machine_set {alias, access}`); a changed level applies from the next start, and running sessions keep theirs.
+
+The level is a ceiling over that Mac's own setting: the session runs with `min(machine cap, remote agents.permission)`.
+This Mac sends each owner start (the window's New session here, the CLI's `--machine <m> session start`) as
+`machine_start {access, start}`, and the other Mac's core enforces it:
+
+| Level | Claude there | Codex there |
+|---|---|---|
+| Approval required | `--permission-mode manual` | `-a on-request -s workspace-write -c approvals_reviewer=user` |
+| Auto-accept edits | `--permission-mode acceptEdits` | as Approval required (Codex has no accept-edits mode) |
+| Auto | `--permission-mode auto` (`manual` where Claude's settings turn auto off) | `--approve-for-me` |
+| Full access | that Mac's stored choice, as a start in its own window | that Mac's stored choice |
+
+A stricter stored choice there stays: `ask` stays Ask under Auto-accept edits or Auto, `accept-edits` stays under
+Auto. Below Full access no start gets `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` or
+Codex's bypass flag, and a resumed session does not return to Skip permissions. A capped start whose arguments, or
+the approved command's arguments, state a permission is refused, and so is a Home seat start. Shell and ACP agents
+get no flags at any level: their own settings decide.
+
+Folder trust questions and new-command approvals stay the owner's at every level. A session's own remote workers
+(started with a session token) are not capped by the level, as before; below Full access their permission questions
+go to the owner instead of following this Mac's per-project answer setting.
+
+An older core on the other Mac cannot read `machine_start`; the start is refused with "<alias> runs an older Nunchiro
+that cannot keep this machine's access level. Update Nunchiro there (Settings > Machines shows the command)." Nothing
+falls back to an unwrapped start, so every machine needs this version before this Mac can start sessions there. An
+older core reading settings.json fails on a machine stored above Approval required (the default writes no `access`
+field); set such a machine back to Approval required before a downgrade.
 
 ## Verification
 

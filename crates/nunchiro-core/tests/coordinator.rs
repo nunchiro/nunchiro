@@ -667,7 +667,7 @@ impl Gaps {
         fs::write(
             &wrapper,
             format!(
-                "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$*\" in\n*\"-C {proj} \"*\"symbolic-ref --quiet --short HEAD\"*)\n  if [ -f '{home}/flip' ]; then\n    to=$(cat '{home}/flip'); rm -f '{home}/flip'\n    /usr/bin/git \"$@\"; rc=$?\n    /usr/bin/git -C '{proj}' symbolic-ref HEAD \"refs/heads/$to\"\n    exit $rc\n  fi;;\n*\" remote\")\n  [ -f '{home}/fail-remote' ] && exit 1;;\nesac\nexec /usr/bin/git \"$@\"\n",
+                "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$*\" in\n*\"-C {proj} \"*\"symbolic-ref --quiet HEAD\"|*\"-C {proj} \"*\"symbolic-ref --quiet --short HEAD\")\n  if [ -f '{home}/flip' ]; then\n    to=$(cat '{home}/flip'); rm -f '{home}/flip'\n    /usr/bin/git \"$@\"; rc=$?\n    /usr/bin/git -C '{proj}' symbolic-ref HEAD \"refs/heads/$to\"\n    exit $rc\n  fi;;\n*\" remote\")\n  [ -f '{home}/fail-remote' ] && exit 1;;\nesac\nexec /usr/bin/git \"$@\"\n",
                 log = git_log.display(),
                 proj = proj.display(),
                 home = home.display()

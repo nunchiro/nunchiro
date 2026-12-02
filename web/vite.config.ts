@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // NUNCHIRO_WEB_PORT moves the loopback port when 4173 is taken (another checkout's preview).
@@ -38,8 +38,30 @@ function gitHead(root: string): string | null {
   return sha(read(packed).split('\n').find((l) => l.endsWith(` ${ref}`))?.split(' ')[0]);
 }
 
+/** Per-language catalogues: `virtual:i18n/<lang>` imports every src/i18n/areas file by its own `?locale=<lang>` id, so each
+ *  language is its own module instance and tree-shakes down to that one export; the area files stay untouched. */
+export function i18nLocales(): Plugin {
+  const dir = fileURLToPath(new URL('./src/i18n/areas', import.meta.url));
+  return {
+    name: 'nunchiro-i18n-locales',
+    resolveId: (id) => (id.startsWith('virtual:i18n/') ? `\0${id}` : null),
+    load(id) {
+      if (!id.startsWith('\0virtual:i18n/')) return null;
+      const lang = id.slice('\0virtual:i18n/'.length);
+      const files = fs.readdirSync(dir).filter((f) => f.endsWith('.ts')).sort();
+      // An area file exports `zhHans` / `zhHant` (a hyphen is no identifier). Only a name the file really exports is read:
+      // a language it does not translate yet is left out, not a missing export.
+      const source = (f: string) => fs.readFileSync(path.join(dir, f), 'utf8');
+      const exported = (f: string) => [lang, lang.replace('-', '')].find((n) => new RegExp(`export const ${n}\\b`).test(source(f)));
+      const imports = files.map((f, i) => `import * as m${i} from ${JSON.stringify(`${dir}/${f}?locale=${lang}`)};`);
+      const rows = files.map((f, i) => `  ${JSON.stringify(`./areas/${f}`)}: ${exported(f) ? `m${i}[${JSON.stringify(exported(f))}]` : 'undefined'},`);
+      return `${imports.join('\n')}\nexport default {\n${rows.join('\n')}\n};\n`;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), i18nLocales()],
   define: { __NUNCHIRO_BUILD__: JSON.stringify(buildSha(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), process.env)) },
   // Tauri serves the built files; the dev server is loopback only.
   server: { host: '127.0.0.1', port, strictPort: true },

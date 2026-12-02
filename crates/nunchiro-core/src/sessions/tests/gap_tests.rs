@@ -578,3 +578,17 @@ fn the_window_sees_the_box_the_tick_read_from_the_last_output() {
         "an unmarked change took {unmarked:?}"
     );
 }
+
+/// A seat at rest has nothing in flight, so its redraws hold the fast tick only briefly; a queued send or a turn do.
+#[test]
+fn only_work_in_flight_keeps_the_long_output_hold() {
+    let mut f = seat("gap-in-flight", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    assert!(!f.core.in_flight(), "a seat at rest");
+    typing(&mut f);
+    agent_line(&mut f, "agent line");
+    assert!(f.core.in_flight(), "a queued send");
+    let mut f = seat("gap-in-turn", AgentKind::Claude, &claude_box(""));
+    hook(&mut f, "UserPromptSubmit");
+    assert!(f.core.in_flight(), "a turn");
+}

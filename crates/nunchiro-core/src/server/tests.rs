@@ -340,3 +340,27 @@ fn an_answer_sent_and_closed_before_the_callers_first_step_is_still_the_reply() 
         let _ = fs::remove_dir_all(dir);
     }
 }
+
+/// Agent output with nothing in flight holds the fast cadence only briefly; it never cuts a request's hold short, and
+/// work in flight stretches it to the full hold.
+#[test]
+fn output_holds_the_fast_cadence_by_what_is_in_flight() {
+    let t = Instant::now();
+    let ms = Duration::from_millis;
+    let mut fast = FastWindow::new(t, 0);
+    let idle = t + ms(10_000);
+    assert!(!fast.output(idle, 0), "no new output");
+    assert!(fast.output(idle, 1));
+    assert_eq!(fast.until(), idle + PASSIVE);
+    // The registry then reports work: the same output gets the full hold, later ones too.
+    fast.in_flight(true);
+    assert_eq!(fast.until(), idle + ACTIVE);
+    assert!(fast.output(idle + ms(5000), 2));
+    assert_eq!(fast.until(), idle + ms(5000) + ACTIVE);
+    // At rest again: output right after a request leaves the request's hold alone.
+    fast.in_flight(false);
+    let asked = idle + ms(20_000);
+    fast.hold(asked, ACTIVE);
+    assert!(fast.output(asked + ms(1), 3));
+    assert_eq!(fast.until(), asked + ACTIVE);
+}

@@ -96,64 +96,54 @@ fn callback_gate() {
     }
 }
 
-/// A listener on a free port of this machine that answers its first connection with `reply` and gives back the
-/// request's first line; none when nobody connected.
-fn listener(reply: &'static str) -> (u16, std::thread::JoinHandle<Option<String>>) {
+/// A listener on a free port of this machine. `serve` answers its one connection with `reply` and gives back the
+/// request's first line.
+fn listener() -> (u16, TcpListener) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    listener.set_nonblocking(true).unwrap();
-    let served = std::thread::spawn(move || {
-        let until = Instant::now() + Duration::from_secs(2);
-        loop {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    stream.set_nonblocking(false).unwrap();
-                    let mut request = [0u8; 2048];
-                    let n = stream.read(&mut request).unwrap();
-                    stream.write_all(reply.as_bytes()).unwrap();
-                    let text = String::from_utf8_lossy(&request[..n]).to_string();
-                    return text.lines().next().map(String::from);
-                }
-                Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
-                Err(_) => return None,
-            }
-        }
-    });
-    (port, served)
+    (listener.local_addr().unwrap().port(), listener)
+}
+fn serve(listener: TcpListener, reply: String) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 2048];
+        let n = stream.read(&mut request).unwrap();
+        stream.write_all(reply.as_bytes()).unwrap();
+        let text = String::from_utf8_lossy(&request[..n]).to_string();
+        text.lines().next().unwrap_or_default().to_string()
+    })
 }
 
 #[test]
 fn forward_reaches_only_the_recorded_port_and_follows_nothing() {
     let limit = Duration::from_secs(5);
-    let (ok, served) = listener("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    let (ok, listening) = listener();
+    let served = serve(
+        listening,
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".into(),
+    );
     assert!(forward(ok, "/?state=s&code=c", limit));
-    assert_eq!(
-        served.join().unwrap().as_deref(),
-        Some("GET /?state=s&code=c HTTP/1.1")
-    );
+    assert_eq!(served.join().unwrap(), "GET /?state=s&code=c HTTP/1.1");
     // A redirect to a second listener: the forward fails and the second sees no connection.
-    let (second, unseen) = listener("HTTP/1.1 200 OK\r\n\r\n");
-    let moved: &'static str = Box::leak(
-        format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{second}/\r\n\r\n")
-            .into_boxed_str(),
-    );
-    let (first, served) = listener(moved);
+    let (second, unseen) = listener();
+    let (first, listening) = listener();
+    let moved = format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{second}/\r\n\r\n");
+    let served = serve(listening, moved);
     assert!(!forward(first, "/?state=s&code=c", limit));
-    assert!(served.join().unwrap().is_some());
-    assert_eq!(unseen.join().unwrap(), None, "the redirect was followed");
+    served.join().unwrap();
+    unseen.set_nonblocking(true).unwrap();
+    assert!(unseen.accept().is_err(), "the redirect was followed");
     // A listener that never answers fails within the limit.
-    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (silent, listening) = listener();
     let began = Instant::now();
     assert!(!forward(
-        silent.local_addr().unwrap().port(),
+        silent,
         "/?state=s&code=c",
         Duration::from_millis(300)
     ));
     assert!(began.elapsed() < Duration::from_secs(3));
     // Nothing listens: failed, not a panic.
-    let closed = silent.local_addr().unwrap().port();
-    drop(silent);
-    assert!(!forward(closed, "/", Duration::from_millis(300)));
+    drop(listening);
+    assert!(!forward(silent, "/", Duration::from_millis(300)));
 }
 
 #[test]

@@ -151,9 +151,7 @@ pub(super) fn browser(helper: &Path) -> Result<String, String> {
                 .any(|c| matches!(c, ':' | '\'' | '%') || c.is_control())
         })
         .map(|p| format!("'{p}' %s"))
-        .ok_or_else(|| {
-            "the sign-in helper's folder has a name the agent cannot be given".to_string()
-        })
+        .ok_or_else(|| "the agent cannot take the sign-in helper's path".to_string())
 }
 
 /// The runtime's harness: the command's real file name is `agy_acp_server.par` and `localharness_external` beside it

@@ -7,6 +7,7 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { append, openChat, rec, test as chatTest } from './fixtures/chat/harness';
 import { closeSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 type Call = { cmd: string; args: { session?: string; name?: string } };
 const nav = (app: Page) => app.locator('.settings > nav');
@@ -14,7 +15,7 @@ const openSettings = async (app: Page) => {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
   await expect(nav(app)).toBeVisible();
 };
-const page = (app: Page, id: string) => nav(app).locator(`button[data-page="${id}"]`);
+const page = (app: Page, id: string) => app.locator(`#snav-${id}`);
 /** Seeds the window store once (a reload keeps what the window saved since). */
 const seed = (app: Page, s: Record<string, unknown>) =>
   app.addInitScript((s) => {
@@ -117,7 +118,7 @@ test('alerts_machine_rows_list_this_mac_and_ssh_machines', async ({ app, core })
   await stub(app, {}, [{ machine: 'buildbox' }, { machine: 'studio' }]);
   await openWindow(app, {}, core);
   await openSettings(app);
-  await page(app, 'alerts').click();
+  await goPage(app, 'alerts');
   const sec = app.getByRole('region', { name: 'Machines' });
   const sw = (name: string) => sec.getByRole('switch', { name: `Alerts from ${name}` });
   for (const name of ['This Mac', 'buildbox', 'studio']) await expect(sw(name)).toBeChecked(); // all on by default
@@ -212,17 +213,17 @@ test('small_rows_on_their_pages_and_searchable', async ({ app, core }) => {
     ['Next/previous session order', 'keys', '[data-setting="tabCycleOrder"]:checked'],
     ['Remove agent credits when merging', 'git', '[data-setting="stripAgentCredits"]'],
   ] as const) {
-    await page(app, 'general').click();
+    await goPage(app, 'general');
     await search.fill(label);
     await app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: new RegExp(`^${label} · `) }).click();
     await expect(page(app, pageId)).toHaveAttribute('aria-current', 'page');
     await expect(app.locator(at).first()).toBeFocused();
   }
   // The controls are wired: the order is stored per window, the credits switch in the core.
-  await page(app, 'keys').click();
+  await goPage(app, 'keys');
   await app.getByRole('radiogroup', { name: 'Next/previous session order' }).getByRole('radio', { name: 'Most recently used' }).check();
   await expect.poll(() => stored(app)).toEqual({ 'tabs.cycle_order': 'mru' });
-  await page(app, 'git').click();
+  await goPage(app, 'git');
   const credits = app.getByRole('switch', { name: 'Remove agent credits when merging' });
   await expect(credits).not.toBeChecked(); // off by default
   await credits.click();
@@ -272,7 +273,7 @@ chatTest('merge_strip_credits_rebase_note_shown', async ({ page: app, chatCore }
   await app.keyboard.press('Escape');
   // On through Settings > Git (two clicks from the left bar's Settings).
   await openSettings(app);
-  await page(app, 'git').click();
+  await goPage(app, 'git');
   await app.getByRole('switch', { name: 'Remove agent credits when merging' }).click();
   await expect(app.getByRole('switch', { name: 'Remove agent credits when merging' })).toBeChecked();
   await closeSettings(app); // the status chip sits behind the Settings modal

@@ -11,14 +11,15 @@ import { type Core, expect, openWindow, test } from './fixtures';
 import { asSeat, mateMenu, mates, openSeat, openTeam, roster, tokenClaude, tokenOf } from './leader-990';
 import { openLevels, openSettings } from './settings-modal';
 import { openWidget } from './schedules-seed';
+import { goPage } from './settings-nav';
 
 const team = (core: Core) => roster<{ name: string; level?: string; level_max?: string; next_level?: string; model?: string }>(core); // ticket 1168: the roster as the core keeps it
 const notes = (core: Core) => (fs.existsSync(path.join(core.home, 'notes.json')) ? (JSON.parse(fs.readFileSync(path.join(core.home, 'notes.json'), 'utf8')).notes as { text: string; scope: { kind: string; project?: string } }[]) : []);
 const features = (core: Core) => (JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {}) as Record<string, unknown>;
 async function page(app: Page, id: string) {
   await openSettings(app);
-  await app.locator(`.settings > nav button[data-page="${id}"]`).click();
-  return app.locator('.sbody');
+  await goPage(app, id);
+  return app.locator('.spage > .sbody');
 }
 
 test('levels_seat: the asked level is on the tree row, the Team view row and the header; the menu keeps the next level and offers a note for the place', async ({ app, core }) => {

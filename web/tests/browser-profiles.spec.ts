@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { stripOnTop, expect, openWindow, REPO, test } from './fixtures';
 import { icon } from './d5b';
+import { goPage } from './settings-nav';
 
 type Row = { id: string; name: string; live: number };
 type Fake = { __calls: [string, Record<string, unknown>][]; __profiles: { list: Row[]; default: string; picked: string | null }; __emit: (event: string, payload: unknown) => void };
@@ -42,7 +43,7 @@ test.beforeEach(({ core }) => stripOnTop(core));
 
 const openPage = async (app: Page) => {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.locator('.settings > nav button[data-page="inapp-browser"]').click();
+  await goPage(app, 'inapp-browser');
   await expect(app.getByRole('region', { name: 'Browser profiles' })).toBeVisible();
 };
 /** Adds "Work" through the page and returns the id the core stored. */
@@ -128,8 +129,8 @@ test('profile_with_live_space_cannot_be_removed', async ({ app, core }) => {
   const id = await addWork(app, core.home);
   await setProfiles(app, rows(id, 2));
   const remount = async () => {
-    await app.locator('.settings > nav button[data-page="general"]').click();
-    await app.locator('.settings > nav button[data-page="inapp-browser"]').click();
+    await goPage(app, 'general');
+    await goPage(app, 'inapp-browser');
   };
   await remount();
   const section = app.getByRole('region', { name: 'Browser profiles' });

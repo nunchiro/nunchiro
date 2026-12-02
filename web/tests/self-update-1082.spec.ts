@@ -3,6 +3,7 @@
 // commit of a new build or null; `rcUpdates` in the boot object says this build updates itself.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 // Built from parts: no literal personal path in tests (project rule; the publish scan refuses one).
 const BUILDS = ['', 'Users', 'me', 'builds'].join('/');
 
@@ -40,7 +41,7 @@ const row = (app: Page) => app.locator('[data-row="updates"]');
 const item = (app: Page) => app.locator('footer.status .rcupdate');
 async function openAbout(app: Page) {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.locator('.settings > nav button[data-page="about"]').click();
+  await goPage(app, 'about');
 }
 
 test('self_update_about_shows_a_new_build_and_install_and_restart', async ({ app }) => {

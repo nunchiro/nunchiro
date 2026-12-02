@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 /** The core's check of "Your own" waits on `auth status`: this one answers (no verdict) only after 4 s. */
 const SLOW_CHECK = `#!/bin/sh
@@ -60,7 +61,7 @@ for (const scheme of ['dark', 'light'] as const) {
       await app.goto('/');
       // An existing user's window opens no onboarding by itself: they go back to it from Settings.
       await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-      await app.getByRole('navigation', { name: 'Settings pages' }).locator('button[data-page="onboarding"]').click();
+      await goPage(app, 'onboarding');
       await addThroughOnboarding(app);
       await expect(panel(app).getByRole('status')).toHaveText(/^Added /);
       await shot(app, '2-added');

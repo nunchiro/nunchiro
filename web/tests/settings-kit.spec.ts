@@ -3,10 +3,11 @@
 import type { Page } from '@playwright/test';
 import { explainError, plainError } from '../src/errors';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 async function page(app: Page, name: string) {
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name, exact: true }).click();
+  await goPage(app, name);
 }
 
 test('settings_kit_plain_error: a known failure gets its sentence, an unknown one the generic line with its words under Details', () => {
@@ -96,7 +97,7 @@ test('settings_kit_retry_after_failed_read: plain words, no endless reading line
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
   refuse = 1;
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Skills & hooks', exact: true }).click(); // ticket 391: the orchestration switch lives here
+  await goPage(app, 'Skills & hooks'); // ticket 391: the orchestration switch lives here
   await expect(app.getByRole('alert')).toContainText('Lost the connection');
   await expect(app.locator('.sbody [role="status"]')).toHaveCount(0);
   await app.getByRole('button', { name: 'Try again' }).click();

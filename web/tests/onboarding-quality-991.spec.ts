@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 const NOT_SIGNED_IN = `#!/bin/sh
 case "$1 $2" in "--version ") echo '2.1.311 (Claude Code)'; exit 0;; "auth status") echo '{"loggedIn": false}'; exit 1;; esac
@@ -53,7 +54,7 @@ test('A8 first_agent_session_step: the last step is about an agent and its butto
   await app.goto('/');
   // A window with a session opens no onboarding by itself: back to it from Settings.
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).locator('button[data-page="onboarding"]').click();
+  await goPage(app, 'onboarding');
   await step(app, 'session').click();
   await expect(panel(app).locator('h3')).toHaveText('Start your first agent session');
   // A terminal is no agent session: the step stays open and says so.

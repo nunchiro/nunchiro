@@ -1,8 +1,9 @@
 // q67 look Q6-11: the same control looks the same on every Settings page. Chromium and WebKit.
 import type { Locator, Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
-const page = async (app: Page, name: string) => app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name, exact: true }).click();
+const page = async (app: Page, name: string) => goPage(app, name);
 const look = (l: Locator, props: string[]) => l.evaluate((e, props) => Object.fromEntries(props.map((p) => [p, getComputedStyle(e).getPropertyValue(p)])), props);
 
 test('settings_kit_one_look: the icon button, the segmented control and the number boxes are the kit\'s on every page', async ({ app, core }) => {

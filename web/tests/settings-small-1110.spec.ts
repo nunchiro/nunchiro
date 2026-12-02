@@ -4,11 +4,12 @@
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const page = async (app: Page, name: string) => {
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name, exact: true }).click();
-  await expect(app.locator('.settings header.phd h1')).toHaveText(name);
+  await goPage(app, name);
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText(name);
 };
 
 test('about_version_gap: the version value sits one gap (--sp-8) after the "Version" label, not against it', async ({ app }) => {

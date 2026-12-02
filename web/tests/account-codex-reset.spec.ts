@@ -8,6 +8,7 @@ import path from 'node:path';
 import { type Core, expect, openWindow, REPO, test, codexFake } from './fixtures';
 import { icon, sidebar } from './d5b';
 import { openRow } from './accounts-rows';
+import { goPage } from './settings-nav';
 
 const DAY = 86_400;
 const now = () => Math.floor(Date.now() / 1000);
@@ -43,20 +44,20 @@ function seed(core: Core, available = 2) {
 async function page(app: Page) {
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click(); // click 1
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click(); // click 2
+  await goPage(app, 'Providers'); // click 2
   await openRow(app, 'Codex'); // ticket 391: the reset blocks end the Codex card's 계정 block
   await expect(app.getByRole('heading', { name: 'Limits', exact: true })).toBeVisible();
   return app.getByRole('region', { name: 'Settings' });
 }
 // v25f: a reload keeps the Settings modal; only the page is chosen again.
 async function reopened(app: Page) {
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Codex');
   await expect(app.getByRole('heading', { name: 'Limits', exact: true })).toBeVisible();
   return app.getByRole('region', { name: 'Settings' });
 }
 async function toPage(app: Page, name: 'Providers' | 'Usage') {
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name }).click();
+  await goPage(app, name);
   if (name === 'Providers') await openRow(app, 'Codex');
 }
 const refreshOf = (sec: ReturnType<Page['locator']>) => sec.locator('#s-usage').getByRole('button', { name: 'Refresh usage' });

@@ -32,6 +32,7 @@ import { openAt, setup, view } from './fixtures/files/harness';
 import { openQuiet } from './tree-seed';
 import { panel, search, setup as searchSetup } from './fixtures/search/harness';
 import { startOf } from './start-op';
+import { goPage } from './settings-nav';
 
 const TABLES = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, leftovers, own });
 const words = (lang: Lang) => makeT<string>(lang, lang, TABLES as never);
@@ -61,7 +62,7 @@ async function refuse(app: Page) {
 
 async function language(app: Page, lang: Lang) {
   await app.keyboard.press('Meta+Comma');
-  await app.locator('button[data-page="general"]').click();
+  await goPage(app, 'general');
   await app.locator('[data-setting="language"]').selectOption(lang);
 }
 
@@ -96,7 +97,7 @@ for (const lang of LANGS) {
     await language(app, lang);
     // Both Git rows read the settings: both are refused.
     arm((r) => r.op === 'quit_settings' && !r.patch, 'core disconnected', 2);
-    await app.locator('button[data-page="git"]').click();
+    await goPage(app, 'git');
     const lost = app.locator('.err[role="alert"]').first();
     await plain(lost, t('settings.err.core'), 'core disconnected');
     await noRawVisible(app);
@@ -289,7 +290,7 @@ for (const lang of LANGS) {
     const arm = await refuse(app);
     await openWindow(app);
     await language(app, lang);
-    await app.locator('button[data-page="providers"]').click();
+    await goPage(app, 'providers');
     await openRow(app, 'Claude');
     const pick = app.getByRole('combobox', { name: `${t('providersManage.permission')} · Claude` });
     await expect(pick).toHaveValue('full-access');
@@ -381,7 +382,7 @@ for (const lang of LANGS) {
     const raw = 'settings.json: Permission denied (os error 13)';
     // Every read on the Git page is refused (its rows and the credits switch; more arms than reads is harmless here).
     arm((r) => r.op === 'quit_settings' && !r.patch, raw, 8);
-    await app.locator('button[data-page="git"]').click();
+    await goPage(app, 'git');
     const line = app.locator(`span[role="alert"][title="${raw}"]`);
     const section = app.locator('[data-setting="stripAgentCredits"]').locator('xpath=ancestor::section[1]');
     await expect(section.locator('[role="alert"]')).toBeVisible(); // also on the base, for its shot

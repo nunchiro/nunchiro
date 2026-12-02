@@ -8,6 +8,7 @@ import { contrast, deriveTokens } from '../src/themes/derive';
 import { parseGhostty } from '../src/themes/ghostty';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { card, openTheme, rgb } from './theme-harness';
+import { allPageIds, goPage } from './settings-nav';
 
 const MOCHA = deriveTokens(parseGhostty(THEMES['Catppuccin Mocha']));
 const SYSTEM_BLUE = ['rgb(10, 132, 255)', 'rgb(0, 122, 255)', 'rgb(0, 103, 244)'];
@@ -24,7 +25,7 @@ async function window(app: Page, core: Core) {
 async function settingsPages(app: Page) {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
   await expect(nav(app)).toBeVisible();
-  return nav(app).getByRole('button').allInnerTexts();
+  return allPageIds(app);
 }
 
 test('theme_reaches_controls: with Catppuccin Mocha picked, the radio, selected nav bar, Undo button and selected card take the theme, none system blue', async ({ app, core }) => {
@@ -82,7 +83,7 @@ test('no_text_under_11px: every visible text run on the main window, tree and ea
   await window(app, core);
   const found = (await smallText(app)).map((s) => `main: ${s}`);
   for (const page of await settingsPages(app)) {
-    await nav(app).getByRole('button', { name: page, exact: true }).click();
+    await goPage(app, page);
     await app.waitForTimeout(150); // lazy pages (Theme's catalog) settle
     found.push(...(await smallText(app)).map((s) => `${page}: ${s}`));
   }
@@ -140,7 +141,7 @@ test('contrast_aa: text reads at 4.5:1 and control borders at 3:1 on the main wi
     found.push(...(await axeContrast(app, 'body')).map((s) => `${scheme} main: ${s}`));
     found.push(...(await weakBorders(app)).map((s) => `${scheme} main: ${s}`));
     for (const page of await settingsPages(app)) {
-      await nav(app).getByRole('button', { name: page, exact: true }).click();
+      await goPage(app, page);
       await app.waitForTimeout(150);
       found.push(...(await axeContrast(app, '.settings')).map((s) => `${scheme} ${page}: ${s}`));
       found.push(...(await weakBorders(app)).map((s) => `${scheme} ${page}: ${s}`));
@@ -192,7 +193,7 @@ test('hit_targets_24: every visible control on the main window, tree and each Se
   await window(app, core);
   const found = (await smallTargets(app)).map((s) => `main: ${s}`);
   for (const page of await settingsPages(app)) {
-    await nav(app).getByRole('button', { name: page, exact: true }).click();
+    await goPage(app, page);
     await app.waitForTimeout(150);
     found.push(...(await smallTargets(app)).map((s) => `${page}: ${s}`));
   }
@@ -202,7 +203,7 @@ test('hit_targets_24: every visible control on the main window, tree and each Se
 test('focus_ring_outside: Tab through the window and Settings > Appearance; each focused control draws its 2px ring outside', async ({ app, core, browserName }) => {
   await window(app, core);
   await settingsPages(app);
-  await nav(app).getByRole('button', { name: 'Appearance', exact: true }).click();
+  await goPage(app, 'Appearance');
   const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab'; // WebKit's Tab skips buttons, as Safari's does
   const seen: string[] = [];
   const inside: string[] = [];

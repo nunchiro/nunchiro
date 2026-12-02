@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test';
 import { FONT } from '../src/settings';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const KEY = 'nunchiro.settings.v1';
 const pad = (i: number) => String(i).padStart(2, '0');
@@ -20,7 +21,7 @@ const sample = (app: Page) => app.locator('.fsample .fs-term').evaluate((el) => 
 
 async function page(app: Page) {
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Terminal', exact: true }).click();
+  await goPage(app, 'Terminal');
   await expect(picker(app)).toBeVisible();
 }
 async function open(app: Page) {
@@ -155,7 +156,7 @@ test('font-all: at the minimum window a very long family name does not push the 
   await page(app);
   await show(app);
   const pop = (await app.locator('.font-pop').boundingBox())!;
-  const body = (await app.locator('.sbody').boundingBox())!;
+  const body = (await app.locator('.spage > .sbody').boundingBox())!;
   expect(pop.x).toBeGreaterThanOrEqual(body.x);
   expect(pop.x + pop.width).toBeLessThanOrEqual(app.viewportSize()!.width);
   // The list's left edge is its own pixel, not the scroller's clip.
@@ -172,7 +173,7 @@ test('font-all: the UI font picker lists every installed family, not only coding
   await app.addInitScript((f) => ((window as { __NUNCHIRO_FONTS_ALL__?: unknown }).__NUNCHIRO_FONTS_ALL__ = f), [...FAMILIES, { name: 'Pretendard', mono: false }]);
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance', exact: true }).click();
+  await goPage(app, 'Appearance');
   const ui = app.locator('[data-setting="type.ui"] select, [data-row="type.ui"] select').first();
   await expect(ui.locator('option', { hasText: 'Pretendard' })).toHaveCount(1);
   await ui.selectOption('Pretendard');

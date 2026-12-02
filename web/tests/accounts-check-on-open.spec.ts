@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test, type Core, codexFake } from './fixtures';
 import { closeSettings, openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const ID = '0123456789abcdef0123456789abcdef';
 // D: the account's folder, else the core's own variable ("Your own"). A status run takes a moment, so "Checking…" shows.
@@ -75,7 +76,7 @@ async function recordHeads(app: Page) {
 }
 const heads = (app: Page) => app.evaluate(() => [...(window as unknown as { __heads: Set<string> }).__heads]);
 async function page(app: Page, name: string) {
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name }).click();
+  await goPage(app, name);
 }
 const head = (app: Page, agent: string) => app.locator(`#s-accounts [data-row="${agent}"] .prv-chips`);
 const onboarding = (app: Page, agent: string) => app.locator(`.ob-panel[data-panel="providers"] [data-agent="${agent}"] .prv-chips`);

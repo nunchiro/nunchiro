@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { type Core, expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 const H = 3_600_000;
 const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString().replace(/\.\d+Z$/, '.000Z');
@@ -42,7 +43,7 @@ function seed(core: Core, inProject: string, weeklyResetsIn = 3 * 3600 + 86_400)
 async function open(app: Page) {
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click(); // click 1
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Usage' }).click(); // click 2
+  await goPage(app, 'Usage'); // click 2
   return app.locator('#s-usage');
 }
 

@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Session } from '../src/types';
 import { expect, openWindow, test, type Core, codexFake } from './fixtures';
 import { more, openRow } from './accounts-rows';
+import { goPage } from './settings-nav';
 
 const LABEL = 'work';
 const ID = '0123456789abcdef0123456789abcdef';
@@ -32,7 +33,7 @@ function setup(core: Core) {
 }
 async function openAccounts(app: Page) {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Claude');
   await expect(app.locator('#s-accounts .acct-card').first()).toBeVisible();
 }

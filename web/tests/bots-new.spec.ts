@@ -9,6 +9,7 @@ import { mates, openSeat, repo, sessions, tokenClaude, tokenOf } from './leader-
 import { openSettings } from './settings-modal';
 import { patchSnapshots } from './tree-mock-states';
 import { cardsInThisFile } from './digest-cards';
+import { goPage } from './settings-nav';
 
 cardsInThisFile(test);
 
@@ -31,7 +32,7 @@ async function office(app: Page, core: Core) {
 }
 async function newBot(app: Page) {
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
+  await goPage(app, 'team');
   await app.locator('.sbody [data-open-bots]').click();
   await app.locator('[data-bots] [data-bots-new]').click();
   const dlg = app.getByRole('dialog', { name: 'New bot' });

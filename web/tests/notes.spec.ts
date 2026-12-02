@@ -6,6 +6,7 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { icon, sidebar } from './d5b';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 type Req = { op: string; [k: string]: unknown };
 const MERGE = (place: string) => ({
@@ -135,8 +136,8 @@ test('notes_list: rows with scope and the missing-file warning; edit, remove and
   });
   await openWindow(app);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="notes"]').click();
-  const body = app.locator('.sbody');
+  await goPage(app, 'notes');
+  const body = app.locator('.spage > .sbody');
   const row = (id: string) => body.locator(`[data-row="note:${id}"]`);
   await expect(row('n3')).toContainText('demo-shop · shop/ · from Builder · discount, task t1: discount');
   await expect(row('n3')).toContainText('cites shop/codes.py');
@@ -175,8 +176,8 @@ test('notes_empty: the palette opens Notes, and no notes says what a note is', a
   await app.keyboard.press('Meta+KeyK');
   await app.locator('.palette input').fill('Notes');
   await app.locator('#palette-list [data-command="settings.notes.notes"]').click();
-  await expect(app.locator('.settings > nav button[data-page="notes"]')).toHaveAttribute('aria-current', 'page');
-  await expect(app.locator('.sbody')).toContainText('A note is a lesson you accepted on a merge card; agents never add one by themselves.');
+  await expect(app.locator('#snav-notes')).toHaveAttribute('aria-current', 'page');
+  await expect(app.locator('.spage > .sbody')).toContainText('A note is a lesson you accepted on a merge card; agents never add one by themselves.');
 });
 
 // N25 (look 1117 v3 B): the tree's merge rows read "boa…" ("board: board decision…"): the lead's task card waits in the

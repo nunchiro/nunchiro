@@ -2,6 +2,7 @@
 // host key, Test refuses a key that differs from the link, and nothing is added before the Add press.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 const KEY = 'SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ';
 const LIVE = 'SHA256:ZYXWVUTSRQPONMLKJIHGFEDCBAzyxwvutsrqponmlkj';
@@ -26,7 +27,7 @@ async function machines(app: Page, replies: Record<string, unknown>) {
   });
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'SSH machines', exact: true }).click();
+  await goPage(app, 'SSH machines');
   await expect(app.locator('.machines-page')).toBeVisible();
   return sent;
 }

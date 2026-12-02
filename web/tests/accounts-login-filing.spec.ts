@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test, type Core, codexFake } from './fixtures';
 import { clickRemove, openRow } from './accounts-rows';
+import { goPage } from './settings-nav';
 
 // Status says signed out; login stays open like one waiting for its pasted code; logout waits for `logout-go`.
 const FAKE = (status: string, login: string, logout: string) => `#!/bin/sh
@@ -33,7 +34,7 @@ function add(core: Core, agent: string, label: string): { id: string; folder: st
 // Two clicks from the visible, labelled Settings control in the left bar.
 async function openAccounts(app: import('@playwright/test').Page) {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Claude');
 }
 const tree = (app: import('@playwright/test').Page) => app.locator('.grp');

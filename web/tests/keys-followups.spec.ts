@@ -3,13 +3,13 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 const TITLE = 'Open Diff (changes since the session started)';
-const settings = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 
 async function openKeys(app: Page) {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await settings(app).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   return app.locator('[data-keys-list]');
 }
 

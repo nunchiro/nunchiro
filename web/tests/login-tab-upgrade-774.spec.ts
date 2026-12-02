@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { REPO, expect, openWindow, test } from './fixtures';
 import { openAdd, openRow } from './accounts-rows';
+import { goPage } from './settings-nav';
 
 test('a login tab saved under its account folder shows in the selected project after a restart', async ({ app, core }) => {
   const bin = path.join(core.home, 'bin');
@@ -13,7 +14,7 @@ test('a login tab saved under its account folder shows in the selected project a
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Codex');
   await openAdd(app, 'codex');
   await app.getByRole('textbox', { name: 'Name' }).fill('term');

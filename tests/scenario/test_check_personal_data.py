@@ -321,13 +321,16 @@ class PrePushHook(Fixture):
         r = run(["git", "-C", self.work, "push", "origin", ":gone"], env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def gitleaks_args(self):
+        with open(os.path.join(self.dir, "gitleaks.args")) as f:
+            return f.read()
+
     def test_gitleaks_runs_over_the_pushed_commits_and_blocks_on_a_hit(self):
-        self.commit(self.work, "a.md", "clean\n")
+        self.commit(self.work, ".gitleaks.toml", "[extend]\nuseDefault = true\n")
         r = self.push(gitleaks=0)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("gitleaks not installed", r.stderr)
-        with open(os.path.join(self.dir, "gitleaks.args")) as f:
-            args = f.read()
+        args = self.gitleaks_args()
         for part in ("git", "--redact", "--exit-code 2", "--config .gitleaks.toml", "--log-opts="):
             self.assertIn(part, args)
         self.commit(self.work, "b.md", "clean too\n")
@@ -337,12 +340,23 @@ class PrePushHook(Fixture):
         self.assertIn("pre-push: push blocked", r.stderr)
         self.assertEqual(self.remote_tip(), before)
 
-    def test_gitleaks_failing_to_run_does_not_block(self):
+    def test_gitleaks_without_a_config_file_scans_with_its_default_rules(self):
+        self.commit(self.work, "a.md", "clean\n")
+        r = self.push(gitleaks=0)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--log-opts=", self.gitleaks_args())
+        self.assertNotIn("--config", self.gitleaks_args())
+
+    def test_gitleaks_failing_to_run_blocks_the_push(self):
+        before = self.remote_tip()
         for status in (1, 126):  # 1: a config error; 126: an unknown flag
-            self.commit(self.work, "a.md", "clean %d\n" % status)
-            r = self.push(gitleaks=status)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("gitleaks could not run", r.stderr)
+            with self.subTest(status=status):
+                self.commit(self.work, "a.md", "clean %d\n" % status)
+                r = self.push(gitleaks=status)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("pre-push: gitleaks failed (exit %d), local secret scan did not complete" % status, r.stderr)
+                self.assertNotIn("holds personal data or a secret", r.stderr)
+                self.assertEqual(self.remote_tip(), before)
 
     def test_ratchets_run_against_the_github_remote_when_there_is_one(self):
         # the public repository is `github` where a clone names it; origin may be a private mirror

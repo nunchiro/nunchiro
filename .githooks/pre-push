@@ -3,8 +3,9 @@
 # finds after the push is found too late; this hook runs the same scans over the commits being pushed, first.
 #   Blocks (exit 1): personal data in the lines the pushed commits add (scripts/check-personal-data.sh --range: a
 #     personal path or email address, found per commit so a value added and removed again is found too), and, when
-#     gitleaks is installed, a secret in them (gitleaks with .gitleaks.toml, the rules CI uses; --redact never prints
-#     the value). Without gitleaks the hook says so and goes on: CI still scans, so a missing binary alone never blocks.
+#     gitleaks is installed, a secret in them (gitleaks with .gitleaks.toml, the rules CI uses, or its default rules
+#     where a branch lacks that file; --redact never prints the value). An installed gitleaks that fails blocks too, as
+#     the commits were not scanned. Without gitleaks the hook says so and goes on: CI still scans.
 #   Advises only: the CI ratchets against the newest main. They read the working tree against the main tip while CI
 #     judges the merge commit, so a branch behind main or uncommitted edits can differ, and a fetch can fail offline.
 # `git push --no-verify` skips the hook; CI runs the same scans, so it only moves the failure to the pull request.
@@ -42,7 +43,8 @@ if ! command -v gitleaks >/dev/null 2>&1; then
   echo "pre-push: gitleaks not installed, skipping local secret scan (CI still scans)" >&2
 fi
 
-status=0
+status=0 # 1: gitleaks did not complete a scan
+found=0  # 1: a scan listed a value
 while read -r _ lsha _ rsha; do
   [ -n "$lsha" ] || continue
   [ "$lsha" != "$zero" ] || continue # a deletion pushes no commit
@@ -56,22 +58,28 @@ while read -r _ lsha _ rsha; do
     set -- "$lsha"
   fi
   if [ $have_guard -eq 1 ] && ! sh "$guard" --range "$@"; then
-    status=1
+    found=1
   fi
   if [ $have_gitleaks -eq 1 ]; then
-    # --exit-code 2 sets a leak apart from a CLI or config error, which gitleaks reports as 1.
-    gitleaks git --redact --verbose --no-banner --exit-code 2 --config .gitleaks.toml --log-opts="$*" .
-    case $? in
+    set -- --log-opts="$*"
+    [ ! -f .gitleaks.toml ] || set -- --config .gitleaks.toml "$@"
+    # --exit-code 2 sets a leak apart from a CLI or config error (1, 126, ...), where nothing may have been scanned.
+    gitleaks git --redact --verbose --no-banner --exit-code 2 "$@" .
+    rc=$?
+    case $rc in
       0) ;;
-      2) status=1 ;;
-      *) echo "pre-push: gitleaks could not run, local secret scan skipped (CI still scans)" >&2 ;;
+      2) found=1 ;;
+      *)
+        status=1
+        echo "pre-push: gitleaks failed (exit $rc), local secret scan did not complete; fix gitleaks/.gitleaks.toml or use git push --no-verify" >&2
+        ;;
     esac
   fi
 done <<EOF
 $refs
 EOF
-if [ $status -ne 0 ]; then
+if [ $found -ne 0 ]; then
   echo "pre-push: push blocked, a pushed commit holds personal data or a secret (listed above); amend it, or git push --no-verify to skip this check (CI scans too)" >&2
-  exit 1
+  status=1
 fi
-exit 0
+exit $status

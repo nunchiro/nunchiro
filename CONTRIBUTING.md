@@ -40,7 +40,8 @@ review time is the limit: a small pull request with a clear reason gets in faste
 - **Keep files within their size limits** (`scripts/file-size-ratchet.sh`) and do not raise a ratchet baseline to make
   a check pass. `git config core.hooksPath .githooks` runs the CI ratchets against the newest main before each push (they only
   warn), and scans the commits being pushed for personal data (a personal path such as `/Users/<name>`, a personal email
-  address) and, when gitleaks is installed, for secrets; a hit blocks the push, because a pushed commit is public at once.
+  address) and, when gitleaks is installed, for secrets; a hit or a failed gitleaks run blocks the push, because a pushed
+  commit is public at once.
   `scripts/check-personal-data.sh` explains its rules; `git push --no-verify` skips the hook and CI scans the same.
 
 ## What happens next

@@ -537,7 +537,7 @@ pub(crate) fn save_rows(
         serde_json::to_writer_pretty(file, &rows).map_err(std::io::Error::from)
     })? {
         Ok(()) => Ok(()),
-        Err(bytes) => Err(over_limit(&path, bytes, SESSIONS_READ_MAX)),
+        Err(bytes) => over_limit(&path, bytes, SESSIONS_READ_MAX),
     }
 }
 /// Ticket 421 round 3: `path` opened for reading only when it is a regular file, judged on the open handle. The open is
@@ -584,13 +584,16 @@ pub(crate) fn read_settings(path: &Path) -> std::io::Result<Vec<u8>> {
 /// `atomic_write` of a file its readers read with the cap `max`: a write over it is refused and the file stays as it was.
 pub(crate) fn write_capped(path: &Path, bytes: &[u8], max: u64) -> Result<(), String> {
     if bytes.len() as u64 > max {
-        return Err(over_limit(path, bytes.len() as u64, max));
+        return over_limit(path, bytes.len() as u64, max);
     }
     atomic_write(path, bytes)
 }
-fn over_limit(path: &Path, bytes: u64, max: u64) -> String {
+// Returns the Err itself: the window's refusal scan (web/tests/core-reasons.ts) reads only literals handed to `Err(`.
+fn over_limit<T>(path: &Path, bytes: u64, max: u64) -> Result<T, String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    format!("{name} would be {bytes} bytes, over its {max}-byte limit; nothing was written")
+    Err(format!(
+        "{name} would be {bytes} bytes, over its {max}-byte limit; nothing was written"
+    ))
 }
 /// All of `file` when it holds at most `max` bytes; a longer one is an error, never a cut the caller cannot see.
 pub(crate) fn read_capped(file: fs::File, max: u64) -> std::io::Result<Vec<u8>> {

@@ -249,6 +249,7 @@ export const ko = {
   'lead.newConvNoContinue': '이 에이전트는 이전 대화를 이어 갈 수 없어, 새 대화를 열면 이 대화를 잃습니다.',
   'lead.newConvUndoStale': '새 대화를 연 뒤 이 자리가 바뀌어 아무것도 되돌리지 않았습니다. 두 대화 모두 기록에 있습니다.',
   'lead.newConvUndoKept': '{error}. 아무것도 삭제하지 않았습니다: 두 대화 모두 기록에 있습니다.',
+  'lead.freshAgentStuck': '{name}이(가) 멈췄습니다. 에이전트 프로세스가 진행되지 않아 미완료 내용을 쓸 수 없습니다. 아직 열려 있으며 새 대화는 시작되지 않았습니다.',
 };
 export const ja = {
   'lead.tag': 'リーダー',
@@ -330,6 +331,7 @@ export const ja = {
   'lead.newConvNoContinue': 'このエージェントは古い会話を続けられないため、新しい会話にするとこの会話は失われます。',
   'lead.newConvUndoStale': '新しい会話を開いた後にこの席が変わったため、何も元に戻されませんでした。両方の会話が履歴にあります。',
   'lead.newConvUndoKept': '{error}。何も削除されていません：両方の会話が履歴にあります。',
+  'lead.freshAgentStuck': '{name} が停滞しています：エージェントのプロセスが進まないため、未完了の内容を書き出せません。開いたままで、新しい会話は始まっていません。',
 };
 export const zhHans = {
   'lead.tag': '负责人',
@@ -411,6 +413,7 @@ export const zhHans = {
   'lead.newConvNoContinue': '此代理无法继续旧对话，因此新建对话会丢失当前对话。',
   'lead.newConvUndoStale': '新对话打开后此岗位有变化，因此没有撤销任何内容。两个对话都在历史中。',
   'lead.newConvUndoKept': '{error}。没有删除任何内容：两个对话都在历史中。',
+  'lead.freshAgentStuck': '{name} 已停滞：其代理进程没有进展，因此无法写出未完成的内容。它仍然开着，也没有开始新对话。',
 };
 export const zhHant = {
   'lead.tag': '負責人',
@@ -492,6 +495,7 @@ export const zhHant = {
   'lead.newConvNoContinue': '此代理無法繼續舊的對話，因此開新對話會失去這一段。',
   'lead.newConvUndoStale': '新對話開啟後此職位已變更，因此沒有復原任何東西。兩段對話都在歷史中。',
   'lead.newConvUndoKept': '{error}。沒有刪除任何東西：兩段對話都在歷史中。',
+  'lead.freshAgentStuck': '{name} 已停滯：其代理處理程序沒有進展，因此無法寫出未完成的內容。它仍開著，也沒有開始新的對話。',
 };
 export const es = {
   'lead.tag': 'Líder',
@@ -573,6 +577,7 @@ export const es = {
   'lead.newConvNoContinue': 'Este agente no puede continuar una conversación anterior, así que una nueva perdería esta.',
   'lead.newConvUndoStale': 'Este puesto cambió desde que se abrió la conversación nueva, así que no se deshizo nada. Las dos conversaciones están en Historial.',
   'lead.newConvUndoKept': '{error}. No se eliminó nada: las dos conversaciones están en Historial.',
+  'lead.freshAgentStuck': '{name} está atascado: el proceso de su agente no avanza, así que no puede escribir lo que queda sin terminar. Sigue abierto y no se inició ninguna conversación nueva.',
 };
 export const fr = {
   'lead.tag': 'Responsable',
@@ -654,6 +659,7 @@ export const fr = {
   'lead.newConvNoContinue': 'Cet agent ne peut pas continuer une ancienne conversation : une nouvelle ferait perdre celle-ci.',
   'lead.newConvUndoStale': 'Ce poste a changé depuis l’ouverture de la nouvelle conversation, rien n’a donc été annulé. Les deux conversations sont dans l’historique.',
   'lead.newConvUndoKept': '{error}. Rien n’a été supprimé : les deux conversations sont dans l’historique.',
+  'lead.freshAgentStuck': '{name} est bloqué : le processus de son agent n’avance pas, il ne peut donc pas écrire ce qui reste inachevé. Il reste ouvert et aucune nouvelle conversation n’a démarré.',
 };
 export const pt = {
   'lead.tag': 'Líder',
@@ -735,4 +741,5 @@ export const pt = {
   'lead.newConvNoContinue': 'Este agente não consegue continuar uma conversa antiga, então uma nova perderia esta.',
   'lead.newConvUndoStale': 'Este posto mudou desde que a nova conversa abriu, então nada foi desfeito. As duas conversas estão no Histórico.',
   'lead.newConvUndoKept': '{error}. Nada foi apagado: as duas conversas estão no Histórico.',
+  'lead.freshAgentStuck': '{name} está sem progresso: o processo do agente dele não avança, então ele não consegue escrever o que ficou inacabado. Ele ainda está aberto e nenhuma conversa nova começou.',
 };

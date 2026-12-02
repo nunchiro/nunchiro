@@ -456,6 +456,8 @@ export const ko = {
   'mw.term.paused': '입력 일시 중지 · 백그라운드 서비스에 다시 연결 중',
   'mw.keys.then': '다음',
   'mw.ss.enterOpens': 'Enter를 누르면 첫 결과를 엽니다',
+  'mw.status.stuck': '멈춤',
+  'mw.stuckTip': '에이전트 프로세스가 멈춰 진행되지 않습니다. 에이전트에게 보낸 메시지는 다시 실행될 때까지 대기합니다. 세션을 닫거나 새 대화를 시작하세요.',
 };
 
 export const ja = {
@@ -606,6 +608,8 @@ export const ja = {
   'mw.term.paused': '入力を一時停止 · バックグラウンドサービスに再接続中',
   'mw.keys.then': "次に",
   'mw.ss.enterOpens': 'Enter で最初の結果を開く',
+  'mw.status.stuck': '停滞',
+  'mw.stuckTip': 'エージェントのプロセスが止まっていて進みません。送ったメッセージは、再び動くまで待機します。セッションを閉じるか、新しい会話を始めてください。',
 };
 
 export const zhHans = {
@@ -756,6 +760,8 @@ export const zhHans = {
   'mw.term.paused': '输入已暂停 · 正在重新连接后台服务',
   'mw.keys.then': '然后',
   'mw.ss.enterOpens': '按 Enter 打开第一个结果',
+  'mw.status.stuck': '停滞',
+  'mw.stuckTip': '代理进程已停止，没有进展。发给它的消息会等到它再次运行。请关闭会话或开始新对话。',
 };
 
 export const zhHant = {
@@ -906,6 +912,8 @@ export const zhHant = {
   'mw.term.paused': '輸入已暫停 · 正在重新連線背景服務',
   'mw.keys.then': '然後',
   'mw.ss.enterOpens': '按 Enter 開啟第一個結果',
+  'mw.status.stuck': '停滯',
+  'mw.stuckTip': '代理處理程序已停止，沒有進展。傳給它的訊息會等到它再次執行。請關閉工作階段或開始新對話。',
 };
 
 export const es = {
@@ -1056,6 +1064,8 @@ export const es = {
   'mw.term.paused': 'Entrada en pausa · reconectando con el servicio en segundo plano',
   'mw.keys.then': 'luego',
   'mw.ss.enterOpens': 'Enter abre el primer resultado',
+  'mw.status.stuck': 'atascada',
+  'mw.stuckTip': 'El proceso del agente está detenido y no avanza. Los mensajes que se le envían esperan hasta que se reanude. Cierra la sesión o inicia una conversación nueva.',
 };
 
 export const fr = {
@@ -1206,6 +1216,8 @@ export const fr = {
   'mw.term.paused': 'Saisie en pause · reconnexion au service d’arrière-plan',
   'mw.keys.then': 'puis',
   'mw.ss.enterOpens': 'Entrée ouvre le premier résultat',
+  'mw.status.stuck': 'bloquée',
+  'mw.stuckTip': 'Le processus de l’agent est arrêté et n’avance pas. Les messages qui lui sont envoyés attendent qu’il redémarre. Fermez la session ou démarrez une nouvelle conversation.',
 };
 
 export const pt = {
@@ -1356,4 +1368,6 @@ export const pt = {
   'mw.term.paused': 'Entrada pausada · reconectando ao serviço em segundo plano',
   'mw.keys.then': 'depois',
   'mw.ss.enterOpens': 'Enter abre o primeiro resultado',
+  'mw.status.stuck': 'sem progresso',
+  'mw.stuckTip': 'O processo do agente está parado e não avança. As mensagens enviadas a ele esperam até que rode de novo. Feche a sessão ou inicie uma nova conversa.',
 };

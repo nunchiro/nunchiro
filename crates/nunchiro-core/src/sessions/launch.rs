@@ -87,6 +87,8 @@ pub struct Launch {
     pub(super) owner: bool,
     /// Ticket 1008 round 2: started from the owner's own terminal (the socket without a session token).
     pub(super) owner_terminal: bool,
+    /// Started by another Mac's owner through its relay (`machine_start`), under that machine's access ceiling.
+    pub(super) machine: Option<crate::machines::MachineAccess>,
     /// Ticket 1002 lane 1: this start carries the Home seat lock whatever its folder: it resumes a locked run, is a side
     /// chat of one, or a locked session starts it (`launch_as`). `prepare` also sets it for a Claude start in Home.
     pub(super) home_lock: bool,
@@ -156,6 +158,11 @@ impl Launch {
     /// effort (`handoff_acp.rs` `spawn_acp`): keep it owner-only.
     pub(crate) fn owner_terminal(mut self) -> Self {
         self.owner_terminal = true;
+        self
+    }
+    /// A start another Mac's owner sent with that machine's access (`machine_start`); `prepare` keeps it under it.
+    pub(crate) fn on_machine(mut self, access: Option<crate::machines::MachineAccess>) -> Self {
+        self.machine = access;
         self
     }
     /// Ticket 322: a login or logout tab the core starts for an account; the window files it on Settings > Accounts.
@@ -432,6 +439,12 @@ impl Launch {
         if self.home_lock && !in_home {
             return Err("a session the chief of staff starts stays in the Home folder".into());
         }
+        if self.home_lock && self.capped().is_some() {
+            return Err(
+                "Home sessions start only on their own Mac unless the machine has Full access"
+                    .into(),
+            );
+        }
         if self.home_lock {
             if self.start.kind != AgentKind::Claude {
                 return Err("a Home seat starts only Claude sessions (they carry its lock)".into());
@@ -480,48 +493,87 @@ impl Launch {
                 .then(|| crate::agent_permission::claude_start_mode(&self.permission))
                 .flatten()
                 .map(String::from);
-        } else if self.owner
-            // An internal Codex session keeps the Ask mode below, also when the owner resumes it.
-            && !(self.no_mcp && self.start.kind == AgentKind::Codex)
-            && let Some(agent) = crate::agent_permission::agent_key(self.start.kind)
-        {
-            let stored = self
-                .settings
-                .features
-                .get(crate::agent_permission::FEATURE_KEY);
-            let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
-            // Owner starts only, as with the stored permission: an approved argument may be a skip flag, which a session
-            // caller's child must not reach (`reaches_skip`), and a side chat stays read-only.
-            if !side && let Some(command) = &self.command {
-                self.approved_args = command.args().to_vec();
-            }
-            let choice = crate::agent_permission::stored_choice(stored, agent);
-            let user = [&self.approved_args[..], &self.start.args[..]].concat();
-            let resumed = self
-                .ran_mode
-                .as_deref()
-                .filter(|_| self.start.kind == AgentKind::Claude && !side)
-                .and_then(|ran| {
-                    crate::agent_permission::claude_resume_args(ran, choice, &user, limits)
-                });
-            self.permission = resumed.unwrap_or_else(|| {
-                crate::agent_permission::launch_args(self.start.kind, choice, &user, side, limits)
-            });
-            if self.start.kind == AgentKind::Codex && !side {
-                self.ran_mode =
-                    crate::agent_permission::codex_mode(choice, &user).map(String::from);
-            }
-            // Look 1117 v9 N-S3-3: a new Claude start names its mode before the first footer (a trust question, then a
-            // turn, can hide it for the whole first turn).
-            if self.start.kind == AgentKind::Claude && !side && self.ran_mode.is_none() {
-                self.ran_mode =
-                    crate::agent_permission::claude_start_mode(&self.permission).map(String::from);
-            }
+        } else if self.owner || self.machine.is_some() {
+            self.apply_permission(limits)?;
         }
         self.settle_no_mcp();
         self.read_codex_sandbox();
         self.ask_codex()?;
         Ok(self)
+    }
+    /// The permission of an owner's start (ticket 362), or of a start another Mac's owner sent (`machine_start`): the
+    /// stored choice at Full access, else capped by the machine's access (`agent_permission::capped_args`). Approved
+    /// command arguments go to the owner's starts only (the relay is that Mac's owner); a forwarded agent never gets them.
+    fn apply_permission(
+        &mut self,
+        limits: crate::agent_permission::ClaudeLimits,
+    ) -> Result<(), String> {
+        let Some(agent) = crate::agent_permission::agent_key(self.start.kind) else {
+            return Ok(());
+        };
+        // An internal Codex session keeps the Ask mode `settle_no_mcp` gives, also when the owner resumes it; a capped
+        // machine's start is capped all the same.
+        if self.no_mcp && self.start.kind == AgentKind::Codex && self.capped().is_none() {
+            return Ok(());
+        }
+        let stored = self
+            .settings
+            .features
+            .get(crate::agent_permission::FEATURE_KEY);
+        let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
+        // Owner starts only, as with the stored permission: an approved argument may be a skip flag, which a session
+        // caller's child must not reach (`reaches_skip`), and a side chat stays read-only.
+        if !side
+            && (self.owner || (self.machine.is_some() && self.owner_terminal))
+            && let Some(command) = &self.command
+        {
+            self.approved_args = command.args().to_vec();
+        }
+        let choice = crate::agent_permission::stored_choice(stored, agent);
+        let user = [&self.approved_args[..], &self.start.args[..]].concat();
+        if let Some(access) = self.capped() {
+            self.permission = crate::agent_permission::capped_args(
+                self.start.kind,
+                access,
+                choice,
+                &user,
+                limits,
+            )?;
+            self.ran_mode = match self.start.kind {
+                AgentKind::Codex => crate::agent_permission::codex_mode(
+                    crate::agent_permission::capped_choice(access, choice),
+                    &[],
+                ),
+                _ => crate::agent_permission::claude_start_mode(&self.permission),
+            }
+            .map(String::from);
+            return Ok(());
+        }
+        let resumed = self
+            .ran_mode
+            .as_deref()
+            .filter(|_| self.start.kind == AgentKind::Claude && !side)
+            .and_then(|ran| {
+                crate::agent_permission::claude_resume_args(ran, choice, &user, limits)
+            });
+        self.permission = resumed.unwrap_or_else(|| {
+            crate::agent_permission::launch_args(self.start.kind, choice, &user, side, limits)
+        });
+        if self.start.kind == AgentKind::Codex && !side {
+            self.ran_mode = crate::agent_permission::codex_mode(choice, &user).map(String::from);
+        }
+        // Look 1117 v9 N-S3-3: a new Claude start names its mode before the first footer (a trust question, then a
+        // turn, can hide it for the whole first turn).
+        if self.start.kind == AgentKind::Claude && !side && self.ran_mode.is_none() {
+            self.ran_mode =
+                crate::agent_permission::claude_start_mode(&self.permission).map(String::from);
+        }
+        Ok(())
+    }
+    /// The machine's access when it is below Full access: then the cap applies.
+    fn capped(&self) -> Option<crate::machines::MachineAccess> {
+        self.machine
+            .filter(|a| *a != crate::machines::MachineAccess::FullAccess)
     }
     /// A side chat outside Home and every launch that asked start with no MCP server of the owner's (review findings
     /// #88, #160). A Home seat's lock decides its own: the deny list and its hook (owner decision E1).

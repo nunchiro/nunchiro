@@ -319,3 +319,113 @@ p.machine-probe {
   flex: 1 1 260px;
   min-width: 0;
 }
+
+/* Phase 3 PR 3: the access pill (shield below Full access, alert at it), the row's folder count and the This Mac row. */
+.machine-access {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-12);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.machine-access[data-access='full-access'] {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+
+.machine-count {
+  font-size: var(--fs-12);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.machine-local {
+  cursor: default;
+}
+
+.machine-local .machine-line {
+  display: block;
+  line-height: 30px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.machines-page .machine-btn.primary {
+  background: var(--select-bg);
+  color: var(--select-text);
+}
+
+.machine-more {
+  margin-top: var(--sp-8);
+}
+
+.machine-access-row,
+.machine-confirm,
+.machine-folders-sec,
+.machine-setfail {
+  margin: var(--sp-8) 0 0;
+}
+
+.machine-setfail {
+  color: var(--error);
+}
+
+.machine-folders-sec > b {
+  display: block;
+  font-size: var(--fs-13);
+}
+
+.machine-folder-list {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+}
+
+.machine-folders {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.machine-folder {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.machine-folder input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The pair steps: the current one in the text colour, the others muted. */
+.machine-steps {
+  display: flex;
+  gap: 12px;
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+
+.machine-steps [aria-current='step'] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.machine-step {
+  margin: 6px 0;
+}
+
+.machine-paired {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}

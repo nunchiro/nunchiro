@@ -592,6 +592,21 @@ pub enum Request {
     ForgetMachine {
         alias: String,
     },
+    /// The owner's access ceiling and project folders for a listed machine; an omitted field keeps its value and
+    /// `projects` replaces the map whole. Applies from the machine's next start.
+    MachineSet {
+        alias: String,
+        #[serde(default)]
+        access: Option<crate::machines::MachineAccess>,
+        #[serde(default)]
+        projects: Option<std::collections::BTreeMap<PathBuf, PathBuf>>,
+    },
+    /// Made by this core only (`remote_authorize`): the owner's start on another machine with that machine's access,
+    /// which the other Mac's core enforces. An older core fails to read it, so a start never goes there uncapped.
+    MachineStart {
+        access: crate::machines::MachineAccess,
+        start: Box<Request>,
+    },
     MachineDetails {
         alias: Option<String>,
     },

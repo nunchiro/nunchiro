@@ -4,6 +4,8 @@ import { Icon, type IconName } from '../../icons/Icon';
 
 const STROKE: Record<string, string[]> = {
   shield: ['M8 1.5l5 2v4c0 3.2-2.1 5.8-5 7-2.9-1.2-5-3.8-5-7v-4z', 'M5.8 8l1.6 1.6 3-3.2'],
+  // Phase 3 PR 3: a machine at Full access (drawn for Nunchiro: a warning triangle).
+  alert: ['M8 2l6.5 11.5h-13z', 'M8 6.5v3M8 11.5h.01'],
   paint: ['M10.5 2.5l3 3-6 6H4.5v-3z', 'M4.5 11.5c-1 0-2 .8-2 2h2'],
   bell: ['M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3z', 'M6.5 14h3'],
   keyboard: ['M3 4h10a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 13 12H3a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 3 4z', 'M4 6.5h.01M6.5 6.5h.01M9 6.5h.01M11.5 6.5h.01M5 9.5h6'],

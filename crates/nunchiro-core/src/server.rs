@@ -573,6 +573,7 @@ pub(crate) fn remote_from_owner(
             | Request::AccountSignInState { .. }
             | Request::AddMachine { .. }
             | Request::ForgetMachine { .. }
+            | Request::MachineSet { .. }
             | Request::MachineDetails { .. }
             | Request::MachineAliases // v25f: reads this Mac's ~/.ssh
             | Request::MachineProbe { .. }
@@ -633,12 +634,26 @@ pub(crate) fn remote_from_owner(
     crate::machines::dispatch(sessions, home, true, token, machine, request, stopping)
 }
 
+/// The owner's wrapped starts: another Mac's `machine_start` (its access) and `agent start --anyway` (past a
+/// memory-pressure hold); never a session's.
+fn unwrap_start(
+    request: Request,
+    owner: bool,
+) -> Result<(Request, bool, Option<crate::machines::MachineAccess>), String> {
+    let (request, machine) = crate::machines::unwrap_machine_start(request, owner)?;
+    let (request, anyway) = crate::pressure::unwrap_anyway(request, owner)?;
+    Ok((request, anyway, machine))
+}
+
 /// A new seat's start over the socket, past its memory check: the owner's (`caller` none) or a session's, which is
-/// checked again by its token at the start.
+/// checked again by its token at the start. `machine`: another Mac's owner sent it under that machine's access.
 fn start_seat(
     registry: &Mutex<Sessions>,
     stopping: &AtomicBool,
-    caller: Option<&crate::grants::Caller>,
+    (caller, machine): (
+        Option<&crate::grants::Caller>,
+        Option<crate::machines::MachineAccess>,
+    ),
     token: &str,
     session: &StartSession,
     folder: Option<std::path::PathBuf>,
@@ -651,7 +666,7 @@ fn start_seat(
         .with_folder(folder.clone())
         .with_env(start_env)?;
     if caller.is_none() {
-        launch = launch.owner_terminal(); // ticket 1008 round 2
+        launch = launch.owner_terminal().on_machine(machine); // ticket 1008 round 2
     }
     // v2-5b: the owner's Start of a missing agent still opens a tab, with its card.
     let mut launch = match (launch.prepare(), caller) {
@@ -732,7 +747,7 @@ fn hold_session_start(
             Done::Released | Done::Anyway => start_seat(
                 registry,
                 stopping,
-                Some(&caller),
+                (Some(&caller), None),
                 &token,
                 &session,
                 folder,
@@ -836,7 +851,7 @@ fn connection(
             presented = Some(env.token.clone());
         }
         // `agent start --anyway`: the owner's start past a memory-pressure hold; never a session's.
-        let (request, anyway) = crate::pressure::unwrap_anyway(env.request, owner)?;
+        let (request, anyway, machine) = unwrap_start(env.request, owner)?;
         env.request = request;
         if let Request::WindowAuth = env.request {
             // Ticket 1002 (Fable lane 2 review M1): the window's token (which answers Outbox cards) goes to the app only.
@@ -1485,7 +1500,7 @@ fn connection(
             let reply = start_seat(
                 registry,
                 stopping,
-                caller.as_ref(),
+                (caller.as_ref(), machine),
                 &env.token,
                 &session,
                 folder,

@@ -36,6 +36,7 @@ import { acpNewDefaults, AGENTS_OFF, agentOff, leadAgent } from './settings/agen
 import { likeNew } from './likeNew';
 import './tree/newtab.css';
 import './search/search.css'; // Q7 point 1: the place choice is the Search scope toggle (.sscopes)
+import { accessOf } from './settings/machines/MachineRow';
 
 /** Any widget asks the window for these (AGENTS and the tree are rendered outside App's props). */
 export const NEW_EVENT = 'nunchiro:session.new';
@@ -157,6 +158,9 @@ function where(a: HTMLElement | null) {
 }
 
 /** The projects whose last new session started in a new worktree: the popover opens there on New worktree. */
+/** A paired machine as `machine_status` lists it (access and folders are absent from an older core). */
+type RunOn = { machine: string; channel?: { state: string } | null; access?: 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access'; projects?: Record<string, string> };
+
 const IN_WORKTREE = defineSetting<string[]>('newtab.in_worktree', [], (v) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? v.slice(-200) : undefined));
 
 export function NewSession({ core, ordered, current, project, machine, prefer, go, worktree, soleProject, home, bindings, onStarted, onNote, onClose, onReopen, onWorktree }: { worktree?: { path: string; name: string }; home?: string; onWorktree?: (path: string) => void; core: CoreClient; ordered: Session[]; current: Session | null; project?: string; machine?: string; prefer?: AgentKind; go?: boolean; soleProject?: string; bindings?: Bindings; onStarted: (s: Session, background?: boolean) => void; onNote?: (note: Note) => void; onClose: () => void; onReopen?: () => void }) {
@@ -170,6 +174,10 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
   const [card] = useState(takePendingStart);
   // Ticket 469: `projects` comes from sessions only; with none, the tree's one project (added, no session yet) is the folder.
   const [folder, setFolder] = useState(project ?? card?.project ?? current?.project ?? projects[0] ?? soleProject ?? '');
+  // Phase 3 PR 3: Run on: This Mac (empty) or a paired machine; `local` is the folder This Mac goes back to.
+  const [on, setOn] = useState(machine ?? '');
+  const [local, setLocal] = useState(machine ? (card?.project ?? current?.project ?? projects[0] ?? soleProject ?? '') : folder);
+  const [hosts, setHosts] = useState<RunOn[]>([]);
   const [query, setQuery] = useState('');
   const [at, setAt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -209,7 +217,19 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
       (r) => setAcp(r.acp.filter((x) => x.acp && x.state === 'approved')),
       () => setAcp([]),
     );
+    core.request({ op: 'machine_status' }).then(
+      (r) => setHosts((r as { machines: RunOn[] }).machines),
+      () => setHosts([]),
+    );
   }, [core]);
+  // A machine starts in the current project's bound folder there; with none, the folder row asks for one (a typed `/` path).
+  const runOn = (alias: string) => {
+    if (alias === on) return;
+    if (!on) setLocal(folder);
+    setOn(alias);
+    setFolder(alias ? (hosts.find((h) => h.machine === alias)?.projects?.[on ? local : folder] ?? '') : local);
+    setError('');
+  };
   // Files of the folder: its top level, read through a session that runs there. ponytail: one level, no walk; deeper
   // files are the Search panel's (files_search). A folder with no session has no root to read through: no file rows.
   const rootSession = ordered.find((s) => s.project === path && s.state === 'running' && !isAccountTab(s))?.id ?? ordered.find((s) => s.project === path && !isAccountTab(s))?.id;
@@ -259,7 +279,7 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
     setFolder(dir);
     setQuery('');
     setError('');
-    if (machine) return; // a folder on the machine: this Mac's tree has nothing to add
+    if (on) return; // a folder on the machine: this Mac's tree has nothing to add
     core.treeEdit({ op: 'add', project: dir, added: true }).then(
       (tree) => window.dispatchEvent(new CustomEvent(TREE_SET, { detail: tree })),
       (e) => (setFolder((now) => (now === dir ? before : now)), setError(t('err.note.notAdded', { error: plainError(t, e) })), setDetails(rawError(e))),
@@ -296,23 +316,23 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
     setHeld(null);
     try {
       // Ticket 980: on a machine the remote core starts it with its own accounts, model and effort (this Mac's do not apply there).
-      const like = machine ? { model: null, effort: null } : kind === 'acp' && opts.acp ? acpLike(opts.acp) : kind === 'claude' || kind === 'codex' ? likeNew(current, ordered, kind, path) : { model: null, effort: null };
-      const account = machine ? null : opts.account !== undefined ? opts.account : kind === 'claude' || kind === 'codex' ? lastAccount(ordered, kind, path, accounts) : null;
+      const like = on ? { model: null, effort: null } : kind === 'acp' && opts.acp ? acpLike(opts.acp) : kind === 'claude' || kind === 'codex' ? likeNew(current, ordered, kind, path) : { model: null, effort: null };
+      const account = on ? null : opts.account !== undefined ? opts.account : kind === 'claude' || kind === 'codex' ? lastAccount(ordered, kind, path, accounts) : null;
       const session = { kind, project: path, ...like, resume: null, ...(account ? { account } : {}), ...(opts.acp ? { args: [opts.acp] } : {}) };
       // Only a place picked in this opening is remembered: a default (above) never changes it.
       if (canWorktree && kind !== 'shell' && picked && place !== 'given' && inWorktree.includes(path) !== (place === 'worktree')) setInWorktree(place === 'worktree' ? [...inWorktree, path] : inWorktree.filter((p) => p !== path));
-      const wt = place === 'worktree' && canWorktree ? await newWorktree(path) : place === 'given' && given && !machine ? given.path : kind === 'shell' && place === 'here' && !machine ? shellIn(current, path) : null;
+      const wt = place === 'worktree' && canWorktree ? await newWorktree(path) : place === 'given' && given && !on ? given.path : kind === 'shell' && place === 'here' && !on ? shellIn(current, path) : null;
       if (place === 'worktree' && canWorktree && !wt) return setBusy(false);
       // A start held for low memory waits and starts by itself (this Mac's hold), unless the card's words wait for it here.
-      const request = startOp({ op: 'start', session, ...(wt ? { folder: wt } : {}) }, opts.anyway, !card && !machine);
-      const reply = (await core.request(machine ? { op: 'remote', machine, request } : request)) as { session?: Session };
+      const request = startOp({ op: 'start', session, ...(wt ? { folder: wt } : {}) }, opts.anyway, !card && !on);
+      const reply = (await core.request(on ? { op: 'remote', machine: on, request } : request)) as { session?: Session };
       // The remote core's row does not name its machine; the tab and the tree know it by this.
-      finish(reply.session && machine ? { ...reply.session, machine } : reply.session);
+      finish(reply.session && on ? { ...reply.session, machine: on } : reply.session);
     } catch (e) {
       const m = rawError(e);
       if (m.startsWith(FILE_ACCESS)) setError(m); // F15: said with the permission steps below
       // Held for low memory: the plain line and Start anyway (this Mac's hold only; another machine's core says its own).
-      else if (isHeld(m) && !machine) {
+      else if (isHeld(m) && !on) {
         const line = plainError(t, m);
         setError(line);
         setDetails(m);
@@ -352,7 +372,7 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
   const has = (...x: (string | undefined)[]) => !q || x.some((v) => v?.toLowerCase().includes(q));
   const team = useTeam(core, true);
   // Home is no git folder: it has no worktree to start in (look 1117 v3).
-  const canWorktree = !!path && !machine && path !== (home || team.home);
+  const canWorktree = !!path && !on && path !== (home || team.home);
   const entries = useMemo(() => {
     const out: Entry[] = [];
     const name = sessionName;
@@ -391,9 +411,9 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
     }
     // Owner 11-17: the leader is offered where agents are started, while this place has none (the palette and the project menu
     // were the only ways in). It opens the same Add a leader dialog.
-    if (path && !machine && path !== team.home && !leadOf(team, path)) act({ id: 'lead', name: t('lead.newtab'), detail: t('lead.newtabHint'), wrap: true, icon: <Icon name="people" size={14} />, run: () => (onClose(), askLeader(path)) });
+    if (path && !on && path !== team.home && !leadOf(team, path)) act({ id: 'lead', name: t('lead.newtab'), detail: t('lead.newtabHint'), wrap: true, icon: <Icon name="people" size={14} />, run: () => (onClose(), askLeader(path)) });
     // Ticket 1096: with a lead, a fresh conversation for it (the palette's and the project menu's lead.fresh).
-    if (path && !machine && leadOf(team, path === team.home ? '' : path)) act({ id: 'lead-fresh', name: t('lead.fresh'), detail: t('lead.freshHint'), wrap: true, icon: <Icon name="people" size={14} />, run: () => (onClose(), askFresh(team, path)) });
+    if (path && !on && leadOf(team, path === team.home ? '' : path)) act({ id: 'lead-fresh', name: t('lead.fresh'), detail: t('lead.freshHint'), wrap: true, icon: <Icon name="people" size={14} />, run: () => (onClose(), askFresh(team, path)) });
     for (const r of acp) act({ id: `acp:${r.name}`, name: r.label, tag: t('newtab.acp'), icon: <AgentLogo kind="acp" name={r.label} />, run: () => start('acp', { acp: r.name }) });
     // ticket 299: the closed tabs of this window; with none, the row says so and does nothing (look 1117 v12 C-V13: on the row, not only in a tooltip).
     act({ id: 'reopen', name: t('reopen.cmd'), icon: <Icon name="clock" size={14} />, keyId: 'tab.reopen', disabled: closed.length ? undefined : t('reopen.none'), detail: closed.length ? undefined : t('reopen.none'), wrap: true, run: () => (onClose(), onReopen?.()) });
@@ -431,7 +451,7 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, ordered, current, accounts, acp, files, path, projects.join('\n'), t, busy, closed.length, defaultAgent, agentsOff, prefer, place, team, machine]);
+  }, [q, ordered, current, accounts, acp, files, path, projects.join('\n'), t, busy, closed.length, defaultAgent, agentsOff, prefer, place, team, on]);
 
   const sel = entries.length ? Math.min(at, entries.length - 1) : -1;
   useEffect(() => void root.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' }), [sel, entries.length]);
@@ -505,10 +525,28 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
       {path ? (
         <div className="nt-in" title={path}>
           {/* look 1117: the Home folder is "Home", as in the tree and the header, not its folder name */}
-          {machine ? t('newtab.inOn', { name: basename(path), machine }) : t('newtab.in', { name: home && path === home ? t('assistants.title') : basename(path) })}
+          {on ? t('newtab.inOn', { name: basename(path), machine: on }) : t('newtab.in', { name: home && path === home ? t('assistants.title') : basename(path) })}
         </div>
       ) : (
         <div className="nt-in">{t('newtab.pickFolder')}</div>
+      )}
+      {(hosts.length > 0 || on) && (
+        <label className="nt-runon">
+          <span>{t('machinesAccess.runOn')}</span>
+          <select className="sinp" value={on} disabled={busy} onChange={(e) => runOn(e.target.value)}>
+            <option value="">{t('machinesAccess.thisMac')}</option>
+            {on && !hosts.some((h) => h.machine === on) && <option value={on}>{on}</option>}
+            {hosts.map((h) => {
+              const level = t(`machinesAccess.level.${accessOf(h)}`);
+              const up = h.channel?.state === 'up';
+              return (
+                <option key={h.machine} value={h.machine} disabled={!up && h.machine !== on}>
+                  {t(up ? 'machinesAccess.option' : 'machinesAccess.optionDown', { alias: h.machine, level })}
+                </option>
+              );
+            })}
+          </select>
+        </label>
       )}
       {canWorktree && (
         <div className="sscopes nt-place" role="radiogroup" aria-label={t('newtab.place')}>

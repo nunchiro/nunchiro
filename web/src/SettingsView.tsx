@@ -84,7 +84,7 @@ const BUILTIN_VIEWS: Record<string, (c: PageContext) => ReactNode> = {
   },
   usage: ({ t, core }) => <UsagePage t={t} core={core} />,
   git: ({ core, t, settings }) => <GitPage core={core} t={t} bindings={settings.bindings} />,
-  machines: ({ core, t, toast, closeSettings }) => <MachinesPage core={core} t={t} toast={toast} closeSettings={closeSettings} />,
+  machines: ({ core, t, toast, closeSettings, projects, reveal }) => <MachinesPage core={core} t={t} toast={toast} closeSettings={closeSettings} projects={projects} reveal={reveal} />,
   browser: ({ core, t }) => <BrowserAccessPage core={core} t={t} />,
   libraries: ({ t, core }) => <LibsPage t={t} core={core} />,
   history: ({ core, t }) => <LifetimeSection core={core} t={t} part="history" />,

@@ -2319,6 +2319,8 @@ fn restart_reports_when_a_stopped_core_does_not_answer_stop() {
         }
     }
     let _resume = Resume(&pid);
+    // A run killed here leaves a core that cannot answer: the test homes' watcher sends it CONT first (home.rs).
+    fs::write(h.home.join("stopped-core.pid"), &pid).unwrap();
     assert!(
         Command::new("/bin/kill")
             .args(["-STOP", &pid])

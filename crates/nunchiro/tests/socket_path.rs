@@ -85,3 +85,22 @@ fn watcher_removes_a_long_homes_holder_socket_from_the_shared_folder() {
     assert!(!left, "the holder socket stays: {}", socket.display());
     fs::remove_dir_all(base).unwrap();
 }
+
+#[test]
+fn watcher_resumes_a_core_its_test_stopped() {
+    let base = home::short("reap-stop");
+    let mut core = Command::new("sleep").arg("60").spawn().unwrap();
+    let pid = core.id().to_string();
+    fs::write(base.join("stopped-core.pid"), &pid).unwrap();
+    let kill = Command::new("/bin/kill").args(["-STOP", &pid]).status();
+    reap(&base, &base);
+    let state = Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", &pid])
+        .output();
+    core.kill().unwrap();
+    core.wait().unwrap();
+    assert!(kill.unwrap().success());
+    let state = String::from_utf8(state.unwrap().stdout).unwrap();
+    assert!(!state.contains('T'), "still stopped: {state:?}");
+    fs::remove_dir_all(base).unwrap();
+}

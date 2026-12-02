@@ -70,7 +70,8 @@ pub fn short(tag: &str) -> PathBuf {
 /// A core that still answers then is one the signal never reached: a test's `serve restart` (or any CLI call on a
 /// home with no core) starts it detached, in a session of its own, and while it lives its holders stay attached and
 /// do not end by that rule. The watcher asks it to stop first, through its own home (`serve stop` ends its sessions
-/// and never starts a core).
+/// and never starts a core). A core its test stopped gets CONT first, by the PID that test left in
+/// `<home>/stopped-core.pid`.
 fn reap_holders_after_exit(home: &Path) {
     static LIST: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     let list = LIST.get_or_init(|| {
@@ -115,6 +116,9 @@ tmp=/tmp/nunchiro-$(id -u)
 sha12() { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi | cut -c1-12; }
 while IFS= read -r h; do
   [ -L "$h" ] && continue
+  # A core its own test stopped (SIGSTOP) cannot answer `serve stop`: that test left the core's PID here.
+  p=$(cat "$h/stopped-core.pid" 2>/dev/null)
+  case $p in '' | *[!0-9]*) ;; *) kill -CONT "$p" 2>/dev/null ;; esac
   [ -S "$h/core.sock" ] && [ -x "$3" ] && env -u NUNCHIRO_TOKEN -u NUNCHIRO_SESSION -u NUNCHIRO_MACHINE NUNCHIRO_HOME="$h" "$3" serve stop >/dev/null 2>&1
   [ -L "$h/holders" ] || rm -f "$h"/holders/*.sock
   # A home too long for a socket in it: the holders' other place, named by the home's hash (holder/mod.rs

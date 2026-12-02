@@ -38,7 +38,7 @@ import { renameAccount } from './rename';
 import { AGENTS_OFF } from '../agents/newDefaults';
 import { useFeatureSetting } from '../useFeatureSetting';
 import { AgentCommandRow } from './command';
-import { UpdateRow } from './updateRow';
+import { AntigravityRuntimeRow, UpdateRow } from './updateRow';
 import { UpdateAll, UpdateMark } from './updates';
 import { joinWords } from '../agents/words';
 import { checkOnOpen, checkOwn, ownLogin, sessionEnded, useOwnChecks, withOwnChecks } from './ownCheck';
@@ -842,7 +842,8 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
           <div className="prv-exp prv-body">
             <Block title={t('providersPage.login')}>
               {login}
-              {!form && <AcpLogin t={t} core={core} row={r} />}
+              {r.name === PINNED_ACP && <AntigravityRuntimeRow t={t} core={core} acpRow={r} onChanged={readAgents} />}
+              {!form && <AcpLogin t={t} core={core} row={r} onSignedIn={recheckRows} />}
               {!form && tryable && <AcpTry t={t} core={core} name={r.name} label={r.label} turn={turns[r.name]} onDone={() => void readAgents().catch(() => {})} />}
               <span className="prv-calm">{t('providersPage.calm')}</span>
             </Block>

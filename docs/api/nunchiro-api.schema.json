@@ -767,6 +767,15 @@
             }
           ]
         },
+        "size_bytes": {
+          "description": "Pinned download size in bytes for a managed runtime row; absent for CLI rows.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "tool": {
           "$ref": "#/$defs/Tool"
         }
@@ -788,6 +797,15 @@
             "null"
           ]
         },
+        "done_bytes": {
+          "description": "Bytes downloaded so far (managed runtime install only).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "phase": {
           "$ref": "#/$defs/AgentUpdatePhase"
         },
@@ -804,6 +822,15 @@
         "text": {
           "description": "The last line the updater printed, sampled; installers report no percent.",
           "type": "string"
+        },
+        "total_bytes": {
+          "description": "Expected total bytes (managed runtime install only).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -18708,7 +18735,8 @@
         "aider",
         "cursor",
         "grok",
-        "antigravity"
+        "antigravity",
+        "antigravity_runtime"
       ],
       "type": "string"
     },

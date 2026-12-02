@@ -4,6 +4,7 @@
 //! is answered allow once or reject once only; the chat comes from `session/update`.
 pub(crate) mod add;
 mod antigravity;
+pub(crate) mod antigravity_runtime;
 mod client;
 pub mod config;
 pub mod probe;
@@ -140,8 +141,14 @@ pub(crate) fn reported(home: &Path, agent: &str) -> (Vec<AcpModel>, Vec<AcpModel
     let of = |file| remembered(home, file).remove(agent).unwrap_or_default();
     (of(MODELS_FILE), of(EFFORTS_FILE))
 }
-/// An empty list forgets the agent: one that stopped reporting models has no 모델 section. The registry lock serialises writers.
+/// Serialises `acp-models.json` and `acp-efforts.json` writers (sessions on the registry lock, sign-ins off it).
+static REMEMBER_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// An empty list forgets the agent: one that stopped reporting models has no 모델 section.
 fn remember(home: &Path, file: &str, agent: &str, models: &[AcpModel]) {
+    let Ok(_write) = REMEMBER_WRITE.lock() else {
+        return;
+    };
     let mut all = remembered(home, file);
     if all.get(agent).map_or(&[][..], Vec::as_slice) == models {
         return;
@@ -159,6 +166,21 @@ fn remember(home: &Path, file: &str, agent: &str, models: &[AcpModel]) {
     if let Err(error) = written {
         eprintln!("acp models of {agent} not remembered: {error}");
     }
+}
+
+/// Extracts and persists the `model` and `thought_level` options from an ACP `configOptions` array.
+fn remember_options(
+    home: &Path,
+    agent: &str,
+    options: &Value,
+) -> (Option<ModelOption>, Option<ModelOption>) {
+    let models = select_option(options, "model");
+    let efforts = select_option(options, "thought_level");
+    for (file, option) in [(MODELS_FILE, &models), (EFFORTS_FILE, &efforts)] {
+        let list = option.as_ref().map_or(&[][..], |o| &o.models[..]);
+        remember(home, file, agent, list);
+    }
+    (models, efforts)
 }
 
 /// One row of Settings > Agents' ACP table.
@@ -347,7 +369,8 @@ pub(crate) fn rows(home: &Path) -> Result<Vec<AcpRow>, String> {
                 // `--version` runs a binary: only the bundled list's own command on the PATH, or an entry a human
                 // approved. A command named by an unapproved or changed `agents.toml` entry is never run for a listing
                 // (the sheet's check, which the user starts, shows its version).
-                let may_run = !listed || row.state == Some(crate::approval::State::Approved);
+                let may_run = (!listed || row.state == Some(crate::approval::State::Approved))
+                    && antigravity_runtime::verify_command(home, &row.command).is_ok();
                 row.version = path
                     .as_deref()
                     .filter(|_| may_run)
@@ -382,7 +405,7 @@ pub(crate) fn setup(
         // ponytail: an empty command means "remove this name", so removing needs no new op in the owner-only allowlists
         // (api.rs, server.rs, sessions.rs, http); give it its own `Request` when those files are next open for this.
         Request::AcpAgentAdd { entry } if entry.command.is_empty() => {
-            add::remove(home, &entry.name)?;
+            add::remove(registry, home, &entry.name)?;
             listing()
         }
         Request::AcpAgentCheck { entry, confirmed } => {
@@ -626,6 +649,7 @@ impl Acp {
             .into_iter()
             .flat_map(|d| std::fs::canonicalize(&d).into_iter().chain([d]))
             .collect();
+        antigravity_runtime::verify_command(home, &entry.command)?;
         let mut env = client::allowed_env(&entry.env);
         if let Some(path) = found(&entry.command) {
             env.extend(antigravity::env(home, entry, &path, None)?);
@@ -956,12 +980,7 @@ impl Acp {
     fn config(&mut self, meta: &mut Session, options: &Value) {
         config_options(meta, options);
         if options.is_array() {
-            self.models = select_option(options, "model");
-            self.efforts = select_option(options, "thought_level");
-            for (file, option) in [(MODELS_FILE, &self.models), (EFFORTS_FILE, &self.efforts)] {
-                let list = option.as_ref().map_or(&[][..], |o| &o.models[..]);
-                remember(&self.home, file, &self.agent, list);
-            }
+            (self.models, self.efforts) = remember_options(&self.home, &self.agent, options);
         }
     }
 

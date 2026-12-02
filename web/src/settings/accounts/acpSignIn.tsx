@@ -2,7 +2,7 @@
 // the agent advertises that. What it reports comes from the core's confined check, and that list holds no env_var method, so
 // nothing here can offer one. Placement of copy, cancel and sign-out is T3 Code's ProviderAuthenticationSection, the control
 // is the mock's segments. A sign-in outlives its row being collapsed, so the state lives here per agent and the row's chip reads it.
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AcpAuthMethod, AcpCheck, AcpRow, AcpSignIn, CoreClient } from '../../api';
 import type { Key } from '../../i18n';
 import { copyText } from '../../terminal/clipboard';
@@ -118,7 +118,7 @@ function what(signedIn: boolean, active: boolean, canLogout: boolean, kind: AcpA
   return kind === 'terminal' ? 'acpLogin.whatTerminal' : 'acpLogin.whatAgent';
 }
 
-export function AcpLogin({ t, core, row }: { t: T; core: CoreClient; row: AcpRow }) {
+export function AcpLogin({ t, core, row, onSignedIn }: { t: T; core: CoreClient; row: AcpRow; onSignedIn?: () => void }) {
   const { check, run, stale } = useLive(row.name);
   const [pick, setPick] = useState('');
   const [copied, setCopied] = useState<boolean | null>(null);
@@ -128,15 +128,22 @@ export function AcpLogin({ t, core, row }: { t: T; core: CoreClient; row: AcpRow
   const [details, setDetails] = useState(''); // ticket 476: the raw reason, under Details
   const [pasted, setPasted] = useState('');
   const usable = row.acp && row.state === 'approved' && !row.refused && !!row.found_path;
+  const active = inProgress(run);
 
   useEffect(() => {
     if (usable) void readCheck(core, row);
     // A new hash is a new command; the rest of `row` changes with every listing.
   }, [core, row.name, row.hash, usable]);
 
+  // Reload the ACP rows once sign-in finishes so discovered models and thinking levels show right away.
+  const wasActive = useRef(false);
+  useEffect(() => {
+    if (wasActive.current && !active && run?.phase === 'signed_in') onSignedIn?.();
+    wasActive.current = active;
+  }, [active, run?.phase, onSignedIn]);
+
   if (!usable) return null;
   const methods = check?.auth_methods ?? [];
-  const active = inProgress(run);
   const signedIn = check?.signed_in === true && !active;
   const signedOut = check?.signed_in === false && !active;
   const showRow = active || (signedIn && (methods.length > 0 || !!check?.can_logout)) || (signedOut && methods.length > 0);

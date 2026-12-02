@@ -33,6 +33,7 @@ impl Harness {
     fn command(settings: Option<&str>, mut command: Command) -> Self {
         home::git_env::scrub(&mut command);
         let home = home::short("agent");
+        home::codex_lists(&home.join("codex-data"), &home); // a Codex seat here takes its first message at once
         if let Some(settings) = settings {
             fs::write(
                 home.join("settings.json"),

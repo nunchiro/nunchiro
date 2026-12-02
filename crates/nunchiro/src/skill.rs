@@ -1,7 +1,9 @@
 //! V2.5-31 (needs 145): `nunchiro skill get <name> [--file <f>] [--full]` prints a guide compiled into this binary:
-//! `orchestration`, or `nunchiro`, the files the short nunchiro skill sends an agent to when a task needs them.
-//! A file of the same name in `<home>/skills/<name>/` replaces the built-in one. That folder is the user's: this
-//! command only reads it, and only the listed names, never through a link, and never more than `MAX_BYTES`.
+//! `orchestration`, `nunchiro` (the files the short nunchiro skill sends an agent to when a task needs them) or `team`
+//! (the files a teammate's short brief sends it to).
+//! `team` and `nunchiro` are built in only: no file replaces them. For `orchestration`, a file of the same name in
+//! `<home>/skills/orchestration/` replaces the built-in one. That folder is the user's: this command only reads it, and
+//! only the listed names, never through a link, and never more than `MAX_BYTES`.
 use std::{fs, io::Read, path::Path};
 
 const MAX_BYTES: u64 = 256 * 1024;
@@ -25,11 +27,18 @@ const ORCHESTRATION: [(&str, &str); 5] = [
     ),
 ];
 /// The nunchiro skill's reference files (plugin/skills/nunchiro/SKILL.md, "More, on demand"); the first is the default.
-const NUNCHIRO: [(&str, &str); 4] = [
+const NUNCHIRO: [(&str, &str); 5] = [
     ("dialogs.md", include_str!("../guides/nunchiro/dialogs.md")),
     ("workers.md", include_str!("../guides/nunchiro/workers.md")),
     ("widgets.md", include_str!("../guides/nunchiro/widgets.md")),
     ("browser.md", include_str!("../guides/nunchiro/browser.md")),
+    ("run.md", include_str!("../guides/nunchiro/run.md")),
+];
+/// What a teammate's short brief sends it to (`team::brief_text`); the first is the default.
+const TEAM: [(&str, &str); 3] = [
+    ("member.md", include_str!("../guides/team/member.md")),
+    ("lead.md", include_str!("../guides/team/lead.md")),
+    ("home.md", include_str!("../guides/team/home.md")),
 ];
 
 pub(crate) fn run(skills: &Path, args: &[String]) -> Result<(), String> {
@@ -39,7 +48,7 @@ pub(crate) fn run(skills: &Path, args: &[String]) -> Result<(), String> {
 
 fn get(skills: &Path, args: &[String]) -> Result<String, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let usage = "usage: nunchiro skill get orchestration|nunchiro [--file NAME] [--full]";
+    let usage = "usage: nunchiro skill get orchestration|nunchiro|team [--file NAME] [--full]";
     let (name, rest) = match args.as_slice() {
         ["get", name, rest @ ..] => (*name, rest),
         _ => return Err(usage.into()),
@@ -47,17 +56,21 @@ fn get(skills: &Path, args: &[String]) -> Result<String, String> {
     let files = match name {
         "orchestration" => &ORCHESTRATION[..],
         "nunchiro" => &NUNCHIRO[..],
+        "team" => &TEAM[..],
         _ => return Err(format!("unknown skill: {name}")),
     };
-    let dir = skills.join(name);
+    // Only `orchestration` holds templates the user edits. A seat follows the others as its brief, so a file another
+    // session could plant never replaces them.
+    let dir = (name == "orchestration").then(|| skills.join(name));
+    let dir = dir.as_deref();
     match rest {
-        [] => file(&dir, files, files[0].0),
-        ["--file", f] => file(&dir, files, f),
+        [] => file(dir, files, files[0].0),
+        ["--file", f] => file(dir, files, f),
         ["--full"] => {
             let mut out = String::new();
             for (f, _) in files {
                 out.push_str(&format!("<!-- file: {f} -->\n"));
-                out.push_str(&file(&dir, files, f)?);
+                out.push_str(&file(dir, files, f)?);
                 if !out.ends_with('\n') {
                     out.push('\n');
                 }
@@ -69,12 +82,15 @@ fn get(skills: &Path, args: &[String]) -> Result<String, String> {
 }
 
 /// The user's copy of `name` when one is there, else the built-in; `name` must be one of the listed files.
-fn file(dir: &Path, files: &[(&str, &str)], name: &str) -> Result<String, String> {
+fn file(dir: Option<&Path>, files: &[(&str, &str)], name: &str) -> Result<String, String> {
     let builtin = files
         .iter()
         .find(|(f, _)| *f == name)
         .map(|(_, body)| *body)
         .ok_or_else(|| format!("unknown file: {name}"))?;
+    let Some(dir) = dir else {
+        return Ok(builtin.into());
+    };
     // The folders on the way must be real folders too, so a linked `skills/` or `skills/<name>/` cannot redirect reads.
     for folder in [dir.parent().unwrap_or(dir), dir] {
         match fs::symlink_metadata(folder) {

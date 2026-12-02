@@ -43,8 +43,11 @@ impl Sessions {
     /// The Codex clause covers only output that arrives between this request's own read (`handle` observes first) and
     /// this check. It does not cover the box-first order: Codex draws its input box, the core reads it, a report is
     /// written, and the start dialog is drawn a moment later.
-    /// shortcut: a report written before a dialog is drawn still goes, to Claude and to a Codex before or after its
-    /// start. Holding every report of a Codex start would cost a light-theme window its colours until the first turn.
+    /// A Codex start that may still ask its folder question (`start_holds`) gets no report for as long as it gets no
+    /// queued send: its window shows Codex's default colours until the start is over.
+    /// shortcut: a report written before a dialog is drawn still goes, to Claude and to a Codex start in a folder its
+    /// config lists. Holding every report of every Codex start would cost a light-theme window its colours until the
+    /// first turn.
     pub(super) fn report_held(&mut self, id: &str, text: &str) -> Result<bool, String> {
         if text.starts_with("\x1b[<") || text.starts_with("\x1b[M") {
             return Ok(false);
@@ -52,6 +55,9 @@ impl Sessions {
         let e = self.entry(id)?;
         if e.agent_ended {
             return Ok(false);
+        }
+        if e.observer.start_holds() {
+            return Ok(true);
         }
         let unread = e.meta.kind == AgentKind::Codex
             && !e.observer.screen.started()

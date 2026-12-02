@@ -225,6 +225,8 @@ export function ComposerWidget({ first, pin, composerHidden, pinned, current, te
     // Ticket 1094: the agent did not take it (its Enter was dropped); the core tries again when the agent is ready.
     if (id && stopped.includes(id)) return t('chat.held.stopped');
     if (id && heldLog.find((r) => r.id === id)?.settle?.startsWith('enter_dropped')) return t('chat.held.retry');
+    // A new Codex seat whose start is not over (the core's `start_held`): no turn runs, the core waits out Codex's own start questions.
+    if ((target as (Session & { start_held?: boolean }) | null)?.start_held) return t('chat.held.starting');
     const ahead = id ? heldLog.findIndex((r) => r.id === id) : -1;
     return ahead > 0 ? t('chat.held.behind', { n: ahead }) : t('chat.held.working');
   };

@@ -247,6 +247,7 @@ impl Sessions {
             home_mode: None,
             permission_mode: None, // CHAT-PERMCHIP
             starting: false,
+            start_held: false,
             at_box: false,
             draft_home: None,
             take_back: false,
@@ -455,6 +456,7 @@ impl Sessions {
             home_mode: None,
             permission_mode: None, // CHAT-PERMCHIP
             starting: false,
+            start_held: false,
             at_box: false,
             draft_home: None,
             take_back: false,
@@ -539,12 +541,17 @@ impl Sessions {
             Some(acp) => acp.ready() && !crate::delivery::blocked(&snapshot.pending),
             None => {
                 let screen = entry.observer.screen.text();
-                crate::delivery::ready(
-                    snapshot.kind,
-                    &snapshot.attention,
-                    &snapshot.pending,
-                    &screen,
-                ) && !dialog_up(&screen, snapshot.kind)
+                // Over once: a later question (a turn's permission prompt) restarts the quiet time, and no hold.
+                entry.observer.unlisted = entry.observer.start_holds();
+                !entry.observer.unlisted
+                    && crate::delivery::ready(
+                        snapshot.kind,
+                        &snapshot.attention,
+                        &snapshot.pending,
+                        &screen,
+                    )
+                    && !dialog_up(&screen, snapshot.kind)
+                    && !shown_settling(entry)
             }
         })
     }
@@ -556,6 +563,7 @@ impl Sessions {
         let entry = self.entry(id)?;
         Ok(!blocked
             && !entry.observer.behind
+            && !shown_settling(entry)
             && composer(&entry.observer.screen.text(), entry.meta.kind).is_some())
     }
     /// An ACP send: Esc or Ctrl+C cancels the turn; text is one prompt. No other key reaches the agent.

@@ -54,16 +54,10 @@ pub(super) fn composer(screen: &str, kind: AgentKind) -> Option<String> {
     // the box (`──── add-plan-txt-file ─`); the rule under it stays plain. Read as no box, a Stop never ended the turn.
     let top = |r: &str, bottom: &str| r == bottom || r.starts_with("──") && r.ends_with(" ─");
     let boxed = if codex {
-        let footer = below.get(inner + 1..).unwrap_or_default();
-        !numbered(&rows[at])
+        // The composer's shape, as the dialog reader takes it (`waiting::screen::codex_box`).
+        waiting::screen::codex_box(&rows, at).is_some()
             && !choice(&below[..inner])
-            && below.get(inner).is_some_and(|r| r.is_empty())
-            && (1..=2).contains(&footer.len())
-            && footer
-                .iter()
-                .all(|r| r.starts_with("  ") && !r.trim().is_empty())
-            && footer[0].contains(" · ")
-            && !choice(footer)
+            && !choice(below.get(inner + 1..).unwrap_or_default())
     } else {
         // Ticket 1121: a real 2.1.331 seat's screen as the core read it kept the top rule and the `❯` row but lost the
         // bottom rule (blank rows, then footer pieces: `◔ 30%  2  8`, `(shift+tab to cycle) · ← 2 agents`). With

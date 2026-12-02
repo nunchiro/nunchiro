@@ -19,6 +19,27 @@ use std::{
 #[allow(dead_code)]
 pub const FAKE_INPUT_RAW: &str = "stty -icrnl -echo -icanon";
 
+/// Codex's config in `codex_home` lists `folder` as trusted, as a folder the owner works in is (Codex writes this
+/// entry itself when its folder question is answered): a fixture Codex seat there takes its first message at once.
+/// Without the entry the core holds a seat's first message until its start is over (the quiet time, 20 s).
+#[allow(dead_code)]
+pub fn codex_lists(codex_home: &Path, folder: &Path) {
+    use std::io::Write;
+    fs::create_dir_all(codex_home).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let entry = format!(
+        "[projects.{:?}]\ntrust_level = \"trusted\"\n",
+        folder.to_str().unwrap()
+    );
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(codex_home.join("config.toml"))
+        .unwrap()
+        .write_all(entry.as_bytes())
+        .unwrap();
+}
+
 /// Ticket 1150: a fake `codex` script (sh or python3) for a test, made to answer the core's question too. Before every
 /// Codex start the core runs that Codex as `codex app-server ...` and asks which hooks it would run; only a Codex that
 /// lists Nunchiro's outward hook, on and trusted, is started. A fake that says nothing is refused like a real one

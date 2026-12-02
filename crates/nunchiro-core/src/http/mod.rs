@@ -131,11 +131,10 @@ const BATCH: Duration = Duration::from_millis(2);
 /// The accept loop's longest wait; a connection ends it at once. It only bounds how late `stopping` is seen.
 const ACCEPT_WAIT: Duration = Duration::from_secs(1);
 const SNAPSHOT_EVERY: Duration = Duration::from_millis(100);
-/// A window loop's timed checks (snapshot, resync, chat, layout) run every `SNAPSHOT_EVERY` until `WINDOW_ACTIVE`
-/// after the last agent output or holder end (`pty::output_seq`), then every `IDLE_EVERY`, so an open window on an
-/// idle core wakes about twice a second instead of 10-14 times. Output itself still goes out on its wake at once.
+/// A window loop's timed checks (snapshot, resync, chat, layout) run every `SNAPSHOT_EVERY` while its `FastWindow`
+/// lasts after agent output or a holder end, then every `IDLE_EVERY`, so an open window on an idle core wakes about
+/// twice a second instead of 10-14 times. Output itself still goes out on its wake at once.
 const IDLE_EVERY: Duration = Duration::from_millis(500);
-const WINDOW_ACTIVE: Duration = Duration::from_secs(2);
 /// The longest a window goes without building a snapshot while nothing it counts changed.
 const SNAPSHOT_FORCE: Duration = Duration::from_secs(1);
 fn cadence(active_until: Instant) -> Duration {
@@ -705,8 +704,7 @@ fn serve(
     let mut chat_watches: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new(); // v1b-02
     let mut last_snapshot = String::new();
     let mut snapshot_at = Instant::now() - SNAPSHOT_EVERY;
-    let mut active_until = Instant::now() + WINDOW_ACTIVE;
-    let mut output_seen = crate::pty::output_seq();
+    let mut fast = crate::server::FastWindow::new(Instant::now(), crate::pty::output_seq());
     let (mut built, mut built_at) = (None, Instant::now());
     // Ticket 592: the newest core event this window has heard of; room events after it are pushed.
     let mut room_since = crate::events::read(None, |_| false).1;
@@ -725,7 +723,7 @@ fn serve(
     // v2-7: per Search panel (`channel`), a newer page cancels the one still scanning; at most 8 panels kept.
     let mut search_cancel = SearchCancel(vec![]);
     while !stopping.load(Ordering::SeqCst) {
-        let every = cadence(active_until); // S9: an idle read lasts until the next timed check, not an 8 ms tick
+        let every = cadence(fast.until()); // S9: an idle read lasts until the next timed check, not an 8 ms tick
         let layout_due = window
             .is_some()
             .then(|| layout_at + LAYOUT_EVERY.max(every));
@@ -737,16 +735,13 @@ fn serve(
         let seq = crate::pty::output_seq();
         // The idle read ended on the wake pipe (`Deadline::quiet` is set only then): a ring that is no output.
         let rung = idle_read && ws.get_ref().quiet.is_some();
-        if seq != output_seen {
-            output_seen = seq;
-            active_until = Instant::now() + WINDOW_ACTIVE;
-        } else if !idle_read || rung {
+        if !fast.output(Instant::now(), seq) && (!idle_read || rung) {
             // A frame (the window's own once-a-second heartbeat among them) or another ring (a job reply, a board
             // change) gets one prompt timed pass, so what it changed shows at once, without keeping the loop at the
             // fast cadence.
-            active_until = active_until.max(Instant::now() + SNAPSHOT_EVERY);
+            fast.hold(Instant::now(), SNAPSHOT_EVERY);
         }
-        let every = cadence(active_until);
+        let every = cadence(fast.until());
         if every == IDLE_EVERY && Instant::now() >= ws.get_ref().due {
             // Idle: every timed check runs in this one pass, so their clocks never drift apart into separate wakes.
             let first = snapshot_at.min(synced_at).min(layout_at);
@@ -1610,6 +1605,7 @@ fn serve(
             }
         }
         if feed && snapshot_at.elapsed() >= every {
+            fast.in_flight(true); // a feed never reads the registry's answer: its output holds stay long
             snapshot_at = Instant::now();
         }
         if snapshot_at.elapsed() >= every {
@@ -1624,6 +1620,7 @@ fn serve(
                 let registry = registry
                     .lock()
                     .map_err(|_| "session registry unavailable")?;
+                fast.in_flight(registry.in_flight());
                 let key = (
                     registry.revision(),
                     crate::pty::output_seq(),

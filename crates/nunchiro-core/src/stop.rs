@@ -20,4 +20,16 @@ pub(crate) fn wait_stop(stopping: &AtomicBool, d: Duration) {
         .1
         .wait_timeout_while(held, d, |_| !stopping.load(Ordering::SeqCst));
 }
+/// `wait_stop` that also ends once `changed` holds; whoever makes it hold calls `wake` after.
+pub(crate) fn wait_stop_or(stopping: &AtomicBool, d: Duration, changed: impl Fn() -> bool) {
+    let held = STOP.0.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = STOP
+        .1
+        .wait_timeout_while(held, d, |_| !stopping.load(Ordering::SeqCst) && !changed());
+}
+/// Makes every `wait_stop_or` look at its condition again.
+pub(crate) fn wake() {
+    let _held = STOP.0.lock().unwrap_or_else(|e| e.into_inner());
+    STOP.1.notify_all();
+}
 static STOP: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());

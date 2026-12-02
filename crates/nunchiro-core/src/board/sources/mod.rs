@@ -514,6 +514,11 @@ pub fn move_card(home: &Path, name: &str, id: &str, column: &str) -> Result<(), 
     Ok(())
 }
 
+/// The timer's 100 ms pass: only with a declared source to read, shortly after agent output.
+fn fast_pass(declared: bool, output_lately: bool) -> bool {
+    declared && output_lately
+}
+
 /// Start the core-lifetime polling worker once a board has registered its home.
 pub fn merge(
     home: &Path,
@@ -525,11 +530,13 @@ pub fn merge(
         std::thread::spawn(|| {
             let (mut seen, mut active_until) =
                 (crate::pty::output_seq(), std::time::Instant::now());
+            let mut declared = false;
             loop {
                 // S9 r3: 100 ms (was 250): this pass is what notices a changed source or board file while the
                 // core's tick idles at 250 ms, and wakes it (`merge_inner`). Idle: 2 s after the last agent output
-                // (agents write those files), it looks every 500 ms; an outside edit then shows within half a second.
-                let idle = std::time::Instant::now() >= active_until;
+                // (agents write those files), it looks every 500 ms; an outside edit then shows within half a second. So
+                // does every edit while no board declares a source: the tick's own board key holds the board files.
+                let idle = !fast_pass(declared, std::time::Instant::now() < active_until);
                 std::thread::sleep(std::time::Duration::from_millis(if idle {
                     500
                 } else {
@@ -545,6 +552,7 @@ pub fn merge(
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
                     homes.retain(|home, _| home.is_dir());
+                    declared = homes.values().any(|h| !h.declarations.is_empty());
                     homes.keys().cloned().collect::<Vec<_>>()
                 };
                 for home in homes {
@@ -560,6 +568,12 @@ pub fn merge(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn board_sources_timer_is_fast_only_with_a_declared_source_after_output() {
+        assert!(fast_pass(true, true));
+        assert!(!fast_pass(false, true), "no source to read");
+        assert!(!fast_pass(true, false), "no output lately");
+    }
     #[test]
     fn board_sources_foreground_snapshot_never_reads_command_bytes() {
         let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

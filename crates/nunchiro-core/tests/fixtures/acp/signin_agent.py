@@ -141,7 +141,34 @@ for line in sys.stdin:
         if "flaky-check" in MODES and SIGNED_AT_START:
             continue
         if os.path.exists(STATE):
-            send({"id": rid, "result": {"sessionId": "s1"}})
+            res = {"sessionId": "s1"}
+            if "models" in MODES:
+                res["configOptions"] = [
+                    {
+                        "id": "model",
+                        "name": "Model",
+                        "category": "model",
+                        "type": "select",
+                        "currentValue": "gemini-2.5-pro",
+                        "options": [
+                            {"value": "gemini-2.5-pro", "name": "Gemini 2.5 Pro"},
+                            {"value": "gemini-2.5-flash", "name": "Gemini 2.5 Flash"},
+                        ],
+                    },
+                    {
+                        "id": "thought_level",
+                        "name": "Thinking",
+                        "category": "thought_level",
+                        "type": "select",
+                        "currentValue": "medium",
+                        "options": [
+                            {"value": "low", "name": "Low"},
+                            {"value": "medium", "name": "Medium"},
+                            {"value": "high", "name": "High"},
+                        ],
+                    },
+                ]
+            send({"id": rid, "result": res})
         else:
             send({"id": rid, "error": {"code": -32000, "message": "auth_required"}})
     elif method == "logout":

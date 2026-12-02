@@ -142,6 +142,7 @@ fn run(
     stop: &dyn Fn() -> bool,
     turn: &mut Turn,
 ) -> Result<(), Failed> {
+    super::antigravity_runtime::verify_command(home, &entry.command)?;
     let path =
         super::found(&entry.command).ok_or_else(|| format!("{} was not found.", entry.command))?;
     let folder = probe::folder(home)?;

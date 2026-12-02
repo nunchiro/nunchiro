@@ -177,35 +177,55 @@ fn profile(home: &Path) -> Result<PathBuf, String> {
     Ok(folder)
 }
 
+/// True when `command` is the managed/unpacked Antigravity runtime (`agy_acp_server.par` with its executable sibling).
+pub(super) fn is_runtime(command: &Path) -> bool {
+    harness(command).is_some()
+}
+
+/// The closed list of fixed variables for a run of `agy_acp_server.par` against `gemini_home`.
+pub(super) fn runtime_env(
+    harness: &Path,
+    gemini_home: &Path,
+    helper: Option<&Path>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut vars = vec![
+        (
+            "ANTIGRAVITY_HARNESS_PATH".into(),
+            harness.display().to_string(),
+        ),
+        ("GEMINI_HOME".into(), gemini_home.display().to_string()),
+        ("AGY_ACP_FORCE_FILE_STORAGE".into(), "1".into()),
+        ("PYTHONUNBUFFERED".into(), "1".into()),
+    ];
+    let browser_val = match helper {
+        Some(h) => browser(h)?,
+        // The runtime never opens the owner's browser by itself.
+        None => "/usr/bin/true".into(),
+    };
+    vars.push(("BROWSER".into(), browser_val));
+    Ok(vars)
+}
+
 /// The closed list of fixed variables an Antigravity run gets beside the entry's allowed names; none for any other
 /// entry. `helper` is the sign-in run's `BROWSER` helper. The CLI's other runs get nothing new.
-/// HOME, PATH and TMPDIR are not passed: no runtime was at hand to measure a handshake that needs one of them.
+/// HOME, PATH and TMPDIR are not passed: the 1.4.1 arm64 runtime's `initialize` succeeded without them.
 pub(super) fn env(
     home: &Path,
     entry: &Entry,
     command: &Path,
     helper: Option<&Path>,
 ) -> Result<Vec<(String, String)>, String> {
-    let mut vars = vec![];
     if entry.name != NAME {
-        return Ok(vars);
+        return Ok(vec![]);
     }
-    let mut set = |name: &str, value: String| vars.push((name.to_string(), value));
     if let Some(harness) = harness(command) {
         let profile = profile(home)?;
-        set("ANTIGRAVITY_HARNESS_PATH", harness);
-        set("GEMINI_HOME", profile.display().to_string());
-        set("AGY_ACP_FORCE_FILE_STORAGE", "1".into());
-        set("PYTHONUNBUFFERED", "1".into());
-        if helper.is_none() {
-            // The runtime never opens the owner's browser by itself.
-            set("BROWSER", "/usr/bin/true".into());
-        }
+        return runtime_env(Path::new(&harness), &profile, helper);
     }
-    if let Some(helper) = helper {
-        set("BROWSER", browser(helper)?);
+    match helper {
+        Some(h) => Ok(vec![("BROWSER".into(), browser(h)?)]),
+        None => Ok(vec![]),
     }
-    Ok(vars)
 }
 
 /// Before a sign-in run of the runtime: its settings file names the method, since the runtime reads it from there.

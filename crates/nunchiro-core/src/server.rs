@@ -165,6 +165,7 @@ fn serve_locked(home: &Path) -> Result<(), String> {
         eprintln!("account trash sweep: {e}");
     }
     crate::account_signin::sweep(home); // V2.5-34i: logins a crashed core left running
+    crate::acp::antigravity_runtime::sweep_staging(home);
     let sessions = Arc::new(Mutex::new(Sessions::open(home)?));
     let sock = home.join("core.sock");
     if let Ok(meta) = fs::symlink_metadata(&sock) {

@@ -357,9 +357,15 @@ pub(crate) fn capped_choice(access: MachineAccess, stored: PermissionChoice) -> 
 fn codex_capped_stated(user: &[String]) -> bool {
     let attached = |a: &str, short: &str| a.len() > 2 && a.starts_with(short);
     codex_stated(user)
-        || ["--yolo", "--full-auto", "--profile", "-p"]
-            .iter()
-            .any(|flag| names(user, flag))
+        || [
+            "--yolo",
+            "--full-auto",
+            "--profile",
+            "-p",
+            "--dangerously-bypass-hook-trust",
+        ]
+        .iter()
+        .any(|flag| names(user, flag))
         || user.iter().enumerate().any(|(i, a)| match a.as_str() {
             "-c" | "--config" => user.get(i + 1).is_some_and(|kv| names_permission_key(kv)),
             a => {
@@ -375,23 +381,40 @@ fn codex_capped_stated(user: &[String]) -> bool {
             }
         })
 }
-const CODEX_PERMISSION_KEYS: [&str; 3] = ["approval_policy", "sandbox_mode", "approvals_reviewer"];
+/// Config keys that set approvals, the sandbox or its reach, or pick a profile that may set them.
+const CODEX_PERMISSION_KEYS: [&str; 8] = [
+    "approval_policy",
+    "sandbox_mode",
+    "approvals_reviewer",
+    "profile",
+    "sandbox_workspace_write",
+    "sandbox_permissions",
+    "permissions",
+    "default_permissions",
+];
 /// One `-c key=value` override names a Codex permission key, read as Codex reads it (as `bypass_override` in
-/// sessions/launch.rs): the whole override as TOML (dotted, quoted or escaped keys, inline tables), the key alone as
-/// TOML (a bare value such as `never` is no TOML), else the key's last dotted part as plain text.
+/// sessions/launch.rs): the key alone as TOML (dotted, quoted or escaped), and the whole override as TOML (inline tables
+/// and arrays of them). Fails closed: an override with no `=`, or a key that is no TOML key, may name anything.
 fn names_permission_key(kv: &str) -> bool {
-    fn in_table(table: &toml::Table) -> bool {
-        table.iter().any(|(k, v)| {
-            CODEX_PERMISSION_KEYS.contains(&k.as_str())
-                || matches!(v, toml::Value::Table(t) if in_table(t))
-        })
+    fn in_value(value: &toml::Value) -> bool {
+        match value {
+            toml::Value::Table(t) => in_table(t),
+            toml::Value::Array(a) => a.iter().any(in_value),
+            _ => false,
+        }
     }
-    let key = kv.split_once('=').map_or(kv, |(k, _)| k);
-    let last = key.rsplit('.').next().unwrap_or_default();
-    [kv.to_string(), format!("{key} = true")]
-        .iter()
-        .any(|line| line.parse::<toml::Table>().is_ok_and(|t| in_table(&t)))
-        || CODEX_PERMISSION_KEYS.contains(&last.trim().trim_matches(['"', '\'']))
+    fn in_table(table: &toml::Table) -> bool {
+        table
+            .iter()
+            .any(|(k, v)| CODEX_PERMISSION_KEYS.contains(&k.as_str()) || in_value(v))
+    }
+    let Some((key, _)) = kv.split_once('=') else {
+        return true;
+    };
+    let Ok(keys) = format!("{key} = true").parse::<toml::Table>() else {
+        return true;
+    };
+    in_table(&keys) || kv.parse::<toml::Table>().is_ok_and(|t| in_table(&t))
 }
 
 /// A start on a machine capped below Full access: the capped choice's arguments with Skip permissions out of Claude's
@@ -415,6 +438,16 @@ pub(crate) fn capped_args(
             "--setting-sources",
             "--allowedTools",
             "--allowed-tools",
+            // As claude_modes.rs's permission flags and home_lock.rs's widening flags: each can change what runs
+            // without asking (a mode, prompts, agents or plugins with their own rules, MCP servers, no hooks).
+            "--inherit-permission-mode",
+            "--permission-prompts",
+            "--agents",
+            "--agent",
+            "--bare",
+            "--plugin-dir",
+            "--plugin-url",
+            "--mcp-config",
         ]
         .iter()
         .any(|flag| names(user, flag)),
@@ -614,6 +647,21 @@ mod tests {
             &["--allowedTools=Bash"],
             &["--allowed-tools", "Bash"],
             &["--allowed-tools=Bash"],
+            &["--inherit-permission-mode"],
+            &["--inherit-permission-mode=true"],
+            &["--permission-prompts", "off"],
+            &["--permission-prompts=off"],
+            &["--agents", "{}"],
+            &["--agents={}"],
+            &["--agent", "x"],
+            &["--agent=x"],
+            &["--bare"],
+            &["--plugin-dir", "/p"],
+            &["--plugin-dir=/p"],
+            &["--plugin-url", "https://x"],
+            &["--plugin-url=https://x"],
+            &["--mcp-config", "/m.json"],
+            &["--mcp-config=/m.json"],
         ] {
             assert!(refused(AgentKind::Claude, form), "{form:?}");
         }
@@ -645,6 +693,23 @@ mod tests {
             ],
             &["-c", "\"approval\\u005fpolicy\"=never"],
             &["-c", "'sandbox_mode'=x"],
+            &["--dangerously-bypass-hook-trust"],
+            &["-c", "profile=open"],
+            &["-c", "sandbox_workspace_write.writable_roots=[\"/\"]"],
+            &["-c", "sandbox_workspace_write.network_access=true"],
+            &["-c", "sandbox_permissions=[\"disk-full-read-access\"]"],
+            &["-c", "permissions.x=1"],
+            &["-c", "default_permissions=x"],
+            // Arrays of inline tables.
+            &["-c", "x=[{approval_policy=\"never\"}]"],
+            &["-c", "x=[[{sandbox_mode=\"danger-full-access\"}]]"],
+            // Fail closed: no `=`, or a key that is no TOML key.
+            &["-c", "approval_policy"],
+            &["-c", "model"],
+            &["-c", "profiles.\"a=b\".approval_policy=never"],
+            &["-c", "\"unclosed=x"],
+            &["-c", "=never"],
+            &["--config=a b=c"],
         ] {
             assert!(refused(AgentKind::Codex, form), "{form:?}");
         }
@@ -655,6 +720,8 @@ mod tests {
                 AgentKind::Codex,
                 s(&["-m", "x", "-c", "model_reasoning_effort=high", "--search"]),
             ),
+            (AgentKind::Codex, s(&["-c", "model=o3"])),
+            (AgentKind::Codex, s(&["--config=model=\"a=b\""])),
         ] {
             let args = capped_args(
                 kind,

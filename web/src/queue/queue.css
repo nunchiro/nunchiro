@@ -160,6 +160,7 @@ button.qmore:hover {
 }
 /* v1b-18: a board question's full text, opened from its card into the top layer, so nothing in the window moves. */
 .qfull {
+  margin: auto; /* the popover's own centring, which the global `* { margin: 0 }` (styles.css) took away */
   width: min(640px, 90vw);
   max-height: 60vh;
   overflow: auto;

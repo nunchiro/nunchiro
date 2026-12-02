@@ -3,59 +3,9 @@
 // composer shows an attached message as a chip, and tells the core when the owner types (at most every 2 s). The rows are
 // written into the core's snapshots here (the fake agent cannot make another sender's row wait); the choices are read off
 // the window's socket and answered there.
-import type { Page } from '@playwright/test';
-import { type Core, expect, openWindow, test } from './fixtures';
-
-type Row = { id: string; sender: string; content: string; status: string; at: number; completion_seq: number; last_activity: number; keys: string[]; submit: boolean };
-type Snap = { id: string; label?: string; teammate?: string; send_queue?: Row[]; send_log?: Row[]; send_waits?: Record<string, string> };
-const BOT = { id: 'ada', name: 'Ada', job: 'lead', face: { shape: 'cat', tile: 'peach' }, seat: { kind: 'none' }, agent: 'claude', model: { rule: 'follow' } };
-const row = (id: string, sender: string, content: string): Row => ({ id, sender, content, status: 'queued', at: Date.UTC(2026, 0, 1, 14, 2), completion_seq: 0, last_activity: 0, keys: [], submit: true });
-
-/** The window's socket: `edit` rewrites each snapshot's sessions, `sent` keeps every request op, `team_list` has Ada. */
-async function wire(app: Page) {
-  // Every socket the page opens (a reconnect opens another): `again` resends each one's last snapshot.
-  const replays = new Map<object, () => void>();
-  const w = { edit: null as ((s: Snap) => void) | null, again: () => replays.forEach((f) => f()), sent: [] as { op: string; [k: string]: unknown }[] };
-  await app.routeWebSocket(/\/ws$/, (ws) => {
-    const server = ws.connectToServer();
-    ws.onMessage((m) => {
-      const r = typeof m === 'string' ? JSON.parse(m) : null;
-      if (r?.request) w.sent.push(r.request);
-      if (r?.request?.op === 'team_list') return ws.send(JSON.stringify({ id: r.id, response: { Ok: { teammates: [{ id: 'ada', name: 'Ada', job: 'lead', kind: 'claude' }], bots: [BOT], home: '' } } }));
-      // The knock's choices and `typing` are answered here: their rows exist only in the rewritten snapshot.
-      if (['send_now', 'send_later', 'send_attach', 'send_detach', 'typing'].includes(r?.request?.op)) return ws.send(JSON.stringify({ id: r.id, response: { Ok: { type: 'ack' } } }));
-      server.send(m);
-    });
-    server.onMessage((m) => {
-      if (typeof m !== 'string') return ws.send(m);
-      const f = JSON.parse(m) as { event?: string; sessions?: Snap[] };
-      if (f.event !== 'snapshot') return ws.send(m);
-      const replay = () => {
-        const copy = JSON.parse(m) as { sessions?: Snap[] };
-        if (w.edit) for (const s of copy.sessions ?? []) w.edit(s);
-        ws.send(JSON.stringify(copy));
-      };
-      replays.set(ws, replay);
-      replay();
-    });
-  });
-  return w;
-}
-
-/** Sends the last snapshot again, rewritten, until the window has one (a snapshot comes only when something changes). */
-async function apply(app: Page, w: Awaited<ReturnType<typeof wire>>, ready: string) {
-  await expect.poll(async () => (w.again(), app.locator(ready).count())).toBeGreaterThan(0);
-}
-
-async function setup(app: Page, core: Core) {
-  const w = await wire(app);
-
-  const project = core.project('p');
-  const lead = core.agent(project, 'lead', 'x');
-  const worker = core.agent(project, 'parser-fix', 'x');
-  await openWindow(app);
-  return { w, lead, worker };
-}
+import { expect, test } from './fixtures';
+import { apply, row, setup } from './knock-seed';
+import { lowContrast } from './contrast-scan';
 
 test('faces_per_sender_kind: a bot, the core, a session with no bot, and +n past three; the row state is unchanged', async ({ app, core }) => {
   const { w, lead, worker } = await setup(app, core);
@@ -117,6 +67,10 @@ test('popover_and_reasons: hover shows the words and why; a click offers three c
   for (const [name, op] of [['Send now', 'send_now'], ['Attach to my next prompt', 'send_attach'], ['Later', 'send_later']] as const) {
     await knock.click();
     await expect(app.locator('.kpop .kpop-b')).toHaveText(/^Run the full test suite/);
+    // The popover's small lines (its time, the key hints) are text: 4.5:1 or more (themes sweep).
+    const smalls = (await app.locator('.kpop small').allInnerTexts()).map((s) => s.trim()).filter(Boolean);
+    expect(smalls.length).toBeGreaterThan(0);
+    expect((await app.evaluate(lowContrast)).filter((l) => l.split('\t')[2] === 'small.' && smalls.includes(l.split('\t').at(-1)!.trim()))).toEqual([]);
     await app.locator('.kpop').getByRole('button', { name }).click();
     await expect.poll(() => w.sent.filter((r) => r.op === op && r.send === 'k1' && r.id === worker.id).length).toBe(1);
     await expect(app.locator('.kpop')).toHaveCount(0);

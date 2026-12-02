@@ -25,9 +25,13 @@
 }
 .nt-name {
   display: flex;
+  flex-wrap: wrap; /* narrow (the sidebar): the button goes under the counts, not beside them */
   align-items: center;
   gap: var(--sp-8);
   margin: 0;
+}
+.nt-name .dim {
+  flex: 1 1 8em;
 }
 .nt-name .sp {
   flex: 1;
@@ -41,6 +45,7 @@
 .nt-line,
 .nt-prop {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: var(--sp-8);
   padding: var(--sp-4) var(--sp-8);
@@ -77,7 +82,7 @@
   font-variant-numeric: tabular-nums;
 }
 .nt-text {
-  flex: 1;
+  flex: 1 1 8em; /* narrow: the source wraps under the text, the text keeps a readable width */
   min-width: 0;
   overflow-wrap: anywhere;
 }

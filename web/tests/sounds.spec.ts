@@ -173,6 +173,7 @@ test('closing a running session or restarting the core plays nothing', async ({ 
 // A fake agent that shows a permission prompt once `<go>` exists and exits 0 once `<go>.exit` exists.
 const EXITING = `#!/bin/sh
 if [ "$1" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi
+if [ "$1 $2" = "auth status" ]; then exit 2; fi # the core's status check has no trigger: without this it polls for "" for ever
 go=""; prev=""
 for a in "$@"; do [ "$prev" = --model ] && go="$a"; prev="$a"; done
 printf 'fake agent ready\\r\\n'

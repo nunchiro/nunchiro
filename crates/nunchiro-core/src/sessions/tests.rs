@@ -3825,6 +3825,41 @@ fn claude_ai_title_names_an_unnamed_session_but_never_a_hand_set_one() {
         "a hand-set name is never replaced"
     );
 }
+/// State lag: no quicker way to "done" may end a turn that still runs. A turn whose Stop hook has not come and whose
+/// transcript ends in a tool call reads working (the listed word follows `attention.working`, then a counted turn
+/// end), also while the screen shows Claude's input box with no working footer, as it does here.
+#[test]
+fn a_seat_with_an_open_tool_call_never_reads_done() {
+    let mut f = unobserved("open-tool", PROMPT.as_bytes());
+    f.core
+        .handle(Request::Hook {
+            id: f.id.clone(),
+            event: "UserPromptSubmit".into(),
+            payload: serde_json::json!({ "prompt": "list the files" }),
+        })
+        .unwrap();
+    let call = serde_json::json!({"type":"assistant","message":{"stop_reason":"tool_use","content":[
+        {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep 60"}}]}});
+    read_transcript(&mut f, vec![call]);
+    f.core.tick().unwrap();
+    let attention = f.core.queue.attention(&f.id);
+    assert!(
+        attention.working,
+        "a turn with an open tool call read as ended"
+    );
+    assert_eq!(attention.completion_seq, 0, "no turn end was counted");
+    // The same turn does end at its Stop: the test above would pass on a seat that never ends.
+    f.core
+        .handle(Request::Hook {
+            id: f.id.clone(),
+            event: "Stop".into(),
+            payload: serde_json::json!({}),
+        })
+        .unwrap();
+    let attention = f.core.queue.attention(&f.id);
+    assert!(!attention.working);
+    assert_eq!(attention.completion_seq, 1);
+}
 /// Ticket 1013 F6: a command's close (the owner socket, a session caller) marks the closed row, so the window drops its
 /// tab; the window's own Close (http) leaves it unmarked and the done tab stays.
 #[test]

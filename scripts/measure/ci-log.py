@@ -48,7 +48,7 @@ shortcut: a commit is rerun again while its green is held: that green is not cou
 testing line when that is ever seen.
 shortcut: the last 500 runs; older ones leave the log (the --history part stays).
 """
-import argparse, datetime, json, os, re, subprocess, sys
+import argparse, datetime, json, os, re, subprocess, sys, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -182,11 +182,18 @@ def install_line(sha, rc, line, now):
     return f"{now:%Y-%m-%dT%H:%M:%S} {what}"
 
 
+GH_TRIES, GH_WAIT = 4, 5  # GitHub answers a read with a 502 or a cut stream now and then; every call here only reads
+
+
 def gh(*args):
-    r = subprocess.run(["gh", *args], capture_output=True, text=True)
-    if r.returncode:  # a run or an attempt that cannot be read must not leave a log without it
-        sys.exit(f"ci-log: gh {' '.join(args[:2])} failed, {OUT} is unchanged: {r.stderr.strip()}")
-    return r.stdout
+    for left in range(GH_TRIES - 1, -1, -1):
+        r = subprocess.run(["gh", *args], capture_output=True, text=True)
+        if not r.returncode:
+            return r.stdout
+        if left:
+            time.sleep(GH_WAIT)
+    # a run or an attempt that cannot be read must not leave a log without it
+    sys.exit(f"ci-log: gh {' '.join(args[:2])} failed {GH_TRIES} times, {OUT} is unchanged: {r.stderr.strip()}")
 
 
 def main_runs(tips, queue_runs, push_runs, ran):

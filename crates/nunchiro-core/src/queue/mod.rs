@@ -244,6 +244,10 @@ pub struct Attention {
     /// snapshot, never stored; left out while false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub input_blocked: bool,
+    /// Ticket 1191: the agent process makes no progress (it is stopped), so the seat reads stuck, not idle. Set per
+    /// snapshot from `Sessions::seat_stuck`, never stored; left out while false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stuck: bool,
     /// Its `Bash` call waits for the Mac (`crate::governor`): its place in line, 1 next. Set per snapshot, never stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mac_wait: Option<u32>,
@@ -748,8 +752,9 @@ impl Queue {
         if let Err(e) = f(self).and_then(|()| {
             // Ticket 1133: a change of the replayed ids alone is not saved. Most hooks (every tool call) change
             // nothing else, and a full rewrite of a 1.6 MB queue.json per hook wrote 137 GB in 2.4 h on 11-23.
-            // Safe: the hook deletes its journal file after the core's ack, startup deletes each file it replayed,
-            // and the next real save (or `flush` after startup replay) writes the ids too.
+            // Safe: the hook keeps a journal file only for an event the core did not answer (one written while a slow
+            // answer was waited for is deleted at the ack), startup deletes each file it replayed, and the next real
+            // save (or `flush` after startup replay) writes the ids too.
             if !same_except_seen(&self.disk, &old) {
                 self.save()
             } else {

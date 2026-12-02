@@ -30,7 +30,21 @@ export const setKnown = (list: Session[]) => {
   known = list;
   subs.forEach((f) => f());
 };
-const useKnown = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), () => known);
+const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
+const NONE: Session[] = [];
+/** The list while `wanted`, else an empty one that never changes: a reader with nothing to name is not drawn again by a snapshot. */
+const useKnown = (wanted: boolean) => useSyncExternalStore(subscribe, () => (wanted ? known : NONE));
+// The session `whoSent` finds for a sender, from one table per list. A chat row asks on every snapshot; an unchanged
+// sender is the same object (api.ts `share`), so that row is not drawn again when another session changes.
+let table: { of: Session[]; by: Map<string, Session> } | null = null;
+const senderOf = (sender: string) => {
+  if (table?.of !== known) {
+    const by = new Map<string, Session>();
+    for (const s of known) for (const id of [s.id, ...(s.resumed_from ?? [])]) if (!by.has(id)) by.set(id, s); // the first in the list, as `find` does
+    table = { of: known, by };
+  }
+  return table.by.get(sender);
+};
 
 type Who = { name: string; face?: BotFace; glyph?: string };
 /** How a sender shows: a bot's face, the core's app glyph, a schedule's clock, else the first letter of its name. */
@@ -55,7 +69,7 @@ export function SenderFace({ who, t, size = 16 }: { who: Who; t: T; size?: numbe
 }
 
 const PREVIEW = 300;
-const WHY = ['typing', 'turn', 'direct', 'terminal_text', 'later', 'attached'];
+const WHY = ['typing', 'turn', 'direct', 'terminal_text', 'later', 'attached', 'stuck'];
 const whyOf = (t: T, wait?: string) => t(`knock.why.${wait && WHY.includes(wait) ? wait : 'turn'}` as 'knock.why.turn');
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -190,8 +204,8 @@ function KnockPopover({ row, who, anchor, acts, session, core, t, onClose }: { r
 
 /** The composer's chips: each message attached to the owner's next prompt, with × to detach it (it then waits as Later). */
 export function AttachedChips({ session, team, core, t }: { session: Session; team: Team | null; core: CoreClient; t: T }) {
-  const sessions = useKnown();
   const rows = knocksOf(session).filter((r) => r.wait === 'attached');
+  const sessions = useKnown(rows.length > 0);
   if (!rows.length) return null;
   return (
     <div className="kchips">
@@ -213,13 +227,11 @@ export function AttachedChips({ session, team, core, t }: { session: Session; te
 
 /** A delivered message of another sender in the chat: its sender, read from the session's send log by the words. */
 export function useSentBy(session: Session | null, text: string, team: Team | null): Who | null {
-  const sessions = useKnown();
-  if (!session) return null;
-  const log = (session as Session & { send_log?: SendRow[] }).send_log ?? [];
+  const log = (session as (Session & { send_log?: SendRow[] }) | null)?.send_log ?? [];
   const words = text.trim();
-  if (!words) return null;
-  const row = log.find((r) => r.sender !== 'user' && r.status === 'delivered' && r.content.trim() === words);
-  return row ? whoSent(row.sender, sessions, team) : null;
+  const row = words ? log.find((r) => r.sender !== 'user' && r.status === 'delivered' && r.content.trim() === words) : undefined;
+  const from = useSyncExternalStore(subscribe, () => (row ? senderOf(row.sender) : undefined));
+  return row ? whoSent(row.sender, from ? [from] : NONE, team) : null;
 }
 
 export function useChangedBy(session: Session | null, text: string): string | null {

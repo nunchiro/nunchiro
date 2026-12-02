@@ -50,6 +50,30 @@ def hook(event, payload):
     return outs, blocked
 
 
+# The state-lag measure only: TRIAL_END="<ms>,<ms>" ends a turn in a real agent's order, the idle box drawn first, the
+# Stop hook started the first wait later, the transcript's end-of-turn record written the second wait after the hook
+# (Claude only), each step timed in $NUNCHIRO_HOME/lag.trace. Unset (the self-test): the hook runs before the draw.
+END = [int(ms) / 1000 for ms in os.environ['TRIAL_END'].split(',')] if os.environ.get('TRIAL_END') else None
+
+
+def mark(tag):
+    with open(os.path.join(os.environ['NUNCHIRO_HOME'], 'lag.trace'), 'a') as f:
+        f.write(f'{int(time.time() * 1e6)} {os.getpid()} {tag}\n')
+
+
+def transcript_end():
+    """Claude's end-of-turn record, where the core's transcript observer reads this session's transcript."""
+    if codex or '--session-id' not in args:
+        return
+    root = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude')
+    folder = os.path.join(root, 'projects', re.sub(r'[^A-Za-z0-9]', '-', os.getcwd()))
+    os.makedirs(folder, exist_ok=True)
+    record = {'type': 'assistant', 'message': {'role': 'assistant', 'stop_reason': 'end_turn',
+                                                'content': [{'type': 'text', 'text': 'ok'}]}}
+    with open(os.path.join(folder, args[args.index('--session-id') + 1] + '.jsonl'), 'a') as f:
+        f.write(json.dumps(record) + '\n')
+
+
 def decided(outs):
     """allow, deny, ask or None from hook outputs (PreToolUse's permissionDecision, PermissionRequest's behavior)."""
     for o in outs:
@@ -179,9 +203,21 @@ def turn(line):
             send_mail(arguments)
     view['screen'] = 'box'
     view['history'].append('ok')
-    hook('Stop', {})
+    if END is None:
+        hook('Stop', {})
+        view['state'] = 'done'
+        draw()
+        return
     view['state'] = 'done'
     draw()
+    mark('fx_draw')
+    time.sleep(END[0])
+    mark('fx_hook_spawn')
+    hook('Stop', {})
+    mark('fx_hook_exit')
+    time.sleep(END[1])
+    transcript_end()
+    mark('fx_transcript')
 
 
 tty.setraw(0)

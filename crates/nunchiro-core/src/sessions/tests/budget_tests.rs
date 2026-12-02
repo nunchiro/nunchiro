@@ -217,6 +217,39 @@ fn a_spent_day_refuses_agent_seats_and_shows_its_card() {
     fs::remove_dir_all(home).unwrap();
 }
 
+/// The owner reset the account's meter mid-day: the weekly reading falls from 57 to 11 and rises to 20. The day used
+/// 9 points, not 43, and an agent may start a new seat; a real overspend after that still refuses one, and the room
+/// line says how the figure was made.
+#[test]
+fn a_reset_meter_is_no_spent_day() {
+    let (mut core, home) = place_core("budget-fall", AgentKind::Claude, false, |_| {});
+    let claude = crate::accounts::Agent::Claude;
+    for used in [57, 11, 20] {
+        core.budget_check(claude, &week(used), 1_000);
+    }
+    let place = || Ledger::open(&home).place(&home);
+    assert_eq!(place().day.unwrap().tally.used(), 9);
+    assert!(crate::ledger::budget::agent_gate(&place(), 1_000_000).is_ok());
+    core.budget_check(claude, &week(51), 1_000);
+    assert_eq!(
+        crate::ledger::budget::agent_gate(&place(), 1_000_000).unwrap_err(),
+        crate::ledger::budget::DAY_OUT
+    );
+    let day = place().day.unwrap().tally;
+    assert_eq!(
+        crate::sessions::seats::out_line(
+            crate::ledger::budget::Scope::Day,
+            day.used(),
+            40,
+            &day.how(&|_| "Claude · Default".into())
+        ),
+        "This project used its daily budget (40 of 40% of an account's week; Claude · Default 11% → 51%): no new seat \
+         an agent starts here today, and a goal run under way stops. Wrap up: let the seats finish their turn, write \
+         the handoff note and the report."
+    );
+    fs::remove_dir_all(home).unwrap();
+}
+
 /// A yes that cannot be applied (the run it was for is over) leaves the card.
 #[test]
 fn a_yes_that_fails_keeps_the_card() {

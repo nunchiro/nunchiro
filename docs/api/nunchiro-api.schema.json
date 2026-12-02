@@ -680,6 +680,25 @@
             "$ref": "#/$defs/Stalled"
           },
           "type": "array"
+        },
+        "untrusted": {
+          "description": "The core's latest Reviewer ran on the writer's own family because this agent (\"Claude\", \"Codex\") has not been\ntrusted in the seat's folder, and when it started (unix ms): the task's Digest line.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": "object"

@@ -285,6 +285,10 @@ pub struct Session {
     /// until it has (a startup question may still come, and text typed before the box is lost). Set per snapshot.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub starting: bool,
+    /// A new Codex session in a folder that Codex's config does not list as trusted: Codex may still ask its folder
+    /// question, so a queued message waits until the start is over. Set per snapshot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub start_held: bool,
     /// The screen shows the agent's input box and nothing asks: letters typed in its terminal go to the window's composer
     /// unless the owner turned on Type in terminal. Set per snapshot, never saved.
     #[serde(

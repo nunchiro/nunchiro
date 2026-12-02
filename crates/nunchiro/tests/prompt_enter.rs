@@ -23,7 +23,13 @@ struct Harness {
 }
 impl Harness {
     fn new(settle_ms: Option<u64>) -> Self {
+        Self::with_env(settle_ms, &[])
+    }
+    fn with_env(settle_ms: Option<u64>, envs: &[(&str, &str)]) -> Self {
         let home = home::short("enter");
+        // Codex's config lists the project (this home) as trusted, as a folder the owner works in is: a Codex seat
+        // there asks no folder question and takes its first message at once. `unlist` takes the entry away.
+        home::codex_lists(&home.join("codex-data"), &home);
         let mut command = Self::env(
             home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro")),
             &home,
@@ -31,6 +37,7 @@ impl Harness {
         if let Some(ms) = settle_ms {
             command.env("NUNCHIRO_SETTLE_MS", ms.to_string());
         }
+        command.envs(envs.iter().copied());
         let core = command.arg("serve").spawn().unwrap();
         let h = Self { home, core };
         let until = Instant::now() + Duration::from_secs(30);
@@ -73,6 +80,49 @@ impl Harness {
             &self.home,
         );
         c.args(args).output().unwrap()
+    }
+    /// Codex's config no longer lists this home's folder: a Codex seat started from here on may ask its folder question.
+    fn unlist(&self) {
+        fs::remove_file(self.home.join("codex-data/config.toml")).unwrap();
+    }
+    /// A Codex seat that draws its input box 1.5 s after its start and, with `late`, its folder question `late` ms
+    /// after the box. `more`: further fixture flags.
+    fn slow_codex(&self, late: Option<u64>, more: &[&str]) -> String {
+        self.slow_codex_in(&self.home, late, more)
+    }
+    /// `slow_codex` in the project folder `project`.
+    fn slow_codex_in(&self, project: &std::path::Path, late: Option<u64>, more: &[&str]) -> String {
+        let late = late.map(|ms| format!("--fixture-late-question={ms}"));
+        let args: Vec<&str> = [PASTE, "--fixture-slow-box"]
+            .into_iter()
+            .chain(late.as_deref())
+            .chain(more.iter().copied())
+            .collect();
+        self.owner(json!({"op":"start","session":{"kind":"codex","project":project,"args":args}}))
+            .unwrap()["session"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+    /// The answer to a request once the core takes it: it refuses a send while it has not read the seat's newest
+    /// output yet.
+    fn taken(&self, request: Value) -> Value {
+        home::wait_until("the request is taken", Duration::from_secs(8), || {
+            self.owner(request.clone())
+        })
+    }
+    /// `slow_codex` with a brief sent before the box draws (as the core's brief to a worker seat is): the seat and the
+    /// brief's row.
+    fn codex_with_an_early_brief(&self, late: Option<u64>, more: &[&str]) -> (String, Value) {
+        self.early_brief(self.slow_codex(late, more))
+    }
+    /// A brief sent to seat `id` before its box draws: the seat and the brief's row.
+    fn early_brief(&self, id: String) -> (String, Value) {
+        let sent = self.taken(json!({"op":"agent_prompt","id":id,"text":"the brief"}));
+        (id, sent["send"].clone())
+    }
+    fn at_dialog(&self, id: &str) -> bool {
+        self.session(id)["pending"][0]["kind"] == "dialog"
     }
     /// Starts a fixture agent and waits for its composer.
     fn agent(&self, kind: &str, args: &[&str]) -> String {
@@ -630,6 +680,45 @@ fn a_collapsed_paste_placeholder_holds_the_paste() {
     );
     h.until(|| h.reads(&id).iter().any(|r| r == "\r")); // v1a-24: logged after the row is delivered
     assert_eq!(h.reads(&id).iter().filter(|r| *r == "\r").count(), 1);
+    // A window's colour answer at the input box of such a seat is written as before, also before its first turn.
+    let idle = h.slow_codex(None, &[]);
+    h.until(|| h.screen(&idle).contains('›'));
+    h.owner(json!({"op":"send_text","id":idle,"text":COLOURS}))
+        .unwrap();
+    h.until(|| h.reads(&idle) == [COLOURS]);
+}
+
+/// xterm.js's answer to an agent's question for the background colour, as a window passes it on.
+const COLOURS: &str = "\x1b]11;rgb:1111/1111/1111\x07";
+
+/// The same for the other ways into the terminal while only the input box shows: a brief to a Codex with bracketed
+/// paste off (its text and its Enter are one write), an agent's keys with no card to answer (a digit, Enter), and a
+/// window's colour answer. None is written before the start is over.
+#[test]
+fn keys_a_one_write_brief_and_a_report_wait_for_a_codex_start_too() {
+    let h = Harness::new(None);
+    h.unlist();
+    let (plain, brief) = h.codex_with_an_early_brief(Some(200), &["--fixture-no-bracket"]);
+    // The question comes 3 s after the box: time for the keys and the report while only the box shows.
+    let keyed = h.slow_codex(Some(3000), &[]);
+    h.until(|| h.screen(&keyed).contains('›'));
+    let keys = ["1", "enter"]
+        .map(|key| h.taken(json!({"op":"agent_keys","id":keyed,"keys":[key]}))["send"].clone());
+    h.owner(json!({"op":"send_text","id":keyed,"text":COLOURS}))
+        .unwrap();
+    assert!(!h.at_dialog(&keyed), "the question came before the keys");
+    for id in [&plain, &keyed] {
+        h.until(|| h.at_dialog(id));
+    }
+    // Longer than the time the old code took from a write to its Enter.
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(h.reads(&plain), Vec::<String>::new(), "the one write");
+    assert_eq!(h.reads(&keyed), Vec::<String>::new(), "keys or a report");
+    assert_eq!(h.row(&plain, &brief)["status"], "queued");
+    for send in &keys {
+        assert_ne!(h.row(&keyed, send)["status"], "delivered", "{send}");
+    }
+    assert!(h.at_dialog(&plain) && h.at_dialog(&keyed), "answered");
 }
 
 #[test]
@@ -886,4 +975,192 @@ fn a_never_quiet_screen_gets_the_enter_on_box_proof() {
     assert_eq!(h.reads(&id).iter().filter(|r| *r == "\r").count(), 1);
     // The fixture prints its ACK a moment after it read the Enter: a check right then read the screen before it.
     h.until(|| acked(&h.screen(&id), "hello there"));
+}
+
+/// The trial's case: Codex 0.161 draws its input box before its folder question, and a brief queued for the seat was
+/// pasted into that box; its Enter then went to the question. In a folder Codex's config does not list as trusted,
+/// nothing of a queued brief reaches the terminal, whether the question is drawn 50, 200 or 1000 ms after the box.
+#[test]
+fn a_brief_never_reaches_a_codex_folder_question_drawn_after_the_input_box() {
+    let h = Harness::new(None);
+    h.unlist();
+    let seats = [50, 200, 1000].map(|late| h.codex_with_an_early_brief(Some(late), &[]));
+    for (id, _) in &seats {
+        h.until(|| h.at_dialog(id));
+    }
+    // Longer than the time the old code took from the paste to its Enter.
+    thread::sleep(Duration::from_millis(1500));
+    for (id, send) in &seats {
+        assert_eq!(h.reads(id), Vec::<String>::new(), "typed at the question");
+        assert_eq!(h.row(id, send)["status"], "queued");
+        assert!(h.at_dialog(id), "the question was answered");
+    }
+}
+
+/// After the owner's own Enter on the question the held brief goes in once, whole and submitted, when the start is
+/// over: the quiet time with no question on the screen (4 s in this core, 20 s in the product).
+#[test]
+fn a_held_codex_brief_goes_in_once_after_the_owners_answer_and_the_quiet_time() {
+    let h = Harness::with_env(None, &[("NUNCHIRO_STARTUP_QUIET_MS", "4000")]);
+    h.unlist();
+    let (id, send) = h.codex_with_an_early_brief(Some(200), &[]);
+    h.until(|| h.at_dialog(&id));
+    assert_eq!(h.reads(&id), Vec::<String>::new(), "typed at the question");
+    let keys = h.cli(&["session", "send-keys", &id, "enter"]);
+    assert!(
+        keys.status.success(),
+        "{}",
+        String::from_utf8_lossy(&keys.stderr)
+    );
+    h.until(|| h.session(&id)["pending"].as_array().unwrap().is_empty());
+    assert_eq!(h.reads(&id), ["\r"], "only the owner's key answered");
+    assert_eq!(
+        h.row(&id, &send)["status"],
+        "queued",
+        "the start is not over"
+    );
+    home::wait_until("the brief is delivered", Duration::from_secs(20), || {
+        let row = h.row(&id, &send);
+        (row["status"] == "delivered").then_some(()).ok_or(row)
+    });
+    h.until(|| acked(&h.screen(&id), "the brief"));
+    let reads = h.reads(&id);
+    let briefs = reads.iter().filter(|r| r.contains("the brief")).count();
+    let enters = reads.iter().filter(|r| *r == "\r").count();
+    assert_eq!((briefs, enters), (1, 2), "{reads:?}");
+}
+
+/// A Codex seat in a folder its config lists as trusted asks no folder question, and its first message goes in at
+/// the input box as before, not after the quiet time (20 s in this core).
+#[test]
+fn a_codex_seat_in_a_listed_folder_takes_its_brief_at_the_input_box() {
+    let h = Harness::new(None);
+    let (id, send) = h.codex_with_an_early_brief(None, &[]);
+    let start = Instant::now();
+    h.until(|| h.row(&id, &send)["status"] == "delivered");
+    assert!(start.elapsed() < Duration::from_secs(6), "the brief waited");
+    h.until(|| acked(&h.screen(&id), "the brief"));
+    assert_eq!(h.reads(&id).iter().filter(|r| *r == "\r").count(), 1);
+}
+
+/// A lead in a listed project can start a Codex child with launch args that choose another folder (`-C`, `--cd`) or
+/// set a `projects` key (`-c`, `--config`). Codex then runs, and may ask, in a folder the config was not read for:
+/// each form holds the brief as a folder that is not listed does.
+#[test]
+fn launch_args_that_choose_the_folder_or_its_trust_hold_a_codex_brief() {
+    let h = Harness::new(None); // this home is listed
+    let forms: [&[&str]; 10] = [
+        &["-C", "/"],
+        &["-C/"],
+        &["-C=/"],
+        &["--cd", "/"],
+        &["--cd=/"],
+        &["-c", "projects={}"],
+        &["-c=projects={}"],
+        &["-cprojects={}"],
+        &["--config", "projects={}"],
+        &["--config=projects={}"],
+    ];
+    let seats = forms.map(|form| h.codex_with_an_early_brief(Some(200), form));
+    for (id, _) in &seats {
+        h.until(|| h.at_dialog(id));
+    }
+    thread::sleep(Duration::from_millis(1500));
+    for ((id, send), form) in seats.iter().zip(forms) {
+        assert_eq!(h.reads(id), Vec::<String>::new(), "{form:?}");
+        assert_eq!(h.row(id, send)["status"], "queued", "{form:?}");
+    }
+}
+
+/// A signed-out Codex in a folder that is not listed: its sign-in screen is read, the owner answers it, the input box
+/// shows, and the folder question is drawn after the box. The box after a sign-in screen does not end the hold; the
+/// snapshot says why the brief waits.
+#[test]
+fn a_codex_brief_waits_through_a_sign_in_screen_and_the_folder_question_after_it() {
+    let h = Harness::new(None);
+    h.unlist();
+    let (id, send) = h.codex_with_an_early_brief(Some(1000), &["--fixture-sign-in-first"]);
+    h.until(|| h.at_dialog(&id));
+    assert_eq!(
+        h.session(&id)["start_held"],
+        true,
+        "the reason the brief waits"
+    );
+    let keys = h.cli(&["session", "send-keys", &id, "enter"]);
+    assert!(
+        keys.status.success(),
+        "{}",
+        String::from_utf8_lossy(&keys.stderr)
+    );
+    h.until(|| h.session(&id)["pending"].as_array().unwrap().is_empty());
+    h.until(|| h.at_dialog(&id));
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        h.reads(&id),
+        ["\r"],
+        "only the owner's Enter, on the sign-in"
+    );
+    assert_eq!(h.row(&id, &send)["status"], "queued");
+    assert!(h.at_dialog(&id), "the folder question was answered");
+}
+
+/// A Codex start in a folder that is not listed and that asks nothing: the brief waits for the quiet time (4 s in
+/// this core) and then goes in once.
+#[test]
+fn an_unlisted_codex_start_that_asks_nothing_takes_its_brief_once_after_the_quiet_time() {
+    let h = Harness::with_env(None, &[("NUNCHIRO_STARTUP_QUIET_MS", "4000")]);
+    h.unlist();
+    let (id, send) = h.codex_with_an_early_brief(None, &[]);
+    h.until(|| h.screen(&id).contains('›'));
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(h.reads(&id), Vec::<String>::new(), "before the quiet time");
+    assert_eq!(h.session(&id)["start_held"], true);
+    home::wait_until("the brief is delivered", Duration::from_secs(20), || {
+        let row = h.row(&id, &send);
+        (row["status"] == "delivered").then_some(()).ok_or(row)
+    });
+    h.until(|| acked(&h.screen(&id), "the brief"));
+    let reads = h.reads(&id);
+    let briefs = reads.iter().filter(|r| r.contains("the brief")).count();
+    let enters = reads.iter().filter(|r| *r == "\r").count();
+    assert_eq!((briefs, enters), (1, 1), "{reads:?}");
+    assert_eq!(
+        h.session(&id)["start_held"],
+        Value::Null,
+        "the start is over"
+    );
+}
+
+/// A `.git` file is only text: a seat that can write one in its folder could name a worktree entry of a repository
+/// that Codex's config lists. Such a pointer does not make the folder listed, whether the entry is not there or names
+/// another folder back, so the brief is held. A real worktree of the listed repository takes its brief at the box.
+#[test]
+fn a_forged_worktree_pointer_does_not_open_the_codex_start_gate() {
+    let h = Harness::new(None); // this home is listed; here it is a repository with one real worktree
+    let entry = h.home.join(".git/worktrees/real");
+    fs::create_dir_all(&entry).unwrap();
+    let folder = |name: &str, pointer: &std::path::Path| {
+        let dir = h.home.join(name);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join(".git"), format!("gitdir: {}\n", pointer.display())).unwrap();
+        dir
+    };
+    let real = folder("real", &entry);
+    let back = format!("{}\n", real.join(".git").display());
+    fs::write(entry.join("gitdir"), back).unwrap();
+    let forged = [
+        folder("no-entry", &h.home.join(".git/worktrees/none")),
+        folder("not-mine", &entry),
+    ];
+    let held = forged.map(|dir| h.early_brief(h.slow_codex_in(&dir, Some(200), &[])));
+    for (id, _) in &held {
+        h.until(|| h.at_dialog(id));
+    }
+    thread::sleep(Duration::from_millis(1500));
+    for (id, send) in &held {
+        assert_eq!(h.reads(id), Vec::<String>::new(), "typed at the question");
+        assert_eq!(h.row(id, send)["status"], "queued");
+    }
+    let (id, send) = h.early_brief(h.slow_codex_in(&real, None, &[]));
+    h.until(|| h.row(&id, &send)["status"] == "delivered");
 }

@@ -259,6 +259,7 @@ const BEFORE: Record<string, string> = {
   // Ticket 1056: the true reason a held message waits, and Send now for Claude (English only until ticket 1035).
   'chat.held.working': 'Waiting for the agent to finish its turn:',
   'chat.held.behind': 'Waiting for earlier messages to go first ({n}):',
+  'chat.held.starting': 'Waiting for the agent to finish starting:', // a Codex seat whose start is not over
   // Ticket 1094 (English only until ticket 1035).
   'chat.held.retry': 'The agent did not take it yet. It goes again when the agent is ready:',
   // Ticket 1121 (English only until ticket 1035).

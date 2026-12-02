@@ -799,6 +799,7 @@ impl Sessions {
             committed: false,
             codex_read_only: None,
             codex_hooks_clear: None,
+            codex_listed: None,
             codex_asked: None,
             ultracode: None,
             // v1b-11 merge: the same conversation keeps its start commit (spawn prefers the prior's too).

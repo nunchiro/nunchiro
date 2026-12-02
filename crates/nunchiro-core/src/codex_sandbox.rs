@@ -168,6 +168,58 @@ fn trust(
     Ok(None)
 }
 
+/// Codex's `config.toml` lists `cwd` as trusted (the folder, its git root, or a worktree's main checkout), so a start
+/// there asks no folder question. Any doubt answers false: no config folder, a missing, unreadable or invalid file, a
+/// folder that does not resolve, any other level. A wrong false costs a first message `STARTUP_QUIET`; a wrong true
+/// could put its Enter on the question. Launch args that choose the folder or set trust themselves (`own_folder`)
+/// answer false too: the config was not read for the folder Codex then runs in. Not seen, as in `read_only_in`:
+/// trust set anywhere but `config.toml`. Only reads.
+pub(crate) fn listed(args: &[String], cwd: &Path, config_dir: Option<&Path>) -> bool {
+    if own_folder(args) {
+        return false;
+    }
+    #[cfg(test)]
+    // a unit test never reads the owner's `~/.codex`: only the account folder or the folder it names
+    let home = config_dir
+        .map(Path::to_path_buf)
+        .or_else(|| crate::agent_permission::CODEX_HOME_IN_TEST.with_borrow(Clone::clone));
+    #[cfg(not(test))]
+    let home = crate::accounts::config_home(crate::api::AgentKind::Codex, config_dir);
+    let (Some(home), Ok(cwd)) = (home.filter(|h| h.is_absolute()), fs::canonicalize(cwd)) else {
+        return false;
+    };
+    trusted(&cwd, &home)
+}
+
+/// The launch args choose Codex's folder (`-C`, `--cd`) or set a `projects` key (`-c`, `--config`), the value next
+/// or attached: a lead in a listed project could start a Codex child in a folder of its choice, where Codex asks.
+fn own_folder(args: &[String]) -> bool {
+    let mut rest = args.iter().take_while(|a| *a != "--");
+    while let Some(arg) = rest.next() {
+        if arg == "--cd" || arg.starts_with("--cd=") || arg.starts_with("-C") {
+            return true;
+        }
+        let config = if arg == "-c" || arg == "--config" {
+            rest.next().map(String::as_str)
+        } else {
+            ["--config=", "-c=", "-c"]
+                .iter()
+                .find_map(|p| arg.strip_prefix(p))
+        };
+        // As one TOML line a quoted or escaped key is decoded; a bare value does not parse, and the key is read raw.
+        if config.is_some_and(|kv| {
+            let key = kv.split_once('=').map_or(kv, |(key, _)| key).trim_start();
+            key.trim_start_matches(['"', '\'']).starts_with("projects")
+                || kv
+                    .parse::<toml::Table>()
+                    .is_ok_and(|doc| doc.contains_key("projects"))
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Codex already trusts the folder `cwd` (a real path), by the one rule the sandbox layers read (`trust`), in the
 /// config folder `home`: a session there starts with no question about the folder. A config that is unreadable or
 /// invalid, and a folder marked untrusted or not at all, answer false.
@@ -429,6 +481,68 @@ mod tests {
         f.write("proj/.codex/config.toml", WW);
         let project = proj.join(".codex/config.toml").display().to_string();
         assert_eq!(decided(None), ("workspace-write".into(), project));
+    }
+    /// `listed`: only a trusted entry for the folder, its git root or a worktree's main checkout; every doubt is no.
+    #[test]
+    fn listed_needs_a_trusted_entry_and_every_doubt_is_not_listed() {
+        let f = Fixture::new("listed");
+        let (home, plain) = (f.home(), f.proj());
+        let listed = |cwd: &Path| super::listed(&[], cwd, Some(&home));
+        assert!(!listed(&plain), "no config file");
+        f.write("home/config.toml", &f.trust(&plain, "trusted"));
+        assert!(listed(&plain), "the folder itself");
+        assert!(!super::listed(&[], &plain, None), "no config folder named");
+        assert!(!listed(&plain.join("gone")), "a folder that is not there");
+        fs::create_dir_all(plain.join("sub")).unwrap();
+        assert!(!listed(&plain.join("sub")), "a parent that is no git root");
+        f.write("home/config.toml", &f.trust(&plain, "untrusted"));
+        assert!(!listed(&plain), "untrusted");
+        let repo = f.git("repo");
+        fs::create_dir_all(repo.join("sub")).unwrap();
+        f.write("home/config.toml", &f.trust(&repo, "trusted"));
+        assert!(listed(&repo.join("sub")), "the git root");
+        let wt = f.worktree("repo", "wt");
+        assert!(listed(&wt), "a worktree's main checkout");
+        let both = f.trust(&wt, "untrusted") + &f.trust(&repo, "trusted");
+        f.write("home/config.toml", &both);
+        assert!(!listed(&wt), "the worktree's own entry decides first");
+        f.write("home/config.toml", &f.trust(&repo, "maybe"));
+        assert!(!listed(&repo), "an unknown level");
+        f.write("home/config.toml", "projects = [");
+        assert!(!listed(&repo), "an invalid file");
+        // Launch args that choose the folder or set trust themselves: the config's entry no longer counts.
+        f.write("home/config.toml", &f.trust(&repo, "trusted"));
+        let with = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            super::listed(&args, &repo, Some(&home))
+        };
+        for args in [
+            &["-C", "/x"][..],
+            &["-C/x"],
+            &["-C=/x"],
+            &["--cd", "/x"],
+            &["--cd=/x"],
+            &["-c", "projects={\"/x\"={trust_level=\"trusted\"}}"],
+            &["-c", "projects.\"/x\".trust_level=trusted"],
+            &["-c", "\"projects\"={}"],
+            &["-c", "\"pro\\u006aects\"={}"],
+            &["-c=projects={}"],
+            &["-cprojects={}"],
+            &["--config", "projects={}"],
+            &["--config=projects={}"],
+            &["-m", "gpt", "--cd", "/x"],
+        ] {
+            assert!(!with(args), "{args:?}");
+        }
+        for args in [
+            &[][..],
+            &["-c", "model=\"gpt\""],
+            &["-m", "gpt", "-s", "read-only"],
+            &["--", "--cd", "/x"],
+            &["--", "-c", "projects={}"],
+        ] {
+            assert!(with(args), "{args:?}");
+        }
     }
     #[test]
     fn codex_sandbox_trust_and_project_layers() {

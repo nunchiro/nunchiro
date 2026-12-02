@@ -10768,6 +10768,7 @@ fn approved_arguments_reach_owner_starts_only() {
 mod advance_start_tests; // ticket 1081 part B security round
 mod agent_turn_tests; // VC1 part A: the canary's own turn
 mod budget_tests; // a goal run's and a day's budget
+mod codex_start_gate_tests; // the mark of a Codex start whose launch read no config
 mod compaction_tests; // a compaction is no prompt
 mod copy_tests; // a turn copies no history (send log, replayed hook ids)
 mod gap_tests; // the gap rule

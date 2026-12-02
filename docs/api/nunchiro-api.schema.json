@@ -17671,6 +17671,10 @@
             }
           ]
         },
+        "start_held": {
+          "description": "A new Codex session in a folder that Codex's config does not list as trusted: Codex may still ask its folder\nquestion, so a queued message waits until the start is over. Set per snapshot.",
+          "type": "boolean"
+        },
         "started_at": {
           "description": "Ticket 1025: when this run started (epoch ms), for History's start time and run length. Absent on rows\nstarted before it.",
           "format": "uint64",

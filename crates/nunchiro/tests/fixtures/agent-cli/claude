@@ -34,6 +34,9 @@ if '--fixture-transcript' in sys.argv:
     hook('SessionStart',{'session_id':agent_id,'transcript_path':str(path)})
 PASTE='--fixture-paste-detect' in sys.argv
 CODEX=bool(os.environ.get('FIXTURE_CODEX'))
+# --fixture-sign-in-first: Codex's recorded sign-in screen (0.162.1) in place of the first input box. An Enter there
+# draws the box, and only then the late question's time starts.
+SIGN_IN='\x1b[2J\x1b[H'+open(os.path.join(os.path.dirname(os.path.realpath(__file__)),'../../../../nunchiro-core/tests/fixtures/start-screens/codex-0.162.1-sign-in.txt')).read() if '--fixture-sign-in-first' in sys.argv else None
 def box(text=''):
     # v1a-24: the input box as the real agents draw it. Claude 2.1.310 frames its `❯` row with full-width `─`
     # rules; Codex 0.161.0 draws `›` above a blank row and its footer.
@@ -46,7 +49,8 @@ def box(text=''):
     if '--fixture-auto-footer' in sys.argv:
         return rule+'\n\u276f '+text+'\n\n\n         \u25d4 30%             2      8\n                  (shift+tab to cycle) \u00b7 \u2190 2 agents'
     return rule+'\n\u276f '+text+'\n'+rule+('\n  45.2% ctx \u00b7 2.1.310 \u00b7 3.5k tokens\n  \u23f5\u23f5 auto mode on' if status else '')
-if PASTE: print('\x1b[?2004h', end='', flush=True)  # bracketed paste on, like Claude Code and Codex
+# bracketed paste on, like Claude Code and Codex; --fixture-no-bracket: off, so a submit is one write (text and Enter)
+if PASTE and '--fixture-no-bracket' not in sys.argv: print('\x1b[?2004h', end='', flush=True)
 if '--fixture-ticking-footer' in sys.argv:
     # Ticket 1121: an idle agent whose output is never quiet (an animated footer row): a cursor save and restore every
     # 50 ms changes no cell.
@@ -74,7 +78,7 @@ elif '--fixture-busy' in sys.argv:
 else:
     if '--fixture-slow-box' in sys.argv:  # ticket 1025: as real Claude, keys typed before the input box are lost
         import time; time.sleep(1.5); termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
-    print('❯ \u200b/MoDeL haiku' if '--fixture-composer-model' in sys.argv else 'Loading...' if '--fixture-unknown' in sys.argv else box(),flush=True)
+    print('❯ \u200b/MoDeL haiku' if '--fixture-composer-model' in sys.argv else 'Loading...' if '--fixture-unknown' in sys.argv else SIGN_IN or box(),flush=True)
 line=''
 if PASTE:
     # One os.read is one input chunk: only a lone '\r' read submits; a '\r' inside a longer read or a
@@ -90,6 +94,19 @@ if PASTE:
     # v1a-24 r4: a thread only reads, so the terminal drains however slowly each read is handled (the core gives a
     # write 100 ms); every os.read stays one chunk.
     import queue, threading
+    # A Codex start in a folder its config does not list: the folder question is drawn MS after the input box (Codex
+    # 0.161 draws its box first). It takes `1` or an Enter as its answer and drops every other read. The words are
+    # joined from pieces: printed whole on a terminal, the installed app reads them as a real question.
+    LATE=[a.split('=')[1] for a in sys.argv if a.startswith('--fixture-late-question=')]
+    asking=threading.Event()
+    def ask():
+        import time
+        time.sleep(int(LATE[0])/1000)
+        asking.set()
+        print(''.join(['\x1b[2J\x1b[H  Folder access\n\n  Tr', 'ust this fol', 'der? Codex can read, edit, and run files here.\n\n\u203a 1. Tr', 'ust and con', 'tinue\n  2. Qu', 'it\n\n  enter continue \u00b7 esc quit']), flush=True)
+    signing=threading.Event()
+    if SIGN_IN: signing.set()
+    elif LATE: threading.Thread(target=ask, daemon=True).start()
     chunks=queue.Queue()
     def pump():
         if '--fixture-stall-first-read' in sys.argv or '--fixture-slow-first-read' in sys.argv:
@@ -108,6 +125,15 @@ if PASTE:
         if not raw: break
         chunk=decode.decode(raw)
         reads.write(json.dumps(chunk)+'\n'); reads.flush()
+        if signing.is_set():
+            if chunk.endswith('\r'):
+                signing.clear(); print('\x1b[2J\x1b[H'+box(), flush=True)
+                if LATE: threading.Thread(target=ask, daemon=True).start()
+            continue
+        if asking.is_set():
+            if chunk == '1' or chunk.endswith('\r'):
+                asking.clear(); print('\x1b[2J\x1b[H'+box(), flush=True)
+            continue
         if chunk == '\r' and not pasting and SWALLOW:
             # Look 11-17 v8 N1: a first Enter that comes too early is lost; the box keeps the words.
             SWALLOW='--fixture-swallow-all-enters' in sys.argv

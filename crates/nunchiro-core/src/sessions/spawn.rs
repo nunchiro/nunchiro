@@ -80,6 +80,7 @@ impl Sessions {
         origin: Option<String>, // ticket 573: the caller's token
         codex_read_only: Option<bool>, // Q9 en-b-J7-1: read by `Launch::prepare`, off the lock
         codex_hooks_clear: Option<bool>, // Q9 en-b-J7-2: the same
+        codex_listed: Option<bool>, // the same: Codex's config lists the folder as trusted
         home_mode: Option<crate::home_lock::Mode>, // ticket 1002 lane 1: a locked Claude start
         no_mcp: bool,        // `Session::no_mcp`, in the row from its first save
         by_owner: bool,      // ticket 1008 round 2: the window or the owner's terminal
@@ -643,6 +644,7 @@ impl Sessions {
             account_tab,
             permission_mode: None, // CHAT-PERMCHIP
             starting: false,
+            start_held: false,
             at_box: false,
             draft_home: None,
             take_back: false,
@@ -734,6 +736,14 @@ impl Sessions {
                     own_folder: (start.kind == AgentKind::Claude).then(std::time::Instant::now),
                     before_box: start.kind == AgentKind::Claude,
                     silent_since: Some(std::time::Instant::now()),
+                    unlisted: start.kind == AgentKind::Codex
+                        && !codex_listed.unwrap_or_else(|| {
+                            crate::codex_sandbox::listed(
+                                &[permission, approved, &start.args[..]].concat(),
+                                cwd,
+                                meta.config_dir.as_deref(),
+                            )
+                        }),
                     identified,
                     ..Default::default()
                 },

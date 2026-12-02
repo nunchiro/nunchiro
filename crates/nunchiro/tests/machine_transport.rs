@@ -175,6 +175,8 @@ impl Pair {
         let remote = Harness::with_env("exit 255", None, None, env);
         let project = remote.home.join("한국 프로젝트");
         fs::create_dir(&project).unwrap();
+        // The other Mac's Codex lists the project: a Codex seat there takes its first message at once.
+        home::codex_lists(&remote.home.join("codex-data"), &project);
         let local_project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .canonicalize()
             .unwrap();

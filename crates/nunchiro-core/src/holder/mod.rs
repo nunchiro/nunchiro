@@ -368,6 +368,15 @@ pub(crate) static ORPHAN_WAIT_TEST: std::sync::Mutex<Option<Duration>> =
     std::sync::Mutex::new(None);
 /// Ticket 416 round 2: how long a holder with no core waits for its data folder or socket to come back.
 const GONE_WAIT: Duration = Duration::from_secs(30);
+#[cfg(test)]
+pub(crate) static GONE_WAIT_TEST: std::sync::Mutex<Option<Duration>> = std::sync::Mutex::new(None);
+fn gone_wait() -> Duration {
+    #[cfg(test)]
+    if let Some(wait) = *GONE_WAIT_TEST.lock().unwrap_or_else(|e| e.into_inner()) {
+        return wait;
+    }
+    GONE_WAIT
+}
 fn orphan_wait() -> Duration {
     #[cfg(test)]
     if let Some(wait) = *ORPHAN_WAIT_TEST.lock().unwrap_or_else(|e| e.into_inner()) {
@@ -500,7 +509,7 @@ fn serve(listener: UnixListener, link: UnixStream, home: &Path, id: &str) {
                             note("data folder or socket missing".into());
                             std::time::Instant::now()
                         });
-                        if since.elapsed() >= GONE_WAIT {
+                        if since.elapsed() >= gone_wait() {
                             note("data folder or socket stayed missing; exiting".into());
                             break 'held;
                         }

@@ -127,6 +127,7 @@ impl Core {
     }
     fn wait_exited(&self, id: &str) {
         let until = Instant::now() + Duration::from_secs(30);
+        let mut typed: Option<Instant> = None;
         loop {
             let Ok(Reply::Snapshot { sessions, .. }) = call(&self.home, Request::Snapshot) else {
                 panic!("no snapshot")
@@ -138,6 +139,12 @@ impl Core {
                 return;
             }
             assert!(Instant::now() < until, "session did not exit");
+            // Looks every 50 ms, but types `exit` only every 1.5 s, as it did when it looked that seldom.
+            if typed.is_some_and(|t| t.elapsed() < Duration::from_millis(1500)) {
+                thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            typed = Some(Instant::now());
             // Ticket 286: the agent's wrapper leaves a shell; quitting it ends the session.
             let _ = call(
                 &self.home,
@@ -149,7 +156,6 @@ impl Core {
                     seen: vec![],
                 },
             );
-            thread::sleep(Duration::from_millis(1500));
         }
     }
     fn folder(&self, id: &str) -> PathBuf {

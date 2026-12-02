@@ -222,6 +222,9 @@ fn a_folder_named_in_the_owners_window_message_is_the_assistants_for_the_convers
                 "CLAUDE_CONFIG_DIR",
                 &home.join("claude-home").to_string_lossy(),
             ),
+            // The fake draws nothing for typed text, so each send's Enter waits out the settle time (3 s); the test is
+            // about folders, not about that wait. 300 ms as prompt_enter.rs sets it (the hook's floor is 250 ms).
+            ("NUNCHIRO_SETTLE_MS", "300"),
         ],
         &log,
     );

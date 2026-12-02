@@ -130,7 +130,7 @@ impl Core {
         sessions.into_iter().find(|s| s.id == id).unwrap().label
     }
     fn head(&self, folder: &Path) -> String {
-        git(folder, &["symbolic-ref", "--short", "HEAD"])
+        git(folder, &["branch", "--show-current"])
     }
     fn has_branch(&self, branch: &str) -> bool {
         let name = format!("refs/heads/{branch}");
@@ -366,4 +366,43 @@ fn a_title_in_another_script_names_the_branch_and_an_emoji_only_title_keeps_the_
         ("日本語のタイトル", false)
     );
     assert_eq!(core.head(&made.path), "日本語のタイトル");
+}
+
+/// Apple Git 2.39.5 (`/usr/bin/git` of macOS 13 to 15) in a UTF-8 locale: a name git shortens itself (`--short`,
+/// `--abbrev-ref`, `:short`) stops before a byte 0xA0. Every other command goes to the real git.
+const OLD_GIT: &str = r#"#!/bin/sh
+case " $* " in
+*" --short "* | *" --abbrev-ref "* | *":short)"*) ;;
+*) exec /usr/bin/git "$@" ;;
+esac
+out=$(/usr/bin/git "$@") || exit
+LC_ALL=C
+printf '%s\n' "${out%%"$(printf '\240')"*}"
+"#;
+
+// "고" is EA B3 A0: such a git prints the branch as far as EA B3, and the row showed it cut inside the character.
+#[test]
+fn a_git_that_cuts_the_names_it_shortens_still_lists_the_whole_branch() {
+    let core = Core::new("wtt-oldgit");
+    fs::write(core.home.join("git"), OLD_GIT).unwrap();
+    fs::set_permissions(core.home.join("git"), fs::Permissions::from_mode(0o700)).unwrap();
+    let (made, id) = core.generated();
+    core.prompt(&id, "로그인 버그를 고쳐 줘");
+    assert_eq!(core.listed(&made.path).branch, "로그인-버그를-고쳐-줘");
+}
+
+// The same cut waits at every place that asks git for a short name: product code reads the full ref and cuts the
+// prefix itself (`symbolic-ref HEAD`, then `refs/heads/`).
+#[test]
+fn no_product_code_asks_git_to_shorten_a_ref_name() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = home::git_env::scrubbed("git")
+        .current_dir(root)
+        .args(["grep", "--no-index", "-n", "-F"])
+        .args(["-e", "\"--short\"", "-e", "--abbrev-ref", "-e", ":short)"])
+        .args(["--", "crates/*/src/*.rs", "app/src-tauri/src/*.rs"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    assert_eq!(out.status.code(), Some(1), "git grep itself failed");
 }

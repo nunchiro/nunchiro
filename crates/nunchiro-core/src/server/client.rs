@@ -54,7 +54,8 @@ pub(super) fn call_on(
     // macOS answers EINVAL to a socket timeout once the peer has closed: a core that replied and hung up before this
     // caller ran on (`refuse_stopping`, a busy machine). Its answer is still there to read, and a closed peer cannot
     // make the write or the read wait, so the missing timeout costs nothing.
-    let set: [(fn(&UnixStream, Option<Duration>) -> std::io::Result<()>, _); 2] = [
+    type TimeoutSetter = fn(&UnixStream, Option<Duration>) -> std::io::Result<()>;
+    let set: [(TimeoutSetter, _); 2] = [
         (UnixStream::set_read_timeout, wait),
         (UnixStream::set_write_timeout, Duration::from_secs(5)),
     ];

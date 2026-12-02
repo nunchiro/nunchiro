@@ -328,20 +328,21 @@ class PrePushHook(Fixture):
         self.assertNotIn("gitleaks not installed", r.stderr)
         with open(os.path.join(self.dir, "gitleaks.args")) as f:
             args = f.read()
-        for part in ("git", "--redact", "--config .gitleaks.toml", "--log-opts="):
+        for part in ("git", "--redact", "--exit-code 2", "--config .gitleaks.toml", "--log-opts="):
             self.assertIn(part, args)
         self.commit(self.work, "b.md", "clean too\n")
         before = self.remote_tip()
-        r = self.push(gitleaks=1)
+        r = self.push(gitleaks=2)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("pre-push: push blocked", r.stderr)
         self.assertEqual(self.remote_tip(), before)
 
     def test_gitleaks_failing_to_run_does_not_block(self):
-        self.commit(self.work, "a.md", "clean\n")
-        r = self.push(gitleaks=126)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("gitleaks could not run", r.stderr)
+        for status in (1, 126):  # 1: a config error; 126: an unknown flag
+            self.commit(self.work, "a.md", "clean %d\n" % status)
+            r = self.push(gitleaks=status)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("gitleaks could not run", r.stderr)
 
     def test_ratchets_run_against_the_github_remote_when_there_is_one(self):
         # the public repository is `github` where a clone names it; origin may be a private mirror

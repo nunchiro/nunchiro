@@ -59,10 +59,11 @@ while read -r _ lsha _ rsha; do
     status=1
   fi
   if [ $have_gitleaks -eq 1 ]; then
-    gitleaks git --redact --verbose --no-banner --config .gitleaks.toml --log-opts="$*" .
+    # --exit-code 2 sets a leak apart from a CLI or config error, which gitleaks reports as 1.
+    gitleaks git --redact --verbose --no-banner --exit-code 2 --config .gitleaks.toml --log-opts="$*" .
     case $? in
       0) ;;
-      1) status=1 ;;
+      2) status=1 ;;
       *) echo "pre-push: gitleaks could not run, local secret scan skipped (CI still scans)" >&2 ;;
     esac
   fi

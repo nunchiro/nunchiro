@@ -195,9 +195,12 @@ class CiLog(UtcClock):
         self.assertIn("gate_verdicts(attempts(runs,", (ROOT / "scripts/measure/ci-log.py").read_text())
 
     def test_a_build_on_the_macbook_counts_as_the_rust_jobs_ran(self):
-        """ci.yml's QUEUE_MAC_JOBS switch: a green rust-build-mac leaves the hosted rust-build skipped, and the tests ran."""
+        """ci.yml's QUEUE_MAC_JOBS switch: a green rust-mac leaves the hosted rust-build skipped, and the tests ran."""
         def ran(*jobs):
-            real, cilog.gh = cilog.gh, lambda *args: json.dumps([list(j) for j in jobs])
+            def gh(*args):
+                self.assertEqual(args[1], f"repos/{cilog.REPO}/actions/runs/1/jobs?per_page=100", "a run has more jobs than one default page")
+                return json.dumps([list(j) for j in jobs])
+            real, cilog.gh = cilog.gh, gh
             try:
                 return cilog.rust_ran({"databaseId": 1})
             finally:
@@ -205,11 +208,11 @@ class CiLog(UtcClock):
         self.assertTrue(ran(("rust-build", "success"), ("rust-test (1)", "success")))
         self.assertTrue(ran(("rust-build", "failure")))
         self.assertFalse(ran(("lint", "success"), ("rust-build", "skipped"), ("web-mac", "success")))
-        self.assertTrue(ran(("rust-build", "skipped"), ("rust-build-mac", "success")))
+        self.assertTrue(ran(("rust-build", "skipped"), ("rust-mac", "success")))
         # a MacBook job that did not pass only sent the build to the hosted job, which is the one that counts
         for conclusion in ("failure", "cancelled", "skipped", None):
-            self.assertFalse(ran(("rust-build", "skipped"), ("rust-build-mac", conclusion)), conclusion)
-            self.assertTrue(ran(("rust-build", "success"), ("rust-build-mac", conclusion)), conclusion)
+            self.assertFalse(ran(("rust-build", "skipped"), ("rust-mac", conclusion)), conclusion)
+            self.assertTrue(ran(("rust-build", "success"), ("rust-mac", conclusion)), conclusion)
 
     def test_a_revert_pull_request_names_its_culprit(self):
         reverts = [dict(createdAt="2026-11-26T17:40:00Z", body=f"This reverts commit {C}.\n\nMain CI failed on it."),
@@ -723,7 +726,7 @@ class CapacityCancel(UtcClock):
 
     def test_a_skipped_job_counts_only_when_it_needs_a_job_with_no_runner(self):
         needs = cilog.ci_needs((ROOT / ".github/workflows/ci.yml").read_text())
-        self.assertEqual(needs["rust-test"], ["changes", "rust-build", "watch-build"])
+        self.assertEqual(needs["rust-test"], ["changes", "rust-build"])  # no watcher: the hosted tests follow a hosted build only
         notes = lambda job: self.NOTE  # noqa: E731
         lost = dict(id=2, name="rust-build", conclusion="cancelled", steps=[])
         rust_test = dict(id=4, name="rust-test (1)", conclusion="skipped", steps=[])

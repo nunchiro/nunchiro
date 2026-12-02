@@ -1,5 +1,5 @@
 #!/bin/sh
-# ci.yml jobs `watch-build` and `watch-web`: did the MacBook's job of this run finish green?
+# ci.yml jobs `watch-rust` and `watch-web`: did the MacBook's job of this run finish green?
 # Usage: mac-watch.sh <job name> <pick-up seconds> <cap seconds>. Writes one line to $GITHUB_OUTPUT, result=ok or
 # result=fallback, and always exits 0. `ok` only when the job is completed with conclusion success and its step named
 # `mac-done` passed. `fallback` (the GitHub-hosted job runs) when the job ended any other way, when it is still waiting

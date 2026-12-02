@@ -738,6 +738,33 @@ class CapacityCancel(UtcClock):
         self.assertFalse(cilog.capacity_only([lost, rust_test, broken, app], lambda job: self.NOTE if job == 2 else [], needs))
         self.assertFalse(cilog.capacity_only([lost, app], notes, needs))  # changes did not run: app's skip is not explained
 
+    SWITCH_OFF_SKIPS = ("route", "watch-idle", "rust-mac", "web-mac", "watch-rust", "watch-web")
+
+    def switch_off(self, *jobs):
+        """A merge-queue run with the MacBook switch off (QUEUE_MAC_JOBS unset or `off`): `route` is skipped by its own
+        condition and every MacBook job and watcher behind it is skipped in turn; `rust-build` lost its runner."""
+        skipped = [dict(id=20 + i, name=n, conclusion="skipped", steps=[]) for i, n in enumerate(self.SWITCH_OFF_SKIPS)]
+        return skipped + [dict(id=1, name="changes", conclusion="success", steps=[{}]),
+                          dict(id=2, name="rust-build", conclusion="cancelled", steps=[]),
+                          dict(id=4, name="rust-test (1)", conclusion="skipped", steps=[])] + list(jobs)
+
+    def test_switch_off_skips_behind_a_capacity_cancel_are_infra(self):
+        needs = cilog.ci_needs((ROOT / ".github/workflows/ci.yml").read_text())
+        notes = lambda job: self.NOTE if job == 2 else []  # noqa: E731
+        self.assertTrue(cilog.capacity_only(self.switch_off(), notes, needs))
+        # `route` did not run at all (absent): the skips behind it are not explained
+        self.assertFalse(cilog.capacity_only([j for j in self.switch_off() if j["name"] != "route"], notes, needs))
+
+    def test_a_real_failure_stays_red_when_the_switch_off_jobs_are_skipped(self):
+        needs = cilog.ci_needs((ROOT / ".github/workflows/ci.yml").read_text())
+        notes = lambda job: self.NOTE if job == 2 else ["Process completed with exit code 1."]  # noqa: E731
+        for name in ("web", "rust-test (1)", "lint", "app"):
+            real = dict(id=3, name=name, conclusion="failure", steps=[{}, {}])
+            jobs = [j for j in self.switch_off() if j["name"] != name] + [real]
+            self.assertFalse(cilog.capacity_only(jobs, notes, needs), name)
+        # the lost runner is gone and only skips are left: nothing was lost, so nothing is explained away
+        self.assertFalse(cilog.capacity_only([j for j in self.switch_off() if j["name"] != "rust-build"], notes, needs))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -46,7 +46,11 @@ export const setNameScope = (ordered: readonly Session[]) => {
     const n = numbers.get(keyOf(s));
     if (n && kept(s)) top.set(kindOf(s), Math.max(top.get(kindOf(s)) ?? 0, n));
   }
-  if (ordered.length) for (const k of numbers.keys()) if (!ordered.some((o) => keyOf(o) === k && kept(o))) changed = numbers.delete(k);
+  if (ordered.length) {
+    // One pass over the list, not one per number: this runs on every draw of the window, with ended sessions listed too.
+    const live = new Set(ordered.filter(kept).map(keyOf));
+    for (const k of numbers.keys()) if (!live.has(k)) changed = numbers.delete(k);
+  }
   // Ticket 1017: a first-message name is numbered only once two open sessions of the project show it (a hand-set one
   // counts, unnumbered), each from 1 ("ASK 1").
   const twins = new Map<string, number>();

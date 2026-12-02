@@ -1,0 +1,12 @@
+#!/bin/sh
+# The CI ratchets against the newest main before a push, so a size cap that main moved under shows here, not in review.
+# Advisory only, never blocks: it reads the working tree against the main tip while CI judges the merge commit, so a
+# branch behind main or uncommitted edits can differ, and a fetch can fail offline or on another remote.
+# Enable once per clone: git config core.hooksPath .githooks
+if ! git fetch origin main; then
+  echo "pre-push: no fetch, ratchets skipped" >&2
+  exit 0
+fi
+python3 -B .github/scripts/ratchets.py origin/main ||
+  echo "pre-push: ratchets would fail against newest main (CI judges the merge)" >&2
+exit 0

@@ -31,7 +31,7 @@ const host = (app: Page) => app.getByRole('combobox', { name: 'Host', exact: tru
 
 test('machine_login_add_form_offers_the_alias: typing the HostName shows the offer and pressing it picks the alias', async ({ app }) => {
   await machines(app);
-  await app.getByRole('button', { name: 'Add machine', exact: true }).click();
+  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
   await host(app).fill(HOST.toLowerCase());
   await app.getByRole('button', { name: 'Use alias macbook (user ada)' }).click();
   await expect(host(app)).toHaveValue('macbook');

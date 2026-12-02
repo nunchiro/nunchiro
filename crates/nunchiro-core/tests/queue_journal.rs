@@ -148,6 +148,68 @@ fn event(id: &str, kind: &str, payload: serde_json::Value, created: u64) -> Even
         created,
     }
 }
+/// Hooks reach the core without the journal lock between them, so two of one session stamped 1 ms apart can arrive
+/// in the other order. What happens then: the queue keeps the newest stamp it applied and drops an older-stamped
+/// turn event that comes after it. A permission request stamped before the turn's Stop and arriving after it makes
+/// no card on a turn that has ended, and the session reads exactly as when the two arrive in order.
+#[test]
+fn a_permission_request_arriving_after_a_later_stop_makes_no_card() {
+    let t = now_ms();
+    let ask = json!({"tool_name":"Bash","tool_input":{"command":"ls"}});
+    let read = |order: [&str; 2]| {
+        let h = home(&format!("swap-{}", order[0]));
+        let mut q = Queue::open(&h).unwrap();
+        q.register("s", AgentKind::Claude, 0).unwrap();
+        q.replay(&event("e0", "UserPromptSubmit", json!({}), t))
+            .unwrap();
+        for id in order {
+            let e = match id {
+                "ask" => event("ask", "PermissionRequest", ask.clone(), t + 10),
+                _ => event("stop", "Stop", json!({}), t + 11),
+            };
+            q.replay(&e).unwrap();
+        }
+        let a = q.attention("s");
+        let read = (
+            a.working,
+            a.waiting,
+            a.completion_seq,
+            q.items_of("s").len(),
+        );
+        fs::remove_dir_all(h).unwrap();
+        read
+    };
+    let in_order = read(["ask", "stop"]);
+    assert_eq!(
+        in_order,
+        (false, false, 1, 0),
+        "the Stop ends the turn and its card"
+    );
+    assert_eq!(read(["stop", "ask"]), in_order, "swapped at the core");
+}
+/// A hook killed inside its journal write leaves a part of a file (`<id>.<random>.tmp`) that no one finishes: the
+/// next core start removes it once it is older than any write still going, and leaves a fresh one alone.
+#[test]
+fn a_part_of_a_journal_file_a_killed_hook_left_is_removed_at_replay() {
+    let h = home("tmp-part");
+    let dir = h.join("hook-journal");
+    fs::create_dir_all(&dir).unwrap();
+    let part = dir.join("e1.0123.tmp");
+    fs::write(&part, b"{\"version\":1,").unwrap();
+    let kept = journal::write(
+        &h,
+        &Event::new("s".into(), "Stop".into(), json!({})).unwrap(),
+    )
+    .unwrap();
+    journal::recover(&h, now_ms()).unwrap();
+    assert!(part.exists(), "a part seconds old may still be written");
+    let (events, rejected) =
+        journal::recover(&h, now_ms() + journal::PART_STALE_MS + 1000).unwrap();
+    assert!(!part.exists(), "the stale part stayed");
+    assert_eq!((events.len(), rejected), (1, 0), "the whole file replays");
+    assert!(kept.exists());
+    fs::remove_dir_all(h).unwrap();
+}
 #[test]
 fn agent_sessionstart_does_not_order_out_turn_hooks() {
     // Ticket 1094: a journaled prompt 5 min old starts no turn, so the turn is stamped now, not in 1970.

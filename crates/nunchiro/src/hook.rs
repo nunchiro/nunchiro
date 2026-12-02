@@ -1,4 +1,5 @@
-//! Bounded hook bridge. Journal before delivery; stdout is only an explicit user decision, or (V2.5-39, ticket 187,
+//! Bounded hook bridge. The core first; the journal only for an event the core did not answer. Stdout is only an
+//! explicit user decision, or (V2.5-39, ticket 187,
 //! needs 154 item 12) the turn-end nudge's one context line on `UserPromptSubmit`, in exactly the shape
 //! `board::nudge::is_context` allows, or (ticket 571) the room's ask deny on `PreToolUse` and its notice line on
 //! `PostToolUse`, in exactly the shapes `room::is_hook_output` allows.
@@ -75,36 +76,61 @@ fn forward(
         }
     }
     let event = Event::new(id, event.into(), payload)?;
-    // Q9 pin-J11-1: the journal is the replay copy for a core that is down; a full or failing one never keeps the
-    // event from the live core.
-    let path = journal::write(home, &event)
-        .inspect_err(|e| eprintln!("nunchiro hook: journal write failed: {e}"))
-        .ok();
-    let decision = exchange(home, event, started_ms, extra)?;
-    let decision = decision.filter(|d| match name.as_str() {
-        "UserPromptSubmit" => nunchiro_core::board::nudge::is_context(d),
-        "PreToolUse" | "PostToolUse" => nunchiro_core::room::is_hook_output(&name, d),
-        _ => true,
+    // The core first: a seat's state follows this event, and the journal's two disk syncs under its lock came before
+    // every send. The journal is the replay copy for a core that is down. A core that answers within `QUICK` costs
+    // no file at all; one still silent then gets the file written while the answer is waited for (so it is on disk
+    // long before the agent's own hook timeout can end this process), and an answer removes it. With no answer
+    // (down, gone before it answered, an error reply, silent to the read bound) the file stays, as it always did.
+    let mut journaled = None;
+    let write = |journaled: &mut Option<PathBuf>| {
+        // A journal that cannot be written (full, a failing disk) loses the event only if no core takes it.
+        *journaled = journal::write(home, &event)
+            .inspect_err(|e| eprintln!("nunchiro hook: journal write failed: {e}"))
+            .ok();
+    };
+    let answered = exchange(home, &event, started_ms, extra, &mut || {
+        write(&mut journaled)
     });
-    if let Some(path) = path
+    let decision = match answered {
+        Ok(decision) => decision,
+        Err(error) => {
+            // The send may have reached a core that then failed: the next core start replays the file, and the
+            // queue's `seen` ids drop an event it had already applied and saved.
+            if journaled.is_none() {
+                write(&mut journaled);
+            }
+            return Err(error);
+        }
+    };
+    // Left behind (the removal failed), the file is replayed at the next core start and dropped there by its id.
+    if let Some(path) = journaled
         && let Err(error) = fs::remove_file(path)
     {
         eprintln!("nunchiro hook: journal cleanup failed: {error}");
     }
-    Ok(decision)
+    Ok(decision.filter(|d| match name.as_str() {
+        "UserPromptSubmit" => nunchiro_core::board::nudge::is_context(d),
+        "PreToolUse" | "PostToolUse" => nunchiro_core::room::is_hook_output(&name, d),
+        _ => true,
+    }))
 }
+/// How long a hook waits for the core's answer before it writes its journal file and goes on waiting.
+const QUICK: Duration = Duration::from_millis(200);
 /// One hook event to the core and the core's answer to it, if it gave one; the read waits `extra` longer for a hold.
+/// `slow` runs once if no answer came within `QUICK`; the time it takes counts against the same read bound.
 pub(crate) fn exchange(
     home: &Path,
-    event: Event,
+    event: &Event,
     started_ms: u64,
     extra: Duration,
+    slow: &mut dyn FnMut(),
 ) -> Result<Option<serde_json::Value>, String> {
     // A missing/rotated session token never falls back to owner authority.
     let token = env::var("NUNCHIRO_TOKEN").map_err(|e| e.to_string())?;
     let mut stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
+    let bound = std::time::Instant::now() + Duration::from_millis(1600) + extra;
     stream
-        .set_read_timeout(Some(Duration::from_millis(1600) + extra))
+        .set_read_timeout(Some(QUICK))
         .map_err(|e| e.to_string())?;
     stream
         .set_write_timeout(Some(Duration::from_millis(100)))
@@ -112,9 +138,9 @@ pub(crate) fn exchange(
     let envelope = Envelope {
         token,
         request: Request::Hook {
-            id: event.session_id,
-            event: event.event,
-            payload: event.payload,
+            id: event.session_id.clone(),
+            event: event.event.clone(),
+            payload: event.payload.clone(),
         },
     };
     let mut envelope = serde_json::to_value(&envelope).map_err(|e| e.to_string())?;
@@ -123,9 +149,29 @@ pub(crate) fn exchange(
     bytes.push(b'\n');
     stream.write_all(&bytes).map_err(|e| e.to_string())?;
     let mut line = String::new();
-    BufReader::new(stream.take(65536))
-        .read_line(&mut line)
-        .map_err(|e| e.to_string())?;
+    let mut reader = BufReader::new((&stream).take(65536));
+    match reader.read_line(&mut line) {
+        // Nothing yet (what did arrive stays in `line` and the reader): `slow`, then the rest of the bound.
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ) =>
+        {
+            slow();
+            let left = bound.saturating_duration_since(std::time::Instant::now());
+            // A core that answered and closed while `slow` ran: macOS refuses the option on such a socket (EINVAL).
+            // Its answer is already here and the read below ends at once, so the old timeout is as good.
+            match stream.set_read_timeout(Some(left.max(Duration::from_millis(1)))) {
+                Err(e) if e.raw_os_error() == Some(libc::EINVAL) => {}
+                set => set.map_err(|e| e.to_string())?,
+            }
+            reader.read_line(&mut line).map_err(|e| e.to_string())?;
+        }
+        read => {
+            read.map_err(|e| e.to_string())?;
+        }
+    }
     let response: Response = serde_json::from_str(&line).map_err(|e| e.to_string())?;
     match response? {
         Reply::HookDecision { decision } => Ok(decision),
@@ -411,7 +457,7 @@ fn codex_card(
     }
     let asked = event.and_then(|event| {
         let extra = Duration::from_millis(queue::HOLD_MS);
-        exchange(home, event, queue::now_ms(), extra)
+        exchange(home, &event, queue::now_ms(), extra, &mut || {})
     });
     let decision = match &asked {
         Ok(Some(d)) => &d["hookSpecificOutput"]["decision"],

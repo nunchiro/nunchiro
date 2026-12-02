@@ -12,8 +12,19 @@ pub(crate) struct Granting {
     /// Each folder with the time it was offered: the deadline counts from there, typed or not.
     pending: Vec<(PathBuf, Instant)>,
     now: Option<Adding>,
+    /// Named paths that are not there yet (a file to write, a folder to make), each with the folder Claude must hold
+    /// to reach it: that folder is added as no grant (`folder_grant::carry`), and the path is granted once it is in.
+    carried: Vec<(PathBuf, PathBuf)>,
 }
 impl Granting {
+    /// The paths waiting for `folder`, taken out.
+    fn carried_by(&mut self, folder: &Path) -> Vec<PathBuf> {
+        let (mine, rest) = std::mem::take(&mut self.carried)
+            .into_iter()
+            .partition(|(at, _)| at == folder);
+        self.carried = rest;
+        mine.into_iter().map(|(_, path)| path).collect()
+    }
     fn offer(&mut self, folder: PathBuf, at: Instant) {
         let busy = self.now.as_ref().is_some_and(|a| a.folder == folder);
         if !busy && !self.pending.iter().any(|(f, _)| *f == folder) {
@@ -89,12 +100,13 @@ impl Sessions {
                 eprintln!("session {id}: send command: {e}");
             }
         }
-        // A folder the owner removed in this run is still one of Claude's working folders: naming it again gives it
-        // back at once, with no `/add-dir` (Claude would not ask again).
+        // A folder the owner removed in this run is still one of Claude's working folders, and so is one that only
+        // carries a named path: naming it, or a folder inside it, gives that back at once, with no `/add-dir` (Claude
+        // does not add what it has).
         let mut grants = folder_grant::load(&self.home, id);
         let back: Vec<PathBuf> = named
             .iter()
-            .filter(|f| !had.contains(f) && grants.removed.contains(f))
+            .filter(|f| !had.contains(f) && folder_grant::kept(&grants, f))
             .cloned()
             .collect();
         if !back.is_empty() {
@@ -107,14 +119,22 @@ impl Sessions {
                 eprintln!("session {id}: folder access: {e}");
             }
         }
-        // A named path still to be made is the run's at once: no `/add-dir` (Claude cannot add what is not there); the
-        // seat's shell makes it and the hook lets that, and moves into it, run unasked.
+        // A named path still to be made (a folder, or a file to write) cannot be added itself: Claude adds existing
+        // folders only, and its file tools reach its working folders only. So the path is in force once Claude holds
+        // the folder it goes in. Where Claude holds that already (a folder given back above, or one that carries
+        // another path), the path is the run's at once. Otherwise that folder is added first, as no grant
+        // (`folder_grant::carry`), and the path is granted, and shown, when it is in (`advance_grant`).
         let held: Vec<PathBuf> = had.iter().chain(&named).cloned().collect();
-        let made: Vec<PathBuf> =
+        let grants = folder_grant::load(&self.home, id);
+        let (made, carried): (Vec<PathBuf>, Vec<PathBuf>) =
             folder_grant::to_create(text, &self.settings.user_home, &self.home, &held)
                 .into_iter()
                 .filter(|f| !had.contains(f))
-                .collect();
+                .partition(|f| {
+                    f.ancestors()
+                        .find(|a| a.is_dir())
+                        .is_none_or(|at| folder_grant::kept(&grants, at))
+                });
         if !made.is_empty() {
             if let Ok(entry) = self.entry(id) {
                 entry.meta.folders.extend(made.iter().cloned());
@@ -134,6 +154,17 @@ impl Sessions {
             coming.push(folder);
         }
         coming.extend(made);
+        // After the named folders: Claude does not add a folder inside one it holds.
+        for path in carried {
+            let Some(folder) = path.ancestors().find(|a| a.is_dir()).map(Path::to_path_buf) else {
+                continue;
+            };
+            g.offer(folder.clone(), at);
+            if !g.carried.iter().any(|(_, p)| *p == path) {
+                g.carried.push((folder, path.clone()));
+            }
+            coming.push(path);
+        }
         coming
     }
     /// A folder is on its way in: the seat takes no other input until it is added or given up.
@@ -169,6 +200,8 @@ impl Sessions {
         let (user_home, home) = (self.settings.user_home.clone(), self.home.clone());
         let g = self.folder_grants.entry(id.to_string()).or_default();
         for folder in g.expire(at) {
+            // Never typed, so never marked (`carry`): the paths it would have carried are dropped with it.
+            g.carried_by(&folder);
             eprintln!(
                 "session {id}: {} was never added (no input box in time)",
                 folder.display()
@@ -176,6 +209,8 @@ impl Sessions {
         }
         let mut keys: Vec<u8> = vec![];
         let mut done: Option<(PathBuf, bool)> = None;
+        // Claude answered that it did not add the folder (not: no answer in time).
+        let mut said_no = false;
         match &mut g.now {
             None if g.pending.is_empty() => {
                 self.folder_grants.remove(id);
@@ -189,16 +224,28 @@ impl Sessions {
                         "session {id}: {} changed since it was named",
                         folder.display()
                     );
+                    g.carried_by(&folder);
                     return Ok(());
                 }
-                keys.extend(format!("/add-dir {}", folder.display()).bytes());
-                g.now = Some(Adding {
-                    folder,
-                    offered,
-                    entered: false,
-                    downed: false,
-                    key: at,
-                });
+                if folder_grant::kept(&folder_grant::load(&home, id), &folder) {
+                    // Claude holds a folder above it by now (one added to carry a path): nothing to type.
+                    done = Some((folder, true));
+                } else {
+                    if g.carried.iter().any(|(a, _)| *a == folder) {
+                        // The mark first: once Claude has the folder, the hook already refuses it but for the grants.
+                        // An `Err` leaves nothing typed and nothing open; this run's queue is dropped (logged), and
+                        // the owner's next message that names the path offers it again.
+                        folder_grant::carry(&home, id, &folder)?;
+                    }
+                    keys.extend(format!("/add-dir {}", folder.display()).bytes());
+                    g.now = Some(Adding {
+                        folder,
+                        offered,
+                        entered: false,
+                        downed: false,
+                        key: at,
+                    });
+                }
             }
             None => {}
             Some(a) if at.duration_since(a.offered) > GIVE_UP => {
@@ -214,7 +261,10 @@ impl Sessions {
             }
             Some(a) => match folder_grant::step(&text, &a.folder, a.downed) {
                 Step::Added => done = Some((a.folder.clone(), true)),
-                Step::Failed => done = Some((a.folder.clone(), false)),
+                Step::Failed => {
+                    said_no = true;
+                    done = Some((a.folder.clone(), false));
+                }
                 Step::Keys(k) if at.duration_since(a.key) >= KEY_GAP => {
                     a.downed |= k == b"\x1b[B";
                     a.key = at;
@@ -223,10 +273,17 @@ impl Sessions {
                 Step::Keys(_) | Step::Wait => {}
             },
         }
-        if done.is_some() {
-            g.now = None;
-        }
+        // The paths this folder was added for; with any, the folder itself is no grant.
+        let paths = match &done {
+            Some((folder, _)) => {
+                g.now = None;
+                g.carried_by(folder)
+            }
+            None => vec![],
+        };
         if !keys.is_empty() {
+            // An `Err` after `carry`'s mark: the mark stays, so the folder is refused whether or not Claude got the
+            // line; the queue is dropped (logged) and the owner's next message offers the path again.
             let entry = self.entry(id)?;
             entry.observer.recheck = true;
             entry
@@ -236,33 +293,65 @@ impl Sessions {
                 .write(&keys)?;
         }
         match done {
-            Some((folder, true)) if !folder_grant::still(&folder, &user_home, &home) => {
-                eprintln!(
-                    "session {id}: {} changed while it was added",
-                    folder.display()
-                );
-                // Claude has it now: it, and where it leads, are refused for the run.
-                let mut grants = folder_grant::load(&home, id);
-                folder_grant::changed(&mut grants, &folder);
-                folder_grant::save(&home, id, &grants)?;
-            }
-            Some((folder, true)) => {
-                let entry = self.entry(id)?;
-                if !entry.meta.folders.contains(&folder) {
-                    entry.meta.folders.push(folder);
-                }
-                self.save_folders(id)?;
-                self.save()?;
-            }
-            Some((folder, false)) => {
-                eprintln!(
-                    "session {id}: {} was not added as a working folder",
-                    folder.display()
-                );
-            }
-            None => {}
+            Some((folder, added)) => self.grant_ended(id, folder, added, said_no, paths),
+            None => Ok(()),
         }
-        Ok(())
+    }
+    /// An add ended: Claude holds `folder` (`added`), said that it did not add it (`said_no`), or gave no answer in
+    /// time. `paths`: the named paths it was added for; with any, they are the grant and the folder is none.
+    fn grant_ended(
+        &mut self,
+        id: &str,
+        folder: PathBuf,
+        added: bool,
+        said_no: bool,
+        paths: Vec<PathBuf>,
+    ) -> Result<(), String> {
+        let (user_home, home) = (self.settings.user_home.clone(), self.home.clone());
+        if !added {
+            eprintln!(
+                "session {id}: {} was not added as a working folder",
+                folder.display()
+            );
+            if said_no && !paths.is_empty() {
+                // Claude does not hold it: the mark goes, so a later grant of it is added the usual way. An `Err`
+                // leaves the mark: the folder stays refused, and naming it later shows a line Claude cannot reach
+                // until the owner names it in a new conversation.
+                folder_grant::uncarry(&home, id, &folder)?;
+            }
+            return Ok(());
+        }
+        if !folder_grant::still(&folder, &user_home, &home) {
+            eprintln!(
+                "session {id}: {} changed while it was added",
+                folder.display()
+            );
+            // Claude has it now: it, and where it leads, are refused for the run.
+            let mut grants = folder_grant::load(&home, id);
+            folder_grant::changed(&mut grants, &folder);
+            return folder_grant::save(&home, id, &grants);
+        }
+        let carried = !paths.is_empty();
+        let entry = self.entry(id)?;
+        let before = entry.meta.folders.clone();
+        for f in if carried { paths } else { vec![folder] } {
+            if !entry.meta.folders.contains(&f) {
+                entry.meta.folders.push(f);
+            }
+        }
+        if let Err(e) = self.save_folders(id) {
+            // The hook's file was not written. For carried paths it still refuses their whole folder (`carry`'s
+            // mark), so their lines must not show: they are taken back, and the owner's next message that names
+            // them grants them at once (Claude holds the folder now). A folder added as a grant keeps its line:
+            // Claude has it, and its own mode decides there until a save succeeds.
+            if carried {
+                self.entry(id)?.meta.folders = before;
+            }
+            return Err(e);
+        }
+        // An `Err` here: the grant is in force and shown (the hook's file has it); only the registry's own file is
+        // behind, and its next save writes it.
+        self.save()
     }
     /// The window's Remove on a folder's line: the grant ends. Claude keeps the folder among its working folders for
     /// this run, so the lock hook refuses its file tools there from now on.

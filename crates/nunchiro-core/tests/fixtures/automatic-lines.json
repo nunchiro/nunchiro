@@ -49,6 +49,10 @@
       "text": "worker Builder · ticket 1070 exited; report says: \"STATUS: done 'quoted'\""
     },
     {
+      "kind": "wake",
+      "text": "worker w1 ended a turn; REPORT.md has no status line (expected \"STATUS: done\" or \"STATUS: blocked\" first), found: \"## 'Summary'\""
+    },
+    {
       "kind": "notice",
       "text": "1 new message: run nunchiro agent check"
     },

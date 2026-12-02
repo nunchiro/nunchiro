@@ -1,55 +1,16 @@
-// Ticket 391: what a new session starts with, on the Providers page. The page's top block holds the default agent; each
+// Ticket 391: what a new session starts with, on the Providers page. The page's top block holds the default picker (DefaultPicker.tsx); each
 // Claude or Codex card's 새 세션 기본값 block holds its model and effort. ModelPick moved here from
 // features/new-session-defaults.tsx (ticket 223), split into its two lines; its logic is unchanged.
 import { PLAIN } from '../../plainText';
 import { useState } from 'react';
-import type { AcpRow } from '../../api';
 import { efforts, models } from '../../picker/catalog';
-import { Reset, Row, Select, SourceTag, type Source } from '../shell/Row';
+import { Reset, Select, SourceTag, type Source } from '../shell/Row';
 import { useFeatureSetting } from '../useFeatureSetting';
-import { DEFAULT_AGENT } from '../onboarding/state';
-import { AGENTS_OFF, isOff, MODEL_NAME, modelChoices, MODELS_OFF, NEW_DEFAULTS, useCustomModels, type AgentCli, type Defaults, type ModelDefault, type Stored } from '../agents/newDefaults';
+import { isOff, MODEL_NAME, modelChoices, MODELS_OFF, NEW_DEFAULTS, useCustomModels, type AgentCli, type Defaults, type ModelDefault, type Stored } from '../agents/newDefaults';
 import type { CoreClient } from '../../api';
 import { Ln, type T } from './providers';
-import { keyText } from '../../keys';
 
 const CUSTOM = '__custom';
-
-/** 기본 에이전트: a New session row id (onboarding/state.ts). A stored value the list lacks is shown as its own option and is
- *  never rewritten here: opening the page writes nothing. */
-export function DefaultAgentRow({ t, acp }: { t: T; acp: AcpRow[] }) {
-  const [agent, setAgent] = useFeatureSetting(DEFAULT_AGENT);
-  const [off] = useFeatureSetting(AGENTS_OFF); // ticket 358: an agent that is off cannot be the default
-  const clis: [AgentCli, string][] = [
-    ['claude', 'Claude'],
-    ['codex', 'Codex'],
-  ];
-  const options: [string, string][] = [
-    ['', t('agents.new.lastUsed')],
-    ...clis.filter(([v]) => !off.includes(v)),
-    ...acp.filter((r) => r.state === 'approved').map((r): [string, string] => [`acp:${r.name}`, r.label]),
-    ['terminal', t('providersPage.shell')],
-  ];
-  return (
-    <Row
-      setting="newDefaultAgent"
-      label={t('agents.new.agent')}
-      desc={t('providersPage.agentDesc', { key: keyText('session.new') })}
-      reset={<Reset t={t} label={t('agents.new.agent')} show={agent !== ''} run={() => setAgent('')} />}
-      control={
-        <Select label={t('agents.new.agent')} value={agent} onChange={setAgent}>
-          {/* A stored default whose 사용 switch is off keeps its proper name, marked off; anything else unknown shows its id. */}
-          {!options.some(([v]) => v === agent) && <option value={agent}>{((n) => (n ? `${n} (${t('providersManage.off')})` : agent))(clis.find(([v]) => v === agent)?.[1])}</option>}
-          {options.map(([v, label]) => (
-            <option key={v} value={v}>
-              {label}
-            </option>
-          ))}
-        </Select>
-      }
-    />
-  );
-}
 
 /** 모델 and 생각 수준 of one agent's 새 세션 기본값: for all projects (Providers), or for `project` (ticket 1040: its page on
  *  Settings > Projects, which draws one reset for the pair and no source tags). */

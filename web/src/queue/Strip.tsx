@@ -60,6 +60,12 @@ export const waitingOrder = (sessions: Session[], board: Decision[], owner: Deci
   [...sessions.flatMap((s) => s.pending), ...board, ...owner] // v1b-18: board; v1a-23: owner
     .sort((a, b) => Number(a.kind === 'stale') - Number(b.kind === 'stale') || a.observed_at - b.observed_at);
 
+/** One prompt filed again under a new id: same session and kind, and the same line, or its drawn dialog (screen only)
+ *  taken over by its hook ask, whose command or file that dialog shows. */
+const samePrompt = (old: Decision, d: Decision) =>
+  d.id !== old.id && d.session_id === old.session_id && d.kind === old.kind &&
+  (summary(d) === summary(old) || (!old.sources?.includes('hook') && !!d.sources?.includes('hook') && old.text.includes(summary(d))));
+
 export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLevel, owner = [] }: Props) {
   const t = useHtmlLangT();
   const rawId = useId();
@@ -159,11 +165,24 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
   useEffect(() => {
     if (!want || !following) return;
     const old = last.current.get(want.id);
-    const next = old && live.find((d) => d.id !== old.id && d.session_id === old.session_id && d.kind === old.kind && summary(d) === summary(old));
+    const next = old && live.find((d) => samePrompt(old, d));
     if (!next) return;
     setHeld((h) => h && { shown: h.shown.map((x) => (x === old.id ? next.id : x)), known: new Set([...h.known, next.id]) });
     setWant({ ...want, id: next.id, follow: true });
     // No dependency list on purpose: it must see every snapshot during the 3 s.
+  });
+  // A line held under the pointer follows the same prompt to its new id too (its drawn dialog is filed first and its hook
+  // ask takes over under a new id ms later): it stays the line it was, never "gone" with the prompt as "new 1". An
+  // answered line, another prompt or one filed 3 s later is a different item and waits as new.
+  useEffect(() => {
+    if (!held) return;
+    const swap = new Map<string, string>();
+    for (const id of held.shown) {
+      const old = liveById.has(id) || result[id] === 'answered' ? undefined : last.current.get(id);
+      const next = old && live.find((d) => !held.known.has(d.id) && samePrompt(old, d) && d.observed_at - old.observed_at < 3000);
+      if (next) swap.set(id, next.id);
+    }
+    if (swap.size) setHeld({ shown: held.shown.map((x) => swap.get(x) ?? x), known: new Set([...held.known, ...swap.values()]) });
   });
 
   /** Leaves a card: strip off closes it (it goes with the strip's place, so no pointer or focus is left on

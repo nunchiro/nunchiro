@@ -155,6 +155,8 @@ test('row_state_mapping: decision kinds, session states, facts and the #pr rule'
   expect(of(session('/p', { attention: { working: true } }))).toMatchObject({ kind: 'work', tone: 'run' });
   // v19-Q9-cx: a terminal that refused the last write is broken, never the idle circle; the tip says what to do.
   expect(of(session('/p', { attention: { input_blocked: true } }))).toEqual({ kind: 'fail', tone: 'bad', tip: ['not reading input · Claude', 'The program is not reading what you type. Close the session or wait.'] });
+  // Ticket 1191: a stopped agent is stuck, never the idle circle; the tip says what to do.
+  expect(of(session('/p', { attention: { stuck: true } }))).toEqual({ kind: 'fail', tone: 'bad', tip: ['stuck · Claude', 'The agent process is stopped and makes no progress. Messages to it wait until it runs again. Close the session or start a new conversation.'] });
   // Look 1117 v12 B N11-S2-3: a turn blocked in `agent ask --wait` waits for its answer: no work on its row.
   expect(of(session('/p', { attention: { working: true, asking: true } }))).toEqual({ kind: 'idle', tone: 'idle', tip: ['waiting for an answer · Claude'] });
   // Look 1117 v13 B N13-S3-6: the head's strip shows it as its row does (grey), never as a working bar.

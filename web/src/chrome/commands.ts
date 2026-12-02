@@ -158,7 +158,9 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
   // Eighth look (A): with no browser tab strip on screen these did nothing and were listed as if they would ("Close
   // browser tab" first for "close"). Read when asked, not when built: the list is not redrawn when the strip mounts.
   const strip = (c: Command): Command => Object.defineProperty({ ...c, why: t('look8.noBrowser') }, 'enabled', { get: hasStrip, enumerable: true });
-  const tell = sameNameTell(ordered, sessionName, t); // look 1117 v11 A S3-12: two rows of one name tell which is which
+  // Look 1117 v11 A S3-12: two rows of one name tell which is which. Worked out when a row's title is first read.
+  let teller: ((s: Session) => string) | undefined;
+  const tell = (s: Session) => (teller ??= sameNameTell(ordered, sessionName, t))(s);
   const list: Command[] = [
     ...(sideChatShown(current) ? [{ id: 'session.side-chat', title: t('settings.keys.cmd.sideChat'), run: () => void openSideChat(current) }] : []),
     { id: 'palette.open', title: 'Open command palette', run: () => (setQuickOpen(false), setPalette(true)) }, // ticket 821 round 2: never stacked on the finder
@@ -429,7 +431,16 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     ...notesCommands(pt.menuProject ?? current?.project, t, (text) => setPaneNote(text)), // project notes: Turn on
     ...coordinatorCommands(core, team, sessions, current, t, (text) => setPaneNote(text)), // lead structure F1: Coordinate from this session
     // Ticket 473: translated; Palette's rank reads `name`, not the title's shape.
-    ...ordered.map((s) => ({ id: `session.open.${s.id}`, title: t('palette.goTo', { name: sessionName(s), project: base(s.project) }) + tell(s), name: sessionName(s), state: paletteState(s), branch: wt.list.find((l) => l.path === s.cwd)?.branch || undefined, run: () => open(s.id) })),
+    // One row per session, ended ones too, and this list is built again whenever any session changes: a row's words are
+    // read when a list shows it (the palette, a menu), not written out for every row on every snapshot.
+    ...ordered.map((s): Command => ({
+      id: `session.open.${s.id}`,
+      get title() { return t('palette.goTo', { name: sessionName(s), project: base(s.project) }) + tell(s); },
+      get name() { return sessionName(s); },
+      get state() { return paletteState(s); },
+      get branch() { return wt.list.find((l) => l.path === s.cwd)?.branch || undefined; },
+      run: () => open(s.id),
+    })),
     // Ticket 1063: a project's finished work leaves in one go. Ended sessions close (each with its Undo; a failed one keeps its
     // row), then the Tidy panel's merged, empty and gone worktrees go (branch kept, Undo). A worktree with uncommitted files
     // or unpushed commits is never touched: the note names it. The head menu hands the project (TAKES_PROJECT); the palette takes the current one.

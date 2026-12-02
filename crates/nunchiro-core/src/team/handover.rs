@@ -96,10 +96,35 @@ pub(super) static HANDING: std::sync::Mutex<std::collections::BTreeSet<String>> 
 /// later press sends none again, and closes the seat once that turn ends (review round 1 of ticket 1096).
 pub(super) static HANDED_OVER: std::sync::Mutex<std::collections::BTreeSet<String>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
+/// Ticket 1191: the start of the late line for a Lead whose agent is stuck (`Sessions::seat_stuck`); the window reads it
+/// as the time-limit line (web/src/lead/LeaderDialog.tsx `LATE`).
+pub(crate) const STUCK: &str = "is stuck (its agent process makes no progress)";
 /// The ends of the time-limit line; the window reads which one it got (web/src/lead/LeaderDialog.tsx `LATE`).
 pub(crate) const LATE_WITHDRAWN: &str = "the handover message was withdrawn";
 pub(crate) const LATE_HANDED: &str =
     "it already has the handover message and stops after its current turn";
+/// The line a handover that ends without the new conversation returns: past `wait`, or at once for a `stuck` Lead.
+pub(super) fn late_line(
+    name: &str,
+    wait: std::time::Duration,
+    stuck: bool,
+    withdrawn: bool,
+) -> String {
+    let why = if stuck {
+        STUCK.to_string()
+    } else {
+        format!(
+            "did not finish its turn within {} minutes",
+            wait.as_secs().div_ceil(60)
+        )
+    };
+    let end = if withdrawn {
+        LATE_WITHDRAWN
+    } else {
+        LATE_HANDED
+    };
+    format!("{name} {why}, so it is still open and no new conversation started; {end}")
+}
 /// Takes the lead off `HANDING` however its fresh open ends.
 pub(super) struct Handing(pub(super) String);
 impl Drop for Handing {

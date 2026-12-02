@@ -548,8 +548,8 @@ impl Sessions {
         meta.send_waits = (meta.send_queue.iter())
             .filter(|s| s.status == "queued")
             .filter_map(|s| {
-                let why = self
-                    .gap_hold(&meta.id, &s.id, &s.sender, s.submit, &s.content)
+                let why = (meta.attention.stuck.then_some("stuck")) // ticket 1191: first, it holds every row
+                    .or_else(|| self.gap_hold(&meta.id, &s.id, &s.sender, s.submit, &s.content))
                     .or_else(|| blocked.then_some("dialog"))
                     .or_else(|| meta.attention.working.then_some("turn"))?;
                 Some((s.id.clone(), why.to_string()))

@@ -35,6 +35,22 @@ export const NEW_DEFAULTS = defineSetting<Stored>('agents.new_session_defaults',
   return { all: cleanOne(o.all), projects: Object.fromEntries(Object.entries((o.projects ?? {}) as object).map(([p, d]) => [p, cleanOne(d)])) };
 });
 
+/** Phase 3: the model and level a new session of an ACP agent starts with, per entry name. The values are the agent's own
+ *  words (what it last reported), so only the core's start rule applies (launch.rs: 1 to 100 bytes, no whitespace or control
+ *  character, no leading dash), not `MODEL_NAME` or `EFFORT`. Removing the entry leaves its value here, as `MODELS_OFF`. */
+export const ACP_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const acpWord = (v: unknown) => (typeof v === 'string' && new TextEncoder().encode(v).length <= 100 && /^[^\s\p{Cc}-][^\s\p{Cc}]*$/u.test(v) ? v : undefined);
+export const ACP_NEW_DEFAULTS = defineSetting<Record<string, ModelDefault>>('agents.acp_new_defaults', {}, (v) => {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined;
+  return Object.fromEntries(
+    Object.entries(v).flatMap(([name, d]) => {
+      const o = (d ?? {}) as Record<string, unknown>;
+      return ACP_NAME.test(name) ? [[name, { model: acpWord(o.model), effort: acpWord(o.effort) }]] : [];
+    }),
+  );
+});
+export const acpNewDefaults = (name: string): ModelDefault => currentFeature(ACP_NEW_DEFAULTS)[name] ?? {};
+
 /** Ticket 357: the models turned off per agent; absent means on. Every list that offers a model reads it (never `catalog.models()`:
  *  a running session's chip text and a stored default still need the full list). */
 export type ModelsOff = Partial<Record<AgentCli, string[]>> & { acp?: Record<string, string[]> };

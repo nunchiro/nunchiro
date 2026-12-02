@@ -147,11 +147,15 @@ export function useWorktrees(core: CoreClient, connected: boolean, sessions: Ses
   const unsettle = useCallback((id: string) => setSettled((s) => new Set([...s].filter((x) => x !== id))), []);
   // A settled session that works or asks again comes back to its own row (and leaves the set, so its next finish stays out).
   // Before the first snapshot the list is empty: nothing is pruned then, or a relaunch would drop every settled row.
-  useEffect(() => setSettled((s) => {
-    if (!sessions.length) return s;
-    const keep = [...s].filter((id) => sessions.some((x) => x.id === id && !x.attention.working && !x.attention.waiting));
-    return keep.length === s.size ? s : new Set(keep);
-  }), [sessions]);
+  // With nothing settled there is nothing to prune, and a state call here, even one that keeps the set, draws the
+  // window a second time after every snapshot.
+  useEffect(() => {
+    if (!sessions.length || !settled.size) return;
+    setSettled((s) => {
+      const keep = [...s].filter((id) => sessions.some((x) => x.id === id && !x.attention.working && !x.attention.waiting));
+      return keep.length === s.size ? s : new Set(keep);
+    });
+  }, [sessions, settled]);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const tr = useRef(t); // the toasts say their words when they happen, in the language then chosen

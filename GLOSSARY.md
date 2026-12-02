@@ -6,6 +6,10 @@
   the composer of needs 26, 36, 39).
 - **Bypass permissions** (full access): a session that no permission prompt stops: Claude's `bypass permissions` mode
   and Codex's `full-access`. One English label for both agents (chip, row mark, Settings), not "YOLO mode" (look v9 B N-S3-1).
+- **Machine access** (machine ceiling): the highest permission a session this Mac starts on a paired machine may run
+  with: Approval required (default), Auto-accept edits, Auto or Full access (T3 Code's words). The other Mac's core
+  runs the stricter of it and its own stored agent permission; folder trust and new commands stay the owner's at every
+  level (docs/remote.md "Machine access").
 - **Board**: the widget of task and session cards, stored in `board.toml`. Its default view is the watch view: columns
   derived from state (Needs you, Working, To do, Done; Idle with the Show idle option), agents place To do cards, a card click opens its detail in place
   (needs 208); columns a user defines (default To do, Working, Needs decision, Review, Done; needs 154, replacing needs 43's

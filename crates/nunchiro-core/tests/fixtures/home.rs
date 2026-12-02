@@ -71,7 +71,6 @@ pub fn short(tag: &str) -> PathBuf {
 /// do not end by that rule. The watcher asks it to stop first, through its own home (`serve stop` ends its sessions
 /// and never starts a core).
 fn reap_holders_after_exit(home: &Path) {
-    use std::{io::Write, os::unix::process::CommandExt};
     static LIST: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     let list = LIST.get_or_init(|| {
         let pid = std::process::id().to_string();
@@ -81,34 +80,51 @@ fn reap_holders_after_exit(home: &Path) {
             .map_or(0, |d| d.as_nanos());
         let list = std::env::temp_dir().join(format!("ns-reap-{pid}-{started}"));
         // create_new: never follows or truncates a file planted at the name (Codex w21 r1 MUST); none, no watcher.
-        fs::OpenOptions::new().write(true).create_new(true).open(&list).ok()?;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&list)
+            .ok()?;
         // Where `cli::path` looks, without its assert: a test that starts no core needs no CLI, and none, no stop.
         let cli = std::env::current_exe()
             .ok()
             .and_then(|exe| Some(exe.parent()?.parent()?.join("nunchiro")))
             .unwrap_or_default();
-        // Its own process group: the signal that ends the run's group does not end the watcher. A symlinked home or
-        // holders folder is skipped (Codex w21 r2). shortcut: a swap between the check and rm is not caught; the
-        // homes live in the user's private TMPDIR, upgrade to fd-relative unlinks if they ever move out of it.
-        std::process::Command::new("/bin/sh")
-            .args(["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; while IFS= read -r h; do [ -L \"$h\" ] && continue; [ -S \"$h/core.sock\" ] && [ -x \"$3\" ] && env -u NUNCHIRO_TOKEN -u NUNCHIRO_SESSION -u NUNCHIRO_MACHINE NUNCHIRO_HOME=\"$h\" \"$3\" serve stop >/dev/null 2>&1; [ -L \"$h/holders\" ] || rm -f \"$h\"/holders/*.sock; done < \"$2\"; rm -f \"$2\""])
-            .arg("sh")
-            .arg(&pid)
-            .arg(&list)
-            .arg(cli)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .ok()?;
+        reaper(&pid, &list, &cli).spawn().ok()?;
         Some(list)
     });
-    if let Some(list) = list
-        && let Ok(mut f) = fs::OpenOptions::new().append(true).open(list)
-    {
-        let _ = writeln!(f, "{}", home.display());
+    if let Some(list) = list {
+        list_home(list, home);
     }
+}
+
+/// Adds one home to the watcher's list, in one write: `writeln!` on a File is two (the path, then the newline), and
+/// the lines of tests on several threads then ran together, so the watcher saw 2 homes of 6.
+pub fn list_home(list: &Path, home: &Path) {
+    use std::io::Write;
+    if let Ok(mut f) = fs::OpenOptions::new().append(true).open(list) {
+        let _ = f.write_all(format!("{}\n", home.display()).as_bytes());
+    }
+}
+
+/// The watcher: waits until process `pid` is gone, then goes through the homes in `list` (one a line) and removes it.
+pub fn reaper(pid: &str, list: &Path, cli: &Path) -> std::process::Command {
+    use std::os::unix::process::CommandExt;
+    // Its own process group: the signal that ends the run's group does not end the watcher. A symlinked home or
+    // holders folder is skipped (Codex w21 r2). shortcut: a swap between the check and rm is not caught; the
+    // homes live in the user's private TMPDIR, upgrade to fd-relative unlinks if they ever move out of it.
+    let mut watcher = std::process::Command::new("/bin/sh");
+    watcher
+        .args(["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; while IFS= read -r h; do [ -L \"$h\" ] && continue; [ -S \"$h/core.sock\" ] && [ -x \"$3\" ] && env -u NUNCHIRO_TOKEN -u NUNCHIRO_SESSION -u NUNCHIRO_MACHINE NUNCHIRO_HOME=\"$h\" \"$3\" serve stop >/dev/null 2>&1; [ -L \"$h/holders\" ] || rm -f \"$h\"/holders/*.sock; done < \"$2\"; rm -f \"$2\""])
+        .arg("sh")
+        .arg(pid)
+        .arg(list)
+        .arg(cli)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    watcher
 }
 
 /// Ticket 1002: the core skips a run more than 2 h late. Tests make their entries at time 0 to mean "missed while no

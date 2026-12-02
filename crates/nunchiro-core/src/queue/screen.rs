@@ -360,6 +360,137 @@ pub(super) fn redrawn(screen: &str, input: &str) -> bool {
             })
         })
 }
+/// Question card id: whether a Claude question frame is the dialog of the hook request `input` (the item's text),
+/// drawn for the first time (Claude draws it a moment after its hooks), drawn further (its options and footer come
+/// after its first lines) or with the cursor on another row: the same request, not a new one, so the card keeps its id
+/// and takes the frame. All of these must hold:
+/// - the request asks one question, and above the frame's first numbered row stand its header chip, on a line of its
+///   own, and that whole question, word for word, and nothing else (a question cut short with `…`, or one that goes
+///   on with other words, is not proven; a plan approval never is: the screen does not show which plan it asks about);
+/// - every numbered row of the frame is one of `choices`, and they are the request's own options, in order, then
+///   Claude's own two rows (a frame still being drawn may show fewer), each option with the request's description
+///   under it and nothing else (the last row of a frame may show its description in part);
+/// - what the card took before (`last`: the item's screen text and choices) is carried whole: each of its lines is
+///   still there, in place (only the cursor mark may move), and each of its choices keeps its index, label and keys.
+///
+/// So every word of the request the agent wrote is compared, and a button the card showed still means the same row of
+/// the same dialog. Any other frame takes the usual rules (a new id), and the answer still checks the item's screen
+/// text against what is on screen now.
+pub(super) fn question_redrawn(
+    screen: &str,
+    choices: &[Choice],
+    input: &str,
+    last: (Option<&str>, &[Choice]),
+) -> bool {
+    let v = serde_json::from_str::<Value>(input).unwrap_or(Value::Null);
+    let Some([ask]) = v["questions"].as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    let words = |t: &str| {
+        t.split(|c: char| c.is_whitespace() || ('\u{2500}'..='\u{257f}').contains(&c))
+            .filter(|w| !w.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    fn row<'a>(l: &&'a str) -> Option<&'a str> {
+        crate::waiting::screen::choice_row(l).map(|(_, label, _)| label)
+    }
+    let lines: Vec<&str> = screen.lines().collect();
+    // The numbered rows: (line, label).
+    let shown: Vec<(usize, &str)> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(n, l)| Some((n, row(l)?)))
+        .collect();
+    let first = shown.first().map_or(lines.len(), |(n, _)| *n);
+    let chip = ask["header"]
+        .as_str()
+        .map(|header| [vec!["\u{2610}".to_string()], words(header)].concat());
+    let question = words(ask["question"].as_str().unwrap_or(""));
+    let mut above = lines[..first]
+        .iter()
+        .map(|l| words(l))
+        .filter(|w| !w.is_empty());
+    let asked = !question.is_empty()
+        && (chip.is_none() || above.next() == chip)
+        && above.flatten().eq(question);
+    let options: Vec<&Value> = ask["options"].as_array().into_iter().flatten().collect();
+    let own = options
+        .iter()
+        .map(|o| o["label"].as_str())
+        .chain([Some("Type something."), Some("Chat about this")]);
+    let labels = || choices.iter().map(|c| c.label.as_str());
+    let told = shown
+        .iter()
+        .zip(&options)
+        .enumerate()
+        .all(|(i, ((at, _), o))| {
+            let end = shown.get(i + 1).map_or(lines.len(), |next| next.0);
+            let said = words(&lines[at + 1..end].join("\n"));
+            let want = words(o["description"].as_str().unwrap_or(""));
+            if i + 1 == shown.len() {
+                want.starts_with(&said)
+            } else {
+                said == want
+            }
+        });
+    // The cursor mark is Claude's `❯`; trailing blank rows are the screen's, not the dialog's.
+    let bare = |t: &str| {
+        let rows: Vec<String> = t
+            .lines()
+            .map(|l| l.replace('\u{276f}', " ").trim_end().to_string())
+            .collect();
+        let end = rows
+            .iter()
+            .rposition(|l| !l.is_empty())
+            .map_or(0, |n| n + 1);
+        rows[..end].to_vec()
+    };
+    asked
+        && shown.iter().map(|(_, label)| *label).eq(labels())
+        && choices.len() <= options.len() + 2
+        && labels().map(Some).zip(own).all(|(shown, own)| shown == own)
+        && told
+        && last
+            .0
+            .is_none_or(|old| bare(screen).starts_with(&bare(old)))
+        && choices.starts_with(last.1)
+}
+/// Question card id: a hook or transcript request that lands on the item of another question call is a new request,
+/// with a new id: a permission request, or a question whose `questions` differ. The call's own later events (its
+/// PermissionRequest after its PreToolUse, its transcript record) carry the same `questions` and keep the id. Before,
+/// a new question's PreToolUse took the old item's text and the next frame ended the id (`other`), and a permission
+/// hook was `foreign` to a question that had a frame; now that a frame of its own dialog keeps a question's id, the
+/// request itself ends it. An item whose text is no question call (a screen-only item, a plan, an empty input) is
+/// matched as before.
+pub(super) fn another_request(source: &str, kind: &Kind, text: &str, item: &Decision) -> bool {
+    let asks = |t: &str| {
+        let v = serde_json::from_str::<Value>(t).unwrap_or(Value::Null);
+        Some(v["questions"].clone()).filter(|q| q.as_array().is_some_and(|all| !all.is_empty()))
+    };
+    source != "screen"
+        && item.kind == Kind::Question
+        && asks(&item.text).is_some_and(|own| match kind {
+            Kind::Permission => true,
+            Kind::Question => asks(text) != Some(own),
+            _ => false,
+        })
+}
+/// A screen frame that shows the request of the hook-backed `item`, which then keeps its id and takes the frame: a
+/// permission's by `own_request` (v1b-12), a Claude question's by `question_redrawn`.
+pub(super) fn own_frame(
+    agent: AgentKind,
+    kind: &Kind,
+    screen: &str,
+    choices: &[Choice],
+    item: &Decision,
+) -> bool {
+    let last = (item.screen_text.as_deref(), &item.choices[..]);
+    item.kind == *kind
+        && (!choices.is_empty() && own_request(agent, screen, &item.text)
+            || (agent, kind) == (AgentKind::Claude, &Kind::Question)
+                && question_redrawn(screen, choices, &item.text, last))
+}
 pub(super) fn own_request(agent: AgentKind, screen: &str, input: &str) -> bool {
     if unprovable(input) {
         return false;

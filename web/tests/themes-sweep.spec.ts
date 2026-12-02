@@ -26,6 +26,29 @@ import { openAdd, openRow } from './accounts-rows';
 import { leaderScene, mates, openSeat, openTeam, repo as leadRepo, tokenClaude } from './leader-990';
 import { shim as ghShim, URL as PR_URL } from './pr-shim';
 import { openSettings } from './settings-modal';
+import { harness, page as pluginsPage } from './plugins-browse-seed';
+import { openWidget } from './schedules-seed';
+import { bom, memoryTab } from './bot-memory-seed';
+import { digestLine } from './digest-seed';
+import { fake as notesFake } from './project-notes-seed';
+import { seedCard as tidyCard } from './night-tidy-seed';
+import { addWidget as addContext, fake as contextFake } from './context-widget-seed';
+import { as as roomAs, room } from './room-seed';
+import { EMPTY as EMPTY_NOTES } from './project-notes-seed';
+import { noIssues } from './pr-shim';
+import { transcripts } from './history-seed';
+import { fakeApp } from './browser-seed';
+import { repo as wtRepo } from './worktree-seed';
+import { record as usageRecord } from './usage-seed';
+import { ended as doneEnded } from './tree-done-seed';
+import { PNG as ONE_PNG } from './artifacts-seed';
+import { setup as quickSetup } from './quick-open-seed';
+import { apply as knockApply, row as knockRow, setup as knockSetup } from './knock-seed';
+import { HANGUL, stripOnTop } from './fixtures';
+import { repo as setupRepo } from './setup-scripts-seed';
+import { board as decisionBoard, card as stripCard, cards as boardCards, flag as boardFlag } from './board-queue-seed';
+import { setup as pushScene } from './git-push-seed';
+import { added as addedBeta, palette as runCommand } from './tree-seed';
 
 const outDir = (browser: string) => path.join(REPO, '.scratch', `${process.env.SWEEP_OUT ?? 'sweep'}${browser === 'webkit' ? '-webkit' : ''}`);
 const SCHEMES = ['dark', 'light'] as const;
@@ -518,6 +541,11 @@ test('552 dialogs: add project, new project, clone, new session, decision card, 
   await expect(app.locator('.deccard .dc-note')).toBeVisible();
   await both(app, 'decision-card');
   await app.keyboard.press('Escape');
+  // History in the right sidebar (as history-1073 opens it); the Decisions widget is the decision-card shot above.
+  await icon(app, 'right', 'History').click();
+  await expect(app.locator('aside.sbar[data-side="right"][data-widget="history"]')).toBeVisible();
+  await both(app, 'history-side');
+  await icon(app, 'right', 'History').click();
 
   // The full quit lists the running agent and the pending item; the first window close shows a one-time notice.
   await app.evaluate(() => window.dispatchEvent(new Event('nunchiro:quit-request')));
@@ -700,6 +728,146 @@ chatTest('pr view: off, on, and the PRs tab', { tag: '@shots' }, async ({ page: 
   await dlg.getByRole('tab', { name: 'PRs' }).click();
   await expect(dlg.locator('.pr-row')).toHaveCount(6);
   await both(app, 'pr-list');
+  // The Issues tab: the open issues of the repositories the PRs tab shows, then one issue (as issue-view.spec.ts).
+  await dlg.getByRole('tab', { name: 'Issues' }).click();
+  await expect(dlg.locator('.pr-row .pr-rtitle')).toHaveText(['Crash when the tree is empty', 'Older issue']);
+  await both(app, 'pr-issues');
+  await dlg.locator('.pr-row').first().click();
+  await expect(dlg.getByRole('heading', { name: /Crash when the tree is empty/ })).toBeVisible();
+  await both(app, 'pr-issue');
+});
+
+// Pages added after the kept sweep (scorecard DE2): Browse plugins, Triggers, a bot's Memory, the Digest and Project
+// notes. The scenes are the specs' own (plugins-browse, triggers-window, bot-memory, home-digest, project-notes-f5).
+test('plugins: Browse plugins, then one installed', { tag: '@shots' }, async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await harness(app, core);
+  await openWindow(app);
+  const browse = await pluginsPage(app);
+  await expect(browse).toContainText('Quiet hours');
+  await both(app, 'plugins-browse');
+  await browse.getByRole('button', { name: 'Install Quiet hours' }).click();
+  await expect(app.locator('.plg[data-plugin="quiet-hours"]')).toContainText('Not approved');
+  await both(app, 'plugins-installed');
+});
+
+test('triggers: none yet, the form, and one trigger', { tag: '@shots' }, async ({ app, core }) => {
+  core.shell(core.project('demo'), 'main');
+  await openWindow(app);
+  await (await openWidget(app)).locator('[data-move="tab"]').click();
+  const section = app.locator('.schedv[data-where="tab"] [data-triggers]');
+  await expect(section.getByText('No triggers yet.')).toBeVisible();
+  await both(app, 'triggers-empty');
+  await section.getByRole('button', { name: 'Add trigger' }).click();
+  const form = section.getByRole('form', { name: 'New trigger' });
+  await form.getByRole('combobox', { name: 'When' }).selectOption({ label: 'GitHub: checks fail on my pull request' });
+  await form.getByRole('textbox', { name: 'Repository' }).fill('o/r');
+  await form.getByRole('textbox', { name: 'Name' }).fill('fix checks');
+  await form.getByRole('textbox', { name: 'What' }).fill('Find why the checks failed and fix it.');
+  await both(app, 'triggers-form');
+  await form.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(section.locator('[data-trigger="fix-checks"]')).toContainText('GitHub · o/r · demo');
+  await both(app, 'triggers');
+});
+
+test('bot memory: the Memory tab and the Bots view Memory group', { tag: '@shots' }, async ({ app, core }) => {
+  bom(core);
+  await openWindow(app, {}, core);
+  const mem = await memoryTab(app);
+  await expect(mem.getByRole('region', { name: 'Always read' })).toContainText('the index · 7 of 200 lines');
+  await both(app, 'bots-memory');
+  await app.getByRole('button', { name: 'Close Bots' }).click();
+  const group = (await openBots(app)).locator('[data-bots-memory]');
+  await group.locator('summary').click();
+  await expect(group.getByRole('radiogroup', { name: 'Keep saved copies' })).toBeVisible();
+  await both(app, 'bots-memory-keep');
+});
+
+test('digest: the page from Home', { tag: '@shots' }, async ({ app, core }) => {
+  core.shell(core.project('alpha'), 'a1');
+  const noMoreLines = await digestLine(app);
+  await openWindow(app, {}, core);
+  await app.locator('[data-digest-row]').click();
+  await expect(app.locator('.dgv .dg-line')).toContainText('Schedule ran: Release notes');
+  await both(app, 'digest');
+  // Read: nothing new since then (the page's empty state).
+  noMoreLines();
+  await app.locator('.dgv').getByRole('button', { name: 'Mark read' }).click();
+  await expect(app.locator('.dgv .dg-empty')).toBeVisible();
+  await expect(app.locator('.dgv .dg-line')).toHaveCount(0);
+  await both(app, 'digest-empty');
+});
+
+chatTest('project notes: the tree row and the notes tab', { tag: '@shots' }, async ({ page: app, chatCore }) => {
+  const s = chatCore.chat('nunchiro');
+  append(s.file, rec.user('Hello.'), rec.assistant('Hi.'), rec.end());
+  await notesFake(app, s.cwd, {});
+  await openChat(app, s.id);
+  await app.locator(`[data-notes-row="${s.cwd}"]`).click();
+  await expect(app.locator(`[data-notes-view="${s.cwd}"] [data-notes-card="progress"]`)).toBeVisible();
+  await both(app, 'project-notes');
+});
+
+// Sweep part 2 (views and empty states): the empty Project notes, PR Issues and Digest; History as a wide tab and an
+// imported conversation; Browser as a centre tab; the key sheet. The scenes are the specs' own (project-notes-f5,
+// issue-view, home-digest, history-1073, browser-centre-tab, keys-basics).
+chatTest('project notes: started, nothing in it yet', { tag: '@shots' }, async ({ page: app, chatCore }) => {
+  const s = chatCore.chat('nunchiro');
+  append(s.file, rec.user('Hello.'), rec.assistant('Hi.'), rec.end());
+  await notesFake(app, s.cwd, {}, () => [], false, EMPTY_NOTES);
+  await openChat(app, s.id);
+  await app.locator(`[data-notes-row="${s.cwd}"]`).click();
+  await expect(app.locator(`[data-notes-view="${s.cwd}"] .nv-empty`).first()).toBeVisible();
+  await both(app, 'project-notes-empty');
+});
+
+chatTest('pr issues: no open issue', { tag: '@shots' }, async ({ page: app, chatCore }) => {
+  ghShim(chatCore.home);
+  noIssues(chatCore.home);
+  const s = chatCore.chat('alpha');
+  append(s.file, rec.user('open a pr'), rec.use('t1', 'Bash', { command: 'gh pr create' }), rec.result('t1', PR_URL));
+  await openChat(app, s.id);
+  await app.locator('.shead .prchip button').first().click();
+  const dlg = app.getByRole('dialog', { name: 'Pull request' });
+  await dlg.getByRole('button', { name: 'Turn on' }).click();
+  await dlg.getByRole('tab', { name: 'Issues' }).click();
+  await expect(dlg.getByText(/^No open issues/)).toBeVisible();
+  await both(app, 'pr-issues-empty');
+});
+
+test('history: as a wide tab, and a conversation started in a terminal', { tag: '@shots' }, async ({ app, core }) => {
+  const shop = core.project('shop');
+  transcripts(core, shop, 'c1', 'c2');
+  core.shell(shop, 'ran', '/usr/bin/true');
+  await openWindow(app);
+  await icon(app, 'right', 'History').click();
+  await app.locator('[data-history-view]').getByRole('button', { name: 'Open as a tab' }).click();
+  const tab = app.locator('[data-history-view][data-where="tab"]');
+  await expect(tab.locator('[data-history="claude:c2"]')).toBeVisible();
+  await both(app, 'history-tab');
+  const row = tab.locator('[data-history="claude:c2"]');
+  await row.hover();
+  await row.locator('.hr-acts').getByRole('button', { name: 'View conversation' }).click();
+  await expect(app.locator('.tab[data-tab="imported:claude:c2"]')).toHaveAttribute('aria-selected', 'true');
+  await both(app, 'imported-chat');
+});
+
+test('browser: My browser as a centre tab', { tag: '@shots' }, async ({ app, core }) => {
+  await fakeApp(app);
+  core.agent(core.project('alpha'), 'a', 'never-created', false);
+  await openWindow(app);
+  await app.getByRole('button', { name: 'New session', exact: true }).click();
+  await app.getByRole('dialog', { name: 'New tab' }).getByRole('option', { name: 'New browser tab' }).click();
+  await expect(app.locator('.tabs [role="tab"][data-browser-tab]')).toHaveAttribute('aria-selected', 'true');
+  await both(app, 'browser-tab');
+});
+
+test('key sheet: every key', { tag: '@shots' }, async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await app.keyboard.press('Meta+Slash');
+  await expect(app.locator('.prefix-help .ph-row[data-command="session.new"]')).toHaveCount(1);
+  await both(app, 'key-sheet');
 });
 
 test('git actions: the Diff dock button on a worktree branch and its tip', { tag: '@shots' }, async ({ app, core }) => {
@@ -759,4 +927,232 @@ test('agent kinds and Accounts steps: an ACP card signing in, a Claude account, 
   const tab = app.getByRole('dialog', { name: 'New tab' });
   await expect(tab).toContainText('acme');
   await both(app, 'dialog-new-tab-agent-kinds');
+});
+
+// Sweep part 3 (views): Night tidy card, Context widget, Room view, Home group.
+test('night tidy: the card in Decisions', { tag: '@shots' }, async ({ app, core }) => {
+  await tidyCard(app, core);
+  await openWindow(app, {}, core);
+  await icon(app, 'right', 'Decisions').click();
+  const tidy = app.locator('aside.sbar[data-side="right"] [data-night-tidy]');
+  await expect(tidy).toContainText('3 of 5 lines checked');
+  await both(app, 'night-tidy-card');
+});
+
+chatTest('context widget: the counts and the breakdown', { tag: '@shots' }, async ({ page: app, chatCore }) => {
+  const s = chatCore.chat('context');
+  const rows = [
+    { label: 'System prompt', tokens: 4500, pct: 0.4 },
+    { label: 'Messages', tokens: 232_500, pct: 23.2 },
+    { label: 'Free space', tokens: 711_300, pct: 71.1 },
+  ];
+  const f = await contextFake(app, { used: 255_700, window: 1_000_000, model: 'claude-fable-5-2' }, { at: Date.UTC(2026, 10, 23, 2, 22), rows });
+  await openChat(app, s.id);
+  f.state(s.id, (x) => ({ state: 'running', pending: [], attention: { ...x.attention, working: false, waiting: false, stale: false } }));
+  const w = await addContext(app);
+  await expect(w.locator('.ctxw-n')).toHaveText('255.7K / 1M');
+  await both(app, 'context-widget');
+  await w.getByRole('button', { name: 'Show breakdown' }).click();
+  await expect(w.locator('.ctxw-rows li')).toHaveCount(3);
+  await both(app, 'context-widget-breakdown');
+});
+
+test('room view: a project room with a thread and a question for you', { tag: '@shots' }, async ({ app, core }) => {
+  const { worker, rev } = await room(core);
+  roomAs(core, worker, 'send', '--to', rev.id, '--thread', 'review', 'please check the storage path');
+  roomAs(core, rev, 'send', '--to', worker.id, '--thread', 'review', 'links are followed, add a test');
+  roomAs(core, worker, 'ask', '--to', 'person', '--thread', 'q', 'which one?');
+  await openWindow(app, {}, core);
+  await app.locator('[data-room-tab]').click();
+  await expect(app.locator('.room-thread[data-thread="q"] .room-state')).toHaveText('Needs you');
+  await both(app, 'room-view');
+});
+
+test('home group: Assistants in the tree, the lead first, the rest unfolded', { tag: '@shots' }, async ({ app, core }) => {
+  core.shell(core.project('nunchiro'), 'alpha');
+  mates(core, [
+    { id: 'mate-inbox', name: 'Inbox' },
+    { id: 'mate-chief', name: 'Chief', lead: true },
+    { id: 'mate-res', name: 'Researcher' },
+  ]);
+  const home = path.join(core.home, 'team', 'home');
+  fs.mkdirSync(home, { recursive: true });
+  core.shell(fs.realpathSync(home), 'notes');
+  await openWindow(app, {}, core);
+  const group = app.locator('.tree .home-grp');
+  await group.locator('.home-rest .row').click();
+  await expect(group.locator('.home-mate')).toHaveCount(3);
+  await both(app, 'home-group');
+});
+
+// Sweep part 5 (dialogs B): setup script, projects by status, full question, push, rename project, move to group, new group.
+// The scenes are the specs' own (setup-scripts, board-queue, git-push, status-picker, project-menu, tree-groups).
+test('setup script: the approval sheet from Decisions', { tag: '@shots' }, async ({ app, core }) => {
+  const dir = setupRepo(core, { 'orca.yaml': 'scripts:\n  setup: |\n    echo from-repo > ran.txt\n' });
+  core.shell(dir, 'alpha');
+  stripOnTop(core);
+  await openWindow(app);
+  const made = core.cli('worktree', 'create', '--project', dir, '--branch', 'feature');
+  const wt = (made.worktrees as { branch: string; path: string }[]).find((w) => w.branch === 'feature')!.path;
+  await expect(app.locator('#waiting-strip .qcard[data-kind="owner"]').filter({ hasText: 'approve the setup script of worktree' })).toBeVisible({ timeout: 10_000 });
+  await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Decisions' }).click();
+  await app.locator(`[data-widget-body="decisions"] [data-setup="${wt}"]`).getByRole('button', { name: 'Review' }).click();
+  const sheet = app.getByRole('dialog', { name: /^Approve the setup script of / });
+  await expect(sheet.locator('[data-field="script"]')).toHaveText('echo from-repo > ran.txt');
+  await both(app, 'dialog-setup-script');
+});
+
+test('board: the full question of a flagged card', { tag: '@shots' }, async ({ app, core }) => {
+  stripOnTop(core, { below: true });
+  decisionBoard(core);
+  core.shell(core.project('gamma'), 'gamma shell');
+  await openWindow(app);
+  boardCards(core, [boardFlag('long', (HANGUL + ' ').repeat(2000).slice(0, 26800))]);
+  const c = stripCard(app, 'integration:roadmap:long@1');
+  await expect(c).toBeVisible();
+  await c.click();
+  await c.getByRole('button', { name: 'Full text' }).click();
+  await expect(app.getByRole('dialog', { name: 'roadmap: full question' })).toBeVisible();
+  await both(app, 'dialog-full-question');
+});
+
+test('git push: the confirm strip in the Diff dock', { tag: '@shots' }, async ({ app, core }) => {
+  pushScene(core, 3);
+  await openWindow(app);
+  await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Diff', exact: true }).click();
+  const dock = app.getByRole('complementary', { name: 'Diff' });
+  await dock.getByRole('button', { name: 'Push', exact: true }).click();
+  await expect(dock.getByRole('alertdialog', { name: 'Push' })).toContainText('Push 3 commits to origin/fix-login?');
+  await both(app, 'dialog-push');
+});
+
+test('tree dialogs: projects by status, rename project, move to group, new group', { tag: '@shots' }, async ({ app, core }) => {
+  const [w, quiet, other] = ['waiting', 'quiet', 'other'].map((n) => core.project(n));
+  core.agent(w, 'w1', 'go');
+  core.shell(quiet, 's1');
+  core.shell(other, 's2');
+  treeSeed(core, { op: 'group_create', name: 'Web', project: w }, { op: 'group_create', name: 'Core', project: other });
+  addedBeta(core);
+  await openWindow(app);
+  fs.writeFileSync(path.join(w, 'go'), '');
+  await expect(app.locator('.pgrp[data-group="Web"]')).toHaveAttribute('data-urgency', 'waiting', { timeout: 5000 });
+  await app.mouse.move(900, 400);
+  await app.keyboard.press('Control+Space');
+  await app.keyboard.press('KeyJ');
+  const picker = app.getByRole('dialog', { name: 'Projects by status' });
+  await expect(picker.getByRole('option').first()).toContainText('waiting');
+  await both(app, 'dialog-projects-by-status');
+  await app.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+
+  const beta = app.locator('.grp[data-project="beta"] .head .n');
+  await beta.click({ button: 'right' });
+  await app.getByRole('menu', { name: 'Actions' }).locator('[data-command="project.rename"]').click();
+  const rename = app.getByRole('dialog', { name: 'Rename project' });
+  await expect(rename.getByRole('textbox', { name: 'Project name' })).toHaveValue('beta');
+  await both(app, 'dialog-rename-project');
+  await app.keyboard.press('Escape');
+  await expect(rename).toHaveCount(0);
+
+  await app.locator('.grp[data-project="quiet"] .head .n').click(); // the palette's group commands act on a session's project
+  await runCommand(app, 'Move to group');
+  await expect(app.locator('.tpick input')).toBeFocused();
+  await both(app, 'dialog-move-to-group');
+  await app.keyboard.press('Escape');
+  await runCommand(app, 'New group');
+  await expect(app.locator('.gname input')).toBeFocused();
+  await app.locator('.gname input').fill('Docs');
+  await both(app, 'dialog-new-group');
+  await app.keyboard.press('Escape');
+});
+
+// Sweep part 4 (dialogs A): Stop, running sessions, decision peek, usage, done popover, image viewer, Go to file, knock.
+test('stop: a running agent asks before it stops', { tag: '@shots' }, async ({ app, core }) => {
+  const agent = core.agent(core.project('demo'), 'agent', 'never').id;
+  await openWindow(app);
+  await app.locator(`.tab[data-tab="${agent}"]`).click({ button: 'right' });
+  await app.getByRole('menu', { name: 'Actions' }).getByRole('menuitem', { name: 'Stop this session' }).click();
+  await expect(app.getByRole('alertdialog', { name: 'Stop agent?' })).toBeVisible();
+  await both(app, 'dialog-stop');
+});
+
+test('running sessions: removing a worktree with a live agent', { tag: '@shots' }, async ({ app, core }) => {
+  const p = wtRepo(core);
+  core.shell(p, 'main-shell');
+  core.agent(p, 'live agent', 'go', true);
+  await openWindow(app);
+  const g = app.locator('.grp[data-project="repo"]');
+  await expect(g.getByRole('button', { name: 'Actions for live agent' })).toHaveCount(1);
+  await g.locator('.row.wt2:not([data-menu="treerow"])').filter({ hasText: 'live agent' }).focus();
+  await app.keyboard.press('Backspace');
+  const sheet = app.getByRole('alertdialog', { name: 'live agent has running sessions' });
+  await expect(sheet.getByRole('listitem')).toHaveText(['live agent']);
+  await both(app, 'dialog-running-sessions');
+});
+
+test('decision peek: what, why, allow and deny', { tag: '@shots' }, async ({ app, core }) => {
+  fakes(core);
+  const a = core.agent(decisionRepo(core, 'repo'), 'wt-a', 'go-a', true);
+  await openWindow(app);
+  show(a.cwd, 'go-a', PERMISSION('touch out-a'));
+  const line = app.locator(`.q[data-line="${a.id}"]`);
+  await expect(line).toBeVisible({ timeout: 8000 });
+  await line.locator('[data-act="peek"]').click();
+  await expect(app.locator('.peek code')).toContainText('touch out-a');
+  await both(app, 'decision-peek');
+});
+
+test('usage popover: Claude limits', { tag: '@shots' }, async ({ app, core }) => {
+  usageRecord(core, 30);
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await app.locator('footer.status button.usg').click();
+  await expect(app.getByRole('dialog', { name: 'Usage' }).locator('[data-usage-row="claude:own"]')).toBeVisible();
+  await both(app, 'usage-popover');
+});
+
+test('done popover: the sessions finished today', { tag: '@shots' }, async ({ app, core }) => {
+  const dir = core.project('demo');
+  core.shell(dir, 'keep');
+  await doneEnded(core, dir, 'today-1', 'today-2');
+  await openWindow(app);
+  const bars = app.locator('.grp[data-project="demo"] > .row.head button.dbar');
+  await expect(bars).toHaveAttribute('data-done-bars', '2');
+  await bars.click();
+  await expect(app.getByRole('dialog', { name: 'demo · 2 finished' }).locator('[data-done-item]')).toHaveCount(2);
+  await both(app, 'done-popover');
+});
+
+chatTest('image viewer: an inline image at full size', { tag: '@shots' }, async ({ page: app, chatCore }) => {
+  const s = chatCore.chat();
+  const user = (text: string, source: unknown) => ({ type: 'user', uuid: crypto.randomUUID(), message: { role: 'user', content: [{ type: 'text', text }, { type: 'image', source }] } });
+  append(s.file, user('inline', { type: 'base64', media_type: 'image/png', data: ONE_PNG.toString('base64') }), rec.assistant('ok'));
+  await openChat(app, s.id);
+  await app.getByRole('button', { name: 'Open image png image' }).first().click();
+  await expect(app.getByRole('dialog', { name: 'Image png image' })).toBeVisible();
+  await both(app, 'image-viewer');
+});
+
+test('go to file: Cmd+P finds by name', { tag: '@shots' }, async ({ app, core }) => {
+  quickSetup(core);
+  await openWindow(app, {}, core);
+  await app.keyboard.press('Meta+KeyP');
+  const finder = app.getByRole('dialog', { name: 'Go to file' });
+  await finder.getByRole('combobox').fill('tree');
+  await expect(finder.getByRole('option')).toHaveCount(4);
+  await both(app, 'dialog-go-to-file');
+});
+
+test('knock popover: a message from Ada waiting', { tag: '@shots' }, async ({ app, core }) => {
+  const { w, lead, worker } = await knockSetup(app, core);
+  w.edit = (s) => {
+    if (s.id === lead.id) s.teammate = 'ada';
+    if (s.id !== worker.id) return;
+    s.send_queue = [knockRow('k1', lead.id, 'Run the full test suite and report failures before you touch the parser again.')];
+    s.send_waits = { k1: 'typing' };
+  };
+  await knockApply(app, w, '.knocks .knock');
+  await app.locator('.knocks .knock').first().click();
+  await expect(app.locator('.kpop .kpop-b')).toHaveText(/^Run the full test suite/);
+  await both(app, 'knock-popover');
 });

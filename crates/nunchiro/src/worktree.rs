@@ -80,17 +80,13 @@ fn default_base(project: Option<&Path>) -> String {
     if let Some(project) = project {
         git.arg("-C").arg(project);
     }
-    git.args([
-        "rev-parse",
-        "--abbrev-ref",
-        "--verify",
-        "--quiet",
-        "refs/remotes/origin/HEAD",
-    ])
-    .output()
-    .ok()
-    .filter(|o| o.status.success())
-    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-    .filter(|b| !b.is_empty())
-    .unwrap_or_else(|| "HEAD".into())
+    git.args(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            let full = String::from_utf8_lossy(&o.stdout);
+            full.trim().strip_prefix("refs/remotes/").map(String::from)
+        })
+        .unwrap_or_else(|| "HEAD".into())
 }

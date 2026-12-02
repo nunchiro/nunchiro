@@ -111,9 +111,13 @@ class Manifest(Home):
         self.assertEqual(self.diff(before), ([], []))
         self.put(sibling, "b")
         self.put(".claude/skills/synced/a_b/SKILL.md", "b")
-        problems, _ = self.diff(before)
+        self.put(".claude/skills/mine/SKILL.md", "b")
+        problems, foreign = self.diff(before)
         self.assertTrue(any(sibling in p for p in problems), problems)
-        self.assertTrue(any("skills/synced/a_b/SKILL.md" in p for p in problems), problems)
+        # The desktop app's synced skills are its own writes (owner ruling 2026-12-02); the user's own skills are not.
+        self.assertFalse(any("skills/synced/a_b/SKILL.md" in p for p in problems), problems)
+        self.assertTrue(any("skills/synced/a_b/SKILL.md" in f for f in foreign), foreign)
+        self.assertTrue(any("skills/mine/SKILL.md" in p for p in problems), problems)
 
     def test_claude_run_markers_are_ignored_but_their_neighbours_are_not(self):
         plugin = ".claude/plugins/synced/a_b/pdf-viewer"

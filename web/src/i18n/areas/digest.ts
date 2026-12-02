@@ -19,6 +19,7 @@ declare module '../index' {
     'digest.wrongNote': true;
     'digest.home': true;
     'digest.lines': true;
+    'digest.lines.one': true;
     'digest.brief': true;
     'digest.suggestions': true;
     'digest.suggestionsNote': true;
@@ -107,6 +108,7 @@ export const en = {
   'digest.wrongNote': 'tried again once, then left for you to read',
   'digest.home': 'Home',
   'digest.lines': '{n} lines',
+  'digest.lines.one': '{n} line',
   'digest.brief': "{name}'s brief",
   'digest.suggestions': 'Suggestions',
   'digest.suggestionsNote': 'nothing happens unless you press',

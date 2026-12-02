@@ -136,7 +136,7 @@ export const en = {
   'memory.proposals.one': '1 proposal waits for your look',
   'memory.topics': 'Topic files',
   'memory.topics.note': 'read when an index line points to them',
-  'memory.topics.none': 'None yet.',
+  'memory.topics.none': 'None yet. The bot writes one when an index line grows too long to keep in MEMORY.md.',
   'memory.topic.lines': '{n} lines',
   'memory.topic.one': '1 line',
   'memory.copies': 'Saved copies',

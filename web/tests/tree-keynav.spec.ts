@@ -150,6 +150,36 @@ test('tree_keynav_ignored_while_rename_or_menu_has_focus', async ({ app, core })
   await focused(other);
 });
 
+test('tree_key_focuses_the_row_in_the_tab_order: after the tree key the focus is on a row, never a chevron, and the arrows move from it', async ({ app, core }) => {
+  await setup(app, core);
+  await app.keyboard.press('Control+Space');
+  await app.keyboard.press('KeyE');
+  await expect(app.locator('.tree :is(.row.head > button.n, button.row.wt2)[tabindex="0"]:focus')).toHaveCount(1);
+  await app.keyboard.press('Home');
+  await focused(app.locator('.home-grp .row.head > button.n'));
+});
+
+test('tree_arrow_on_a_chevron_moves_from_its_head: a chevron reached by Tab is no dead end', async ({ app, core }) => {
+  await setup(app, core);
+  await chev(app, 'alpha').focus();
+  await app.keyboard.press('ArrowDown');
+  await focused(mainRow(app));
+  await chev(app, 'beta').focus();
+  await app.keyboard.press('ArrowUp');
+  await focused((await alphaRows(app))[1]);
+});
+
+test('tree_key_entry_row_pure: the visible roving stop, else the first visible row, else none', async () => {
+  const { entryRow } = await import('../src/tree/keynav');
+  const row = (tabindex: string, visible = true) => ({ getAttribute: () => tabindex, getClientRects: () => (visible ? [{}] : []) });
+  const land = (rows: unknown[]) => entryRow({ querySelectorAll: () => rows } as unknown as Element) as unknown;
+  const [a, b, hidden] = [row('-1'), row('0'), row('0', false)];
+  expect(land([a, b])).toBe(b);
+  expect(land([hidden, a, row('-1')])).toBe(a); // a stop inside a closed fold cannot take focus
+  expect(land([a, row('-1')])).toBe(a);
+  expect(land([])).toBeNull();
+});
+
 test('tree_keynav_pure_next_index_skips_folded_children', async () => {
   const { navMove } = await import('../src/tree/keynav');
   // Visible rows only: a folded project's children are not in the list.

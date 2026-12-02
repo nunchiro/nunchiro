@@ -2,9 +2,8 @@
 never shares its data. WebKit keeps storage under ~/Library/WebKit/<CFBundleIdentifier>, so a bundle id of its own
 isolates localStorage and IndexedDB; the core home comes from the compiled identifier in app/src-tauri/src/main.rs
 (`home_for`, unit tests `rc_home_is_not_owner_home` and `normal_build_identity_unchanged`, run by scripts/check-app.sh).
-The *_built_app tests check an RC made by scripts/build-rc.sh and skip without one."""
+build-rc.sh checks every RC it builds (its verify step); VerifyStep runs that step alone on fake bundles."""
 import json
-import os
 import plistlib
 import shutil
 import subprocess
@@ -31,23 +30,6 @@ class RcIsolation(unittest.TestCase):
         self.assertEqual(rc["productName"], "Nunchiro RC")
         # The script builds with this overlay, nothing else changes the identity.
         self.assertIn("--config src-tauri/tauri.rc.conf.json", SCRIPT.read_text())
-
-    def test_rc_bundle_identifier_differs_in_built_app(self):
-        plist = RC_APP / "Contents/Info.plist"
-        if not plist.is_file():
-            self.skipTest("no RC build; run scripts/build-rc.sh")
-        info = plistlib.loads(plist.read_bytes())
-        self.assertEqual(info["CFBundleIdentifier"], RC_ID)
-        self.assertEqual(info["CFBundleName"], "Nunchiro RC")
-
-    def test_rc_home_is_not_owner_home_in_built_app(self):
-        """The window binary picks its home from the identifier it was compiled with: it must be the RC's, and it must
-        carry its own CLI, since a CLI found on PATH is the owner's install."""
-        macos = RC_APP / "Contents/MacOS"
-        if not (macos / "nunchiro-app").is_file():
-            self.skipTest("no RC build; run scripts/build-rc.sh")
-        self.assertIn(RC_ID.encode(), (macos / "nunchiro-app").read_bytes())
-        self.assertTrue(os.access(macos / "nunchiro", os.X_OK))
 
     def test_normal_build_identity_unchanged(self):
         base = conf("tauri.conf.json")
@@ -81,6 +63,47 @@ class RcIsolation(unittest.TestCase):
                         self.assertEqual(target.exists(), before)  # a missing ~/Applications was not made
                     finally:
                         shutil.rmtree(fake)
+
+
+class VerifyStep(unittest.TestCase):
+    """build-rc.sh --verify APP: the checks every RC build runs on its app, here on a fake bundle in a temp dir."""
+
+    def bundle(self, name="Nunchiro RC", ident=RC_ID, window=RC_ID.encode(), cli=True):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        app = Path(d.name) / "Nunchiro RC.app"
+        (app / "Contents/MacOS").mkdir(parents=True)
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": ident, "CFBundleName": name}))
+        (app / "Contents/MacOS/nunchiro-app").write_bytes(b"\0bin\0" + window + b"\0")
+        if cli:
+            (app / "Contents/MacOS/nunchiro").write_text("#!/bin/sh\n")
+            (app / "Contents/MacOS/nunchiro").chmod(0o755)
+        return app
+
+    def verify(self, app):
+        return subprocess.run(["/bin/sh", str(SCRIPT), "--verify", str(app)], capture_output=True, text=True,
+                              env={"PATH": "/usr/bin:/bin", "HOME": tempfile.gettempdir()}, timeout=30)
+
+    def test_good_bundle_passes(self):
+        p = self.verify(self.bundle())
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+
+    def test_wrong_bundles_fail_with_the_cause(self):
+        for case, kw, msg in [
+            ("name", {"name": "Nunchiro"}, "the bundle name is Nunchiro, not Nunchiro RC"),
+            ("identifier", {"ident": OWNER_ID}, f"the bundle id is {OWNER_ID}, not {RC_ID}"),
+            ("compiled identifier", {"window": OWNER_ID.encode()}, f"the window binary does not carry {RC_ID}"),
+            ("cli", {"cli": False}, "no CLI next to the window"),
+        ]:
+            with self.subTest(case):
+                p = self.verify(self.bundle(**kw))
+                self.assertEqual(p.returncode, 1, p.stderr)
+                self.assertIn("build-rc: verify: " + msg, p.stderr)
+
+    def test_every_build_runs_the_verify_step_on_its_app(self):
+        text = SCRIPT.read_text()
+        self.assertLess(text.index('scripts/local-signing.sh sign "$app"'), text.index('verify "$app"\nif [ -z "$publish" ]'))
+        self.assertIn('[ "$id" = "$RC_ID" ] || die "refused: the bundle id is $id, not $RC_ID"', text)
 
 
 if __name__ == "__main__":

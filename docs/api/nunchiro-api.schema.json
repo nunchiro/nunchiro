@@ -680,6 +680,25 @@
             "$ref": "#/$defs/Stalled"
           },
           "type": "array"
+        },
+        "untrusted": {
+          "description": "The core's latest Reviewer ran on the writer's own family because this agent (\"Claude\", \"Codex\") has not been\ntrusted in the seat's folder, and when it started (unix ms): the task's Digest line.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -767,6 +786,15 @@
             }
           ]
         },
+        "size_bytes": {
+          "description": "Pinned download size in bytes for a managed runtime row; absent for CLI rows.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "tool": {
           "$ref": "#/$defs/Tool"
         }
@@ -788,6 +816,15 @@
             "null"
           ]
         },
+        "done_bytes": {
+          "description": "Bytes downloaded so far (managed runtime install only).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "phase": {
           "$ref": "#/$defs/AgentUpdatePhase"
         },
@@ -804,6 +841,15 @@
         "text": {
           "description": "The last line the updater printed, sampled; installers report no percent.",
           "type": "string"
+        },
+        "total_bytes": {
+          "description": "Expected total bytes (managed runtime install only).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -4349,7 +4395,12 @@
           "type": "integer"
         },
         "repo": {
+          "description": "`owner/repo`, or the GitLab project path (`group/sub/project`).",
           "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Id",
+          "description": "Where the issue lives: `github` or `gitlab`."
         },
         "title": {
           "type": "string"
@@ -4362,6 +4413,7 @@
         }
       },
       "required": [
+        "source",
         "repo",
         "number",
         "title",
@@ -4433,6 +4485,9 @@
         "repo": {
           "type": "string"
         },
+        "source": {
+          "$ref": "#/$defs/Id"
+        },
         "state": {
           "type": "string"
         },
@@ -4444,6 +4499,7 @@
         }
       },
       "required": [
+        "source",
         "repo",
         "number",
         "title",
@@ -14293,9 +14349,17 @@
           "x-stability": "window"
         },
         {
+          "description": "`callback`: the redirect URL of a sign-in that was finished on another device (Antigravity); never stored.",
           "properties": {
             "attempt": {
               "type": "string"
+            },
+            "callback": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "op": {
               "const": "acp_agent_sign_in_state",
@@ -17385,6 +17449,10 @@
         "no_history": {
           "type": "boolean"
         },
+        "no_mcp": {
+          "description": "The core started this session on its own (`NO_MCP_ARG`, or a side chat outside Home), so it has no MCP server of\nthe owner's and, for Codex, the Ask mode; a resume, a restart and a turnover start it the same way. Set by the\ncore at spawn, never taken from a request.",
+          "type": "boolean"
+        },
         "owned_from": {
           "description": "Codex security MUST (w20-h): the runs whose started sessions this run may close and list as `--mine`\n(`Sessions::started_by`). Only a resume the owner or the core made carries them; an agent's own\n`session start --resume` keeps `resumed_from` (names only) and gets none.",
           "items": {
@@ -17790,7 +17858,7 @@
           "type": "string"
         },
         "link": {
-          "description": "Only ever a link `account_signin::allowed_acp` let through. Copied by the owner; the core does not open it.",
+          "description": "Only ever a link `account_signin::allowed_acp` let through (Antigravity: `antigravity::auth_request`). The core\ndoes not open it.",
           "type": [
             "string",
             "null"
@@ -17801,6 +17869,11 @@
         },
         "name": {
           "type": "string"
+        },
+        "paste": {
+          "default": false,
+          "description": "The attempt takes the redirect URL of a sign-in that was finished on another device (Antigravity).",
+          "type": "boolean"
         },
         "phase": {
           "$ref": "#/$defs/AccountSigninPhase"
@@ -18681,7 +18754,8 @@
         "aider",
         "cursor",
         "grok",
-        "antigravity"
+        "antigravity",
+        "antigravity_runtime"
       ],
       "type": "string"
     },

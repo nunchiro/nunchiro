@@ -55,8 +55,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
   const release = () => !inside.current.pointer && !inside.current.focus && setHeld(latest.current);
   const session = held?.id === focused?.id ? focused : held;
   const root = session?.id ?? null;
-  // Ticket 374: Files is not forwarded over SSH yet (server.rs refuses it on purpose): a plain state, no listing.
-  const ssh = !!session?.machine;
+  const machine = session?.machine;
   const t = useContext(Tr);
   const expanded = useMemo(() => (root && allExpanded[root]) || [], [root, allExpanded]);
   const [dirs, setDirs] = useState<{ root: string | null; map: Map<string, Listing> }>({ root, map: new Map() });
@@ -71,18 +70,31 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
   const current = useRef(root);
   current.current = root;
   const seq = useRef({ next: 0, shown: new Map<string, number>() });
+  // A remote listing holds one of the window's 4 shared request slots for a whole SSH round trip (http/mod.rs MAX_JOBS),
+  // so a remote session's listings go one after another; `queued` counts the loads not yet done.
+  const remote = useRef({ last: Promise.resolve(), queued: 0 });
   const load = useCallback(
     async (paths: string[]) => {
-      if (!root || ssh) return;
+      if (!root) return;
       const n = ++seq.current.next;
-      const got = await Promise.all(
-        paths.map((p) =>
-          listDir(core, root, p).then(
-            (e): [string, Listing] => [p, e],
-            (e): [string, Listing] => [p, { error: rawError(e) }],
-          ),
-        ),
-      );
+      const one = (p: string) =>
+        listDir(core, root, p, machine).then(
+          (e): [string, Listing] => [p, e],
+          (e): [string, Listing] => [p, { error: rawError(e) }],
+        );
+      let got: [string, Listing][];
+      if (!machine) got = await Promise.all(paths.map(one));
+      else {
+        const r = remote.current;
+        r.queued++;
+        const run = r.last.then(async () => {
+          const out: [string, Listing][] = [];
+          for (const p of paths) out.push(await one(p));
+          return out;
+        });
+        r.last = run.then(() => undefined);
+        got = await run.finally(() => r.queued--);
+      }
       if (current.current !== root || got.some(([, l]) => 'error' in l && /core disconnected/.test(l.error))) return;
       const shown = seq.current.shown;
       const fresh = got.filter(([p]) => (shown.get(`${root}\0${p}`) ?? -1) < n);
@@ -93,7 +105,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
         return { root, map: next };
       });
     },
-    [core, root, ssh],
+    [core, root, machine],
   );
 
   // The root and every open folder, now and every few seconds unless the pointer or focus is inside.
@@ -102,10 +114,11 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
     if (!connected) return;
     void load(all);
     const t = setInterval(() => {
+      if (machine && remote.current.queued) return; // the last remote refresh is still running
       if (!inside.current.pointer && !inside.current.focus && document.visibilityState === 'visible') void load(all);
     }, REFRESH_MS);
     return () => clearInterval(t);
-  }, [load, all, connected]);
+  }, [load, all, connected, machine]);
 
   const rows = useMemo(() => {
     const out: Row[] = [];
@@ -165,8 +178,6 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
   const top = map.get('');
   const message = !session
     ? t('files.noSession')
-    : ssh
-      ? t('diff.ssh.unavailable')
     : top && 'error' in top
       ? isGone(top.error)
         ? t('rest.pf.tree.gone')
@@ -190,7 +201,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
           {/* One child: .empty spreads its children apart, which would drop the button to the bottom. */}
           <span>
             {message}
-            {session && !ssh && top && 'error' in top && !isGone(top.error) && <ErrorDetails t={t} details={top.error} />}
+            {session && top && 'error' in top && !isGone(top.error) && <ErrorDetails t={t} details={top.error} />}
             {!session && (
               <>
                 {' '}

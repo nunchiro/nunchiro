@@ -11,6 +11,7 @@ import type { Locator, Page } from '@playwright/test';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
 import * as words from '../src/i18n/areas/history';
 import { patchSnapshots } from './tree-mock-states';
+import { lowContrast } from './contrast-scan';
 
 // Shots at two device pixels a point, as the mockup's renders (.scratch/compare/mock.mjs) and the owner's screen.
 test.use({ deviceScaleFactor: 2 });
@@ -31,7 +32,7 @@ async function three(app: Page, core: Core) {
   await expect.poll(() => [quick, boom, halt].map((id) => snap(core).find((s) => s.id === id)?.state)).toEqual(['exited', 'exited', 'closed']);
   const set = await patchSnapshots(app);
   set({ boom: { failed: true } });
-  return { quick, boom, halt, dir };
+  return { quick, boom, halt, dir, set };
 }
 const openHistory = (app: Page) => app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'History', exact: true }).click();
 /** What a token paints as, read from the page (the rows use tokens only, no colour of their own). */
@@ -100,11 +101,14 @@ test('history_rail_rows: a row is a hollow rail, the agent icon, the bold name w
 });
 
 test('done_popover_says_stopped (inventory N008, ticket 1025): in the tree\'s finished popover a session you stopped says so beside its time, with History\'s word; one that ended by itself has its time alone', async ({ app, core }) => {
-  test.skip(new Date().getHours() === 23 && new Date().getMinutes() >= 48, 'the 11 minutes below would cross midnight: the bars count today only');
-  const { quick, halt } = await three(app, core);
-  await app.clock.install();
+  const { quick, halt, set } = await three(app, core);
+  // The bars count today only, and a session just closed is a fading row for 10 minutes before it counts in them. So the
+  // window's clock is fixed at noon and both ends are 11 minutes before it: the test runs at any hour, midnight too.
+  const now = new Date().setHours(12, 0, 0, 0);
+  const at = now - 11 * 60_000;
+  set({ boom: { failed: true }, quick: { at }, halt: { at } });
+  await app.clock.install({ time: now });
   await openWindow(app);
-  await app.clock.fastForward('11:00'); // a session just closed is a fading row for 10 minutes, then it counts in the bars
   await app.locator('.grp[data-project="demo"] > .row.head button.dbar').click();
   const item = (id: string) => app.locator(`[data-done-pop] [data-done-item="${id}"] .tm`);
   await expect(item(halt)).toHaveText(/\S · Stopped$/);
@@ -155,6 +159,8 @@ test('history_wide_tab_rows: as a tab each session is one row, its columns line 
   for (const scheme of ['dark', 'light'] as const) {
     await app.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     await expect(hist.locator('[data-history]')).toHaveCount(3);
+    // The count, the day and the run length are text: 4.5:1 or more (the themes sweep found the icon token on them).
+    expect((await app.evaluate(lowContrast)).filter((l) => /\t(span\.histv-cnt|h4\.histv-day|span\.hr-len)\t/.test(l))).toEqual([]);
     const boxes = async (part: string) => Promise.all([quick, boom, halt].map(async (id) => (await hist.locator(`[data-history="${id}"] ${part}`).boundingBox())!));
     // One line: the summary beside the name, not under it.
     const [names, sums, starts, lens] = [await boxes('.hr-go b'), await boxes('.hr-sum'), await boxes('.hr-st'), await boxes('.hr-len')];
@@ -411,6 +417,8 @@ test('history_empty_state: before the first session ends, three hollow bars and 
   const hist = app.locator('[data-history-view]');
   await expect(hist.locator('.histv-empty b')).toHaveText('No finished sessions yet');
   await expect(hist.locator('.histv-empty small')).toHaveText('Sessions land here when they end.');
+  // The hint is text, so it reads at 4.5:1 or more (the themes sweep found the icon token on it, at 3.3:1).
+  expect((await app.evaluate(lowContrast)).filter((l) => l.includes('Sessions land'))).toEqual([]);
   await expect(hist.locator('.histv-empty .dbar i')).toHaveCount(3);
   await expect(hist.locator('.histv-cnt')).toHaveCount(0);
   await expect(hist.getByRole('searchbox')).toBeVisible(); // the filters stay

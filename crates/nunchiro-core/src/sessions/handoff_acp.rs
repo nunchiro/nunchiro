@@ -227,7 +227,7 @@ impl Sessions {
             completion_seq: 0,
             attention: Box::default(),
             pending: vec![],
-            send_log: vec![],
+            send_log: Default::default(),
             send_queue: vec![],
             model: start.model.clone(),
             effort: start.effort.clone(),
@@ -243,6 +243,7 @@ impl Sessions {
             no_history: false,
             account_tab: false,
             home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
+            no_mcp: false,
             home_mode: None,
             permission_mode: None, // CHAT-PERMCHIP
             starting: false,
@@ -334,23 +335,11 @@ fn failed_card(
 // V2-4a: ACP sessions. The agent is a stdio child of the core (no PTY, no holder); it launches only at the
 // `agents.toml` content a human approved, checked again right here under the lock that spawns it.
 impl Sessions {
-    pub(super) fn spawn_acp(&mut self, launch: &Launch) -> Result<Session, String> {
-        if launch.origin.is_some() {
-            return Err("a token session runs only Claude".into()); // ticket 573
-        }
+    /// The rows an ACP resume continues. Resumed only through `session/load` of a conversation this core recorded for
+    /// the same agent.
+    fn acp_prior(&self, launch: &Launch, name: &str) -> Result<Vec<String>, String> {
         let start = &launch.start;
-        let [name] = start.args.as_slice() else {
-            return Err("an ACP session takes its agent name only (acp:<name>)".into());
-        };
-        if start.model.is_some() || start.effort.is_some() {
-            return Err("an ACP agent's model and effort are set in the agent".into());
-        }
-        if start.account.is_some() || launch.account.is_some() || launch.config.is_some() {
-            return Err("an ACP agent has no account; it signs in on its own".into());
-        }
-        let proof = crate::approval::check_agent(&self.home, name)?;
-        // Resumed only through `session/load` of a conversation this core recorded for the same agent.
-        let prior: Vec<String> = match &start.resume {
+        Ok(match &start.resume {
             None => vec![],
             Some(resume) => {
                 let prior: Vec<String> = self
@@ -358,7 +347,7 @@ impl Sessions {
                     .values()
                     .filter(|e| {
                         e.meta.kind == AgentKind::Acp
-                            && e.meta.acp_agent.as_deref() == Some(name.as_str())
+                            && e.meta.acp_agent.as_deref() == Some(name)
                             && e.meta.project == launch.project
                             && e.meta.agent_session_id.as_ref() == Some(resume)
                     })
@@ -380,7 +369,24 @@ impl Sessions {
                 }
                 prior
             }
+        })
+    }
+    pub(super) fn spawn_acp(&mut self, launch: &Launch) -> Result<Session, String> {
+        if launch.origin.is_some() {
+            return Err("a token session runs only Claude".into()); // ticket 573
+        }
+        let start = &launch.start;
+        let [name] = start.args.as_slice() else {
+            return Err("an ACP session takes its agent name only (acp:<name>)".into());
         };
+        if start.model.is_some() || start.effort.is_some() {
+            return Err("an ACP agent's model and effort are set in the agent".into());
+        }
+        if start.account.is_some() || launch.account.is_some() || launch.config.is_some() {
+            return Err("an ACP agent has no account; it signs in on its own".into());
+        }
+        let proof = crate::approval::check_agent(&self.home, name)?;
+        let prior = self.acp_prior(launch, name)?;
         let acp = crate::acp::Acp::spawn(&proof, &launch.cwd, &self.home, start.resume.clone())?;
         let id = launch.id.clone();
         match prior.first() {
@@ -422,7 +428,7 @@ impl Sessions {
             completion_seq: 0,
             attention: Box::default(),
             pending: vec![],
-            send_log: vec![],
+            send_log: Default::default(),
             send_queue: vec![],
             model: None,
             effort: None,
@@ -441,6 +447,7 @@ impl Sessions {
             no_history: false,
             account_tab: false,
             home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
+            no_mcp: false,
             home_mode: None,
             permission_mode: None, // CHAT-PERMCHIP
             starting: false,

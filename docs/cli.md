@@ -312,7 +312,7 @@ transcript of the turn, as it does for Home folders. The version is recorded in 
 agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off` turns this turn off; the seats then wait
 for your own session's first message. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
 
-### `nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
+### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the
@@ -871,6 +871,7 @@ then: one card in the Chief's chat (each bot's own chat without a Chief, and in 
 remove and add, checked, and the proposals, unchecked. Apply checked keeps the checked lines, with the index before it
 as a saved copy; Discard keeps every index as it is. A bot turns night tidy on or off for itself on its Memory tab.
 Codex is not offered: its exec mode keeps its shell tool and the account's MCP servers.
+The Codex sessions the core starts on its own (a side chat, a seat it staffs, the version check's turn) turn off each MCP server in the account's `config.toml` by name (`-c mcp_servers.<name>.enabled=false`), because Codex 0.161 has no switch for all servers; servers from a project `.codex/config.toml`, a profile or a Codex plugin, and a name with a dot, stay on.
 
 An index from before this format is rewritten once into it, newest first, each line a fact from a conversation dated by
 the file (a line that starts with a date keeps it); the old file is kept as a saved copy for good. The user's own
@@ -1053,9 +1054,9 @@ and `progress.md`) are the only files of the project a clean check (the automati
   touches one until a Reviewer passed those files, whatever the way of working.
 - `small-fixes on|off` (on).
 - `reviewer-family on|off` (on): the Reviewer the core starts runs on another model family than the task's writer
-  (Codex for work Claude wrote, Claude for Codex's) when one is signed in: the account picked for new sessions of that
-  agent, or its own sign-in once checked. Else a fresh session of the writer's family reviews. A writer never reviews
-  its own task.
+  (Codex for work Claude wrote, Claude for Codex's) when one is signed in (the account picked for new sessions of that
+  agent, or its own sign-in once checked) and already trusted in the folder the Reviewer starts in. Else a fresh
+  session of the writer's family reviews, and the project's room says once why. A writer never reviews its own task.
 - `heavy auto|one` (auto): heavy work on this Mac. Every seat's builds and test suites already wait in one line for a
   free slot (one per five cores, one under memory pressure); `one` also keeps this place to one such job at a time.
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a

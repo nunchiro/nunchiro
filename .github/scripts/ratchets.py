@@ -18,15 +18,47 @@ Exit 0 pass, 1 a ratchet failed, 2 usage or no such base commit.
    keeps its cap: an unlisted long function is accepted when the base had a function of the same name over the limit
    at another path that is gone there in the head, at most that entry's cap; each base entry is claimed once. The
    baseline's entry may move with it in the same change (renamed to the new path, the old one gone).
+4. The total of hand-written deadlines in Rust tests (scripts/test-deadlines.py: `Instant::now() + ...`) does not rise
+   above the larger of scripts/test-deadlines.baseline and the base commit's own total. New waits use the shared
+   `wait_until`/`wait_for` in crates/nunchiro-core/tests/fixtures/home.rs.
+5. CHANGELOG.md changes only in a fold (scripts/changelog-fold.py): a changelog.d/ fragment deleted or a version file
+   changed, and nothing else changed outside the version files and changelog.d/. Every other change adds its line as
+   changelog.d/<slug>.md, so open pull requests no longer conflict on the same lines under "## Next". changelog.d/ holds
+   only README.md, .gitkeep and top-level lowercase <slug>.md files: the fold skips any other name.
 Self-test (no repository needed): python3 -B .github/scripts/ratchets.py --self-test
 """
-import importlib.util, io, subprocess, sys, tarfile, tempfile
+import importlib.util, io, re, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 
 SETS = ("scripts/dead-click.baseline", "scripts/noop-click.baseline", "scripts/overlap.baseline")
 RAW, SIZES = "scripts/raw-literals.baseline", "scripts/file-sizes.baseline"
 FNS, FN_LIMIT = "scripts/fn-sizes.baseline", 100  # scripts/fn-sizes.py
+DEADLINES = "scripts/test-deadlines.baseline"  # scripts/test-deadlines.py
 LIMIT = 2000  # scripts/file-size-ratchet.sh
+# what a version pull request changes besides CHANGELOG.md and the folded fragments (as Version 0.1.1 did)
+VERSION_FILES = {"Cargo.toml", "Cargo.lock", "app/src-tauri/Cargo.toml", "app/src-tauri/Cargo.lock",
+                 "app/src-tauri/tauri.conf.json"}
+
+
+def changelog_verdict(changes):
+    """Rule 5 over `git diff -z --name-status --no-renames` rows (status, path). Returns the failures."""
+    # the fold reads changelog.d/*.md only, so any other name there (note.txt, UP.MD, sub/s.md, a non-ASCII name) is a
+    # line that never ships
+    bad = [f"{p}: a file in changelog.d/ is README.md, .gitkeep or a fragment <short-slug>.md (lowercase a-z, 0-9, "
+           "hyphens)" for s, p in changes if s != "D" and p.startswith("changelog.d/")
+           and not re.fullmatch(r"changelog\.d/(README\.md|\.gitkeep|[a-z0-9][a-z0-9-]*\.md)", p)]
+    paths = {p for _, p in changes}
+    if "CHANGELOG.md" not in paths:
+        return bad
+    folded = any(s == "D" and p.startswith("changelog.d/") and p.endswith(".md") and p != "changelog.d/README.md"
+                 for s, p in changes)
+    # a version bump with no fragment left (its lines already under "## Next") only renames the heading
+    if (folded or paths & VERSION_FILES) and not {p for p in paths - VERSION_FILES - {"CHANGELOG.md"}
+                                                  if not p.startswith("changelog.d/")}:
+        return bad
+    return bad + ["CHANGELOG.md is edited: add your line as a new file changelog.d/<short-slug>.md instead (see "
+                  "changelog.d/README.md); only the version bump folds them in (scripts/changelog-fold.py --version "
+                  "X.Y.Z)"]
 
 
 def lines(text):
@@ -109,6 +141,18 @@ def self_test():
     assert fn_verdicts(listed, base, {"big.rs::serve": 301, "big.rs::other": 150}, listed)
     assert fn_verdicts(listed, base, {"big.rs::serve": 300, "big.rs::other": 150, "n.rs::f": 101}, listed)
     assert fn_verdicts(listed, base, {"big.rs::serve": 300, "big.rs::other": 150}, listed) == []
+    # rule 5: CHANGELOG.md alone fails; a fragment passes; a fold (fragments gone, version files) passes
+    assert changelog_verdict([("M", "CHANGELOG.md")]), "changelog edited"
+    assert changelog_verdict([("A", "changelog.d/x.md"), ("M", "src/a.rs")]) == []
+    fold = [("M", "CHANGELOG.md"), ("D", "changelog.d/x.md"), ("M", "Cargo.toml"), ("M", "app/src-tauri/tauri.conf.json")]
+    assert changelog_verdict(fold) == []
+    assert changelog_verdict(fold + [("M", "src/a.rs")]), "a fold with code"
+    assert changelog_verdict([("M", "CHANGELOG.md"), ("D", "changelog.d/README.md")]), "the README is no fragment"
+    assert changelog_verdict([("M", "CHANGELOG.md"), ("M", "Cargo.toml"), ("M", "Cargo.lock")]) == [], "a bump, no fragment"
+    assert changelog_verdict([("M", "CHANGELOG.md"), ("A", "changelog.d/x.md")]), "a fragment does not make a fold"
+    for name in ("note.txt", "UP.MD", "sub/s.md", "été.md"):
+        assert changelog_verdict([("A", f"changelog.d/{name}")]), name
+    assert changelog_verdict([("A", "changelog.d/.gitkeep"), ("D", "changelog.d/note.txt")]) == []
 
 
 def read(path):
@@ -127,6 +171,11 @@ def main():
     if subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"], capture_output=True).returncode:
         print(f"ratchets: no base commit {ref} (fetch it: the checkout needs fetch-depth 0)", file=sys.stderr)
         return 2
+    merge_base = subprocess.run(["git", "merge-base", ref, "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    # -z: a non-ASCII path comes as it is, not quoted ("changelog.d/\303\251.md")
+    diff = subprocess.run(["git", "diff", "-z", "--name-status", "--no-renames", merge_base, "HEAD"],
+                          capture_output=True, text=True, check=True).stdout.split("\0")[:-1]
+    bad += changelog_verdict(list(zip(diff[0::2], diff[1::2])))
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         with tarfile.open(fileobj=io.BytesIO(subprocess.run(["git", "archive", ref], capture_output=True, check=True).stdout)) as t:
@@ -178,11 +227,29 @@ def main():
             head_all = (fns(Path("."), "--all") or {}) if every else None
             head_fns = {k: n for k, n in head_all.items() if n > FN_LIMIT} if every else (fns(Path(".")) or {})
             bad += fn_verdicts(listed_fns, fns(base) or {}, head_fns, listed_head, head_all)
+        # test deadlines: the base's counter over both trees; the total may only fall
+        if (base / "scripts/test-deadlines.py").is_file():
+            def deadlines(root):
+                run = subprocess.run([sys.executable, "-I", str(base / "scripts/test-deadlines.py"), str(root)],
+                                     capture_output=True, text=True)
+                if run.returncode:  # fail closed, with the counter's own words
+                    bad.append(f"test-deadlines.py failed on {root}: {run.stderr.strip()[-400:]}")
+                    return {}
+                return {p: int(n) for n, p in (l.split(None, 1) for l in run.stdout.splitlines()) if n != "total"}
+            head_d, base_d = deadlines(Path(".")), deadlines(base)
+            total = lambda text: int((lines(text) or ["0"])[0])  # noqa: E731
+            allowed = max(total(read(base / DEADLINES)), sum(base_d.values()))
+            if sum(head_d.values()) > allowed:
+                rose = [f"{p} {n} (was {base_d.get(p, 0)})" for p, n in sorted(head_d.items()) if n > base_d.get(p, 0)]
+                bad.append(f"test deadlines: {sum(head_d.values())} hand-written `Instant::now() +` deadlines in "
+                           f"tests, allowed {allowed}; rose in: {', '.join(rose)}")
+            if total(read(DEADLINES)) > allowed:
+                bad.append(f"{DEADLINES} raised to {total(read(DEADLINES))}, allowed {allowed}")
     for b in bad:
         print(f"ratchets: {b}", file=sys.stderr)
     if bad:
         print("ratchets failed: a baseline may only shrink, and no count may rise above its baseline or main's own "
-              "(use a token from web/src/tokens.css; split a long file or move its tests to a sibling tests.rs; split a long function)", file=sys.stderr)
+              "(use a token from web/src/tokens.css; split a long file or move its tests to a sibling tests.rs; split a long function; wait in a test with home.rs wait_until)", file=sys.stderr)
         return 1
     print("ratchets: ok")
     return 0

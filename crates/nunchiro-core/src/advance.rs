@@ -600,9 +600,9 @@ pub(crate) fn recheck(
         || now.lead.as_deref().and_then(lead_seat).as_deref() != Some(lead)
     {
         "the lead's seat is not running"
-    } else if sessions.core_may(lead).is_err() {
-        // The lead's token revoked: the core acts with the lead's authority, so it acts no more.
-        "the lead's seat may not be acted for (its token was revoked)"
+    } else if let Err(why) = sessions.core_may(lead) {
+        // The core acts with the lead's authority: where its lead may not be acted for, it acts no more, for that reason.
+        return Err(why);
     } else {
         match step {
             Step::Start
@@ -949,9 +949,11 @@ pub(crate) fn pass(
                 continue;
             };
             match staff(registry, home, task, &lead, rev, place.way == "strict") {
-                Ok(id) => {
+                Ok((id, untrusted)) => {
                     *busy.entry(task.place.clone()).or_default() += 1;
                     adv.done.push(format!("reviewer:{id}"));
+                    // The Digest's line for this task; a Reviewer of the other family takes it away again.
+                    adv.untrusted = untrusted.map(|agent| (agent, now));
                     note(home, &task.place, &lead, act, None);
                 }
                 Err(e) => {
@@ -1288,6 +1290,8 @@ pub(crate) fn release(registry: &Mutex<crate::sessions::Sessions>, home: &Path) 
 
 /// Part B rule 2: one fresh Reviewer through the lead's own staffing path (`staff_plan` with its level floor, then
 /// `seat_up`); `in_core` runs the steps. The started session; a seat that started but did not get its prompt is closed.
+/// With it, the agent that has not been trusted in the seat's folder when the Reviewer runs on the writer's family
+/// for that reason (`folder_trust::agent`).
 fn staff(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
@@ -1295,15 +1299,25 @@ fn staff(
     lead: &str,
     rev: &str,
     strict: bool,
-) -> Result<String, String> {
+) -> Result<(String, Option<String>), String> {
     let pick = crate::ledger::reviewer_kind(registry, home, task);
     if let Some((_, _, why)) = &pick {
         eprintln!("task {}: its Reviewer: {why}", task.id);
     }
-    reviewer_start(
+    let untrusted = pick
+        .as_ref()
+        .and_then(|(_, _, why)| crate::folder_trust::agent(why))
+        .map(String::from);
+    let started = reviewer_start(
         pick,
         &mut |kind| staff_on(registry, home, task, lead, rev, strict, kind),
         &mut |line| {
+            // The trust line names no task: a place's room holds it once, however many tasks and passes meet it. A
+            // line the room did not take (below: a full room) is not held, so the next Reviewer start says it again;
+            // a start that fails after the line was written finds it held on the next pass and says nothing twice.
+            if crate::folder_trust::said(home, &task.place, &line) {
+                return;
+            }
             if let Err(e) = crate::room::Log::open(home, &task.place).team(
                 lead,
                 line.clone(),
@@ -1312,7 +1326,8 @@ fn staff(
                 eprintln!("auto-advance: room line not written: {e}");
             }
         },
-    )
+    );
+    started.map(|id| (id, untrusted))
 }
 
 /// The Reviewer start of a family pick (`ledger::reviewer_kind`): on the picked agent; when that agent's own start
@@ -1324,9 +1339,14 @@ fn reviewer_start(
     start: &mut dyn FnMut(Option<crate::api::AgentKind>) -> Result<String, (String, bool)>,
     say: &mut dyn FnMut(String),
 ) -> Result<String, String> {
-    let Some((kind, same, _)) = pick else {
+    let Some((kind, same, why)) = pick else {
         return start(None).map_err(|(e, _)| e);
     };
+    // The other family is signed in but has not been trusted in the seat's folder: the pick is the writer's family
+    // already (nothing starts into that question), and the room hears why and how the owner trusts it.
+    if let Some(line) = crate::folder_trust::line(same, &why) {
+        say(line);
+    }
     match start(Some(kind)) {
         Err((e, true)) if kind != same && !e.starts_with("skipped") => {
             say(format!(
@@ -1393,19 +1413,17 @@ fn staff_reviewer(
     let head = |dir: &Path| {
         crate::process::git_read(
             dir,
-            &["rev-parse", "--abbrev-ref", "HEAD"],
+            &["symbolic-ref", "--quiet", "HEAD"],
             std::time::Duration::from_secs(10),
         )
         .ok()
         .and_then(|out| String::from_utf8(out).ok())
-        .map(|s| s.trim().to_string())
+        .and_then(|s| s.trim().strip_prefix("refs/heads/").map(String::from))
     };
     let branch = head(worktree).unwrap_or_else(|| "HEAD".into());
     // shortcut: the base is the project's checked-out branch (main when it is detached); the brief names the real
     // base when it differs. Upgrade when a worktree record keeps its base.
-    let base = head(&task.place)
-        .filter(|b| b != "HEAD")
-        .unwrap_or_else(|| "main".into());
+    let base = head(&task.place).unwrap_or_else(|| "main".into());
     let prompt = review_prompt(strict, worktree, &branch, &base, builder);
     let mut started = None;
     let done = crate::ledger::seat_up(plan, Some(prompt), &mut |r| {

@@ -71,6 +71,7 @@ declare module '../index' {
     "chat.empty.waitTitle": true;
     "chat.empty.waitHint": true;
     "chat.empty.waitCard": true;
+    "chat.empty.waitAnswer": true;
     "chat.empty.seatTitle": true;
     "chat.theAgent": true;
     "chat.feed": true;
@@ -196,6 +197,7 @@ export const en = {
   "chat.empty.waitTitle": "{name} asks you something first",
   "chat.empty.waitHint": "Answer in the terminal at the side. The conversation starts after that.",
   "chat.empty.waitCard": "Answer on the card above the message box. The conversation starts after that.", // ticket 1097, English only
+  "chat.empty.waitAnswer": "The conversation starts after you answer.", // ticket 1190, English only
   "chat.empty.seatTitle": "What should {name} do?",
   "chat.theAgent": "the agent",
   "chat.feed": "Chat",
@@ -371,6 +373,7 @@ export const ko = {
   "chat.row.notLocal": "로컬 경로나 웹 주소가 아님",
   "chat.row.notReadable": "읽을 수 있는 폴더 외부",
   "chat.empty.waitCard": "메시지 상자 위 카드에서 답하세요. 그다음 대화가 시작됩니다.",
+  "chat.empty.waitAnswer": "답하면 대화가 시작됩니다.",
 };
 
 export const ja = {
@@ -495,6 +498,7 @@ export const ja = {
   "chat.row.notLocal": "ローカルパスまたは Web アドレスではありません",
   "chat.row.notReadable": "読み取り可能なフォルダーの外",
   "chat.empty.waitCard": "入力欄の上のカードで回答してください。その後に会話が始まります。",
+  "chat.empty.waitAnswer": "回答すると会話が始まります。",
 };
 
 export const zhHans = {
@@ -619,6 +623,7 @@ export const zhHans = {
   "chat.row.notLocal": "不是本地路径或网址",
   "chat.row.notReadable": "在可读文件夹之外",
   "chat.empty.waitCard": "请在消息框上方的卡片中回答。之后对话才会开始。",
+  "chat.empty.waitAnswer": "你回答后，对话才会开始。",
 };
 
 export const zhHant = {
@@ -743,6 +748,7 @@ export const zhHant = {
   "chat.row.notLocal": "不是本機路徑或網址",
   "chat.row.notReadable": "在可讀資料夾之外",
   "chat.empty.waitCard": "請在訊息框上方的卡片中回答。之後對話才會開始。",
+  "chat.empty.waitAnswer": "你回答後，對話才會開始。",
 };
 
 export const es = {
@@ -867,6 +873,7 @@ export const es = {
   "chat.row.notLocal": "no es una ruta local ni una dirección web",
   "chat.row.notReadable": "fuera de las carpetas legibles",
   "chat.empty.waitCard": "Responde en la tarjeta sobre el cuadro de mensaje. La conversación empieza después.",
+  "chat.empty.waitAnswer": "La conversación empieza cuando respondas.",
 };
 
 export const fr = {
@@ -991,6 +998,7 @@ export const fr = {
   "chat.row.notLocal": "pas un chemin local ou une adresse Web",
   "chat.row.notReadable": "en dehors des dossiers lisibles",
   "chat.empty.waitCard": "Répondez sur la carte au-dessus de la zone de saisie. La conversation commence ensuite.",
+  "chat.empty.waitAnswer": "La conversation commence après votre réponse.",
 };
 
 export const pt = {
@@ -1115,6 +1123,7 @@ export const pt = {
   "chat.row.notLocal": "não é um caminho local ou endereço da web",
   "chat.row.notReadable": "fora das pastas legíveis",
   "chat.empty.waitCard": "Responda no cartão acima da caixa de mensagem. A conversa começa depois disso.",
+  "chat.empty.waitAnswer": "A conversa começa depois que você responder.",
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

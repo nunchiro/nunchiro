@@ -81,6 +81,7 @@ impl Sessions {
         codex_read_only: Option<bool>, // Q9 en-b-J7-1: read by `Launch::prepare`, off the lock
         codex_hooks_clear: Option<bool>, // Q9 en-b-J7-2: the same
         home_mode: Option<crate::home_lock::Mode>, // ticket 1002 lane 1: a locked Claude start
+        no_mcp: bool,        // `Session::no_mcp`, in the row from its first save
         by_owner: bool,      // ticket 1008 round 2: the window or the owner's terminal
         ultracode: Option<bool>, // ticket 1018: as Claude's settings start it
         codex_asked: Option<&crate::outward::CodexAsk>, // ticket 1150: Codex said it runs the outward hook
@@ -609,7 +610,7 @@ impl Sessions {
             completion_seq: 0,
             attention: Box::default(),
             pending: vec![],
-            send_log: vec![],
+            send_log: Default::default(),
             send_queue: vec![],
             // v1a-10
             model: start
@@ -635,6 +636,7 @@ impl Sessions {
             // v2-5b; a start with hook injection off has no hooks either (bot memory reads this to fail closed).
             without_hooks: (without_hooks || self.settings.disable_hook_injection)
                 && start.kind != AgentKind::Shell,
+            no_mcp,
             home_lock: home_mode.is_some(), // ticket 1002
             home_mode: home_mode.map(|m| crate::home_lock::name(m).to_string()),
             no_history,

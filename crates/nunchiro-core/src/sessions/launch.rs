@@ -92,6 +92,9 @@ pub struct Launch {
     pub(super) home_lock: bool,
     /// Ticket 1002 lane 1: the lock's mode for this start (`home_lock::effective`), set by `prepare`; the hook gets it.
     pub(super) home_mode: Option<crate::home_lock::Mode>,
+    /// Started with no MCP server of the owner's (`Session::no_mcp`): asked by `NO_MCP_ARG`, or kept from the session a
+    /// resume or restart continues; `prepare` settles it and `spawn` records it.
+    pub(super) no_mcp: bool,
     pub(super) permission: Vec<String>,
     /// Look 11-17 N2: the mode a resumed Claude row last showed (`Session::ran_mode`).
     pub(super) ran_mode: Option<String>,
@@ -203,7 +206,16 @@ impl Launch {
             )),
         }
     }
-    pub fn prepare(mut self) -> Result<Self, String> {
+    /// An internal launch asks for no MCP server (`NO_MCP_ARG`); its flags go in at `settle_no_mcp`, once its account
+    /// folder is known. In the permission, not the arguments: a plain Codex start keeps Nunchiro's hooks (`spawn`).
+    fn take_no_mcp_arg(&mut self) {
+        let asked = self.start.args.len();
+        self.start.args.retain(|arg| arg != crate::api::NO_MCP_ARG);
+        // Or kept from the session this resume or restart continues (`Sessions::launch`).
+        self.no_mcp |= self.start.args.len() != asked;
+    }
+    /// A temporary Side chat starts only in its fixed read-only mode, never as a resume.
+    fn check_side_chat(&self) -> Result<(), String> {
         if self.start.args.iter().any(|arg| arg == SIDE_CHAT_ARG) {
             let expected = match self.start.kind {
                 AgentKind::Claude => ["--permission-mode", "plan", SIDE_CHAT_ARG],
@@ -217,6 +229,11 @@ impl Launch {
                 return Err("invalid temporary Side chat launch".into());
             }
         }
+        Ok(())
+    }
+    pub fn prepare(mut self) -> Result<Self, String> {
+        self.take_no_mcp_arg();
+        self.check_side_chat()?;
         #[cfg(test)]
         if let Some(hook) = IN_PREPARE.take() {
             hook();
@@ -462,6 +479,8 @@ impl Launch {
                 .flatten()
                 .map(String::from);
         } else if self.owner
+            // An internal Codex session keeps the Ask mode below, also when the owner resumes it.
+            && !(self.no_mcp && self.start.kind == AgentKind::Codex)
             && let Some(agent) = crate::agent_permission::agent_key(self.start.kind)
         {
             let stored = self
@@ -497,9 +516,60 @@ impl Launch {
                     crate::agent_permission::claude_start_mode(&self.permission).map(String::from);
             }
         }
+        self.settle_no_mcp();
         self.read_codex_sandbox();
         self.ask_codex()?;
         Ok(self)
+    }
+    /// A side chat outside Home and every launch that asked start with no MCP server of the owner's (review findings
+    /// #88, #160). A Home seat's lock decides its own: the deny list and its hook (owner decision E1).
+    fn settle_no_mcp(&mut self) {
+        let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
+        let asked_mode = self.no_mcp;
+        self.no_mcp = (self.no_mcp || side) && !self.home_lock;
+        if self.no_mcp {
+            let config = self.config.as_ref().map(|(_, folder)| folder.as_path());
+            let off = crate::agent_permission::no_mcp_args(self.start.kind, config);
+            self.permission.extend(off);
+            // In the permission, not the arguments (`take_no_mcp_arg`): a Codex seat the core staffs states its mode here.
+            if asked_mode && self.start.kind == AgentKind::Codex {
+                let stated = [
+                    &self.permission[..],
+                    &self.approved_args[..],
+                    &self.start.args[..],
+                ]
+                .concat();
+                let mode = crate::agent_permission::internal_codex_mode(&stated);
+                if !mode.is_empty() {
+                    self.ran_mode = Some("ask".into()); // the chip names the mode it starts in (ticket 991)
+                }
+                self.permission.extend(mode);
+            }
+            // A start that is not the owner's (a lead's resume) names Claude's mode too: the one the session last
+            // showed when it is manual, Accept edits or plan, else manual. Never Claude's own default, never Skip.
+            let named =
+                |a: &String| a == "--permission-mode" || a.starts_with("--permission-mode=");
+            if self.start.kind == AgentKind::Claude
+                && !self.owner
+                && ![
+                    &self.permission[..],
+                    &self.approved_args[..],
+                    &self.start.args[..],
+                ]
+                .concat()
+                .iter()
+                .any(named)
+            {
+                let (mode, shown) = match self.ran_mode.as_deref() {
+                    Some("accept edits") => ("acceptEdits", "accept edits"),
+                    Some("plan") => ("plan", "plan"),
+                    _ => ("manual", "manual"),
+                };
+                self.permission
+                    .extend(["--permission-mode".into(), mode.into()]);
+                self.ran_mode = Some(shown.into());
+            }
+        }
     }
     /// Ticket 1150 round 2: a Codex start asks its Codex whether it runs the outward hook (`CodexAsk::runs_hook`: a
     /// program run for up to seconds), here, off the registry lock, as the command `spawn` will start it as. A no, or

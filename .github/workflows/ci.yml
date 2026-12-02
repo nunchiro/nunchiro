@@ -1,24 +1,35 @@
 # The merge gate (ticket 1134): pull requests run it, the merge queue runs it on the merged tree, and the one required
-# check is the `gate` job. A push to main runs the whole gate again (ticket 1148): with no merge queue it is the run that
-# tests every main tip after it lands, and scripts/measure/ci-log.py reads these runs for the scorecard. It is also the
-# only run that saves build caches: caches written on main can be read by every pull request and merge-queue run, caches
-# written there cannot (GitHub cache scoping; Orca warms main the same way, .github/workflows/ci-cache-warmup.yml:89 at
-# stablyai/orca 2fbb071e).
+# check is the `gate` job. A push to main runs the gate again; scripts/measure/ci-log.py reads each main tip's
+# merge-queue run for the scorecard (its push run when the queue did not test it). A main tip that the merge queue already tested (a passed `gate` in a merge_group run of this very commit)
+# runs only the Linux jobs: the queue's run was the full check of the same tree. One that changes a cache key (Cargo
+# files, the toolchain, pnpm-lock.yaml) or finds a Rust cache missing also runs the jobs that save a cache on main:
+# rust-build and app, and web when pnpm-lock.yaml changed (never the Rust tests). A main tip the queue did not test (a
+# bypass) runs every job as before. Main is the only run that saves build caches: caches written on main can be read by every
+# pull request and merge-queue run, caches written there cannot (GitHub cache scoping; Orca warms main the same way,
+# .github/workflows/ci-cache-warmup.yml:89 at stablyai/orca 2fbb071e). A cache is saved only when its key is new
+# (rust-cache, setup-node and actions/cache skip a full match), so a main run with unchanged keys saved nothing.
 # Rust runs on macOS only: nunchiro-core uses macOS APIs (libproc, LOCAL_PEERTOKEN, renameatx_np) and does not build for
 # Linux, so the tests are split over macOS runners from one nextest archive instead of over Linux runners.
-# Pull requests run the Linux jobs, and the web job when they change window code, its tests, scripts or the scenario
-# tests (a failure there showed only in the merge queue, where it costs a rerun of the queue); the other macOS jobs run
+# Pull requests run the Linux jobs (the page-free web specs among them), and the web job when they change window code,
+# its tests or the core's protocol (step `webtests` of `changes`); the other macOS jobs run
 # in the merge queue, on the tree that will land, and on main. The free plan's 5 macOS runners cannot serve every push,
 # and a pull request's own macOS run tested a tree that the queue tests again, so it only delayed the queue. The
 # `ready-ci` label still asks for a pull request's whole macOS run (to see a failure before queueing); then `gate` waits
 # for it. Nothing lands untested: the queue's run is required.
+# The switch: the repository variable QUEUE_MAC_JOBS. Unset or `off`, every macOS job runs on macos-latest. `rust`, `web`
+# or both: a merge-queue run offers that job to the self-hosted MacBook, and a watcher starts the same job on
+# macos-latest unless the MacBook's was running within 180 s and finished green. `gate` never needs a MacBook job.
+# `rust` is the whole Rust slot as one job, `rust-mac`: the build and both test partitions in one work folder. A test
+# binary holds its build machine's paths, so an archive runs only where it was built; the hosted slot (rust-build,
+# then rust-test) uses only hosted archives.
 name: CI
 
 on:
   pull_request:
-    # The default three, plus the two that make a pull request ready. Removing the label or auto-merge starts no run:
-    # the head that last passed stays tested.
-    types: [opened, synchronize, reopened, auto_merge_enabled, labeled]
+    # The default three, plus a new label: the `ready-ci` label is the one thing that makes a pull request ready. Turning
+    # auto-merge on or off starts no run and cancels none, and removing a label starts none: the head that last passed
+    # stays tested.
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
     types: [checks_requested]
   push:
@@ -27,11 +38,14 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older run, and so does the run that starts when it becomes ready; merge-queue and main runs are never cancelled (T3 Code ci.yml:12-14).
+# A new push to a pull request cancels its older run, and so does the run a new label starts (the `ready-ci` label makes
+# it ready; auto-merge starts no run, so it cancels none); merge-queue and main runs are never cancelled (T3 Code ci.yml:12-14).
 # The group of a main run is its commit: in one group per branch GitHub keeps one waiting run and cancels the one that
-# waited before it, so two landings during a run would leave a main tip untested.
+# waited before it, so two landings during a run would leave a main tip untested. The event is part of that key: a main
+# tip is the very commit of its merge-queue run, and a queue run stays open while a MacBook job of it waits to be picked
+# up (for hours when the MacBook is away), which in one group would hold main's run that long.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -58,6 +72,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+      # The message that lands: a merge-queue run's HEAD is the entry's own squash commit (the pull request's title and
+      # body), so a title or body edited after the last pull-request run is checked here. A hit fails lint and so
+      # `gate`, and the entry leaves the queue.
+      - name: Landing commit message (scripts/check-messages.sh)
+        if: github.event_name == 'merge_group'
+        run: |
+          git log -1 --format=%B > "$RUNNER_TEMP/landing-message"
+          scripts/check-messages.sh "$RUNNER_TEMP/landing-message"
       # Leaked secrets in the new commits: a pull request's own commits (its checkout is the merge commit, HEAD^ the
       # base), the squash commit of a merge-queue run, or every commit a push to main added. gitleaks with the default
       # rules and the allowlist in .gitleaks.toml (ci-guard holds changes to it for review); --redact prints rule, file,
@@ -96,6 +118,9 @@ jobs:
       - run: cargo fmt --all --check
       - name: sh -n scripts/scenario/*.sh
         run: for f in scripts/scenario/*.sh; do sh -n "$f"; done
+      # Security review: SC2115 at the DMG cleanup; both release scripts stay ShellCheck clean. Here and not in the scenario
+      # suite: this Linux image has ShellCheck, the macOS image of the `web` job has none (the test skipped there).
+      - run: shellcheck --shell=sh scripts/build-release.sh scripts/supply-chain.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1, version from packageManager
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -104,21 +129,66 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
         working-directory: web
+      # The page-free part of the web core set (.github/scripts/page-free.txt: the i18n tables, the default key
+      # bindings, the core's refusal reasons) opens no page and starts no core, so it runs here on Linux on every run,
+      # also on a pull request whose macOS web job is skipped. The config leaves out the core build and the web server.
+      - name: Page-free web specs (.github/scripts/page-free.txt)
+        run: .github/scripts/web-core.sh --config ../.github/scripts/page-free.config.ts
+        env:
+          WEB_CORE_LIST: .github/scripts/page-free.txt
 
   # clippy, doctests and one build of every test binary; the partitions below run the archive, on main too (one job
   # running every test made a main run take twice as long as a merge-queue run).
+  # `!cancelled()`: `route` and `watch-rust` are skipped unless the switch sent this run's Rust slot to the MacBook, and a
+  # skipped need would otherwise skip this job. It runs unless the watcher said the MacBook's job finished green.
   rust-build:
-    needs: changes
-    if: needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'
+    needs: [changes, route, watch-rust]
+    if: >-
+      !cancelled() && needs.changes.outputs.ready == 'true' && needs.changes.outputs.docs_only != 'true'
+      && needs.changes.outputs.web_only != 'true' && needs.changes.outputs.tested != 'true'
+      && needs.watch-rust.outputs.result != 'ok'
     runs-on: macos-latest
     timeout-minutes: 75
-    steps:
+    # One list for this job and `rust-mac`; the steps with `runner.environment == 'self-hosted'` run on the MacBook
+    # only, the upload on hosted runners only.
+    steps: &rust_build_steps
+      # GitHub does not cancel a merge-queue run whose entry was removed or rebuilt, and its macOS jobs keep taking the
+      # free plan's 5 runners. Only "no such ref" seen twice, 10 s apart, stops the job; found, a network error (128), a
+      # server that sends nothing for 30 s (git's own low-speed abort, also 128, and its helper ends with it) or a ref of
+      # another shape goes on as before, so a network fault cannot turn a live entry red here.
+      - name: Stop when this queue entry is gone
+        if: github.event_name == 'merge_group'
+        run: |
+          case "$GITHUB_REF" in refs/heads/gh-readonly-queue/*) ;; *) exit 0 ;; esac
+          gone=0
+          for try in 1 2; do
+            rc=0
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            [ "$rc" = 2 ] || break
+            gone=$((gone + 1))
+            [ "$try" = 2 ] || sleep 10
+          done
+          if [ "$gone" = 2 ]; then
+            echo "::error::this queue entry was removed, rebuilt or already merged; its result is not used"
+            exit 1
+          fi
+      - name: Still wanted (picked up within 150 s of the routing decision)
+        # A MacBook job that its watcher has given up on (not picked up 180 s after `route` decided) does no work: the
+        # hosted job is already running. Without a decision time the test fails, which also stops the job.
+        if: runner.environment == 'self-hosted'
+        run: '[ $(( $(date +%s) - DECIDED_AT )) -le 150 ]'
+        env:
+          DECIDED_AT: ${{ needs.route.outputs.decided_at }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
+      # Caches and the Intel copies (`-2`, macos-15-intel): an Intel job reads no arm64 cache and saves none. rust-cache
+      # puts the runner's architecture in its key (v0-rust-macos-dev-Darwin-arm64-..., on Intel -Darwin-x64-), and only
+      # an arm64 job on main saves; the pnpm store and Playwright's browsers are cached on arm64 only (an Intel job
+      # would find none on main and save one on every run, into a branch no other run can read).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: macos-dev
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && runner.arch == 'ARM64' }}
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
@@ -126,21 +196,50 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
-          cache: pnpm
+          cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}
       - name: Packages and web/dist (the core embeds it)
         run: scripts/setup-worktree.sh
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo nextest archive --workspace --config-file scripts/nextest.toml --archive-file nextest-archive.tar.zst
       - run: cargo test --workspace --doc
+      # The stamped core that holder.rs core_swap_keeps_sessions_and_the_window installs over the running one: here every
+      # dependency is built, so only the nunchiro crate compiles; on a test runner it was a build from nothing (~4 min).
+      - run: NUNCHIRO_BUILD=2 cargo build --locked -p nunchiro && mkdir -p core-swap-stamped && cp target/debug/nunchiro core-swap-stamped/
+      # Hosted builds only: an archive runs only where it was built (see the top), so the MacBook's stays on the
+      # MacBook. An Intel build's archive (`-x64`) does not run on arm64, nor an arm64 one on Intel.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.environment != 'self-hosted'
         with:
-          name: nextest-archive
-          path: nextest-archive.tar.zst
+          name: nextest-archive${{ runner.arch == 'X64' && '-x64' || '' }}
+          path: |
+            nextest-archive.tar.zst
+            core-swap-stamped/nunchiro
           retention-days: 1
           compression-level: 0 # already zstd
+      # The rest of the Rust slot, on the MacBook only: the hosted test command without its partition, over the archive
+      # this job just built, in this work folder (the archive's own binaries replace the stamped core in target/). The
+      # tests run as the runner's user: a runner started from an agent's seat (a Nunchiro home in its environment)
+      # is refused, and `git config --global` writes a file of this job, not that account's ~/.gitconfig.
+      - name: cargo nextest run (both partitions, on the MacBook)
+        if: runner.environment == 'self-hosted'
+        env:
+          NUNCHIRO_STAMPED_CORE: ${{ github.workspace }}/core-swap-stamped/nunchiro
+        run: |
+          [ -z "${NUNCHIRO_HOME:-}${NUNCHIRO_TOKEN:-}${NUNCHIRO_SESSION:-}${NUNCHIRO_MACHINE:-}" ]
+          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/gitconfig"
+          git config --global user.name ci && git config --global user.email ci@localhost
+          cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite --config-file scripts/nextest.toml --no-tests fail --test-threads 4
+      - name: mac-done # the watcher (.github/scripts/mac-watch.sh) reads this step's name: do not rename
+        if: runner.environment == 'self-hosted'
+        run: 'true'
 
+  # On macos-latest, with the hosted `rust-build`'s archive and only after it: when the MacBook's `rust-mac` finished
+  # green it ran both partitions itself, and this job is skipped with the hosted build. Its Intel copy `rust-test-2`
+  # shares these steps and takes only the Intel build's archive (`rust-build-2`); `rust-test-3` is on macos-latest again.
+  # On a push to main after the queue's passed run of the same commit (`queued`), the tests would only repeat it.
   rust-test:
-    needs: rust-build
+    needs: [changes, rust-build]
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' && needs.rust-build.result == 'success' }}
     runs-on: macos-latest
     timeout-minutes: 45
     # Two partitions at 4 test threads each, not three at the runner's 3: most tests wait on a spawned core or a timeout,
@@ -149,8 +248,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        partition: [1, 2]
-    steps:
+        partition: [1, 2] # the step below splits by 2: the copies (rust-test-2, -3) run some of these two
+    steps: &rust_test_steps
+      # Stops a stale merge-queue job (see rust-build).
+      - name: Stop when this queue entry is gone
+        if: github.event_name == 'merge_group'
+        run: |
+          case "$GITHUB_REF" in refs/heads/gh-readonly-queue/*) ;; *) exit 0 ;; esac
+          gone=0
+          for try in 1 2; do
+            rc=0
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            [ "$rc" = 2 ] || break
+            gone=$((gone + 1))
+            [ "$try" = 2 ] || sleep 10
+          done
+          if [ "$gone" = 2 ]; then
+            echo "::error::this queue entry was removed, rebuilt or already merged; its result is not used"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
@@ -158,24 +274,34 @@ jobs:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: nextest-archive
+          # A hosted build's archive of this runner's own architecture: on Intel only the Intel build's (`rust-build-2`).
+          name: nextest-archive${{ runner.arch == 'X64' && '-x64' || '' }}
       - run: git config --global user.name ci && git config --global user.email ci@localhost
-      # holder.rs core_swap_keeps_sessions_and_the_window builds a stamped core with `cargo build --offline --locked`;
-      # the archive carries no crate sources, so the registry is filled here (ticket 1142).
-      - run: cargo fetch --locked
+      # The artifact drops the execute bit.
+      - run: chmod +x core-swap-stamped/nunchiro
       # Extracted over the checkout, so target/debug/nunchiro sits where the core tests look for it (tests/fixtures/cli.rs).
-      - name: cargo nextest run (partition ${{ matrix.partition }}/${{ strategy.job-total }})
+      - name: cargo nextest run (partition ${{ matrix.partition }}/2)
+        env:
+          NUNCHIRO_STAMPED_CORE: ${{ github.workspace }}/core-swap-stamped/nunchiro
         run: >-
           cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite
-          --config-file scripts/nextest.toml --no-tests fail --test-threads 4 --partition count:${{ matrix.partition }}/${{ strategy.job-total }}
+          --config-file scripts/nextest.toml --no-tests fail --test-threads 4 --partition count:${{ matrix.partition }}/2
 
-  # Pull requests skip the app check when no app input changed (scripts/check-app.sh APP_INPUTS), and the Rust and web
-  # jobs when only safe docs changed (scripts/docs-only.sh); each saves macOS runners, of which the free plan has 5.
-  # Main and merge-queue runs always run every job (main saves the caches, and scripts/measure/ci-log.py reads its runs).
+  # Pull requests and merge-queue runs skip the app check when no app input changed (scripts/check-app.sh APP_INPUTS),
+  # the Rust and web jobs when only safe docs changed (scripts/docs-only.sh), and the Rust jobs when only window code
+  # changed (scripts/web-only.sh); each saves macOS runners, of which the free plan has 5. A merge-queue entry is compared
+  # with main as it is now: its merge base with main is the queue's base, so the diff holds every pull request of the
+  # group up to this entry. Push runs on main skip the macOS jobs only when `tested` (step `queued` below).
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # step `queued` reads the merge-queue run of the pushed commit and the cache list
     outputs:
+      tested: ${{ steps.queued.outputs.tested }}
+      queued: ${{ steps.queued.outputs.queued }}
+      web_repeat: ${{ steps.queued.outputs.web_repeat }}
       app: ${{ steps.app.outputs.needed }}
       docs_only: ${{ steps.docs.outputs.only }}
       web_only: ${{ steps.web.outputs.only }}
@@ -185,11 +311,57 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # The base branch as it is now (a merge-queue checkout may not carry it).
+      - if: github.event_name != 'push'
+        run: git fetch --no-tags origin "refs/heads/$BASE:refs/remotes/origin/$BASE"
+        env:
+          BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
+      # A push to main of a commit whose merge-queue run passed `gate`, that changes no cache key and finds both Rust
+      # caches on main: the macOS jobs are skipped. Fails open: an API or git error, a first push (no `before`) or a
+      # commit the queue did not test gives false, and every job runs.
+      - id: queued
+        if: github.event_name == 'push'
+        run: |
+          tested=false
+          ok=false
+          for id in $(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$SHA" --jq '.workflow_runs[].id' || true); do
+            gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | select(.name == "gate") | .conclusion' | grep -qx success && ok=true
+          done
+          if [ "$ok" = true ] && git diff --quiet "$BEFORE" "$SHA" -- '*Cargo.toml' '*Cargo.lock' rust-toolchain.toml .cargo '*pnpm-lock.yaml'; then
+            keys=$(gh api "repos/$REPO/actions/caches?ref=refs/heads/main&key=v0-rust-macos-&per_page=100" --jq '.actions_caches[].key' || true)
+            # An old key's cache does not count: since the last change to a Rust cache key, a push run of main must
+            # have built both caches (rust-build and app passed, or the arm64 copy of either: rust-build-3 saves the
+            # same cache when rust-build got no runner; the Intel copy rust-build-2 saves none, so its pass does not
+            # count and the next push builds them). Not the cache's date: an edit that leaves the key as
+            # it was saves no new cache, and its date would then force every later push to run in full.
+            last=$(git log -1 --format=%H "$SHA" -- '*Cargo.toml' '*Cargo.lock' rust-toolchain.toml .cargo)
+            warm=false
+            for run in $(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=push&branch=main&per_page=100" --jq '.workflow_runs[] | "\(.id):\(.head_sha)"' || true); do
+              git merge-base --is-ancestor "$last" "${run#*:}" 2>/dev/null || continue
+              built=$(gh api "repos/$REPO/actions/runs/${run%%:*}/jobs?per_page=100" --jq '[.jobs[] | select(.conclusion == "success") | .name | sub("-3$"; "") | select(. == "rust-build" or . == "app")] | unique | length' || true)
+              if [ "$built" = 2 ]; then warm=true; break; fi
+            done
+            case $keys in *v0-rust-macos-dev-*) case $keys in *v0-rust-macos-app-*) tested=$warm ;; esac ;; esac
+          fi
+          echo "merge-queue gate passed: $ok; caches built since the last key change: ${warm:-not checked}; tested: $tested"
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
+          # After the queue's passed run of this commit, main runs only what saves a cache there: rust-build and app
+          # when `tested` is false (a key changed, or a cache is not built yet), and web when pnpm-lock.yaml changed
+          # (Playwright's browsers, keyed by its version). The tests and the rest of web would repeat the queue run.
+          web_repeat=false
+          if [ "$ok" = true ] && git diff --quiet "$BEFORE" "$SHA" -- '*pnpm-lock.yaml'; then web_repeat=true; fi
+          echo "queued=$ok" >> "$GITHUB_OUTPUT"
+          echo "web_repeat=$web_repeat" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          BEFORE: ${{ github.event.before }}
       - id: app
         run: |
           # Only exit 1 means "unchanged"; any other failure (a bad ref, a broken script) fails this job and so gate.
           needed=true
-          if [ "$EVENT" = pull_request ]; then
+          if [ "$EVENT" != push ]; then
             rc=0
             scripts/check-app.sh --needed "origin/$BASE" || rc=$?
             case $rc in 0) ;; 1) needed=false ;; *) echo "check-app.sh --needed exited $rc" >&2; exit 1 ;; esac
@@ -197,32 +369,38 @@ jobs:
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
+          BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
       - id: docs
         run: |
           # Fails open to running everything: only exit 0 skips; 1, a bad ref or a broken script all give false.
           only=false
-          if [ "$EVENT" = pull_request ] && scripts/docs-only.sh "origin/$BASE"; then only=true; fi
+          if [ "$EVENT" != push ] && scripts/docs-only.sh "origin/$BASE"; then only=true; fi
           echo "only=$only" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
+          BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
       - id: web
         run: |
           # Window code and tests no Rust file reads (scripts/web-only.sh): the web job still compiles the core and runs
           # every window and scenario test, so only the Rust build and test jobs are skipped. Fails open like docs above.
           only=false
-          if [ "$EVENT" = pull_request ] && scripts/web-only.sh "origin/$BASE"; then only=true; fi
+          if [ "$EVENT" != push ] && scripts/web-only.sh "origin/$BASE"; then only=true; fi
           echo "only=$only" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
-      # A pull request runs the web job (window specs and the scenario tests) without the `ready-ci` label when it changes
-      # what those tests read most: web/, scripts/ or tests/scenario/. Fails open: only exit 0 (no such change) skips.
+          BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
+      # A pull request runs the macOS web job (the core set, cli docs, the scenario suite) without the `ready-ci` label
+      # only when it changes what the core-needing specs read: window code (web/), the core's protocol (its API types,
+      # the published schema, the window's HTTP server), or a browser ratchet's baseline or check script. A change to
+      # scripts/ or tests/scenario/ alone no longer starts it: the scenario suite and cli docs then run first in the merge
+      # queue. The page-free specs run in the lint job on every run. Fails open: `git diff --quiet` exits 0 only when
+      # nothing changed; a change (1) or an error (128) leaves true. Merge-queue and main runs run everything.
       - id: webtests
         run: |
           needed=true
-          if [ "$EVENT" = pull_request ] && git diff --quiet "origin/$BASE...HEAD" -- web scripts tests/scenario; then needed=false; fi
+          if [ "$EVENT" = pull_request ] && git diff --quiet "origin/$BASE...HEAD" -- web \
+            crates/nunchiro-core/src/api.rs crates/nunchiro-core/src/api crates/nunchiro-core/src/http docs/api \
+            scripts/dead-click.baseline scripts/dead-click-check.sh scripts/overlap.baseline scripts/overlap-check.sh; then needed=false; fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
@@ -237,34 +415,79 @@ jobs:
 
   app:
     needs: changes
-    if: needs.changes.outputs.ready == 'true' && needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.ready == 'true' && needs.changes.outputs.app == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: macos-latest
     timeout-minutes: 45
-    steps:
+    steps: &app_steps
+      # Stops a stale merge-queue job (see rust-build).
+      - name: Stop when this queue entry is gone
+        if: github.event_name == 'merge_group'
+        run: |
+          case "$GITHUB_REF" in refs/heads/gh-readonly-queue/*) ;; *) exit 0 ;; esac
+          gone=0
+          for try in 1 2; do
+            rc=0
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            [ "$rc" = 2 ] || break
+            gone=$((gone + 1))
+            [ "$try" = 2 ] || sleep 10
+          done
+          if [ "$gone" = 2 ]; then
+            echo "::error::this queue entry was removed, rebuilt or already merged; its result is not used"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri -> target
           shared-key: macos-app
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && runner.arch == 'ARM64' }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
-          cache: pnpm
+          cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}
       - run: scripts/setup-worktree.sh
       # gen-notices reads `cargo metadata --offline`, which needs every locked crate, other platforms' included, on disk.
       - run: cargo fetch --locked && cargo fetch --locked --manifest-path app/src-tauri/Cargo.toml
       - run: scripts/check-app.sh
 
-  # cli docs, the Python scenario suite and the Playwright core set: all three need the core binary.
+  # cli docs, the Python scenario suite and the Playwright core set: all three need the core binary, so macOS. A pull
+  # request without the `ready-ci` label runs it only when `changes` said `web` (step `webtests`); the page-free specs
+  # run in the lint job on Linux. `!cancelled()` and the watcher's `ok`: as in rust-build. One step list for this job and `web-mac`.
   web:
-    needs: changes
-    if: (needs.changes.outputs.ready == 'true' || needs.changes.outputs.web == 'true') && needs.changes.outputs.docs_only != 'true'
+    needs: [changes, route, watch-web]
+    if: >-
+      !cancelled() && (needs.changes.outputs.ready == 'true' || needs.changes.outputs.web == 'true')
+      && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_repeat != 'true'
+      && needs.watch-web.outputs.result != 'ok'
     runs-on: macos-latest
     timeout-minutes: 45
-    steps:
+    steps: &web_steps
+      # Stops a stale merge-queue job (see rust-build).
+      - name: Stop when this queue entry is gone
+        if: github.event_name == 'merge_group'
+        run: |
+          case "$GITHUB_REF" in refs/heads/gh-readonly-queue/*) ;; *) exit 0 ;; esac
+          gone=0
+          for try in 1 2; do
+            rc=0
+            git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" > /dev/null || rc=$?
+            [ "$rc" = 2 ] || break
+            gone=$((gone + 1))
+            [ "$try" = 2 ] || sleep 10
+          done
+          if [ "$gone" = 2 ]; then
+            echo "::error::this queue entry was removed, rebuilt or already merged; its result is not used"
+            exit 1
+          fi
+      - name: Still wanted (picked up within 150 s of the routing decision)
+        # On the MacBook only (see rust-build).
+        if: runner.environment == 'self-hosted'
+        run: '[ $(( $(date +%s) - DECIDED_AT )) -le 150 ]'
+        env:
+          DECIDED_AT: ${{ needs.route.outputs.decided_at }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -275,14 +498,21 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
-          cache: pnpm
+          cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}
       - run: scripts/setup-worktree.sh
-      - run: git config --global user.name ci && git config --global user.email ci@localhost
+      # A file of this job, for this step and the ones after it: on the MacBook the runner's account is a person's, and
+      # `--global` alone would rewrite that account's ~/.gitconfig.
+      - run: |
+          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/gitconfig"
+          echo "GIT_CONFIG_GLOBAL=$GIT_CONFIG_GLOBAL" >> "$GITHUB_ENV"
+          git config --global user.name ci && git config --global user.email ci@localhost
       # Playwright first: its global setup compiles the core from this checkout (with the fixture web/dist it embeds), and
       # check-cli-docs reads --help from that binary instead of compiling the core a second time.
       - id: pw
         run: echo "version=$(cd web && pnpm exec playwright --version)" >> "$GITHUB_OUTPUT"
+      # arm64 only: this key holds no architecture, and an arm64 browser does not start on Intel. An Intel job downloads.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.arch == 'ARM64'
         with:
           path: ~/Library/Caches/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
@@ -295,16 +525,272 @@ jobs:
       - run: scripts/scenario-tests.sh
         env:
           SCENARIO_JOBS: 2
+      - name: mac-done # the watcher (.github/scripts/mac-watch.sh) reads this step's name: do not rename
+        if: runner.environment == 'self-hosted'
+        run: 'true'
+
+  # The switch QUEUE_MAC_JOBS, merge-queue runs only: the jobs it names are offered to the MacBook, and `decided_at`
+  # starts the watchers' clocks. No token and no question whether the MacBook is there: an offline or busy MacBook costs
+  # the job its watcher's 180 s (seen at the watcher's next read, at most 60 s later), then it runs on macos-latest.
+  route:
+    if: github.event_name == 'merge_group' && vars.QUEUE_MAC_JOBS != '' && vars.QUEUE_MAC_JOBS != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      rust: ${{ steps.pick.outputs.rust }}
+      web: ${{ steps.pick.outputs.web }}
+      decided_at: ${{ steps.pick.outputs.decided_at }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: pick
+        run: .github/scripts/mac-route.sh
+        env:
+          WANT: ${{ vars.QUEUE_MAC_JOBS }}
+
+  # One MacBook Rust job at a time, on one runner process: the queue builds up to 3 entries at once, and a job that
+  # had to wait for the runner would cost its run the 180 s. .github/scripts/mac-idle.sh reads the job lists of the
+  # open merge-queue runs (the runner list needs administration rights): `free` only when no job with the Rust label is
+  # running or waiting there. Otherwise, or when this job fails, the whole Rust slot runs on macos-latest at once.
+  watch-idle:
+    needs: [changes, route]
+    if: >-
+      github.event_name == 'merge_group' && needs.route.outputs.rust == 'true'
+      && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: read # the jobs of this repository's open merge-queue runs
+    outputs:
+      free: ${{ steps.idle.outputs.free }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: idle
+        run: .github/scripts/mac-idle.sh nunchiro-queue-mac-rust
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+
+  # The MacBook twins of the Rust slot and of `web`: the same steps on the self-hosted runner, in merge-queue runs only.
+  # `rust-mac` is `rust-build`'s list, whose MacBook-only step then runs both test partitions in the same work folder.
+  # These are the only jobs with a self-hosted `runs-on`, and no `runs-on` in this file is an expression. Nothing may
+  # need them (see `gate`): each has a watcher, and the hosted job runs unless the watcher saw this one finish green.
+  rust-mac:
+    needs: [changes, route, watch-idle]
+    if: >-
+      github.event_name == 'merge_group' && needs.route.outputs.rust == 'true'
+      && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'
+      && needs.watch-idle.outputs.free == 'true'
+    runs-on: [self-hosted, macOS, ARM64, nunchiro-queue-mac, nunchiro-queue-mac-rust]
+    continue-on-error: true # its failure only sends the slot to macos-latest; it must not colour the run
+    timeout-minutes: 45
+    steps: *rust_build_steps
+
+  web-mac:
+    needs: [changes, route]
+    if: github.event_name == 'merge_group' && needs.route.outputs.web == 'true' && needs.changes.outputs.docs_only != 'true'
+    runs-on: [self-hosted, macOS, ARM64, nunchiro-queue-mac, nunchiro-queue-mac-web]
+    continue-on-error: true
+    timeout-minutes: 30
+    steps: *web_steps
+
+  # One watcher per MacBook job, on a GitHub-hosted Linux runner, reading once a minute: `ok` only when that job finished green with its
+  # `mac-done` step; `fallback` when it was not picked up 180 s after the decision, ended any other way, ran past the
+  # cap (45 and 30 minutes) or could not be read. Anything but `ok`, a failed or stopped watcher included, runs the
+  # hosted job: for Rust the whole hosted slot, the build and both partitions, so a real failure on the MacBook is
+  # red there again, and only a failure of the MacBook itself turns green, through a full hosted run.
+  watch-rust:
+    needs: [changes, route, watch-idle]
+    if: >-
+      github.event_name == 'merge_group' && needs.route.outputs.rust == 'true'
+      && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.web_only != 'true'
+      && needs.watch-idle.outputs.free == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    permissions:
+      contents: read
+      actions: read # the watcher reads this run's own jobs
+    outputs:
+      result: ${{ steps.watch.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: watch
+        run: .github/scripts/mac-watch.sh rust-mac 180 2700
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          DECIDED_AT: ${{ needs.route.outputs.decided_at }}
+
+  watch-web:
+    needs: [changes, route]
+    if: github.event_name == 'merge_group' && needs.route.outputs.web == 'true' && needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      result: ${{ steps.watch.outputs.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: watch
+        run: .github/scripts/mac-watch.sh web-mac 180 1800
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          DECIDED_AT: ${{ needs.route.outputs.decided_at }}
+
+  # A macOS job that got no runner: GitHub ends a job it could not place after 15 minutes (45 before), with 0 steps run and
+  # the annotation "The job was not acquired by Runner of type hosted even after multiple attempts". Its result in
+  # `needs` is `abandoned` (the REST API says `cancelled`), also for a matrix where another partition failed, so only the
+  # per-job read of the judge can tell. Without a copy that failed `gate` and the queue dropped its entry. `runner-1`
+  # reads this run's jobs and their annotations (.github/scripts/no-runner.sh, read-only token), names the jobs that got no runner,
+  # only when no job of the run failed for real; their copies (`-2`) run the same steps. `runner-2` judges the copies
+  # the same way, and `-3` is the last try. `gate` needs all of them, so it reports only after the last copy is decided.
+  # In-graph and not a re-run: the queue drops an entry when `gate` fails, before a `workflow_run` workflow could start,
+  # and a re-run needs a token that can write to Actions.
+  # Where a try runs: the original on macos-latest (arm64, what the product ships: always tried first), the `-2` copy on
+  # macos-15-intel, the `-3` copy on macos-latest again. The arm64 pool is what runs out; the Intel pool then had a
+  # runner in 11 seconds. Nothing crosses architectures: an Intel test needs an Intel build, so `rust-build-2` also
+  # runs when only a test partition got no runner (the arm64 build had passed), under its own archive name, and
+  # `rust-build-3` builds an arm64 archive only when the run has none (the first build got no runner). An Intel job
+  # reads no arm64 cache and saves none (see rust-build), so it starts cold: its limits are longer.
+  runner-1:
+    needs: [lint, changes, rust-build, rust-test, app, web]
+    if: ${{ !cancelled() && (contains(needs.*.result, 'abandoned') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # this run's jobs
+      checks: read # their annotations (the job's id is its check run's)
+    outputs: &judge_outputs
+      build: ${{ steps.judge.outputs.build }}
+      test: ${{ steps.judge.outputs.test }}
+      parts: ${{ steps.judge.outputs.parts }}
+      app: ${{ steps.judge.outputs.app }}
+      web: ${{ steps.judge.outputs.web }}
+      any: ${{ steps.judge.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: judge
+        run: .github/scripts/no-runner.sh ''
+        env: &judge_env
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+
+  rust-build-2:
+    needs: [route, runner-1]
+    if: ${{ !cancelled() && (needs.runner-1.outputs.build == 'true' || needs.runner-1.outputs.test == 'true') }}
+    runs-on: macos-15-intel
+    # Cold on Intel (4 CPUs, no cache) the build took 14 minutes, a test partition 14, app 19 and web 14.
+    timeout-minutes: 45
+    steps: *rust_build_steps
+
+  rust-test-2:
+    needs: [changes, runner-1, rust-build-2]
+    if: ${{ !cancelled() && needs.runner-1.outputs.test == 'true' && needs.changes.outputs.queued != 'true' && needs.rust-build-2.result == 'success' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(needs.runner-1.outputs.parts || '[1]') }}
+    steps: *rust_test_steps
+
+  app-2:
+    needs: [runner-1]
+    if: ${{ !cancelled() && needs.runner-1.outputs.app == 'true' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps: *app_steps
+
+  web-2:
+    needs: [changes, route, runner-1]
+    if: ${{ !cancelled() && needs.runner-1.outputs.web == 'true' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps: *web_steps
+
+  runner-2:
+    needs: [runner-1, rust-build-2, rust-test-2, app-2, web-2]
+    if: ${{ !cancelled() && needs.runner-1.outputs.any == 'true' && (contains(needs.*.result, 'abandoned') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # this run's jobs
+      checks: read # their annotations (the job's id is its check run's)
+    outputs: *judge_outputs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: judge
+        run: .github/scripts/no-runner.sh -2
+        env: *judge_env
+
+  # Only when the first build got no runner: otherwise its arm64 archive is there for `rust-test-3`, also when the
+  # judge names the Intel build (which then only fed the Intel tests).
+  rust-build-3:
+    needs: [route, runner-1, runner-2]
+    if: ${{ !cancelled() && needs.runner-1.outputs.build == 'true' && (needs.runner-2.outputs.build == 'true' || needs.runner-2.outputs.test == 'true') }}
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps: *rust_build_steps
+
+  rust-test-3:
+    needs: [changes, runner-2, rust-build-3]
+    if: ${{ !cancelled() && needs.runner-2.outputs.test == 'true' && needs.changes.outputs.queued != 'true' && (needs.rust-build-3.result == 'success' || needs.rust-build-3.result == 'skipped') }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(needs.runner-2.outputs.parts || '[1]') }}
+    steps: *rust_test_steps
+
+  app-3:
+    needs: [runner-2]
+    if: ${{ !cancelled() && needs.runner-2.outputs.app == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps: *app_steps
+
+  web-3:
+    needs: [changes, route, runner-2]
+    if: ${{ !cancelled() && needs.runner-2.outputs.web == 'true' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps: *web_steps
 
   # The one required check of the merge queue. `always()`: a skipped or cancelled job must still fail it (T3 Code
-  # ci.yml:660-696; Orca pr.yml:1279). Add every new job to `needs`. The allowed skips: `app` when `changes` said no app
+  # ci.yml:660-696; Orca pr.yml:1279). Add every new job to `needs`, with one exception: NEVER add `rust-mac` or
+  # `web-mac`, here or to the `needs` of a job listed here. A job the MacBook does not pick up stays queued for 24 hours
+  # and would hold this check that long; the watchers stand in for them. `route`, `watch-idle`, `watch-rust` and
+  # `watch-web` pass with any result: they only choose where a job runs, and when one fails the hosted job runs and is
+  # judged here. `rust-build` may be skipped when `watch-rust` said `ok`, and `rust-test` with it (the MacBook's job
+  # built and ran both partitions; never the tests alone), and `web` when `watch-web` did (the MacBook's job finished
+  # green). The other allowed skips: `app` when `changes` said no app
   # input changed, `rust-build`, `rust-test` and `web` when `changes` said only safe docs changed, and `rust-build` and
   # `rust-test` when it said only window code and tests no Rust file reads changed, and the macOS jobs on a pull request
   # without the `ready-ci` label (`web` only when `changes` did not ask for it): the merge queue runs them on the tree
-  # that lands, and its run of this check is required.
+  # that lands, and its run of this check is required. On a push to main every macOS job may be skipped when `changes`
+  # said `tested`: the merge queue's passed run of this same commit. After that pass (`queued`) `rust-test` may be skipped
+  # on a push even when a cache key changed, and `web` when pnpm-lock.yaml did not (`web_repeat`).
+  # A macOS job that got no runner: `rust-build`, `rust-test`, `app` or `web` may be abandoned or cancelled (`rust-test` also skipped,
+  # when its build got none) only when `runner-1` named that very job and its copy `-2` passed, or `runner-2` named the
+  # copy too and `-3` passed. The judges and the copies pass with any result: each is judged through the job it stands in
+  # for, so a copy that fails, is cancelled or never runs leaves that job red. The Intel copy (`-2`) counts like an
+  # arm64 one; the step's second command prints which runner each try had, into the run's summary too.
   gate:
     if: always()
-    needs: [lint, changes, rust-build, rust-test, app, web]
+    needs: [lint, changes, route, watch-idle, watch-rust, watch-web, rust-build, rust-test, app, web, runner-1, rust-build-2, rust-test-2, app-2, web-2, runner-2, rust-build-3, rust-test-3, app-3, web-3]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -313,12 +799,53 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e '.changes.outputs.app as $app | .changes.outputs.docs_only as $docs
-            | .changes.outputs.web_only as $webonly | .changes.outputs.web as $web | all(to_entries[];
+          # Each macOS job's tries that were not skipped, and the runner of each: why a slow run was slow.
+          echo "$RESULTS" | jq -r '. as $n | ("rust-build", "rust-test", "app", "web") as $k
+            | [[$k, "macos-latest (arm64)"], [$k + "-2", "macos-15-intel (x86_64)"], [$k + "-3", "macos-latest (arm64)"]]
+            | map(select($n[.[0]].result != "skipped") | "\(.[0]) \($n[.[0]].result) on \(.[1])")
+            | "- \($k): " + (if length > 0 then join(" -> ") elif ($k | startswith("rust-")) and $n["watch-rust"].outputs.result == "ok"
+              then "passed on the MacBook (rust-mac)" else "skipped" end)' | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          echo "$RESULTS" | jq -e '.changes.outputs.app as $app | .changes.outputs.docs_only as $docs | .changes.outputs.tested as $tested
+            | .changes.outputs.web_only as $webonly | .changes.outputs.web as $web
+            | .changes.outputs.queued as $queued | .changes.outputs.web_repeat as $webrepeat
+            | ."watch-rust".outputs.result as $macrust | ."watch-web".outputs.result as $macweb
+            | ."runner-1".outputs as $r1 | ."runner-2".outputs as $r2 | . as $n
+            | {"rust-build": "build", "rust-test": "test", "app": "app", "web": "web"} as $slot | all(to_entries[];
             .value.result == "success" or (.key == "app" and .value.result == "skipped" and $app == "false")
+            or .key == "route" or .key == "watch-idle" or .key == "watch-rust" or .key == "watch-web"
+            or .key == "runner-1" or .key == "runner-2" or (.key | test("^(rust-build|rust-test|app|web)-[23]$"))
+            or (($slot[.key] // "") as $s | $s != "" and $r1[$s] == "true"
+              and (.value.result == "abandoned" or .value.result == "cancelled" or (.key == "rust-test" and .value.result == "skipped"))
+              and ($n[.key + "-2"].result == "success" or ($r2[$s] == "true" and $n[.key + "-3"].result == "success")))
+            or (.key == "rust-build" and .value.result == "skipped" and $macrust == "ok")
+            or (.key == "rust-test" and .value.result == "skipped" and $macrust == "ok" and $n["rust-build"].result == "skipped")
+            or (.key == "web" and .value.result == "skipped" and $macweb == "ok")
             or ((.key == "rust-build" or .key == "rust-test" or .key == "web") and .value.result == "skipped" and $docs == "true")
             or ((.key == "rust-build" or .key == "rust-test") and .value.result == "skipped" and $webonly == "true")
             or ((.key == "rust-build" or .key == "rust-test" or .key == "app" or (.key == "web" and $web == "false"))
-              and .value.result == "skipped" and $ready == "false" and $event == "pull_request"))' \
+              and .value.result == "skipped" and $ready == "false" and $event == "pull_request")
+            or ((.key == "rust-build" or .key == "rust-test" or .key == "app" or .key == "web")
+              and .value.result == "skipped" and $tested == "true" and $event == "push")
+            or (.key == "rust-test" and .value.result == "skipped" and $queued == "true" and $event == "push")
+            or (.key == "web" and .value.result == "skipped" and $webrepeat == "true" and $event == "push"))' \
             --arg event "$EVENT" --arg ready "$(echo "$RESULTS" | jq -r '.changes.outputs.ready')" > /dev/null && exit 0
           exit 1
+
+  # The measure of the QUEUE_MAC_JOBS trial, in a merge-queue run's summary: where each Rust, web and app job ran and
+  # for how long (queued seconds, run seconds). After `gate`, needed by nothing: the required check stays tokenless.
+  where:
+    needs: [gate]
+    if: always() && github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read # this run's jobs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: .github/scripts/job-times.sh | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}

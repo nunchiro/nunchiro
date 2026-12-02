@@ -5,22 +5,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { expect, openWindow, REPO, test, type Core } from './fixtures';
+import { expect, openWindow, REPO, test } from './fixtures';
 import { bar, drag, endEdit, names, readLayout, startEdit, toast } from './d5b';
 import { seed } from './tree-seed';
+import { transcripts } from './history-seed';
 
-const rec = (o: object) => JSON.stringify(o) + '\n';
-/** Claude transcripts `<stem>.jsonl` recorded in `project` (the stem is the conversation id), one minute apart. */
-function transcripts(core: Core, project: string, ...stems: string[]) {
-  const dir = path.join(core.home, 'claude-home/projects', `-${path.basename(project)}`);
-  fs.mkdirSync(dir, { recursive: true });
-  stems.forEach((stem, i) => {
-    const f = path.join(dir, `${stem}.jsonl`);
-    fs.writeFileSync(f, rec({ type: 'user', cwd: project, message: { role: 'user', content: `talk ${stem}` } }));
-    const at = new Date(Date.now() - (i + 1) * 60_000);
-    fs.utimesSync(f, at, at);
-  });
-}
 const historyIcon = (app: Page) => bar(app, 'right').getByRole('button', { name: 'History', exact: true });
 const hist = (app: Page) => app.locator('[data-history-view]');
 

@@ -238,8 +238,14 @@ impl Sessions {
     }
     /// The extra arguments session `id` was launched with (`None` when not known: restored from disk or a resume), for a
     /// start that replaces it with no wider arguments (a coordinator's turnover).
+    /// An internal session's replacement asks for no MCP server again (`NO_MCP_ARG`).
     pub(crate) fn launch_args(&self, id: &str) -> Option<Vec<String>> {
-        self.entries.get(id).and_then(|e| e.args.clone())
+        let e = self.entries.get(id)?;
+        let mut args = e.args.clone()?;
+        if e.meta.no_mcp {
+            args.push(crate::api::NO_MCP_ARG.into());
+        }
+        Some(args)
     }
     /// The Home seat mode in Settings, as the owner set it (the most a seat of it may get).
     pub(crate) fn home_mode(&self) -> crate::home_lock::Mode {
@@ -389,9 +395,9 @@ impl Sessions {
         self.snapshots
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let mut meta = meta.clone();
-        meta.send_log.extend(meta.send_queue.iter().cloned());
-        meta.send_log.sort_by_key(|s| s.at);
-        cap_log(&mut meta.send_log);
+        // The log's rows are shared with the session's, not copied: every `agent get` and every window snapshot
+        // comes through here, and a copy per look grew with the log (up to `SEND_LOG_LIMIT` rows a session).
+        meta.send_log = meta.send_log.shown_with(&meta.send_queue);
         meta.attention = Box::new(self.attention_of(&meta.id));
         // Ticket 1121: shown only, so an older core never meets it in a store.
         meta.stopped_sends = (meta.send_queue.iter())

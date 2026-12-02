@@ -136,3 +136,16 @@ direction card. Digest is `요약`, `ダイジェスト`, `摘要`, `Resumen`, `
 - A few cross-catalogue terms each reader left as they were because changing one part only would split them:
   zh-Hant `完全取用磁碟` (Apple writes `完整磁碟取用權限`), zh-Hant `指標`/`游標`, ko `두 번 클릭`/`더블클릭`,
   pt `Esperando`/`Aguardando`, fr `en cours`/`au travail` for Working.
+
+## Delta addendum, 2026-12-02 (merge with main)
+
+The third merge with `origin/main` brought 23 English keys that had no line in any language yet (161 lines added across
+the seven languages): Antigravity sign-in with a pasted redirect URL (`acpLogin.*`, 7 keys), the ACP runtime install
+(`providerUpdate.runtime*`, 8 keys), the folder-trust question (`decisions.trustAsk`, `decisions.trustWhy`), the empty
+chat that waits for an answer (`chat.empty.waitAnswer`), the remote-session file view lines (`files.remoteNotYet`,
+`files.remoteTooLarge`), the `glab` answer error (`err.h.glabAnswer`), the empty plugin catalogue
+(`plugins.browse.none`) and the singular Digest line count (`digest.lines.one`). `web/tests/i18n-pending.json` stays
+deleted: no key is pending. The lines use the catalogue's existing words and docs/i18n-terms.md: sign in is `로그인`,
+`ログイン`, `登录`/`登入`, `iniciar sesión`, `connexion`, `entrar`/`login`; runtime is `런타임`, `ランタイム`, `运行时`,
+`執行階段`, `entorno de ejecución`, `environnement d’exécution`, `ambiente de execução`; hooks are `훅`, `フック`, `钩子`,
+`掛鉤` and `hooks`; the zh-Hant send button is `傳送`. These lines have had one drafting pass, not a separate native read.

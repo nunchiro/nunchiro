@@ -21,6 +21,9 @@ pub enum AgentKind {
 
 /// Internal launch directive; consumed by the core, never passed to an agent.
 pub const SIDE_CHAT_ARG: &str = "--nunchiro-side-chat";
+/// Internal launch directive: the core started this launch on its own, so it starts with no MCP server of the owner's
+/// (`agent_permission::no_mcp_args`). Consumed by `Launch::prepare`, never passed to an agent.
+pub const NO_MCP_ARG: &str = "--nunchiro-no-mcp";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -208,7 +211,8 @@ pub struct Session {
     #[serde(default)]
     pub pending: Vec<crate::queue::Decision>,
     #[serde(default)]
-    pub send_log: Vec<crate::delivery::Send>,
+    #[cfg_attr(test, schemars(with = "Vec<crate::delivery::Send>"))]
+    pub send_log: crate::delivery::SendLog,
     #[serde(default)]
     pub send_queue: Vec<crate::delivery::Send>,
     // v1a-10: the model and effort this session runs with; absent = the agent's default.
@@ -268,6 +272,11 @@ pub struct Session {
     /// Ticket 1002 lane 1 (Fable review R5): the lock's mode this run started in (`home_lock::name`); absent when not locked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_mode: Option<String>,
+    /// The core started this session on its own (`NO_MCP_ARG`, or a side chat outside Home), so it has no MCP server of
+    /// the owner's and, for Codex, the Ask mode; a resume, a restart and a turnover start it the same way. Set by the
+    /// core at spawn, never taken from a request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_mcp: bool,
     // CHAT-PERMCHIP: Claude's permission mode as its footer shows it; set per snapshot, omitted when unknown.
     // Ticket 991 (B6 chip): for Codex, the mode it was started in (`ran_mode`: own, ask, auto, full-access).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -400,40 +409,7 @@ impl Session {
 }
 
 #[cfg(test)]
-mod listed_tests {
-    use super::*;
-
-    fn running() -> Session {
-        serde_json::from_value(serde_json::json!({
-            "id": "s1", "kind": "claude", "project": "/p", "cwd": "/p", "label": "one", "state": "running",
-            "agent_session_id": null, "agent_version": null, "untested": false, "pid": null,
-            "attention": {"completion_seq": 0, "working": false, "waiting": false, "stale": false,
-            "failed": false, "last_activity": 0, "background": 0}, "pending": []
-        }))
-        .expect("session meta")
-    }
-
-    /// Ticket 1016: a Claude session whose agent exited with code 3 and left its shell reads failed in the list, as in the tree.
-    #[test]
-    fn an_agent_that_failed_reads_failed_in_the_list() {
-        let mut s = running();
-        assert_eq!(s.listed_state(), SessionState::Running);
-        s.agent_ended = true;
-        assert_eq!(s.listed_state(), SessionState::Exited);
-        s.problem = crate::problems::ended(AgentKind::Claude, b"boom\r\n", Some(3), true);
-        assert!(
-            s.problem
-                .as_ref()
-                .is_some_and(|p| p.cause.contains("exit code 3"))
-        );
-        assert_eq!(s.listed_state(), SessionState::Failed);
-        let mut closed = running();
-        closed.attention.failed = true;
-        assert_eq!(closed.listed_state(), SessionState::Failed);
-        closed.state = SessionState::Closed;
-        assert_eq!(closed.listed_state(), SessionState::Closed);
-    }
-}
+mod listed_tests;
 
 /// W35 picker: `fast` is set at a start that chose it and read from Claude's ↯ per snapshot; `ultracode` is known only
 /// when Nunchiro started or typed it. Absent: not known.
@@ -1262,8 +1238,11 @@ pub enum Request {
         #[serde(default)]
         project: Option<std::path::PathBuf>,
     },
+    /// `callback`: the redirect URL of a sign-in that was finished on another device (Antigravity); never stored.
     AcpAgentSignInState {
         attempt: String,
+        #[serde(default)]
+        callback: Option<String>,
     },
     AcpAgentSignInCancel {
         attempt: String,

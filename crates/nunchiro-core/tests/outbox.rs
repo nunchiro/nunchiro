@@ -29,12 +29,8 @@ fn wait(what: &str, done: impl FnMut() -> bool) {
 fn wait_long(what: &str, done: impl FnMut() -> bool) {
     wait_for(what, 30, done)
 }
-fn wait_for(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(secs);
-    while !done() {
-        assert!(Instant::now() < until, "{what}");
-        thread::sleep(Duration::from_millis(20));
-    }
+fn wait_for(what: &str, secs: u64, done: impl FnMut() -> bool) {
+    crate::home::wait_for(what, Duration::from_secs(secs), done)
 }
 fn raw(home: &Path, token: &str, request: Value) -> Value {
     let mut sock = std::os::unix::net::UnixStream::connect(home.join("core.sock")).unwrap();

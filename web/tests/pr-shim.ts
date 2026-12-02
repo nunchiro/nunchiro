@@ -56,6 +56,33 @@ const ISSUE = {
   createdAt: '2026-11-02T10:00:00Z', labels: ['bug'], comments: [{ at: '2026-11-02T11:00:00Z', who: 'bob', text: 'same here' }],
 };
 
+export const GITLAB_ISSUE_URL = 'https://gitlab.com/acme/tools/app/-/issues/7';
+// glab answers in GitLab's own issue objects (`--output json`); `view --comments` adds the notes under "Notes".
+const GL_ISSUE = {
+  id: 901, iid: 7, project_id: 5, title: 'GitLab login breaks', description: 'Login <i>not html</i>', state: 'opened',
+  created_at: '2026-11-03T09:00:00.000Z', updated_at: '2026-11-03T10:00:00.000Z', labels: ['gl-bug'],
+  author: { id: 1, username: 'carol', name: 'Carol' }, user_notes_count: 1, web_url: GITLAB_ISSUE_URL,
+};
+const GL_NOTES = [
+  { id: 1, body: 'added ~gl-bug label', author: { username: 'carol' }, created_at: '2026-11-03T09:30:00.000Z', system: true },
+  { id: 2, body: 'seen on staging', author: { username: 'dave' }, created_at: '2026-11-03T11:00:00.000Z', system: false },
+];
+
+/** A fake `glab` on the core's PATH, signed in to gitlab.com only, logging every argv line as `shim` does for gh. */
+export function glabShim(home: string) {
+  fs.writeFileSync(path.join(home, 'glab-issues'), JSON.stringify([GL_ISSUE]));
+  fs.writeFileSync(path.join(home, 'glab-issue'), JSON.stringify({ ...GL_ISSUE, Notes: GL_NOTES }));
+  fs.writeFileSync(
+    path.join(home, 'bin/glab'),
+    `#!/bin/sh\nprintf '%s|' "$@" >> '${home}/glab-runs'\nprintf '\\n' >> '${home}/glab-runs'\ncase "$1 $2" in\n  'auth status') echo '  ✓ Logged in to gitlab.com as carol' >&2 ;;\n  'issue view') /bin/cat '${home}/glab-issue' ;;\n  'issue list') /bin/cat '${home}/glab-issues' ;;\n  *) exit 1 ;;\nesac\n`,
+    { mode: 0o700 },
+  );
+  return () => (fs.existsSync(path.join(home, 'glab-runs')) ? fs.readFileSync(path.join(home, 'glab-runs'), 'utf8').split('\n').filter(Boolean) : []);
+}
+
+/** After `shim`: `gh issue list` finds no open issue (the Issues tab's empty state). */
+export const noIssues = (home: string) => fs.writeFileSync(path.join(home, 'gh-issues'), '[]');
+
 export function shim(home: string) {
   fs.writeFileSync(path.join(home, 'gh-view'), JSON.stringify(VIEW));
   fs.writeFileSync(path.join(home, 'gh-list'), JSON.stringify(ghList));

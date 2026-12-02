@@ -67,6 +67,7 @@
   --nav-tone-grey: #6e7781; /* derived: approved mockup docs/design/settings-1122/index.html .nav i (light), 4.55:1 for the white glyph */
   --nav-tone-pink: #c2367a; /* derived: approved mockup docs/design/settings-1122/index.html .nav i (light), 5.12:1 for the white glyph */
   --nav-tone-graphite: #3a3f47; /* derived: approved mockup docs/design/settings-1122/index.html .nav i (light), 10.6:1 for the white glyph */
+  --safety-red: #c92a2a; /* derived: approval/sheet.css v1b-33, the whole-home read warning: a fixed red pair, never a theme's palette, so no theme can make it faint (round 2 security review) */
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -133,6 +134,7 @@
     --nav-tone-grey: #7d8590; /* derived: approved mockup docs/design/settings-1122/index.html .nav i (dark), 3.73:1 for the white glyph */
     --nav-tone-pink: #d0458a; /* derived: approved mockup docs/design/settings-1122/index.html .nav i (dark), 4.29:1 for the white glyph */
     --nav-tone-graphite: #4a515b; /* derived: approved mockup docs/design/settings-1122/index.html .nav i (dark), 8.02:1 for the white glyph */
+    --safety-red: #ff6b6b; /* derived: approval/sheet.css v1b-33, the whole-home read warning: a fixed red pair, never a theme's palette, so no theme can make it faint (round 2 security review) */
     color-scheme: dark;
   }
 }
@@ -199,6 +201,7 @@
   --nav-tone-grey: #7d8590; /* derived: approved mockup docs/design/settings-1122/index.html .nav i (dark), 3.73:1 for the white glyph */
   --nav-tone-pink: #d0458a; /* derived: approved mockup docs/design/settings-1122/index.html .nav i (dark), 4.29:1 for the white glyph */
   --nav-tone-graphite: #4a515b; /* derived: approved mockup docs/design/settings-1122/index.html .nav i (dark), 8.02:1 for the white glyph */
+  --safety-red: #ff6b6b; /* derived: approval/sheet.css v1b-33, the whole-home read warning: a fixed red pair, never a theme's palette, so no theme can make it faint (round 2 security review) */
   color-scheme: dark;
 }
 
@@ -274,6 +277,7 @@
   --r-16: 16px; /* ko/claude-feel-2.html .cmp border-radius */
   --r-pill: 999px; /* derived: a fully rounded pill, wider than any height (settings onboarding step pill) */
   --ring-accent: 0 0 0 1px var(--accent); /* derived: a 1px accent ring drawn as a box-shadow, so the border keeps its width (settings onboarding selected tile) */
+  --ring-faint: inset 0 0 0 1px var(--faint); /* derived: the 1px faint edge of an empty mark or an off control, drawn inside so its size stays (the idle dot of a session row, the tree's group dot, the Settings switch track) */
   --row-radius: var(--r-6); /* ko/hiderows-r6.html .row border-radius */
   /* Motion language (needs 140, V2.5-26): one moving mark means one thing at work (the spinner arc of ko/frame-ko-e.html
      .arc and TREEROWS "working = blue spinner arc"), so how many are working reads as how many arcs turn on the tab strip or in the tree; everything
@@ -311,6 +315,7 @@
   --glow-limited: 0 0 8px 1px color-mix(in srgb, var(--light-limited) 85%, transparent); /* derived: approved mockup docs/design/polish-1121/index.html .ub.hot i box-shadow, in --warn (15.1 item 2) */
   --glass-blur: blur(28px) saturate(190%); /* derived: approved mockup docs/design/polish-1121/index.html .v-b .perm backdrop-filter */
   --glass-shadow: inset 0 1px 0 var(--glass-hi), inset 0 0 0 0.5px var(--glass-hi), var(--shadow-float); /* derived: approved mockup docs/design/polish-1121/index.html .v-b .perm box-shadow */
+  --artifact-page: #ffffff; /* derived: sandbox/sandbox.css, a web page's own default canvas behind an artifact iframe, white in every theme (the agent's page paints on it, not the window's palette) */
   --motion-travel: 3.2s; /* derived: approved mockup docs/design/polish-1121/index.html .row.run::after animation: travel 3.2s */
   --motion-breathe: 3.6s; /* derived: approved mockup docs/design/polish-1121/index.html .row.you::before animation: breathe 3.6s */
   --fs-1: var(--fs-11); /* derived: approved mockup docs/design/polish-1121/index.html .win --f1: captions, meta, the status bar */

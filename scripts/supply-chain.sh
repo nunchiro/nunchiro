@@ -1,6 +1,6 @@
 #!/bin/sh
-# Weekly dependency and supply-chain check (ticket 1124). Runs outside the merge gate; development is local only, so
-# no GitHub Dependabot. Writes .scratch/supply-chain/report-<date>.md and, beside it, the standard SBOMs (CycloneDX JSON).
+# Weekly dependency and supply-chain check (ticket 1124). Runs outside the merge gate (no Dependabot
+# version updates). Writes .scratch/supply-chain/report-<date>.md and, beside it, the standard SBOMs (CycloneDX JSON).
 #   supply-chain.sh                    run every check, write the report and the SBOMs
 #   supply-chain.sh --weekly           the scheduled run: registry reads only (audits, outdated), no SBOM, no download
 #   supply-chain.sh --selftest         check the CVSS 3 scoring, the exit rule, the log line and the npm SBOM walk (offline)
@@ -28,16 +28,9 @@
 # shortcut: a RustSec advisory without a CVSS 3 vector (none, or CVSS 4) is "unrated" and never fails the run; read
 # those in the report. Upgrade when RustSec moves to CVSS 4 vectors.
 #
-# Weekly schedule (the lead installs it; this script installs nothing): the LaunchAgent template
-# scripts/launchd/com.me.nunchiro-supply-chain.plist (Monday 04:30, log in .scratch/supply-chain/launchd.log):
-#   mkdir -p <checkout>/.scratch/supply-chain   # launchd does not make the log folder
-#   sed "s#__REPO__#<checkout>#g; s#__HOME__#$HOME#g" scripts/launchd/com.me.nunchiro-supply-chain.plist \
-#     > ~/Library/LaunchAgents/com.me.nunchiro-supply-chain.plist
-#   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.me.nunchiro-supply-chain.plist
-# Each run prints one line for docs/release/supply-chain-log.md (also at the end of the report); the lead appends it
-# there in the record step, so a reader of the main line sees that outdated packages are tracked.
-# A scheduled step can run it the same way and read the exit code: 1 = file a ticket per finding the report
-# lists as blocking, 2 = rerun when the network is back. __REPO__ should be a checkout of the current main line.
+# Weekly schedule: .github/workflows/supply-chain.yml runs --weekly on a hosted runner and keeps the report as the
+# `supply-chain-report` artifact; the run summary carries the one log line. Exit 1 = a finding the report lists as
+# blocking (file an issue per finding), 2 = an audit could not run (rerun).
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 unset CARGO_TARGET_DIR

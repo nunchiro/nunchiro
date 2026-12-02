@@ -1296,6 +1296,19 @@ fn status_offers_only_a_build_install_would_take() {
 /// it too: a newer build must still read as ready there.
 #[test]
 fn status_judges_a_build_under_the_apps_output_cap() {
+    // The child half: run only by the parent half below, in a child under the cap.
+    if let Ok(args) = std::env::var("NUNCHIRO_TEST_OFFER") {
+        let args: serde_json::Value = serde_json::from_str(&args).unwrap();
+        let path = |k: &str| PathBuf::from(args[k].as_str().unwrap());
+        let said = offer(
+            &path("dir"),
+            &path("work"),
+            args["running"].as_str().unwrap(),
+            args["repo"].as_str(),
+        );
+        println!("offer: {said}");
+        return;
+    }
     let (url, c) = main_repo();
     let dir = folder("offer-cap", OWNER_ID);
     stamp_for(&dir, &c[4]);
@@ -1304,8 +1317,7 @@ fn status_judges_a_build_under_the_apps_output_cap() {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     cmd.env("NUNCHIRO_TEST_OFFER", args.to_string()).args([
         "--exact",
-        "update::tests::offer_in_a_child",
-        "--ignored",
+        "update::tests::status_judges_a_build_under_the_apps_output_cap",
         "--nocapture",
         "--test-threads=1",
     ]);
@@ -1325,22 +1337,6 @@ fn status_judges_a_build_under_the_apps_output_cap() {
     let said: serde_json::Value = serde_json::from_str(said).unwrap();
     assert_eq!(said["state"], "ready", "{said}");
     fs::remove_dir_all(dir).unwrap();
-}
-
-/// Run only by the test above, in a child under the cap.
-#[test]
-#[ignore]
-fn offer_in_a_child() {
-    let args: serde_json::Value =
-        serde_json::from_str(&std::env::var("NUNCHIRO_TEST_OFFER").unwrap()).unwrap();
-    let path = |k: &str| PathBuf::from(args[k].as_str().unwrap());
-    let said = offer(
-        &path("dir"),
-        &path("work"),
-        args["running"].as_str().unwrap(),
-        args["repo"].as_str(),
-    );
-    println!("offer: {said}");
 }
 
 /// Ticket 1112: a smart-HTTP copy of `main_repo` on 127.0.0.1 that answers 401 to any request without the

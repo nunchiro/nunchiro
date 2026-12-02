@@ -17,16 +17,20 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 // Ticket 1162: two parts with their own job moved out; each child says its own in one `//!` line.
+mod client;
+#[cfg(test)]
+use client::Until;
+pub(crate) use client::call_with_token;
+pub use client::{call, call_by};
 mod peer;
 mod start_record;
 use peer::{peer_gone, started_ms};
 mod wait;
 mod worktree_op;
 use start_record::record_start;
-use wait::reply_wait;
 pub(crate) use worktree_op::{record_started_worktree, started_reply, worktree};
 const FRAME_BYTES: u64 = 512 * 1024;
 /// A stopping core's reply to a request it never ran, while it winds down for an `exit` (`serve restart`) or a signal:
@@ -36,110 +40,10 @@ pub const NOT_SERVED: &str = "core is stopping; request not served";
 pub const NOT_SERVED_QUIT: &str = "core is quitting; request not served";
 /// F24: a core's answer to `exit_if_idle` while exiting would lose work; it keeps running.
 pub const EXIT_BUSY: &str = "core is busy; not exiting";
+/// Ticket 1190: the refusal of a folder-trust Yes from anywhere but the owner's window.
+pub(crate) const TRUST_WINDOW_ONLY: &str = "trust this folder in the Nunchiro window";
 /// The core.log line for each request a winding-down core refused unread (ticket 305).
 pub const NOT_SERVED_LOG: &str = "request not served: core is winding down";
-pub fn call(home: &Path, request: Request) -> Response {
-    call_by(home, request, None)
-}
-/// `call` whose whole reply must be in by `until` (ticket 1130 A-D3 round 2): a peer that drips bytes without a newline
-/// renews each 15 s read, so only this bounds the time.
-pub fn call_by(home: &Path, request: Request, until: Option<Instant>) -> Response {
-    // Ticket 1023: reading `core.token` here makes no caller the owner. The core judges the connecting process itself
-    // (`inside_token`), so a session's child that drops NUNCHIRO_TOKEN is still that session's caller.
-    let token = std::env::var("NUNCHIRO_TOKEN")
-        .or_else(|_| fs::read_to_string(home.join("core.token")))
-        .map_err(|e| e.to_string())?;
-    // v1a-06: CLI commands always authenticate to their own core first.
-    let request = if let Ok(machine) = std::env::var("NUNCHIRO_MACHINE") {
-        Request::Remote {
-            machine,
-            request: Box::new(request),
-        }
-    } else {
-        request
-    };
-    call_with_token_by(home, &token, request, until)
-}
-pub(crate) fn call_with_token(home: &Path, token: &str, request: Request) -> Response {
-    call_with_token_by(home, token, request, None)
-}
-fn call_with_token_by(
-    home: &Path,
-    token: &str,
-    request: Request,
-    until: Option<Instant>,
-) -> Response {
-    let mut stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
-    let wait = reply_wait(&request);
-    stream
-        .set_read_timeout(Some(wait))
-        .map_err(|e| e.to_string())?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(5)))
-        .map_err(|e| e.to_string())?;
-    // V2-1b: `serve restart` asks the core to exit
-    let stopping = matches!(
-        request,
-        Request::Stop | Request::Exit | Request::ExitIfIdle { .. }
-    );
-    let mut bytes = serde_json::to_vec(&Envelope {
-        token: token.into(),
-        request,
-    })
-    .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 >= FRAME_BYTES {
-        return Err("request exceeds frame limit".into());
-    }
-    bytes.push(b'\n');
-    stream.write_all(&bytes).map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    BufReader::new(
-        Until {
-            stream,
-            until,
-            wait,
-        }
-        .take(8 * 1024 * 1024),
-    )
-    .read_line(&mut line)
-    .map_err(|e| {
-        if stopping
-            && matches!(
-                e.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-            )
-        {
-            "core did not answer stop".into()
-        } else {
-            e.to_string()
-        }
-    })?;
-    serde_json::from_str(&line).map_err(|e| e.to_string())?
-}
-
-/// A reply stream whose every read waits at most until `until`, so the deadline is the whole reply's, not each read's.
-struct Until {
-    stream: UnixStream,
-    until: Option<Instant>,
-    wait: Duration,
-}
-impl Read for Until {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if let Some(until) = self.until {
-            let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(std::io::ErrorKind::TimedOut.into());
-            }
-            // macOS answers EINVAL to SO_RCVTIMEO once the peer has closed: a core that replied and hung up before
-            // this first read. The reply is still there to read, and a closed peer cannot make the read wait.
-            match self.stream.set_read_timeout(Some(left.min(self.wait))) {
-                Err(e) if e.raw_os_error() != Some(libc::EINVAL) => return Err(e),
-                _ => {}
-            }
-        }
-        self.stream.read(buf)
-    }
-}
 
 /// v1a-66: macOS `sun_path` holds 103 bytes plus the NUL; Linux's 108 is not used, so a home that works on one
 /// platform works on both.
@@ -261,6 +165,7 @@ fn serve_locked(home: &Path) -> Result<(), String> {
         eprintln!("account trash sweep: {e}");
     }
     crate::account_signin::sweep(home); // V2.5-34i: logins a crashed core left running
+    crate::acp::antigravity_runtime::sweep_staging(home);
     let sessions = Arc::new(Mutex::new(Sessions::open(home)?));
     let sock = home.join("core.sock");
     if let Ok(meta) = fs::symlink_metadata(&sock) {
@@ -579,8 +484,9 @@ fn refuse_stopping(stream: &mut UnixStream, quit: bool) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
-    // A connect that sends nothing (the CLI's liveness probe) is not logged.
-    if stream.read(&mut [0; 4096]).is_ok_and(|n| n > 0) {
+    // A connect that closes at once (the CLI's liveness probe) is not logged; one whose request is late still gets the
+    // reply (the CLI reads it after its write fails) and is logged.
+    if !stream.read(&mut [0; 4096]).is_ok_and(|n| n == 0) {
         eprintln!("{NOT_SERVED_LOG}");
     }
     let response: Response = Err(if quit { NOT_SERVED_QUIT } else { NOT_SERVED }.into());
@@ -618,10 +524,7 @@ pub(crate) fn remote_from_owner(
             | Request::PrList { .. }
             | Request::PrMerge { .. }
             | Request::PrBranch { .. } // ticket 373
-            | Request::FilesList { .. }
-            | Request::FileRead { .. }
             | Request::FileWrite { .. } // ticket 820: a write on this Mac only
-            | Request::FilesSearch { .. }
             | Request::ApprovalStatus { .. }
             | Request::ApprovalGrant { .. }
             | Request::SetupStatus { .. } // ticket 259: this Mac's worktrees and approvals
@@ -721,8 +624,9 @@ pub(crate) fn remote_from_owner(
             | Request::TokenList
             | Request::TokenRevoke { .. }
             | Request::WindowAuth // v1a-13: the window token never leaves this machine
-    ) || crate::git_write::form_op(&request)
-    // the Diff panel's git ops: this Mac's folder
+    ) || crate::git_write::form_op(&request) // the Diff panel's git ops: this Mac's folder
+        // Integrations M1: a session's files are read on its Mac, which confines them itself; Nunchiro's data stays here.
+        || matches!(&request, Request::FilesList { root, .. } | Request::FileRead { root, .. } | Request::FilesSearch { root, .. } if root == "data")
     {
         return Err("operation is local owner-only; remote forwarding is not permitted".into());
     }
@@ -858,6 +762,28 @@ fn hold_session_start(
         go,
     );
     why.waiting_session().to_string()
+}
+
+/// The answers that only the owner's window may send; `connection` refuses them on this socket.
+fn window_only(sessions: &Sessions, request: &Request) -> Result<(), String> {
+    // Ticket 1002 lane 2 (check M7f): an Outbox card is answered in the owner's window only. A process outside the
+    // session tree reaches this socket as the owner (core.token), so an answer here never approves one.
+    if let Request::Answer { item, .. } = request
+        && sessions.outward_card(item)
+    {
+        return Err("an Outbox card is answered in the Nunchiro window only".into());
+    }
+    // Ticket 1190 (needs 230): Yes to a folder-trust question is the owner's own click in the window only; no
+    // process on this socket (the CLI with the owner token, a session, a rule) may send it.
+    if let Request::Answer { item, answer, .. } = request
+        && sessions
+            .queue
+            .decision(item)
+            .is_ok_and(|d| crate::queue::trusts_folder(&d, answer))
+    {
+        return Err(TRUST_WINDOW_ONLY.into());
+    }
+    Ok(())
 }
 
 fn connection(
@@ -1592,13 +1518,7 @@ fn connection(
             drop(sessions);
             return crate::images::run(&home, env.request);
         }
-        // Ticket 1002 lane 2 (check M7f): an Outbox card is answered in the owner's window only. A process outside the
-        // session tree reaches this socket as the owner (core.token), so an answer here never approves one.
-        if let Request::Answer { item, .. } = &env.request
-            && sessions.outward_card(item)
-        {
-            return Err("an Outbox card is answered in the Nunchiro window only".into());
-        }
+        window_only(&sessions, &env.request)?;
         // Ticket 396: an owner answer in a resize's redraw gap waits for the redraw, the registry released between tries.
         if caller.is_none() && matches!(env.request, Request::Answer { .. }) {
             drop(sessions);

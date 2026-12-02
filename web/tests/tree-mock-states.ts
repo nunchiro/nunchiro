@@ -20,6 +20,7 @@ export async function patchSnapshots(app: Page) {
       // read as "not reading input" (failed), and a face patched to working stayed at rest (bots-1168, hosted WebKit).
       Object.assign(s.attention, { working: !!p.working, stale: !!p.stale, failed: !!p.failed, waiting: !!p.waiting, input_blocked: false, last_activity: p.at ?? Date.now() - 600_000 });
       if (p.at !== undefined && s.ended_at !== undefined) s.ended_at = p.at; // lane w59: an ended run's own stamp follows the time the patch gives it
+      if (p.at !== undefined && s.closed_at !== undefined) s.closed_at = p.at; // a close's stamp too: the 10 minutes of a fading row run from it
       if (p.exited) s.state = 'exited';
       if (p.limited) s.limit = { resets: '14:30', until: Date.now() + 3_600_000 }; // ticket 1041: a usage limit (ticket 372)
       if (p.resumable) s.state = 'resumable';

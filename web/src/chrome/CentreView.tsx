@@ -160,11 +160,12 @@ type Props = { pin?: string } & Pick<ReturnType<typeof useTabs>, 'renaming' | 's
     pinned: (pin: string) => Session | null;
   };
 
-/** Ticket 1145 round 3: focus a shown chat may take: on nothing, or still on what opened it (a tree row, a tab, the chat).
+/** Ticket 1145 round 3: focus a shown chat may take: on nothing, or still on what opened it (a tree row, a session tab, the
+ *  chat). Only the session strip's own tabs: a view's tabs (the Team view's parts) open no chat and keep their focus.
  *  WebKit (the app's own view) does not focus a clicked button: the click focuses its pane zone (`.lz`, tabindex -1)
  *  instead, which counts as nothing. */
 const openerHolds = (el: Element | null) =>
-  !el || el === document.body || el.matches('section.lz') || (!!el.closest('.tree, [role="tablist"], .chat, .cbox') && !el.closest('.peek, .kidpeek, [role="menu"], [role="dialog"], [role="listbox"], input, [contenteditable="true"], [contenteditable=""]'));
+  !el || el === document.body || el.matches('section.lz') || (!!el.closest('.tree, .tabs[role="tablist"], .chat, .cbox') && !el.closest('.peek, .kidpeek, [role="menu"], [role="dialog"], [role="listbox"], input, [contenteditable="true"], [contenteditable=""]'));
 
 /** The terminal widget: the session tab strip, the session head and the session's panes (chat, terminal,
  *  file and imported tabs, splits, side pane); with a pin, that one session's terminal. */
@@ -799,7 +800,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
         {roomOpen && !teamTab && <RoomView core={core} t={t} project={project} sessions={sessions} byId={byId} messages={room.messages} pins={room.pins} names={room.names} delivery={room.delivery} dropped={room.dropped} toggle={room.toggle} refresh={room.refresh} open={open} />}
         {tabs.filter((id) => isFileTab(id) && everShown(id)).map((id) => {
           const f = fileOfTab(id)!;
-          return <FileView key={id} core={core} file={f} cwd={byId.get(f.root)?.cwd} visible={active === id} jump={jumps[id]} />;
+          return <FileView key={id} core={core} file={f} cwd={byId.get(f.root)?.cwd} machine={byId.get(f.root)?.machine} visible={active === id} jump={jumps[id]} />;
         })}
       </div>
       {paneSession && <SidePane core={core} session={paneSession} all={sessions} term={paneTerm} insert={insertQuote(composer)} t={t} />}

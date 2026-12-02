@@ -1,4 +1,6 @@
 """Ticket 1098 scorecard: anchors, the main CI log parser, peer task scores and the number + rubric mix."""
+import json
+import math
 import os
 import shutil
 import subprocess
@@ -57,6 +59,40 @@ class MainLog(unittest.TestCase):
             f"\n04:00:00 owner wait {B}: owner-install: waiting\n05:00:00 owner install {c}: owner-install: installed {c}\n"
         i = s.parse_main_log(log, installs=3)["installs"]
         self.assertEqual((i["n"], i["installed"], i["skipped"], i["failed"], i["landed_pct"]), (3, 1, 2, 0, 33.3))
+
+
+class FixPrs(unittest.TestCase):
+    """TR3 reads the last 10 merged fix pull requests and counts their red-first proof."""
+    PROOF = "## Checks\n\nRed first: `tests/scenario/test_x.py` test_x failed at abc1234.\n\n## Notes\nnone"
+
+    def prs(self):
+        rows = [dict(number=n, title=f"Fix thing {n}", mergedAt=f"2026-11-{n:02d}T10:00:00Z",
+                     body=self.PROOF if n % 4 else "Fixes it. Checked: 12 passed, 0 failed.") for n in range(1, 13)]
+        rows += [dict(number=40, title="Add a panel", mergedAt="2026-11-30T10:00:00Z", body="A prefix and fixtures."),
+                 dict(number=41, title="Flaky spec waits", mergedAt=None, body=self.PROOF),  # not merged
+                 dict(number=42, title="Link chips", mergedAt="2026-11-29T10:00:00Z",
+                      body="- Red first: `pr_link` reproduced the missing chip.\n- Green: 3 passed")]  # names a test, no failure
+        return rows
+
+    def test_picks_the_10_newest_fixes_and_counts_red_first(self):
+        rows = s.fix_prs(self.prs())
+        self.assertEqual([r["number"] for r in rows], [42, 12, 11, 10, 9, 8, 7, 6, 5, 4])
+        self.assertEqual([r["number"] for r in rows if not r["red_first"]], [42, 12, 8, 4])
+        self.assertEqual(sum(r["red_first"] for r in rows), 6)  # below the 8 of 10 pass line
+
+    def test_proof_needs_a_named_test_that_failed_in_the_red_first_part(self):
+        self.assertTrue(s.red_first("Red first, with the fix off:\n```\ntest a::b ... FAILED\n```"))
+        self.assertFalse(s.red_first("test_x failed once.\n\nRed first: none."))  # the failure is outside the part
+        self.assertFalse(s.red_first("Red first: it failed.\n\n## Test\ntest_x"))  # no test named in the part
+        for body in ("Red first: test_x is not failing on main",
+                     "Red first: none, docs only. `check-app` did not fail.",
+                     "Red first: n/a (no test can fail here); ran test_all ok",
+                     "Red first: test_foo would fail without the fix (not run).",
+                     "Red first: tests/scenario/x.py passed; failed: 0",
+                     "Red first: 0 tests failed in tests/a.py",
+                     "This PR has no red-first test.\n\nVerified: `ci-log` never fails now."):
+            with self.subTest(body):
+                self.assertFalse(s.red_first(body))
 
 
 class Peer(unittest.TestCase):
@@ -132,6 +168,19 @@ class RubricV2(unittest.TestCase):
         self.assertEqual((depth, breadth, score), (50, 29, 40))
         self.assertEqual(s.rows_score(rows, ["Orca", "T3"], [{"id": "agents", "best": 45}])[2], 0)  # ours not proven: 0
         self.assertEqual(s.rows_score(rows, ["Orca", "T3"], [{"id": "agents", "Nunchiro": 90, "best": 45}])[2], 100)
+
+    def test_p06_counts_only_the_standard_set(self):
+        rows = {"A": {"Nunchiro": "yes", "Orca": "yes"}}
+        std = lambda ours: [{"id": "agents", "Nunchiro": ours, "set": ["claude", "codex"], "best": 2}]  # noqa: E731
+        self.assertEqual(s.rows_score(rows, ["Orca"], std(["claude", "codex"]))[2], 100)
+        self.assertEqual(s.rows_score(rows, ["Orca"], std(["codex"]))[2], round(100 * math.log2(2) / math.log2(3)))  # 63
+        self.assertEqual(s.rows_score(rows, ["Orca"], std(["codex", "opencode"]))[2], 63)  # a third kind changes nothing
+        self.assertEqual(s.rows_score(rows, ["Orca"], std([]))[2], 0)
+        self.assertEqual(s.rows_score(rows, ["Orca"], std(None))[2], 0)
+        with self.assertRaises(ValueError):
+            s.rows_score(rows, ["Orca"], std(2))  # a bare number names no kind
+        p06 = next(c for p in json.loads((s.ROOT / "docs/measure/parts.json").read_text())["parts"] if p["id"] == "p06" for c in p["counts"])
+        self.assertEqual((p06["best"], p06["set"]), (2, ["claude", "codex"]))
 
     def test_green_needs_exit_zero_and_a_test_that_ran(self):
         self.assertEqual(s.ran_green(0, "running 1 test\ntest result: ok. 1 passed; 0 failed; 0 ignored"), (True, 1))
@@ -469,6 +518,60 @@ class Stream8Verdict(unittest.TestCase):
     def test_throttled_frames_or_a_skipped_repeat_refuse(self):
         self.assertIn("frames throttled", s.stream8_verdict(dict(self.ROW, frames_valid=False))[1])
         self.assertIn("1 repeats not run", s.stream8_verdict(dict(self.ROW, skipped_repeats=1))[1])
+
+
+class PaintVerdict(unittest.TestCase):
+    """p15's key to paint writes the paint-busy3-webkit row's p95, only when all 5 repeats ran with valid frames."""
+
+    ROW = dict(n=250, misses=0, p95_ms=31.5, p95_per_repeat=[30.1, 31.0, 32.2, 31.4, 29.9], frames_valid=True)
+
+    def test_a_whole_row_is_written(self):
+        self.assertEqual(s.paint_verdict(self.ROW), (31.5, None))
+
+    def test_fewer_repeats_or_throttled_frames_refuse(self):
+        self.assertIn("2 repeats not run", s.paint_verdict(dict(self.ROW, p95_per_repeat=[30.0] * 3))[1])
+        self.assertIn("frames throttled", s.paint_verdict(dict(self.ROW, frames_valid=False))[1])
+        self.assertEqual(s.paint_verdict(dict(not_run="not run: load")), (None, "not run: load"))
+
+
+class Kills(unittest.TestCase):
+    """p14's memory-pressure kills: JetsamEvent reports that fall in a sample in which the core held a seat."""
+
+    def test_only_reports_inside_a_held_sample_count(self):
+        samples = [dict(t=t, seats=n) for t, n in ((0, 1), (60, 0), (120, 2))]
+        reports = {"a.ips": 30.0, "b.ips": 90.0, "c.ips": 150.0, "d.ips": 500.0}
+        value, hits, days = s.kills_per_day(samples, 60, reports)
+        self.assertEqual(hits, ["a.ips", "c.ips"])
+        self.assertEqual(days, round(180 / 86400, 2))
+        self.assertEqual(s.kills_per_day([dict(t=0, seats=1)] * 1 + [dict(t=86340, seats=0)], 60, {"a": 10.0})[:2],
+                         (1.0, ["a"]))
+
+    def test_a_held_sample_counts_up_to_the_next_sample(self):
+        # ps and lsof stalled: the next sample came 150 s later, not 60; the last held sample counts up to `every`
+        samples = [dict(t=0, seats=1), dict(t=150, seats=0), dict(t=300, seats=1)]
+        reports = {"gap.ips": 100.0, "free.ips": 200.0, "last.ips": 350.0, "after.ips": 361.0}
+        self.assertEqual(s.kills_per_day(samples, 60, reports)[1], ["gap.ips", "last.ips"])
+
+    def test_a_longer_run_takes_the_worst_day(self):
+        day = 86400
+        samples = [dict(t=t, seats=1) for t in range(0, 3 * day, 60)]
+        self.assertEqual(s.kills_per_day(samples, 60, {"a": 1000.0})[0], 1)  # one kill in 3 days is still 1, not 0.33
+        two = {"a": 1000.0, "b": 1000.0 + day - 1, "c": 2.5 * day}
+        self.assertEqual(s.kills_per_day(samples, 60, two)[:2], (2, ["a", "b", "c"]))
+        self.assertEqual(s.kills_per_day(samples, 60, {})[0], 0)
+
+    def test_no_samples_gives_no_figure(self):
+        self.assertEqual(s.kills_per_day([], 60, {"a": 1.0}), (None, [], 0))
+
+    def test_report_times_come_from_the_first_line(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        with open(os.path.join(d, "JetsamEvent-2026-11-30-201404.ips"), "w") as f:
+            f.write('{"bug_type":"298","timestamp":"2026-11-30 20:14:04.00 +1000"}\n{\n')
+        with open(os.path.join(d, "JetsamEvent-bad.ips"), "w") as f:
+            f.write("not json\n")
+        from pathlib import Path
+        self.assertEqual(s.jetsam_times(Path(d)), {"JetsamEvent-2026-11-30-201404.ips": 1796033644.0})
 
 
 if __name__ == "__main__":

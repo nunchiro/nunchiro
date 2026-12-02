@@ -539,7 +539,8 @@ fn a_room_reply_that_would_be_refused_never_reaches_a_check() {
     let _ = pair(&c, &script);
     let read = || std::fs::read_to_string(&out).unwrap_or_default();
     let end = Instant::now() + Duration::from_secs(15);
-    while read().is_empty() {
+    // `eprintln!("nunchiro: {e}")` lands in several writes; wait for the line's end, not its first piece.
+    while !read().ends_with('\n') {
         assert!(Instant::now() < end);
         std::thread::sleep(Duration::from_millis(50));
     }

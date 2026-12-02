@@ -19,6 +19,7 @@ declare module '../index' {
     'pr.off': true;
     'pr.turnOn': true;
     'pr.github': true;
+    'issues.gitlab': true;
     'pr.summary': true;
     'pr.timeline': true;
     'pr.changes': true;
@@ -81,6 +82,7 @@ export const en = {
   'pr.off': 'The PR view uses the GitHub CLI (gh) on this Mac. Turn on live PR status to use it.',
   'pr.turnOn': 'Turn on',
   'pr.github': 'Open on GitHub',
+  'issues.gitlab': 'Open on GitLab',
   'pr.summary': 'Summary',
   'pr.timeline': 'Timeline',
   'pr.changes': 'Changed code',
@@ -131,6 +133,7 @@ export const ko = {
   'pr.off': 'PR 보기는 이 Mac의 GitHub CLI(gh)를 씁니다. 쓰려면 실시간 PR 상태를 켜세요.',
   'pr.turnOn': '켜기',
   'pr.github': 'GitHub에서 열기',
+  'issues.gitlab': 'GitLab에서 열기',
   'pr.summary': '요약',
   'pr.timeline': '타임라인',
   'pr.changes': '바뀐 코드',
@@ -191,6 +194,7 @@ export const ja = {
   'pr.off': 'PR ビューはこの Mac の GitHub CLI（gh）を使います。使うにはライブ PR ステータスをオンにしてください。',
   'pr.turnOn': 'オンにする',
   'pr.github': 'GitHub で開く',
+  'issues.gitlab': 'GitLab で開く',
   'pr.summary': '概要',
   'pr.timeline': 'タイムライン',
   'pr.changes': '変更されたコード',
@@ -251,6 +255,7 @@ export const zhHans = {
   'pr.off': 'PR 视图使用这台 Mac 上的 GitHub CLI (gh)。要使用它，请开启实时 PR 状态。',
   'pr.turnOn': '开启',
   'pr.github': '在 GitHub 上打开',
+  'issues.gitlab': '在 GitLab 上打开',
   'pr.summary': '摘要',
   'pr.timeline': '时间线',
   'pr.changes': "更改的代码",
@@ -311,6 +316,7 @@ export const zhHant = {
   'pr.off': 'PR 檢視透過 GitHub CLI（gh）讀取。要使用它，請開啟即時 PR 狀態。',
   'pr.turnOn': '開啟',
   'pr.github': '在 GitHub 上開啟',
+  'issues.gitlab': '在 GitLab 上開啟',
   'pr.summary': '摘要',
   'pr.timeline': '時間軸',
   'pr.changes': '變更的程式碼',
@@ -371,6 +377,7 @@ export const es = {
   'pr.off': 'La vista de PR usa la CLI de GitHub (gh) de este Mac. Activa el estado del PR en vivo para usarla.',
   'pr.turnOn': 'Activar',
   'pr.github': 'Abrir en GitHub',
+  'issues.gitlab': 'Abrir en GitLab',
   'pr.summary': 'Resumen',
   'pr.timeline': 'Cronología',
   'pr.changes': 'Código cambiado',
@@ -431,6 +438,7 @@ export const fr = {
   'pr.off': 'La vue de la PR utilise la CLI GitHub (gh) sur ce Mac. Activez l’état de la PR en direct pour l’utiliser.',
   'pr.turnOn': 'Activer',
   'pr.github': 'Ouvrir sur GitHub',
+  'issues.gitlab': 'Ouvrir sur GitLab',
   'pr.summary': 'Résumé',
   'pr.timeline': 'Chronologie',
   'pr.changes': 'Code modifié',
@@ -491,6 +499,7 @@ export const pt = {
   'pr.off': 'A visualização do PR usa a CLI do GitHub (gh) deste Mac. Ative o status do PR ao vivo para usá-la.',
   'pr.turnOn': 'Ativar',
   'pr.github': 'Abrir no GitHub',
+  'issues.gitlab': 'Abrir no GitLab',
   'pr.summary': 'Resumo',
   'pr.timeline': 'Linha do tempo',
   'pr.changes': 'Código alterado',

@@ -14,6 +14,7 @@ const RULE = '─'.repeat(60);
 // printed as answered (Esc as denied), so a typed answer shows on its screen.
 const FAKE = (home: string) => `#!/bin/sh
 if [ "$1" = --version ]; then cat '${home}/fake-version'; exit; fi
+if [ "$1 $2" = "auth status" ]; then exit 2; fi # the core's status check has no terminal: without this the read loop spins for ever
 # A read times out every 0.3 s so a resize's WINCH redraws the frame, as Claude does (a trap waits for dd to return).
 stty -icanon -echo -icrnl min 0 time 3 2>/dev/null
 printf 'fake agent\\r\\n'

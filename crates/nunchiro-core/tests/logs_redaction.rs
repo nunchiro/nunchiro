@@ -26,12 +26,8 @@ fn random() -> String {
         .unwrap();
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
-fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(10);
-    while !ready() {
-        assert!(Instant::now() < until, "timed out waiting for {what}");
-        thread::sleep(Duration::from_millis(10));
-    }
+fn wait_for(what: &str, ready: impl FnMut() -> bool) {
+    crate::home::wait_for(what, Duration::from_secs(10), ready)
 }
 fn start_shell(home: &Path, script: &str) -> String {
     let Reply::Started { session } = server::call(

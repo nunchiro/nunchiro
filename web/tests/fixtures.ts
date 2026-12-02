@@ -30,6 +30,8 @@ const SCRATCH = path.join(REPO, '.scratch') + path.sep;
 // --add-dir folder inside one. From the passwd entry, not $HOME, so an env change cannot widen the guard.
 const SCENARIO_HOMES = path.join(os.userInfo().homedir, 'Library/Caches/nunchiro-scenario-homes') + path.sep;
 export const ORIGIN = `http://127.0.0.1:${process.env.NUNCHIRO_WEB_PORT ?? '4173'}`;
+/** The page this run serves: its own build, not web/dist (playwright.config.ts `dist`, same path). */
+export const DIST = path.join(REPO, '.scratch', `web-dist-${process.env.NUNCHIRO_WEB_PORT ?? '4173'}`);
 export const HANGUL = '눈치로 한글 입력 확인: 가나다 똠방각하 읽었어요';
 
 const HOOK = `const net = require('net'), fs = require('fs'), path = require('path'); const [h, id, event, payload = '{}'] = process.argv.slice(1);
@@ -149,6 +151,9 @@ export class Core {
     this.home = homePath(REPO, process.pid, id);
     checkSocketPath(this.home);
     fs.rmSync(this.home, { recursive: true, force: true });
+    // The run's list of its homes (global-setup.ts): its end checks that none still has a process, a core or holders,
+    // and a killed run's watcher stops what they still run.
+    if (process.env.NUNCHIRO_WEB_HOMES) fs.appendFileSync(process.env.NUNCHIRO_WEB_HOMES, `${this.home}\n`);
     fs.mkdirSync(path.join(this.home, 'bin'), { recursive: true });
     fs.writeFileSync(path.join(this.home, 'bin/claude'), FAKE_CLAUDE, { mode: 0o700 });
     // Ticket 1002: the Home lead's brief presets count as added, so a spec's schedule list holds only its own; a spec

@@ -7,7 +7,7 @@ import type { Rollup } from 'vite';
 import { buildQuiet } from './vite-build';
 import path from 'node:path';
 import { expect as pwExpect, test as pwTest } from '@playwright/test';
-import { REPO } from './fixtures';
+import { DIST, REPO } from './fixtures';
 import { english } from './fixtures/ui-scan';
 import { makeT } from '../src/i18n';
 import { TABLES } from './i18n-tables';
@@ -90,7 +90,7 @@ pwTest.beforeAll(async () => {
     build: { write: false, rollupOptions: { input: path.join(WEB, 'tests/widgets-lang-harness.html') } },
   });
   for (const o of (Array.isArray(out) ? out : [out as Rollup.RollupOutput]).flatMap((r) => ('output' in r ? r.output : []))) {
-    const dest = path.join(WEB, 'dist', HARNESS, o.fileName);
+    const dest = path.join(DIST, HARNESS, o.fileName);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(`${dest}.${process.pid}`, o.type === 'chunk' ? o.code : o.source);
     fs.renameSync(`${dest}.${process.pid}`, dest);

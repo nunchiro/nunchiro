@@ -1,0 +1,709 @@
+//! v1a-23: owner items: what a session asks the owner to do, and the queue's owner and Outbox calls.
+use super::*;
+
+/// v1a-23: what an owner item asks the owner to do, with what the core saw when the session asked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum OwnerAsk {
+    /// Approve a widget or integration source folder at the hash shown when it was asked.
+    Approval {
+        subject: crate::approval::SubjectKind,
+        name: String,
+        level: crate::approval::Level,
+        hash: String,
+    },
+    /// Turn the verified-yes option (`permission_answers`) on for this canonical project.
+    PermissionAnswers { project: PathBuf },
+    /// Owner 2026-11-25: turn "Leads may use any of my accounts" on (`accounts::LEADS_ANY`), asked by a session.
+    LeadAccounts,
+    /// Ticket 259: approve the repo setup script of this new worktree at the hash read when it was made.
+    Setup { path: PathBuf, hash: String },
+    /// Needs 225: spend one Codex reset ticket of this account (`folder` `None` = "Your own"; `account` its label)
+    /// for the asking session, which gave `reason` (cleaned and capped by `codex_reset`).
+    CodexReset {
+        folder: Option<PathBuf>,
+        account: String,
+        reason: String,
+    },
+    /// Ticket 990 slice h: a lead asks to merge a task whose review passed at `revision`. The card shows the task and
+    /// the lessons its seats proposed (`learned`, at most two); the user keeps a lesson as a note with its own
+    /// request (`note keep`) before the yes.
+    Merge {
+        task: String,
+        title: String,
+        place: PathBuf,
+        revision: String,
+        #[serde(default)]
+        learned: Vec<crate::ledger::Lesson>,
+    },
+    /// Ticket 990 slice i: a lead proposes a new role for the user's roles, with its reason (`why`). `place` is where
+    /// it was proposed, so the lead there hears the answer.
+    Role {
+        role: crate::roles::Role,
+        why: String,
+        place: PathBuf,
+    },
+    /// Home view change 4 (11-17): the Home lead asks to give a project's lead a goal. Nothing reaches the project
+    /// until the user's yes: then the core writes it into that project's room and wakes its lead (`lead`, a teammate
+    /// id). `from` is the Home lead's name.
+    Goal {
+        place: PathBuf,
+        lead: String,
+        from: String,
+        text: String,
+    },
+    /// Ticket 1004: the core's own card for a task that stalled (`ledger::Stall`): two check-ins of its seats in a
+    /// row found nothing moved, or three in a row the same `error`. `seat` is the name of the seat that checked in
+    /// last (the item's `session_id` is its session); `error` its error, when it had one. A no dismisses it; the
+    /// core takes it away when the task moves again or closes.
+    Stall {
+        task: String,
+        title: String,
+        place: PathBuf,
+        seat: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Ticket 993: a lead proposes a schedule (`change` "add": `run` and `when` are what a yes adds) or a change to
+    /// one (`change` "pause", "resume" or "remove" of entry `id`; `run` and `when` are that entry's, for the card).
+    /// `line` is the card's one sentence ("Lister · Every day 9:00 PM · Light: sort the mail"). Nothing is stored in
+    /// the schedules before the yes. `place` is where it was proposed, so the lead there hears the answer.
+    /// Look 11-17 v8 (Home S2-B): `change` "failed" is the core's own card for entry `id` whose last run failed
+    /// (`reason`, as the entry's `last.reason`; `place` is the entry's place): a yes runs it again now, a no dismisses
+    /// the card. No session asked for it: the item's `session_id` is the entry's id.
+    Schedule {
+        change: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        run: crate::schedule::Run,
+        when: crate::schedule::When,
+        place: PathBuf,
+        line: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    /// Ticket 1002 lane 2: the Home lead stages one outward tool call (`nunchiro outbox stage`): `tool` is the exact
+    /// tool name and `args` the exact arguments it will call with, every one of them shown on the card
+    /// (`outbox::check`). `hash` is `approval::outward_call_hash(tool, args)`. A yes sets `yes_at`; 10 s later, not
+    /// undone, the card leaves the owner list as approved to spend once (`Queue::outbox_spend`). The card's second
+    /// button opens a new message or event from the same arguments instead. `source` is the lead's own word for what it
+    /// answers; `new_domains` the recipient domains the user never said yes to; `from` the Home lead's name. Unanswered
+    /// for 24 h, the card expires as No.
+    Outward {
+        tool: String,
+        args: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        new_domains: Vec<String>,
+        from: String,
+        hash: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        yes_at: Option<u64>,
+    },
+    /// Ticket 1003: a card about one open loop (`loops::Row`). `change` "add": the Home lead (`from`) heard a promise
+    /// or a waiting-for item, and a yes keeps `row` (nothing is stored before it). "close": the lead says `row` is done
+    /// (`why`: the reply it found), and a yes closes it. "overdue" is the core's own card for a row whose due date
+    /// passed, raised once per row: a yes closes it, a no keeps it open and dismisses the card.
+    Loop {
+        change: String,
+        row: crate::loops::Row,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        from: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
+    /// Ticket 1005: the core's own card for teammate `teammate`'s memory `file` (`MEMORY.md` or the shared `USER.md`),
+    /// past the 6 KB its brief quotes when its seat started. A yes asks the seat (`name`) to tidy it; a no dismisses.
+    /// `place` is the teammate's place (the Home folder for a Home teammate).
+    Tidy {
+        teammate: String,
+        name: String,
+        file: String,
+        place: PathBuf,
+    },
+    /// Night tidy (team/memory/tidy.rs): the bots whose tidy or proposals wait for the owner's look, in the Chief's
+    /// chat (each bot's own without a Chief). The lines are read with `memory_tidy`; Apply goes through it too.
+    NightTidy { bots: Vec<String>, place: PathBuf },
+    /// Ticket 1113: an owner-only request to close one foreign session.
+    SessionClose {
+        #[serde(default)]
+        from: String,
+        target: String,
+        label: String,
+        place: PathBuf,
+        why: String,
+    },
+    /// A project's lead proposes a trigger (`line` says it). Nothing is added before the yes, which adds it, asking
+    /// first, in the lead's `place`.
+    Trigger {
+        name: String,
+        on: crate::schedule::triggers::Source,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        github: Option<crate::schedule::triggers::Github>,
+        run: crate::schedule::Run,
+        line: String,
+        place: PathBuf,
+    },
+    /// The place's playbook.toml changed outside Settings (`playbook::edited`). The old rules hold until the yes, which
+    /// sets the rules of `text` (the file as the card read it). `changes` says what it changes, or why it does not
+    /// read; a no writes the file back from the rules in force.
+    Playbook {
+        place: PathBuf,
+        text: String,
+        /// `playbook::hash` of `text`: the yes applies these bytes only while the file still holds them.
+        #[serde(default)]
+        hash: String,
+        changes: String,
+        /// Every change, full values (`changes` is the card's bounded line of them).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        full: Vec<String>,
+        /// `changes` hides or cuts some of `full`: the window offers Apply only after "Review all changes".
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cut: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unreadable: bool,
+    },
+    /// The coordinator proposes the place's roadmap (project_notes.rs): `text`, one `N. Title · status` a line. The yes
+    /// writes `.nunchiro/notes/roadmap.md`; a no leaves it as it is.
+    Roadmap { place: PathBuf, text: String },
+    /// Design first (project_notes.rs): the coordinator's one question at a time. The answer (an option, by index) goes
+    /// to the project's decisions with "your card" as its source and to the coordinator; "Tell me more" (a deny with
+    /// words) goes to the coordinator only.
+    Design {
+        place: PathBuf,
+        question: String,
+        options: Vec<String>,
+    },
+    /// A goal run with no judge: the coordinator said done, and only the user's yes ends the run it read (`at`,
+    /// `started`). A no leaves the run going.
+    GoalEnd {
+        place: PathBuf,
+        goal: String,
+        at: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started: Option<u64>,
+    },
+    /// A goal run (`scope` "run") or a place's day (`scope` "day") reached 80% of its budget (`ledger::budget`): the yes
+    /// adds 10 points of the week for that run or day (`key`: the run's draft, or the local day); the no stops it at the
+    /// limit. `lines` say each account's use, and each unknown one.
+    Budget {
+        place: PathBuf,
+        scope: String,
+        key: i64,
+        limit: u8,
+        used: u8,
+        lines: Vec<String>,
+    },
+    /// A bot (`from`) offers a new bot for work it saw come back (`why`). Nothing is made before the yes, which makes
+    /// the bot in the offering bot's `place` (`team::Team::make`).
+    Bot {
+        name: String,
+        job: String,
+        why: String,
+        from: String,
+        place: PathBuf,
+    },
+}
+/// The sentence an owner item says, from what it asks.
+fn owner_text(ask: &OwnerAsk) -> String {
+    match ask {
+        OwnerAsk::Approval {
+            subject,
+            name,
+            level,
+            ..
+        } => match crate::plugins::split(name) {
+            // "approve plugin quiet-hours", not "approve widget plugin:quiet-hours for read"
+            Some((id, _)) => format!("approve plugin {id}"),
+            None => format!(
+                "approve {} {name} for {}",
+                subject.label(),
+                format!("{level:?}").to_lowercase()
+            ),
+        },
+        OwnerAsk::Setup { path, .. } => {
+            format!("approve the setup script of worktree {}", path.display())
+        }
+        OwnerAsk::PermissionAnswers { project } => format!(
+            "turn on verified yes (answer permission prompts with allow once) for {}",
+            project.display()
+        ),
+        OwnerAsk::LeadAccounts => {
+            "let your team leads start sessions on any of your accounts and move themselves \
+             (each start or move is a line in the room)"
+                .into()
+        }
+        OwnerAsk::CodexReset {
+            account, reason, ..
+        } => format!("use one Codex reset ticket of {account}: {reason}"),
+        OwnerAsk::Role { role, why, .. } => {
+            format!("add the role {} to your roles: {why}", role.name)
+        }
+        OwnerAsk::Goal {
+            place, from, text, ..
+        } => format!(
+            "{from} wants to give {}'s lead this goal: {text}",
+            place
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        ),
+        OwnerAsk::Schedule {
+            change,
+            line,
+            reason,
+            ..
+        } if change == "failed" => format!(
+            "run the schedule again (it failed: {}): {line}",
+            reason.as_deref().unwrap_or("no reason given")
+        ),
+        OwnerAsk::Schedule { change, line, .. } => format!("{change} the schedule: {line}"),
+        OwnerAsk::Outward { tool, args, .. } => {
+            let shown = crate::outbox::check(tool, args).unwrap_or_default();
+            let words: String = crate::outbox::words(&shown).chars().take(1000).collect();
+            format!("let the Home lead make {words}")
+        }
+        OwnerAsk::Merge {
+            task,
+            title,
+            revision,
+            ..
+        } => format!(
+            "merge task {task} ({title}), reviewed at {}",
+            revision.chars().take(7).collect::<String>()
+        ),
+        OwnerAsk::Stall {
+            task,
+            title,
+            seat,
+            error,
+            ..
+        } => match error {
+            Some(error) => {
+                format!("task {task} ({title}) is stuck: {seat} stopped on: {error}")
+            }
+            None => format!(
+                "task {task} ({title}) is stuck: nothing changed in the last two check-ins of {seat}"
+            ),
+        },
+        _ => owner_text_more(ask),
+    }
+}
+
+/// `owner_text`'s other kinds.
+fn owner_text_more(ask: &OwnerAsk) -> String {
+    match ask {
+        OwnerAsk::Loop { change, row, .. } => {
+            let words = crate::loops::words(row);
+            match change.as_str() {
+                "add" => format!("keep this open loop: {words}"),
+                "close" => format!("close this open loop: {words}"),
+                _ => format!("overdue: {words}"),
+            }
+        }
+        OwnerAsk::SessionClose {
+            label, place, why, ..
+        } => format!(
+            "Close {label} · {}: {why}",
+            place.file_name().unwrap_or_default().to_string_lossy()
+        ),
+        OwnerAsk::Bot {
+            name,
+            job,
+            why,
+            from,
+            ..
+        } => format!("{from} offers a new bot, {name} ({job}): {why}"),
+        OwnerAsk::NightTidy { bots, .. } => night_tidy_text(bots.len()),
+        OwnerAsk::Trigger { line, .. } => format!("add the trigger: {line}"),
+        OwnerAsk::Playbook {
+            place,
+            changes,
+            unreadable,
+            ..
+        } => {
+            let name = place.file_name().unwrap_or_default().to_string_lossy();
+            if *unreadable {
+                format!(
+                    "{name}'s playbook.toml was changed outside Settings and does not read ({changes}); the old rules hold. Write it back from your rules?"
+                )
+            } else {
+                format!(
+                    "{name}'s playbook.toml was changed outside Settings: {changes}. Apply? Until you say yes the old rules hold."
+                )
+            }
+        }
+        OwnerAsk::Budget {
+            place,
+            scope,
+            limit,
+            used,
+            ..
+        } => format!(
+            "{} of {}: {used} of {limit}% of the week used. Add {} points, or stop at the limit?",
+            if scope == "run" {
+                "The goal run"
+            } else {
+                "Today"
+            },
+            place.file_name().unwrap_or_default().to_string_lossy(),
+            crate::ledger::budget::EXTRA
+        ),
+        OwnerAsk::GoalEnd { place, goal, .. } => format!(
+            "The coordinator says the goal run of {} is done (\"{goal}\"). No judge is set for it: end the run?",
+            place.file_name().unwrap_or_default().to_string_lossy()
+        ),
+        OwnerAsk::Tidy { name, file, .. } => format!(
+            "{name}'s {file} is over the 6 KB its brief quotes, so the rest does not reach {name}: let {name} tidy it?"
+        ),
+        OwnerAsk::Roadmap { .. } | OwnerAsk::Design { .. } => crate::project_notes::card_text(ask),
+        _ => unreachable!("owner_text says the other kinds"),
+    }
+}
+/// Ticket 1002 lane 2: every `OwnerAsk` tag this core reads. A stored owner item of another tag (a newer core's kind)
+/// is left out at load, so a downgrade keeps the rest of the store.
+pub(super) const OWNER_KINDS: &[&str] = &[
+    "approval",
+    "permission_answers",
+    "setup",
+    "codex_reset",
+    "merge",
+    // "role": retired (m5 F2). A stored role proposal card is set aside on load, kept on disk and never shown.
+    "goal",
+    "schedule",
+    "outward",
+    // Ticket 1004 (fable/w31-stall) adds `OwnerAsk::Stall`; listed early so whichever lands second shows stall cards.
+    "stall",
+    "loop",          // ticket 1003
+    "tidy",          // ticket 1005
+    "session_close", // ticket 1113
+    "bot",
+    "roadmap",
+    "design",
+    "night_tidy", // bot memory night tidy
+    "trigger",
+    "playbook",
+    "goal_end",
+    "budget",
+];
+
+impl Queue {
+    // v1a-23: owner items. One per subject (a new hash replaces the old ask) or per project; never a session item,
+    // so `decision` (the only lookup session callers reach) cannot find them.
+    pub fn owner_items(&self) -> Vec<Decision> {
+        self.disk.owner.iter().map(|i| self.with_yes(i)).collect()
+    }
+    pub fn owner_decision(&self, id: &str) -> Option<Decision> {
+        self.disk
+            .owner
+            .iter()
+            .find(|i| i.id == id)
+            .map(|i| self.with_yes(i))
+    }
+    /// Ticket 1002 lane 2: an Outbox card's `yes_at` is this core's memory, never the store's.
+    fn with_yes(&self, i: &Decision) -> Decision {
+        let mut i = i.clone();
+        if let Some(OwnerAsk::Outward { yes_at, .. }) = &mut i.owner {
+            *yes_at = self.outbox_yes.get(&i.id).copied();
+        }
+        i
+    }
+    pub fn ask_owner(&mut self, session: &str, ask: OwnerAsk) -> Result<String, String> {
+        let same = |i: &Decision| match (&i.owner, &ask) {
+            (
+                Some(OwnerAsk::Approval { subject, name, .. }),
+                OwnerAsk::Approval {
+                    subject: s,
+                    name: n,
+                    ..
+                },
+            ) => subject == s && name == n,
+            (
+                Some(OwnerAsk::PermissionAnswers { project }),
+                OwnerAsk::PermissionAnswers { project: p },
+            ) => project == p,
+            (Some(OwnerAsk::LeadAccounts), OwnerAsk::LeadAccounts) => true,
+            (Some(OwnerAsk::Setup { path, .. }), OwnerAsk::Setup { path: p, .. }) => path == p,
+            // Needs 225: one waiting ask per session and account; a new reason replaces the old ask.
+            (Some(OwnerAsk::CodexReset { folder, .. }), OwnerAsk::CodexReset { folder: f, .. }) => {
+                i.session_id == session && folder == f
+            }
+            // One card per task: a new ask (a later revision, other lessons) replaces it.
+            (Some(OwnerAsk::Merge { task, .. }), OwnerAsk::Merge { task: t, .. }) => task == t,
+            // One card per role name.
+            (Some(OwnerAsk::Role { role, .. }), OwnerAsk::Role { role: r, .. }) => {
+                role.name.to_lowercase() == r.name.to_lowercase()
+            }
+            // One goal card per project: a newer goal for it replaces the one not yet answered.
+            (Some(OwnerAsk::Goal { place, .. }), OwnerAsk::Goal { place: p, .. }) => place == p,
+            // Ticket 1002 lane 2: one card per exact call; a changed byte is a card of its own (no batch, no reuse).
+            (Some(OwnerAsk::Outward { hash, .. }), OwnerAsk::Outward { hash: h, .. }) => hash == h,
+            // One card per entry (a later change replaces the earlier ask), and one per proposed teammate and time
+            // (a reworded task replaces it). An entry's failed-run card is its own: a lead's change does not replace
+            // it, a newer failure does.
+            (
+                Some(OwnerAsk::Schedule {
+                    id,
+                    run,
+                    when,
+                    change,
+                    reason,
+                    ..
+                }),
+                OwnerAsk::Schedule {
+                    id: i,
+                    run: r,
+                    when: w,
+                    change: c,
+                    reason: why,
+                    ..
+                },
+            ) => {
+                id == i
+                    && (change == "failed") == (c == "failed")
+                    // A trigger's cards are one per subject (`reason`), so another subject never replaces one.
+                    && (change != "trigger" || reason == why)
+                    && (id.is_some() || (run.teammate == r.teammate && when == w))
+            }
+            // One card per stalled task.
+            (Some(OwnerAsk::Stall { task, .. }), OwnerAsk::Stall { task: t, .. }) => task == t,
+            // Ticket 1003: one card per loop and change; a loop not stored yet is known by its words.
+            (
+                Some(OwnerAsk::Loop { change, row, .. }),
+                OwnerAsk::Loop {
+                    change: c, row: r, ..
+                },
+            ) => {
+                change == c
+                    && if c == "add" {
+                        crate::loops::same(row, r)
+                    } else {
+                        row.id == r.id
+                    }
+            }
+            // Ticket 1005: one card per teammate and file, however often its seat starts.
+            (
+                Some(OwnerAsk::Tidy { teammate, file, .. }),
+                OwnerAsk::Tidy {
+                    teammate: m,
+                    file: f,
+                    ..
+                },
+            ) => teammate == m && file == f,
+            // One card per place of these kinds (`once_per_place`); a newer ask replaces the one not yet answered.
+            (Some(a), b) if once_per_place(a).is_some() => once_per_place(a) == once_per_place(b),
+            // One budget card per place and budget.
+            (
+                Some(OwnerAsk::Budget { place, scope, .. }),
+                OwnerAsk::Budget {
+                    place: p, scope: s, ..
+                },
+            ) => place == p && scope == s,
+            // One proposal per trigger name and place; a reworded one replaces it.
+            (
+                Some(OwnerAsk::Trigger { name, place, .. }),
+                OwnerAsk::Trigger {
+                    name: n, place: p, ..
+                },
+            ) => place == p && name == n,
+            // One card per offered name and place; a reworded offer replaces it.
+            (
+                Some(OwnerAsk::Bot { name, place, .. }),
+                OwnerAsk::Bot {
+                    name: n, place: p, ..
+                },
+            ) => place == p && name.to_lowercase() == n.to_lowercase(),
+            (
+                Some(OwnerAsk::SessionClose { target, .. }),
+                OwnerAsk::SessionClose { target: t, .. },
+            ) => target == t,
+            _ => false,
+        };
+        if let Some(i) = self
+            .disk
+            .owner
+            .iter()
+            // Ticket 1002 lane 2: the same call staged again keeps its card, a yes on it included.
+            .find(|i| {
+                same(i)
+                    && (i.owner.as_ref() == Some(&ask) || matches!(ask, OwnerAsk::Outward { .. }))
+            })
+        {
+            return Ok(i.id.clone());
+        }
+        let text = owner_text(&ask);
+        let item = Decision {
+            id: store::new_id()?,
+            session_id: session.into(),
+            scope: "owner".into(),
+            kind: Kind::Owner,
+            text,
+            choices: vec![],
+            sources: BTreeSet::from(["owner".into()]),
+            observed_at: now_ms(),
+            actionable: true,
+            reconciled: false,
+            hook_event_id: None,
+            screen_text: None,
+            owner: Some(ask.clone()),
+            risky: true,
+            deny_note: false,
+            allow_always: None,
+            allow_scope: None,
+            tool: None,
+            outward: None,
+        };
+        let id = item.id.clone();
+        self.change(|q| {
+            q.disk.owner.retain(|i| !same(i));
+            if q.disk.owner.len() >= OWNER_ITEMS {
+                return Err("too many waiting owner items".into());
+            }
+            q.disk.owner.push(item);
+            Ok(())
+        })?;
+        Ok(id)
+    }
+    /// Ticket 1002 lane 2: drops the owner items `is` matches that were asked more than `max_age` ms before `now`, and
+    /// returns them; a card with a yes waiting out its undo stays. Nothing is written when none is that old (the
+    /// server's tick calls this each second).
+    pub fn expire_owner(
+        &mut self,
+        now: u64,
+        max_age: u64,
+        is: impl Fn(&Decision) -> bool,
+    ) -> Result<Vec<Decision>, String> {
+        let yes = &self.outbox_yes;
+        let old = |i: &Decision| {
+            is(i) && !yes.contains_key(&i.id) && now.saturating_sub(i.observed_at) > max_age
+        };
+        let gone: Vec<Decision> = self.disk.owner.iter().filter(|i| old(i)).cloned().collect();
+        if !gone.is_empty() {
+            let ids: BTreeSet<String> = gone.iter().map(|i| i.id.clone()).collect();
+            self.change(|q| {
+                q.disk.owner.retain(|i| !ids.contains(&i.id));
+                Ok(())
+            })?;
+        }
+        Ok(gone)
+    }
+    /// Ticket 1002 lane 2: sets (`Some`) or clears (an undo) the user's yes on Outbox card `id`, in memory only.
+    pub fn outbox_yes(&mut self, id: &str, at: Option<u64>) {
+        match at {
+            Some(at) if self.disk.owner.iter().any(|i| i.id == id) => {
+                self.outbox_yes.insert(id.into(), at);
+            }
+            _ => {
+                self.outbox_yes.remove(id);
+            }
+        }
+    }
+    /// Ticket 1002 lane 2: the Outbox cards whose yes is `undo` ms old leave the owner list and become approved (in
+    /// memory), each spendable once by the session that staged it until `now + spend`, with `domains(card)`; returns
+    /// them. Nothing is written when none is ripe.
+    pub fn outbox_ripe(
+        &mut self,
+        now: u64,
+        undo: u64,
+        spend: u64,
+        domains: impl Fn(&Decision) -> Vec<String>,
+    ) -> Result<Vec<Decision>, String> {
+        let ids: BTreeSet<String> = self
+            .outbox_yes
+            .iter()
+            .filter(|(_, at)| now.saturating_sub(**at) >= undo)
+            .map(|(id, _)| id.clone())
+            .collect();
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let gone: Vec<Decision> = self
+            .disk
+            .owner
+            .iter()
+            .filter(|i| ids.contains(&i.id))
+            .map(|i| self.with_yes(i))
+            .collect();
+        self.change(|q| {
+            q.disk.owner.retain(|i| !ids.contains(&i.id));
+            Ok(())
+        })?;
+        self.outbox_yes.retain(|id, _| !ids.contains(id));
+        for i in &gone {
+            if let Some(OwnerAsk::Outward {
+                tool, hash, args, ..
+            }) = &i.owner
+            {
+                let mail = crate::outbox::check(tool, args)
+                    .ok()
+                    .filter(|s| s.kind == "mail")
+                    .map(|s| (s.to.join(", "), s.subject));
+                self.outbox_approved.push(Approved {
+                    mail,
+                    id: i.id.clone(),
+                    tool: tool.clone(),
+                    hash: hash.clone(),
+                    session: i.session_id.clone(),
+                    until: now + spend,
+                    domains: domains(i),
+                });
+            }
+        }
+        Ok(gone)
+    }
+    /// Ticket 1002 lane 2: spends, in one step, the approved card whose call is exactly `tool` with `hash` and that
+    /// `session` staged: it is gone after this. `None`: no such card, another session's, or it lapsed.
+    pub fn outbox_spend(
+        &mut self,
+        session: &str,
+        tool: &str,
+        hash: &str,
+        now: u64,
+    ) -> Option<Approved> {
+        let at = self.outbox_approved.iter().position(|a| {
+            a.tool == tool
+                && a.session == session
+                && crate::schedule::same(&a.hash, hash)
+                && now < a.until
+        })?;
+        Some(self.outbox_approved.remove(at))
+    }
+    /// Look v20 S1: card `id` is approved and not yet spent or lapsed.
+    pub fn outbox_approved(&self, id: &str) -> bool {
+        self.outbox_approved.iter().any(|a| a.id == id)
+    }
+    /// Ticket 1002 lane 2: drops and returns the approved cards not spent in time.
+    pub fn outbox_lapsed(&mut self, now: u64) -> Vec<Approved> {
+        let (gone, kept) = std::mem::take(&mut self.outbox_approved)
+            .into_iter()
+            .partition(|a| now >= a.until);
+        self.outbox_approved = kept;
+        gone
+    }
+    /// Ticket 1002 lane 2: whether the user said yes to an Outbox card to this recipient domain.
+    pub fn outbox_domain_known(&self, domain: &str) -> bool {
+        self.disk.outbox_domains.iter().any(|d| d == domain)
+    }
+    /// Ticket 1002 lane 2: keeps `domains` as ones the user said yes to (newest last, at most `DOMAINS_MAX`).
+    pub fn keep_outbox_domains(&mut self, domains: &[String]) -> Result<(), String> {
+        self.change(|q| {
+            let list = &mut q.disk.outbox_domains;
+            for domain in domains {
+                list.retain(|d| d != domain);
+                list.push(domain.clone());
+            }
+            let over = list.len().saturating_sub(crate::outbox::DOMAINS_MAX);
+            list.drain(..over);
+            Ok(())
+        })
+    }
+    /// Drops the owner items `done` matches (the owner did what they asked, or dismissed one).
+    pub fn answer_owner(&mut self, done: impl Fn(&Decision) -> bool) -> Result<(), String> {
+        self.change(|q| {
+            q.disk.owner.retain(|i| !done(i));
+            Ok(())
+        })
+    }
+}

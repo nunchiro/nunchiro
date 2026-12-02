@@ -19,6 +19,7 @@ declare module '../index' {
     'digest.wrongNote': true;
     'digest.home': true;
     'digest.lines': true;
+    'digest.lines.one': true;
     'digest.brief': true;
     'digest.suggestions': true;
     'digest.suggestionsNote': true;
@@ -107,10 +108,11 @@ export const en = {
   'digest.wrongNote': 'tried again once, then left for you to read',
   'digest.home': 'Home',
   'digest.lines': '{n} lines',
+  'digest.lines.one': '{n} line',
   'digest.brief': "{name}'s brief",
   'digest.suggestions': 'Suggestions',
   'digest.suggestionsNote': 'nothing happens unless you press',
-  'digest.empty': 'Nothing new since then.',
+  'digest.empty': 'Nothing new since then. Merges, reviews, schedule runs and suggestions show here as your agents work.',
   'digest.foot': 'Nothing here needs a press.',
   'digest.new': '{n} new',
   'digest.taskWrong': 'went wrong',
@@ -260,6 +262,7 @@ export const ko = {
   'digest.set.fixed': '항상 켜짐.',
   'digest.set.fixedText': '에이전트는 종류를 카드에서 요약으로 옮길 수 없고, 나 대신 카드에 답할 수도 없습니다.',
   'digest.set.failed': '바뀌지 않았습니다. 다시 시도하세요.',
+  'digest.lines.one': '{n}줄',
 };
 export const ja = {
   'digest.title': 'ダイジェスト',
@@ -346,6 +349,7 @@ export const ja = {
   'digest.set.fixed': '常にオン。',
   'digest.set.fixedText': 'エージェントは種類をカードからダイジェストへ移せず、あなたの代わりにカードに回答することもできません。',
   'digest.set.failed': '変更されませんでした。もう一度お試しください。',
+  'digest.lines.one': '{n} 行',
 };
 export const zhHans = {
   'digest.title': '摘要',
@@ -432,6 +436,7 @@ export const zhHans = {
   'digest.set.fixed': '始终开启。',
   'digest.set.fixedText': '代理不能把某一类从“卡片”改到“摘要”，也不能替你回答卡片。',
   'digest.set.failed': '未更改。请重试。',
+  'digest.lines.one': '{n} 行',
 };
 export const zhHant = {
   'digest.title': '摘要',
@@ -518,6 +523,7 @@ export const zhHant = {
   'digest.set.fixed': '一律開啟。',
   'digest.set.fixedText': '代理無法把某一類從「卡片」移到「摘要」，也無法替你回答卡片。',
   'digest.set.failed': '未變更。請重試。',
+  'digest.lines.one': '{n} 行',
 };
 export const es = {
   'digest.title': 'Resumen',
@@ -604,6 +610,7 @@ export const es = {
   'digest.set.fixed': 'Siempre activado.',
   'digest.set.fixedText': 'Un agente no puede pasar un tipo de Tarjeta a Resumen ni responder una tarjeta por ti.',
   'digest.set.failed': 'No cambió. Inténtalo de nuevo.',
+  'digest.lines.one': '{n} línea',
 };
 export const fr = {
   'digest.title': 'Résumé',
@@ -690,6 +697,7 @@ export const fr = {
   'digest.set.fixed': 'Toujours activé.',
   'digest.set.fixedText': 'Un agent ne peut pas faire passer un type de Carte à Résumé, ni répondre à une carte à votre place.',
   'digest.set.failed': 'Rien n’a changé. Réessayez.',
+  'digest.lines.one': '{n} ligne',
 };
 export const pt = {
   'digest.title': 'Resumo',
@@ -776,4 +784,5 @@ export const pt = {
   'digest.set.fixed': 'Sempre ativado.',
   'digest.set.fixedText': 'Um agente não pode mover um tipo de Cartão para Resumo nem responder a um cartão por você.',
   'digest.set.failed': 'Não mudou. Tente de novo.',
+  'digest.lines.one': '{n} linha',
 };

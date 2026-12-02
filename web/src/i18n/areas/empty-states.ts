@@ -6,6 +6,8 @@ declare module '../index' {
     'empty.addMcp': true;
     'empty.addFirstMachine': true;
     'files.noSession': true;
+    'files.remoteNotYet': true;
+    'files.remoteTooLarge': true;
     'artifactsWidget.noSession': true;
     'artifactsWidget.noItems': true;
     'artifactsWidget.eventsError': true;
@@ -18,6 +20,8 @@ export const en = {
   'empty.startSession': "Start a session",
   'empty.addFirstMachine': "Add your first machine",
   'files.noSession': "Open a session to see its files.",
+  'files.remoteNotYet': "This view is not available yet for a session on another Mac.",
+  'files.remoteTooLarge': "The file is too large to show from another Mac.",
   'artifactsWidget.noSession': "Open a session to see its attachments and artifacts.",
   "artifactsWidget.noItems": "No attachments or artifacts in this session yet. Attach a file to a message, or ask the agent to make an artifact.",
   'artifactsWidget.eventsError': "Chat events are unavailable: {error}",
@@ -34,6 +38,8 @@ export const ko = {
   'artifactsWidget.eventsError': "채팅 이벤트를 읽을 수 없습니다: {error}",
   'artifactsWidget.thisSession': "이 세션",
   'artifactsWidget.filesChanged': "변경된 파일",
+  "files.remoteNotYet": "다른 Mac에 있는 세션에서는 이 보기를 아직 사용할 수 없습니다.",
+  "files.remoteTooLarge": "파일이 너무 커서 다른 Mac에서 가져와 표시할 수 없습니다.",
 };
 export const ja = {
   "empty.addMcp": "サーバーを追加",
@@ -45,6 +51,8 @@ export const ja = {
   'artifactsWidget.eventsError': "チャットイベントを読み込めません：{error}",
   'artifactsWidget.thisSession': "このセッション",
   'artifactsWidget.filesChanged': "変更されたファイル",
+  "files.remoteNotYet": "別の Mac 上のセッションでは、この表示はまだ利用できません。",
+  "files.remoteTooLarge": "ファイルが大きすぎるため、別の Mac から表示できません。",
 };
 export const zhHans = {
   "empty.addMcp": "添加服务器",
@@ -56,6 +64,8 @@ export const zhHans = {
   'artifactsWidget.eventsError': "无法读取聊天事件：{error}",
   'artifactsWidget.thisSession': "此会话",
   'artifactsWidget.filesChanged': "已更改的文件",
+  "files.remoteNotYet": "另一台 Mac 上的会话暂时无法使用此视图。",
+  "files.remoteTooLarge": "文件太大，无法从另一台 Mac 显示。",
 };
 export const zhHant = {
   "empty.addMcp": "新增伺服器",
@@ -67,6 +77,8 @@ export const zhHant = {
   'artifactsWidget.eventsError': "無法讀取聊天事件：{error}",
   'artifactsWidget.thisSession': "此工作階段",
   'artifactsWidget.filesChanged': "已變更的檔案",
+  "files.remoteNotYet": "另一台 Mac 上的工作階段暫時無法使用此檢視。",
+  "files.remoteTooLarge": "檔案太大，無法從另一台 Mac 顯示。",
 };
 export const es = {
   "empty.addMcp": "Añadir un servidor",
@@ -78,6 +90,8 @@ export const es = {
   'artifactsWidget.eventsError': "Los eventos del chat no están disponibles: {error}",
   'artifactsWidget.thisSession': "Esta sesión",
   'artifactsWidget.filesChanged': "Archivos cambiados",
+  "files.remoteNotYet": "Esta vista aún no está disponible para una sesión en otro Mac.",
+  "files.remoteTooLarge": "El archivo es demasiado grande para mostrarlo desde otro Mac.",
 };
 export const fr = {
   "empty.addMcp": "Ajouter un serveur",
@@ -89,6 +103,8 @@ export const fr = {
   'artifactsWidget.eventsError': "Les événements de la conversation sont indisponibles : {error}",
   'artifactsWidget.thisSession': "Cette session",
   'artifactsWidget.filesChanged': "Fichiers modifiés",
+  "files.remoteNotYet": "Cette vue n’est pas encore disponible pour une session sur un autre Mac.",
+  "files.remoteTooLarge": "Le fichier est trop volumineux pour être affiché depuis un autre Mac.",
 };
 export const pt = {
   "empty.addMcp": "Adicionar um servidor",
@@ -100,4 +116,6 @@ export const pt = {
   'artifactsWidget.eventsError': "Os eventos da conversa não estão disponíveis: {error}",
   'artifactsWidget.thisSession': "Esta sessão",
   'artifactsWidget.filesChanged': "Arquivos alterados",
+  "files.remoteNotYet": "Esta visualização ainda não está disponível para uma sessão em outro Mac.",
+  "files.remoteTooLarge": "O arquivo é grande demais para ser exibido a partir de outro Mac.",
 };

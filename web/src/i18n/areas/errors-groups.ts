@@ -9,6 +9,7 @@ declare module '../index' {
     'err.h.notFor': true;
     'err.h.signIn': true;
     'err.h.ghAnswer': true;
+    'err.h.glabAnswer': true;
     'err.h.checkFirst': true;
     'err.h.agentStart': true;
     'err.h.inside': true;
@@ -44,6 +45,7 @@ export const en = {
   'err.h.notFor': "That is not available for this kind of session, agent or item. Pick another one, or do it in the agent itself.",
   'err.h.signIn': "That service has no signed-in account. Sign in with its own tool in a terminal, then try again.",
   'err.h.ghAnswer': "The gh tool gave an answer Nunchiro cannot use. Update gh and check that it is signed in, then try again.",
+  'err.h.glabAnswer': "The glab tool gave an answer Nunchiro cannot use. Update glab and check that it is signed in, then try again.",
   'err.h.checkFirst': "This needs a check first. Run the check, then try again.",
   'err.h.agentStart': "The agent did not start or did not answer. Details below say why. Check its command in a terminal, then run the check again.",
   'err.h.inside': "Something inside Nunchiro is not ready. Wait a moment, then try again. If it stays, restart Nunchiro.",
@@ -102,6 +104,7 @@ export const ko = {
   'err.h.cleanup': '워크트리의 정리 스크립트가 실패해 워크트리를 남겨 두었습니다. 이유는 정리 탭에 나옵니다. 설정 › Git과 워크트리에서 스크립트를 고친 뒤 워크트리를 다시 제거하세요.',
   'err.h.teamLeft': "팀원은 제거했지만 남은 것 중 일부를 멈추거나 끄지 못했습니다. 남은 할 일은 아래 상세 내용에 나와 있습니다.",
   'err.h.outboxOpen': '메일 앱이나 캘린더가 열리지 않아 카드가 그대로 기다리고 있습니다. 이유는 아래 상세 내용에 나와 있습니다. 그 앱을 확인한 뒤 버튼을 다시 누르세요.',
+  'err.h.glabAnswer': 'glab 도구가 Nunchiro가 쓸 수 없는 응답을 주었습니다. glab을 업데이트하고 로그인되어 있는지 확인한 뒤 다시 시도하세요.',
 };
 
 export const ja = {
@@ -136,6 +139,7 @@ export const ja = {
   'err.h.cleanup': "ワークツリーのクリーンアップスクリプトが失敗したため、ワークツリーを残しました。理由はクリーンアップタブに表示されます。設定 › Git とワークツリーでスクリプトを直してから、もう一度削除してください。",
   'err.h.teamLeft': "チームメイトは削除しましたが、残ったものの一部を止めることもオフにすることもできませんでした。残りの作業は下の詳細に表示されます。",
   'err.h.outboxOpen': "メールアプリまたはカレンダーが開かなかったため、カードはそのまま待っています。理由は下の詳細に表示されます。そのアプリを確認してから、もう一度ボタンを押してください。",
+  'err.h.glabAnswer': 'glab ツールが Nunchiro で使えない応答を返しました。glab をアップデートし、ログイン済みか確認してから、もう一度お試しください。',
 };
 
 export const zhHans = {
@@ -170,6 +174,7 @@ export const zhHans = {
   'err.h.cleanup': "工作树的清理脚本执行出错，因此保留了该工作树。原因见清理选项卡。请在“设置 › Git 与工作树”中修复脚本，然后再次移除该工作树。",
   'err.h.teamLeft': "队友已移除，但它留下的部分内容无法停止或关闭。剩下要做的事见下方详情。",
   'err.h.outboxOpen': "邮件应用或日历没有打开，因此该卡片仍在等待。原因见下方详情。请检查该应用，然后再次按下按钮。",
+  'err.h.glabAnswer': 'glab 返回了 Nunchiro 无法识别的结果。请更新 glab 并确认它已登录，然后重试。',
 };
 
 export const zhHant = {
@@ -204,6 +209,7 @@ export const zhHant = {
   'err.h.cleanup': "工作樹的清理指令碼未能順利完成，因此保留了該工作樹。原因顯示在清理選項卡中。請在「設定 › Git 與工作樹」中修正指令碼，再重新移除。",
   'err.h.teamLeft': "隊友已移除，但它留下的部分內容無法停止或關閉。剩下要做的事見下方詳細資料。",
   'err.h.outboxOpen': "郵件 App 或行事曆沒有開啟，因此該卡片仍在等待。原因見下方詳細資料。請檢查該 App，然後再按一次按鈕。",
+  'err.h.glabAnswer': 'glab 工具回傳了 Nunchiro 無法使用的結果。請更新 glab 並確認已登入，然後再試一次。',
 };
 
 export const es = {
@@ -238,6 +244,7 @@ export const es = {
   'err.h.cleanup': 'El script de limpieza del árbol de trabajo falló, así que el árbol de trabajo se conservó. Su pestaña de limpieza muestra el motivo. Corrige el script en Ajustes › Git y árboles de trabajo y vuelve a eliminar el árbol de trabajo.',
   'err.h.teamLeft': "Se quitó al compañero, pero algo que dejó no se pudo detener ni desactivar. Los detalles de abajo dicen qué falta por hacer.",
   'err.h.outboxOpen': "Tu app de correo o Calendario no se abrió, así que la tarjeta sigue esperando. Los detalles de abajo dicen por qué. Revisa esa app y vuelve a pulsar el botón.",
+  'err.h.glabAnswer': 'La herramienta glab dio una respuesta que Nunchiro no puede usar. Actualiza glab y comprueba que tenga la sesión iniciada; luego vuelve a intentarlo.',
 };
 
 export const fr = {
@@ -272,6 +279,7 @@ export const fr = {
   'err.h.cleanup': 'Le script de nettoyage de l’arbre de travail a échoué, l’arbre de travail a donc été conservé. Son onglet de nettoyage indique pourquoi. Corrigez le script dans Réglages › Git et arbres de travail, puis supprimez-le à nouveau.',
   'err.h.teamLeft': "Le coéquipier a été retiré, mais une partie de ce qu’il laisse n’a pas pu être arrêtée ou désactivée. Les détails ci-dessous indiquent ce qu’il reste à faire.",
   'err.h.outboxOpen': "Votre app de mail ou Calendrier ne s’est pas ouverte, la carte attend donc toujours. Les détails ci-dessous indiquent pourquoi. Vérifiez cette app, puis appuyez à nouveau sur le bouton.",
+  'err.h.glabAnswer': 'L’outil glab a donné une réponse que Nunchiro ne peut pas utiliser. Mettez glab à jour et vérifiez qu’il est connecté, puis réessayez.',
 };
 
 export const pt = {
@@ -306,4 +314,5 @@ export const pt = {
   'err.h.cleanup': 'O script de limpeza da árvore de trabalho falhou, então a árvore de trabalho foi mantida. A aba de limpeza mostra o motivo. Corrija o script em Configurações › Git e árvores de trabalho e remova-a novamente.',
   'err.h.teamLeft': "O colega foi removido, mas algo que ele deixou não pôde ser parado nem desativado. Os detalhes abaixo dizem o que falta fazer.",
   'err.h.outboxOpen': "Seu app de e-mail ou o Calendário não abriu, então o cartão continua esperando. Os detalhes abaixo dizem por quê. Verifique esse app e pressione o botão novamente.",
+  'err.h.glabAnswer': 'A ferramenta glab deu uma resposta que o Nunchiro não consegue usar. Atualize o glab e confira se ele está conectado; depois tente de novo.',
 };

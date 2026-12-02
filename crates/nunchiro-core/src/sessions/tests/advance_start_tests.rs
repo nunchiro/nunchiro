@@ -285,6 +285,79 @@ fn an_act_whose_facts_changed_since_the_plan_does_nothing() {
     }
 }
 
+// A session the user made the place's coordinator is its lead (`coordinator_key`): the core starts its Reviewer as
+// it does a Lead bot seat's, and a seat that is no lead of the task still gets nothing.
+#[test]
+fn a_coordinator_session_lead_gets_its_reviewer_started() {
+    let home = fs::canonicalize(scratch("advance-coordinator")).unwrap();
+    approve_fake_claude(&home, &[]);
+    let mut core = Sessions::open(&home).unwrap();
+    let lead = cat_as(&mut core, &home, AgentKind::Claude);
+    let other = cat_as(&mut core, &home, AgentKind::Claude);
+    let ledger = Ledger::open(&home);
+    ledger.set_place(&home, Some("team"), None, None).unwrap();
+    ledger
+        .set_rule(&home, |p| {
+            p.coordinator = Some(lead.clone());
+            Ok(())
+        })
+        .unwrap();
+    let task = ledger
+        .make(&home, Some(&lead), "tax", &[], false, 1)
+        .unwrap()
+        .0;
+    assert!(core.core_may(&other).is_err(), "not the task's lead");
+    let registry = std::sync::Mutex::new(core);
+    let Ok(Reply::Started { session }) = start(&registry, &task, &lead) else {
+        panic!("the coordinator's Reviewer did not start");
+    };
+    let core = registry.lock().unwrap();
+    assert_eq!(
+        core.entries[&session.id].meta.parent.as_deref(),
+        Some(lead.as_str())
+    );
+    drop(core);
+    end_handoff(registry, home);
+}
+
+// A session no longer the place's coordinator (the role cleared, or a bot made lead) gets nothing from the gate.
+#[test]
+fn a_former_coordinator_gets_no_reviewer_started() {
+    let home = fs::canonicalize(scratch("advance-coordinator-gone")).unwrap();
+    approve_fake_claude(&home, &[]);
+    let mut core = Sessions::open(&home).unwrap();
+    let lead = cat_as(&mut core, &home, AgentKind::Claude);
+    let ledger = Ledger::open(&home);
+    ledger.set_place(&home, Some("team"), None, None).unwrap();
+    let set = |who: Option<String>| {
+        ledger
+            .set_rule(&home, |p| {
+                p.coordinator = who;
+                Ok(())
+            })
+            .unwrap()
+    };
+    set(Some(lead.clone()));
+    let task = ledger
+        .make(&home, Some(&lead), "tax", &[], false, 1)
+        .unwrap()
+        .0;
+    assert!(
+        core.core_may(&lead).is_ok(),
+        "the coordinator may be acted for"
+    );
+    set(None);
+    let refused = core.core_may(&lead).unwrap_err();
+    assert!(refused.contains("no open task"), "{refused}");
+    let registry = std::sync::Mutex::new(core);
+    let before = registry.lock().unwrap().entries.len();
+    let refused = start(&registry, &task, &lead).unwrap_err();
+    assert!(refused.starts_with("skipped: "), "{refused}");
+    assert!(!refused.contains("token"), "{refused}");
+    assert_eq!(registry.lock().unwrap().entries.len(), before);
+    end_handoff(registry, home);
+}
+
 // Review NIT: the lead's token revoked after the plan: the core starts no Reviewer with its authority.
 #[test]
 fn a_revoked_lead_gets_no_reviewer_started() {
@@ -1371,17 +1444,9 @@ fn the_core_reviewer_runs_on_another_family() {
             "Same family: Codex is not signed in".into()
         ))
     );
-    let id = "0".repeat(8) + "-0000-4000-8000-0000000000c1";
-    crate::accounts::real_folder(&home, crate::accounts::Agent::Codex, &id, true).unwrap();
-    fs::write(
-        home.join("accounts.toml"),
-        format!("version = 1\n[[accounts]]\nagent = \"codex\"\nid = \"{id}\"\nlabel = \"work\"\n"),
-    )
-    .unwrap();
-    set_features(
-        &registry,
-        &[("accounts.default.codex", serde_json::json!(id))],
-    );
+    let codex = picked_account(&registry, &home, "codex");
+    // Codex has been trusted in the folder the Reviewer starts in (the task has no worktree: its place).
+    fs::write(codex.join("config.toml"), codex_trust(&home, "trusted")).unwrap();
     let (kind, same, why) = pick().unwrap();
     assert_eq!(
         same,
@@ -1421,6 +1486,139 @@ fn the_core_reviewer_runs_on_another_family() {
         })
         .unwrap();
     assert_eq!(pick(), None, "off: the role's own agent");
+}
+
+/// A signed-in account of `agent` ("claude" or "codex") that the owner picked for its new sessions; its config folder.
+fn picked_account(registry: &std::sync::Mutex<Sessions>, home: &Path, agent: &str) -> PathBuf {
+    let id = "0".repeat(8) + "-0000-4000-8000-0000000000c1";
+    let kind = match agent {
+        "codex" => crate::accounts::Agent::Codex,
+        _ => crate::accounts::Agent::Claude,
+    };
+    let folder = crate::accounts::real_folder(home, kind, &id, true).unwrap();
+    fs::write(
+        home.join("accounts.toml"),
+        format!(
+            "version = 1\n[[accounts]]\nagent = \"{agent}\"\nid = \"{id}\"\nlabel = \"work\"\n"
+        ),
+    )
+    .unwrap();
+    let key = format!("accounts.default.{agent}");
+    set_features(registry, &[(key.as_str(), serde_json::json!(id))]);
+    folder
+}
+/// Codex's own mark of a folder it was asked about, as its `config.toml` holds it.
+fn codex_trust(folder: &Path, level: &str) -> String {
+    format!(
+        "[projects.\"{}\"]\ntrust_level = \"{level}\"\n",
+        folder.display()
+    )
+}
+
+// Codex is signed in but has not been trusted in the folder the Reviewer would start in: the Reviewer stays in the
+// writer's family and the reason says so, so no seat starts into Codex's question about the folder. A config that is
+// missing, malformed, unreadable or says anything but "trusted" reads as not trusted. The core only reads: the
+// account's folder is byte-identical after. Trusted, the Reviewer is Codex as before.
+#[test]
+fn a_family_not_trusted_in_the_folder_does_not_review() {
+    let (registry, home, _lead, task) = lead_core("reviewer-family-trust", None);
+    let codex = picked_account(&registry, &home, "codex");
+    let config = codex.join("config.toml");
+    let same = Some((
+        AgentKind::Claude,
+        AgentKind::Claude,
+        "Same family: Codex has not been trusted in this folder yet".to_string(),
+    ));
+    let pick = || crate::ledger::reviewer_kind(&registry, &home, &task);
+    assert_eq!(pick(), same, "no config at all");
+    let names = |dir: &Path| {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let mut held = names(&codex);
+    held.push("config.toml".into());
+    held.sort();
+    for (name, text) in [
+        (
+            "another folder trusted",
+            codex_trust(&home.join("other"), "trusted"),
+        ),
+        ("untrusted", codex_trust(&home, "untrusted")),
+        ("an unknown level", codex_trust(&home, "maybe")),
+        ("not TOML", "[projects\n".to_string()),
+        ("projects is no table", "projects = 1\n".to_string()),
+    ] {
+        fs::write(&config, &text).unwrap();
+        assert_eq!(pick(), same, "{name}");
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            text,
+            "{name}: read only"
+        );
+    }
+    assert_eq!(names(&codex), held, "nothing was added");
+    fs::remove_file(&config).unwrap();
+    fs::create_dir(&config).unwrap();
+    assert_eq!(pick(), same, "a config that cannot be read");
+    fs::remove_dir(&config).unwrap();
+    fs::write(&config, codex_trust(&home, "trusted")).unwrap();
+    assert_eq!(pick().unwrap().0, AgentKind::Codex, "trusted: as before");
+}
+
+// The same for a task written on Codex: Claude reviews only where Claude's own config says the folder was accepted.
+#[test]
+fn claude_reviews_a_codex_task_only_in_a_folder_it_accepted() {
+    let (registry, home, _lead, task) = lead_core("reviewer-family-trust-claude", None);
+    let ledger = Ledger::open(&home);
+    ledger
+        .seat_on(&task.id, "gone-1", "Builder · a", None, 1, &|_| false)
+        .unwrap();
+    ledger.seat_kind("gone-1", AgentKind::Codex).unwrap();
+    let task = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == task.id)
+        .unwrap();
+    let claude = picked_account(&registry, &home, "claude");
+    let config = claude.join(".claude.json");
+    let pick = || crate::ledger::reviewer_kind(&registry, &home, &task);
+    let same = Some((
+        AgentKind::Codex,
+        AgentKind::Codex,
+        "Same family: Claude has not been trusted in this folder yet".to_string(),
+    ));
+    assert_eq!(pick(), same, "no config at all");
+    let accepted = |folder: &Path, yes: bool| {
+        serde_json::json!({"projects": {folder.to_string_lossy(): {"hasTrustDialogAccepted": yes}}})
+            .to_string()
+    };
+    for (name, text) in [
+        ("not accepted", accepted(&home, false)),
+        (
+            "another folder accepted",
+            accepted(&home.join("other"), true),
+        ),
+        ("not JSON", "{".to_string()),
+        ("projects is no object", "{\"projects\": 1}".to_string()),
+    ] {
+        fs::write(&config, &text).unwrap();
+        assert_eq!(pick(), same, "{name}");
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            text,
+            "{name}: read only"
+        );
+    }
+    fs::write(&config, accepted(&home, true)).unwrap();
+    assert_eq!(pick().unwrap().0, AgentKind::Claude, "accepted");
+    // A folder above it that Claude accepted covers it too.
+    fs::write(&config, accepted(home.parent().unwrap(), true)).unwrap();
+    assert_eq!(pick().unwrap().0, AgentKind::Claude, "a parent accepted");
 }
 
 // The writer's family is the agent its seat started as, kept on the seat, so it holds after the session is gone; with

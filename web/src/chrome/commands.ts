@@ -75,6 +75,7 @@ import type { Bars } from '../layout/bars';
 import { askNewBot } from '../bots/bots';
 import { openKnock } from '../queue/Knock';
 import { isDirect, setDirect } from '../terminal/direct';
+import { entryRow } from '../tree/keynav';
 
 async function detach() {
   if (!('__TAURI_INTERNALS__' in window)) return;
@@ -290,7 +291,11 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
       title: 'Focus the tree',
       run: () => {
         // The Files tree counts too; with neither on screen, the Tree opens first.
-        const target = () => document.querySelector<HTMLElement>('.ftree [tabindex="0"], .tree button');
+        // Whichever is drawn first; in the Tree a row, never the first button (a chevron, where the arrows did nothing).
+        const target = () => {
+          const first = document.querySelector<HTMLElement>('.ftree [tabindex="0"], nav.tree'); // the Files tree is a .tree too
+          return first?.matches('nav.tree') ? entryRow(first) : first;
+        };
         if (target()) return target()!.focus();
         openCmd('tree')();
         setTimeout(() => target()?.focus(), 0);

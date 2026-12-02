@@ -10,7 +10,7 @@ The `nunchiro` CLI starts other agents (Claude, Codex) and talks to the ones you
 `nunchiro --help` lists commands; there is no per-command help (`agent start --help` starts a session `--help`).
 
 ```
-nunchiro agent start <name> --kind claude|codex --project "$PWD" [--model <m>] [--worktree] [-- <agent args>...]
+nunchiro agent start <name> --kind claude|codex|shell --project "$PWD" [--model <m>] [--worktree] [-- <agent args>...]
 nunchiro agent prompt <name> "<text>" [--wait] [--until done|idle|blocked]... [--timeout <ms>]
 nunchiro agent wait <name> --until working|done|idle|blocked|failed|exited [--timeout <ms>]
 nunchiro agent read <name> [--lines N] [--source screen|transcript]
@@ -36,8 +36,10 @@ nunchiro agent read w1 --lines 40
   it asks is in `pending`). A failed or quit worker ends a `done`/`idle` wait at once (`agent_ended: <id> is failed`
   or `exited`). Exit 1: timeout, ended, refused.
 - A startup dialog (folder trust, hook review) refuses prompts (`agent_blocked`); you may answer it only with
-  `agent send-keys <name> esc`. Other choices and questions are the user's; a permission allow too, unless the user
-  turned on permission answering for the project (then "this time only"). On exit 2 or `agent_blocked`, read
+  `agent send-keys <name> esc`. A question's numbered option you may pick only when the user's words or the
+  project's rules settle it (how: `dialogs.md`; the core takes only an option it verified). Other choices are the user's: a plan
+  approval, and a permission allow unless the user turned on permission answering for the project (then "this time
+  only"). On exit 2 or `agent_blocked`, read
   `dialogs.md` first.
 - A prompt starting with `/` is refused unless it is `/clear` or `/compact`; say it in plain words.
 - `agent get <name> --json` gives `status`, `completion_seq` (+1 per finished turn) and `id`; close a finished

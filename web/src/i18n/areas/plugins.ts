@@ -70,6 +70,7 @@ declare module '../index' {
     'plugins.browse.title': true;
     'plugins.browse.lede': true;
     'plugins.browse.loading': true;
+    'plugins.browse.none': true;
     'plugins.browse.install': true;
     'plugins.browse.installOf': true;
     'plugins.browse.update': true;
@@ -150,6 +151,7 @@ export const en = {
   "plugins.browse.title": "Plugin catalogue",
   "plugins.browse.lede": "Nunchiro's plugin catalogue on GitHub. Each file is checked against the catalogue before it is written; an installed plugin is off until you review it.",
   "plugins.browse.loading": "Reading the catalogue…",
+  "plugins.browse.none": "No plugins in the catalogue yet. It lists the plugins published in Nunchiro's repository on GitHub.",
   "plugins.browse.install": "Install",
   "plugins.browse.installOf": "Install {name}",
   "plugins.browse.update": "Update",
@@ -236,6 +238,7 @@ export const ko = {
   "plugins.browse.installed": "설치됨",
   "plugins.browse.network": "{hosts}에 연결",
   "plugins.browse.noNetwork": "네트워크 없음",
+  "plugins.browse.none": "카탈로그에 아직 플러그인이 없습니다. GitHub의 Nunchiro 저장소에 게시된 플러그인이 여기에 나열됩니다.",
 };
 
 export const ja = {
@@ -315,6 +318,7 @@ export const ja = {
   "plugins.browse.installed": "インストール済み",
   "plugins.browse.network": "接続先：{hosts}",
   "plugins.browse.noNetwork": "ネットワークなし",
+  "plugins.browse.none": "カタログにはまだプラグインがありません。GitHub 上の Nunchiro のリポジトリで公開されたプラグインが表示されます。",
 };
 
 export const zhHans = {
@@ -394,6 +398,7 @@ export const zhHans = {
   "plugins.browse.installed": "已安装",
   "plugins.browse.network": "访问 {hosts}",
   "plugins.browse.noNetwork": "无网络",
+  "plugins.browse.none": "目录中还没有插件。这里会列出 Nunchiro 在 GitHub 仓库中发布的插件。",
 };
 
 export const zhHant = {
@@ -473,6 +478,7 @@ export const zhHant = {
   "plugins.browse.installed": "已安裝",
   "plugins.browse.network": "連線到 {hosts}",
   "plugins.browse.noNetwork": "無網路",
+  "plugins.browse.none": "目錄中還沒有外掛。這裡會列出 Nunchiro 在 GitHub 儲存庫中發布的外掛。",
 };
 
 export const es = {
@@ -552,6 +558,7 @@ export const es = {
   "plugins.browse.installed": "Instalado",
   "plugins.browse.network": "accede a {hosts}",
   "plugins.browse.noNetwork": "sin red",
+  "plugins.browse.none": "Aún no hay plugins en el catálogo. Aquí aparecen los plugins publicados en el repositorio de Nunchiro en GitHub.",
 };
 
 export const fr = {
@@ -631,6 +638,7 @@ export const fr = {
   "plugins.browse.installed": "Installé",
   "plugins.browse.network": "accède à {hosts}",
   "plugins.browse.noNetwork": "pas de réseau",
+  "plugins.browse.none": "Aucun plugin dans le catalogue pour l’instant. Il liste les plugins publiés dans le dépôt de Nunchiro sur GitHub.",
 };
 
 export const pt = {
@@ -710,4 +718,5 @@ export const pt = {
   "plugins.browse.installed": "Instalado",
   "plugins.browse.network": "acessa {hosts}",
   "plugins.browse.noNetwork": "sem rede",
+  "plugins.browse.none": "Ainda não há plugins no catálogo. Ele lista os plugins publicados no repositório do Nunchiro no GitHub.",
 };

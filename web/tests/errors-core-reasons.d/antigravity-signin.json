@@ -1,0 +1,5 @@
+{
+ "this is not the redirect URL of this sign-in: copy the whole address from the browser's address bar after you sign in": "guard: the window shows its own line for a refused paste (acpLogin.badPaste in acpSignIn.tsx), never this text",
+ "the agent cannot take the sign-in helper's path": "internal: only a sign-in run sets the helper, and a run that does not start is the attempt's start_failed reason, so no window request returns this text",
+ "no agent stderr": "internal: only a sign-in run reads stderr, and a run that does not start is the attempt's start_failed reason, so no window request returns this text"
+}

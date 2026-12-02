@@ -1,0 +1,128 @@
+//! The CLI's side of the socket (one request out, one reply in), moved out of `server.rs` to keep it within its size.
+use super::{FRAME_BYTES, wait::reply_wait};
+use crate::api::*;
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::net::UnixStream,
+    path::Path,
+    time::{Duration, Instant},
+};
+pub fn call(home: &Path, request: Request) -> Response {
+    call_by(home, request, None)
+}
+/// `call` whose whole reply must be in by `until` (ticket 1130 A-D3 round 2): a peer that drips bytes without a newline
+/// renews each 15 s read, so only this bounds the time.
+pub fn call_by(home: &Path, request: Request, until: Option<Instant>) -> Response {
+    // Ticket 1023: reading `core.token` here makes no caller the owner. The core judges the connecting process itself
+    // (`inside_token`), so a session's child that drops NUNCHIRO_TOKEN is still that session's caller.
+    let token = std::env::var("NUNCHIRO_TOKEN")
+        .or_else(|_| fs::read_to_string(home.join("core.token")))
+        .map_err(|e| e.to_string())?;
+    // v1a-06: CLI commands always authenticate to their own core first.
+    let request = if let Ok(machine) = std::env::var("NUNCHIRO_MACHINE") {
+        Request::Remote {
+            machine,
+            request: Box::new(request),
+        }
+    } else {
+        request
+    };
+    call_with_token_by(home, &token, request, until)
+}
+pub(crate) fn call_with_token(home: &Path, token: &str, request: Request) -> Response {
+    call_with_token_by(home, token, request, None)
+}
+fn call_with_token_by(
+    home: &Path,
+    token: &str,
+    request: Request,
+    until: Option<Instant>,
+) -> Response {
+    let mut stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
+    let wait = reply_wait(&request);
+    stream
+        .set_read_timeout(Some(wait))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .map_err(|e| e.to_string())?;
+    // V2-1b: `serve restart` asks the core to exit
+    let stopping = matches!(
+        request,
+        Request::Stop | Request::Exit | Request::ExitIfIdle { .. }
+    );
+    let mut bytes = serde_json::to_vec(&Envelope {
+        token: token.into(),
+        request,
+    })
+    .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 >= FRAME_BYTES {
+        return Err("request exceeds frame limit".into());
+    }
+    bytes.push(b'\n');
+    // A winding-down core answers NOT_SERVED and closes without waiting for a late request (`refuse_stopping`): the
+    // write then fails, but that answer is still there to read, and the CLI reruns the request on the next core.
+    let written = stream.write_all(&bytes);
+    if let Err(e) = &written
+        && !matches!(
+            e.kind(),
+            std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+        )
+    {
+        return Err(e.to_string());
+    }
+    let mut line = String::new();
+    let read = BufReader::new(
+        Until {
+            stream,
+            until,
+            wait,
+        }
+        .take(8 * 1024 * 1024),
+    )
+    .read_line(&mut line);
+    // No answer behind a failed write: the write's error is the one to report.
+    if let Err(e) = written
+        && line.is_empty()
+    {
+        return Err(e.to_string());
+    }
+    read.map_err(|e| {
+        if stopping
+            && matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            )
+        {
+            "core did not answer stop".into()
+        } else {
+            e.to_string()
+        }
+    })?;
+    serde_json::from_str(&line).map_err(|e| e.to_string())?
+}
+
+/// A reply stream whose every read waits at most until `until`, so the deadline is the whole reply's, not each read's.
+pub(super) struct Until {
+    pub(super) stream: UnixStream,
+    pub(super) until: Option<Instant>,
+    pub(super) wait: Duration,
+}
+impl Read for Until {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(until) = self.until {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            // macOS answers EINVAL to SO_RCVTIMEO once the peer has closed: a core that replied and hung up before
+            // this first read. The reply is still there to read, and a closed peer cannot make the read wait.
+            match self.stream.set_read_timeout(Some(left.min(self.wait))) {
+                Err(e) if e.raw_os_error() != Some(libc::EINVAL) => return Err(e),
+                _ => {}
+            }
+        }
+        self.stream.read(buf)
+    }
+}

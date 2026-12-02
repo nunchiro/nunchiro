@@ -102,9 +102,11 @@ class Workload(unittest.TestCase):
 
 
 class CoreServes(unittest.TestCase):
-    @unittest.skipUnless(BIN, "no nunchiro binary built (cargo build -p nunchiro)")
+    # The gate (CI) builds the core before this suite, so there a missing binary fails the test instead of skipping it.
+    @unittest.skipUnless(BIN or os.environ.get("CI"), "no nunchiro binary built (cargo build -p nunchiro)")
     def test_core_projects_5000_events_and_detects_3_artifact_cards(self):
         """The count and the cards come from the core's own projection of the generated file, over the fixture CLI."""
+        self.assertTrue(BIN, "no nunchiro binary built (cargo build -p nunchiro)")
         arm = release.Nunchiro(v1b="chat")
         try:
             sid = arm.start(0)
@@ -155,14 +157,17 @@ class Spawned(unittest.TestCase):
 
 
 class SpawnedFromExternalVolume(unittest.TestCase):
-    @unittest.skipUnless(str(ROOT).startswith("/Volumes/"), "the checkout is on the internal disk")
     def test_a_binary_on_an_external_volume_runs_from_a_temp_copy_that_is_removed(self):
+        # macOS lists the startup disk under /Volumes as a link to / (its name is the owner's choice), so every path has
+        # a /Volumes spelling: no checkout on an external disk is needed.
+        boot = next((v for v in sorted(Path("/Volumes").iterdir()) if v.is_symlink() and v.samefile("/")), None)
+        self.assertIsNotNone(boot, "no entry of /Volumes leads to /")
         (ROOT / ".scratch").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / ".scratch") as d, tempfile.TemporaryFile() as out:
             exe = Path(d) / "sleep"
             exe.write_bytes(Path("/bin/sleep").read_bytes())
             exe.chmod(0o755)
-            p = ml.Spawned([str(exe), "30"], dict(os.environ), out)
+            p = ml.Spawned([f"{boot}{exe.resolve()}", "30"], dict(os.environ), out)
             try:
                 ran = subprocess.run(["ps", "-o", "comm=", "-p", str(p.pid)], capture_output=True, text=True).stdout.strip()
                 self.assertFalse(ran.startswith("/Volumes/"), ran)

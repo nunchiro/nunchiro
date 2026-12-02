@@ -437,16 +437,17 @@ fn core_makes_no_other_network_call() {
         );
     }
     let src = fs::read_to_string(root.join("src/pr_live.rs")).unwrap();
-    // The one spawn: `gh` through process::output.
+    // The one spawn: `gh` (or `glab`, the Issues tab's GitLab source) through process::output.
     // Ticket 1024: spelled `process::command` (no secret variable inherited), as every spawn of the core.
     assert_eq!(src.matches("process::command(").count(), 1);
     assert_eq!(src.matches("Command::new(").count(), 0);
-    // Ticket 424: `gh` found on the PATH gh itself gets, so it starts by posix_spawn.
+    // Ticket 424: the CLI found on the PATH it itself gets, so it starts by posix_spawn.
     assert!(
         src.contains(
-            "let program = crate::process::resolve_program(GH, crate::process::env_path(env));"
+            "let program = crate::process::resolve_program(cli, crate::process::env_path(env));"
         ) && src.contains("process::command(program)")
             && src.contains("const GH: &str = \"gh\";")
+            && src.contains("const GLAB: &str = \"glab\";")
     );
     assert_eq!(src.matches("process::output(").count(), 1);
     for banned in [

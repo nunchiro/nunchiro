@@ -542,7 +542,8 @@ pub fn pushed(dir: &Path) -> Option<Pushed> {
             .map(|o| String::from_utf8_lossy(&o).trim().to_string())
             .filter(|s| !s.is_empty())
     };
-    let local = git(&["symbolic-ref", "--quiet", "--short", "HEAD"])?;
+    let head = git(&["symbolic-ref", "--quiet", "HEAD"])?;
+    let local = head.strip_prefix("refs/heads/")?;
     let remote = git(&["config", "--get", &format!("branch.{local}.remote")])?;
     let merge = git(&["config", "--get", &format!("branch.{local}.merge")])?;
     let branch = merge.strip_prefix("refs/heads/")?.to_string();
@@ -552,10 +553,12 @@ pub fn pushed(dir: &Path) -> Option<Pushed> {
     let default = git(&[
         "symbolic-ref",
         "--quiet",
-        "--short",
         &format!("refs/remotes/{remote}/HEAD"),
     ])
-    .and_then(|d| d.strip_prefix(&format!("{remote}/")).map(String::from));
+    .and_then(|d| {
+        d.strip_prefix(&format!("refs/remotes/{remote}/"))
+            .map(String::from)
+    });
     let is_default = match default {
         Some(d) => d == branch || d == local,
         // No remote HEAD recorded: the usual default names count as default.
@@ -726,7 +729,9 @@ fn known(url: &str, found: bool) -> Result<(), String> {
 /// The window's `pr_view`, `pr_list`, `pr_merge` and `pr_branch` (window only, see `sessions.rs`); runs `gh`, so off the frame loop.
 pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
     match request {
-        Request::PrView { url } if issues::issue_url(&url).is_some() => {
+        Request::PrView { url }
+            if issues::issue_url(&url).is_some() || issues::gitlab_issue_url(&url).is_some() =>
+        {
             on(registry)?;
             let projects: Vec<PathBuf> = lock(registry)?
                 .known_projects()
@@ -739,7 +744,12 @@ pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
         }
         Request::PrList { issues: true } => {
             on(registry)?;
-            let (issues, hint) = issues::list();
+            let projects: Vec<PathBuf> = lock(registry)?
+                .known_projects()
+                .into_iter()
+                .map(PathBuf::from)
+                .collect();
+            let (issues, hint) = issues::list(&projects);
             Ok(Reply::IssueList { issues, hint })
         }
         Request::PrView { url } => {

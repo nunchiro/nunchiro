@@ -1,6 +1,6 @@
 // Theme page (needs 55; ticket V1A-34): pick a theme in the app, the window and open terminals recolour at once.
 import type { Page } from '@playwright/test';
-import { expect, openWindow, test } from './fixtures';
+import { DIST, expect, openWindow, test } from './fixtures';
 import { card, harness, menu } from './theme-harness';
 
 const token = (app: Page, name: string) => app.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
@@ -146,7 +146,7 @@ test('imported themes: none shows the catalog and no error; a pasted theme is ke
 test('catalog licences: each theme author\'s notice ships in the built chunk and shows in the Theme credits', async ({ app, core }) => {
   // The built lazy chunk keeps the notices (not tree-shaken away).
   const fs = await import('node:fs');
-  const dir = new URL('../dist/assets/', import.meta.url);
+  const dir = new URL(`file://${DIST}/assets/`);
   const chunk = fs.readdirSync(dir).find((f) => f.startsWith('catalog.gen-'));
   expect(chunk).toBeTruthy();
   expect(fs.readFileSync(new URL(chunk!, dir), 'utf8')).toContain('Copyright (c) 2021 Catppuccin');

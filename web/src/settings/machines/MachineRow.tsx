@@ -8,7 +8,7 @@ import { StrokeIcon } from '../shell/NavIcon';
 import { Seg } from '../shell/Row';
 import { ErrorDetails } from '../../errors';
 import { copyText } from '../../terminal/clipboard';
-import { MachineFolders } from './MachineFolders';
+import { MachineFolders, plainPath } from './MachineFolders';
 export type T = (key: Key, args?: Record<string, string | number>) => string;
 export type Channel = { state: string; since_ms: number; remote_version?: string; remote_protocol?: number; local_protocol: number; error?: string; latency_ms?: number };
 // Only a live connection has current remote facts; after a drop the version is what was last seen.
@@ -48,7 +48,8 @@ export const notFound = (error?: string) => !!error && /exit status: 127\b|not f
 /** Each machine's access ceiling, in T3 Code's words; a row from an older core has none and reads as the default. */
 export const ACCESS = ['approval-required', 'auto-accept-edits', 'auto', 'full-access'] as const;
 export type Access = (typeof ACCESS)[number];
-export const accessOf = (m: { access?: Access }): Access => m.access ?? 'approval-required';
+// Fail closed, as the core reads a broken value: anything that is not a known level is Approval required.
+export const accessOf = (m: { access?: string }): Access => (ACCESS.includes(m.access as Access) ? (m.access as Access) : 'approval-required');
 export function AccessPill({ t, access }: { t: T; access: Access }) {
   return <span className="machine-access" data-access={access}><StrokeIcon name={access === 'full-access' ? 'alert' : 'shield'} size={12} />{t(`machinesAccess.level.${access}`)}</span>;
 }
@@ -82,7 +83,7 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, projects, s
   // Bound folders first; "Type a folder…" (the empty value) shows today's typed field.
   const startOn = () => {
     const f = folder.trim();
-    if (!f.startsWith('/') || f.length < 2) return setFolderBad(true);
+    if (!plainPath(f)) return setFolderBad(true);
     acts.start(m.machine, f);
   };
   const pick = (v: Access) => (v === 'full-access' ? setAsking(true) : (setAsking(false), void acts.set(m.machine, { access: v })));

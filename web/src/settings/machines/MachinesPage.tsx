@@ -78,6 +78,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
       await core.request({ op: 'forget_machine', alias: removing });
       setRows((r) => r?.filter((m) => m.machine !== removing) ?? null);
       setExpanded((x) => x.filter((a) => a !== removing));
+      setSetFailed(({ [removing!]: _, ...rest }) => rest);
       setRemoving(null);
     } catch (e) { fail(e as Error); }
     finally { setBusy(false); }

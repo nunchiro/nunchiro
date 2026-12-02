@@ -350,6 +350,50 @@ pub(crate) fn capped_choice(access: MachineAccess, stored: PermissionChoice) -> 
     }
 }
 
+/// A capped machine's Codex start: besides `codex_stated`, any flag that sets the approvals or the sandbox some other
+/// way. Attached short forms (`-anever`, `-sdanger-full-access`), a profile (it may carry its own policy) and a config
+/// override that names a permission key at all, whatever its value: past the cap, `on-request` is no safer a value to
+/// let through than `never`.
+fn codex_capped_stated(user: &[String]) -> bool {
+    let attached = |a: &str, short: &str| a.len() > 2 && a.starts_with(short);
+    codex_stated(user)
+        || ["--yolo", "--full-auto", "--profile", "-p"]
+            .iter()
+            .any(|flag| names(user, flag))
+        || user.iter().enumerate().any(|(i, a)| match a.as_str() {
+            "-c" | "--config" => user.get(i + 1).is_some_and(|kv| names_permission_key(kv)),
+            a => {
+                attached(a, "-a")
+                    || attached(a, "-s")
+                    || attached(a, "-p")
+                    || a.strip_prefix("--config=")
+                        .or_else(|| {
+                            a.strip_prefix("-c")
+                                .map(|v| v.strip_prefix('=').unwrap_or(v))
+                        })
+                        .is_some_and(names_permission_key)
+            }
+        })
+}
+const CODEX_PERMISSION_KEYS: [&str; 3] = ["approval_policy", "sandbox_mode", "approvals_reviewer"];
+/// One `-c key=value` override names a Codex permission key, read as Codex reads it (as `bypass_override` in
+/// sessions/launch.rs): the whole override as TOML (dotted, quoted or escaped keys, inline tables), the key alone as
+/// TOML (a bare value such as `never` is no TOML), else the key's last dotted part as plain text.
+fn names_permission_key(kv: &str) -> bool {
+    fn in_table(table: &toml::Table) -> bool {
+        table.iter().any(|(k, v)| {
+            CODEX_PERMISSION_KEYS.contains(&k.as_str())
+                || matches!(v, toml::Value::Table(t) if in_table(t))
+        })
+    }
+    let key = kv.split_once('=').map_or(kv, |(k, _)| k);
+    let last = key.rsplit('.').next().unwrap_or_default();
+    [kv.to_string(), format!("{key} = true")]
+        .iter()
+        .any(|line| line.parse::<toml::Table>().is_ok_and(|t| in_table(&t)))
+        || CODEX_PERMISSION_KEYS.contains(&last.trim().trim_matches(['"', '\'']))
+}
+
 /// A start on a machine capped below Full access: the capped choice's arguments with Skip permissions out of Claude's
 /// mode cycle, and never a skip or bypass flag. Start or approved arguments (`user`) that state a permission are
 /// refused: they would decide past the cap. Shell and ACP get nothing, as their own settings decide.
@@ -361,15 +405,20 @@ pub(crate) fn capped_args(
     limits: ClaudeLimits,
 ) -> Result<Vec<String>, String> {
     let stated = match kind {
+        // `--settings` and `--setting-sources` can set `permissions.defaultMode`; an allow list pre-approves tools.
         AgentKind::Claude => [
             START_IN_SKIP,
             ALLOW_SKIP,
             "--permission-mode",
             "--permission-prompt-tool",
+            "--settings",
+            "--setting-sources",
+            "--allowedTools",
+            "--allowed-tools",
         ]
         .iter()
         .any(|flag| names(user, flag)),
-        AgentKind::Codex => codex_stated(user),
+        AgentKind::Codex => codex_capped_stated(user),
         AgentKind::Shell | AgentKind::Acp => return Ok(vec![]),
     };
     if stated {
@@ -533,6 +582,89 @@ mod tests {
             capped_choice(MachineAccess::FullAccess, FullAccess),
             PermissionChoice::Auto
         );
+    }
+    #[test]
+    fn capped_machine_refuses_every_other_way_to_set_the_permission() {
+        let refused = |kind, form: &[&str]| {
+            let form = s(form);
+            let other = s(&["--model", "x"]);
+            // Start arguments, and approved arguments (which come first in `user`).
+            [
+                [&form[..], &other[..]].concat(),
+                [&other[..], &form[..]].concat(),
+            ]
+            .iter()
+            .all(|user| {
+                capped_args(
+                    kind,
+                    MachineAccess::Auto,
+                    PermissionChoice::FullAccess,
+                    user,
+                    ClaudeLimits::default(),
+                )
+                .is_err_and(|e| e.contains("capped below Full access"))
+            })
+        };
+        for form in [
+            &["--settings", "/tmp/s.json"][..],
+            &["--settings=/tmp/s.json"],
+            &["--setting-sources", "user"],
+            &["--setting-sources=user,project"],
+            &["--allowedTools", "Bash"],
+            &["--allowedTools=Bash"],
+            &["--allowed-tools", "Bash"],
+            &["--allowed-tools=Bash"],
+        ] {
+            assert!(refused(AgentKind::Claude, form), "{form:?}");
+        }
+        for form in [
+            &["--yolo"][..],
+            &["--full-auto"],
+            &["-anever"],
+            &["-a=never"],
+            &["-aon-request"],
+            &["-sdanger-full-access"],
+            &["-s=workspace-write"],
+            &["-p", "open"],
+            &["-popen"],
+            &["-p=open"],
+            &["--profile", "open"],
+            &["--profile=open"],
+            &["-c", "approval_policy=never"],
+            &["-c", "approval_policy=on-request"],
+            &["-c", "sandbox_mode=danger-full-access"],
+            &["-c", "approvals_reviewer=agent"],
+            &["--config", "approval_policy=never"],
+            &["--config=sandbox_mode=danger-full-access"],
+            &["-capproval_policy=never"],
+            &["-c=approval_policy=never"],
+            &["-c", "profiles.open.approval_policy=never"],
+            &[
+                "-c",
+                "profiles={open={sandbox_mode=\"danger-full-access\"}}",
+            ],
+            &["-c", "\"approval\\u005fpolicy\"=never"],
+            &["-c", "'sandbox_mode'=x"],
+        ] {
+            assert!(refused(AgentKind::Codex, form), "{form:?}");
+        }
+        // Flags that set no permission still start, capped.
+        for (kind, user) in [
+            (AgentKind::Claude, s(&["--model", "x", "--add-dir", "/a"])),
+            (
+                AgentKind::Codex,
+                s(&["-m", "x", "-c", "model_reasoning_effort=high", "--search"]),
+            ),
+        ] {
+            let args = capped_args(
+                kind,
+                MachineAccess::Auto,
+                PermissionChoice::FullAccess,
+                &user,
+                ClaudeLimits::default(),
+            );
+            assert!(args.is_ok(), "{kind:?}: {args:?}");
+        }
     }
     #[test]
     fn machine_ceiling_never_widens_a_stricter_stored_choice() {

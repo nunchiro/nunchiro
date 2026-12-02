@@ -36,6 +36,7 @@ import { AGENTS_OFF, agentOff, leadAgent } from './settings/agents/newDefaults';
 import { likeNew } from './likeNew';
 import './tree/newtab.css';
 import './search/search.css'; // Q7 point 1: the place choice is the Search scope toggle (.sscopes)
+import { accessOf } from './settings/machines/MachineRow';
 
 /** Any widget asks the window for these (AGENTS and the tree are rendered outside App's props). */
 export const NEW_EVENT = 'nunchiro:session.new';
@@ -522,7 +523,7 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
             <option value="">{t('machinesAccess.thisMac')}</option>
             {on && !hosts.some((h) => h.machine === on) && <option value={on}>{on}</option>}
             {hosts.map((h) => {
-              const level = t(`machinesAccess.level.${h.access ?? 'approval-required'}`);
+              const level = t(`machinesAccess.level.${accessOf(h)}`);
               const up = h.channel?.state === 'up';
               return (
                 <option key={h.machine} value={h.machine} disabled={!up && h.machine !== on}>

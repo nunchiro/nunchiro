@@ -396,14 +396,17 @@ impl Sessions {
                     .find(|s| s.pending.iter().any(|i| &i.id == item))
                     .map(|s| {
                         let decision = s.pending.iter().find(|i| &i.id == item).unwrap();
+                        // As the forwarded caller's `permission_answers` below: off below Full access.
                         crate::grants::check_answer(
                             decision,
                             answer,
-                            self.settings
-                                .permission_answers
-                                .get(&caller.project)
-                                .copied()
-                                .unwrap_or(false),
+                            access == crate::machines::MachineAccess::FullAccess
+                                && self
+                                    .settings
+                                    .permission_answers
+                                    .get(&caller.project)
+                                    .copied()
+                                    .unwrap_or(false),
                         )
                         .map(|()| s.id.as_str())
                     })

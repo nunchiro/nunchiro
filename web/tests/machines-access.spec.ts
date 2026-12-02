@@ -42,9 +42,11 @@ test('full_access_asks_once_in_the_row', async ({ app }) => {
 });
 
 test('missing_access_reads_approval_required', async ({ app }) => {
-  await mockMachines(app, [row('studio', 'down')]);
+  await mockMachines(app, [row('studio', 'down'), row('odd', 'down', { access: 'everything' })]);
   await openPage(app, 'SSH machines');
   await expect(card(app, 'studio').locator('.machine-row .machine-access')).toHaveText('Approval required');
+  // A value that is no known level fails closed, as the core reads it.
+  await expect(card(app, 'odd').locator('.machine-row .machine-access')).toHaveText('Approval required');
   await expect(card(app, 'studio').locator('.machine-row')).toContainText('Folders: 0');
   await card(app, 'studio').locator('.machine-row').click();
   await expect(level('studio', app).getByRole('radio', { name: 'Approval required', exact: true })).toBeChecked();

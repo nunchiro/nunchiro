@@ -1,0 +1,3 @@
+{
+ "task {}'s review names {} commits for {} worktrees: nothing was judged; have it reviewed again": "agent: only a coordinator's `nunchiro task ask-merge` into main with no card gets it; the window sends no merge"
+}

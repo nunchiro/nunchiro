@@ -48,6 +48,8 @@ declare module '../index' {
     'notes.merge.why': true;
     'notes.merge.whyPh': true;
     'notes.merge.nothingSaved': true;
+    'notes.merge.noJudge': true;
+    'notes.merge.hostGone': true;
     'notes.merge.onCard': true;
   }
 }
@@ -100,6 +102,8 @@ export const en = {
   "notes.merge.why": "Why not yet (optional)",
   "notes.merge.whyPh": "Why not yet? (optional, Enter sends)",
   "notes.merge.nothingSaved": "Nothing is saved from a branch you drop",
+  "notes.merge.noJudge": "\"Into main: ask me\" is off, but no test command is set for this place, so this merge still asks you. Set one in Settings > Team > How this place works (Judge).", // English only until the translation pass
+  "notes.merge.hostGone": "\"Into main: ask me\" is off, but this project's remote on a host is gone, so this merge asks you: its way into main was a pull request.", // English only until the translation pass
   "notes.merge.onCard": "Merge from its card in Decisions",
 };
 

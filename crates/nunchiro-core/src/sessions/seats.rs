@@ -859,12 +859,14 @@ impl Sessions {
             ),
         }
     }
-    /// Ticket 990 slice h: the merge card for the owner, from the lead's seat.
+    /// Ticket 990 slice h: the merge card for the owner, from the lead's seat. `reason`: why the card is asked though
+    /// the user's rules ask for none into main (`OwnerAsk::Merge`).
     pub(crate) fn ask_merge(
         &mut self,
         session: &str,
         task: &crate::ledger::Task,
         revision: &str,
+        reason: Option<&str>,
     ) -> Result<String, String> {
         let id = self.queue.ask_owner(
             session,
@@ -874,6 +876,7 @@ impl Sessions {
                 place: task.place.clone(),
                 revision: revision.into(),
                 learned: task.learned.clone(),
+                reason: reason.map(Into::into),
             },
         )?;
         // Look 11-17 v5 item 8: the task's board cards wait with the card, in the needs-decision column.
@@ -884,6 +887,23 @@ impl Sessions {
             );
         }
         Ok(id)
+    }
+    /// The user's rules granted the route with no card: a merge card that was asked only for a reason that held then
+    /// (no judge, the host gone) goes, since its words would no longer be true. A card the rule itself asked for stays.
+    pub(crate) fn retire_reasoned_merge_card(
+        &mut self,
+        task: &crate::ledger::Task,
+    ) -> Result<(), String> {
+        let reasoned = |i: &queue::Decision| matches!(&i.owner, Some(queue::OwnerAsk::Merge { task: t, reason: Some(_), .. }) if *t == task.id);
+        if !self.queue.owner_items().iter().any(reasoned) {
+            return Ok(());
+        }
+        self.queue.answer_owner(reasoned)?;
+        // Its board cards leave the needs-decision column with it.
+        if let Err(e) = crate::board::park_task(&self.home, task, false) {
+            eprintln!("board: task {} cards not moved back: {e}", task.id);
+        }
+        Ok(())
     }
     /// A closed task has no merge card: a task the user dropped kept its card, and a yes there would have kept
     /// lessons of a dropped branch (real look 11-17).

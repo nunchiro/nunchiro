@@ -53,7 +53,7 @@ mod persist;
 mod program;
 mod read;
 mod refresh;
-mod schedules;
+pub(crate) mod schedules; // `shown_as_stored`: one hidden-character check for every agent-written text of an owner card
 mod screen;
 mod seats;
 mod send;

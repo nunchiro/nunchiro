@@ -1325,23 +1325,294 @@ fn task_work_merges_by_the_users_two_merge_rules() {
     let _ = std::fs::remove_dir_all(home);
 }
 
-/// A place whose judge is none runs nothing; the default judge is the project's own test command.
+/// A remote that is a folder on this Mac (a path or a `file://` URL) is no pull-request host; anything git reaches
+/// over a network is one, also when only its push URL or an `insteadOf` rewrite leads there. Unsure counts as a host.
+#[test]
+fn a_remote_that_is_a_local_path_is_no_pull_request_host() {
+    for url in [
+        "/tmp/bare.git",
+        "../bare.git",
+        "bare",
+        "./a:b",
+        "/tmp/a://b",
+        "file:///tmp/bare.git",
+        "file://localhost/tmp/bare.git",
+    ] {
+        assert!(super::remotes::local_url(url), "{url}");
+    }
+    for url in [
+        "git@github.com:o/r.git",
+        "host:path",
+        "https://github.com/o/r",
+        "http://localhost/r",
+        "ssh://git@host/o/r",
+        "git://host/r",
+        "ext::sh -c x",
+        "FILE:///tmp/x",
+        "",
+    ] {
+        assert!(!super::remotes::local_url(url), "{url}");
+    }
+    // As git reads a checkout.
+    let home = home("remote-kind");
+    let repo = home.join("repo");
+    let bare = home.join("bare.git");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["init", "-q", "--bare", bare.to_str().unwrap()]);
+    use ops::Remotes;
+    assert_eq!(ops::remotes(&repo), Remotes::None);
+    git(&["remote", "add", "origin", bare.to_str().unwrap()]);
+    assert_eq!(ops::remotes(&repo), Remotes::Local);
+    git(&[
+        "remote",
+        "add",
+        "mirror",
+        &format!("file://{}", bare.display()),
+    ]);
+    assert_eq!(ops::remotes(&repo), Remotes::Local);
+    // A path that git rewrites to a host is a host.
+    git(&["config", "url.git@github.com:.insteadOf", "/gh/"]);
+    git(&["remote", "add", "hub", "/gh/o/r.git"]);
+    assert_eq!(ops::remotes(&repo), Remotes::Hosted);
+    git(&["remote", "remove", "hub"]);
+    assert_eq!(ops::remotes(&repo), Remotes::Local);
+    // A push URL on a host: a push would leave this Mac.
+    git(&[
+        "remote",
+        "set-url",
+        "--push",
+        "origin",
+        "git@github.com:o/r.git",
+    ]);
+    assert_eq!(ops::remotes(&repo), Remotes::Hosted);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// What the coordinator is told with "Into main: ask me" off: no card only behind a judge, and no push where the
+/// remote is a folder on this Mac.
+#[test]
+fn the_rule_sentences_say_when_main_still_asks() {
+    let home = home("rule-sentences");
+    let tree = home.join("tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    let off = Place {
+        ask_main: false,
+        ..Place::default()
+    };
+    let none = ops::rule_sentences(&off, &tree);
+    assert!(
+        none.contains(
+            "Merging into main asks the user while no test command is set for this place"
+        ) && !none.contains("needs no card"),
+        "{none}"
+    );
+    let judged = Place {
+        judge: Some("true".into()),
+        ..off
+    };
+    let set = ops::rule_sentences(&judged, &tree);
+    assert!(
+        set.contains("Merging into main needs no card")
+            && set.contains("a folder on this Mac")
+            && set.contains("never push"),
+        "{set}"
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// What the remotes' own URLs do not show fails closed: a branch or a push default that names a URL instead of a
+/// remote, and a remote with a foreign helper (`vcs`), each count as a host.
+#[test]
+fn a_remote_named_only_in_other_config_counts_as_a_host() {
+    let home = home("remote-config");
+    let repo = home.join("repo");
+    let bare = home.join("bare.git");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["init", "-q", "--bare", bare.to_str().unwrap()]);
+    git(&["remote", "add", "origin", bare.to_str().unwrap()]);
+    use ops::Remotes;
+    // A branch that follows a remote by its name, or the repository itself, changes nothing.
+    git(&["config", "branch.main.remote", "origin"]);
+    git(&["config", "branch.side.remote", "."]);
+    assert_eq!(ops::remotes(&repo), Remotes::Local);
+    for (key, value) in [
+        ("branch.main.remote", "https://example.com/o/r.git"),
+        // Unsure counts as a host: a path here is no remote's name.
+        ("branch.main.pushRemote", bare.to_str().unwrap()),
+        ("remote.pushDefault", "git@github.com:o/r.git"),
+        ("remote.origin.vcs", "hg"),
+    ] {
+        git(&["config", key, value]);
+        assert_eq!(ops::remotes(&repo), Remotes::Hosted, "{key}");
+        git(&["config", "--unset", key]);
+        assert_eq!(ops::remotes(&repo), Remotes::Local, "{key} taken back");
+    }
+    // A plain name that is no remote here reaches nothing.
+    git(&["config", "remote.pushDefault", "upstream"]);
+    assert_eq!(ops::remotes(&repo), Remotes::Local);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// The default judge is read from the branch being merged into (the checked-out default branch), never from a branch a
+/// session can point a name at: a forged `origin/HEAD`, or a new branch called `main` beside the real default branch,
+/// leaves a task's own manifest out.
+#[test]
+fn the_default_judge_is_read_from_the_checked_out_default_branch() {
+    let home = home("judge-branch");
+    let tree = home.join("tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&tree)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    let found = || ops::judge_of(&Place::default(), &tree);
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    // The task's own commit brings the manifests.
+    git(&["checkout", "-q", "-b", "lane-tax"]);
+    std::fs::write(tree.join("Cargo.toml"), "").unwrap();
+    std::fs::write(
+        tree.join("package.json"),
+        "{\"scripts\":{\"test\":\"true\"}}",
+    )
+    .unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "manifests"]);
+    git(&["checkout", "-q", "main"]);
+    assert_eq!(found(), None);
+    // A session writes origin/HEAD (no remote is needed for that).
+    git(&["update-ref", "refs/remotes/origin/lane-tax", "lane-tax"]);
+    git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/lane-tax",
+    ]);
+    assert_eq!(found(), None, "a forged origin/HEAD");
+    git(&["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
+    git(&["update-ref", "-d", "refs/remotes/origin/lane-tax"]);
+    // The default branch is master; a session makes a branch called main at the task's commit.
+    git(&["branch", "-q", "-m", "main", "master"]);
+    git(&["branch", "-q", "main", "lane-tax"]);
+    assert_eq!(found(), None, "a branch named main beside master");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// The judge runs only at the commit the review named: a worktree that stands on another commit, clean and passing,
+/// is refused before anything runs there.
+#[test]
+fn the_judge_runs_only_at_the_reviewed_commit() {
+    let home = home("judge-commit");
+    let (core, tree) = (home.join("core"), home.join("tree"));
+    std::fs::create_dir_all(&core).unwrap();
+    std::fs::create_dir_all(&tree).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&tree)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "reviewed"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "swapped in"]);
+    let (reviewed, other) = (git(&["rev-parse", "HEAD~1"]), git(&["rev-parse", "HEAD"]));
+    let (mut task, _) = Ledger::open(&core)
+        .make(&tree, None, "tax", &[], false, 1)
+        .unwrap();
+    task.worktrees = vec![tree.clone()];
+    // The worktree stands on the other commit; the review named the first.
+    let ran = tree.join("ran");
+    let no = ops::judge_task(&core, &task, "touch ran", &reviewed);
+    assert!(no.is_err(), "{no:?}");
+    assert!(!ran.exists(), "the judge ran on a commit no review named");
+    // A review that names another number of commits than the task has worktrees judges nothing.
+    let no = ops::judge_task(&core, &task, "touch ran", &format!("{reviewed} {other}"));
+    assert!(no.is_err_and(|e| e.contains("nothing was judged")));
+    assert!(!ran.exists());
+    // At the reviewed commit it runs.
+    ops::judge_task(&core, &task, "true", &other).unwrap();
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// A place whose judge is none runs nothing; the default judge is the project's own test command, read from the
+/// manifests committed on the default branch: a file that is only in the working tree, or only on another branch
+/// (a task's own commit), names no judge.
 #[test]
 fn the_judge_of_a_place() {
     let home = home("judge-of");
     let tree = home.join("tree");
     std::fs::create_dir_all(&tree).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&tree)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "first"]);
     let none = Place {
         judge: Some(String::new()),
         ..Place::default()
     };
+    let found = || ops::judge_of(&Place::default(), &tree);
     assert_eq!(ops::judge_of(&none, &tree), None);
-    assert_eq!(ops::judge_of(&Place::default(), &tree), None);
+    assert_eq!(found(), None);
+    // Only in the working tree: an agent can write it.
     std::fs::write(tree.join("Cargo.toml"), "").unwrap();
-    assert_eq!(
-        ops::judge_of(&Place::default(), &tree).as_deref(),
-        Some("cargo test")
-    );
+    assert_eq!(found(), None, "an untracked manifest");
+    git(&["add", "Cargo.toml"]);
+    assert_eq!(found(), None, "a staged manifest");
+    // Committed on another branch, the checkout on it: still not the default branch.
+    git(&["checkout", "-q", "-b", "lane"]);
+    git(&["commit", "-q", "-m", "manifest"]);
+    assert_eq!(found(), None, "a task's own commit");
+    // On the default branch it counts, whatever is checked out.
+    git(&["checkout", "-q", "main"]);
+    git(&["merge", "-q", "--ff-only", "lane"]);
+    assert_eq!(found().as_deref(), Some("cargo test"));
+    git(&["checkout", "-q", "lane"]);
+    std::fs::remove_file(tree.join("Cargo.toml")).unwrap();
+    assert_eq!(found().as_deref(), Some("cargo test"));
+    // A package.json with a test script, with npm, or pnpm when its lock is committed too.
+    git(&["checkout", "-q", "-f", "main"]);
+    std::fs::write(tree.join("package.json"), "{\"scripts\":{\"test\":\"x\"}}").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "node"]);
+    assert_eq!(found().as_deref(), Some("npm test && cargo test"));
+    std::fs::write(tree.join("pnpm-lock.yaml"), "").unwrap();
+    assert_eq!(found().as_deref(), Some("npm test && cargo test"));
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "pnpm"]);
+    assert_eq!(found().as_deref(), Some("pnpm test && cargo test"));
     let _ = std::fs::remove_dir_all(home);
 }
 

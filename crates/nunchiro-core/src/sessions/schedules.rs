@@ -9,9 +9,22 @@ pub(super) fn trigger_from_a_lead() -> Response {
     Err("a trigger is proposed from a project lead's session; the user adds one with `nunchiro trigger add`".into())
 }
 /// A proposed task is stored as the card shows it: hidden characters (they hide or reorder what the user reads, or
-/// carry text a model reads) are refused, not dropped.
-fn shown_as_stored(task: &str) -> Result<(), String> {
-    if task.chars().any(crate::board::rights::hidden) {
+/// carry text a model reads) are refused, not dropped. The one check for every text an agent puts on an owner card
+/// whose yes then stores or sends it (a goal, an open loop, a lesson, a roadmap, a design question).
+pub(crate) fn shown_as_stored(task: &str) -> Result<(), String> {
+    // An allow list on top of the shared hidden set: a character must draw (`delivery::shown`) or be a line break,
+    // a tab or U+FE0F (an emoji's own selector). Other variation selectors, fillers and controls draw nothing, and a
+    // model reads them.
+    // U+FE0F only directly after a character that draws: a run of them, or one at the start, draws nothing.
+    let mut prev = '\n';
+    let unseen = |c: char| {
+        let ok = crate::delivery::shown(c)
+            || matches!(c, '\n' | '\t')
+            || (c == '\u{FE0F}' && crate::delivery::shown(prev));
+        prev = c;
+        crate::board::rights::hidden(c) || !ok
+    };
+    if task.chars().any(unseen) {
         return Err(
             "the task has hidden characters the card would not show; write it in plain text".into(),
         );

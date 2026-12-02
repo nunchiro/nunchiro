@@ -2792,6 +2792,55 @@ fn removing_the_entry_removes_the_runtime_keeps_the_profile_and_is_refused_while
 }
 
 #[test]
+fn removing_antigravity_keeps_runtime_while_another_entry_uses_it() {
+    let (zip, hash, server_len, harness_len) = fake_runtime_zip();
+    let zip_len = zip.len();
+    let origin = rt_serve(move |stream| {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            zip.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&zip);
+    });
+    let cfg = rt_test_env(&origin, &hash, zip_len, server_len, harness_len);
+    let core = Core::with_env("agy-shr", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
+    core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
+    rt_wait_row(&core, "installed", |r| {
+        r["run"].is_null() && r["installed"] == "1.4.1"
+    });
+    let agy_cmd = acp_row(&core, AGY)["command"].as_str().unwrap().to_string();
+    let rt_dir = core.home.join("providers/antigravity/runtime");
+    assert!(rt_dir.exists());
+
+    // Add a second ACP entry pointing into the same managed runtime directory.
+    core.ok(json!({
+        "op": "acp_agent_add",
+        "entry": {"name": "agy_copy", "command": agy_cmd, "args": [], "env": []}
+    }));
+
+    // Removing antigravity must NOT delete the runtime while agy_copy still points inside it.
+    core.ok(json!({
+        "op": "acp_agent_add",
+        "entry": {"name": AGY, "command": "", "args": [], "env": []}
+    }));
+    assert!(
+        rt_dir.exists(),
+        "runtime must stay while another entry still references it"
+    );
+
+    // Removing the last remaining entry pointing into the runtime cleans it up.
+    core.ok(json!({
+        "op": "acp_agent_add",
+        "entry": {"name": "agy_copy", "command": "", "args": [], "env": []}
+    }));
+    assert!(
+        !rt_dir.exists(),
+        "runtime must be deleted once no entry references it"
+    );
+}
+
+#[test]
 fn sign_in_stores_the_models_and_thinking_levels() {
     let core = Core::new("sg-mod", "");
     approved_signin(&core, "sg", &["methods:agent", "models"]);

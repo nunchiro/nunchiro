@@ -685,7 +685,111 @@ fn a_failed_second_write_reuses_the_published_runtime_on_retry() {
     assert_eq!(entries[0].name, antigravity::NAME);
     assert_eq!(
         entries[0].command,
-        target.join(SERVER_NAME).display().to_string()
+        fs::canonicalize(&target)
+            .unwrap()
+            .join(SERVER_NAME)
+            .display()
+            .to_string()
     );
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_damaged_runtime_can_be_reinstalled_without_revoking_approval() {
+    let (zip, server, harness) = valid_pair();
+    let zip_c = zip.clone();
+    let (origin, _) = serve_once(move |_, stream| send_200(stream, &zip_c));
+    let home = temp_home("repair");
+    let asset = Asset {
+        origin,
+        path: "rt.zip".into(),
+        sha256: sha256_hex(&zip),
+        archive_bytes: zip.len() as u64,
+        server_bytes: server.len() as u64,
+        harness_bytes: harness.len() as u64,
+    };
+    let hooks = TestHooks::default();
+    assert_eq!(
+        install_with(&home, Some(asset.clone()), Options::default(), &hooks),
+        Outcome::Installed
+    );
+
+    // Approve the installed antigravity entry (as the owner does in the approval sheet).
+    let view = crate::approval::agent_status(&home, antigravity::NAME).unwrap();
+    let granted = crate::approval::grant_agent(&home, antigravity::NAME, &view.hash).unwrap();
+    assert_eq!(granted.state, crate::approval::State::Approved);
+
+    // Damage a file inside runtime/<sha256>/: start must refuse and tell the owner to reinstall.
+    let target = runtime_root(&home).join(&asset.sha256);
+    let server_path = target.join(SERVER_NAME);
+    let cmd = server_path.display().to_string();
+    fs::write(&server_path, b"corrupted").unwrap();
+    assert_eq!(
+        verify_command(&home, &cmd).unwrap_err(),
+        "reinstall the Antigravity runtime"
+    );
+
+    // Reinstalling replaces the damaged folder via staging, restores validity, and keeps approval.
+    assert_eq!(
+        install_with(&home, Some(asset.clone()), Options::default(), &hooks),
+        Outcome::Installed
+    );
+    assert!(verify_command(&home, &cmd).is_ok());
+    assert_eq!(fs::read(&server_path).unwrap(), server);
+    assert_eq!(
+        crate::approval::agent_status(&home, antigravity::NAME)
+            .unwrap()
+            .state,
+        crate::approval::State::Approved
+    );
+    let staging_left = fs::read_dir(runtime_root(&home))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .any(|e| e.file_name().to_string_lossy().starts_with(".install-"));
+    assert!(!staging_left, "staging folder must be cleaned up");
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn installed_info_canonicalizes_symlinked_home() {
+    let (zip, server, harness) = valid_pair();
+    let zip_c = zip.clone();
+    let (origin, _) = serve_once(move |_, stream| send_200(stream, &zip_c));
+    let home = temp_home("canon-home");
+    let link = home.with_file_name(format!(
+        "{}-link",
+        home.file_name().unwrap().to_string_lossy()
+    ));
+    let _ = fs::remove_file(&link);
+    std::os::unix::fs::symlink(&home, &link).unwrap();
+    let asset = Asset {
+        origin,
+        path: "rt.zip".into(),
+        sha256: sha256_hex(&zip),
+        archive_bytes: zip.len() as u64,
+        server_bytes: server.len() as u64,
+        harness_bytes: harness.len() as u64,
+    };
+    let hooks = TestHooks::default();
+    assert_eq!(
+        install_with(&link, Some(asset.clone()), Options::default(), &hooks),
+        Outcome::Installed
+    );
+    let entries = config::load(&home).unwrap();
+    let expected = fs::canonicalize(&home)
+        .unwrap()
+        .join("providers")
+        .join(antigravity::NAME)
+        .join("runtime")
+        .join(&asset.sha256)
+        .join(SERVER_NAME)
+        .display()
+        .to_string();
+    assert_eq!(entries[0].command, expected);
+    assert_eq!(
+        installed_info_for(&link, Some(&asset)),
+        Some((expected, VERSION.into()))
+    );
+    let _ = fs::remove_file(&link);
     let _ = fs::remove_dir_all(&home);
 }

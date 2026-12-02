@@ -158,9 +158,14 @@ pub(crate) fn runtime_root(home: &Path) -> PathBuf {
 
 /// The installed managed runtime's `.par` path and version when the pinned release is valid on disk.
 pub(crate) fn installed_info(home: &Path) -> Option<(String, String)> {
-    let asset = current_asset()?;
-    let dir = runtime_root(home).join(&asset.sha256);
-    let record = validate_dir(&dir, Some(&asset)).ok()?;
+    installed_info_for(home, current_asset().as_ref())
+}
+
+fn installed_info_for(home: &Path, asset: Option<&Asset>) -> Option<(String, String)> {
+    let asset = asset?;
+    let canon = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let dir = runtime_root(&canon).join(&asset.sha256);
+    let record = validate_dir(&dir, Some(asset)).ok()?;
     Some((dir.join(SERVER_NAME).display().to_string(), record.version))
 }
 
@@ -351,7 +356,7 @@ impl Drop for Staging {
 }
 
 fn ensure_runtime_dirs(home: &Path) -> Result<PathBuf, String> {
-    let mut dir = home.to_path_buf();
+    let mut dir = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
     for part in ["providers", antigravity::NAME, "runtime"] {
         dir.push(part);
         store::private_dir(&dir)?;
@@ -437,7 +442,7 @@ pub(crate) fn install_with(
         Outcome::Installed => {}
         other => return other,
     }
-    match publish_and_activate(home, &root, &extract_dir, &asset) {
+    match publish_and_activate(home, &root, &staging_dir, &extract_dir, &asset) {
         Ok(()) => Outcome::Installed,
         Err(e) => Outcome::Failed(e),
     }
@@ -754,8 +759,8 @@ fn verify_runtime(home: &Path, dir: &Path, cap: Duration, hooks: &dyn Hooks) -> 
     let record = signin::record(home, run.pid());
     hooks.set_group(Some(run.pid()));
     let result = verify_handshake(&mut run, cap, hooks);
-    drop(run);
     hooks.set_group(None);
+    drop(run);
     if let Some(rec) = record {
         rec.remove();
     }
@@ -806,9 +811,38 @@ fn valid_init_reply(msg: &Value) -> bool {
             .any(|m| m.id == antigravity::OAUTH)
 }
 
+fn publish_dir(
+    staging_dir: &Path,
+    extract_dir: &Path,
+    target: &Path,
+    asset: &Asset,
+) -> Result<(), String> {
+    if fs::symlink_metadata(target).is_ok() {
+        if validate_dir(target, Some(asset)).is_ok() {
+            return Ok(());
+        }
+        // Damaged existing folder: park it inside staging_dir so `Staging::drop` removes it, then
+        // publish the verified folder. If the second rename fails, `target` is absent and the next
+        // install pass publishes cleanly from scratch.
+        let displaced = staging_dir.join("replaced-damaged");
+        fs::rename(target, &displaced)
+            .map_err(|e| format!("could not publish Antigravity runtime: {e}"))?;
+        return fs::rename(extract_dir, target)
+            .map_err(|e| format!("could not publish Antigravity runtime: {e}"));
+    }
+    if let Err(e) = fs::rename(extract_dir, target) {
+        if validate_dir(target, Some(asset)).is_ok() {
+            return Ok(());
+        }
+        return Err(format!("could not publish Antigravity runtime: {e}"));
+    }
+    Ok(())
+}
+
 fn publish_and_activate(
     home: &Path,
     root: &Path,
+    staging_dir: &Path,
     extract_dir: &Path,
     asset: &Asset,
 ) -> Result<(), String> {
@@ -834,17 +868,7 @@ fn publish_and_activate(
     drop(f);
 
     let target = root.join(&asset.sha256);
-    if fs::symlink_metadata(&target).is_ok() {
-        validate_dir(&target, Some(asset))
-            .map_err(|_| "existing Antigravity runtime directory is damaged".to_string())?;
-    } else if let Err(e) = fs::rename(extract_dir, &target) {
-        if fs::symlink_metadata(&target).is_ok() {
-            validate_dir(&target, Some(asset))
-                .map_err(|_| "existing Antigravity runtime directory is damaged".to_string())?;
-        } else {
-            return Err(format!("could not publish Antigravity runtime: {e}"));
-        }
-    }
+    publish_dir(staging_dir, extract_dir, &target, asset)?;
     // `target` is now published and immutable; if `add::add` below fails, the previous `agents.toml`
     // stays untouched (atomic write), and the next install pass validates and reuses `target` without
     // overwriting it before retrying activation.

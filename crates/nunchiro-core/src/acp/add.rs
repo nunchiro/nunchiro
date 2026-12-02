@@ -188,7 +188,15 @@ pub(crate) fn remove(registry: &Mutex<Sessions>, home: &Path, name: &str) -> Res
     }
     rewrite(home, name, None)?;
     if managed {
-        antigravity_runtime::remove_runtime(home)?;
+        let still_used = config::load(home)
+            .map(|all| {
+                all.iter()
+                    .any(|e| antigravity_runtime::is_in_runtime(home, &e.command))
+            })
+            .unwrap_or(true);
+        if !still_used {
+            antigravity_runtime::remove_runtime(home)?;
+        }
     }
     Ok(())
 }

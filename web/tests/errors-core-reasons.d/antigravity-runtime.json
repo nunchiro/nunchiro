@@ -25,6 +25,5 @@
   "could not mark the Antigravity runtime executable": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
   "the extracted Antigravity runtime files did not match": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
   "could not write Antigravity install record: {}": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
-  "existing Antigravity runtime directory is damaged": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
   "could not publish Antigravity runtime: {}": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row"
 }

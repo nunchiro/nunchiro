@@ -21,10 +21,10 @@ test('setup_scripts_rows_on_project_page_and_searchable', async ({ app, core }) 
   // project's own page holds them, with no project select.
   await app.getByRole('searchbox', { name: 'Search settings' }).fill('cleanup script');
   await app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: /Cleanup script/ }).click();
-  await expect(app.locator('.settings header.phd h1')).toHaveText('Projects');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Projects');
   await app.waitForTimeout(3100); // a search hit keeps looking for its field for 3 s (SettingsView `want`) and would take the focus from the typing below
   await app.locator('.pj-row[data-project="' + dir + '"] .pj-open').click();
-  const sec = app.locator('.sbody').getByRole('region', { name: 'Worktrees' });
+  const sec = app.locator('.spage > .sbody').getByRole('region', { name: 'Worktrees' });
   await expect(sec.locator('.srow .snm')).toHaveText(['Setup script', 'Cleanup script', 'Repo setup script', 'Agent waits for setup', 'Shared files', 'Sparse checkout']);
   // Each value saves to the core's map for this project.
   await sec.getByLabel('Setup script', { exact: true }).fill('pnpm install');

@@ -7,15 +7,16 @@ import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { mateMenu, roster } from './leader-990';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const fake = (core: Core) => fs.writeFileSync(path.join(core.home, 'bin', 'claude'), fs.readFileSync(path.join(REPO, 'crates/nunchiro-core/tests/fixtures/claude-mode')), { mode: 0o700 });
 const stored = (core: Core) => roster<{ id: string; name: string; job: string; kind: string; project?: string; lead?: boolean; model?: string }>(core); // ticket 1168: the roster as the core keeps it
 const sessions = (core: Core) => core.cli('snapshot', '--json').sessions as { id: string; label: string; project: string; kind: string; teammate?: string }[];
 async function openTeam(app: Page) {
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
-  await expect(app.locator('.spage h1').first()).toHaveText('Team');
-  return app.locator('.sbody');
+  await goPage(app, 'team');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Team');
+  return app.locator('.spage > .sbody');
 }
 
 test('lead_in_team_page (990 c1): "Leads this place" saves a lead, its row wears a Lead tag, Open goes through team_open and finds the same seat again', async ({ app, core }) => {

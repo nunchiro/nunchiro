@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const LABEL = 'Keep this Mac awake while a session is working';
 const HINT = 'The display can still sleep. This ends 2 minutes after the agent’s last reply. A cup icon shows in the menu bar while it is on.';
@@ -12,7 +13,7 @@ const settingsFile = (home: string) => JSON.parse(fs.readFileSync(path.join(home
 /** Two clicks on visible, labelled controls from the session view: the Settings button, then Sessions and startup. */
 async function openLifetime(app: import('@playwright/test').Page) {
   await openSettings(app); // one click on the gear, or none when a reload kept the modal open
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'General' }).click();
+  await goPage(app, 'General');
 }
 
 test('keep_awake_default_off: unchecked, off in the core, the hint beside it', async ({ app, core }) => {
@@ -36,7 +37,8 @@ test('keep_awake_reachable_within_two_clicks: the labelled control, counted, and
   await openLifetime(app);
   const box = app.getByRole('switch', { name: LABEL });
   await expect(box).toBeVisible();
-  expect(await app.evaluate(() => (window as unknown as { __clicks: number }).__clicks)).toBe(2);
+  // General is the section and the fold Settings opens on, so the gear alone shows it; two clicks is still the limit.
+  expect(await app.evaluate(() => (window as unknown as { __clicks: number }).__clicks)).toBeLessThanOrEqual(2);
 
   // Tab focus reaches it from the page's own controls, and Space toggles it.
   await box.focus();

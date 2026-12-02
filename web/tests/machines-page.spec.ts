@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect, openWindow } from './fixtures';
+import { goPage } from './settings-nav';
 
 test.use({ locale: 'en-AU' });
 test.setTimeout(30_000);
@@ -27,7 +28,7 @@ async function machines(app: Page) {
   await fixture(app);
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'SSH machines', exact: true }).click({ timeout: 3000 });
+  await goPage(app, 'SSH machines');
   await expect(app.locator('.machines-page')).toBeVisible();
 }
 const card = (app: Page, alias: string) => app.locator(`[data-machine="${alias}"]`);
@@ -45,7 +46,7 @@ test('no_install_no_restart_control', async ({ app }) => { await machines(app); 
 test('unknown_is_not_blank', async ({ app }) => { await machines(app); for (const alias of ['down', 'unknown']) { await expand(app, alias); await expect(card(app, alias)).toContainText('unknown'); for (const dd of await card(app, alias).locator('dd').allTextContents()) { expect(dd.trim()).not.toBe(''); expect(dd.trim()).not.toBe('0'); expect(dd).not.toMatch(/\bused\b/); } } });
 test('machines_reachable_in_2_clicks', async ({ app }) => {
   await machines(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance', exact: true }).click();
+  await goPage(app, 'Appearance');
   await app.keyboard.press('Meta+KeyK');
   await app.getByRole('dialog', { name: 'Command palette' }).getByText('Settings: Machines', { exact: true }).click();
   await expect(app.locator('.machines-page')).toBeVisible();
@@ -104,7 +105,7 @@ test('remove_forgets_alias_only', async ({ app, core }) => {
   await app.addInitScript((boot) => { window.__NUNCHIRO__ = boot; }, core.boot());
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'SSH machines', exact: true }).click({ timeout: 3000 });
+  await goPage(app, 'SSH machines');
   await expand(app, 'macbook');
   await expect(card(app, 'macbook')).toContainText('me@macbook.local:22');
   await card(app, 'macbook').getByRole('button', { name: 'Remove', exact: true }).click();

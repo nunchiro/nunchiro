@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Page, WebSocketRoute } from '@playwright/test';
 import { REPO, codexFake } from './fixtures';
 import { append, ChatCore, chat, expect, rec, test } from './fixtures/chat/harness';
+import { goPage } from './settings-nav';
 
 const BIN = path.join(REPO, 'target/debug/nunchiro');
 
@@ -355,7 +356,7 @@ test('chat_find_and_copy_thread (Q7 point 15): "Find in this chat" searches only
   const note = page.locator('footer.status .pane-status');
   await expect(note).toContainText('Chat not copied: That did not work.');
   await page.keyboard.press('Meta+Comma');
-  await page.locator('button[data-page="general"]').click();
+  await goPage(page, 'general');
   await page.locator('[data-setting="language"]').selectOption('fr');
   await expect(note).toHaveText('');
   await page.keyboard.press('Meta+Comma'); // closes Settings; the chat is still the active tab

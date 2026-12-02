@@ -4,17 +4,19 @@
 // lane 8 (A+B+C, owner 11-22): the card keeps its fill but loses its outline, and descriptions take the 11 px step.
 import { expect, openWindow, test } from './fixtures';
 import type { Page } from '@playwright/test';
+import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 // Ticket 391: Providers and Usage draw their own mockups' cards (providers-391, usage-1106), so they are not on this list.
 const PAGES = ['general', 'appearance', 'terminal', 'layout', 'alerts', 'keys', 'extensions', 'git', 'machines', 'browser', 'libraries', 'history', 'about']; // ticket 262: About too
 
 async function open(app: Page, id: string) {
-  // ticket 250 r3: the Settings control toggles; click it only while Settings is closed.
-  if (!(await app.locator(`#snav-${id}`).isVisible())) await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.locator(`#snav-${id}`).click();
+  // Phase 3: Settings opens if closed, then the page's section and fold.
+  await openSettings(app); // leaves an open Settings as it is
+  await goPage(app, id);
   await expect(app.locator('.sbody > *').first()).toBeVisible();
   // Core-backed pages draw their cards once the core answered.
-  await expect(app.locator('.sbody').getByRole('status').filter({ hasText: /^Reading/ })).toHaveCount(0);
+  await expect(app.locator('.spage > .sbody').getByRole('status').filter({ hasText: /^Reading/ })).toHaveCount(0);
 }
 
 /** Computed facts of every card on the page: a kit section's card (`section.ssec > .scard`, ticket 250 r3), or a body

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 const CLAUDE = `#!/bin/sh
 case "$1 $2" in "--version ") echo '2.1.311 (Claude Code)'; exit 0;; "auth status") echo '{"loggedIn": true}'; exit 0;; esac
@@ -17,7 +18,6 @@ const count = (app: Page) => app.locator('[data-ob-count]');
 const pill = (app: Page) => app.locator('.ob-pill');
 const settings = (app: Page) => app.getByRole('dialog', { name: 'Settings' });
 const closeSettings = (app: Page) => settings(app).getByRole('button', { name: 'Close Settings' }).click();
-const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 const stored = (app: Page) => app.evaluate(() => JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'));
 /** On a first run Settings is open, as the modal, with no session. */
 async function launch(app: Page) {
@@ -104,8 +104,8 @@ test.describe('first run', () => {
     await launch(app);
     await expect(step(app, 'look')).toHaveAttribute('data-done', 'false');
     await app.locator('.ob-panel[data-panel="look"] [data-go="appearance"]').click();
-    await expect(nav(app).locator('button[data-page="appearance"]')).toHaveAttribute('aria-current', 'page');
-    await nav(app).locator('button[data-page="onboarding"]').click();
+    await expect(app.locator('#snav-appearance')).toHaveAttribute('aria-current', 'page');
+    await goPage(app, 'onboarding');
     await expect(step(app, 'look')).toHaveAttribute('data-done', 'true');
     await expect(count(app)).toHaveText('1/8');
     const s = await stored(app);
@@ -202,7 +202,7 @@ test.describe('first run', () => {
     await orch.click();
     await expect.poll(() => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).orchestration?.enabled).toBe(false);
     await panel.locator('[data-go="extensions"]').click();
-    await expect(app.getByRole('heading', { level: 1, name: 'Skills & hooks' })).toBeVisible();
+    await expect(app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Skills & hooks' })).toBeVisible();
     await expect(app.getByRole('region', { name: 'Nunchiro defaults' }).getByRole('switch', { name: 'Orchestration skill for new sessions' })).not.toBeChecked();
   });
 
@@ -246,7 +246,7 @@ test.describe('first run', () => {
     await expect(app.locator('input[data-setting="hintKeys"]')).toHaveValue('jkl;fd');
 
     // Reset on each row puts the default back.
-    await nav(app).locator('button[data-page="onboarding"]').click();
+    await goPage(app, 'onboarding');
     await step(app, 'keys').click();
     await prefix.getByRole('button', { name: 'Reset Prefix' }).click();
     await expect(prefix.locator('.kbd')).toHaveText(['⌃.', '⌃␣']);
@@ -275,7 +275,7 @@ test('default_agent_setting_picks_new_session_agent: no default keeps today, a d
   await app.keyboard.press('Escape');
   // Ticket 391: the default is picked on Providers > Default agent (onboarding no longer writes it).
   await app.keyboard.press('Meta+Comma');
-  await nav(app).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await app.getByRole('combobox', { name: 'Default agent' }).selectOption('claude');
   await closeSettings(app);
   await app.locator('.tadd').click();

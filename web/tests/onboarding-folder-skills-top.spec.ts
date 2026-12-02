@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 /** Claude's own history: one conversation per folder, the file's time as its last use. */
 function history(core: Core, folders: [string, number][]) {
@@ -41,15 +42,21 @@ test.describe('first run', () => {
 test('skills_page_opens_at_top: with no MCP server of your own, the page stays at its top', async ({ app, core }) => {
   await openWindow(app, {}, core);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Skills & hooks' }).click();
+  await goPage(app, 'Skills & hooks');
   const command = app.locator('[data-mcp="own"]').getByRole('textbox', { name: 'Command' });
   await expect(command).toBeVisible(); // the list loaded; a nav click leaves the focus on the page's title
   await app.waitForTimeout(200);
   await expect(app.locator('#h-ext-skills')).toBeInViewport();
-  // The scrolling box that holds the page is at its top.
-  const top = await command.evaluate((el) => {
-    for (let p = el.parentElement; p; p = p.parentElement) if (p.scrollHeight > p.clientHeight && getComputedStyle(p).overflowY !== 'visible') return p.scrollTop;
-    return 0;
+  // The page sits in a fold of its section: the scrolling box is at that fold's top (its header is shown), never past it.
+  await expect(app.locator('#snav-extensions')).toBeInViewport({ ratio: 1 });
+  const past = await command.evaluate((el) => {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      if (p.scrollHeight > p.clientHeight && getComputedStyle(p).overflowY !== 'visible') {
+        const head = document.querySelector('#snav-extensions')!.getBoundingClientRect().top - p.getBoundingClientRect().top;
+        return head < 0;
+      }
+    }
+    return false;
   });
-  expect(top).toBe(0);
+  expect(past).toBe(false);
 });

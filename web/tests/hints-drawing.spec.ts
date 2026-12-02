@@ -4,6 +4,7 @@ import { contrast } from '../src/themes/derive';
 import { windowTokens } from './window-tokens';
 import { DARK_PICK, LIGHT_PICK } from '../src/themes/nunchiro';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 // Ticket 293 (needs 212): catalog themes are applied as written, with no contrast push, so only the bundled pair (tokens.css) promises these ratios.
 const BUILT_IN = [LIGHT_PICK, DARK_PICK];
@@ -13,10 +14,10 @@ test('hints-drawing-legend: on the Hints tab a key shows glyph + dots, names in 
   core.shell(core.project('demo'), 'one');
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await app.getByRole('button', { name: 'Options ↓' }).click(); // needs 192 (ticket 250): hints are the Keyboard page's last part, reached from the Options link
   await app.locator('details.hk-adv > summary').click(); // final.html: the drawing is in the closed Advanced fold
-  const board = app.locator('.sbody').getByRole('group', { name: 'Keyboard' });
+  const board = app.locator('.spage > .sbody').getByRole('group', { name: 'Keyboard' });
   await expect(board).toBeVisible();
 
   // Every kind is in the legend with its key, and the label keys have their own entry (V1A-57).

@@ -9,6 +9,7 @@ import { agentsToml, ownerOk, tomlEntry } from './acp-fakes';
 import { openRow } from './accounts-rows';
 import { REPO, expect, openWindow, test, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const AGENT_PY = path.join(REPO, 'crates/nunchiro-core/tests/fixtures/acp/signin_agent.py');
 /** An approved `acme` entry running the fixture with `modes`; its signed-in state is the returned file. */
@@ -23,7 +24,7 @@ function agent(core: Core, modes: string[]) {
 async function open(app: Page) {
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'acme');
   return app.locator('#s-accounts .acct-agent[data-agent="acme"]');
 }

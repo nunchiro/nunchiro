@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const settingsFile = (home: string) => JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8'));
 
@@ -9,10 +10,10 @@ test('lifetime defaults to keep running; start at login is off; hook injection i
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'General' }).click();
+  await goPage(app, 'General');
   await expect(app.getByRole('radio', { name: /Keep agents running/ })).toBeChecked();
   await expect(app.getByRole('switch', { name: /Start at login/ })).not.toBeChecked();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Skills & hooks', exact: true }).click(); // ticket 391: the hook switch is in Skills & hooks > Nunchiro defaults
+  await goPage(app, 'Skills & hooks'); // ticket 391: the hook switch is in Skills & hooks > Nunchiro defaults
   await expect(app.getByRole('switch', { name: /Add Nunchiro hooks/ })).toBeChecked();
   await expect(app.getByText('Off: waiting is read from the transcript and screen instead')).toBeVisible();
 });
@@ -21,9 +22,9 @@ test('the three settings are stored by the core and survive a core restart', asy
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'General' }).click();
+  await goPage(app, 'General');
   await app.getByRole('radio', { name: /Stop agents when I quit/ }).check();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Skills & hooks', exact: true }).click();
+  await goPage(app, 'Skills & hooks');
   await app.getByRole('switch', { name: /Add Nunchiro hooks/ }).uncheck();
   await expect.poll(() => settingsFile(core.home)).toMatchObject({ session_lifetime: 'end_with_app', disable_hook_injection: true });
   // Only the patched keys are written.
@@ -33,9 +34,9 @@ test('the three settings are stored by the core and survive a core restart', asy
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'General' }).click();
+  await goPage(app, 'General');
   await expect(app.getByRole('radio', { name: /Stop agents when I quit/ })).toBeChecked();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Skills & hooks', exact: true }).click();
+  await goPage(app, 'Skills & hooks');
   await expect(app.getByRole('switch', { name: /Add Nunchiro hooks/ })).not.toBeChecked();
 });
 
@@ -44,7 +45,7 @@ test('lifetime history option hidden when off', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Terminal history', exact: true }).click(); // needs 192 (ticket 250): history has its own page
+  await goPage(app, 'Terminal history'); // needs 192 (ticket 250): history has its own page
   const keep = app.getByRole('switch', { name: /Keep terminal history for restarts/ });
   const mask = app.getByRole('switch', { name: /Hide known secrets when saving/ });
   await expect(keep).toBeChecked();
@@ -65,7 +66,7 @@ test('a switch flips on a click with no pointer events and on Space', async ({ a
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Terminal history', exact: true }).click();
+  await goPage(app, 'Terminal history');
   const mask = app.getByRole('switch', { name: /Hide known secrets when saving/ });
   await expect(mask).not.toBeChecked();
   await mask.evaluate((el) => (el as HTMLElement).click());
@@ -85,7 +86,7 @@ test('a core error on save is shown and the row keeps its stored value', async (
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'General' }).click();
+  await goPage(app, 'General');
   await expect(app.getByRole('radio', { name: /Keep agents running/ })).toBeChecked();
   // A directory where the file goes makes the core's atomic write fail.
   fs.rmSync(path.join(core.home, 'settings.json'));

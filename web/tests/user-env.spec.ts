@@ -17,8 +17,8 @@ test('shell_env_rows_on_agents_page_and_searchable', async ({ app, core }) => {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
   await app.getByRole('searchbox', { name: 'Search settings' }).fill('login shell');
   await app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: /Use my login shell environment/ }).click();
-  await expect(app.locator('.settings header.phd h1')).toHaveText('Providers');
-  const body = app.locator('.sbody');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Providers');
+  const body = app.locator('.spage > .sbody');
   await expect(body.locator('[data-setting="envInheritShell"]')).toBeFocused();
   const sec = body.getByRole('region', { name: 'Shell environment' });
   const on = sec.getByRole('switch', { name: 'Use my login shell environment' });
@@ -49,7 +49,7 @@ test('secret_env_rows_save_names_only', async ({ app, core }) => {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
   await app.getByRole('searchbox', { name: 'Search settings' }).fill('API key');
   await app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: /Leave secret-looking variables out of agents/ }).click();
-  const sec = app.locator('.sbody').getByRole('region', { name: 'Shell environment' });
+  const sec = app.locator('.spage > .sbody').getByRole('region', { name: 'Shell environment' });
   const strip = sec.getByRole('switch', { name: 'Leave secret-looking variables out of agents' });
   await expect(strip).toBeFocused();
   await expect(strip).toBeChecked();

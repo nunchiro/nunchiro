@@ -6,10 +6,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
 import { harness } from './theme-harness';
+import { goPage } from './settings-nav';
 
 const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 const search = (app: Page) => app.getByRole('searchbox', { name: 'Search settings' });
-const pages = (app: Page) => nav(app).locator('button[data-page]'); // needs 192 (ticket 250): page buttons sit in groups
+const pages = (app: Page) => app.locator('.settings .sfoldhd .sfoldtt'); // Phase 3: the pages of the shown section are its folds
 
 async function noThemeFetch(app: Page) {
   // The Theme gallery asks for the online index when Appearance opens: answered here, never the network.
@@ -61,7 +62,7 @@ const stale = (core: Core, id: string) =>
 
 async function openAlerts(app: Page) {
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'Notifications' }).click();
+  await goPage(app, 'Notifications');
 }
 
 /** Picks a level in the header chip of the shown session (needs 130 menu). */
@@ -109,7 +110,7 @@ test('settings_search_filters_pages_and_rows_with_empty_state: pages and rows fi
   await expect(app.getByRole('slider', { name: 'Chat width' })).toBeHidden();
   await expect(app.getByRole('searchbox', { name: 'Search themes' })).toBeHidden();
   // Nothing is drawn over the page body: the rows themselves are the results.
-  await expect(app.locator('.settings .sbody').getByRole('list', { name: 'Matching settings' })).toHaveCount(0);
+  await expect(app.locator('.settings .spage > .sbody').getByRole('list', { name: 'Matching settings' })).toHaveCount(0);
   await expect(app.locator('.settings .sbody .ssearch')).toHaveCount(0);
   // A page title query shows that page whole.
   await search(app).fill('notifications');
@@ -118,9 +119,9 @@ test('settings_search_filters_pages_and_rows_with_empty_state: pages and rows fi
   await expect(app.getByRole('radio', { name: /Answer strip/ }).first()).toBeVisible();
   // No match anywhere: one status card instead of the page, and no page in the nav.
   await search(app).fill('zzzz-nothing');
-  const empty = app.locator('.settings .sbody').getByRole('status');
+  const empty = app.locator('.settings .spage > .sbody').getByRole('status');
   await expect(empty).toContainText('zzzz-nothing');
-  await expect(pages(app)).toHaveCount(0);
+  await expect(pages(app).filter({ visible: true })).toHaveCount(0); // the shown section stays in the page, hidden, so a row only a page marks can still be found
   await expect(app.locator('.settings .sbody h2').filter({ visible: true })).toHaveCount(0);
   // Clearing the query brings every page back.
   await search(app).fill('');
@@ -164,7 +165,7 @@ test('notifications_default_level_applies_to_new_sessions: the default from Sett
   const p = core.project('nunchiro');
   await openWindow(app);
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'Notifications' }).click();
+  await goPage(app, 'Notifications');
   const group = app.getByRole('radiogroup', { name: 'Default for new sessions' });
   await expect(group.getByRole('radio', { name: 'All' })).toBeChecked();
   await group.getByRole('radio', { name: 'Muted' }).click();
@@ -187,7 +188,7 @@ test('notifications_default_level_applies_to_new_sessions: the default from Sett
   expect((await notes(app))[0].title).toContain('loud');
   // Back to All: a session with no stored level follows it at once.
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'Notifications' }).click();
+  await goPage(app, 'Notifications');
   await group.getByRole('radio', { name: 'All' }).press('Space');
   await expect(group.getByRole('radio', { name: 'All' })).toBeChecked();
   await app.keyboard.press('Escape');
@@ -230,7 +231,7 @@ test('notifications_send_test_button: Send test notification raises one titled "
   await fakeNotification(app, 'granted');
   await openWindow(app);
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'Notifications' }).click();
+  await goPage(app, 'Notifications');
   const send = app.getByRole('button', { name: 'Send test notification' });
   await send.click();
   await expect.poll(() => notes(app)).toHaveLength(1);
@@ -253,7 +254,7 @@ test('notifications_app_reports_macos: in the app the row shows what macOS says 
   });
   await openWindow(app);
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'Notifications' }).click();
+  await goPage(app, 'Notifications');
   const calls = () => app.evaluate(() => (window as unknown as { __calls: { cmd: string; args: { title?: string } }[] }).__calls.filter((c) => c.cmd === 'notify').map((c) => c.args.title));
   const perm = (v: string) => app.evaluate((x) => ((window as unknown as { __perm: string }).__perm = x, window.dispatchEvent(new Event('focus'))), v);
   const row = app.locator('section[aria-labelledby="h-system-notes"]');
@@ -297,7 +298,7 @@ test('notifications_macos_not_delivering_line: denied shows the System Settings 
   await fakeNotification(app, 'denied');
   await openWindow(app);
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'Notifications' }).click();
+  await goPage(app, 'Notifications');
   // Ticket 475 replaced the denied line with the row's Why line (AlertsPage.tsx `settingsWhy.notifyBlocked`).
   const line = app.getByText('macOS is not delivering notifications for Nunchiro. Turn them on in System Settings > Notifications > Nunchiro.');
   await expect(line).toBeVisible();
@@ -331,7 +332,7 @@ test('theme_tiles_hover_preview_click_applies: each tile is a mini window in its
   await noThemeFetch(app);
   await openWindow(app);
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'Appearance' }).click();
+  await goPage(app, 'Appearance');
   const tiles = app.locator('.tcard[data-theme-id] .tpick');
   await expect(tiles.first()).toBeVisible();
   const parts = await tiles.evaluateAll((els) =>
@@ -367,7 +368,7 @@ test('font_sample_beside_steppers: a hidden-from-readers sample follows the term
   await noThemeFetch(app);
   await openWindow(app);
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'Terminal', exact: true }).click(); // needs 192 (ticket 250)
+  await goPage(app, 'Terminal'); // needs 192 (ticket 250)
   const size = app.getByRole('spinbutton', { name: 'Terminal font size' });
   const sample = app.locator('.fsample');
   await expect(sample).toHaveAttribute('aria-hidden', 'true');
@@ -399,7 +400,7 @@ test('chat_width_bar_marks_100_percent: the 60-160 % bar carries a 100% tick und
   await noThemeFetch(app);
   await openWindow(app);
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'Appearance' }).click();
+  await goPage(app, 'Appearance');
   // needs 192 (ticket 250 r3) (review MUST 1): final.html draws a stepper, not a bar; 100 % is the default its row names.
   const bar = app.getByRole('spinbutton', { name: 'Chat width' });
   await expect(bar).toHaveAttribute('min', '60');
@@ -419,7 +420,7 @@ test('font_sample_chat_lines_follow_language (Q5-7)', async ({ app, core }) => {
   await app.goto('/');
   await expect(app.locator('.tab[data-tab]')).toHaveCount(1);
   await app.keyboard.press('Meta+Comma');
-  await app.locator('.settings > nav button[data-page="terminal"]').click();
+  await goPage(app, 'terminal');
   const sample = app.locator('.fsample');
   await expect(sample.locator('.fs-chat').first()).toHaveText('api/의 실패하는 테스트를 고쳐 주세요');
   await expect(sample.locator('.fs-term')).toHaveText('~/api $ cargo test   ok');

@@ -7,11 +7,12 @@ import { agentsToml, entryHash, fakeAcp, fakeTerminalCli, ownerOk, tomlEntry } f
 import { openAdd, openRow } from './accounts-rows';
 import { expect, openWindow, test, type Core, codexFake } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 async function accounts(app: Page) {
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await expect(app.locator('#s-accounts .prv-tile').first()).toBeVisible();
 }
 const tile = (app: Page, name: string) => app.locator(`#s-accounts [data-tile="${name}"]`);

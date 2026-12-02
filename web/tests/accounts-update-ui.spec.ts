@@ -8,6 +8,7 @@ import path from 'node:path';
 import { agentsToml, ownerOk, tomlEntry } from './acp-fakes';
 import { openRow } from './accounts-rows';
 import { REPO, expect, openWindow, test, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 const FAKE = path.join(REPO, 'crates/nunchiro-core/tests/fixtures/accounts/update-fake.sh');
 const servers: http.Server[] = [];
@@ -83,7 +84,7 @@ async function setup(app: Page, core: Core, { codex = true, opencode = false, ge
   }, core.boot());
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await expect(row(app, 'claude').locator('.prv-ver')).toHaveText('2.1.319');
   return starts;
 }
@@ -212,7 +213,7 @@ test('update_ui_screen: the popover and the header in Korean (REPORT capture)', 
   await app.reload();
   await expect(async () => {
     await app.keyboard.press('Meta+Comma');
-    await app.getByRole('button', { name: '프로바이더', exact: true }).click({ timeout: 1_000 });
+    await goPage(app, 'providers');
   }).toPass();
   const header = app.locator('#s-accounts .prv-head').getByRole('button', { name: /^모두 업데이트/ }); // settings kit: on the Your agents heading
   await expect(header).toHaveText('모두 업데이트 (2)', { timeout: POLLED });

@@ -9,6 +9,7 @@ import { DARK_PICK, LIGHT_PICK } from '../src/themes/nunchiro';
 import { expect, openWindow, test } from './fixtures';
 import { append, openChat, rec, test as chatTest } from './fixtures/chat/harness';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const OUT = process.env.SHOTS_OUT ?? path.resolve(import.meta.dirname, '../../.scratch/shots-controls');
 const TAG = process.env.SHOTS_TAG ?? 'after';
@@ -24,7 +25,6 @@ const pick = (app: Page, p: unknown) =>
     localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...was, themeMode: 'fixed', themeFixed: x }));
   }, p);
 const dialog = (app: Page) => app.getByRole('dialog', { name: 'Settings' });
-const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 
 for (const [theme, p] of PICKS) {
   test(`controls_shot settings ${theme} @shots`, async ({ app, core }) => {
@@ -35,12 +35,12 @@ for (const [theme, p] of PICKS) {
     await openWindow(app);
     await openSettings(app);
     for (const page of ['keys', 'providers', 'general']) {
-      await nav(app).locator(`button[data-page="${page}"]`).click();
+      await goPage(app, page);
       await app.waitForTimeout(400);
       await dialog(app).screenshot({ path: file(theme, `settings-${page}`) });
     }
     // Focus on a button and a field (keyboard focus, so :focus-visible shows).
-    await nav(app).locator('button[data-page="keys"]').click();
+    await goPage(app, 'keys');
     const b = dialog(app).locator('.settings[role="region"] .btn:not(:disabled)').first();
     await b.focus();
     await app.keyboard.press('Shift+Tab');

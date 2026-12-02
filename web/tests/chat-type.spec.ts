@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { append, chat, expect, openChat, rec, test } from './fixtures/chat/harness';
 import { REPO } from './fixtures';
+import { goPage } from './settings-nav';
 
 const STORE = 'nunchiro.settings.v1';
 /** Seeds the window store once (a reload keeps what the window saved since). */
@@ -48,7 +49,7 @@ async function openAppearance(page: Page) {
   await page.keyboard.press('Meta+Comma');
   const nav = page.getByRole('navigation', { name: 'Settings pages' });
   await expect(nav).toBeVisible();
-  await page.locator('.settings > nav button[data-page="appearance"]').click();
+  await goPage(page, 'appearance');
 }
 
 test('typography_rows_on_appearance_and_searchable', async ({ page, chatCore }) => {

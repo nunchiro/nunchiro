@@ -8,6 +8,7 @@ import type { Page } from '@playwright/test';
 import { ENTRIES } from '../src/layout/registry';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { drag, icon, names, pageErrors, readLayout, startEdit, stored, unapproved } from './d5b';
+import { goPage } from './settings-nav';
 
 /** Every request this window sends over the core socket, in order. */
 const record = (page: Page) =>
@@ -204,7 +205,7 @@ test('new_split_setting', async ({ app, core }) => {
   await app.keyboard.press('Escape');
   const choose = async (label: string) => {
     await app.keyboard.press('Meta+Comma');
-    await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Layout' }).click();
+    await goPage(app, 'Layout');
     await app.getByRole('radio', { name: label }).check();
     await app.keyboard.press('Escape'); // v25f: close the modal before the tabs behind it
     await open(app, a.id);
@@ -365,7 +366,7 @@ test('reach_two_clicks', async ({ app, core }) => {
   await expect(splits(app)).toHaveCount(1);
   await app.keyboard.press('Escape');
   await icon(app, 'left', 'Settings').click(); // click 1
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Layout' }).click(); // click 2
+  await goPage(app, 'Layout'); // click 2
   await expect(app.getByRole('radiogroup', { name: /Open in a new split/ })).toBeVisible();
 });
 

@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test, stripOnTop, REPO } from './fixtures';
+import { goPage } from './settings-nav';
 
 test('language_shots: Appearance and Language (on General) pages, side by side', async ({ app, core }) => {
   stripOnTop(core);
@@ -12,10 +13,10 @@ test('language_shots: Appearance and Language (on General) pages, side by side',
   fs.mkdirSync(out, { recursive: true });
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
   const region = app.getByRole('region', { name: 'Settings' });
-  await nav.getByRole('button', { name: 'Appearance' }).click();
+  await goPage(nav.page(), 'Appearance');
   await region.screenshot({ path: path.join(out, `appearance-${test.info().project.name}.png`) });
   // needs 149/150 (309459ab, finding 22): the Language page folded into General as one Language combobox.
-  await nav.getByRole('button', { name: 'General' }).click();
+  await goPage(nav.page(), 'General');
   await expect(region.getByRole('heading', { level: 1 })).toHaveText(/^General/); // needs 192 (ticket 250): the page title is the h1
   await expect(region.getByRole('combobox', { name: 'Language' })).toBeVisible();
   await region.screenshot({ path: path.join(out, `language-${test.info().project.name}.png`) });

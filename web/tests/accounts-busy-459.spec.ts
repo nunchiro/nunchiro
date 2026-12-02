@@ -6,6 +6,7 @@ import path from 'node:path';
 import { expect, openWindow, test, codexFake } from './fixtures';
 import { openRow } from './accounts-rows';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const BUSY = 'too many requests in flight; try again';
 const ID = '0123456789abcdef0123456789abcdef';
@@ -40,7 +41,7 @@ test('account_readers_retry_a_busy_core: the list and the own checks are refused
   await openWindow(app);
   state.armed = true;
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Claude');
   const claude = app.locator('#s-accounts .acct-card[data-agent-name="Claude"]');
   await expect(claude).toHaveCount(2);

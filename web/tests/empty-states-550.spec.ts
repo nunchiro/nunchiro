@@ -8,6 +8,7 @@ import { paletteCommand } from './agent-pane';
 import { openWidget } from './schedules-seed';
 import { openSettings } from './settings-modal';
 import type { Session } from '../src/types';
+import { goPage } from './settings-nav';
 
 const LIST = { dir: '~/.nunchiro/extensions/', items: [], mcp: [], own: [] };
 const WIDGETS = { enabled: true, unavailable: null, web_enabled: true, widgets: [] };
@@ -38,7 +39,7 @@ async function emptyExtensions(app: Page) {
   await stub(app, (r) => answers[r.op]);
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Skills & hooks' }).click();
+  await goPage(app, 'Skills & hooks');
 }
 
 test('no_mcp: the empty MCP list offers Add a server, which puts the cursor in the command field (ticket 1123: one field)', async ({ app }) => {
@@ -127,7 +128,7 @@ test('no_plugins: the empty plugin list says how one gets there, and an empty ca
   await stub(app, (r) => (r.op === 'plugin' && r.action?.do === 'catalog' ? { type: 'plugin_catalog', catalog: [] } : undefined));
   await openWindow(app);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="plugins"]').click();
+  await goPage(app, 'plugins');
   await expect(app.locator('.plg-list [data-setting="plugins"]')).toHaveText('No plugins yet. Copy a plugin folder into ~/.nunchiro/plugins, or make one with nunchiro plugin new <id>');
   await app.getByRole('button', { name: 'Browse plugins' }).click();
   await expect(app.locator('.plg-browse').getByText("No plugins in the catalogue yet. It lists the plugins published in Nunchiro's repository on GitHub.", { exact: true })).toBeVisible();
@@ -144,7 +145,7 @@ test('no_issues: the empty Issues tab says which repositories it reads', async (
 test('no_bot: the empty Bots view says what a bot is; New bot opens its dialog', async ({ app }) => {
   await openWindow(app);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
+  await goPage(app, 'team');
   await app.locator('.sbody [data-open-bots]').click();
   await expect(app.locator('[data-bots] .bots-none')).toHaveText('No bot yet. A bot is a name and one sentence about its job.');
   await app.locator('[data-bots] [data-bots-new]').click();

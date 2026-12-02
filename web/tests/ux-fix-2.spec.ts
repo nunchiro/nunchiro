@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core, stripOnTop, openSessionFromPalette } from './fixtures';
 import { openQuiet } from './tree-seed';
 import { closeModal } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core)); // D5b: the default window has no AGENTS rows
 
@@ -16,7 +17,7 @@ const start = async (app: Page, core: Core) => {
 const settingsNav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 const openKeys = async (app: Page) => {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await settingsNav(app).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
 };
 const axe = async (app: Page, selector: string) => expect((await new AxeBuilder({ page: app }).include(selector).analyze()).violations).toEqual([]);
 
@@ -53,7 +54,7 @@ test('b1: Keys groups bindings into area sections; a command without a key shows
 test('b2: the prefix is the configured key chip everywhere on the page; a changed binding is marked', async ({ app, core }) => {
   await start(app, core);
   await openKeys(app);
-  const page = app.locator('.sbody');
+  const page = app.locator('.spage > .sbody');
   await expect(page.locator('tr[data-command="session.next"] .kcaps').nth(1)).toContainText('◆'); // the prefix shows as its symbol ◆ since 50239d412
   // A changed binding carries a mark; the untouched rows carry none.
   await expect(page.locator('.ov')).toHaveCount(0);
@@ -83,7 +84,7 @@ test('b3: the Keyboard page has Shortcuts and Hints tabs; the one large keyboard
   await expect(app.locator('.sbody [data-keys-list] .hk-board')).toHaveCount(0); // the list itself holds no keyboard
   await app.getByRole('button', { name: 'Options ↓' }).click();
   await app.locator('details.hk-adv > summary').click(); // final.html: the drawing is in the closed Advanced fold
-  const board = app.locator('.sbody').getByRole('group', { name: 'Keyboard' });
+  const board = app.locator('.spage > .sbody').getByRole('group', { name: 'Keyboard', exact: true }); // exact: the fold's own group is named by its header
   await expect(board).toHaveCount(1);
   await expect(app.locator('.sbody .hk-board')).toHaveCount(1);
   await board.scrollIntoViewIfNeeded();
@@ -154,7 +155,7 @@ test('e1: the old Lifetime / Sessions and startup words still find General (v25-
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   const nav = settingsNav(app);
   await expect(nav.getByRole('button', { name: 'Lifetime' })).toHaveCount(0);
-  await nav.getByRole('button', { name: 'General' }).click();
+  await goPage(nav.page(), 'General');
   await expect(app.getByRole('heading', { level: 1, name: /^General/ })).toBeVisible(); // needs 192 (ticket 250): the page title is the h1
   await expect(app.locator('.settings .phd h1')).not.toContainText('Lifetime');
   for (const q of ['lifetime', 'sessions and startup']) {
@@ -165,9 +166,9 @@ test('e1: the old Lifetime / Sessions and startup words still find General (v25-
   // The Git settings have their own page, apart from the session settings.
   await expect(app.locator('#s-lifetime [data-setting="autoCleanWorktrees"]')).toHaveCount(0);
   await expect(app.locator('#s-lifetime [data-setting="startAtLogin"]')).toBeVisible();
-  await nav.getByRole('button', { name: 'Git & worktrees' }).click();
+  await goPage(nav.page(), 'Git & worktrees');
   const git = app.locator('.settings'); // needs 192 (ticket 250): the page title is the h1; its sections are Repository and Worktrees
-  await expect(git.getByRole('heading', { level: 1, name: 'Git & worktrees' })).toBeVisible();
+  await expect(git.locator('button.sfoldhd[aria-current="page"]').filter({ hasText: 'Git & worktrees' })).toBeVisible();
   await expect(git.locator('[data-setting="autoCleanWorktrees"]')).toBeVisible();
   await axe(app, '[role="region"][aria-label="Settings"]');
 });
@@ -183,8 +184,8 @@ test('r1: every item is reachable by a visible labelled control within 2 clicks 
   await closeModal(app); // v25f: the Board modal covers the rail; closing it is not a step to the Settings gear
   // 2 clicks: Keyboard page, then General (Settings is the rail's labelled gear).
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await settingsNav(app).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await expect(app.locator('[data-keys-list]')).toBeAttached(); // needs 166: the list is the page, the keyboard drawing is on Hints
-  await settingsNav(app).getByRole('button', { name: 'General' }).click();
+  await goPage(app, 'General');
   await expect(app.getByRole('heading', { level: 1, name: /^General/ })).toBeVisible(); // needs 192 (ticket 250): the page title is the h1
 });

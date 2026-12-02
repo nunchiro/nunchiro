@@ -10,6 +10,7 @@ import { BUILTIN_PAGES } from '../src/features/builtin';
 import { agentsToml, ownerOk, tomlEntry } from './acp-fakes';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { allPageIds, goPage } from './settings-nav';
 
 /** Every Settings page and Skills & hooks, with each closed fold and add form opened; returns the repeats found. */
 async function walk(app: Page) {
@@ -18,15 +19,15 @@ async function walk(app: Page) {
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
   const found: string[] = [];
   // Every page in the nav, as settings-why.spec.ts walkBare does (the in-app browser page is not in BUILTIN_PAGES).
-  const ids = await nav.locator('button[data-page]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.page!));
+  const ids = await allPageIds(app);
   expect(ids).toEqual(expect.arrayContaining([...BUILTIN_PAGES, 'extensions']));
   for (const id of ids) {
-    await nav.locator(`button[data-page="${id}"]`).click();
-    await expect(app.locator('.spage h1').first()).toBeVisible();
+    await goPage(nav.page(), id);
+    await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toBeVisible();
     await app.waitForTimeout(400); // the page's core reads settle (machine details, probes)
     await app.evaluate(() => document.querySelectorAll('.sbody details').forEach((d) => ((d as HTMLDetailsElement).open = true)));
     // Every closed add form and fold, as settings-why.spec.ts walkBare does; a button inside a form shows only once it is open.
-    const closed = app.locator('.sbody [aria-expanded="false"]');
+    const closed = app.locator('.sbody [aria-expanded="false"]:not(.sfoldhd)');
     for (let n = await closed.count(); n > 0; n--) {
       const next = closed.first();
       if (!(await next.isVisible()) || (await next.isDisabled())) break;

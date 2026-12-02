@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, test } from './fixtures';
 import { cardOf, openBoard, seed } from './fixtures/board/coord';
+import { goPage } from './settings-nav';
 
 /** Stops the core (agents end) and starts it again, then reloads the window on the new core. */
 async function restart(app: Page, core: Core) {
@@ -67,7 +68,7 @@ test('keymap_labels_say_the_verb: session and tab rows say create, go to or move
   core.shell(core.project('demo'), 'beta');
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   const rows = app.locator('[data-keys-list] tr[data-command^="session."], [data-keys-list] tr[data-command^="tab."]');
   const titles = async () => Object.fromEntries(await rows.evaluateAll((trs) => trs.map((tr) => [tr.getAttribute('data-command')!, tr.querySelector('td')!.firstChild!.textContent!.trim()])));
   const en = await titles();
@@ -76,7 +77,7 @@ test('keymap_labels_say_the_verb: session and tab rows say create, go to or move
   // Default keys stay: Create a new session is still ⌘T, the next tab still ⌘} (⇧⌘]).
   await expect(app.locator('tr[data-command="session.new"] td').nth(1)).toContainText('⌘T');
   await expect(app.locator('tr[data-command="session.next"] td').nth(1)).toContainText('⌘}');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'General' }).click();
+  await goPage(app, 'General');
   await app.getByRole('combobox', { name: /Language/ }).selectOption({ label: '한국어' });
   await expect(app.locator('html')).toHaveAttribute('lang', 'ko');
   await app.getByRole('navigation').getByRole('button', { name: '키보드' }).click();
@@ -105,8 +106,8 @@ test('settings_view_scrolls_to_end: with a sized composer zone, Settings fills i
   const status = app.getByRole('dialog', { name: 'Settings' }); // v25f: Settings is a modal; its panel is the frame
   // No blank band: the view ends where the modal panel ends.
   expect(Math.abs((await bottom(settings)) - (await bottom(status)))).toBeLessThan(8);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
-  const body = settings.locator('.sbody');
+  await goPage(app, 'Keyboard');
+  const body = settings.locator('.spage > .sbody');
   await body.evaluate((e) => (e.scrollTop = e.scrollHeight));
   const last = body.locator('.keys-page > :last-child'); // needs 192 (ticket 250): the hints part ends the Keyboard page
   await expect(last).toBeInViewport();

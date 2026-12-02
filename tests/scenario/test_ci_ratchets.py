@@ -530,6 +530,9 @@ class Wired(unittest.TestCase):
             self.assertTrue(steps[-1].startswith("name: mac-done"), "the watcher reads the last step by this name")
             for step in (steps[1], steps[-1]):
                 self.assertIn("\n        if: runner.environment == 'self-hosted'\n", step)
+            # a step that may fail unseen would let `mac-done` pass after a failed build or test
+            for step in steps:
+                self.assertNotIn("continue-on-error", step, name)
 
     def test_a_shared_list_writes_git_s_global_settings_only_to_a_file_of_the_job(self):
         # on the MacBook the runner's account is a person's: `git config --global` there would rewrite its ~/.gitconfig

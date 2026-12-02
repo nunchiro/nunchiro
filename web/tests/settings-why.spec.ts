@@ -13,6 +13,7 @@ import { openAdd, openRow } from './accounts-rows';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
 import { openWidget } from './schedules-seed';
+import { allPageIds, goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => void core.shell(core.project('demo'), 'alpha'));
 
@@ -30,9 +31,9 @@ const agentsOff = (app: Page) =>
 async function go(app: Page, id: string) {
   await openWindow(app);
   await openSettings(app);
-  await app.locator(`.settings > nav button[data-page="${id}"]`).click();
+  await goPage(app, id);
 }
-const body = (app: Page) => app.locator('.sbody');
+const body = (app: Page) => app.locator('.spage > .sbody');
 const opened = (app: Page) =>
   app.evaluate(() => {
     const w = window as unknown as { __opened: string[]; open: unknown };
@@ -108,7 +109,7 @@ test('why_schedule_agents_off: Add schedule says every agent is off, and Open Pr
   await expect(agent).toHaveAttribute('aria-describedby', 'why-schedule-agents');
   await expect(widget.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
   await why.getByRole('button', { name: 'Open Providers', exact: true }).click();
-  await expect(app.locator('.settings > nav button[data-page="providers"]')).toHaveAttribute('aria-current', 'page');
+  await expect(app.locator('#snav-providers')).toHaveAttribute('aria-current', 'page');
   await expect(app.locator('[data-field="use"] input').first()).toBeFocused();
 });
 
@@ -131,16 +132,16 @@ const bareIn = (app: Page, page: string) =>
 async function walkBare(app: Page) {
   await openWindow(app);
   await openSettings(app);
-  const pages = await app.locator('.settings > nav button[data-page]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.page!));
+  const pages = await allPageIds(app);
   expect(pages.length).toBeGreaterThanOrEqual(17);
   const bare: string[] = [];
   for (const id of pages) {
-    await app.locator(`.settings > nav button[data-page="${id}"]`).click();
-    await expect(app.locator(`.settings > nav button[data-page="${id}"]`)).toHaveAttribute('aria-current', 'page');
+    await goPage(app, id);
+    await expect(app.locator(`#snav-${id}`)).toHaveAttribute('aria-current', 'page');
     await app.waitForTimeout(400); // the page's core reads settle (probes, permissions)
     bare.push(...(await bareIn(app, id)));
     // Then every closed add form, folded card and row on the page opened (Add schedule, Add machine, Add profile, …).
-    const closed = app.locator('.settings[role="region"] [aria-expanded="false"]:not(nav *)');
+    const closed = app.locator('.settings[role="region"] [aria-expanded="false"]:not(nav *, .sfoldhd)');
     for (let n = await closed.count(); n > 0; n--) {
       const next = closed.first();
       if (!(await next.isVisible()) || (await next.isDisabled())) break;
@@ -208,7 +209,7 @@ test('why_every_page_accounts: agents on and one added account, so the account f
   accountPresent(core);
   const bare = await walkBare(app);
   // The state is the one the name says: Claude's card holds "Your own" and the added account.
-  await app.locator('.settings > nav button[data-page="providers"]').click();
+  await goPage(app, 'providers');
   await openRow(app, 'Claude');
   await expect(app.locator('#s-accounts .acct-card[data-agent-name="Claude"]')).toHaveCount(2);
   expect(bare).toEqual([]);
@@ -251,6 +252,6 @@ test('why_every_page_failed: a provider that failed to start and a machine whose
     server.onMessage((raw) => ws.send(raw));
   });
   expect(await walkBare(app)).toEqual([]);
-  await app.locator('.settings > nav button[data-page="machines"]').click();
+  await goPage(app, 'machines');
   await expect(app.locator('[data-machine="down"]')).toBeVisible();
 });

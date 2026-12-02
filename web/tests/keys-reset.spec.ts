@@ -4,12 +4,12 @@ import { DEFAULT_BINDINGS, merge, RESET_CHORD, conflicts } from '../src/keys';
 import { parse } from '../src/settings';
 import { expect, openWindow, test } from './fixtures';
 import { closeSettings, openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const KEY = 'nunchiro.settings.v1';
-const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 async function keysPage(app: Page) {
   await openSettings(app);
-  await nav(app).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await expect(app.locator('[data-keys-list]')).toBeVisible();
 }
 const stored = (app: Page) => app.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}').bindings ?? {}, KEY) as Promise<Record<string, string[]>>;

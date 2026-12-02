@@ -4,6 +4,7 @@
 import type { Page } from '@playwright/test';
 import { cleanPrefs, cursorTheme, optionIsMeta, TERM_DEFAULTS, XTERM_WORD_SEPARATORS, xtermOptions, type TermPrefs } from '../src/terminal/options';
 import { expect, grantClipboard, openWindow, terminalText, test, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 const KEY = 'nunchiro.settings.v1';
 /** Stored before the window loads, as a value set in an earlier run. */
@@ -41,7 +42,7 @@ async function show(app: Page, id: string) {
 }
 async function terminalPage(app: Page) {
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Terminal', exact: true }).click();
+  await goPage(app, 'Terminal');
   await expect(app.getByRole('heading', { name: 'Input', exact: true })).toBeVisible();
   // Ticket 391: the rows past the everyday ones sit in each card's closed Advanced fold.
   const closed = app.locator('details.term-more:not([open]) > summary');

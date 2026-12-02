@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test, type Core, stripOnTop } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -132,7 +133,7 @@ test('the Alerts page picks a system sound per event, previews it, and keeps the
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Notifications' }).click();
+  await goPage(app, 'Notifications');
   const doneSound = app.getByRole('combobox', { name: 'Sound when a session is done' });
   await expect(doneSound).toHaveValue('Glass');
   await expect(app.getByRole('combobox', { name: 'Sound when a session is waiting' })).toHaveValue('Ping');

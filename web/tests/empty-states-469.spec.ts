@@ -5,13 +5,14 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { icon, sidebar } from './d5b';
 import { seed } from './tree-seed';
+import { goPage } from './settings-nav';
 
 test.use({ colorScheme: 'dark' }); // the report's shots are dark; nothing asserted depends on the theme
 
 const centre = (app: Page) => app.locator('.pane .empty');
 const settingsPage = async (app: Page, name: string) => {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name, exact: true }).click();
+  await goPage(app, name);
   return app.getByRole('region', { name: 'Settings' });
 };
 // Dark shots for the lane report; SHOT_TAG=before on the old code.

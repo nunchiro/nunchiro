@@ -7,6 +7,7 @@ import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { openRow } from './accounts-rows';
 import { REPO, expect, openWindow, test, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 function approved(core: Core, modes: string[] = []) {
   const cmd = fakeAcp(core, 'acme', 'acme 0.9.1', modes);
@@ -16,7 +17,7 @@ function approved(core: Core, modes: string[] = []) {
 async function row(app: Parameters<typeof openWindow>[0]) {
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   return app.locator('#s-accounts .acct-agent[data-agent="acme"]');
 }
 

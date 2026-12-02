@@ -7,6 +7,7 @@ import path from 'node:path';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { bom, dir, memoryTab } from './bot-memory-seed';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const index = (core: Core) => fs.readFileSync(path.join(dir(core), 'MEMORY.md'), 'utf8');
 const features = (core: Core) => (JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {}) as Record<string, unknown>;
@@ -56,7 +57,7 @@ test('bot_memory_settings: the Bots view has a Memory group beside Models and li
   bom(core);
   await openWindow(app, {}, core);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
+  await goPage(app, 'team');
   await app.locator('.sbody [data-open-bots]').click();
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   const group = view.locator('[data-bots-memory]');

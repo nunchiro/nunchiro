@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 const HOVER = "Not checked against cdnjs's published hashes: the file came from the host as is.";
 const hex = (c: string, n: number) => c.repeat(n);
@@ -38,7 +39,7 @@ function sent(page: Page) {
 async function openLibraries(app: Page) {
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Artifact libraries', exact: true }).click(); // needs 192 (ticket 250): its own page again
+  await goPage(app, 'Artifact libraries'); // needs 192 (ticket 250): its own page again
   await expect(app.getByRole('heading', { level: 2, name: /^Artifact libraries/ })).toBeAttached(); // C19: screen-reader only, the page head shows it
 }
 
@@ -96,7 +97,7 @@ test('libs_settings_lists_removes_and_switches_auto_allow: entries, Remove, the 
   await expect.poll(() => onDisk(core).auto_allow).toEqual([]);
 
   // Found by the settings search.
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click();
+  await goPage(app, 'Appearance');
   await app.getByRole('searchbox', { name: 'Search settings' }).fill('artifact lib');
   const found = app.getByRole('list', { name: 'Matching settings' }).getByRole('button');
   await expect(found).toHaveText(['Artifact libraries (fixed versions from a CDN, allowed automatically) · Artifact libraries']); // needs 192 (ticket 250): its own page again

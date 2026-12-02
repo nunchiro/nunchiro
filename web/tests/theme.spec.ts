@@ -2,6 +2,7 @@
 import type { Page } from '@playwright/test';
 import { DIST, expect, openWindow, test } from './fixtures';
 import { card, harness, menu } from './theme-harness';
+import { goPage } from './settings-nav';
 
 const token = (app: Page, name: string) => app.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
 const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
@@ -26,7 +27,7 @@ test.beforeEach(({ app }) =>
 async function openTheme(app: Page) {
   // Settings is a modal that stays open over a reload; Meta+Comma would close it.
   if (!(await app.getByRole('button', { name: 'Close Settings' }).isVisible())) await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click();
+  await goPage(app, 'Appearance');
   await app.getByRole('button', { name: 'Show all', exact: true }).click(); // ticket 162: the rest of the themes
 }
 

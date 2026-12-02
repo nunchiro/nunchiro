@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { expect, REPO, test, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 // A fake Claude that acts like a first session: it answers the first message, asks before it edits README.md, then edits
 // it. It writes its transcript where Claude does, so the chat view has a conversation to show.
@@ -134,7 +135,7 @@ test('first_use_walk_579: onboarding to a first session, the Room tab, settings 
   const [first] = (core.cli('snapshot', '--json').sessions as { id: string; kind: string }[]).filter((x) => x.kind === 'claude');
   turn(core, first.id);
   // Ticket 582: the onboarding list ends with the first session, done by the answer the agent gave above.
-  await settings.getByRole('navigation', { name: 'Settings pages' }).locator('button[data-page="onboarding"]').click();
+  await goPage(settings, 'onboarding');
   await settings.locator('.ob-step[data-step="session"]').click();
   await expect(settings.locator('.ob-step[data-step="session"]')).toHaveAttribute('data-done', 'true');
   await expect(panel.getByRole('status')).toHaveText('Started Claude in my-app.');
@@ -322,7 +323,7 @@ for (const lang of ['en', 'ko'] as const) {
       const [first] = (core.cli('snapshot', '--json').sessions as { id: string; kind: string; cwd: string }[]).filter((x) => x.kind === 'claude' && x.cwd === repo);
       turn(core, first.id);
       await app.keyboard.press('Meta+Comma');
-      await settings.locator('button[data-page="onboarding"]').click();
+      await goPage(settings, 'onboarding');
       await settings.locator('.ob-step[data-step="session"]').click();
       await expect(settings.locator('.ob-step[data-step="session"]')).toHaveAttribute('data-done', 'true');
       await expect(panel.getByRole('status')).toHaveText(L.answered);

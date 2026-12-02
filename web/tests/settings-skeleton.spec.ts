@@ -14,7 +14,7 @@ async function open(app: Page, id: string) {
   await app.locator(`#snav-${id}`).click();
   await expect(app.locator('.sbody > *').first()).toBeVisible();
   // Core-backed pages draw their cards once the core answered.
-  await expect(app.locator('.sbody').getByRole('status').filter({ hasText: /^Reading/ })).toHaveCount(0);
+  await expect(app.locator('.spage > .sbody').getByRole('status').filter({ hasText: /^Reading/ })).toHaveCount(0);
 }
 
 /** Computed facts of every card on the page: a kit section's card (`section.ssec > .scard`, ticket 250 r3), or a body

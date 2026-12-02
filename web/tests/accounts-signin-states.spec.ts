@@ -10,6 +10,7 @@ import { openRow } from './accounts-rows';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { stripOnTop, expect, openWindow, test, type Core, codexFake } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -37,7 +38,7 @@ function setup(core: Core) {
 }
 async function providers(app: Page) {
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
 }
 // One turn of a live agent, as its hooks report it over the owner socket: the core then counts it (`completion_seq`).
 const HOOK = `const net = require('net'), fs = require('fs'), path = require('path'); const [h, id, event] = process.argv.slice(1);
@@ -101,7 +102,7 @@ test('signin states: the onboarding Providers step says "Couldn\'t check" for a 
   ownerOk(core, { op: 'acp_agent_grant', name: 'opencode', hash: view.hash });
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Onboarding' }).click();
+  await goPage(app, 'Onboarding');
   await app.locator('.ob-step[data-step="providers"]').click();
   const panel = app.locator('.ob-panel[data-panel="providers"]');
   const chip = (id: string) => panel.locator(`[data-agent="${id}"] .prv-chips`);
@@ -119,7 +120,7 @@ test('signin states: with no agent signed in and none approved, the step is not 
   setup(core);
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Onboarding' }).click();
+  await goPage(app, 'Onboarding');
   await app.locator('.ob-step[data-step="providers"]').click();
   const panel = app.locator('.ob-panel[data-panel="providers"]');
   await expect(panel.locator('[data-agent="claude"] .prv-chips')).toHaveText('Needs sign-in');
@@ -174,7 +175,7 @@ test('signin states: on the onboarding step, a live Claude agent counts as signe
   const live = core.cli('session', 'start', '--kind', 'claude', '--project', core.project('alpha'), '--label', 'live').session as { id: string };
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Onboarding' }).click();
+  await goPage(app, 'Onboarding');
   await app.locator('.ob-step[data-step="providers"]').click();
   const panel = app.locator('.ob-panel[data-panel="providers"]');
   // No turn yet (as at its login prompt), and its status says no: it needs a sign-in.

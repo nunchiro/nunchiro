@@ -3,6 +3,7 @@
 // test can count what the window has in flight.
 import type { Page } from '@playwright/test';
 import { expect } from './fixtures';
+import { goPage } from './settings-nav';
 
 export const PIN = 'https://raw.githubusercontent.com/mbadolato/iTerm2-Color-Schemes/04a98db045eb5d71c2247ca6c050ab97290d081c/';
 export const PALETTE = ['#2e3436', '#ff5577', '#4e9a06', '#c4a000', '#3465a4', '#75507b', '#06989a', '#d3d7cf', '#555753', '#ef2929', '#8ae234', '#fce94f', '#729fcf', '#ad7fa8', '#34e2e2', '#eeeeec'];
@@ -62,7 +63,7 @@ export async function openTheme(app: Page, all = true) {
   await expect(gear).toBeVisible();
   // v25f: Settings is a modal that a reload keeps open; the gear behind it opens it only when it is closed.
   if (!(await app.getByRole('dialog', { name: 'Settings' }).isVisible())) await gear.click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click();
+  await goPage(app, 'Appearance');
   await expect(card(app, 'Catppuccin Latte')).toBeVisible();
   if (all) await app.getByRole('button', { name: 'Show all', exact: true }).click();
 }

@@ -9,6 +9,7 @@ import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { mates, openSeat, repo, tokenClaude } from './leader-990';
 import { openSettings } from './settings-modal';
 import { patchSnapshots } from './tree-mock-states';
+import { goPage } from './settings-nav';
 
 const SHOTS = path.join(REPO, '.scratch/shots');
 
@@ -28,7 +29,7 @@ async function office(app: Page, core: Core) {
 }
 async function openBots(app: Page) {
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
+  await goPage(app, 'team');
   await app.locator('.sbody [data-open-bots]').click();
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   await expect(view).toBeVisible();
@@ -136,7 +137,7 @@ test('bots_view_default_screen (1168): two groups, no level words, the Models fo
   // The settings pages point here: Assistants too.
   await app.getByRole('button', { name: 'Close Bots' }).click();
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="assistants"]').click();
+  await goPage(app, 'assistants');
   await app.locator('.sbody [data-open-bots]').click();
   // Mockup panel 2: one bot's page.
   await view.locator('[data-bot="bot-bom"]').click();

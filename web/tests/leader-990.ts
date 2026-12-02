@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { type Core, expect, nunchiro, openWindow } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 type Mate = { id: string; name: string; job?: string; kind?: string; project?: string; lead?: boolean };
 export function mates(core: Core, list: Mate[]) {
@@ -49,8 +50,8 @@ export async function mateMenu(body: Locator, name: string, item: 'Edit' | 'Remo
 /** Settings > Team > Open: the core's team_open; resolves to the seat's session id. */
 export async function openSeat(app: Page, core: Core, name: string) {
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
-  await app.locator('.sbody').getByRole('button', { name: `Open ${name}`, exact: true }).click();
+  await goPage(app, 'team');
+  await app.locator('.spage > .sbody').getByRole('button', { name: `Open ${name}`, exact: true }).click();
   await expect(app.locator('.settings')).toHaveCount(0);
   let id = '';
   await expect.poll(() => (id = sessions(core).find((s) => s.label === name && s.teammate && s.state === 'running')?.id ?? '')).not.toBe('');

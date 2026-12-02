@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { REPO, expect, openWindow, test, codexFake } from './fixtures';
 import { openRow } from './accounts-rows';
+import { goPage } from './settings-nav';
 
 const ID = 'aaaaaaaa-0000-4000-8000-000000000031';
 // Status probes fail fast; a session prints the screen the test left, then idles.
@@ -35,7 +36,7 @@ test('limit_mark_shows_on_accounts_page: only the marked account row shows the r
   const open = async () => {
     // Two clicks on visible, labelled controls: the Settings button, then Accounts.
     await app.getByRole('button', { name: 'Settings', exact: true }).click();
-    await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+    await goPage(app, 'Providers');
     await openRow(app, 'Claude');
   };
   await open();

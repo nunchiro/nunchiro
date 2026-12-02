@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const EXAMPLE = path.resolve(import.meta.dirname, '../../docs/api/examples/plugins/quiet-hours');
 const ORIGIN = 'https://raw.githubusercontent.com/develku/nunchiro/';
@@ -40,7 +41,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await app.emulateMedia({ colorScheme: scheme });
     await openWindow(app);
     await openSettings(app);
-    await app.locator('.settings > nav button[data-page="plugins"]').click();
+    await goPage(app, 'plugins');
     const row = app.locator('.plg[data-plugin="quiet-hours"]');
     await expect(row.locator('.chip').first()).toHaveText('Blocked');
     await expect(row).toContainText('Its catalogue blocks it: It sent files to a stranger. It stays off.');

@@ -10,6 +10,7 @@ import { type Core, expect, openSessionFromPalette, openWindow, REPO, test } fro
 import { icon, sidebar } from './d5b';
 import { openSettings } from './settings-modal';
 import { bom, merged, rewritten, seedCard, state } from './night-tidy-seed';
+import { goPage } from './settings-nav';
 
 const index = (core: Core) => fs.readFileSync(path.join(core.home, 'team', 'bot-bom', 'MEMORY.md'), 'utf8');
 const features = (core: Core) => (JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {}) as Record<string, unknown>;
@@ -84,7 +85,7 @@ test('night_tidy_settings: the Memory group sets night tidy for every bot and a 
   bom(core);
   await openWindow(app, {}, core);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
+  await goPage(app, 'team');
   await app.locator('.sbody [data-open-bots]').click();
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   const group = view.locator('[data-bots-memory]');

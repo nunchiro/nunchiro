@@ -2,6 +2,7 @@
 // 2-click way to Keys > Hints. The gear label is pinned in keys.spec.ts.
 import { stripOnTop, expect, openWindow, test } from './fixtures';
 import { icon } from './d5b';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -9,7 +10,7 @@ test('hints_settings_preview_string', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await app.getByRole('button', { name: 'Options ↓' }).click(); // needs 192 (ticket 250): hints are the Keyboard page's last part, reached from the Options link
   const section = app.getByRole('region', { name: 'Hints' });
   const field = section.getByRole('textbox', { name: 'Hint alphabet' });

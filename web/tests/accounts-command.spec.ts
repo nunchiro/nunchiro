@@ -9,6 +9,7 @@ import { ownerOk, owner } from './acp-fakes';
 import { openRow } from './accounts-rows';
 import { expect, openWindow, test, type Core, codexFake } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 /** A fake agent: answers `--version`, and logs `<path> <args>` to `<path>.log` when run as a session. */
 function fake(file: string, version: string) {
@@ -22,7 +23,7 @@ function agents(core: Core) {
 }
 async function openAccounts(app: Page) {
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
 }
 const row = (app: Page, agent: string): Locator => app.locator(`[data-field="command"][data-agent="${agent}"]`);
 const change = (app: Page, agent: string) => row(app, agent).getByRole('button', { name: 'Change', exact: true }).click();

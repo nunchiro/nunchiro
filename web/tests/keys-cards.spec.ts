@@ -4,10 +4,11 @@ import type { Page } from '@playwright/test';
 import { AREAS, COPY_KEYS, copyKey } from '../src/keys';
 
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 async function keysPage(app: Page) {
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   return app.locator('[data-keys-list]');
 }
 

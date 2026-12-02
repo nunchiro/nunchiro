@@ -7,6 +7,7 @@ import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { owner, repo } from './leader-990';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const place = (core: Core, project: string) => owner(core, { op: 'task', operation: 'list', project }).Ok.place;
 
@@ -117,7 +118,7 @@ test('rules_switchboard: Settings > Team > How this place works has the four gro
   const { project, a } = await scene(app, core);
   await openSession(app, a.id);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
+  await goPage(app, 'team');
   const sec = app.locator('.settings .place-sec');
   await expect(sec.locator('.place-grp')).toHaveText(['Merging', 'Checks', 'Running', 'Budget', 'Running at once'], { ignoreCase: true });
   await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['Into main: ask me', 'Task work: ask me', 'Way of working', 'Judge', 'Required review paths', 'Before an unattended run', 'Small fixes', 'Reviewer from another model family', 'Auto-advance', 'What seats may do', 'Goal run budget', 'Daily budget', 'Coordinator turn budget', 'Hand over at context', 'Writers', 'Heavy work on this Mac']);
@@ -180,7 +181,7 @@ test('lead_structure_shots @shots: F1 before and after the click, F2 the switchb
     await expect(app.locator('.coord-line')).toBeVisible();
     await app.screenshot({ path: path.join(shots, `ls1-f1-after-${scheme}.png`) });
     await openSettings(app);
-    await app.locator('.settings > nav button[data-page="team"]').click();
+    await goPage(app, 'team');
     await expect(app.locator('.settings .place-sec .place-always')).toBeVisible();
     await app.screenshot({ path: path.join(shots, `ls1-f2-top-${scheme}.png`) });
     await app.locator('.settings .place-sec .place-always').scrollIntoViewIfNeeded();

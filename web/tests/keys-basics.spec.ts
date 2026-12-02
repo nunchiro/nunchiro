@@ -2,11 +2,11 @@
 // arrow keys, the "No actions match" line, Enter on a row.
 import type { Page } from '@playwright/test';
 import { legacyLayout, expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
-const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 async function keysPage(app: Page) {
   await app.keyboard.press('Meta+Comma');
-  await nav(app).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await expect(app.locator('[data-keys-list]')).toBeVisible();
 }
 const row = (app: Page, id: string) => app.locator(`tr[data-command="${id}"]`);
@@ -156,7 +156,7 @@ test('keys_no_match_line_korean: the line and the button read in Korean', async 
   await app.reload();
   await expect(app.locator('.tab[data-tab]')).toHaveCount(1); // the status line is Korean now: the tab is the sign the window is up
   await app.keyboard.press('Meta+Comma');
-  await app.locator('.settings nav button').filter({ hasText: '키보드' }).click();
+  await goPage(app, 'keys');
   await app.getByRole('searchbox', { name: '동작이나 키 검색' }).fill('zzzz-no-such-action');
   await expect(app.getByText('일치하는 동작이 없습니다')).toBeVisible();
   await expect(app.getByRole('button', { name: '필터 지우기' })).toBeVisible();

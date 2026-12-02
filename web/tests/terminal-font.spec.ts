@@ -8,6 +8,7 @@ import { DEFAULTS, FONT } from '../src/settings';
 import { CURATED, detect, SYMBOLS, withSymbols } from '../src/settings/appearance/fonts';
 import { unpack } from '../src/settings/appearance/serve';
 import { expect, openWindow, terminalText, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 const KEY = 'nunchiro.settings.v1';
 const stored = (app: Page) => app.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}').termFont as string | undefined, KEY);
@@ -23,7 +24,7 @@ async function appearance(app: Page) {
   // Settings is a modal that stays open over a reload; Meta+Comma would close it.
   if (!(await app.getByRole('button', { name: 'Close Settings' }).isVisible())) await app.keyboard.press('Meta+Comma');
   // needs 149/150 (309459ab): Settings opens on General; needs 192 (ticket 250): the terminal font lives on Terminal.
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Terminal', exact: true }).click();
+  await goPage(app, 'Terminal');
   await expect(picker(app)).toBeVisible();
 }
 async function choose(app: Page, name: string) {

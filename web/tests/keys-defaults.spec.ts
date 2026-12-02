@@ -5,6 +5,7 @@ import { conflicts, DEFAULT_BINDINGS, merge, resolve, SETTINGS_ONLY, unassigned 
 import { expect, openWindow, test } from './fixtures';
 import { openQuiet } from './tree-seed';
 import { repo } from './visual/compare';
+import { goPage } from './settings-nav';
 
 const activeTab = (page: Page) => page.locator('.tab[aria-selected="true"]').getAttribute('data-tab');
 /** A key sent straight to the window (it works when the pointer or focus is anywhere), reporting whether the app took it. */
@@ -410,7 +411,7 @@ test('new_default_never_takes_a_users_key: an override that gives ⌘T to anothe
   await rebind(app, { 'focus.tree': ['Meta+KeyT'] });
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await expect(app.locator('tr[data-command="session.new"] td').nth(1)).toHaveText(/^◆\s*c$/); // the prefix shows as ◆ since 50239d412
   await expect(app.locator('tr[data-command="focus.tree"] td').nth(1)).toHaveText('⌘T');
   await expect(app.locator('tr[data-command="session.new"] [role="alert"]')).toHaveCount(0);

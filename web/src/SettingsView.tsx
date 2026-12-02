@@ -25,13 +25,14 @@ import './settings/settings-ia.css';
 import './settings/shell/shell.css'; // ticket 250: the final draft's look, after the older rules
 import { EN, makeT, type Key } from './i18n';
 import { fieldLabel, fieldMatches, fieldRank, FIELDS, PAGES, rankedMatches, resultLabel, ROW_TITLE, type Settings, type SettingsPage } from './settings';
-import { navGroups, registeredPage, sectionsOf, useRegistry, type PageContext } from './features/registry';
+import { registeredPage, sectionsOf, useRegistry, type PageContext } from './features/registry';
 import { CoreFeatureClient, useFeatureSetting } from './settings/useFeatureSetting';
 import { ONBOARDING_MARKS } from './settings/onboarding/state';
-import { ActionsSlot, SummarySlot } from './settings/shell/PageActions';
 import { NavIcon } from './settings/shell/NavIcon';
 import { Icon } from './icons/Icon';
 import { Sec } from './settings/shell/Row';
+import { PageFold } from './settings/shell/PageFold';
+import { pagesIn, SECTIONS, sectionOf, type SectionId } from './settings/shell/sections';
 import './features'; // V2.5-33d: loads every feature file, which registers its own page
 
 interface Props {
@@ -119,26 +120,20 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   const TITLES = Object.fromEntries(PAGES.map((p) => [p, own(p, 'page') ? t(`settings.page.${p}` as Key) : registeredPage(p)!.title])) as Record<SettingsPage, string>;
   // Ticket 492: a registered page's own getters read <html lang>, which changes after this render; its catalogue key wins.
   const describe = (p: SettingsPage) => (registeredPage(p) && own(p, 'desc') ? t(`settings.desc.${p}` as Key) : (registeredPage(p)?.description ?? (own(p, 'desc') ? t(`settings.desc.${p}` as Key) : '')));
-  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
-  const [sumSlot, setSumSlot] = useState<HTMLDivElement | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const chosen = useRef<'key' | 'quiet' | null>(null);
-  // Focus follows a chosen page to its heading. Ticket 414 L: only a page opened from the keyboard (Enter or Space on its nav
-  // button) draws the ring there. A mouse click or an accessibility press marks the heading quiet until it loses the focus:
-  // an engine may still match :focus-visible (it carries the search box's ring over a press that moved no pointer).
+  // Phase 3: the rail has five sections; each hosts the pages of `sections.ts` as folds. `page` (the stored page id) is the
+  // fold last shown, so every old caller that names a page still lands on it. A fold opened here stays open while Settings
+  // is, and a page that becomes `page` opens (a deep link, a palette command, a click on a search match). The folds are an
+  // accordion, as in the approved mockup: opening one closes the one before.
+  const [opened, setOpened] = useState<Set<string>>(() => new Set([page]));
+  const openFold = (p: SettingsPage) => setOpened((s) => (s.size === 1 && s.has(p) ? s : new Set([p])));
   useEffect(() => {
-    const by = chosen.current;
-    const h = title.current;
-    chosen.current = null;
-    if (!by || !h) return;
-    if (by === 'quiet') {
-      h.dataset.quiet = '';
-      h.addEventListener('blur', () => delete h.dataset.quiet, { once: true });
-    } else delete h.dataset.quiet;
-    h.focus({ focusVisible: by === 'key' } as FocusOptions);
+    openFold(page);
+    document.getElementById(`snav-${page}`)?.scrollIntoView?.({ block: 'nearest' });
   }, [page]);
-  const keyed = useRef<SettingsPage | null>(null); // the nav button Enter or Space went down on
+  const keyed = useRef<SectionId | null>(null); // the rail button Enter or Space went down on
   // v1a-57 (needs 69): one search over every page's settings; a match opens its page focused on the field.
   const [query, setQuery] = useState('');
   const [want, setWant] = useState<{ key: string; n: number; at?: string } | null>(null);
@@ -150,6 +145,8 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   useEffect(() => {
     if (!focus || focus.n <= linked.focus) return;
     linked.focus = focus.n;
+    const at = FIELDS.find((x) => x.key === focus.key)?.page;
+    if (at) openFold(at);
     setWant(focus);
   }, [focus]);
   useEffect(() => void (agent && (linked.agent = Math.max(linked.agent, agent.n))), [agent]);
@@ -178,10 +175,10 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
     for (const el of body.current?.querySelectorAll<HTMLElement>('[data-setting]') ?? []) {
       const key = el.dataset.setting!;
       const label = (el.getAttribute('aria-label') ?? el.closest('label')?.textContent ?? el.textContent ?? key).trim();
-      if (![...FIELDS, ...found].some((f) => f.key === key)) found.push({ page, key, label, at: `[data-setting="${CSS.escape(key)}"]` });
+      if (![...FIELDS, ...found].some((f) => f.key === key)) found.push({ page: el.closest<HTMLElement>('[data-page-host]')?.dataset.pageHost ?? page, key, label, at: `[data-setting="${CSS.escape(key)}"]` });
     }
     setUnlisted(found);
-  }, [q, page]);
+  }, [q, page, opened]);
   const fields = [...FIELDS, ...unlisted];
   // Ticket 991 C14: a result reads as its row's own title; the field's longer name stays a search word.
   const labelOf = (f: Field) => f.label ?? resultLabel(t, f.key);
@@ -206,47 +203,83 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   const hitPages = !hits.length && sched ? PAGES : hits;
   // No match anywhere: the chosen page stays drawn (hidden), so a row only it marks (V1A-73) can still be found on it.
   const none = !hitPages.length;
-  const shown: SettingsPage = hitPages.includes(page) ? page : (hitPages[0] ?? page);
+  // The sections that keep a button in the rail while a query stands, and the one shown: the stored page's own while it has a
+  // match, else the first with one.
+  const hitSections = SECTIONS.filter((s) => pagesIn(s.id, PAGES).some((p) => hitPages.includes(p)));
+  const shown: SectionId = hitSections.some((s) => s.id === sectionOf(page)) ? sectionOf(page) : (hitSections[0]?.id ?? sectionOf(page));
+  const shownDef = SECTIONS.find((s) => s.id === shown)!;
+  // Pages of the shown section that stay drawn: all of them, or while a query stands the ones with a match. A fold is open
+  // when it was opened, or while a query stands and no opened fold has a match, the first one that has (its rows are filtered).
+  // With no match anywhere the shown section stays drawn (hidden by `snone`): a row only a page marks (V1A-73) can still be found.
+  const hosted = pagesIn(shown, PAGES).filter((p) => !q || none || hitPages.includes(p));
+  const isOpen = (p: SettingsPage) => opened.has(p) || (!!q && !hosted.some((h) => opened.has(h)) && p === hosted[0]);
+  // Phase 3 focus: a section chosen moves the focus to its title. Ticket 414 L: only a section opened from the keyboard (Enter
+  // or Space on its rail button) draws the ring there. A mouse click or an accessibility press marks the heading quiet until
+  // it loses the focus: an engine may still match :focus-visible (it carries the search box's ring over a press that moved
+  // no pointer).
+  useEffect(() => {
+    const by = chosen.current;
+    const h = title.current;
+    chosen.current = null;
+    if (!by || !h) return;
+    if (by === 'quiet') {
+      h.dataset.quiet = '';
+      h.addEventListener('blur', () => delete h.dataset.quiet, { once: true });
+    } else delete h.dataset.quiet;
+    h.focus({ focusVisible: by === 'key' } as FocusOptions);
+  }, [shown]);
   // Ticket 391: onboarding counts 화면과 테마 and 권한 as done once they were shown, however they were reached.
   const [marks, setMarks] = useFeatureSetting(ONBOARDING_MARKS);
   useEffect(() => {
-    const seen = none ? null : shown === 'appearance' ? 'appearance' : shown === 'permissions' ? 'permissions' : null;
+    const seen = none ? null : hosted.includes('appearance') && isOpen('appearance') ? 'appearance' : hosted.includes('permissions') && isOpen('permissions') ? 'permissions' : null;
     if (seen && !marks.includes(seen)) setMarks([...marks, seen]);
-  }, [shown, none, marks, setMarks]);
-  const rows = q && !none && !wholePage(shown) ? matches.filter((f) => f.page === shown).map((f) => f.at).join('\n') : '';
+  }, [shown, none, opened, marks, setMarks]);
+  // The rows a query keeps, by page: a page whose title or keyword matches shows whole.
+  const rows = q && !none ? hosted.map((p) => [p, wholePage(p) ? '' : matches.filter((f) => f.page === p).map((f) => f.at).join('\n')] as const).filter(([, at]) => at) : [];
+  const rowKey = rows.map(([p, at]) => `${p}\n${at}`).join('\n\n');
   useLayoutEffect(() => {
     const root = body.current;
     if (!root) return;
     const apply = () => {
       for (const el of root.querySelectorAll('[data-sfilter]')) el.removeAttribute('data-sfilter');
-      if (rows) filterRows(root, rows.split('\n'));
+      for (const [p, at] of rows) {
+        const host = root.querySelector<HTMLElement>(`[data-page-host="${CSS.escape(p)}"] .sbody`);
+        if (host) filterRows(host, at.split('\n'));
+      }
     };
     apply();
-    if (!rows) return;
+    if (!rows.length) return;
     // Core-backed pages draw their rows a little later; a row drawn while the query stands is filtered too.
     const watch = new MutationObserver(apply);
     watch.observe(root, { childList: true, subtree: true });
     return () => watch.disconnect();
-  }, [rows, shown]);
+  }, [rowKey, shown]);
   const clear = () => {
     setQuery('');
     box.current?.focus();
   };
   const open = (settingsPage: SettingsPage, key: string, at?: string) => {
     setQuery('');
+    openFold(settingsPage); // a page already shown but folded is not a page change
     update({ settingsPage });
     setWant((d) => ({ key, at, n: (d?.n ?? 0) + 1 }));
   };
   const openField = (f: Field) => open(f.page, f.key);
   // A click from Enter or Space follows the key on the same button and has no click count (detail 0).
-  const choose = (p: SettingsPage, detail: number) => {
-    const byKey = keyed.current === p && detail === 0;
+  const choose = (s: SectionId, detail: number) => {
+    const byKey = keyed.current === s && detail === 0;
     keyed.current = null;
-    chosen.current = p === page ? null : byKey ? 'key' : 'quiet'; // the shown page again moves nothing
-    update({ settingsPage: p });
+    if (s === shown && !q) return; // the shown section again moves nothing
+    chosen.current = byKey ? 'key' : 'quiet';
+    // A section opens on the page last shown inside it, else on its home page.
+    update({ settingsPage: sectionOf(page) === s ? page : SECTIONS.find((d) => d.id === s)!.home });
   };
-  const keyOn = (p: SettingsPage) => (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (e.key === 'Enter' || e.key === ' ') keyed.current = p;
+  const keyOn = (s: SectionId) => (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') keyed.current = s;
+  };
+  const toggle = (p: SettingsPage) => {
+    if (isOpen(p)) setOpened((s) => new Set([...s].filter((x) => x !== p)));
+    else (openFold(p), update({ settingsPage: p }));
   };
   const results = useRef<HTMLUListElement>(null);
   // Search keys (ticket 202, needs 172): Enter opens the first match (not while an IME composes: keyCode 229 covers browsers
@@ -295,8 +328,19 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   const bindings = merge(settings.bindings);
   const searchKey = bindings['settings.search']?.[0];
   const ctx: PageContext = { core, t, settings, commands, update, focus: want, agent, toast, reveal: (p, at) => open(p, at, at), hasProject, project, projects, closeSettings: onClose, sessions, current };
+  // Phase 3 keys: 1 to 5 choose a section and / goes to the search, while no field takes the typing. A key a control already
+  // took (the key recorder, a menu) arrives prevented and is left alone. Esc keeps its old work: it clears the search, else closes.
+  const onRootKey = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return;
+    if ((e.target as HTMLElement).closest('input:not([type="checkbox"], [type="radio"]), textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+    if (e.key === '/') (e.preventDefault(), box.current?.focus());
+    else if (/^[1-5]$/.test(e.key)) {
+      const s = SECTIONS[Number(e.key) - 1];
+      if (s && hitSections.includes(s)) (e.preventDefault(), choose(s.id, 0));
+    }
+  };
   return (
-    <div className="settings" role="region" aria-label={t('settings.region')}>
+    <div className="settings" role="region" aria-label={t('settings.region')} onKeyDown={onRootKey}>
       <nav aria-label={t('settings.nav')} onKeyDown={onNavKey}>
         <div className="snavsearch">
           <Icon name="search" size={14} />
@@ -338,19 +382,18 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
           </ul>
         )}
         <div className="sgroups">
-          {navGroups(hitPages).map(({ group, pages }) => (
-            // The first group has no heading in the draft, and no name: "General" would also name its first page, and an
-            // accessibility press on that name pressed the group's middle, Onboarding (look 1117 v16 C).
-            <div key={group} role="group" className="sgrp" data-group={group} {...(group === 'general' ? {} : { 'aria-labelledby': `sgrp-${group}` })}>
-              {group !== 'general' && <h3 id={`sgrp-${group}`}>{t(`settings.navGroup.${group}` as Key)}</h3>}
-              {pages.map((p) => (
-                <button key={p} id={`snav-${p}`} data-page={p} aria-current={p === shown ? 'page' : undefined} onKeyDown={keyOn(p)} onClick={(e) => choose(p, e.detail)}>
-                  <NavIcon page={p} />
-                  {TITLES[p]}
-                </button>
-              ))}
-            </div>
-          ))}
+          {/* Phase 3: five sections; the digit beside each is its key while no field has the focus. */}
+          <div role="group" className="sgrp" aria-label={t('settings.nav')}>
+            {hitSections.map((s) => (
+              <button key={s.id} id={`ssec-${s.id}`} data-section={s.id} aria-current={s.id === shown ? 'page' : undefined} onKeyDown={keyOn(s.id)} onClick={(e) => choose(s.id, e.detail)}>
+                <NavIcon page={s.icon} />
+                {t(s.title)}
+                <kbd className="skey" aria-hidden="true">
+                  {SECTIONS.indexOf(s) + 1}
+                </kbd>
+              </button>
+            ))}
+          </div>
         </div>
       </nav>
       <div className="smain">
@@ -359,12 +402,9 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
             <header className="phd">
               <div className="tt">
                 <h1 ref={title} tabIndex={-1}>
-                  {TITLES[shown]}
+                  {t(shownDef.title)}
                 </h1>
-                <div className="ssum" ref={setSumSlot} />
-                {describe(shown) && <p>{describe(shown)}</p>}
               </div>
-              <div className="acts" ref={setSlot} />
             </header>
           )}
           <div className={none ? 'sbody snone' : 'sbody'} ref={body}>
@@ -377,14 +417,14 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
               </section>
             )}
             <CoreFeatureClient.Provider value={core}>
-              <ActionsSlot.Provider value={none ? null : slot}>
-                <SummarySlot.Provider value={none ? null : sumSlot}>
-                  {(BUILTIN_VIEWS[shown] ?? registeredPage(shown)?.render)?.(ctx)}
-                  {sectionsOf(shown).map((sec) => (
+              {hosted.map((p) => (
+                <PageFold key={p} page={p} title={TITLES[p]} description={describe(p)} open={isOpen(p)} current={p === page} onToggle={() => toggle(p)}>
+                  {(BUILTIN_VIEWS[p] ?? registeredPage(p)?.render)?.(ctx)}
+                  {sectionsOf(p).map((sec) => (
                     <Fragment key={sec.id}>{sec.render(ctx)}</Fragment>
                   ))}
-                </SummarySlot.Provider>
-              </ActionsSlot.Provider>
+                </PageFold>
+              ))}
             </CoreFeatureClient.Provider>
           </div>
         </div>

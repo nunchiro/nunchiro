@@ -3,6 +3,7 @@
 import net from 'node:net';
 import type { Browser, Page } from '@playwright/test';
 import { expect, openWindow } from './fixtures';
+import { goPage } from './settings-nav';
 
 export async function freePort(): Promise<number> {
   return new Promise((resolve) => {
@@ -18,7 +19,7 @@ export async function freePort(): Promise<number> {
 export async function openBrowserAccess(app: Page) {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   // needs 192 (ticket 250): Phone and web access is its own page again; its section heading is the h2 under the page title.
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Phone and web access', exact: true }).click();
+  await goPage(app, 'Phone and web access');
   await expect(app.getByRole('heading', { name: 'Phone and web access', level: 2 })).toBeVisible();
 }
 

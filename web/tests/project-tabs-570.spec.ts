@@ -2,6 +2,7 @@
 // restores each project's own active tab; Ctrl+1-9 switch projects (rebindable); a saved layout from before still loads.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, terminalText, test, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 const ids = (p: Page) => p.locator('.tab[data-tab]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.tab));
 const activeTab = (p: Page) => p.locator('.tab[aria-selected="true"]').getAttribute('data-tab');
@@ -92,7 +93,7 @@ test('keys page: the project jumps are one row, "Go to project 1-9", ⌃1-9', as
   seed(core);
   await openWindow(app, {}, core);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   const row = app.locator('[data-keys-list] tr[data-command="project.jump"]');
   await expect(row).toHaveCount(1);
   await expect(row.locator('.ktitle')).toHaveText('Go to project 1-9');

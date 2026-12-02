@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, REPO, test } from './fixtures';
 import { openQuiet } from './tree-seed';
+import { goPage } from './settings-nav';
 
 const out = path.join(REPO, '.scratch/fix-tidy-keys-diff-d/shots');
 const MOCKUPS = path.join(REPO, '.scratch');
@@ -56,7 +57,7 @@ test('hints_alphabet_and_kind_keys_are_two_cards with the keyboard on the same s
   core.shell(core.project('nunchiro'), 'ux-fix-2');
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard', exact: true }).click();
+  await goPage(app, 'Keyboard');
   await app.getByRole('button', { name: 'Options ↓' }).click(); // needs 192 (ticket 250): hints are the Keyboard page's last part, reached from the Options link
   const hints = app.getByRole('region', { name: 'Hints', exact: true });
   // Two cards (the letter list, the kind keys), not one block: the mockup's 설정 › 키 › 힌트 columns.

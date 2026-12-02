@@ -8,6 +8,7 @@ import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { openRow } from './accounts-rows';
 import { REPO, expect, openWindow, test, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const SIGNIN_PY = path.join(REPO, 'crates/nunchiro-core/tests/fixtures/acp/signin_agent.py');
 const grant = (core: Core, cmd: string) => {
@@ -16,7 +17,7 @@ const grant = (core: Core, cmd: string) => {
 };
 async function card(app: Page, name: string) {
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, name);
   return app.locator(`#s-accounts .acct-agent[data-agent="${name.toLowerCase()}"]`);
 }

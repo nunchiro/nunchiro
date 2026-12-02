@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { agentsToml, ownerOk, tomlEntry } from './acp-fakes';
 import { REPO, expect, openWindow, test, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 const FAKE = path.join(REPO, 'crates/nunchiro-core/tests/fixtures/accounts/update-fake.sh');
 /** An update started through the op shows at the window's next idle poll (updateRow.tsx `IDLE_MS`). */
@@ -68,7 +69,7 @@ async function setup(app: Page, core: Core, answers: Record<string, string>, env
   }, core.boot());
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await expect(row(app, 'claude').locator('.prv-ver')).toHaveText('2.1.319');
 }
 // Ticket 391: the whole card (head, update strip, open blocks), not only its head.
@@ -175,7 +176,7 @@ test('update_screen: the three states of the mock, in Korean (REPORT capture)', 
   // The shortcut does nothing until the reloaded window is up.
   await expect(async () => {
     await app.keyboard.press('Meta+Comma');
-    await app.getByRole('button', { name: '프로바이더', exact: true }).click({ timeout: 1_000 });
+    await goPage(app, 'providers');
   }).toPass();
   const claude = row(app, 'claude');
   await expect(claude.locator('.upd-run')).toHaveText('업데이트 중');

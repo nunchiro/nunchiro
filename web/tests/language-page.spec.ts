@@ -6,11 +6,11 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, stripOnTop } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
 const NAMES = ['System (English)', 'English', '한국어', '日本語', '简体中文', '繁體中文', 'Español', 'Français', 'Português'];
-const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 const pick = (app: Page) => app.getByRole('combobox', { name: /Language/ });
 
 test('language_list_complete: nine entries, each name in its own script, System checked by default', async ({ app, core }) => {
@@ -42,10 +42,10 @@ test('language_reachable_in_2_clicks: Settings shows Language on General; the pa
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click(); // click 1: the visible labelled control
   await expect(pick(app)).toBeVisible(); // Language sits on General, the first page; the picker is click 2
-  await nav(app).getByRole('button', { name: 'Appearance' }).click();
+  await goPage(app, 'Appearance');
   await app.keyboard.press('Meta+KeyK');
   await app.getByRole('dialog', { name: 'Command palette' }).locator('[data-command="settings.general.language"]').click();
-  await expect(app.locator('[aria-current="page"]')).toHaveText('General');
+  await expect(app.locator('.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('General');
   await expect.poll(() => app.evaluate(() => document.activeElement?.matches('select[data-setting="language"]'))).toBe(true);
 });
 

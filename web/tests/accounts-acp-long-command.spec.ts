@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const ARGS = ['--experimental-acp', '--config=/opt/acme/Application Support/acme/profiles/work/acp-settings.json', '--log-file=/tmp/acme/acp-session-debug-output.log'];
 
@@ -16,7 +17,7 @@ for (const width of [1000, 1440]) {
     await app.setViewportSize({ width, height: 900 });
     await openWindow(app);
     await openSettings(app);
-    await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+    await goPage(app, 'Providers');
     const head = app.locator('#s-accounts .acct-agent[data-agent="acme"] .prv-hd');
     await expect(head.locator('.prv-chips')).toContainText('Approved', { timeout: 15_000 });
     const line = head.locator('.prv-meta code');

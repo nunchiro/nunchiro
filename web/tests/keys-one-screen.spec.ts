@@ -3,18 +3,19 @@
 // title, lede, search with Record, the four chips, the PREFIX header and row, and the first action rows.
 import path from 'node:path';
 import { expect, openWindow, REPO, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 test('keyboard_first_screen_is_frame_a: the frame’s title, search, chips, PREFIX row and first rows sit in a 1440x900 window; one scroller, no clipping', async ({ app, core }) => {
   core.shell(core.project('nunchiro'), 'ux-fix-2');
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await expect(app.locator('[data-keys-list]')).toBeVisible();
   // Top of the page, no scrolling.
   expect(await app.evaluate(() => document.querySelector('.sbody')!.scrollTop)).toBe(0);
   const view = app.viewportSize()!;
   const first = [
-    app.getByRole('heading', { level: 1, name: 'Keyboard' }), // needs 192 (ticket 250): the page title is the h1
+    app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Keyboard' }), // needs 192 (ticket 250): the page title is the h1
     app.locator('.ksearch'),
     app.getByRole('button', { name: 'Record' }),
     ...['All', 'Changed', 'Conflicts', 'No key'].map((n) => app.getByRole('group', { name: 'Filter actions' }).getByRole('button', { name: new RegExp(`^${n} \\d+$`) })),

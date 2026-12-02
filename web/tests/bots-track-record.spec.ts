@@ -6,6 +6,7 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { mates, repo, tokenClaude } from './leader-990';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const JOB = 'Splits goals into tasks, staffs and reviews them.';
 const RECORD = {
@@ -49,7 +50,7 @@ test('bots_track_record (m5 F2): rows and the page say since when and how the wo
   await withRecord(app);
   await openWindow(app, {}, core);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
+  await goPage(app, 'team');
   await app.locator('.sbody [data-open-bots]').click();
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   await expect(view).toBeVisible();

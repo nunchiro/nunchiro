@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
 import { closeSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const git = (dir: string, ...args: string[]) =>
   execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'gc.auto=0', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
@@ -18,7 +19,7 @@ const diffButton = (app: Page) => app.getByRole('navigation', { name: 'Right bar
 const appearance = async (app: Page) => {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
   await expect(app.locator('.settings > nav')).toBeVisible();
-  await app.locator('.settings > nav button[data-page="appearance"]').click();
+  await goPage(app, 'appearance');
   return app.locator('[data-setting="diffCollapse"]');
 };
 const backToDiff = async (app: Page) => {

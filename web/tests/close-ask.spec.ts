@@ -1,12 +1,13 @@
 // Ticket 338 (owner 11-09): closing a running session's tab closes at once by default; with the General row on it asks once.
 import type { Page } from '@playwright/test';
 import { test, expect, openWindow } from './fixtures';
+import { goPage } from './settings-nav';
 
 const tab = (app: Page, id: string) => app.locator(`.tab[data-tab="${id}"]`);
 const ask = (app: Page) => app.getByRole('alertdialog', { name: "Close the 'one' tab?" });
 async function turnOn(app: Page) {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'General', exact: true }).click();
+  await goPage(app, 'General');
   const row = app.getByRole('switch', { name: 'Ask before closing a running session tab' });
   await expect(row).not.toBeChecked();
   await row.click();

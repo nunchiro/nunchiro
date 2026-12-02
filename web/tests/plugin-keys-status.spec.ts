@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { closeSettings, openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 function keyed(core: Core) {
   const dir = path.join(core.home, 'plugins/keys');
@@ -30,7 +31,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await openWindow(app, core.boot(), core);
     // The review sheet lists what it adds beyond its parts.
     await openSettings(app);
-    await app.locator('.settings > nav button[data-page="plugins"]').click();
+    await goPage(app, 'plugins');
     await app.locator('.plg[data-plugin="keys"]').getByRole('button', { name: 'Review Keys' }).click();
     const extras = app.locator('.ps [data-field="extras"] li');
     await expect(extras).toHaveText(['command hi on key Meta+Alt+KeyJ', 'status item greet', 'status item greet runs command hi', 'status item greet shows "Hi there"']);

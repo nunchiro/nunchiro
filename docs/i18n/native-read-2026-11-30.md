@@ -139,12 +139,16 @@ direction card. Digest is `요약`, `ダイジェスト`, `摘要`, `Resumen`, `
 
 ## Delta addendum, 2026-12-02 (merge with main)
 
-The third merge with `origin/main` brought 23 English keys that had no line in any language yet (161 lines added across
-the seven languages): Antigravity sign-in with a pasted redirect URL (`acpLogin.*`, 7 keys), the ACP runtime install
+The third and fourth merges with `origin/main` brought 26 English keys that had no line in any language yet (182 lines
+added across the seven languages). Twenty-three came first: Antigravity sign-in with a pasted redirect URL (`acpLogin.*`, 7 keys), the ACP runtime install
 (`providerUpdate.runtime*`, 8 keys), the folder-trust question (`decisions.trustAsk`, `decisions.trustWhy`), the empty
 chat that waits for an answer (`chat.empty.waitAnswer`), the remote-session file view lines (`files.remoteNotYet`,
 `files.remoteTooLarge`), the `glab` answer error (`err.h.glabAnswer`), the empty plugin catalogue
-(`plugins.browse.none`) and the singular Digest line count (`digest.lines.one`). `web/tests/i18n-pending.json` stays
+(`plugins.browse.none`) and the singular Digest line count (`digest.lines.one`). The Settings shell (#400) then added
+the rail names `settings.shell.accounts`, `.machines` and `.safety` (`계정 및 모델`, `アカウントとモデル`, `账户与模型`,
+`帳戶與模型`, `Cuentas y modelos`, `Comptes et modèles`, `Contas e modelos`; `안전 및 신뢰`, `安全と信頼`, `安全与信任`,
+`安全與信任`, `Seguridad y confianza`, `Sécurité et confiance`, `Segurança e confiança`; Machines follows `page.machines`).
+`web/tests/i18n-pending.json` stays
 deleted: no key is pending. The lines use the catalogue's existing words and docs/i18n-terms.md: sign in is `로그인`,
 `ログイン`, `登录`/`登入`, `iniciar sesión`, `connexion`, `entrar`/`login`; runtime is `런타임`, `ランタイム`, `运行时`,
 `執行階段`, `entorno de ejecución`, `environnement d’exécution`, `ambiente de execução`; hooks are `훅`, `フック`, `钩子`,

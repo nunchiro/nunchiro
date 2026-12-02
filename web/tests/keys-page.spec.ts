@@ -3,11 +3,12 @@
 import type { Page } from '@playwright/test';
 import { AREAS } from '../src/keys';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 const activeTab = (page: Page) => page.locator('.tab[aria-selected="true"]').getAttribute('data-tab');
 async function keysPage(app: Page) {
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   return app.locator('[data-keys-list]');
 }
 

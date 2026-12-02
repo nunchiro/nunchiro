@@ -5,6 +5,7 @@ import { builtIn } from '../src/layout/presets';
 import { expect, openWindow, test } from './fixtures';
 import { openQuiet } from './tree-seed';
 import { at, bar, barBefore, barEnd, card, drag, slot, editBar, endEdit, icon, layoutButton, lib, names, pageErrors, readLayout, sidebar, startEdit, stored, toast, unapproved, zones, layoutCli } from './d5b';
+import { goPage } from './settings-nav';
 
 const KEY = 'nunchiro.settings.v1';
 const seed = (page: Page, patch: Record<string, unknown>) => page.addInitScript(([k, p]) => (localStorage.getItem(k as string) ?? localStorage.setItem(k as string, JSON.stringify(p))), [KEY, patch] as const);
@@ -227,7 +228,7 @@ test('layout_a29_keyboard_move', async ({ app }) => {
 test('layout_a30_title_bar_setting', async ({ app }) => {
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click(); // v25-fix-settings: Settings opens on General; the title bar is on Appearance
+  await goPage(app, 'Appearance'); // v25-fix-settings: Settings opens on General; the title bar is on Appearance
   await expect(app.getByRole('radio', { name: 'Always shown' })).toBeChecked();
   await expect(app.getByRole('radio', { name: 'Auto-hide' })).not.toBeChecked();
   await titleRadio(app, 'auto').focus(); // elsewhere first
@@ -253,7 +254,7 @@ test('layout_a31_auto_hide', async ({ app }) => {
 test('layout_a32_hidden_one_time_hint', async ({ app }) => {
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click(); // v25-fix-settings: Settings opens on General; the title bar is on Appearance
+  await goPage(app, 'Appearance'); // v25-fix-settings: Settings opens on General; the title bar is on Appearance
   await titleRadio(app, 'hidden').check();
   await expect(app.locator('header.title')).toHaveCount(0);
   await expect(app.locator('.titlehint')).toContainText('Title bar hidden');
@@ -281,7 +282,7 @@ test('layout_a32_hidden_window_buttons', async ({ app }) => {
   await openWindow(app);
   await expect.poll(last).toBe(true);
   await app.getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click();
+  await goPage(app, 'Appearance');
   await titleRadio(app, 'hidden').check();
   await expect.poll(last).toBe(false);
   await expect(app.locator('.zh').first()).toHaveAttribute('data-tauri-drag-region', 'deep');
@@ -290,7 +291,7 @@ test('layout_a32_hidden_window_buttons', async ({ app }) => {
   expect(await editBar(app).evaluate((e) => getComputedStyle(e).paddingLeft)).toBe('10px');
   await endEdit(app);
   await app.getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click();
+  await goPage(app, 'Appearance');
   for (const mode of ['auto', 'always'] as const) {
     await titleRadio(app, mode).check();
     await expect.poll(last).toBe(true);
@@ -323,7 +324,7 @@ test('layout_a34_persistence', async ({ app }) => {
   await endEdit(app);
   await icon(app, 'left', 'Tree').click(); // collapse the left sidebar
   await app.getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click(); // v25-fix-settings: Settings opens on General; the title bar is on Appearance
+  await goPage(app, 'Appearance'); // v25-fix-settings: Settings opens on General; the title bar is on Appearance
   await titleRadio(app, 'hidden').check();
   const before = { left: await names(app, 'left'), right: await names(app, 'right') };
   await app.reload();
@@ -411,7 +412,7 @@ test('layout_a37_two_clicks', async ({ app }) => {
   await icon(app, 'left', 'Files').click(); // a bar widget: 1
   await expect(sidebar(app, 'left').locator('.sbh b')).toHaveText('Files');
   await app.getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click(); // v25-fix-settings: Settings opens on General; the title bar is on Appearance // Title bar setting: 1 (gear) + Appearance
+  await goPage(app, 'Appearance'); // v25-fix-settings: Settings opens on General; the title bar is on Appearance // Title bar setting: 1 (gear) + Appearance
   await expect(app.getByRole('radio', { name: 'Always shown' })).toBeVisible();
 });
 
@@ -440,7 +441,7 @@ for (const scheme of ['light', 'dark'] as const)
     await app.keyboard.press('Escape');
     await endEdit(app);
     await app.getByRole('button', { name: 'Settings' }).click();
-    await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click(); // v25-fix-settings: Settings opens on General; the title bar is on Appearance
+    await goPage(app, 'Appearance'); // v25-fix-settings: Settings opens on General; the title bar is on Appearance
     await expect(app.getByRole('radio', { name: 'Always shown' })).toBeVisible();
     await axe('Appearance page', '.sbody');
     expect(errors).toEqual([]);

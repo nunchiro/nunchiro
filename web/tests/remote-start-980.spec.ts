@@ -4,6 +4,7 @@
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { startOf } from './start-op';
+import { goPage } from './settings-nav';
 
 const UP = { machine: 'macbook', host: 'macbook.local', user: 'me', port: 22, keys: [], fingerprint: null, channel: { state: 'up', since_ms: Date.now(), remote_version: '0.9.4', remote_protocol: 2, local_protocol: 2 } };
 type Sent = { op: string; machine?: string; request?: { op: string; session: Record<string, unknown> } };
@@ -41,7 +42,7 @@ test('remote_start_from_machines_page: the folder is typed on the machine, the a
   const sent = await wire(app, core);
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'SSH machines', exact: true }).click();
+  await goPage(app, 'SSH machines');
   const card = app.locator('[data-machine="macbook"]');
   await card.locator('.machine-row').click();
   await card.getByRole('button', { name: 'New session', exact: true }).click();

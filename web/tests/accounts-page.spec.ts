@@ -9,6 +9,7 @@ import path from 'node:path';
 import { expect, openWindow, test, type Core, codexFake } from './fixtures';
 import { more, openAdd, openRow, recordStatusRuns } from './accounts-rows';
 import { closeSettings, openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 // D is the folder the agent was pointed at (the override, else the core's own variable, as the fixture sets both).
 const fake = (name: string, variable: string, status: string, login: string) => `#!/bin/sh
@@ -32,7 +33,7 @@ function fakes(core: Core) {
 }
 async function openAccounts(app: Page) {
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await expect(app.getByRole('heading', { level: 2, name: /Providers/ })).toBeVisible();
 }
 const rows = (app: Page, agent: string) => app.locator('#s-accounts').locator(`.acct-card[data-agent-name="${agent}"]`); // needs 192 (ticket 250 r4): one Accounts table, each row tagged with its agent

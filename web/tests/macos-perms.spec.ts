@@ -2,6 +2,7 @@
 // `permission_status` command is faked here; the page only reads it and opens System Settings, never asks for a grant.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 type Status = { full_disk: boolean | null; volumes: 'not_needed' | 'granted' | 'not_granted' | 'unknown' };
 type Call = [string, Record<string, unknown> | undefined];
@@ -36,8 +37,8 @@ const row = (app: Page, id: string) => app.locator(`[data-row="${id}"]`);
 
 async function openPermissions(app: Page) {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click(); // click 1
-  await nav(app).locator('[data-group="privacy"] button[data-page="permissions"]').click(); // click 2
-  await expect(app.locator('.settings header.phd h1')).toHaveText('Permissions');
+  await goPage(app, 'permissions'); // click 2
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Permissions');
 }
 
 test('permissions_page_in_privacy_group_within_two_clicks', async ({ app, core }) => {
@@ -45,13 +46,13 @@ test('permissions_page_in_privacy_group_within_two_clicks', async ({ app, core }
   await fakeApp(app, [{ full_disk: true, volumes: 'granted' }]);
   await openWindow(app);
   await openPermissions(app);
-  // The last page of the 개인정보 · 권한 group, after its built-in pages.
-  expect(await nav(app).locator('[data-group="privacy"] button[data-page]').evaluateAll((els) => els.map((e) => e.getAttribute('data-page')))).toEqual(['browser', 'libraries', 'history', 'permissions']);
+  // A fold of Safety & Trust, after the Assistants page and before the artifact libraries.
+  expect(await app.locator('.sfoldhd').evaluateAll((els) => els.map((e) => e.getAttribute('data-page')))).toEqual(['assistants', 'permissions', 'libraries']);
   await expect(row(app, 'perm.fullDisk')).toBeVisible();
   await expect(row(app, 'perm.volumes')).toBeVisible();
   await expect(row(app, 'perm.network')).toBeVisible();
   // Ticket 1043 (look v35 c S3-3): the 22nd page's summary line, the two states macOS reports.
-  await expect(app.locator('.settings header.phd .ssum')).toHaveText('Full Disk Access Granted · Removable volumes Granted');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .ssum')).toHaveText('Full Disk Access Granted · Removable volumes Granted');
 });
 
 test('permissions_rows_show_status_from_probe_and_refresh_rereads', async ({ app, core }) => {
@@ -68,14 +69,14 @@ test('permissions_rows_show_status_from_probe_and_refresh_rereads', async ({ app
   await expect(chip('perm.fullDisk')).toHaveText('Not granted');
   await expect(chip('perm.volumes')).toHaveText('Not needed'); // the home is not on an external volume
   await expect(chip('perm.network')).toHaveText('Unknown'); // macOS does not report it
-  await app.locator('.settings header.phd').getByRole('button', { name: 'Refresh' }).click();
+  await app.locator('.settings .sfoldtop').getByRole('button', { name: 'Refresh' }).click();
   await expect(chip('perm.fullDisk')).toHaveText('Granted');
   await expect(chip('perm.volumes')).toHaveText('Granted');
-  await app.locator('.settings header.phd').getByRole('button', { name: 'Refresh' }).click();
+  await app.locator('.settings .sfoldtop').getByRole('button', { name: 'Refresh' }).click();
   await expect(chip('perm.fullDisk')).toHaveText('Unknown');
   await expect(chip('perm.volumes')).toHaveText('Not granted');
   // The volume probe failed (not a refusal): unknown, not "not needed".
-  await app.locator('.settings header.phd').getByRole('button', { name: 'Refresh' }).click();
+  await app.locator('.settings .sfoldtop').getByRole('button', { name: 'Refresh' }).click();
   await expect(chip('perm.fullDisk')).toHaveText('Granted');
   await expect(chip('perm.volumes')).toHaveText('Unknown');
   expect((await calls(app)).filter(([c]) => c === 'permission_status')).toHaveLength(4);
@@ -105,6 +106,8 @@ test('permissions_page_only_in_the_app: a plain browser has no app to probe, so 
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await expect(nav(app).locator('button[data-page="history"]')).toBeVisible();
-  await expect(nav(app).locator('button[data-page="permissions"]')).toHaveCount(0);
+  await expect(app.locator('.sfoldhd[data-page="history"]')).toBeVisible();
+  await nav(app).locator('button[data-section="safety"]').click();
+  await expect(app.locator('.sfoldhd[data-page="assistants"]')).toBeVisible();
+  await expect(app.locator('.sfoldhd[data-page="permissions"]')).toHaveCount(0);
 });

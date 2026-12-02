@@ -12,6 +12,7 @@ import { closeSettings, openSettings } from './settings-modal';
 import { openWidget } from './schedules-seed';
 import { openQuiet } from './tree-seed';
 import { repo, show } from './visual/compare';
+import { goPage } from './settings-nav';
 
 const fake = (status: string) => `#!/bin/sh
 case "$1" in --version) echo "1.0.0"; exit 0;; esac
@@ -24,7 +25,7 @@ function setup(core: Core) {
 const snap = (core: Core) => core.cli('snapshot', '--json').sessions as Session[];
 async function openAccounts(app: Page) {
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
 }
 async function newTab(app: Page) {
   await app.keyboard.press('Meta+KeyK');

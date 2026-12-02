@@ -3,6 +3,7 @@
 // Korean window) is design-chat.spec.ts `working_row_in_korean`.
 import type { Page } from '@playwright/test';
 import { expect, test, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 /** The window in its language with one project and a running shell. */
 async function open(app: Page, core: Core) {
@@ -36,7 +37,7 @@ for (const [lang, locale] of [['en', 'en-US'], ['ko', 'ko-KR']] as const) {
       const w = SKILL[lang];
       await open(app, core);
       await app.getByRole('button', { name: w.settings, exact: true }).click();
-      await app.locator('nav button[data-page]').filter({ hasText: w.page }).click();
+      await goPage(app, 'extensions'); // the page's name is the window's language; the id is not
       const row = app.locator('[data-row="ext:nunchiro"]');
       await expect(row).toContainText(w.name);
       await expect(row).toContainText(w.about);

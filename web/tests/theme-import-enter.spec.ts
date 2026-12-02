@@ -2,13 +2,14 @@
 // the same import as the "Add" button; Enter in the text area stays a newline; an IME's Enter never submits.
 import { expect, openWindow, test } from './fixtures';
 import { stored } from './theme-harness';
+import { goPage } from './settings-nav';
 
 const THEME = 'background = #102030\nforeground = #e0e0e0\npalette = 1=#ff0000\n';
 
 async function form(app: import('@playwright/test').Page) {
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Appearance' }).click();
+  await goPage(app, 'Appearance');
   await app.getByText('Import a theme file').click();
   return {
     name: app.getByRole('textbox', { name: 'Name' }),

@@ -3,6 +3,7 @@
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { startOf } from './start-op';
+import { goPage } from './settings-nav';
 
 type Req = { op: string; host?: string; user?: string; port?: number; alias?: string; label?: string; retry?: boolean; replace?: boolean; session?: unknown };
 const ALIASES = ['macbook', 'macbook-lan', 'mini', 'studio'];
@@ -31,7 +32,7 @@ async function machines(app: Page, rows: unknown[] = []) {
   });
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'SSH machines', exact: true }).click();
+  await goPage(app, 'SSH machines');
   await expect(app.locator('.machines-page')).toBeVisible();
   return { sent, added };
 }

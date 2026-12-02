@@ -49,6 +49,7 @@ import { repo as setupRepo } from './setup-scripts-seed';
 import { board as decisionBoard, card as stripCard, cards as boardCards, flag as boardFlag } from './board-queue-seed';
 import { setup as pushScene } from './git-push-seed';
 import { added as addedBeta, palette as runCommand } from './tree-seed';
+import { goPage } from './settings-nav';
 
 const outDir = (browser: string) => path.join(REPO, '.scratch', `${process.env.SWEEP_OUT ?? 'sweep'}${browser === 'webkit' ? '-webkit' : ''}`);
 const SCHEMES = ['dark', 'light'] as const;
@@ -156,8 +157,8 @@ test('settings: permissions (app only)', { tag: '@shots' }, async ({ app, core }
   });
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).locator('[data-group="privacy"] button[data-page="permissions"]').click();
-  await expect(app.locator('.settings header.phd h1')).toHaveText('Permissions');
+  await goPage(app, 'permissions');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Permissions');
   await settingsParts(app, 'settings-19-permissions');
 });
 
@@ -448,7 +449,7 @@ test('onboarding: every step', { tag: '@shots' }, async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).locator('button[data-page="onboarding"]').click();
+  await goPage(app, 'onboarding');
   const steps = app.locator('.ob-step');
   await expect(steps.first()).toBeVisible();
   const ids = await steps.evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.step!));
@@ -666,7 +667,7 @@ test('552 crash screen', { tag: '@shots' }, async ({ app }) => {
 // (bots-1168, leader-tasks-990, pr-view, git-actions, accounts-acp-signin).
 async function openBots(app: Page) {
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
+  await goPage(app, 'team');
   await app.locator('.sbody [data-open-bots]').click();
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   await expect(view).toBeVisible();
@@ -904,7 +905,7 @@ test('agent kinds and Accounts steps: an ACP card signing in, a Claude account, 
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'acme');
   const acme = app.locator('#s-accounts .acct-agent[data-agent="acme"]');
   await expect(acme.getByRole('radiogroup', { name: 'Sign-in method' })).toBeVisible();

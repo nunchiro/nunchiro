@@ -7,13 +7,14 @@ import { openRow } from './accounts-rows';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { closeSettings, openSettings } from './settings-modal';
 import { startOf } from './start-op';
+import { goPage } from './settings-nav';
 
 const FIXTURES = path.join(REPO, 'crates/nunchiro/tests/fixtures');
 const start = (core: Core, ...flags: string[]) => core.cli('session', 'start', '--kind', 'claude', '--project', core.project('demo'), '--label', 'claude', ...flags).session as { id: string };
 // Ticket 391: the old Accounts (model list) and Agents (default model) pages are both the Claude card on Providers.
 const page = async (app: Page, _old: 'Accounts' | 'Agents') => {
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Claude');
 };
 const models = (app: Page) => app.locator('#s-accounts [data-field="models"]');

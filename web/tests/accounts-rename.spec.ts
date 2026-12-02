@@ -7,6 +7,7 @@ import type { Session } from '../src/types';
 import { openRow } from './accounts-rows';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { closeSettings, openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const WORK = '0123456789abcdef0123456789abcdef';
 const OTHER = 'fedcba9876543210fedcba9876543210';
@@ -30,7 +31,7 @@ const snap = (core: Core) => core.cli('snapshot', '--json').sessions as Session[
 const card = (app: Page, id: string) => app.locator(`#s-accounts .acct-card[data-account="${id}"]`);
 async function openClaude(app: Page) {
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Claude');
   await expect(card(app, WORK)).toBeVisible({ timeout: 15_000 });
 }

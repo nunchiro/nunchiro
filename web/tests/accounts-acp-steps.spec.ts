@@ -5,11 +5,12 @@ import path from 'node:path';
 import { AGENT_PY, ownerOk } from './acp-fakes';
 import { REPO, expect, openWindow, test, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 async function tiles(app: Parameters<typeof openWindow>[0]) {
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   return app.locator('#s-accounts');
 }
 /** A fake `copilot` on the core's PATH: answers --version, else is the fake ACP agent. */

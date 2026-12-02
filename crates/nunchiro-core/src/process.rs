@@ -1501,7 +1501,7 @@ mod tests {
         std::fs::write(top.join("dir/d.txt"), "d\n").unwrap();
         fixture(&top, &["add", "-A"]);
         fixture(&top, &["commit", "-q", "-m", "dir"]);
-        let first = fixture(&top, &["symbolic-ref", "--short", "HEAD"]);
+        let first = fixture(&top, &["branch", "--show-current"]);
         fixture(&top, &["checkout", "-q", "-b", "with"]);
         let url = format!("file://{}", sub.display());
         fixture(

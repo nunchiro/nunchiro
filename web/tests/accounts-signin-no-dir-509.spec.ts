@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { stripOnTop, expect, openWindow, test, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -26,7 +27,7 @@ test('signin_without_config_folder: Sign in for the Default account starts the l
   expect(fs.existsSync(folder)).toBe(false);
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   const set = app.getByRole('dialog', { name: 'Settings' });
   await expect(set.getByText('Signed out').first()).toBeVisible({ timeout: 20_000 });
   // As in the first-use walk: the row's account and Sign in are behind its expand control.

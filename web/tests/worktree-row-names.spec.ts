@@ -1,6 +1,5 @@
 // V2-CF3: a worktree row is named by its branch, else its session label, else its folder; its actions sit on the row's
 // own menu and on visible, labelled controls (WTDIALOGS, TREEROWS). Real core, real git repos under the test home.
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
@@ -8,14 +7,8 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { basename, buildTree, type Worktree } from '../src/tree';
 import type { Session } from '../src/types';
+import { git, repo } from './worktree-seed';
 
-const git = (dir: string, ...a: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { encoding: 'utf8' });
-const repo = (core: Core) => {
-  const p = core.project('repo');
-  git(p, 'init', '-q', '-b', 'main');
-  git(p, 'commit', '-q', '--allow-empty', '-m', 'init');
-  return p;
-};
 type Listed = { path: string; branch: string; label: string };
 const listed = (core: Core) => core.cli('worktree', 'list').worktrees as Listed[];
 /** A managed worktree (in the core's list), with no session: its row is named by the branch. */

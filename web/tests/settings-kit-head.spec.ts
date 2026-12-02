@@ -4,13 +4,13 @@
 import type { Page } from '@playwright/test';
 import { stripOnTop, expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
-const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 async function page(app: Page, name: string) {
-  await nav(app).getByRole('button', { name, exact: true }).click();
-  await expect(app.locator('.settings header.phd h1')).toHaveText(name);
+  await goPage(app, name);
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText(name);
 }
 const left = (app: Page, sel: string) => app.locator(sel).first().evaluate((e) => Math.round(e.getBoundingClientRect().left));
 
@@ -20,7 +20,7 @@ test('kit_head: Providers has one action on its title line, Check again on Conne
   await openSettings(app);
   await page(app, 'Providers');
   // One action beside the title.
-  await expect(app.locator('.settings header.phd').getByRole('button')).toHaveText(['Add an agent']); // one name for the button and its section since d4294e012
+  await expect(app.locator('.settings .sfoldtop').getByRole('button')).toHaveText(['Add an agent']); // one name for the button and its section since d4294e012
   // Check again and its "Checked" time belong to the Connected section, named Your agents since d4294e012.
   const connected = app.locator('#s-accounts .prv-head').filter({ hasText: 'Your agents' });
   await expect(connected.getByRole('button', { name: 'Check again' })).toBeVisible();
@@ -38,12 +38,12 @@ test('kit_head: the title starts at the same place on every page of rows', async
   await openWindow(app);
   await openSettings(app);
   await page(app, 'General');
-  const general = await left(app, '.settings header.phd h1');
+  const general = await left(app, '.settings button.sfoldhd[aria-current="page"] .sfoldtt');
   const size = (sel: string) => app.locator(sel).first().evaluate((e) => getComputedStyle(e).fontSize + ' ' + getComputedStyle(e).fontWeight);
   const sectionTitle = await size('.settings .sbody section.ssec > h2');
   for (const name of ['Providers', 'Git & worktrees', 'Appearance']) {
     await page(app, name);
-    expect(await left(app, '.settings header.phd h1'), name).toBe(general);
+    expect(await left(app, '.settings button.sfoldhd[aria-current="page"] .sfoldtt'), name).toBe(general);
   }
   // A section title is the same small muted title on every page.
   await page(app, 'Providers');
@@ -64,11 +64,11 @@ test('kit_head: Usage keeps its wider column and starts where every other page s
     });
   await page(app, 'General');
   const general = await column();
-  const title = await left(app, '.settings header.phd h1');
+  const title = await left(app, '.settings button.sfoldhd[aria-current="page"] .sfoldtt');
   await page(app, 'Usage');
   await expect(app.locator('#s-usage')).toBeVisible();
   expect(await column()).toEqual({ left: general.left, width: general.width + 160 });
-  expect(await left(app, '.settings header.phd h1')).toBe(title);
+  expect(await left(app, '.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toBe(title);
 });
 
 test('kit_head: the default agent row shows a reset only while it differs from Last used', async ({ app }) => {
@@ -78,8 +78,8 @@ test('kit_head: the default agent row shows a reset only while it differs from L
   const row = app.locator('[data-row="newDefaultAgent"]');
   const reset = row.getByRole('button', { name: /Reset/ });
   await expect(reset).toHaveCount(0);
-  await row.getByRole('combobox').selectOption({ label: 'Claude' });
+  await row.getByRole('radio', { name: 'Claude', exact: true }).click();
   await reset.click();
-  await expect(row.getByRole('combobox')).toHaveValue('');
+  await expect(row.getByRole('radio', { checked: true }).first()).toHaveText('Last used');
   await expect(reset).toHaveCount(0);
 });

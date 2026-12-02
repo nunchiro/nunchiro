@@ -395,9 +395,9 @@ impl Sessions {
         self.snapshots
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let mut meta = meta.clone();
-        meta.send_log.extend(meta.send_queue.iter().cloned());
-        meta.send_log.sort_by_key(|s| s.at);
-        cap_log(&mut meta.send_log);
+        // The log's rows are shared with the session's, not copied: every `agent get` and every window snapshot
+        // comes through here, and a copy per look grew with the log (up to `SEND_LOG_LIMIT` rows a session).
+        meta.send_log = meta.send_log.shown_with(&meta.send_queue);
         meta.attention = Box::new(self.attention_of(&meta.id));
         // Ticket 1121: shown only, so an older core never meets it in a store.
         meta.stopped_sends = (meta.send_queue.iter())
@@ -548,8 +548,8 @@ impl Sessions {
         meta.send_waits = (meta.send_queue.iter())
             .filter(|s| s.status == "queued")
             .filter_map(|s| {
-                let why = self
-                    .gap_hold(&meta.id, &s.id, &s.sender, s.submit, &s.content)
+                let why = (meta.attention.stuck.then_some("stuck")) // ticket 1191: first, it holds every row
+                    .or_else(|| self.gap_hold(&meta.id, &s.id, &s.sender, s.submit, &s.content))
                     .or_else(|| blocked.then_some("dialog"))
                     .or_else(|| meta.attention.working.then_some("turn"))?;
                 Some((s.id.clone(), why.to_string()))

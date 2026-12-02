@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { REPO, expect, openWindow, test, type Core } from './fixtures';
 import { more, openRow, recordStatusRuns } from './accounts-rows';
+import { goPage } from './settings-nav';
 
 const CODE = 'FAKE-CODE-91x#q';
 const FIXTURES = path.join(REPO, 'crates/nunchiro-core/tests/fixtures/accounts');
@@ -40,7 +41,7 @@ function add(core: Core, label: string, { keepTab = false } = {}): Added {
 }
 async function openAccounts(app: Page) {
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Claude');
   await expect(app.getByRole('heading', { level: 2, name: /Providers/ })).toBeVisible();
 }

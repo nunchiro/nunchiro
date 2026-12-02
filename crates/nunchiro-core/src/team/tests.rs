@@ -211,6 +211,8 @@ fn one_lead_per_place_and_the_briefs_say_who_leads() {
         "Home assistants",
         // Look 1117 home S2-2, S2-4: the Home lead finds which project needs the user, and asks the user on a card.
         "`nunchiro task digest`",
+        // Its brief's numbers come from the same commands as every other number it gives, schedules added.
+        "comes only from `nunchiro task digest`, `nunchiro task list --all-places` and `nunchiro schedule list`",
         "A question for the user is never a line in your chat: ask it with your question tool",
         // Ticket 1002 lane 4: a Claude Home lead's mail and calendar duties.
         "Every outward action goes through `nunchiro outbox stage`",
@@ -1752,6 +1754,90 @@ fn a_fresh_seat_for_any_teammate_keeps_role_folder_level() {
         until("the restored seat answers", || {
             s.logged().contains("say:back")
         });
+    });
+    s.end();
+}
+
+/// Ticket 1191: a Lead whose agent process is stopped (the T12 drive's `kill -STOP`) reads stuck, not idle; a prompt
+/// to it stays queued as not delivered (never pasted into the stopped agent); "New conversation" offers the close at
+/// once instead of waiting HANDOVER_WAIT. Before the stop, a turn that is silent (no output) is not stuck.
+#[test]
+fn t1191_a_stopped_lead_reads_stuck_holds_its_prompt_and_skips_the_handover_wait() {
+    let s = Seats::new();
+    ticking(&s.reg, || {
+        let old = s.open(&s.lead);
+        let stuck = |id: &str| {
+            serde_json::to_value(s.row(id).unwrap()).unwrap()["attention"]["stuck"] == true
+        };
+        // No false positive: a turn that holds, silent and on no CPU, is slow, not stuck.
+        s.hold(&old.id);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(!stuck(&old.id), "a silent live turn read as stuck");
+        let old = {
+            // A seat between turns again (the held turn is closed with its seat, so a fresh one is opened).
+            fresh_lead(
+                &s.reg,
+                &s.lead,
+                Fresh::Close,
+                std::time::Duration::from_secs(30),
+            )
+            .unwrap();
+            let id = s.seat(&s.lead).unwrap();
+            s.idle(&id);
+            s.row(&id).unwrap()
+        };
+        let pid = s.reg.lock().unwrap().agent_pid(&old.id).unwrap();
+        let signal = |sig| assert_eq!(unsafe { libc::kill(pid as i32, sig) }, 0);
+        // Continues the agent also when an assert fails, so the seat's close at the end is not left waiting on it.
+        struct Go(u32);
+        impl Drop for Go {
+            fn drop(&mut self) {
+                unsafe {
+                    libc::kill(self.0 as i32, libc::SIGCONT);
+                }
+            }
+        }
+        let _go = Go(pid);
+        signal(libc::SIGSTOP);
+        until("the stopped seat reads stuck", || stuck(&old.id));
+        // The prompt is held, said as not delivered, and the stopped agent never got it.
+        s.say(&old.id, "say:held");
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let row = s.row(&old.id).unwrap();
+        let held = row
+            .send_queue
+            .iter()
+            .find(|q| q.content == "say:held")
+            .expect("the prompt was dropped");
+        assert_eq!(held.status, "queued");
+        assert_eq!(
+            row.send_waits.get(&held.id).map(String::as_str),
+            Some("stuck")
+        );
+        // New conversation: the offer at once, not after the five-minute handover wait.
+        let at = std::time::Instant::now();
+        let late = fresh_lead(&s.reg, &s.lead, Fresh::Handover, HANDOVER_WAIT);
+        let took = at.elapsed();
+        assert!(
+            took < std::time::Duration::from_secs(10),
+            "waited {took:?} for a stuck Lead"
+        );
+        let late = late.err().expect("a stuck Lead was handed over");
+        assert!(
+            late.contains("is stuck") && late.ends_with(LATE_WITHDRAWN),
+            "{late}"
+        );
+        assert_eq!(
+            s.state(&old.id),
+            Ok(Running),
+            "left open for the owner's choice"
+        );
+        // Moving again, it takes the held prompt (Retry is the agent running again) and is no longer stuck.
+        signal(libc::SIGCONT);
+        until("the held prompt reaches the agent", || {
+            s.logged().contains("say:held")
+        });
+        until("the seat is no longer stuck", || !stuck(&old.id));
     });
     s.end();
 }

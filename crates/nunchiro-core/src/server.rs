@@ -40,6 +40,8 @@ pub const NOT_SERVED: &str = "core is stopping; request not served";
 pub const NOT_SERVED_QUIT: &str = "core is quitting; request not served";
 /// F24: a core's answer to `exit_if_idle` while exiting would lose work; it keeps running.
 pub const EXIT_BUSY: &str = "core is busy; not exiting";
+/// Ticket 1190: the refusal of a folder-trust Yes from anywhere but the owner's window.
+pub(crate) const TRUST_WINDOW_ONLY: &str = "trust this folder in the Nunchiro window";
 /// The core.log line for each request a winding-down core refused unread (ticket 305).
 pub const NOT_SERVED_LOG: &str = "request not served: core is winding down";
 
@@ -163,6 +165,7 @@ fn serve_locked(home: &Path) -> Result<(), String> {
         eprintln!("account trash sweep: {e}");
     }
     crate::account_signin::sweep(home); // V2.5-34i: logins a crashed core left running
+    crate::acp::antigravity_runtime::sweep_staging(home);
     let sessions = Arc::new(Mutex::new(Sessions::open(home)?));
     let sock = home.join("core.sock");
     if let Ok(meta) = fs::symlink_metadata(&sock) {
@@ -521,7 +524,6 @@ pub(crate) fn remote_from_owner(
             | Request::PrList { .. }
             | Request::PrMerge { .. }
             | Request::PrBranch { .. } // ticket 373
-            | Request::FileWrite { .. } // ticket 820: a write on this Mac only
             | Request::ApprovalStatus { .. }
             | Request::ApprovalGrant { .. }
             | Request::SetupStatus { .. } // ticket 259: this Mac's worktrees and approvals
@@ -570,6 +572,7 @@ pub(crate) fn remote_from_owner(
             | Request::AccountSignInState { .. }
             | Request::AddMachine { .. }
             | Request::ForgetMachine { .. }
+            | Request::MachineSet { .. }
             | Request::MachineDetails { .. }
             | Request::MachineAliases // v25f: reads this Mac's ~/.ssh
             | Request::MachineProbe { .. }
@@ -623,19 +626,36 @@ pub(crate) fn remote_from_owner(
             | Request::WindowAuth // v1a-13: the window token never leaves this machine
     ) || crate::git_write::form_op(&request) // the Diff panel's git ops: this Mac's folder
         // Integrations M1: a session's files are read on its Mac, which confines them itself; Nunchiro's data stays here.
-        || matches!(&request, Request::FilesList { root, .. } | Request::FileRead { root, .. } | Request::FilesSearch { root, .. } if root == "data")
+        || matches!(&request, Request::FilesList { root, .. } | Request::FileRead { root, .. } | Request::FilesSearch { root, .. } | Request::FileWrite { root, .. } if root == "data")
+        // Phase 4 M1: the other Mac's `files::write` confines the save and refuses Nunchiro's own files by their real
+        // path; this typed-path check only answers early.
+        || matches!(&request, Request::FileWrite { path, .. } if crate::files::touches_nunchiro(Path::new(path)))
     {
         return Err("operation is local owner-only; remote forwarding is not permitted".into());
     }
     crate::machines::dispatch(sessions, home, true, token, machine, request, stopping)
 }
 
+/// The owner's wrapped starts: another Mac's `machine_start` (its access) and `agent start --anyway` (past a
+/// memory-pressure hold); never a session's.
+fn unwrap_start(
+    request: Request,
+    owner: bool,
+) -> Result<(Request, bool, Option<crate::machines::MachineAccess>), String> {
+    let (request, machine) = crate::machines::unwrap_machine_start(request, owner)?;
+    let (request, anyway) = crate::pressure::unwrap_anyway(request, owner)?;
+    Ok((request, anyway, machine))
+}
+
 /// A new seat's start over the socket, past its memory check: the owner's (`caller` none) or a session's, which is
-/// checked again by its token at the start.
+/// checked again by its token at the start. `machine`: another Mac's owner sent it under that machine's access.
 fn start_seat(
     registry: &Mutex<Sessions>,
     stopping: &AtomicBool,
-    caller: Option<&crate::grants::Caller>,
+    (caller, machine): (
+        Option<&crate::grants::Caller>,
+        Option<crate::machines::MachineAccess>,
+    ),
     token: &str,
     session: &StartSession,
     folder: Option<std::path::PathBuf>,
@@ -648,7 +668,7 @@ fn start_seat(
         .with_folder(folder.clone())
         .with_env(start_env)?;
     if caller.is_none() {
-        launch = launch.owner_terminal(); // ticket 1008 round 2
+        launch = launch.owner_terminal().on_machine(machine); // ticket 1008 round 2
     }
     // v2-5b: the owner's Start of a missing agent still opens a tab, with its card.
     let mut launch = match (launch.prepare(), caller) {
@@ -729,7 +749,7 @@ fn hold_session_start(
             Done::Released | Done::Anyway => start_seat(
                 registry,
                 stopping,
-                Some(&caller),
+                (Some(&caller), None),
                 &token,
                 &session,
                 folder,
@@ -759,6 +779,28 @@ fn hold_session_start(
         go,
     );
     why.waiting_session().to_string()
+}
+
+/// The answers that only the owner's window may send; `connection` refuses them on this socket.
+fn window_only(sessions: &Sessions, request: &Request) -> Result<(), String> {
+    // Ticket 1002 lane 2 (check M7f): an Outbox card is answered in the owner's window only. A process outside the
+    // session tree reaches this socket as the owner (core.token), so an answer here never approves one.
+    if let Request::Answer { item, .. } = request
+        && sessions.outward_card(item)
+    {
+        return Err("an Outbox card is answered in the Nunchiro window only".into());
+    }
+    // Ticket 1190 (needs 230): Yes to a folder-trust question is the owner's own click in the window only; no
+    // process on this socket (the CLI with the owner token, a session, a rule) may send it.
+    if let Request::Answer { item, answer, .. } = request
+        && sessions
+            .queue
+            .decision(item)
+            .is_ok_and(|d| crate::queue::trusts_folder(&d, answer))
+    {
+        return Err(TRUST_WINDOW_ONLY.into());
+    }
+    Ok(())
 }
 
 fn connection(
@@ -811,7 +853,7 @@ fn connection(
             presented = Some(env.token.clone());
         }
         // `agent start --anyway`: the owner's start past a memory-pressure hold; never a session's.
-        let (request, anyway) = crate::pressure::unwrap_anyway(env.request, owner)?;
+        let (request, anyway, machine) = unwrap_start(env.request, owner)?;
         env.request = request;
         if let Request::WindowAuth = env.request {
             // Ticket 1002 (Fable lane 2 review M1): the window's token (which answers Outbox cards) goes to the app only.
@@ -1460,7 +1502,7 @@ fn connection(
             let reply = start_seat(
                 registry,
                 stopping,
-                caller.as_ref(),
+                (caller.as_ref(), machine),
                 &env.token,
                 &session,
                 folder,
@@ -1493,13 +1535,7 @@ fn connection(
             drop(sessions);
             return crate::images::run(&home, env.request);
         }
-        // Ticket 1002 lane 2 (check M7f): an Outbox card is answered in the owner's window only. A process outside the
-        // session tree reaches this socket as the owner (core.token), so an answer here never approves one.
-        if let Request::Answer { item, .. } = &env.request
-            && sessions.outward_card(item)
-        {
-            return Err("an Outbox card is answered in the Nunchiro window only".into());
-        }
+        window_only(&sessions, &env.request)?;
         // Ticket 396: an owner answer in a resize's redraw gap waits for the redraw, the registry released between tries.
         if caller.is_none() && matches!(env.request, Request::Answer { .. }) {
             drop(sessions);

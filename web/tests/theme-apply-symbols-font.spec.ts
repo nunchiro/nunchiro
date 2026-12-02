@@ -5,6 +5,7 @@ import { DEFAULTS } from '../src/settings';
 import { SYMBOLS } from '../src/settings/appearance/fonts';
 import { expect, openWindow, test } from './fixtures';
 import { stored } from './theme-harness';
+import { goPage } from './settings-nav';
 
 /** Loaded FontFaces named like the symbols face. */
 const loadedSymbols = (app: import('@playwright/test').Page) =>
@@ -24,7 +25,7 @@ test('symbols_font_default: a fresh window lists the symbols face after the main
   expect(w).toBeGreaterThan(0);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
   // needs 192 (7) (ticket 250): the face is always on behind the picked font; Settings has no toggle for it.
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Terminal', exact: true }).click();
+  await goPage(app, 'Terminal');
   await expect(app.getByRole('button', { name: /^Terminal font/ })).toBeVisible();
   await expect(app.getByRole('checkbox', { name: /Symbols Nerd Font fallback/ })).toHaveCount(0);
 });

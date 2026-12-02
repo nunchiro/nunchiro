@@ -148,13 +148,21 @@ pub struct Advance {
     /// Part B: `waits` (its Reviewer waits for a free seat) or `started` (the core started it), for the task's row.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub review: String,
+    /// The core's latest Reviewer ran on the writer's own family because this agent ("Claude", "Codex") has not been
+    /// trusted in the seat's folder, and when it started (unix ms): the task's Digest line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub untrusted: Option<(String, u64)>,
 }
 fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 impl Advance {
     pub fn is_empty(&self) -> bool {
-        self.done.is_empty() && self.stalled.is_empty() && self.round == 0 && self.review.is_empty()
+        self.done.is_empty()
+            && self.stalled.is_empty()
+            && self.round == 0
+            && self.review.is_empty()
+            && self.untrusted.is_none()
     }
 }
 /// One stalled seat: `why` is a plain line ("quiet for 20 min"), `at` the nudge's time, `n` the stall's start.
@@ -1719,7 +1727,7 @@ pub(crate) fn views(
             t.closed.is_none()
                 && t.worktrees.iter().any(|w| {
                     crate::sessions::report_status(w, since)
-                        .is_some_and(|s| s.starts_with("STATUS: done"))
+                        .is_some_and(|s| crate::sessions::says_done(&s))
                 })
         })
         .collect();

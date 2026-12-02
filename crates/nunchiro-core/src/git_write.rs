@@ -309,16 +309,15 @@ fn checked(dir: &Path, shown: &Shown) -> Result<(String, PushTo), String> {
         &[
             "symbolic-ref",
             "--quiet",
-            "--short",
             &format!("refs/remotes/{}/HEAD", to.remote),
         ],
         READ_TIMEOUT,
     )
     .ok()
     .map(|o| String::from_utf8_lossy(&o).trim().to_string());
-    if remote_default
-        .is_some_and(|d| d.strip_prefix(&format!("{}/", to.remote)) == Some(to.branch.as_str()))
-    {
+    if remote_default.is_some_and(|d| {
+        d.strip_prefix(&format!("refs/remotes/{}/", to.remote)) == Some(to.branch.as_str())
+    }) {
         return Err("not pushed: this is the default branch".into());
     }
     if facts.behind > 0 {
@@ -451,11 +450,13 @@ pub(crate) fn default_base(dir: &Path, remote: &str) -> Option<String> {
         &[
             "symbolic-ref",
             "--quiet",
-            "--short",
             &format!("refs/remotes/{remote}/HEAD"),
         ],
     )
-    .and_then(|d| d.strip_prefix(&format!("{remote}/")).map(String::from))
+    .and_then(|d| {
+        d.strip_prefix(&format!("refs/remotes/{remote}/"))
+            .map(String::from)
+    })
     .or_else(|| {
         ["main", "master"].into_iter().map(String::from).find(|b| {
             text(

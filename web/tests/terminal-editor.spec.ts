@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, terminalText, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 test('terminal.clear empties the focused terminal and sends nothing to the PTY', async ({ app, core }) => {
   const lines = Array.from({ length: 50 }, (_, i) => `line ${i}`).join('\r\n');
@@ -90,7 +91,7 @@ test('terminal.edit opens the whole log in $EDITOR once, focuses the editor sess
 
   // Rebound to a chord in Settings > Keys, it runs from the new key.
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   const keys = app.locator('tr[data-command="terminal.edit"]');
   await keys.getByRole('button', { name: 'Change Open the scrollback in $EDITOR' }).click(); // needs 166: press the chord, Enter saves
   await app.keyboard.press('Alt+KeyE');

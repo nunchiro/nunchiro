@@ -55,6 +55,7 @@ To add panels, commands, settings or checks of your own, write a plugin: [docs/p
 A new worktree of this repository needs its own packages and `web/dist` before `cargo test` builds the app:
 `scripts/setup-worktree.sh` does both. `orca.yaml` names it as the worktree setup script, so Nunchiro offers to run it
 (once you approve its text) when it creates a worktree of this project.
+How to run the checks, also from inside a Nunchiro session: [CONTRIBUTING.md](CONTRIBUTING.md#the-pull-request).
 
 ## CI
 

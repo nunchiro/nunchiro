@@ -7,12 +7,13 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { owner } from './acp-fakes';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 async function open(app: Page, core: Core) {
   await openWindow(app, {}, core);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Skills & hooks', exact: true }).click();
-  await expect(app.getByRole('heading', { level: 1, name: 'Skills & hooks', exact: true })).toBeVisible();
+  await goPage(app, 'Skills & hooks');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Skills & hooks' })).toBeVisible();
 }
 const row = (app: Page, id: string) => app.locator(`[data-row="ext:${id}"]`);
 const stored = (core: Core) => () => {

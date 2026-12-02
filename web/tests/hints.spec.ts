@@ -2,6 +2,7 @@
 // and Settings > Keys > Hints.
 import type { Page } from '@playwright/test';
 import { stripOnTop, expect, openWindow, test } from './fixtures';
+import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -81,7 +82,7 @@ test('Settings > Keys > Hints: the alphabet typed in the field shows in the prev
   for (const l of ['one', 'two', 'three']) core.shell(p, l);
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await app.getByRole('button', { name: 'Options ↓' }).click(); // needs 192 (ticket 250): hints are the Keyboard page's last part, reached from the Options link
   const section = app.getByRole('region', { name: 'Hints' });
   const preview = section.getByRole('img', { name: /preview/i });
@@ -101,7 +102,7 @@ test('Settings > Keys > Hints: the alphabet typed in the field shows in the prev
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await app.locator('.tab').first().click(); // WebKit gives a reloaded page keys only after a click in it
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   await app.getByRole('button', { name: 'Options ↓' }).click(); // needs 192 (ticket 250): hints are the Keyboard page's last part, reached from the Options link
   await expect(field).toHaveValue('jkmnbvcxzqeya1234567890');
   await section.getByRole('button', { name: 'Reset to defaults' }).click();

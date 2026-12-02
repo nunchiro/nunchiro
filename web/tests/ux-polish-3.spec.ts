@@ -9,12 +9,13 @@ import { expect, openWindow, REPO, test } from './fixtures';
 import { fakes, gitRepo, PERMISSION, show } from './decision-rows-seed';
 import { openQuiet } from './tree-seed';
 import { openChat, test as chatTest } from './fixtures/chat/harness';
+import { goPage } from './settings-nav';
 
 const FIXTURES = path.join(REPO, 'crates/nunchiro/tests/fixtures');
 const axe = async (app: Page, selector: string) => expect((await new AxeBuilder({ page: app }).include(selector).analyze()).violations).toEqual([]);
 const openKeys = async (app: Page) => {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
 };
 
 test('chip_names_agent_after_switch: the model chip reads "<Agent> · <model>", also after a hand-off to Codex', async ({ app, core }) => {

@@ -1317,6 +1317,15 @@ fn core_makes_no_other_network_call() {
         "plugins_online.rs names another URL"
     );
     assert!(catalogue.contains("\"https://raw.githubusercontent.com/nunchiro/nunchiro/\""));
+    // Antigravity managed runtime install builds one `Client`, and dl.google.com is the only URL in the file (PRIVACY.md).
+    let agy = fs::read_to_string(root.join("acp/antigravity_runtime.rs")).unwrap();
+    assert_eq!(agy.matches("Client::new(").count(), 1);
+    assert_eq!(
+        agy.matches("://").count(),
+        1,
+        "acp/antigravity_runtime.rs names another URL"
+    );
+    assert!(agy.contains("\"https://dl.google.com/agy-extensions/releases/macos/\""));
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {
         for e in fs::read_dir(dir).unwrap() {
@@ -1336,7 +1345,11 @@ fn core_makes_no_other_network_call() {
             }
             if !matches!(
                 rel.as_str(),
-                "themes_online.rs" | "libs/mod.rs" | "agent_update.rs" | "plugins_online.rs"
+                "themes_online.rs"
+                    | "libs/mod.rs"
+                    | "agent_update.rs"
+                    | "plugins_online.rs"
+                    | "acp/antigravity_runtime.rs"
             ) {
                 assert!(
                     !text.contains("Client::new("),

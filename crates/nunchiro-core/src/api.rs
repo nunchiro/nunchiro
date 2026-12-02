@@ -211,7 +211,8 @@ pub struct Session {
     #[serde(default)]
     pub pending: Vec<crate::queue::Decision>,
     #[serde(default)]
-    pub send_log: Vec<crate::delivery::Send>,
+    #[cfg_attr(test, schemars(with = "Vec<crate::delivery::Send>"))]
+    pub send_log: crate::delivery::SendLog,
     #[serde(default)]
     pub send_queue: Vec<crate::delivery::Send>,
     // v1a-10: the model and effort this session runs with; absent = the agent's default.
@@ -408,40 +409,7 @@ impl Session {
 }
 
 #[cfg(test)]
-mod listed_tests {
-    use super::*;
-
-    fn running() -> Session {
-        serde_json::from_value(serde_json::json!({
-            "id": "s1", "kind": "claude", "project": "/p", "cwd": "/p", "label": "one", "state": "running",
-            "agent_session_id": null, "agent_version": null, "untested": false, "pid": null,
-            "attention": {"completion_seq": 0, "working": false, "waiting": false, "stale": false,
-            "failed": false, "last_activity": 0, "background": 0}, "pending": []
-        }))
-        .expect("session meta")
-    }
-
-    /// Ticket 1016: a Claude session whose agent exited with code 3 and left its shell reads failed in the list, as in the tree.
-    #[test]
-    fn an_agent_that_failed_reads_failed_in_the_list() {
-        let mut s = running();
-        assert_eq!(s.listed_state(), SessionState::Running);
-        s.agent_ended = true;
-        assert_eq!(s.listed_state(), SessionState::Exited);
-        s.problem = crate::problems::ended(AgentKind::Claude, b"boom\r\n", Some(3), true);
-        assert!(
-            s.problem
-                .as_ref()
-                .is_some_and(|p| p.cause.contains("exit code 3"))
-        );
-        assert_eq!(s.listed_state(), SessionState::Failed);
-        let mut closed = running();
-        closed.attention.failed = true;
-        assert_eq!(closed.listed_state(), SessionState::Failed);
-        closed.state = SessionState::Closed;
-        assert_eq!(closed.listed_state(), SessionState::Closed);
-    }
-}
+mod listed_tests;
 
 /// W35 picker: `fast` is set at a start that chose it and read from Claude's ↯ per snapshot; `ultracode` is known only
 /// when Nunchiro started or typed it. Absent: not known.
@@ -623,6 +591,21 @@ pub enum Request {
     },
     ForgetMachine {
         alias: String,
+    },
+    /// The owner's access ceiling and project folders for a listed machine; an omitted field keeps its value and
+    /// `projects` replaces the map whole. Applies from the machine's next start.
+    MachineSet {
+        alias: String,
+        #[serde(default)]
+        access: Option<crate::machines::MachineAccess>,
+        #[serde(default)]
+        projects: Option<std::collections::BTreeMap<PathBuf, PathBuf>>,
+    },
+    /// Made by this core only (`remote_authorize`): the owner's start on another machine with that machine's access,
+    /// which the other Mac's core enforces. An older core fails to read it, so a start never goes there uncapped.
+    MachineStart {
+        access: crate::machines::MachineAccess,
+        start: Box<Request>,
     },
     MachineDetails {
         alias: Option<String>,
@@ -1270,8 +1253,11 @@ pub enum Request {
         #[serde(default)]
         project: Option<std::path::PathBuf>,
     },
+    /// `callback`: the redirect URL of a sign-in that was finished on another device (Antigravity); never stored.
     AcpAgentSignInState {
         attempt: String,
+        #[serde(default)]
+        callback: Option<String>,
     },
     AcpAgentSignInCancel {
         attempt: String,

@@ -263,6 +263,8 @@ const BEFORE: Record<string, string> = {
   'chat.held.retry': 'The agent did not take it yet. It goes again when the agent is ready:',
   // Ticket 1121 (English only until ticket 1035).
   'chat.held.stopped': 'The agent did not take it and it will not be pasted again. Cancel send puts it back in the box:',
+  // Ticket 1191: a message held for a stuck agent, in areas/chat.ts.
+  'chat.held.stuck': 'Not delivered: the agent is stuck. It goes when the agent runs again; Cancel send puts it back in the box:',
   'composer.steerNowTitleClaude': "Send now. The message goes in at the agent's next step; the turn goes on.",
   'composer.queue.sentWaiting': 'Sent. Waiting for the agent to take it.',
   // Ticket 1087: the composer's shell look and the chat's shell row (English only until ticket 1035).
@@ -271,6 +273,8 @@ const BEFORE: Record<string, string> = {
   // Ticket 1097: the composer answers a question's "Type something" (English only until ticket 1035).
   'composer.answersCard': 'What you send answers its question as "{option}".',
   'chat.empty.waitCard': 'Answer on the card above the message box. The conversation starts after that.',
+  // Ticket 1190: the empty chat's line while the folder question waits on its card (English only until ticket 1035).
+  'chat.empty.waitAnswer': 'The conversation starts after you answer.',
   // Ticket 1130 B-L4 (C6): the offer row for a pasted `claude mcp add` line (English only until ticket 1035).
   'composer.mcp.offer': 'Add MCP server "{name}"',
   'composer.mcp.restart': 'Add and restart session',

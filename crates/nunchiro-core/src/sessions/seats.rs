@@ -302,17 +302,7 @@ impl Sessions {
             if f.step != Step::Out || (f.scope == Scope::Run && day_out) {
                 continue;
             }
-            let line = if f.scope == Scope::Run {
-                format!(
-                    "The goal run used its budget ({} of {}% of an account's week): no new seat starts for it. Wrap up: let the seats finish their turn, finish or park the open tasks, write the handoff note and the report.",
-                    f.used, f.limit
-                )
-            } else {
-                format!(
-                    "This project used its daily budget ({} of {}% of an account's week): no new seat an agent starts here today, and a goal run under way stops. Wrap up: let the seats finish their turn, write the handoff note and the report.",
-                    f.used, f.limit
-                )
-            };
+            let line = out_line(f.scope, f.used, f.limit, &f.how);
             if let Some(lead) = self.coordinator_key(&place) {
                 self.team_note(
                     &place,
@@ -331,6 +321,28 @@ impl Sessions {
             }
         }
     }
+}
+
+/// The coordinator's room line when a budget is out: what it used of what, and the readings behind that figure (`how`,
+/// `Tally::how`), so a figure that reads wrong shows where it came from.
+pub(crate) fn out_line(
+    scope: crate::ledger::budget::Scope,
+    used: u8,
+    limit: u8,
+    how: &str,
+) -> String {
+    if scope == crate::ledger::budget::Scope::Run {
+        format!(
+            "The goal run used its budget ({used} of {limit}% of an account's week; {how}): no new seat starts for it. Wrap up: let the seats finish their turn, finish or park the open tasks, write the handoff note and the report."
+        )
+    } else {
+        format!(
+            "This project used its daily budget ({used} of {limit}% of an account's week; {how}): no new seat an agent starts here today, and a goal run under way stops. Wrap up: let the seats finish their turn, write the handoff note and the report."
+        )
+    }
+}
+
+impl Sessions {
     /// New weekly records for `agent`'s accounts (`weekly`, by account id; ticket 1126's rule reads the same ones): each
     /// place the ledger keeps, with live seats on these accounts, takes them against its goal run's budget and today's
     /// (`ledger::budget`). At 80% the user gets one card; at 100% the run stops as at its stop time (no new seat, the
@@ -516,6 +528,29 @@ impl Sessions {
     pub(crate) fn seat_busy(&self, id: &str) -> bool {
         let a = self.queue.attention(id);
         a.working || a.waiting
+    }
+    /// Ticket 1191: the agent process of this seat makes no progress: it is stopped (kill -STOP, a tracer). Read
+    /// from the kernel, so a slow agent that still runs (silent, waiting on the network) is never stuck. Read live, not
+    /// kept: a stopped agent draws nothing, and the window's snapshot is built each `SNAPSHOT_FORCE` (1 s) anyway.
+    /// shortcut: only the stopped state; a process that runs but is hung (no output and no CPU while a prompt waits)
+    /// still reads idle. Add that reading if a drive shows such a hang.
+    pub(crate) fn seat_stuck(&self, id: &str) -> bool {
+        self.agent_pid(id).is_some_and(crate::peer::stopped)
+    }
+    /// The agent process of a live local seat (its terminal's, or an ACP agent's); none for a remote one.
+    pub(crate) fn agent_pid(&self, id: &str) -> Option<u32> {
+        let e = self.entries.get(id)?;
+        // Not a Shell seat: its pid is the user's own shell, whose stopped job (Ctrl-Z) is no stuck agent.
+        (e.meta.state == SessionState::Running
+            && e.meta.machine.is_none()
+            && !e.agent_ended
+            && e.meta.kind != AgentKind::Shell)
+            .then(|| {
+                e.pty
+                    .as_ref()
+                    .map(|p| p.pid())
+                    .or_else(|| e.acp.as_ref().map(|a| a.pid()))
+            })?
     }
     /// Ticket 1130 B-L3 round 2: ends a seat for a new conversation; its row always stays (History). A seat whose run
     /// ended a moment ago is left as it is: `close` takes the two-phase path for such a row (`close_later`), and the
@@ -970,6 +1005,11 @@ impl Sessions {
         let mut head = String::new();
         if let Some(role) = crate::roles::Roles::open(&self.home).get(&seat.role) {
             head += &format!("You sit on a task as {}. {}\n", role.name, role.job);
+            // Auto-advance starts the review from this line alone (`wake::status_of`).
+            if role.writes {
+                head += "When you end, write REPORT.md in your worktree; its first line is exactly `STATUS: done`, \
+                         or `STATUS: blocked: <why>` when you cannot finish.\n";
+            }
         }
         head += &format!("Task {}: {}\n", task.id, task.title);
         for a in &task.accept {

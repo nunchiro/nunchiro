@@ -27,12 +27,13 @@ export const askLeader = (project: string | null) => ((asked = project), subs.fo
 // seat, from its header too. One press: a running turn is stopped and the new conversation opens at once (`quick`: no
 // sheet, nothing waits); only a Lead between turns still hands over first, behind the sheet. The old conversation is in
 // History, and a toast offers Undo for 10 s.
-type Fresh = { mate: Teammate; project: string; phase: 'wait' | 'stuck' | 'lost' | 'failed'; hidden?: boolean; quick?: boolean; error?: unknown; minutes?: string; handed?: boolean };
+type Fresh = { mate: Teammate; project: string; phase: 'wait' | 'stuck' | 'lost' | 'failed'; hidden?: boolean; quick?: boolean; error?: unknown; minutes?: string; handed?: boolean; agentStuck?: boolean };
 let fresh: Fresh | null = null;
 const setFresh = (next: Fresh | null) => ((fresh = next), subs.forEach((f) => f()));
 // The core's time-limit line (team.rs `fresh_lead`, LATE_WITHDRAWN / LATE_HANDED): its limit, and whether the old Lead still
 // has the handover message. new-lead-1096.spec.ts sends both lines as the core words them.
-const LATE = /did not finish its turn within (\d+) minutes.*; (the handover message was withdrawn|it already has the handover message)/;
+// Ticket 1191: a stuck Lead (team/handover.rs `STUCK`) gets the same line at once, with no limit in it.
+const LATE = /(?:did not finish its turn within (\d+) minutes|is stuck \(its agent process makes no progress\)).*; (the handover message was withdrawn|it already has the handover message)/;
 /** The conversation that opens ready to type in: its composer takes focus once the session shows (CentreView, ticket 1145). */
 const show = openSession;
 /** Round 3: the old conversation's unsent words come back with it. A resume gives the seat a new id and the draft is kept
@@ -77,7 +78,7 @@ async function runFresh(mate: Teammate, project: string, how: 'now' | 'handover'
   } catch (error) {
     const late = LATE.exec(rawError(error));
     // A reconnect ends the request, not the core's job: the seat may still open (it shows in the tree when it does).
-    if (late) setFresh({ mate, project, phase: 'stuck', minutes: late[1], handed: !late[2].includes('withdrawn') });
+    if (late) setFresh({ mate, project, phase: 'stuck', minutes: late[1], handed: !late[2].includes('withdrawn'), agentStuck: !late[1] });
     else setFresh({ mate, project, phase: rawError(error) === 'core disconnected' ? 'lost' : 'failed', error });
   }
 }
@@ -163,7 +164,7 @@ function FreshSheet({ t, state }: { t: T; state: Fresh }) {
       <div className="palette wtdlg rmdlg ldlg" role="dialog" aria-modal="true" aria-label={title} aria-busy={state.phase === 'wait' || undefined} onKeyDown={(e) => e.key === 'Escape' && (e.preventDefault(), e.stopPropagation(), close())}>
         <h2>{title}</h2>
         {state.phase === 'wait' && <p className="rmmuted">{t('lead.freshWait', { name })}</p>}
-        {state.phase === 'stuck' && <p className="rmmuted">{t(state.handed ? 'lead.freshStuckHanded' : 'lead.freshStuck', { name, minutes: state.minutes ?? '' })}</p>}
+        {state.phase === 'stuck' && <p className="rmmuted">{t(state.agentStuck ? 'lead.freshAgentStuck' : state.handed ? 'lead.freshStuckHanded' : 'lead.freshStuck', { name, minutes: state.minutes ?? '' })}</p>}
         {state.phase === 'lost' && <p className="rmmuted">{t('lead.freshLost')}</p>}
         {state.phase === 'failed' && <ErrorLine t={t} error={rawError(state.error)} />}
         <div className="ldlg-acts">

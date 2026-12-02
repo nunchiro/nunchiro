@@ -5,10 +5,11 @@ import type { Page } from '@playwright/test';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
 import { openRow } from './accounts-rows';
+import { goPage } from './settings-nav';
 
 async function openClaude(app: Page) {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Providers' }).click();
+  await goPage(app, 'Providers');
   await openRow(app, 'Claude');
 }
 async function seedDefaults(app: Page, stored: unknown) {
@@ -26,7 +27,7 @@ const shown = (p: string) => p.replace(/^\/(Users|home)\/[^/]+/, '~');
 const tag = (app: Page, row: string) => app.locator(`[data-row="${row}"] [data-source]`);
 /** Ticket 1040: one project's values are on its page in Settings > Projects; Providers shows All projects only. */
 const projectPage = async (app: Page, name: string) => {
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Projects' }).click();
+  await goPage(app, 'Projects');
   await app.locator('.pj-row').filter({ hasText: name }).locator('.pj-open').click();
 };
 

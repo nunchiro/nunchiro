@@ -48,7 +48,9 @@ export const UNCONFIRMED: { name: string; label: string; url?: string; docs?: st
   { name: 'muse', label: 'Muse Code' },
   { name: 'pi', label: 'Pi', url: 'https://pi.dev', docs: 'https://pi.dev/docs/latest', source: 'https://github.com/earendil-works/pi' },
 ];
-export const AGENT_TILES = ['opencode', 'antigravity', 'copilot', 'kiro', 'kilo', 'mistral-vibe', 'cursor', 'cline', 'hermes', 'goose', 'gemini', 'qwen', 'droid', 'auggie', 'grok', 'aider', 'muse', 'pi'];
+/** The ACP agent whose card is always shown, first among the ACP cards, also before it is added: it has no tile. */
+export const PINNED_ACP = 'antigravity';
+export const AGENT_TILES = ['opencode', 'copilot', 'kiro', 'kilo', 'mistral-vibe', 'cursor', 'cline', 'hermes', 'goose', 'gemini', 'qwen', 'droid', 'auggie', 'grok', 'aider', 'muse', 'pi'];
 export const KEY_TILES = ['openrouter', 'glm', 'kimi'];
 
 /** The how-to is one true sentence: the core imports no shell environment (main.rs `core_command`; `login_path` only feeds the

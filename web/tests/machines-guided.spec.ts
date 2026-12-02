@@ -3,6 +3,7 @@
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { startOf } from './start-op';
+import { goPage } from './settings-nav';
 
 type Req = { op: string; host?: string; user?: string; port?: number; alias?: string; label?: string; retry?: boolean; replace?: boolean; session?: unknown };
 const ALIASES = ['macbook', 'macbook-lan', 'mini', 'studio'];
@@ -31,7 +32,7 @@ async function machines(app: Page, rows: unknown[] = []) {
   });
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'SSH machines', exact: true }).click();
+  await goPage(app, 'SSH machines');
   await expect(app.locator('.machines-page')).toBeVisible();
   return { sent, added };
 }
@@ -41,7 +42,7 @@ const form = (app: Page) => app.locator('form.machine-add');
 
 test('machines_guided_filter_pick: typing filters the aliases; a click or Enter picks one', async ({ app }) => {
   await machines(app);
-  await app.getByRole('button', { name: 'Add machine', exact: true }).click();
+  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
   await expect(host(app)).toBeFocused();
   await expect(options(app)).toHaveText(ALIASES);
   await host(app).fill('mac');
@@ -62,28 +63,32 @@ test('machines_guided_filter_pick: typing filters the aliases; a click or Enter 
   // A free host that is no alias is still allowed.
   await host(app).fill('build.example.com');
   await expect(app.getByRole('listbox')).toHaveCount(0);
-  await expect(form(app).getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
+  await expect(form(app).getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
 });
 
 test('machines_guided_test_add_toast: Test shows reachable or the ssh error; one click adds, closes the form and toasts', async ({ app }) => {
   const { sent, added } = await machines(app);
-  await app.getByRole('button', { name: 'Add machine', exact: true }).click();
+  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
   await host(app).fill('studio');
+  await form(app).getByRole('button', { name: 'Continue', exact: true }).click();
   await form(app).getByRole('button', { name: 'Test', exact: true }).click();
   // Ticket 991 C6: ssh's words become one plain sentence with what to do; the raw text stays under Details.
   await expect(form(app).getByRole('status')).toHaveText('⚠ The machine refused the SSH connection. Turn on Remote Login (SSH) on it, and check the port.Detailsssh: connect to host studio port 22: Connection refused');
   // A failed Test only warns.
-  await expect(form(app).getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
+  await expect(form(app).getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
+  await form(app).getByRole('button', { name: 'Back', exact: true }).click();
   await host(app).fill('mini');
   await expect(form(app).getByRole('status')).toHaveCount(0);
   await form(app).getByRole('button', { name: 'User and port (optional)' }).click();
   await form(app).getByRole('textbox', { name: 'User', exact: true }).fill('me');
   await form(app).getByRole('textbox', { name: 'Port', exact: true }).fill('2222');
+  await form(app).getByRole('button', { name: 'Continue', exact: true }).click();
   await form(app).getByRole('button', { name: 'Test', exact: true }).click();
   await expect(form(app).getByRole('status')).toHaveText('✓ reachable');
   expect(sent.filter((r) => r.op === 'machine_probe').at(-1)).toEqual({ op: 'machine_probe', host: 'mini', user: 'me', port: 2222 });
   expect(added).toEqual([]);
-  await form(app).getByRole('button', { name: 'Add', exact: true }).click();
+  for (let i = 0; i < 2; i++) await form(app).getByRole('button', { name: 'Continue', exact: true }).click();
+  await form(app).getByRole('button', { name: 'Pair machine', exact: true }).click();
   await expect(form(app)).toHaveCount(0);
   await expect(app.locator('.toast')).toContainText('Added mini');
   await expect(app.locator('[data-machine="mini"]')).toBeVisible();
@@ -97,6 +102,7 @@ test('machines_guided_card_connect_test: every card has Connect (Reconnect when 
   const mini = app.locator('[data-machine="mini"]');
   await studio.locator('.machine-row').click();
   await mini.locator('.machine-row').click();
+  for (const card of [studio, mini]) await card.getByRole('button', { name: 'More', exact: true }).click();
   await expect(mini.getByRole('button', { name: 'Reconnect', exact: true })).toBeVisible();
   await studio.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect.poll(() => sent.some((r) => r.op === 'machine_status' && r.label === 'studio' && r.retry === true)).toBe(true);
@@ -116,7 +122,8 @@ test('machines_edit: Edit reopens the form with what was saved and saves over th
   const studio = app.locator('[data-machine="studio"]');
   await studio.locator('.machine-row').click();
   await expect(studio.locator('.machine-row')).toContainText('ssh studio · studio.lan'); // C5: the saved host, not only the alias
-  await studio.getByRole('button', { name: 'Edit', exact: true }).click();
+  await studio.getByRole('button', { name: 'More', exact: true }).click();
+  await studio.getByRole('button', { name: 'Edit address', exact: true }).click();
   await expect(form(app).locator('label')).toContainText('Edit studio');
   await expect(host(app)).toHaveValue('studio.lan');
   await expect(form(app).getByRole('textbox', { name: 'User', exact: true })).toHaveValue('me');
@@ -124,7 +131,7 @@ test('machines_edit: Edit reopens the form with what was saved and saves over th
   await form(app).getByRole('button', { name: 'Save', exact: true }).click();
   await expect(form(app)).toHaveCount(0);
   expect(sent.some((r) => r.op === 'add_machine')).toBe(false);
-  await studio.getByRole('button', { name: 'Edit', exact: true }).click();
+  await studio.getByRole('button', { name: 'Edit address', exact: true }).click();
   await form(app).getByRole('textbox', { name: 'Port', exact: true }).fill('22');
   await form(app).getByRole('button', { name: 'Save', exact: true }).click();
   await expect(form(app)).toHaveCount(0);
@@ -139,6 +146,7 @@ test('machines_open_terminal: Open terminal starts a local shell tab running ssh
   const { sent } = await machines(app, [SAVED]);
   const studio = app.locator('[data-machine="studio"]');
   await studio.locator('.machine-row').click();
+  await studio.getByRole('button', { name: 'More', exact: true }).click();
   await studio.getByRole('button', { name: 'Open terminal', exact: true }).click();
   await expect(app.locator('.toast')).toContainText('Opened a terminal tab: ssh studio');
   expect(sent.map(startOf).find((r) => r)).toEqual({ op: 'start', session: { kind: 'shell', project: '', label: 'ssh studio', args: ['ssh', '-o', 'HostName=studio.lan', '-o', 'User=me', '-o', 'Port=2222', '--', 'studio'], resume: null } });

@@ -1,0 +1,91 @@
+/* Phase 3 (settings shell): the rail's section keys and a hosted page's fold (shell/PageFold.tsx). Tokens only. A fold's
+   header is one card-coloured row; opened, the page draws under it on the window's page colour, so its own cards keep their
+   contrast. */
+.settings[role='region'] > nav .sgrp button .skey {
+  margin-left: auto;
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-4);
+  background: var(--tint-2);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-11);
+  line-height: 18px;
+}
+.settings[role='region'] .sfold {
+  margin: 0 0 var(--sp-8);
+}
+.settings[role='region'] .sfoldhd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  width: 100%;
+  min-height: 46px;
+  padding: 0 var(--row-px);
+  border-radius: var(--r-12);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-13);
+  text-align: left;
+}
+.settings[role='region'] .sfoldhd:hover,
+.settings[role='region'] .sfold[data-open] > .sfoldhd {
+  background: var(--tint-1);
+}
+.settings[role='region'] .sfoldtt {
+  flex: none;
+  font-weight: 600;
+}
+.settings[role='region'] .sfoldval {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings[role='region'] .sfoldval b {
+  color: var(--text);
+  font-weight: 600;
+}
+.settings[role='region'] .sfoldhd > svg:last-child {
+  flex: none;
+  color: var(--muted);
+}
+.settings[role='region'] .sfoldbody {
+  padding: var(--sp-12) 0 var(--sp-16);
+}
+/* The page's own sections are direct children of a `.sbody` (the page CSS selects `.sbody > section`), but this one is not the
+   scroller: the section's body, outside the folds, is. It takes none of `.sbody`'s scroll, grid or padding. */
+.settings[role='region'] .sfoldbody > .sbody {
+  display: block;
+  flex: none;
+  overflow: visible;
+  padding: 0;
+}
+.settings[role='region'] .sfoldtop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-12);
+  margin: 0 0 var(--sp-12);
+}
+.settings[role='region'] .sfoldtop p {
+  margin: 0;
+  max-width: 640px;
+  color: var(--muted);
+  font-size: var(--fs-1);
+  line-height: 18px;
+}
+.settings[role='region'] .sfoldtop .acts {
+  display: flex;
+  gap: var(--sp-8);
+  margin-left: auto;
+}
+.settings[role='region'] .sfoldtop .acts:empty {
+  display: none;
+}
+/* A page with no description and no actions leaves no gap. */
+.settings[role='region'] .sfoldtop:not(:has(p, .acts:not(:empty))) {
+  display: none;
+}

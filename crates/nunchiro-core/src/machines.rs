@@ -24,6 +24,27 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+/// The highest permission a session this Mac starts on a paired machine may run with (T3 Code's access words). A
+/// ceiling: below `FullAccess` the core caps that Mac's own stored choice and never passes a skip or bypass flag.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum MachineAccess {
+    #[default]
+    ApprovalRequired,
+    AutoAcceptEdits,
+    Auto,
+    FullAccess,
+}
+impl MachineAccess {
+    pub(crate) fn is_default(&self) -> bool {
+        matches!(self, Self::ApprovalRequired)
+    }
+}
+/// A stored access this build cannot read is the default: a damaged file never widens a machine.
+fn access_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<MachineAccess, D::Error> {
+    Ok(MachineAccess::deserialize(serde_json::Value::deserialize(d)?).unwrap_or_default())
+}
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
@@ -32,6 +53,13 @@ pub(crate) struct Config {
     pub host: Option<String>,
     pub user: Option<String>,
     pub port: Option<u32>,
+    // Written only above the default, so an older core still reads a machine that was never raised.
+    #[serde(
+        default,
+        deserialize_with = "access_or_default",
+        skip_serializing_if = "MachineAccess::is_default"
+    )]
+    pub access: MachineAccess,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -52,6 +80,10 @@ pub struct Status {
     // V2-12m-a: the alias' persistent channel, once an owner snapshot started it. Omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<Channel>,
+    #[serde(default)]
+    pub access: MachineAccess,
+    #[serde(default)]
+    pub projects: BTreeMap<PathBuf, PathBuf>,
 }
 #[derive(Clone)]
 pub(crate) struct Child {
@@ -214,6 +246,31 @@ fn label(reply: &mut Reply, alias: &str) {
         _ => {}
     }
 }
+/// The other Mac's side of a start this Mac wrapped with its machine access (`remote_authorize`): the owner's alone (the
+/// relay), carrying one `Start` or `StartAnyway`, never another wrapper.
+pub(crate) fn unwrap_machine_start(
+    request: Request,
+    owner: bool,
+) -> Result<(Request, Option<MachineAccess>), String> {
+    let Request::MachineStart { access, start } = request else {
+        return Ok((request, None));
+    };
+    if !owner {
+        return Err("operation not granted".into());
+    }
+    if !matches!(*start, Request::Start { .. } | Request::StartAnyway { .. }) {
+        return Err("machine_start carries a start only".into());
+    }
+    Ok((*start, Some(access)))
+}
+/// `send`, where an older core that cannot read a wrapped start is refused in words: never sent again unwrapped.
+fn send_start(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Response {
+    let wrapped = matches!(request, Request::MachineStart { .. });
+    send(home, alias, request, master).map_err(|e| match wrapped && e.contains("machine_start") {
+        true => format!("{alias} runs an older Nunchiro that cannot keep this machine's access level. Update Nunchiro there (Settings > Machines shows the command)."),
+        false => e,
+    })
+}
 pub(crate) fn dispatch(
     registry: &Mutex<Sessions>,
     home: &Path,
@@ -312,7 +369,7 @@ pub(crate) fn dispatch(
     let sent = if stopping.load(Ordering::SeqCst) {
         Err("core is stopping".into())
     } else {
-        send(home, &alias, forwarded, master.as_deref())
+        send_start(home, &alias, forwarded, master.as_deref())
     };
     // An earlier send was applied and only its reply got lost: done. The remote no longer holds the item: its row goes.
     let sent = match sent {
@@ -542,11 +599,17 @@ pub(crate) fn status(
                 (None, Some(e)) if e.contains("version mismatch") => "version_mismatch",
                 _ => "unreachable",
             };
+            let config = registry
+                .lock()
+                .map_err(|_| "session registry unavailable")?
+                .machine_config(&machine);
             Ok(Status {
                 machine,
                 status: status.into(),
                 error,
                 channel,
+                access: config.access,
+                projects: config.projects,
             })
         })
         .collect::<Result<_, String>>()?;
@@ -821,6 +884,7 @@ mod compatibility_tests {
         let settings = serde_json::json!({"machines":{"macbook":Config {
             projects: current.projects,
             host: Some("macbook.local".into()), user: Some("me".into()), port: Some(22),
+            access: MachineAccess::default(),
         }}});
         let current: BTreeMap<String, Config> =
             serde_json::from_value(settings["machines"].clone()).unwrap();

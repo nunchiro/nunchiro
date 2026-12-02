@@ -15,6 +15,14 @@ declare module '../index' {
     'providerUpdate.cancel': true;
     'providerUpdate.retry': true;
     'providerUpdate.progress': true;
+    'providerUpdate.runtimeLabel': true;
+    'providerUpdate.runtimeInstall': true;
+    'providerUpdate.runtimeMeta': true;
+    'providerUpdate.runtimeInstalled': true;
+    'providerUpdate.runtimeInstalling': true;
+    'providerUpdate.runtimeProgress': true;
+    'providerUpdate.runtimeFailed': true;
+    'providerUpdate.runtimeReplaceCli': true;
   }
 }
 
@@ -33,6 +41,14 @@ export const en = {
   'providerUpdate.cancel': 'Cancel',
   'providerUpdate.retry': 'Retry',
   'providerUpdate.progress': 'Update in progress',
+  'providerUpdate.runtimeLabel': 'Runtime',
+  'providerUpdate.runtimeInstall': 'Install runtime',
+  'providerUpdate.runtimeMeta': '{version} · {size}',
+  'providerUpdate.runtimeInstalled': '{version} installed',
+  'providerUpdate.runtimeInstalling': 'Installing runtime {version}',
+  'providerUpdate.runtimeProgress': '{done} / {total}',
+  'providerUpdate.runtimeFailed': 'Runtime install failed',
+  'providerUpdate.runtimeReplaceCli': 'Installing replaces the current command, requires a new approval, and requires signing in again.',
 };
 
 export const ko = {

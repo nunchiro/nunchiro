@@ -5,15 +5,16 @@ import type { Locator, Page } from '@playwright/test';
 import fs from 'node:fs';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { allPageIds, goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => void core.shell(core.project('demo'), 'alpha'));
 
 async function go(app: Page, id: string) {
   await openWindow(app);
   await openSettings(app);
-  await app.locator(`.settings > nav button[data-page="${id}"]`).click();
+  await goPage(app, id);
 }
-const body = (app: Page) => app.locator('.sbody');
+const body = (app: Page) => app.locator('.spage > .sbody');
 const arrow = (app: Page, label: string) => body(app).getByRole('button', { name: `Reset ${label} to default`, exact: true });
 const card = (app: Page, section: string) => body(app).getByRole('button', { name: `Reset ${section} to defaults`, exact: true });
 
@@ -175,8 +176,10 @@ test('reset_onboarding_notify_level: the level goes back to its default', async 
 // key is `<page>: <row label>` (a control outside any row: `<page>: <card title> / <its label>`). An entry that matches no
 // control fails the test, so the list cannot hide a row that moved or went.
 const EXEMPT: { match: RegExp; why: string }[] = [
-  { match: /^providers: Providers \/ Use (Claude|Codex) \(no row\)$/, why: "the card head's own on/off switch: off closes the card and shows Off, and the switch itself is the way back" },
-  { match: /^providers: Providers \/ (?!Default account|Permission|Default model|Effort|Use )[^]*\(no row\)$/, why: 'a per-item row: one switch for each model of the list, which "All on" puts back together; the list has no single default' },
+  // The Onboarding fold shows the same provider cards as Providers once the core has found the agents (the walk reaches it after
+  // the Accounts section was opened): the same two controls, so the same two reasons.
+  { match: /^(providers|onboarding): Providers \/ Use (Claude|Codex) \(no row\)$/, why: "the card head's own on/off switch: off closes the card and shows Off, and the switch itself is the way back" },
+  { match: /^(providers|onboarding): Providers \/ (?!Default account|Permission|Default model|Effort|Use )[^]*\(no row\)$/, why: 'a per-item row: one switch for each model of the list, which "All on" puts back together; the list has no single default' },
   { match: /^usage: /, why: 'a view filter of the Usage dashboard (range, scope, account), not a stored setting' },
   { match: /^extensions: .* \/ Sessions that get the server$/, why: "a field of the Add MCP server form (#43): it picks the new server's projects, not a stored setting" },
   { match: /^team: How this place works.* \/ Project \(no row\)$/, why: "picks which project's section is shown (ticket 1099 A); not a stored setting" },
@@ -226,7 +229,7 @@ test('reset_every_row: every switch, select, stepper and choice on every Setting
   app.setDefaultTimeout(6000);
   await openWindow(app);
   await openSettings(app);
-  const pages = await app.locator('.settings > nav button[data-page]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.page!));
+  const pages = await allPageIds(app);
   expect(pages.length).toBeGreaterThanOrEqual(17);
   expect(pages).toContain('extensions');
   const bad: string[] = [];
@@ -234,11 +237,11 @@ test('reset_every_row: every switch, select, stepper and choice on every Setting
   const driven: string[] = []; // every control that was changed and reset
   for (const id of pages) {
     if (process.env.WALK_PAGES && !process.env.WALK_PAGES.split(',').includes(id)) continue; // a dev aid: WALK_PAGES=terminal,alerts
-    await app.locator(`.settings > nav button[data-page="${id}"]`).click();
-    await expect(app.locator(`.settings > nav button[data-page="${id}"]`)).toHaveAttribute('aria-current', 'page');
+    await goPage(app, id);
+    await expect(app.locator(`#snav-${id}`)).toHaveAttribute('aria-current', 'page');
     await app.waitForTimeout(500); // the page's core reads settle
     // Every closed fold and add form opened first.
-    const closed = body(app).locator('[aria-expanded="false"]:not([role="combobox"], [aria-haspopup])'); // a picker or menu is not a fold
+    const closed = body(app).locator('[aria-expanded="false"]:not([role="combobox"], [aria-haspopup], .sfoldhd)'); // a picker or menu is not a fold
     for (let n = await closed.count(); n > 0; n--) {
       const next = closed.first();
       if (!(await next.isVisible()) || (await next.isDisabled())) break;
@@ -297,7 +300,7 @@ test('reset_text_rows: the folder for new worktrees and a hint kind key go back 
   await reset(app, 'Folder for new worktrees');
   await expect(root).toHaveValue('');
 
-  await app.locator('.settings > nav button[data-page="keys"]').click();
+  await goPage(app, 'keys');
   const project = body(app).locator('input[data-setting="hintKinds"]').first();
   const was = await project.inputValue();
   await expect(arrow(app, 'Show one kind only')).toHaveCount(0);

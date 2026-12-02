@@ -2,30 +2,13 @@
 // talk in the room; the panel shows their thread; the person writes to the lead, and the lead's `agent check` gets it as the person's.
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, nunchiro, openWindow, test, type Core } from './fixtures';
+import { expect, openWindow, test, type Core } from './fixtures';
 import { seatNames, seatsOf } from '../src/room/room';
 import type { Session } from '../src/types';
 import type { TaskView } from '../src/lead/tasks';
+import { as, room } from './room-seed';
 
-/** A shell session that prints its token, started by the session with `token` (its parent), or by the owner. */
-async function seat(core: Core, project: string, label: string, token?: string) {
-  const env = token ? { ...core.env, NUNCHIRO_TOKEN: token } : core.env;
-  const args = ['session', 'start', '--kind', 'shell', '--project', project, '--label', label, '--', '/bin/sh', '-c', 'printf "TOKEN:%s\\n" "$NUNCHIRO_TOKEN"; exec cat'];
-  const id = (JSON.parse(nunchiro(env, args)).session as { id: string }).id;
-  let own = '';
-  await expect.poll(() => (own = /TOKEN:(\S+)/.exec(core.read(id))?.[1] ?? '')).not.toBe('');
-  return { id, token: own };
-}
-const as = (core: Core, who: { token: string }, ...args: string[]) => nunchiro({ ...core.env, NUNCHIRO_TOKEN: who.token }, ['agent', ...args]);
 const lines = (out: string) => out.split('\n').filter(Boolean).map((l) => JSON.parse(l) as { id: string; from: string; to: string; thread: string; body: string; created_by: string });
-
-async function room(core: Core) {
-  const project = core.project('room');
-  const lead = await seat(core, project, 'lead');
-  const worker = await seat(core, project, 'worker', lead.token);
-  const rev = await seat(core, project, 'rev', lead.token);
-  return { project, lead, worker, rev };
-}
 
 test('room: two agents talk in a thread, the person writes to the lead, the lead checks it as the person\'s', async ({ app, core }) => {
   const { lead, worker, rev } = await room(core);

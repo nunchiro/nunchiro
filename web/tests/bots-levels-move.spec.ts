@@ -6,6 +6,7 @@ import path from 'node:path';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { mates } from './leader-990';
 import { closeModal, openLevels, openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const features = (core: Core) => (JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {}) as Record<string, unknown>;
 
@@ -14,8 +15,8 @@ test('levels_moved_to_bots: Settings > Team has a Levels line that opens Models 
   mates(core, [{ id: 'mate-inbox', name: 'Inbox', job: 'Sorts the mail.' }]);
   await openWindow(app, {}, core);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
-  const body = app.locator('.sbody');
+  await goPage(app, 'team');
+  const body = app.locator('.spage > .sbody');
   // The page has the line, not the table or the Worker models rows.
   await expect(body.locator('[data-row="levels"]')).toContainText('Levels');
   await expect(body.getByRole('region', { name: 'Levels', exact: true })).toHaveCount(0);
@@ -36,7 +37,7 @@ test('levels_moved_to_bots: Settings > Team has a Levels line that opens Models 
   // Opened any other way, the view starts with the fold closed (model handles stay off the default screen).
   await closeModal(app);
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
+  await goPage(app, 'team');
   await app.locator('.sbody [data-open-bots]').click();
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   await expect(view.locator('[data-bots-levels]')).not.toHaveAttribute('open', '');
@@ -53,7 +54,7 @@ test('levels_moved_shots @shots: Settings > Team with its Levels line, and the B
   for (const scheme of ['light', 'dark'] as const) {
     await app.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     await openSettings(app);
-    await app.locator('.settings > nav button[data-page="team"]').click();
+    await goPage(app, 'team');
     await expect(app.locator('.sbody [data-open-levels]')).toBeVisible();
     await app.screenshot({ path: path.join(shots, `levels-moved-team-${scheme}.png`) });
     const fold = await openLevels(app);

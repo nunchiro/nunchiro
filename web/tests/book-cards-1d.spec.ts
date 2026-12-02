@@ -111,9 +111,12 @@ test('docked_tall_outbox_card_stays_reachable: at 560 px the dock scrolls and Se
   await front(app, core, () => [], (s) => [{ ...OUTBOX(s), owner: { ...OUTBOX(s).owner, args: { ...OUTBOX(s).owner.args, body } } }]);
   await app.setViewportSize({ width: 1440, height: 560 });
   await expect(outbox(app)).toHaveCount(1);
-  const tabs = await app.locator('.tabs').boundingBox();
-  const dock = await app.locator('.composer > .dock').boundingBox();
-  expect(tabs && dock && dock.y >= tabs.y + tabs.height).toBe(true);
+  // The cap follows the window's resize event (ComposerWidget dockHeight), a frame after the new size: wait for it.
+  await expect.poll(async () => {
+    const tabs = await app.locator('.tabs').boundingBox();
+    const dock = await app.locator('.composer > .dock').boundingBox();
+    return !!(tabs && dock && dock.y >= tabs.y + tabs.height);
+  }).toBe(true);
   for (const act of ['send-outbox', 'discard']) {
     const button = outbox(app).locator(`[data-act="${act}"]`);
     await button.scrollIntoViewIfNeeded();

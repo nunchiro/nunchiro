@@ -5,6 +5,7 @@
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, test } from './fixtures';
 import { mates, openSeat, openTeam, repo, tokenClaude } from './leader-990';
+import { goPage } from './settings-nav';
 
 const min = (n: number) => Date.now() - n * 60_000;
 const today = (n: number) => Math.max(min(n), new Date().setHours(0, 0, 0, 0) + 1000);
@@ -146,7 +147,7 @@ test('team_board (1115 step 2): one card per task with its stage; a waiting card
 test('team_board_peek_leaves_tab (1115 step 2, review 2): with GPU rendering on, a peek at a seat that is also a tab leaves the tab\'s xterm and its WebGL renderer as they were', async ({ app, core }) => {
   const { ids, view } = await boardScene(app, core);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Terminal', exact: true }).click();
+  await goPage(app, 'Terminal');
   const closed = app.locator('details.term-more:not([open]) > summary');
   while (await closed.count()) await closed.first().click();
   await app.getByRole('switch', { name: 'GPU rendering' }).check();

@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage, allPageIds } from './settings-nav';
 
 const SRC = path.resolve(import.meta.dirname, '../src');
 const token = (app: Page, name: string, inside = 'body') =>
@@ -21,7 +22,6 @@ const token = (app: Page, name: string, inside = 'body') =>
     [name, inside] as const,
   );
 const css = (l: Locator, ...props: string[]) => l.evaluate((e, p) => Object.fromEntries(p.map((k) => [k, getComputedStyle(e).getPropertyValue(k)])), props);
-const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 
 /** Visible primaries (warm filled, or marked .btn.p), each as "class: text". */
 // The Settings modal is its own view; the window behind it is another.
@@ -56,10 +56,10 @@ async function seedSession(app: Page, core: Core) {
 test('button_kinds: primary is the warm fill, secondary the soft --tint-2 fill, 28 high (small 24), radius 7', async ({ app, core }) => {
   await seedSession(app, core);
   await openSettings(app);
-  await nav(app).locator('button[data-page="keys"]').click();
+  await goPage(app, 'keys');
   const [primary, onPrimary, tint2] = [await token(app, '--primary'), await token(app, '--on-primary'), await token(app, '--tint-2')];
   // A secondary: the page header's Reset all to defaults.
-  const second = app.locator('.settings[role="region"] .phd .btn').first();
+  const second = app.locator('.settings[role="region"] .sfoldtop .btn').first();
   await expect(second).toBeVisible();
   expect(await css(second, 'height', 'border-top-left-radius', 'background-color', 'border-top-width', 'padding-left')).toEqual({ height: '28px', 'border-top-left-radius': '7px', 'background-color': tint2, 'border-top-width': '0px', 'padding-left': '12px' });
   const p = await app.evaluate(() => {
@@ -88,10 +88,10 @@ test('button_kinds: primary is the warm fill, secondary the soft --tint-2 fill, 
 test('button_sizes_everywhere: every visible button on every Settings page is 24 or 28 high with radius 7', async ({ app, core }) => {
   await seedSession(app, core);
   await openSettings(app);
-  const pages = await nav(app).locator('button[data-page]').evaluateAll((b) => b.map((e) => e.getAttribute('data-page')!));
+  const pages = await allPageIds(app);
   const bad: string[] = [];
   for (const page of pages) {
-    await nav(app).locator(`button[data-page="${page}"]`).click();
+    await goPage(app, page);
     await app.waitForTimeout(150);
     for (const b of await btns(app)) if (![24, 28].includes(Math.round(b.h)) || b.r !== '7px') bad.push(`${page} ${b.t} ${b.h} ${b.r}`);
   }
@@ -109,7 +109,7 @@ test('one_focus_ring: one token, the 2 px --accent ring, on a button and a field
     .filter((f) => fs.readFileSync(path.join(SRC, f), 'utf8').includes('var(--ring-focus)'));
   expect(uses).toEqual([]);
   expect(await token(app, '--focus-ring', '.settings[role="region"]')).toBe(accent);
-  await nav(app).locator('button[data-page="keys"]').click();
+  await goPage(app, 'keys');
   const b = app.locator('.settings[role="region"] .btn:not(:disabled)').first();
   // Keyboard focus (:focus-visible): a key press after focus, as contrast.spec's keyFocus.
   await b.focus();
@@ -131,8 +131,8 @@ test('checked_is_ink: a switch that is on and a checked segment are ink, not blu
   await openSettings(app);
   const text = await token(app, '--text');
   const on = app.locator('.settings[role="region"] input.stog:checked').first();
-  for (const page of await nav(app).locator('button[data-page]').evaluateAll((b) => b.map((e) => e.getAttribute('data-page')!))) {
-    await nav(app).locator(`button[data-page="${page}"]`).click();
+  for (const page of await allPageIds(app)) {
+    await goPage(app, page);
     if (await on.isVisible()) break;
   }
   await expect(on).toBeVisible();
@@ -150,10 +150,10 @@ test('one_warm_primary_per_view: the window and every Settings page show at most
   const inWindow = await warm(app, primary, false);
   expect(inWindow.length, `window: ${inWindow.join(' | ')}`).toBeLessThanOrEqual(1);
   await openSettings(app);
-  const pages = await nav(app).locator('button[data-page]').evaluateAll((b) => b.map((e) => e.getAttribute('data-page')!));
+  const pages = await allPageIds(app);
   const many: string[] = [];
   for (const page of pages) {
-    await nav(app).locator(`button[data-page="${page}"]`).click();
+    await goPage(app, page);
     await app.waitForTimeout(150);
     const w = await warm(app, primary, true);
     if (w.length > 1) many.push(`${page}: ${w.join(' | ')}`);

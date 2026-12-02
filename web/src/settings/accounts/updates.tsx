@@ -5,7 +5,7 @@
 // with the one-lock-per-installer rule of apps/server/src/provider/providerMaintenanceCommandCoordinator.ts.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { CoreClient, ToolUpdate } from '../../api';
+import type { CoreClient, ToolUpdate, UpdateTool } from '../../api';
 import { copyText } from '../../terminal/clipboard';
 import { agentOff } from '../agents/newDefaults';
 import type { T } from './providers';
@@ -19,7 +19,7 @@ const startable = (r: ToolUpdate) => r.newer && r.can_update && !!r.command && !
 const lock = (r: ToolUpdate) => r.installer ?? r.tool;
 
 /** Starts `tool` once its lock is free, asking the core again so a tool that changed meanwhile is not started. */
-async function startWhenFree(core: CoreClient, tool: string, key: string) {
+async function startWhenFree(core: CoreClient, tool: UpdateTool, key: string) {
   for (;;) {
     const { rows } = await core.agentUpdates();
     if (rows.some((r) => lock(r) === key && running(r))) {
@@ -59,7 +59,7 @@ export function UpdateMark({ t, core, tool, path, inline }: { t: T; core: CoreCl
   }, []);
 
   const label = row ? t('providerUpdate.new', { version: row.latest ?? '' }) : '';
-  const update = (name: string) => {
+  const update = (name: UpdateTool) => {
     setBusy(true);
     setError('');
     core.agentUpdateStart(name).then(
@@ -103,7 +103,7 @@ export function UpdateAll({ t, core, shown }: { t: T; core: CoreClient; shown: [
   const updateAll = async () => {
     setBusy(true);
     setError('');
-    const locks = new Map<string, string[]>();
+    const locks = new Map<string, UpdateTool[]>();
     for (const r of list) locks.set(lock(r), [...(locks.get(lock(r)) ?? []), r.tool]);
     await Promise.all(
       [...locks].map(async ([key, tools]) => {

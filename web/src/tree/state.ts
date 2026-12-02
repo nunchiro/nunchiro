@@ -81,6 +81,8 @@ export function useProjectTree(core: CoreClient, connected: boolean, sessions: S
   const seen = useRef({ working: new Map<string, boolean>(), state: new Map<string, string>(), before: sessions });
   const cur = useRef(current);
   cur.current = current;
+  const flags = useRef(unreadSessions);
+  flags.current = unreadSessions;
 
   const [notice, setNotice] = useState<ProjectTree['notice']>(null);
   const reload = useCallback(() => void core.tree().then((t) => (setTree(t), setNotice(null)), () => setNotice({ text: tr.current('tree.loadFailed'), retry: true })), [core]);
@@ -111,6 +113,8 @@ export function useProjectTree(core: CoreClient, connected: boolean, sessions: S
     const add = sessions.filter((s) => !isChild(s) && (ends.includes(s.id) || (s.kind !== 'shell' && m.state.get(s.id) === 'running' && agentState(s) === 'exited'))).map((s) => s.id);
     for (const s of sessions) (m.working.set(s.id, s.attention.working), m.state.set(s.id, agentState(s)));
     const listed = new Set(sessions.map((s) => s.id));
+    // Only when this snapshot adds or drops a flag: a state call that keeps the set still draws the window a second time.
+    if (settle(flags.current, add, sessions.length ? listed : null, cur.current) === flags.current) return;
     setUnreadSessions((u) => settle(u, add, sessions.length ? listed : null, cur.current));
   }, [sessions, connected]);
   // The seen rule: re-read when the current tab changes and when the window gains or loses focus or visibility.

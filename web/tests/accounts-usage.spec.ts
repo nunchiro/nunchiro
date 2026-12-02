@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
 import { openRow } from './accounts-rows';
+import { goPage } from './settings-nav';
 
 const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString();
 const jsonl = (file: string, ...lines: object[]) => {
@@ -38,7 +39,7 @@ test('accounts-usage: the account filter narrows Usage, no % and no switch sugge
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
-  await nav.getByRole('button', { name: 'Usage' }).click();
+  await goPage(nav.page(), 'Usage');
   const usage = app.locator('#s-usage');
   const tiles = usage.getByRole('group', { name: 'Summary' });
   await expect(tiles).toContainText('1.2M'); // every account
@@ -50,23 +51,24 @@ test('accounts-usage: the account filter narrows Usage, no % and no switch sugge
   await expect(tiles).toContainText('Claude 3.5k · Codex 0');
   await account.selectOption({ label: 'All accounts' });
   await expect(tiles).toContainText('1.2M');
-  await nav.getByRole('button', { name: 'Providers' }).click();
+  await goPage(nav.page(), 'Providers');
   await openRow(app, 'Claude');
   await expect(app.locator('#s-accounts').locator('.acct-card[data-agent-name="Claude"]')).toHaveCount(2);
   await expect(app.locator('#s-accounts').getByRole('columnheader', { name: 'Sessions' })).toHaveCount(0);
   await expect(app.locator('#s-accounts')).not.toContainText('%');
   await expect(app.getByText(/switch account/i)).toHaveCount(0);
 
-  await expect.poll(() => asked).toBe(2); // one read per page opened
-  await app.clock.fastForward(60_000);
+  // One read per page shown: the Accounts section opens on Providers (1), Usage (2), Providers again (3).
   await expect.poll(() => asked).toBe(3);
+  await app.clock.fastForward(60_000);
+  await expect.poll(() => asked).toBe(4);
   // Leaving the page unmounts it: the timer is gone.
   await app.keyboard.press('Escape'); // v25f: Settings is a modal over the tabs; Esc closes it first
   await app.locator('.tab').filter({ hasText: 'alpha' }).click();
   await expect(app.locator('#s-accounts')).toHaveCount(0);
   await app.clock.fastForward(300_000);
   await app.waitForTimeout(500);
-  expect(asked).toBe(3);
+  expect(asked).toBe(4);
 });
 
 test('usage_page_windows_are_rolling: 24 hours and 7 days count back from now, not from the local day', async ({ app, core }) => {
@@ -78,7 +80,7 @@ test('usage_page_windows_are_rolling: 24 hours and 7 days count back from now, n
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Usage' }).click();
+  await goPage(app, 'Usage');
   const usage = app.locator('#s-usage');
   const tiles = usage.getByRole('group', { name: 'Summary' });
   const range = usage.getByRole('radiogroup', { name: 'Range' });
@@ -101,7 +103,7 @@ test('usage_page_follows_the_tick: a new limit reading shows on Usage at the nex
   await app.clock.install();
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Usage' }).click();
+  await goPage(app, 'Usage');
   const limit = app.locator('#s-usage [data-limit="codex:own"]');
   await expect(limit).toContainText('25% used');
   fs.appendFileSync(file, JSON.stringify(reading(30)) + '\n');
@@ -121,8 +123,8 @@ test('settings_split_accounts_and_usage: two pages, limit chips, View usage land
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
-  await nav.getByRole('button', { name: 'Providers' }).click();
-  await expect(app.locator('.settings header.phd h1')).toHaveText('Providers');
+  await goPage(nav.page(), 'Providers');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Providers');
   await expect(app.locator('#s-usage')).toHaveCount(0);
   await openRow(app, 'Codex');
   await expect(app.getByRole('heading', { name: 'Limits', exact: true })).toBeVisible(); // ticket 391: inside the Codex card
@@ -131,8 +133,7 @@ test('settings_split_accounts_and_usage: two pages, limit chips, View usage land
   await expect(codex).toContainText('Weekly · 60% used');
 
   await codex.getByRole('button', { name: 'View usage for Codex · Default' }).click();
-  await expect(nav.locator('[aria-current="page"]')).toHaveText('Usage');
-  await expect(app.locator('.settings header.phd h1')).toHaveText('Usage');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Usage');
   await expect(app.locator('#s-usage [data-limit="codex:own"]')).toBeFocused();
   // Ticket 324: the row's account is the filter, so its numbers are the ones shown.
   await expect(app.locator('#s-usage').getByRole('combobox', { name: 'Account' })).toHaveValue('codex:own');
@@ -142,12 +143,12 @@ test('settings_split_accounts_and_usage: two pages, limit chips, View usage land
 
   const search = app.getByRole('searchbox', { name: 'Search settings' });
   await search.fill('resets');
-  await expect(nav.locator('[data-page="providers"]')).toBeVisible();
-  await expect(nav.locator('[data-page="usage"]')).toHaveCount(0);
+  await expect(app.locator('.sfoldhd[data-page="providers"]')).toBeVisible();
+  await expect(app.locator('.sfoldhd[data-page="usage"]')).toHaveCount(0);
   // Ticket 391: the reset blocks sit in the closed Codex card; the match opens it (accounts-providers.spec.ts).
   await expect(app.getByRole('list', { name: 'Matching settings' })).toContainText('Show Codex resets');
   await search.fill('tokens');
-  await expect(nav.locator('[data-page="usage"]')).toBeVisible();
-  await expect(nav.locator('[data-page="providers"]')).toHaveCount(0);
+  await expect(app.locator('.sfoldhd[data-page="usage"]')).toBeVisible();
+  await expect(app.locator('.sfoldhd[data-page="providers"]')).toHaveCount(0);
   await expect(app.locator('#s-usage')).toBeVisible();
 });

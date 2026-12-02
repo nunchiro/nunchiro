@@ -599,7 +599,7 @@ fn machine_ops_refused_for_peer_and_agent() {
 h=os.environ['NUNCHIRO_HOME']
 out=[]
 for token in [os.environ['NUNCHIRO_TOKEN'],open(h+'/core.token').read().strip()]:
- for r in [{'op':'add_machine','alias':'escape','host':'escape'},{'op':'forget_machine','alias':'macbook'},{'op':'machine_details'},{'op':'machine_share'},{'op':'machine_trust','alias':'escape','link':'nunchiro-machine:v1?host=escape&user=me&port=22&hostkey=SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ'}]:
+ for r in [{'op':'add_machine','alias':'escape','host':'escape'},{'op':'forget_machine','alias':'macbook'},{'op':'machine_details'},{'op':'machine_share'},{'op':'machine_trust','alias':'escape','link':'nunchiro-machine:v1?host=escape&user=me&port=22&hostkey=SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ'},{'op':'machine_set','alias':'macbook','access':'full-access'},{'op':'machine_start','access':'full-access','start':{'op':'start','session':{'kind':'shell','project':h}}}]:
   s=socket.socket(socket.AF_UNIX);s.connect(h+'/core.sock');s.sendall((json.dumps({'token':token,'request':r})+'\n').encode());out.append(json.loads(s.makefile().readline()));s.close()
 open(h+'/probe.token','w').write(os.environ['NUNCHIRO_TOKEN'])
 open(h+'/refused.tmp','w').write(json.dumps(out));os.replace(h+'/refused.tmp',h+'/refused.json')
@@ -609,7 +609,7 @@ open(h+'/refused.tmp','w').write(json.dumps(out));os.replace(h+'/refused.tmp',h+
     wait(|| c.root.join("refused.json").exists());
     let replies: Vec<Value> =
         serde_json::from_slice(&fs::read(c.root.join("refused.json")).unwrap()).unwrap();
-    assert_eq!(replies.len(), 10);
+    assert_eq!(replies.len(), 14);
     for r in replies {
         assert!(
             r["Err"]
@@ -1389,4 +1389,150 @@ fn fake_master_ends_without_its_core() {
         "fake master still runs after: {running:?}"
     );
     remove_home(&root);
+}
+
+fn settings(c: &Core) -> Value {
+    serde_json::from_slice(&fs::read(c.root.join("settings.json")).unwrap()).unwrap()
+}
+fn set(c: &Core, access: Value, projects: Value) -> Value {
+    c.call(json!({"op":"machine_set","alias":"macbook","access":access,"projects":projects}))
+}
+fn status(c: &Core) -> Value {
+    let r = c.call(json!({"op":"machine_status","label":"macbook"}));
+    assert!(r["Ok"].is_object(), "{r}");
+    r["Ok"]["machines"][0].clone()
+}
+#[test]
+fn machine_set_stores_access_and_folders_and_lists_them_in_details_and_status() {
+    let c = core();
+    assert!(add(&c)["Ok"].is_object());
+    let r = set(
+        &c,
+        json!("auto-accept-edits"),
+        json!({"/Users/me/app":"/Users/me/src/app"}),
+    );
+    assert!(r["Ok"].is_object(), "{r}");
+    let saved = &settings(&c)["machines"]["macbook"];
+    assert_eq!(saved["access"], "auto-accept-edits");
+    assert_eq!(saved["projects"]["/Users/me/app"], "/Users/me/src/app");
+    assert_eq!(saved["host"], "macbook.local");
+    let row = &c.list()[0];
+    assert_eq!(row["access"], "auto-accept-edits");
+    assert_eq!(row["projects"]["/Users/me/app"], "/Users/me/src/app");
+    let row = status(&c);
+    assert_eq!(row["access"], "auto-accept-edits");
+    assert_eq!(row["projects"]["/Users/me/app"], "/Users/me/src/app");
+    // An omitted field keeps its value; folders are replaced whole.
+    assert!(
+        c.call(json!({"op":"machine_set","alias":"macbook","access":"full-access"}))["Ok"]
+            .is_object()
+    );
+    assert_eq!(
+        settings(&c)["machines"]["macbook"]["projects"]["/Users/me/app"],
+        "/Users/me/src/app"
+    );
+    assert!(set(&c, json!(null), json!({}))["Ok"].is_object());
+    let saved = &settings(&c)["machines"]["macbook"];
+    assert_eq!(saved["access"], "full-access");
+    assert_eq!(saved["projects"], json!({}));
+    assert!(
+        c.call(json!({"op":"machine_set","alias":"other","access":"auto"}))["Err"]
+            .as_str()
+            .unwrap()
+            .contains("not listed")
+    );
+}
+#[test]
+fn a_machine_without_access_reads_approval_required_and_default_writes_no_field() {
+    let c = Core::new(
+        json!({"machines":{"old":{"projects":{}},"broken":{"projects":{},"access":"banana"}}}),
+        json!({"version":1,"machines":[]}),
+    );
+    for row in c.list().as_array().unwrap() {
+        assert_eq!(row["access"], "approval-required", "{row}");
+    }
+    assert!(add(&c)["Ok"].is_object());
+    assert_eq!(c.list()[2]["access"], "approval-required");
+    assert!(settings(&c)["machines"]["macbook"].get("access").is_none());
+    assert!(set(&c, json!("auto"), json!(null))["Ok"].is_object());
+    assert!(set(&c, json!("approval-required"), json!(null))["Ok"].is_object());
+    assert!(
+        settings(&c)["machines"]["macbook"].get("access").is_none(),
+        "the default is never written, so an older core still reads it"
+    );
+    // Forgotten, then paired again: the default.
+    assert!(c.call(json!({"op":"forget_machine","alias":"macbook"}))["Ok"].is_object());
+    assert!(add(&c)["Ok"].is_object());
+    assert_eq!(status(&c)["access"], "approval-required");
+}
+#[test]
+fn machine_set_refuses_relative_dotted_oversize_or_too_many_folders_and_writes_nothing() {
+    let c = core();
+    assert!(add(&c)["Ok"].is_object());
+    let before = fs::read(c.root.join("settings.json")).unwrap();
+    let long = format!("/{}", "a".repeat(4096));
+    let many: serde_json::Map<String, Value> = (0..65)
+        .map(|i| (format!("/p{i}"), json!(format!("/r{i}"))))
+        .collect();
+    for projects in [
+        json!({"relative":"/r"}),
+        json!({"/a":"relative"}),
+        json!({"/a/../b":"/r"}),
+        json!({"/a":"/r/./x"}),
+        json!({"/a/":"/r"}),
+        json!({"/a":"/r//x"}),
+        json!({"/a\u{7}":"/r"}),
+        json!({ long.clone(): "/r" }),
+        json!({"/a": long}),
+        Value::Object(many),
+    ] {
+        let r = set(&c, json!("auto"), projects.clone());
+        assert!(r["Err"].is_string(), "{projects} {r}");
+        assert_eq!(fs::read(c.root.join("settings.json")).unwrap(), before);
+    }
+    assert!(
+        set(&c, json!(null), json!({"/":"/"}))["Ok"].is_object(),
+        "the root is a folder"
+    );
+}
+#[test]
+fn editing_the_address_keeps_access_and_folders() {
+    let c = core();
+    assert!(add(&c)["Ok"].is_object());
+    assert!(set(&c, json!("auto"), json!({"/a":"/b"}))["Ok"].is_object());
+    let r = c.call(json!({"op":"add_machine","alias":"macbook","host":"macbook.lan","user":"me","port":2222,"replace":true}));
+    assert!(r["Ok"].is_object(), "{r}");
+    let saved = &settings(&c)["machines"]["macbook"];
+    assert_eq!(saved["host"], "macbook.lan");
+    assert_eq!(saved["access"], "auto");
+    assert_eq!(saved["projects"]["/a"], "/b");
+}
+#[test]
+fn machine_set_unchanged_writes_nothing() {
+    let c = core();
+    assert!(add(&c)["Ok"].is_object());
+    assert!(set(&c, json!("auto"), json!({"/a":"/b"}))["Ok"].is_object());
+    let path = c.root.join("settings.json");
+    let before = (
+        fs::read(&path).unwrap(),
+        fs::metadata(&path).unwrap().modified().unwrap(),
+    );
+    thread::sleep(Duration::from_millis(20));
+    assert!(set(&c, json!("auto"), json!({"/a":"/b"}))["Ok"].is_object());
+    assert!(c.call(json!({"op":"machine_set","alias":"macbook"}))["Ok"].is_object());
+    let after = (
+        fs::read(&path).unwrap(),
+        fs::metadata(&path).unwrap().modified().unwrap(),
+    );
+    assert_eq!(after, before, "an unchanged value writes nothing");
+}
+#[test]
+fn machine_set_for_a_remembered_only_alias_creates_its_config() {
+    let c = Core::new(json!({}), json!({"version":1,"machines":["mini"]}));
+    let r = c.call(json!({"op":"machine_set","alias":"mini","access":"auto"}));
+    assert!(r["Ok"].is_object(), "{r}");
+    let saved = &settings(&c)["machines"]["mini"];
+    assert_eq!(saved["access"], "auto");
+    assert!(saved["host"].is_null(), "{saved}");
+    assert_eq!(c.list()[0]["access"], "auto");
 }

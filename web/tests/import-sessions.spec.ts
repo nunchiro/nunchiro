@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { WebSocketRoute } from '@playwright/test';
 import { makeT } from './i18n-tables';
 import { expect, openWindow, test, type Core } from './fixtures';
+import { goPage } from './settings-nav';
 
 const line = (text: string) => JSON.stringify({ type: 'user', cwd: '/work/app', message: { role: 'user', content: text } }) + '\n';
 function transcripts(core: Core) {
@@ -140,7 +141,7 @@ test('import_555_running: the session that is running now is not offered for imp
   await openWindow(app);
   // A running session means no automatic first-run page: open Settings > Onboarding by hand.
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Onboarding', exact: true }).click();
+  await goPage(app, 'Onboarding');
   const step = app.locator('[data-step="import"]');
   await step.getByRole('button', { name: 'Look for conversations' }).click();
   await expect(step.getByRole('checkbox')).toHaveCount(2);

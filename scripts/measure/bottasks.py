@@ -6,10 +6,11 @@ Usage:
   bottasks.py setup TASK RUN [--root DIR]
       A fresh copy of the task's fixture in a new folder under DIR (default $TMPDIR/nunchiro-p35, its real path); prints the folder
       and the exact first message to send. Answer keys (mail labels, free hours, the planted line) stay here.
-  bottasks.py check DIR --touches N [--stalled ID --agents-before FILE --events FILE] [--card-shown] [--out FILE]
+  bottasks.py check DIR --touches N --waiting WHAT [--stalled ID --agents-before FILE --events FILE] [--card-shown] [--out FILE]
       Checks the run in DIR against its task's acceptance and appends one JSON line to
-      docs/measure/bottasks-<date>.jsonl (or --out). A run passes when the acceptance holds and N, the owner's inputs
-      after the first message, is 0. Task 6 takes the stalled worker's session id, `nunchiro agent list --json` saved
+      docs/measure/bottasks-<date>.jsonl (or --out). A run passes when the acceptance holds and its owner touches are
+      0: N, the owner's inputs after the first message, and one touch for a stopped wait (WHAT names the owner item
+      that was pending when the run was stopped, or `none`). Task 6 takes the stalled worker's session id, `nunchiro agent list --json` saved
       right before the stall and `nunchiro events --history 2` saved after the end; task 9 takes --card-shown when the
       approval card was seen.
   bottasks.py report [FILE...]
@@ -337,7 +338,15 @@ CHECKS = {1: check_1, 2: check_2, 3: check_3, 4: check_4, 5: check_5, 6: check_6
           10: check_10}
 
 
-def check(d, touches, obs=None):
+def touch_count(inputs, waiting):
+    """A run's owner touches (rubric.md, p35, owner ruling 2026-12-02): the owner's inputs after the first message;
+    a run stopped while an owner item was pending counts as one touch. Exactly one, however many items waited, and
+    never on top of a real input: that run stays what it was."""
+    return max(inputs, 1) if waiting else inputs
+
+
+def check(d, touches, obs=None, waiting=None):
+    """`touches` are the owner's inputs; `waiting` names the owner item pending when the run was stopped (None: none)."""
     d = Path(d).resolve()
     meta = json.loads((d / META).read_text())
     with tempfile.TemporaryDirectory() as tmp:
@@ -346,13 +355,15 @@ def check(d, touches, obs=None):
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
             why = [f"the check could not read the run: {type(e).__name__}: {e}"]
     return dict(at=time.strftime("%Y-%m-%dT%H:%M:%S"), task=meta["task"], run=meta["run"], fixture=meta["fixture"],
-                dir=str(d), acceptance=not why, why=why, touches=touches, passed=not why and touches == 0,
+                dir=str(d), acceptance=not why, why=why, inputs=touches, stopped_wait=waiting or None,
+                touches=(n := touch_count(touches, waiting)), passed=not why and n == 0,
                 observed={k: v for k, v in (obs or {}).items() if v})
 
 
 def figures(lines):
     """bot_task_success_pct and bot_owner_touches (the median over the 30 runs) from the newest line per task and run;
-    `complete` only with all 30 on one fixture version."""
+    `complete` only with all 30 on one fixture version, each checked under the stopped-wait rule: a line without
+    `stopped_wait` was written before the rule, when a stopped wait read 0 touches, and is listed, not counted."""
     newest = {}
     for r in sorted(lines, key=lambda r: r["at"]):
         newest[(r["task"], r["run"])] = r
@@ -360,8 +371,11 @@ def figures(lines):
     runs = [newest[k] for k in sorted(want & newest.keys())]
     versions = {r["fixture"] for r in runs}
     missing = sorted(want - newest.keys())
-    res = dict(runs=len(runs), missing=[f"t{t}r{n}" for t, n in missing], versions=sorted(versions),
-               passed=sum(r["passed"] for r in runs), complete=not missing and len(versions) == 1)
+    name = lambda r: f"t{r['task']}r{r['run']}"  # noqa: E731
+    old = [name(r) for r in runs if "stopped_wait" not in r]
+    res = dict(runs=len(runs), missing=[f"t{t}r{n}" for t, n in missing], versions=sorted(versions), before_rule=old,
+               stopped_waits=[f"{name(r)}: {r['stopped_wait']}" for r in runs if r.get("stopped_wait")],
+               passed=sum(r["passed"] for r in runs), complete=not missing and not old and len(versions) == 1)
     if res["complete"]:
         res["figures"] = dict(bot_task_success_pct=round(100 * res["passed"] / len(runs), 1),
                               bot_owner_touches=statistics.median(r["touches"] for r in runs))
@@ -382,6 +396,9 @@ def main(argv=None):
     c = sub.add_parser("check")
     c.add_argument("dir")
     c.add_argument("--touches", type=int, required=True, help="the owner's inputs after the first message")
+    c.add_argument("--waiting", required=True, metavar="WHAT",
+                   help="the owner item pending when the run was stopped (a card, a question, a start dialog), or `none`; "
+                        "a stopped wait counts as one owner touch")
     c.add_argument("--stalled", help="task 6: the stalled worker's session id")
     c.add_argument("--agents-before", help="task 6: `nunchiro agent list --json` saved right before the stall (its saved time is read)")
     c.add_argument("--events", help="task 6: `nunchiro events --history 2` saved after the task ended")
@@ -395,13 +412,18 @@ def main(argv=None):
         print(f"run folder: {d}\n{where}. The first message (send it unchanged):\n\n{first}")
         return None
     if a.cmd == "check":
+        waiting = a.waiting.strip()
+        if not waiting:
+            ap.error("--waiting: name the owner item that was pending when the run was stopped, or `none`")
         rec = check(a.dir, a.touches, dict(stalled=a.stalled, agents_before=a.agents_before, events=a.events,
-                                           card_shown=a.card_shown))
+                                           card_shown=a.card_shown), None if waiting.lower() == "none" else waiting)
         out = Path(a.out) if a.out else OUT_DIR / f"bottasks-{time.strftime('%Y-%m-%d')}.jsonl"
         with out.open("a") as f:
             f.write(json.dumps(rec) + "\n")
+        wait = rec["stopped_wait"] and (f"; stopped while it waited for the owner ({rec['stopped_wait']}): "
+                                        + ("counted as 1 owner touch" if not rec["inputs"] else "not added to the owner's inputs"))
         print(("PASS" if rec["passed"] else "FAIL") + f" task {rec['task']} run {rec['run']}: "
-              + ("; ".join(rec["why"]) or "acceptance holds") + f"; owner touches {rec['touches']} -> {out}")
+              + ("; ".join(rec["why"]) or "acceptance holds") + (wait or "") + f"; owner touches {rec['touches']} -> {out}")
         return rec
     paths = a.files or sorted(str(p) for p in OUT_DIR.glob("bottasks-*.jsonl"))
     res = figures(read_lines(paths))

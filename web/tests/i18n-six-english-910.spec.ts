@@ -5,6 +5,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { EN, TABLES, pendingWords } from './i18n-tables';
+import { allPageIds, goPage } from './settings-nav';
 
 const LANGS = ['ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt'] as const;
 type L = (typeof LANGS)[number];
@@ -127,10 +128,10 @@ for (const lang of LANGS) {
     await app.getByRole('navigation').getByRole('button', { name: t('shell.widget.settings'), exact: true }).first().click();
     const nav = app.locator('.settings > nav');
     await expect(nav).toBeVisible();
-    const ids = await nav.locator('button[data-page]').evaluateAll((b) => b.map((x) => x.getAttribute('data-page')!));
+    const ids = await allPageIds(nav.page());
     expect(ids.length).toBeGreaterThanOrEqual(14);
     for (const id of ids) {
-      await nav.locator(`button[data-page="${id}"]`).click();
+      await goPage(nav.page(), id);
       if (id === 'providers') await expect(app.locator('.settings .sbody .prv-row').first()).toBeVisible();
       if (id === 'usage') await expect(app.locator('#s-usage .lim').first()).toBeVisible();
       if (id === 'git') await expect(app.locator('.settings .sbody .prov[data-provider="git"] .chip')).toBeVisible();

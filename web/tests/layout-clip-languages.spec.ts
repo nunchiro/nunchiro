@@ -4,6 +4,7 @@ import { append, expect, rec, test } from './fixtures/chat/harness';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect as fx, test as appTest } from './fixtures';
+import { goPage } from './settings-nav';
 
 const SIZES = [{ width: 900, height: 700 }, { width: 987, height: 703 }];
 
@@ -75,7 +76,7 @@ for (const language of ['ko', 'ja', 'es'])
       await app.goto('/');
       await fx(app.locator('.tab[data-tab]')).toHaveCount(1);
       await app.keyboard.press('Meta+Comma');
-      await app.locator('.settings > nav button[data-page="providers"]').click();
+      await goPage(app, 'providers');
       await fx(app.locator('#s-accounts .prv-hd').first()).toBeVisible();
       // The look's Antigravity tile (this core finds none): its long status is drawn into the first tile, as text-fit-languages does.
       const status = { ko: '설치됨', ja: 'インストール済み', es: 'Instalado' }[language]!;
@@ -106,7 +107,7 @@ for (const language of ['ko', 'ja', 'es'])
       await app.goto('/');
       await fx(app.locator('.tab[data-tab]')).toHaveCount(1);
       await app.keyboard.press('Meta+Comma');
-      await app.locator('.settings > nav button[data-page="onboarding"]').click();
+      await goPage(app, 'onboarding');
       await app.locator('.ob-step[data-step="providers"]').click();
       const rows = app.locator('.ob-panel .ob-cards .prv-hd');
       await fx(rows.first()).toBeVisible();
@@ -143,7 +144,7 @@ for (const language of ['ko', 'ja', 'es'])
       await app.goto('/');
       await fx(app.locator('.tab[data-tab]')).toHaveCount(1);
       await app.keyboard.press('Meta+Comma');
-      await app.locator('.settings > nav button[data-page="usage"]').click();
+      await goPage(app, 'usage');
       const cards = app.locator('#s-usage .u4-r3 > .u4-card');
       await fx(cards).toHaveCount(3);
       const widths = await cards.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
@@ -203,7 +204,7 @@ for (const language of ['ko', 'ja', 'es'])
     await app.goto('/');
     await fx(app.locator('.tab[data-tab]')).toHaveCount(1);
     await app.keyboard.press('Meta+Comma');
-    await app.locator('.settings > nav button[data-page="assistants"]').click();
+    await goPage(app, 'assistants');
     const chip = app.locator('.srow .snm .chip[data-recommended]');
     await fx(chip).toBeVisible();
     const whole = await chip.evaluate((c) => c.scrollWidth <= c.clientWidth + 1);

@@ -6,7 +6,6 @@ declare module '../index' {
     'empty.addMcp': true;
     'empty.addFirstMachine': true;
     'files.noSession': true;
-    'files.remoteNotYet': true;
     'files.remoteTooLarge': true;
     'artifactsWidget.noSession': true;
     'artifactsWidget.noItems': true;
@@ -20,7 +19,6 @@ export const en = {
   'empty.startSession': "Start a session",
   'empty.addFirstMachine': "Add your first machine",
   'files.noSession': "Open a session to see its files.",
-  'files.remoteNotYet': "This view is not available yet for a session on another Mac.",
   'files.remoteTooLarge': "The file is too large to show from another Mac.",
   'artifactsWidget.noSession': "Open a session to see its attachments and artifacts.",
   "artifactsWidget.noItems": "No attachments or artifacts in this session yet. Attach a file to a message, or ask the agent to make an artifact.",

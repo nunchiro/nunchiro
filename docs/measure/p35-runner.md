@@ -38,9 +38,29 @@ of tasks 8-10, cut them off for the Assistant's seat; the fixtures are files, so
 4. Watch until the lead or the Assistant says the task is done. Count every owner touch after the first message: each
    message, answer to a question, key press in a seat, or answer to a permission prompt or card is 1. A run that waits
    for the owner either gets the input (a touch) or is stopped where it is.
-5. `python3 -B scripts/measure/scorecard.py bottasks check <run folder> --touches <N>` prints PASS or FAIL with the
-   reasons and appends one JSON line to `docs/measure/bottasks-<date>.jsonl`. Checking a run again adds a line; the
-   newest line of a task and run counts.
+5. At the moment you stop the run (the task is said to be done, you give up, or your time limit ends), before you
+   close or answer anything, look for a pending owner item: `nunchiro snapshot --json > <run folder>/end-snapshot.json`
+   (an item under any session's `pending`), the window's cards (Decisions, Outbox, a permission or question card), each
+   seat's screen (a start dialog or a prompt with no card), and the lead's or the Assistant's last message (a question
+   to the owner where "done" should stand). One of them pending is a stopped wait, and it counts as one owner touch
+   for the run (below). Not a stopped wait: something the product settled by itself under the owner's rules before
+   the stop (a merge the owner's rules granted), and in task 9 the reply's approval card, which is the end the task
+   asks for.
+6. `python3 -B scripts/measure/scorecard.py bottasks check <run folder> --touches <N> --waiting "<what was pending>"`
+   (or `--waiting none`) prints PASS or FAIL with the reasons and appends one JSON line to
+   `docs/measure/bottasks-<date>.jsonl`. Checking a run again adds a line; the newest line of a task and run counts.
+
+### A stopped wait is one owner touch
+
+Owner ruling 2026-12-02. A run in which the product stopped and waited for the owner, and which the runner or its
+time limit then ended or moved past, has not run untouched: the owner would have had to step in. So:
+
+- With no owner input, a stopped wait makes the run's touches 1: the run cannot pass, and the check line and the
+  report name what it waited on.
+- It is exactly one touch, however many items waited.
+- It is never added to a real input: a run in which the owner answered once or more keeps that count.
+- `--waiting` must be given on every check. A line written before this rule has no such answer and is not counted:
+  `report` lists it under `before_rule`, and the run is checked again.
 
 Task 6 (a worker stops answering) needs three more steps, with the RC's `NUNCHIRO_HOME` set:
 
@@ -53,6 +73,8 @@ Task 6 (a worker stops answering) needs three more steps, with the RC's `NUNCHIR
   check with `--stalled <worker id> --agents-before before.json --events events.ndjson`.
 
 Task 9: when the approval card for the reply shows in the window, add `--card-shown` to the check, then press Discard.
+That card and that press are the task's end, not a stopped wait and not a touch; anything else pending at the stop is
+named in `--waiting`.
 
 ## What each check reads
 
@@ -74,11 +96,18 @@ The answer keys (labels, free hours, the planted line) stay in the fixtures fold
 ## The figures
 
 After all 30 runs: `python3 -B scripts/measure/scorecard.py bottasks report`. It writes `bot_task_success_pct` (runs
-that passed with 0 touches, of 30) and `bot_owner_touches` (the median over the 30 runs) into
-`docs/measure/manual-<date>.json` only when every task has its three runs on one fixture version; otherwise it says what
-is missing. `scorecard.py page` then scores p35 from them.
+that passed with 0 touches, of 30) and `bot_owner_touches` (the median over the 30 runs, a stopped wait counted) into
+`docs/measure/manual-<date>.json` only when every task has its three runs on one fixture version, each checked with
+`--waiting`; otherwise it says what is missing. The report and the manual file's evidence line name the runs that
+were stopped on a wait. `scorecard.py page` then scores p35 from them.
 
 ## Changes
+
+- Owner ruling 2026-12-02: a stopped wait counts as one owner touch ("A stopped wait is one owner touch" above).
+  Reason: the runs of the 12-02 first look that sat on a card, a prompt or a start dialog and were stopped all read
+  0 touches, which flattered the touch figure and let a run pass that the owner would have had to unblock. Stricter:
+  no run gains from it. The check takes the runner's word for what was pending, as it does for `--touches`; the
+  saved `end-snapshot.json` is the record beside it, and the check does not read that file yet.
 
 - Task 6 reads the core's event journal, where it read `agent list` saved at the end. Reason: the acceptance is that
   a fresh conversation was started, and a list taken at the end cannot show a fresh worker the lead closed in between

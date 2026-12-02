@@ -366,7 +366,7 @@ fn hook_timeout_is_bounded_and_prints_no_approval() {
 #[test]
 fn persistent_trust_needs_confirmation_and_is_never_sent() {
     let core = Core::with_screen(
-        "\x1b[2J\x1b[HTrust this folder?\r\n1. Trust and continue\r\n2. Quit\r\n",
+        "\x1b[2J\x1b[HTrust this folder?\r\n\u{203a} 1. Trust and continue\r\n  2. Quit\r\n\r\n  enter continue \u{b7} esc quit\r\n",
     );
     let s = core.start();
     let item = core.pending(&s.id);
@@ -1004,8 +1004,8 @@ fn hook_timeout_and_disconnect_expose_native_prompt_while_pty_owner_stays_alive(
 #[test]
 fn dialogs_never_type_choices_even_when_labels_look_temporary() {
     for screen in [
-        "\x1b[2J\x1b[HAllow external CLAUDE.md file imports?\r\n1. Yes\r\n2. No\r\n",
-        "\x1b[2J\x1b[HTrust this folder?\r\n1. Yes, proceed\r\n2. No, exit\r\n",
+        "\x1b[2J\x1b[HAllow external CLAUDE.md file imports?\r\n\u{276f} 1. Yes\r\n  2. No\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n",
+        "\x1b[2J\x1b[HTrust this folder?\r\n\u{276f} 1. Yes, proceed\r\n  2. No, exit\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n",
     ] {
         let core = Core::with_screen(screen);
         let s = core.start();
@@ -1203,15 +1203,18 @@ fn blocked_transcript_io_does_not_hold_the_registry_mutex() {
     );
 }
 
-#[test]
-fn valid_hook_decision_is_printed_even_if_journal_cleanup_fails() {
+/// A core socket in `home` that takes one hook request and answers it with `reply` (`None`: it closes unanswered, as
+/// a core that died). Gives the request's event id and whether its journal file was there when the request was read.
+/// `slow`: a core slow to answer: it answers only once the event's journal file exists, after `slow` ran on it.
+fn slow_core(
+    home: &std::path::Path,
+    reply: Option<Response>,
+    slow: Option<fn(&std::path::Path)>,
+) -> thread::JoinHandle<(String, bool)> {
     use std::io::{BufRead, Write};
-    let core = Core::new();
-    let home = core.home.join("h");
-    fs::create_dir(&home).unwrap();
     let listener = std::os::unix::net::UnixListener::bind(home.join("core.sock")).unwrap();
-    let server_home = home.clone();
-    let receiver = thread::spawn(move || {
+    let home = home.to_path_buf();
+    thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
         let mut line = String::new();
         std::io::BufReader::new(&mut stream)
@@ -1220,34 +1223,225 @@ fn valid_hook_decision_is_printed_even_if_journal_cleanup_fails() {
         let envelope: serde_json::Value = serde_json::from_str(&line).unwrap();
         let id = envelope["request"]["payload"]["nunchiro_event_id"]
             .as_str()
-            .unwrap();
-        let path = server_home.join("hook-journal").join(format!("{id}.json"));
-        fs::remove_file(&path).unwrap();
-        fs::create_dir(path).unwrap();
-        let response: Response = Ok(Reply::HookDecision {
-            decision: Some(serde_json::json!({"explicit_decision":"allow_once"})),
-        });
-        writeln!(stream, "{}", serde_json::to_string(&response).unwrap()).unwrap();
-    });
-    let bin = cli::path();
-    let mut hook = home::git_env::scrubbed(bin)
-        .args(["hook", "PermissionRequest"])
+            .unwrap()
+            .to_string();
+        let file = home.join("hook-journal").join(format!("{id}.json"));
+        let journaled = file.exists();
+        if let Some(then) = slow {
+            home::wait_for(
+                "the hook journals an event its core is slow to answer",
+                Duration::from_secs(10),
+                || file.exists(),
+            );
+            then(&file);
+        }
+        if let Some(reply) = reply {
+            // A hook that gave up has closed its end: nothing to answer.
+            let _ = writeln!(stream, "{}", serde_json::to_string(&reply).unwrap());
+        }
+        (id, journaled)
+    })
+}
+/// `fake_core` that answers at once.
+fn fake_core(
+    home: &std::path::Path,
+    reply: Option<Response>,
+) -> thread::JoinHandle<(String, bool)> {
+    slow_core(home, reply, None)
+}
+/// `nunchiro hook <event>` with an empty payload against `home`, as a session's agent runs it.
+fn run_hook(home: &std::path::Path, event: &str) -> std::process::Output {
+    use std::io::Write;
+    let mut hook = home::git_env::scrubbed(cli::path())
+        .args(["hook", event])
         .env("NUNCHIRO_HOME", home)
         .env("NUNCHIRO_SESSION", "s")
         .env("NUNCHIRO_TOKEN", "fixture-token")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     hook.stdin.take().unwrap().write_all(b"{}").unwrap();
-    let out = hook.wait_with_output().unwrap();
-    receiver.join().unwrap();
+    hook.wait_with_output().unwrap()
+}
+/// The events a next core start would replay from `home`'s hook journal.
+fn journaled(home: &std::path::Path) -> Vec<nunchiro_core::queue::journal::Event> {
+    nunchiro_core::queue::journal::read(home, nunchiro_core::queue::now_ms())
+        .unwrap()
+        .into_iter()
+        .map(|(_, event)| event)
+        .collect()
+}
+
+/// State lag: the journal's write (two disk syncs under its lock) came before every send, so a seat's Stop reached
+/// the core that much later. The core gets the event first; an answered event leaves no journal file at all.
+#[test]
+fn a_hook_reaches_the_core_before_any_journal_file_is_written() {
+    let home = home::short("hk");
+    let core = fake_core(
+        &home,
+        Some(Ok(Reply::HookDecision {
+            decision: Some(serde_json::json!({"explicit_decision":"allow_once"})),
+        })),
+    );
+    let out = run_hook(&home, "PermissionRequest");
+    let (_, journaled_first) = core.join().unwrap();
+    assert!(
+        !journaled_first,
+        "the journal file was written before the core read the event"
+    );
     assert!(out.status.success());
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
         serde_json::json!({"explicit_decision":"allow_once"})
     );
+    assert!(
+        journaled(&home).is_empty(),
+        "an answered hook left a journal file"
+    );
+}
+
+/// A core that has read the event and is slow to answer: the journal file is on disk while the hook still waits (so
+/// the agent's own hook timeout, which can end the hook before the core's read bound, never finds it unwritten),
+/// and the answer removes it.
+#[test]
+fn a_hook_its_core_is_slow_to_answer_is_journaled_while_it_waits() {
+    let home = home::short("hk");
+    let core = slow_core(&home, Some(Ok(Reply::Ack)), Some(|_| {}));
+    let out = run_hook(&home, "Stop");
+    let (_, journaled_first) = core.join().unwrap();
+    assert!(!journaled_first);
+    assert!(out.status.success());
+    assert!(
+        journaled(&home).is_empty(),
+        "the answered hook left its journal file: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A core that answers and closes while the hook is still inside its journal write (held here by the journal's lock,
+/// as another hook's write holds it): the answer is in the socket, and the hook prints it. macOS refuses a new read
+/// timeout on a socket whose peer has closed, and the hook took that for a failed exchange: the decision was lost
+/// (seen as a turn-end nudge that never reached its prompt on a loaded machine).
+#[test]
+fn a_decision_that_came_while_the_hook_journaled_is_printed() {
+    use std::io::{BufRead, Write};
+    use std::os::unix::fs::DirBuilderExt;
+    let home = home::short("hk");
+    let dir = home.join("hook-journal");
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let lock = fs::File::create(dir.join("journal.lock")).unwrap();
+    assert_eq!(
+        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) },
+        0
+    );
+    let listener = std::os::unix::net::UnixListener::bind(home.join("core.sock")).unwrap();
+    let core = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(&mut stream)
+            .read_line(&mut line)
+            .unwrap();
+        thread::sleep(Duration::from_millis(350)); // past the hook's quick wait: it is in its journal write now
+        let reply: Response = Ok(Reply::HookDecision {
+            decision: Some(serde_json::json!({"explicit_decision":"allow_once"})),
+        });
+        writeln!(stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+    });
+    let out = run_hook(&home, "PermissionRequest");
+    core.join().unwrap();
+    drop(lock);
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        r#"{"explicit_decision":"allow_once"}"#,
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        journaled(&home).is_empty(),
+        "an answered hook left a journal file"
+    );
+}
+
+/// A decision that came after the journal file was written is printed also when the file cannot be removed.
+#[test]
+fn valid_hook_decision_is_printed_even_if_journal_cleanup_fails() {
+    let home = home::short("hk");
+    let core = slow_core(
+        &home,
+        Some(Ok(Reply::HookDecision {
+            decision: Some(serde_json::json!({"explicit_decision":"allow_once"})),
+        })),
+        Some(|file| {
+            fs::remove_file(file).unwrap();
+            fs::create_dir(file).unwrap();
+        }),
+    );
+    let out = run_hook(&home, "PermissionRequest");
+    core.join().unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!({"explicit_decision":"allow_once"})
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("journal cleanup failed"));
+}
+
+/// The journal's guarantee is unchanged: an event no core took is there for the next core start.
+#[test]
+fn a_hook_no_core_took_is_journaled_for_the_next_core() {
+    let home = home::short("hk");
+    let out = run_hook(&home, "Stop");
+    assert!(out.status.success());
+    let events = journaled(&home);
+    assert_eq!(events.len(), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        (events[0].event.as_str(), events[0].session_id.as_str()),
+        ("Stop", "s")
+    );
+}
+
+/// A core that read the event and was gone before it answered may or may not have applied it: the event is journaled
+/// under the id it was sent with, which is what lets the next core drop one it already saved.
+#[test]
+fn a_hook_whose_core_died_before_it_answered_is_journaled() {
+    let home = home::short("hk");
+    let core = fake_core(&home, None);
+    let out = run_hook(&home, "Stop");
+    let (id, journaled_first) = core.join().unwrap();
+    assert!(!journaled_first);
+    assert!(out.status.success());
+    let events = journaled(&home);
+    assert_eq!(events.len(), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(events[0].event_id, id);
+}
+
+/// As before the change: an event the core answered with an error stays in the journal.
+#[test]
+fn a_hook_the_core_refused_is_journaled() {
+    let home = home::short("hk");
+    let core = fake_core(&home, Some(Err("hook session is not running".into())));
+    let out = run_hook(&home, "Stop");
+    let (id, _) = core.join().unwrap();
+    assert!(out.status.success());
+    let events = journaled(&home);
+    assert_eq!(events.len(), 1, "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(events[0].event_id, id);
+}
+
+/// The second write fails too (no core, and a journal that cannot be written): the hook says both and ends without
+/// blocking its agent; the event is lost, as it was when the journal write failed first.
+#[test]
+fn a_hook_with_no_core_and_no_journal_says_so_and_ends() {
+    let home = home::short("hk");
+    fs::write(home.join("hook-journal"), "").unwrap(); // a file where the journal folder goes
+    let out = run_hook(&home, "Stop");
+    assert!(out.status.success());
+    assert!(out.stdout.is_empty());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("journal write failed"), "{said}");
 }
 
 #[test]
@@ -1324,9 +1518,9 @@ fn claude_edit_create_and_overwrite_prompts_are_permissions_and_dialogs_stay_dia
         );
     }
     for dialog in [
-        "Trust this folder?\r\n1. Trust and continue\r\n2. Quit",
+        "Trust this folder?\r\n\u{203a} 1. Trust and continue\r\n  2. Quit\r\nenter continue \u{b7} esc quit",
         "Is this a project you created or one you trust?\r\n\u{276f} 1. Yes, proceed\r\n  2. No, exit\r\nEnter to confirm",
-        "Allow external CLAUDE.md file imports?\r\n1. Yes\r\n2. No",
+        "Allow external CLAUDE.md file imports?\r\n\u{276f} 1. Yes\r\n  2. No\r\nEnter to confirm \u{b7} Esc to cancel",
         "Do you want to work in this directory?\r\n\u{276f} 1. Yes, continue\r\n  2. No, exit\r\nEnter to confirm",
         "Pick a theme\r\n> 1. Dark\r\n  2. Light\r\nEsc to cancel",
     ] {

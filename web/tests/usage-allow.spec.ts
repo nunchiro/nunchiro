@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { type Core, expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const iso = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
 
@@ -28,7 +29,7 @@ test('usage_refused_link_offers_allow_and_counts_after_it', async ({ app, core }
 
   await openWindow(app);
   await openSettings(app); // click 1: Settings
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Usage' }).click(); // click 2
+  await goPage(app, 'Usage'); // click 2
   const row = app.locator('#s-usage [data-limit="codex:own"]');
   const real = fs.realpathSync(target);
   await expect(row).toContainText("Not counted: this account’s folder is a link to a folder outside your user folder");
@@ -56,7 +57,7 @@ test('usage_refused_link_offers_allow_and_counts_after_it', async ({ app, core }
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Usage' }).click();
+  await goPage(app, 'Usage');
   await expect(app.locator('#s-usage [data-limit="codex:own"]')).toContainText(`via link: ${real}`);
 });
 
@@ -67,7 +68,7 @@ test('usage_allow_with_no_read_in_flight_reads_once', async ({ app, core }) => {
   app.on('websocket', (ws) => ws.on('framesent', (f) => typeof f.payload === 'string' && f.payload.includes('"account_usage"') && asked++));
   await openWindow(app);
   await openSettings(app);
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Usage' }).click();
+  await goPage(app, 'Usage');
   const row = app.locator('#s-usage [data-limit="codex:own"]');
   const real = fs.realpathSync(target);
   await expect(row).toContainText("Not counted: this account’s folder is a link to a folder outside your user folder");

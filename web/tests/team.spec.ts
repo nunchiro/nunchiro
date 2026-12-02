@@ -8,6 +8,7 @@ import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { mateMenu, mates, roster } from './leader-990';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const fake = (core: Core) => fs.writeFileSync(path.join(core.home, 'bin', 'claude'), fs.readFileSync(path.join(REPO, 'crates/nunchiro-core/tests/fixtures/claude-mode')), { mode: 0o700 });
 const stored = (core: Core) => roster<{ id: string; name: string; job: string; kind: string; project?: string }>(core); // ticket 1168: the roster as the core keeps it
@@ -18,9 +19,9 @@ const reads = (core: Core, id: string) => (fs.existsSync(path.join(core.home, `s
 const landed = (core: Core, id: string, text: string) => reads(core, id).includes(Buffer.from(text).toString('hex'));
 async function openTeam(app: Page) {
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
-  await expect(app.locator('.spage h1').first()).toHaveText('Team');
-  return app.locator('.sbody');
+  await goPage(app, 'team');
+  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Team');
+  return app.locator('.spage > .sbody');
 }
 async function add(body: ReturnType<Page['locator']>, name: string, job: string, where: string) {
   await body.getByRole('button', { name: 'Add teammate', exact: true }).click();
@@ -140,8 +141,8 @@ test('team_home_edit_refusals_and_remove: a Home teammate works in the team fold
 test('team_icon_and_name_focus_C16_C20', async ({ app }) => {
   await openWindow(app);
   const body = await openTeam(app);
-  const icon = (page: string) => app.locator(`.settings > nav button[data-page="${page}"] svg`).evaluate((e) => e.innerHTML);
-  expect(await icon('team')).not.toBe(await icon('general'));
+  const icon = (id: string) => app.locator(`${id} .nico svg`).evaluate((e) => e.innerHTML);
+  expect(await icon('#snav-team')).not.toBe(await icon('#ssec-general')); // General's gear is on its rail button
   await body.getByRole('button', { name: 'Add teammate', exact: true }).click();
   await expect(body.getByRole('group', { name: 'Teammate', exact: true }).getByLabel('Name', { exact: true })).toBeFocused();
 });
@@ -350,7 +351,7 @@ test('team_words_at_rest (993 rule 8): at most 40 fixed words, in the page head 
   const body = await openTeam(app);
   await expect(body.locator('[data-row^="team:"]')).toHaveCount(4);
   const count = (rows: number) =>
-    app.locator('.spage').evaluate((page, rows) => {
+    app.locator('[data-page-host="team"]').evaluate((page, rows) => {
       const copy = page.cloneNode(true) as HTMLElement;
       // A closed select shows its chosen option only (a clone keeps no selection, so read it from the page).
       const shown = [...page.querySelectorAll('select')].map((s) => s.selectedOptions[0]?.text ?? '');
@@ -392,5 +393,5 @@ test('team_empty_state (993 rule 7)', async ({ app, core }) => {
   await expect(body.getByRole('status')).toHaveText('No teammates yet. Add one for a job you hand over often.');
   // How this place works (the switchboard) has its own Add path; the teammates' empty state has one Add.
   await expect(body.getByRole('button', { name: /add/i }).filter({ hasNotText: 'Add path' })).toHaveText(['Add teammate']);
-  await expect(app.locator('.spage .phd p')).toHaveText('Saved agents with a name, a job and a memory of their own.');
+  await expect(app.locator('.spage .sfoldtop p')).toHaveText('Saved agents with a name, a job and a memory of their own.');
 });

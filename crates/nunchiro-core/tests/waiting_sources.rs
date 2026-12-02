@@ -3,7 +3,7 @@ use nunchiro_core::{api::AgentKind, queue::Kind, waiting::screen::Screen};
 fn split_ansi_trust_dialog_is_current_screen_state() {
     let mut screen = Screen::new(160, 50);
     screen.feed(b"\x1b[2J\x1b[HTrust this fol");
-    screen.feed(b"der?\r\n1. Trust and continue\r\n2. Quit");
+    screen.feed(b"der?\r\n\xe2\x80\xba 1. Trust and continue\r\n  2. Quit\r\n\r\n  enter continue \xc2\xb7 esc quit");
     let item = screen.detect(AgentKind::Codex).unwrap();
     assert_eq!(item.kind, Kind::Dialog);
     assert!(item.choices[0].changes_settings);
@@ -61,7 +61,7 @@ fn untrusted_oversized_csi_parameters_cannot_panic_or_escape_screen_bounds() {
     for command in ['B', 'C', 'E', 'X'] {
         let mut s = Screen::new(160, 50);
         s.feed(format!("\n\x1b[18446744073709551615{command}").as_bytes());
-        s.feed(b"\x1b[HTrust this folder?");
+        s.feed(b"\x1b[HTrust this folder?\r\n\xe2\x80\xba 1. Yes, continue\r\n  2. No, quit\r\n\r\n  enter continue \xc2\xb7 esc quit");
         assert!(s.detect(AgentKind::Codex).is_some());
     }
 }

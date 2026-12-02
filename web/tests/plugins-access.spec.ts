@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const EXAMPLE = path.resolve(import.meta.dirname, '../../docs/api/examples/plugins/quiet-hours');
 
@@ -21,7 +22,7 @@ function installApproved(core: Core) {
 }
 async function row(app: Page) {
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="plugins"]').click();
+  await goPage(app, 'plugins');
   const r = app.locator('.plg[data-plugin="quiet-hours"]');
   await expect(r).toBeVisible();
   return r;
@@ -41,8 +42,8 @@ for (const scheme of ['light', 'dark'] as const) {
     const toml = path.join(dir, 'plugin.toml');
     fs.writeFileSync(toml, fs.readFileSync(toml, 'utf8').replace('show = "note"', 'show = "note"\nnetwork = ["example.com"]'));
     // The page reads the list again when it opens.
-    await app.locator('.settings > nav button[data-page="general"]').click();
-    await app.locator('.settings > nav button[data-page="plugins"]').click();
+    await goPage(app, 'general');
+    await goPage(app, 'plugins');
     r = app.locator('.plg[data-plugin="quiet-hours"]');
     await expect(r.locator('.chip').first()).toHaveText('Changed since approval');
     await r.getByRole('button', { name: 'Review Quiet hours' }).click();

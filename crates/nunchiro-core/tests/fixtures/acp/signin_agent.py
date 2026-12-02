@@ -8,11 +8,21 @@ Usage: signin_agent.py STATE [mode ...]. STATE exists: signed in. `STATE.log` ge
   hold            `authenticate` and `logout` are never answered, and the agent outlives its stdin (only a kill ends it)
   exit            `authenticate` makes the agent exit
   flaky-check     a run that starts signed in never answers `session/new`
+  browser:URL     `authenticate` runs `$BROWSER` with URL by Python's webbrowser rules (split on ":", shell-split, %s)
+  stderr-link:URL `authenticate` writes the runtime's link line with URL to stderr
+  callback        `authenticate` listens on 127.0.0.1 and hands out Google's link for that port both ways; a GET with
+                  state `st4te` finishes it (`STATE.get` gets every request line); with `refuse-get` every GET is a 500
+  env             `STATE.env` gets this run's variables, one `NAME=value` a line
+Methods google, apikey and term-login are Antigravity's `oauth-personal`, `gemini-api-key` and `terminal-login`.
 A run whose arguments hold `login` is the terminal method: it signs in and exits.
 """
+import http.server
 import json
 import os
+import shlex
+import subprocess
 import sys
+import threading
 import time
 
 STATE = sys.argv[1]
@@ -22,13 +32,21 @@ METHODS = {
     "agent2": {"id": "sso", "name": "Company SSO", "type": "agent"},
     "terminal": {"id": "cli", "name": "Terminal login", "type": "terminal", "args": ["login", "--device"]},
     "env": {"id": "key", "name": "API key", "type": "env_var", "vars": [{"name": "ACME_KEY"}]},
+    "google": {"id": "oauth-personal", "name": "Sign in with Google", "type": "agent"},
+    "apikey": {"id": "gemini-api-key", "name": "Gemini API key", "type": "agent"},
+    "term-login": {"id": "terminal-login", "name": "Terminal", "type": "terminal", "args": ["--login"]},
 }
+GOOGLE = ("https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=c&redirect_uri="
+          "http%3A%2F%2F127.0.0.1%3A{}%2F&scope=openid&state=st4te&code_challenge=x&code_challenge_method=S256")
 with open(STATE + ".argv", "w") as argv:
     argv.write(" ".join(sys.argv[2:]))
 with open(STATE + ".pid", "w") as pid:
     pid.write(str(os.getpid()))
 
 
+if "env" in MODES:
+    with open(STATE + ".env", "w") as seen:
+        seen.write("".join(f"{k}={v}\n" for k, v in sorted(os.environ.items())))
 if "login" in MODES:
     open(STATE, "w").close()
     sys.exit(0)
@@ -49,6 +67,38 @@ def finish_authenticate(rid):
         return
     open(STATE, "w").close()
     send({"id": rid, "result": {}})
+
+
+def run_browser(url):
+    for choice in os.environ.get("BROWSER", "").split(os.pathsep):
+        argv = [part.replace("%s", url) for part in shlex.split(choice)]
+        if argv:
+            subprocess.call(argv)
+            return
+
+
+def stderr_link(url):
+    sys.stderr.write("Open the following link to authenticate the ACP server: " + url + "\n")
+    sys.stderr.flush()
+
+
+def listen(rid):
+    class Redirect(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            with open(STATE + ".get", "a") as got:
+                got.write(self.requestline + "\n")
+            taken = "state=st4te" in self.path and "refuse-get" not in MODES
+            self.send_response(200 if taken else 500)
+            self.end_headers()
+            if taken:
+                finish_authenticate(rid)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Redirect)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return GOOGLE.format(server.server_port)
 
 
 pending = None
@@ -72,7 +122,17 @@ for line in sys.stdin:
             os._exit(3)
         pending = rid
         link = mode("link:")
-        if link:
+        handed = [mode("browser:"), mode("stderr-link:")]
+        if "callback" in MODES:
+            handed = [listen(rid)] * 2
+        if handed[0]:
+            run_browser(handed[0])
+        if handed[1]:
+            stderr_link(handed[1])
+        if any(handed):
+            if "callback" not in MODES and "hold" not in MODES:
+                send({"id": rid, "error": {"code": -32000, "message": "nobody signed in"}})
+        elif link:
             send({"id": "elicit", "method": "elicitation/create",
                   "params": {"mode": "url", "url": link, "message": "Sign in", "elicitationId": "e1"}})
         else:
@@ -81,7 +141,34 @@ for line in sys.stdin:
         if "flaky-check" in MODES and SIGNED_AT_START:
             continue
         if os.path.exists(STATE):
-            send({"id": rid, "result": {"sessionId": "s1"}})
+            res = {"sessionId": "s1"}
+            if "models" in MODES:
+                res["configOptions"] = [
+                    {
+                        "id": "model",
+                        "name": "Model",
+                        "category": "model",
+                        "type": "select",
+                        "currentValue": "gemini-2.5-pro",
+                        "options": [
+                            {"value": "gemini-2.5-pro", "name": "Gemini 2.5 Pro"},
+                            {"value": "gemini-2.5-flash", "name": "Gemini 2.5 Flash"},
+                        ],
+                    },
+                    {
+                        "id": "thought_level",
+                        "name": "Thinking",
+                        "category": "thought_level",
+                        "type": "select",
+                        "currentValue": "medium",
+                        "options": [
+                            {"value": "low", "name": "Low"},
+                            {"value": "medium", "name": "Medium"},
+                            {"value": "high", "name": "High"},
+                        ],
+                    },
+                ]
+            send({"id": rid, "result": res})
         else:
             send({"id": rid, "error": {"code": -32000, "message": "auth_required"}})
     elif method == "logout":

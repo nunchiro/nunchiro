@@ -1,6 +1,7 @@
 // Settings search and palette reach (V1A-57; needs 69): one search box across every page, every setting opens from the
 // palette focused on its field, and every icon button's tooltip shows its binding.
 import { FIELDS, PAGES } from '../src/settings';
+import { goPage } from './settings-nav';
 // The node runner has no import.meta.glob (features/index.ts), so the feature files' fields come from their values; a
 // registering import would leak them into the next spec in this worker (the registry is module state).
 import { SMALL_ROWS_FIELDS } from '../src/features/small-rows-values';
@@ -50,7 +51,7 @@ test('settings-search-and-palette: "font" finds the Appearance fields; the palet
     const row = palette.locator(`[data-command="settings.${f.page}.${f.key}"]`);
     await expect(row, f.key).toHaveCount(1);
     await row.click();
-    await expect(app.locator('[aria-current="page"]')).toHaveText(new RegExp(title(f.page), 'i'));
+    await expect(app.locator('.sfoldhd[aria-current="page"]')).toHaveText(new RegExp(title(f.page), 'i'));
     await expect.poll(() => app.evaluate((sel) => !!document.activeElement?.matches(sel), f.at), f.key).toBe(true);
   }
 });
@@ -74,7 +75,7 @@ test('tooltip-shows-binding: each icon button names its key, nothing when unboun
   const tipOf = async () => (await files.hover(), tip);
   await expect(await tipOf()).toHaveText('Files (⇧⌘E)');
   await app.keyboard.press('Meta+Comma');
-  await app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }).click();
+  await goPage(app, 'Keyboard');
   const row = app.locator('tr[data-command="files.show"]');
   await row.getByRole('button', { name: 'Change Show or hide Files' }).click(); // needs 166: press the shortcut, Enter saves
   await app.keyboard.press('Alt+KeyX');
@@ -102,8 +103,8 @@ test('settings-search-from-page: every data-setting a page renders is listed; on
   await app.keyboard.press('Meta+Comma');
   await expect(nav).toBeVisible();
   for (const page of PAGES) {
-    await nav.getByRole('button', { name: new RegExp(`^${title(page)}$`, 'i') }).click();
-    await expect(app.locator('[aria-current="page"]')).toHaveText(new RegExp(title(page), 'i'));
+    await goPage(nav.page(), page);
+    await expect(app.locator('.sfoldhd[aria-current="page"]')).toHaveText(new RegExp(title(page), 'i'));
     // The core-backed pages read the core first; every other page renders at once.
     if (page === 'general') await expect(app.locator('[data-setting="startAtLogin"]')).toBeAttached();
     if (page === 'git') await expect(app.locator('[data-setting="autoCleanWorktrees"]')).toBeAttached();
@@ -112,7 +113,7 @@ test('settings-search-from-page: every data-setting a page renders is listed; on
     for (const key of rendered) expect(listed, `${page}: data-setting="${key}" is not in FIELDS`).toContain(key);
   }
   // A field added with data-setting and no FIELDS entry: the search finds it by its label and focuses it.
-  await nav.getByRole('button', { name: 'Appearance' }).click();
+  await goPage(nav.page(), 'Appearance');
   await app.locator('.settings .sbody section').first().evaluate((s) => {
     const label = document.createElement('label');
     label.innerHTML = '<input type="checkbox" data-setting="probeNew"> Probe setting from the page';
@@ -193,7 +194,7 @@ test('settings_search_theme_427: "theme" lists the theme settings only; font, no
   await app.keyboard.press('Meta+Comma');
   const search = app.getByRole('searchbox', { name: 'Search settings' });
   const found = app.getByRole('list', { name: 'Matching settings' }).getByRole('button');
-  const pages = app.getByRole('navigation', { name: 'Settings pages' }).locator('button[data-page]');
+  const pages = app.locator('.settings .sfoldhd .sfoldtt'); // Phase 3: the pages that keep a match are the shown section's folds
   const cases: [string, string[], string[]][] = [
     ['theme', ['Appearance'], ['Theme mode · Appearance', 'Choose a theme · Appearance', 'Browse themes online · Appearance', 'Import a theme file · Appearance']],
     // Ticket 516: label hits first, then the rows whose search words say "font" (font size, font weight).

@@ -312,7 +312,7 @@ transcript of the turn, as it does for Home folders. The version is recorded in 
 agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off` turns this turn off; the seats then wait
 for your own session's first message. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
 
-### `nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
+### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the
@@ -360,11 +360,14 @@ never reads it as finished; list `failed` or `exited` to get its record with exi
 A session that started an agent (`agent start` from inside a session) needs no wait loop: when that worker reaches
 done, blocked (a question or a permission prompt), failed or exited, the core sends its parent one line through the
 same "send when ready" queue, `worker <label> <state>; report says: "<STATUS line>"` (the session id when the label is
-empty), where the STATUS part is the first line of
-`REPORT.md` in the worker's folder when it starts with `STATUS:` (one line, control bytes removed, at most 200
-characters; a symlinked REPORT.md is ignored). A turn end names the report only when the worker wrote it during that
-turn; a turn end with no such report is `worker <label> ended a turn (no report yet)`, so a standing seat that writes
-no report still wakes its lead. A subagent's end is no turn end and wakes nobody. One line per state per turn; nested workers wake only their own
+empty), where the STATUS part is the status line of
+`REPORT.md` in the worker's folder: its first non-empty line, or the first one under leading headings, in any letter
+case, with or without bold marks or backticks (one line, control bytes removed, at most 200 characters; a symlinked
+REPORT.md is ignored). Only `STATUS: done` starts a review. A turn end names the report only when the worker wrote it
+during that turn; a turn end with no such report is `worker <label> ended a turn (no report yet)`, so a standing seat
+that writes no report still wakes its lead. A turn end whose new report has no readable status is
+`worker <label> ended a turn; REPORT.md has no status line (expected "STATUS: done" or "STATUS: blocked" first),
+found: "<the line found>"`, so the lead knows at once that no review starts. A subagent's end is no turn end and wakes nobody. One line per state per turn; nested workers wake only their own
 parent; a parent that is closed or gone gets nothing and no other session does; sessions without a parent wake nobody.
 Only agent parents (Claude, Codex, ACP) get the line; a shell parent gets nothing, because a shell would run it.
 
@@ -1054,9 +1057,9 @@ and `progress.md`) are the only files of the project a clean check (the automati
   touches one until a Reviewer passed those files, whatever the way of working.
 - `small-fixes on|off` (on).
 - `reviewer-family on|off` (on): the Reviewer the core starts runs on another model family than the task's writer
-  (Codex for work Claude wrote, Claude for Codex's) when one is signed in: the account picked for new sessions of that
-  agent, or its own sign-in once checked. Else a fresh session of the writer's family reviews. A writer never reviews
-  its own task.
+  (Codex for work Claude wrote, Claude for Codex's) when one is signed in (the account picked for new sessions of that
+  agent, or its own sign-in once checked) and already trusted in the folder the Reviewer starts in. Else a fresh
+  session of the writer's family reviews, and the project's room says once why. A writer never reviews its own task.
 - `heavy auto|one` (auto): heavy work on this Mac. Every seat's builds and test suites already wait in one line for a
   free slot (one per five cores, one under memory pressure); `one` also keeps this place to one such job at a time.
 - `unattended card|act` (card): before a goal run, the coordinator's direction (`nunchiro task direction`) waits on a

@@ -521,8 +521,8 @@
    "checks": [
     {
      "id": "TR1",
-     "verdict": "partial",
-     "evidence": "Counted on main and in the gate of 28eda6e6 (merge-queue run 46567741269, web job log 'scenario: 83 units, 557 tests, 0 failing, skipped=9': test_check_guidance.py 4, test_rc_isolation.py 2, test_build_release.py 1, test_measure_v1b.py 1, test_ux_checks.py 1); `#[ignore]` 1 real (app/src-tauri/tests/dev_load.rs:96; crates/nunchiro/src/update/tests.rs:1332 is a child its parent test runs); inline skip 1 (web/tests/history-rail-1029.spec.ts:103, midnight guard); @live 3 tests in 3 files; no quarantine file | 14 skipped tests, over 5 and under 20. The 11-26 count of 5 left out the scenario suite's skips, which the gate prints; four of them (tests/scenario/test_check_guidance.py:125 RepoGuidance) can never run on public main because AGENTS.md is not there. | Judged 2026-12-01 at 28eda6e6."
+     "verdict": "pass",
+     "evidence": "Recounted on main at a220c9e (2026-12-02). Skips removed since the 12-01 count: #334 removed the six scenario skips and the midnight inline skip and lowered SKIP_LIMIT to 3; #335 moved ShellCheck to lint; #366 (rollup of #362 and #365) removed the remaining three scenario skips and set SKIP_LIMIT=0. Merge-queue run 46872785122 on a220c9e, web job 143431169239, printed 'scenario: 92 units, 671 tests, 0 failing, skipped=0'. Remaining: `#[ignore]` 1 real (app/src-tauri/tests/dev_load.rs:96); @live 3 tests in 3 files; no inline test.skip, no quarantine file | 4 skipped tests, 5 or fewer. The scenario skips counted 2026-12-01 (9 at 28eda6e6) are gone. | Recounted 2026-12-02 at a220c9e."
     },
     {
      "id": "TR2",

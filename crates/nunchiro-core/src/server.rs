@@ -524,7 +524,6 @@ pub(crate) fn remote_from_owner(
             | Request::PrList { .. }
             | Request::PrMerge { .. }
             | Request::PrBranch { .. } // ticket 373
-            | Request::FileWrite { .. } // ticket 820: a write on this Mac only
             | Request::ApprovalStatus { .. }
             | Request::ApprovalGrant { .. }
             | Request::SetupStatus { .. } // ticket 259: this Mac's worktrees and approvals
@@ -627,7 +626,10 @@ pub(crate) fn remote_from_owner(
             | Request::WindowAuth // v1a-13: the window token never leaves this machine
     ) || crate::git_write::form_op(&request) // the Diff panel's git ops: this Mac's folder
         // Integrations M1: a session's files are read on its Mac, which confines them itself; Nunchiro's data stays here.
-        || matches!(&request, Request::FilesList { root, .. } | Request::FileRead { root, .. } | Request::FilesSearch { root, .. } if root == "data")
+        || matches!(&request, Request::FilesList { root, .. } | Request::FileRead { root, .. } | Request::FilesSearch { root, .. } | Request::FileWrite { root, .. } if root == "data")
+        // Phase 4 M1: the other Mac's `files::write` confines the save and refuses Nunchiro's own files by their real
+        // path; this typed-path check only answers early.
+        || matches!(&request, Request::FileWrite { path, .. } if crate::files::touches_nunchiro(Path::new(path)))
     {
         return Err("operation is local owner-only; remote forwarding is not permitted".into());
     }

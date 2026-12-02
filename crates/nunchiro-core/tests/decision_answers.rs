@@ -950,6 +950,43 @@ fn a_claude_question_card_carries_its_choices_from_its_first_moment() {
     assert_eq!(core.typed(), b"2\r");
 }
 
+/// Question card id: one Claude question is one card id, from its hooks to its dialog. The dialog's first frame gave
+/// the hooks' item a second id (the owner socket showed two cards for one question, 60 to 470 ms apart). An answer
+/// sent for the id the hooks gave goes to that dialog, to the row the request names at that index.
+#[test]
+fn a_claude_question_keeps_the_card_id_its_hooks_gave_it() {
+    let core = Core::new("qid", &question_dialog());
+    fs::write(core.home.join("hold-screen"), "").unwrap();
+    let s = core.start(AgentKind::Claude, vec![]);
+    let input: Value = serde_json::from_str(QUESTION_INPUT).unwrap();
+    for (event, id) in [("PreToolUse", None), ("PermissionRequest", Some("ev-q"))] {
+        let mut payload = json!({"tool_name":"AskUserQuestion","tool_input":input});
+        if let Some(id) = id {
+            payload["nunchiro_event_id"] = id.into();
+        }
+        core.request(Request::Hook {
+            id: s.id.clone(),
+            event: event.into(),
+            payload,
+        })
+        .unwrap();
+    }
+    let hooked = core.item(&s.id, |i| i["kind"] == "question");
+    assert_eq!(hooked["choices"], json!([]), "no dialog yet");
+    // Claude draws its dialog a moment after its hooks.
+    fs::remove_file(core.home.join("hold-screen")).unwrap();
+    let drawn = core.item(&s.id, |i| {
+        i["kind"] == "question" && i["choices"].as_array().is_some_and(|c| c.len() == 4)
+    });
+    assert_eq!(drawn["id"], hooked["id"], "one question, two card ids");
+    assert_eq!(
+        drawn["choices"][1]["label"],
+        input["questions"][0]["options"][1]["label"]
+    );
+    core.answer(&hooked, Answer::Choose { index: 1 }).unwrap();
+    assert_eq!(core.typed(), b"2\r", "typed on the dialog's row 2 (B)");
+}
+
 /// The hold is bounded: a question whose dialog the screen never shows (a build this core cannot read) is a card
 /// after about a second, with Cancel only, as before.
 #[test]

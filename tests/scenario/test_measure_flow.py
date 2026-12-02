@@ -726,7 +726,7 @@ class CapacityCancel(UtcClock):
 
     def test_a_skipped_job_counts_only_when_it_needs_a_job_with_no_runner(self):
         needs = cilog.ci_needs((ROOT / ".github/workflows/ci.yml").read_text())
-        self.assertEqual(needs["rust-test"], ["changes", "rust-build", "watch-build"])
+        self.assertEqual(needs["rust-test"], ["changes", "rust-build"])  # no watcher: the hosted tests follow a hosted build only
         notes = lambda job: self.NOTE  # noqa: E731
         lost = dict(id=2, name="rust-build", conclusion="cancelled", steps=[])
         rust_test = dict(id=4, name="rust-test (1)", conclusion="skipped", steps=[])

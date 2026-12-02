@@ -22,5 +22,5 @@ test('providers_rows_at_once_C10: the agents card never shows part of its rows',
   await goPage(app, 'Providers');
   await expect(app.locator('#s-accounts .acct-agent[data-agent="acme"]')).toBeVisible();
   const counts = await app.evaluate(() => [...(window as unknown as { __rows: Set<number> }).__rows]);
-  expect(counts.filter((n) => n > 0)).toEqual([3]);
+  expect(counts.filter((n) => n > 0)).toEqual([4]); // Claude, Codex, the pinned Antigravity (#398), then acme
 });

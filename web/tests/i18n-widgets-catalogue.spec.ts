@@ -175,6 +175,7 @@ const LATER = new Set([
   'decisions.whatEdit', 'decisions.whatWrite', 'decisions.whyScreen', // ticket 991 B3/B4 (e5929c1b): the card's request words, new
   'decisions.everyPlace', 'decisions.windowShort', // added after this slice by later tickets; the check was not run then (found by w26-en)
   'decisions.alsoInDecisions', 'decisions.alsoInChat', 'decisions.allowOnce', 'decisions.focusEnter', // ticket 1030: the card above the composer, English only
+  'decisions.trustAsk', 'decisions.trustWhy', // (#326): the folder-trust question on the chat card, English only
   'decisions.outward.calendar', 'decisions.outward.mail', 'decisions.outward.post', 'decisions.outward.publish', // the outward-action mark on a card, added later
 ]);
 const newKeys = () => Object.keys(EN).filter((k) => PREFIXES.some((p) => k.startsWith(p)) && !LATER.has(k));

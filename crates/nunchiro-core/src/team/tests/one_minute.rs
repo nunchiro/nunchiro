@@ -246,8 +246,8 @@ fn every_bot_is_told_how_to_offer_a_new_bot() {
     for id in [&old[0].id, &lead[1].id] {
         let (_, _, brief) = team.brief(id, None).unwrap();
         assert!(
-            brief.contains("`nunchiro bot offer \"<name>\" --job \"<one sentence>\" --why \"<what you counted>\"`")
-                && brief.contains("nothing is made before they press Create"),
+            // The command is in the guide the brief names for exactly this (`context_tests`).
+            brief.contains("keeps coming back, read `nunchiro skill get team`"),
             "{brief}"
         );
     }

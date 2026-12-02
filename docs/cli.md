@@ -1638,10 +1638,17 @@ Nunchiro reads and starts it; an older Nunchiro starts no one-project entry.
 
 ### `nunchiro skill get nunchiro [--file <name>] [--full]`
 Prints a reference file of the `nunchiro` skill compiled into this binary: `dialogs.md` by default, one file with
-`--file` (`dialogs.md`, `workers.md`, `widgets.md`, `browser.md`; any other name is refused), or every file with
+`--file` (`dialogs.md`, `workers.md`, `widgets.md`, `browser.md`, `run.md`; any other name is refused), or every file with
 `--full`. The skill every Claude session loads stays short (what Nunchiro adds to each agent's context is kept under
-4 KB) and names these files for an agent to read when its task needs one. The user's folder
-`$NUNCHIRO_HOME/skills/nunchiro/` overrides a file by name, as for orchestration below. Needs no core.
+4 KB) and names these files for an agent to read when its task needs one. Built in only: no file in the user's folder
+replaces one, since an agent follows them as the skill's own text. Needs no core.
+
+### `nunchiro skill get team [--file <name>] [--full]`
+Prints the rules a teammate's short brief sends it to: `member.md` (every teammate: memory, room, rules) by default,
+`lead.md` (a place's lead), `home.md` (the Home lead, with the mail and calendar duties), or every file with `--full`.
+Built in only: no file in the user's folder replaces one, since they are part of the brief. Needs no core.
+A locked Home seat reads it (no flag, or `--file` with one of the three names) and `skill get nunchiro --file run.md`
+without asking, in every mode.
 
 ### `nunchiro skill get orchestration [--file <name>] [--full]`
 Prints the orchestration guide compiled into this binary: `guide.md` by default, one file with `--file`

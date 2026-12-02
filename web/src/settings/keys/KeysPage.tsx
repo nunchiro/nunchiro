@@ -249,9 +249,9 @@ function Shortcuts({ t, settings, commands, update }: { t: T; settings: Settings
         {slots.map((b, i) => (
           <span key={b + i}>
             {i > 0 && <span className="kor dim"> {t('settings.kbd.or')} </span>}
-            <span className="kslot" data-slot={i} role="button" tabIndex={-1} onClick={() => start(row, i, 'button')}>
+            <button type="button" className="kslot" data-slot={i} tabIndex={-1} onClick={() => start(row, i, 'button')}>
               <Caps binding={b} bindings={bindings} jump={!!jumpOf(row.id) && agree} arrows={row.id === FOCUS_ROW.id} />
-            </span>
+            </button>
           </span>
         ))}
         {!agree && <span className="conflict warn"> {t('settings.keys.tabsDiffer')}</span>}

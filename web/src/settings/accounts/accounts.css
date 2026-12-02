@@ -284,6 +284,11 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* The head's name as a native button (head.tsx): drawn as the plain name it was, left-aligned and without a button box. */
+.prv-name.prv-nmbtn {
+  padding: 0;
+  text-align: left;
+}
 .prv-ver {
   overflow: hidden;
   color: var(--muted);

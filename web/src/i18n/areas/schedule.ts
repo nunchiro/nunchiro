@@ -74,6 +74,7 @@ declare module '../index' {
     'schedule.card.remove': true;
     'schedule.card.showAll': true;
     'schedule.card.showLess': true;
+    'schedule.card.readFirst': true;
     'schedule.card.askedBy': true;
     'schedule.card.onCard': true;
     // Ticket 1002 lane 3: a skipped run, the run log (lane 4 shows it), the paused row's button, the Home brief line.
@@ -157,6 +158,7 @@ export const en = {
   'schedule.card.remove': "Remove",
   'schedule.card.showAll': "Show all",
   'schedule.card.showLess': "Show less",
+  'schedule.card.readFirst': "Read the whole task first",
   'schedule.card.askedBy': "asked by {name}",
   'schedule.card.onCard': "Answer it on its card in Decisions",
   'schedule.result.skipped': "skipped",
@@ -235,6 +237,7 @@ export const ko = {
   'schedule.card.remove': "제거",
   'schedule.card.showAll': "모두 보기",
   'schedule.card.showLess': "접기",
+  'schedule.card.readFirst': "먼저 할 일 전체를 읽으세요",
   'schedule.card.askedBy': "{name}의 요청",
   'schedule.card.onCard': "결정 목록의 카드에서 답하세요",
   'schedule.result.skipped': "건너뜀",
@@ -316,6 +319,7 @@ export const ja = {
   'schedule.card.remove': "削除",
   'schedule.card.showAll': "すべて表示",
   'schedule.card.showLess': "折りたたむ",
+  'schedule.card.readFirst': "まずタスク全体を読んでください",
   'schedule.card.askedBy': "{name} からの依頼",
   'schedule.card.onCard': "判断のカードで答えてください",
   'schedule.result.skipped': "スキップ",
@@ -397,6 +401,7 @@ export const zhHans = {
   'schedule.card.remove': "移除",
   'schedule.card.showAll': "显示全部",
   'schedule.card.showLess': "收起",
+  'schedule.card.readFirst': "请先阅读完整任务",
   'schedule.card.askedBy': "由 {name} 提出",
   'schedule.card.onCard': "请在决策小组件的卡片上回答",
   'schedule.result.skipped': "已跳过",
@@ -478,6 +483,7 @@ export const zhHant = {
   'schedule.card.remove': "移除",
   'schedule.card.showAll': "顯示全部",
   'schedule.card.showLess': "收合",
+  'schedule.card.readFirst': "請先閱讀完整任務",
   'schedule.card.askedBy': "由 {name} 提出",
   'schedule.card.onCard': "請在「決策」的卡片上回答",
   'schedule.result.skipped': "已略過",
@@ -559,6 +565,7 @@ export const es = {
   'schedule.card.remove': "Quitar",
   'schedule.card.showAll': "Mostrar todo",
   'schedule.card.showLess': "Mostrar menos",
+  'schedule.card.readFirst': "Lee primero toda la tarea",
   'schedule.card.askedBy': "pedido por {name}",
   'schedule.card.onCard': "Respóndela en su tarjeta en Decisiones",
   'schedule.result.skipped': "omitida",
@@ -640,6 +647,7 @@ export const fr = {
   'schedule.card.remove': "Retirer",
   'schedule.card.showAll': "Tout afficher",
   'schedule.card.showLess': "Réduire",
+  'schedule.card.readFirst': "Lisez d’abord toute la tâche",
   'schedule.card.askedBy': "demandé par {name}",
   'schedule.card.onCard': "Répondez sur sa carte dans Décisions",
   'schedule.result.skipped': "ignorée",
@@ -721,6 +729,7 @@ export const pt = {
   'schedule.card.remove': "Remover",
   'schedule.card.showAll': "Mostrar tudo",
   'schedule.card.showLess': "Mostrar menos",
+  'schedule.card.readFirst': "Leia a tarefa inteira primeiro",
   'schedule.card.askedBy': "pedido por {name}",
   'schedule.card.onCard': "Responda no cartão em Decisões",
   'schedule.result.skipped': "pulada",

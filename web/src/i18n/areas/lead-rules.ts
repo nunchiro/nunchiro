@@ -77,6 +77,7 @@ declare module '../index' {
     'lead.rules.cardLine': true;
     'lead.rules.cardUnreadable': true;
     'lead.rules.cardApply': true;
+    'lead.rules.cardReadFirst': true;
     'lead.rules.cardKeep': true;
   }
 }
@@ -157,6 +158,7 @@ export const en = {
   'lead.rules.cardLine': 'playbook.toml was edited outside Settings. Until you apply it, the old rules hold.',
   'lead.rules.cardUnreadable': 'playbook.toml was edited outside Settings and does not read as rules. The old rules hold.',
   'lead.rules.cardApply': 'Apply',
+  'lead.rules.cardReadFirst': 'Read all the changes first',
   'lead.rules.cardKeep': 'Keep my rules',
 };
 
@@ -236,6 +238,7 @@ export const ko = {
   'lead.rules.cardLine': 'playbook.toml이 설정 밖에서 편집되었습니다. 적용하기 전까지는 이전 규칙이 유지됩니다.',
   'lead.rules.cardUnreadable': 'playbook.toml이 설정 밖에서 편집되었고 규칙으로 읽히지 않습니다. 이전 규칙이 유지됩니다.',
   'lead.rules.cardApply': '적용',
+  'lead.rules.cardReadFirst': '먼저 모든 변경 사항을 읽으세요',
   'lead.rules.cardKeep': '내 규칙 유지',
 };
 
@@ -315,6 +318,7 @@ export const ja = {
   'lead.rules.cardLine': 'playbook.toml が設定の外で編集されました。適用するまでは古いルールが有効です。',
   'lead.rules.cardUnreadable': 'playbook.toml が設定の外で編集され、ルールとして読み取れません。古いルールが有効です。',
   'lead.rules.cardApply': '適用',
+  'lead.rules.cardReadFirst': 'まずすべての変更を読んでください',
   'lead.rules.cardKeep': '自分のルールを保持',
 };
 
@@ -394,6 +398,7 @@ export const zhHans = {
   'lead.rules.cardLine': 'playbook.toml 在设置之外被编辑。在你应用之前，旧规则仍然有效。',
   'lead.rules.cardUnreadable': 'playbook.toml 在设置之外被编辑，且无法读取为规则。旧规则仍然有效。',
   'lead.rules.cardApply': '应用',
+  'lead.rules.cardReadFirst': '请先阅读所有更改',
   'lead.rules.cardKeep': '保留我的规则',
 };
 
@@ -473,6 +478,7 @@ export const zhHant = {
   'lead.rules.cardLine': 'playbook.toml 在「設定」之外被編輯。在你套用之前，舊規則仍然有效。',
   'lead.rules.cardUnreadable': 'playbook.toml 在「設定」之外被編輯，且無法讀取為規則。舊規則仍然有效。',
   'lead.rules.cardApply': '套用',
+  'lead.rules.cardReadFirst': '請先閱讀所有變更',
   'lead.rules.cardKeep': '保留我的規則',
 };
 
@@ -552,6 +558,7 @@ export const es = {
   'lead.rules.cardLine': 'playbook.toml se editó fuera de Ajustes. Hasta que lo apliques, rigen las reglas anteriores.',
   'lead.rules.cardUnreadable': 'playbook.toml se editó fuera de Ajustes y no se puede leer como reglas. Rigen las reglas anteriores.',
   'lead.rules.cardApply': 'Aplicar',
+  'lead.rules.cardReadFirst': 'Lee primero todos los cambios',
   'lead.rules.cardKeep': 'Conservar mis reglas',
 };
 
@@ -631,6 +638,7 @@ export const fr = {
   'lead.rules.cardLine': 'playbook.toml a été modifié hors des Réglages. Tant que vous ne l’appliquez pas, les anciennes règles s’appliquent.',
   'lead.rules.cardUnreadable': 'playbook.toml a été modifié hors des Réglages et ne se lit pas comme des règles. Les anciennes règles s’appliquent.',
   'lead.rules.cardApply': 'Appliquer',
+  'lead.rules.cardReadFirst': 'Lisez d’abord toutes les modifications',
   'lead.rules.cardKeep': 'Garder mes règles',
 };
 
@@ -710,5 +718,6 @@ export const pt = {
   'lead.rules.cardLine': 'O playbook.toml foi editado fora das Configurações. Até você aplicá-lo, valem as regras antigas.',
   'lead.rules.cardUnreadable': 'O playbook.toml foi editado fora das Configurações e não pode ser lido como regras. Valem as regras antigas.',
   'lead.rules.cardApply': 'Aplicar',
+  'lead.rules.cardReadFirst': 'Leia todas as mudanças primeiro',
   'lead.rules.cardKeep': 'Manter minhas regras',
 };

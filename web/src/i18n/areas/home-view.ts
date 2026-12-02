@@ -13,6 +13,7 @@ declare module '../index' {
     'home.group.quiet': true;
     'home.group.broken': true;
     'home.empty': true;
+    'home.empty.how': true;
     'home.mates.next': true;
     'home.mates.add': true;
     'home.mates.none': true;
@@ -50,6 +51,7 @@ export const en = {
   'home.group.quiet': 'Quiet',
   'home.group.broken': "Lead can't start",
   'home.empty': 'No projects yet.',
+  'home.empty.how': 'Add one from the sidebar and it shows here.',
   'home.mates.next': 'next {when}',
   'home.mates.add': 'Add an assistant…',
   'home.mates.none': 'No assistants yet.',
@@ -81,6 +83,7 @@ export const ko = {
   'home.group.quiet': '조용함',
   'home.group.broken': '리더를 시작할 수 없음',
   'home.empty': '아직 프로젝트가 없습니다.',
+  'home.empty.how': '사이드바에서 추가하면 여기에 표시됩니다.',
   'home.mates.next': '다음 {when}',
   'home.mates.add': '비서 추가…',
   'home.mates.none': '아직 비서가 없습니다.',
@@ -112,6 +115,7 @@ export const ja = {
   'home.group.quiet': '動きなし',
   'home.group.broken': 'リーダーを開始できません',
   'home.empty': 'まだプロジェクトがありません。',
+  'home.empty.how': 'サイドバーから追加すると、ここに表示されます。',
   'home.mates.next': '次回 {when}',
   'home.mates.add': 'アシスタントを追加…',
   'home.mates.none': 'まだアシスタントがいません。',
@@ -143,6 +147,7 @@ export const zhHans = {
   'home.group.quiet': '安静',
   'home.group.broken': '负责人无法启动',
   'home.empty': '还没有项目。',
+  'home.empty.how': '从侧边栏添加一个，它就会显示在这里。',
   'home.mates.next': '下次 {when}',
   'home.mates.add': '添加助理…',
   'home.mates.none': '还没有助理。',
@@ -174,6 +179,7 @@ export const zhHant = {
   'home.group.quiet': '安靜',
   'home.group.broken': '負責人無法啟動',
   'home.empty': '還沒有專案。',
+  'home.empty.how': '從側邊欄新增一個，它就會顯示在這裡。',
   'home.mates.next': '下次 {when}',
   'home.mates.add': '新增助理…',
   'home.mates.none': '還沒有助理。',
@@ -205,6 +211,7 @@ export const es = {
   'home.group.quiet': 'En calma',
   'home.group.broken': 'El líder no puede iniciarse',
   'home.empty': 'Aún no hay proyectos.',
+  'home.empty.how': 'Añade uno desde la barra lateral y aparecerá aquí.',
   'home.mates.next': 'próxima {when}',
   'home.mates.add': 'Añadir un asistente…',
   'home.mates.none': 'Aún no hay asistentes.',
@@ -236,6 +243,7 @@ export const fr = {
   'home.group.quiet': 'Calme',
   'home.group.broken': 'Le responsable ne peut pas démarrer',
   'home.empty': 'Aucun projet pour le moment.',
+  'home.empty.how': 'Ajoutez-en un depuis la barre latérale et il apparaîtra ici.',
   'home.mates.next': 'prochaine {when}',
   'home.mates.add': 'Ajouter un assistant…',
   'home.mates.none': 'Aucun assistant pour le moment.',
@@ -267,6 +275,7 @@ export const pt = {
   'home.group.quiet': 'Tranquilo',
   'home.group.broken': 'O líder não pode iniciar',
   'home.empty': 'Ainda não há projetos.',
+  'home.empty.how': 'Adicione um pela barra lateral e ele aparece aqui.',
   'home.mates.next': 'próxima {when}',
   'home.mates.add': 'Adicionar um assistente…',
   'home.mates.none': 'Ainda não há assistentes.',

@@ -589,8 +589,14 @@ pub(crate) fn context_turnover(
 
 /// The core's loop: each coordinator past its budget gets its turnover on a thread of its own. A closed session's
 /// state goes, and so does a card of a session that no longer coordinates.
+/// When the loop last looked, per core home (`WATCH_EVERY`).
+static LAST: Mutex<BTreeMap<PathBuf, std::time::Instant>> = Mutex::new(BTreeMap::new());
+/// A test that drives `watch` itself makes its next call look at once, instead of sleeping out `WATCH_EVERY`.
+#[cfg(test)]
+pub(crate) fn look_now(home: &std::path::Path) {
+    LAST.lock().unwrap_or_else(|e| e.into_inner()).remove(home);
+}
 pub(crate) fn watch(registry: &std::sync::Arc<Mutex<crate::sessions::Sessions>>) {
-    static LAST: Mutex<BTreeMap<PathBuf, std::time::Instant>> = Mutex::new(BTreeMap::new());
     static SEEN: Mutex<BTreeMap<PathBuf, BTreeMap<String, u64>>> = Mutex::new(BTreeMap::new());
     let Ok(home) = registry.lock().map(|s| s.home().to_path_buf()) else {
         return;

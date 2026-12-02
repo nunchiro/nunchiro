@@ -164,7 +164,9 @@ impl Drop for Core {
     }
 }
 /// The agent's argv once it is complete: under load `ps` can show "(python3.9)" right after exec, or a line cut short
-/// mid-argv, so wait until the line holds `last` (the end of the argv the test launched) and stops changing.
+/// mid-argv, so wait until the line holds `last` and stops changing. Not `ends_with`: the core appends its own
+/// arguments (`--settings`, Codex's hook) after the ones a test looks for, so that never matched and every call ran
+/// to the 10 s bound.
 fn args_of(pid: u32, last: &str) -> String {
     let until = Instant::now() + Duration::from_secs(10);
     let mut before = String::new();
@@ -174,7 +176,7 @@ fn args_of(pid: u32, last: &str) -> String {
             .output()
             .unwrap();
         let args = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if (args.ends_with(last) && args == before) || Instant::now() > until {
+        if (args.contains(last) && args == before) || Instant::now() > until {
             return args;
         }
         before = args;

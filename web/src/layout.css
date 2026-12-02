@@ -409,7 +409,7 @@
   background: var(--raised);
   color: var(--text);
   font-size: var(--fs-ui);
-  box-shadow: var(--shadow-float), 0 0 0 0.5px color-mix(in srgb, var(--text) 12%, transparent);
+  box-shadow: var(--shadow-float-edge);
 }
 .toast button {
   display: inline-flex;

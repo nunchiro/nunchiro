@@ -1,0 +1,40 @@
+# When the CI run of a main tip fails, open a pull request that reverts that one commit, so a red main is undone
+# without a person (.github/scripts/auto-revert.sh says when it skips). It never pushes to main: the revert lands
+# through the merge queue like any other pull request. workflow_run runs this file and the script from main, never from
+# a pull request.
+name: auto-revert
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+# One revert decision per failed commit at a time; a rerun's failure of the same commit finds its branch and skips.
+concurrency:
+  group: auto-revert-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  revert:
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the revert branch
+      pull-requests: write # open its pull request
+      actions: write # start ci.yml on it
+      checks: write # report ci-guard on it when it changes no gate file
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: .github/scripts/auto-revert.sh "$SHA" "$RUN_URL"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}

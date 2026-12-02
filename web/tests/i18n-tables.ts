@@ -15,11 +15,4 @@ export const EN = merged.en as Record<Key, string>;
 export const TABLES = merged as unknown as Tables<Key>;
 export const makeT = <K extends string = Key>(choice: Language, tag: string, tables: Tables<K> = TABLES as unknown as Tables<K>) =>
   makeTFor<K>(choice, tag, tables);
-/** Words of the English lines a language has no line for yet. owner 11-21 (ticket 1035): new strings are English only until
- * the one pass before the release, and a missing line shows English, so the English-left scans skip these words.
- * shortcut: a word also used by an old line is skipped too; ticket 1035 fills every table and makes this set empty. */
-export const pendingWords = (lang: string): Set<string> => {
-  const table = (TABLES as unknown as Record<string, Record<string, string>>)[lang] ?? {};
-  return new Set(Object.entries(EN).filter(([k]) => !(k in table)).flatMap(([, v]) => (v.replace(/\{[^}]*\}/g, ' ').match(/\p{L}+/gu) ?? []).map((w) => w.toLowerCase())));
-};
 export const htmlLang = (choice: Language, tag: string) => htmlLangFor(choice, tag, TABLES);

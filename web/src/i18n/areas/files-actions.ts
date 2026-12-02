@@ -30,7 +30,7 @@ export const en = {
 export const ko = {
   'files.openEditor': "편집기에서 열기",
   'files.editorFailed': "편집기가 열리지 않았습니다: {error}",
-  'files.editorRemote': "이 Mac에서만 열립니다. 이 세션은 다른 컴퓨터에서 실행 중입니다.",
+  'files.editorRemote': '이 Mac에서만 열립니다. 이 세션은 다른 머신에서 실행 중입니다.',
   'files.addToChat': "채팅에 추가",
   'files.wrap': "줄바꿈",
   'files.wrapTip': "긴 줄 줄바꿈 (이 탭에 유지)",
@@ -49,7 +49,7 @@ export const ja = {
   'field.editorApp': "エディター",
   'files.editorDesc': "「エディターで開く」はこのアプリを使います。VS Code、Cursor、Zed はその行へ移動します。",
   'files.editorDefault': "システムのデフォルト",
-  'searchWords.editorApp': "エディタ, エディタで開く, コードエディタ",
+  'searchWords.editorApp': 'エディター, エディタ, エディターで開く, コードエディター, VS Code, Cursor, Zed',
 };
 export const zhHans = {
   'files.openEditor': "在编辑器中打开",
@@ -57,11 +57,11 @@ export const zhHans = {
   'files.editorRemote': "只能在这台 Mac 上打开；此会话在另一台机器上运行。",
   'files.addToChat': "添加到聊天",
   'files.wrap': "换行",
-  'files.wrapTip': "长行换行（此选项卡保持）",
+  'files.wrapTip': '长行自动换行（此选项卡会记住）',
   'field.editorApp': "编辑器",
   'files.editorDesc': "“在编辑器中打开”使用此应用。VS Code、Cursor 和 Zed 还会跳到该行。",
   'files.editorDefault': "系统默认",
-  'searchWords.editorApp': "编辑器, 在编辑器中打开, 代码编辑器",
+  'searchWords.editorApp': '编辑器, 在编辑器中打开, 代码编辑器, VS Code, Cursor, Zed',
 };
 export const zhHant = {
   'files.openEditor': "在編輯器中開啟",
@@ -69,11 +69,11 @@ export const zhHant = {
   'files.editorRemote': "只能在這台 Mac 上開啟；此工作階段在另一台機器上執行。",
   'files.addToChat': "加入聊天",
   'files.wrap': "換行",
-  'files.wrapTip': "長行換行（此選項卡保留）",
+  'files.wrapTip': '長行換行（此選項卡會記住）',
   'field.editorApp': "編輯器",
   'files.editorDesc': "「在編輯器中開啟」使用此 App。VS Code、Cursor 和 Zed 也會跳到該行。",
   'files.editorDefault': "系統預設",
-  'searchWords.editorApp': "編輯器, 在編輯器中開啟, 程式碼編輯器",
+  'searchWords.editorApp': '編輯器, 在編輯器中開啟, 程式碼編輯器, VS Code, Cursor, Zed',
 };
 export const es = {
   'files.openEditor': "Abrir en el editor",
@@ -85,7 +85,7 @@ export const es = {
   'field.editorApp': "Editor",
   'files.editorDesc': "Abrir en el editor usa esta app. VS Code, Cursor y Zed también saltan a la línea.",
   'files.editorDefault': "Predeterminado del sistema",
-  'searchWords.editorApp': "editor, abrir en el editor, editor de código",
+  'searchWords.editorApp': 'editor, abrir en el editor, editor de código, VS Code, Cursor, Zed',
 };
 export const fr = {
   'files.openEditor': "Ouvrir dans l’éditeur",
@@ -97,7 +97,7 @@ export const fr = {
   'field.editorApp': "Éditeur",
   'files.editorDesc': "Ouvrir dans l’éditeur utilise cette app. VS Code, Cursor et Zed vont aussi à la ligne.",
   'files.editorDefault': "Par défaut du système",
-  'searchWords.editorApp': "éditeur, ouvrir dans l’éditeur, éditeur de code",
+  'searchWords.editorApp': 'éditeur, ouvrir dans l’éditeur, éditeur de code, VS Code, Cursor, Zed',
 };
 export const pt = {
   'files.openEditor': "Abrir no editor",
@@ -109,5 +109,5 @@ export const pt = {
   'field.editorApp': "Editor",
   'files.editorDesc': "Abrir no editor usa este app. VS Code, Cursor e Zed também vão para a linha.",
   'files.editorDefault': "Padrão do sistema",
-  'searchWords.editorApp': "editor, abrir no editor, editor de código",
+  'searchWords.editorApp': 'editor, abrir no editor, editor de código, VS Code, Cursor, Zed',
 };

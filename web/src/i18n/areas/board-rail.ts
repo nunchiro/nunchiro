@@ -23,7 +23,7 @@ export const ja = {
 };
 
 export const zhHans = {
-  'board.rail.needsYou.one': '{n} 张卡片等你处理',
+  'board.rail.needsYou.one': '{n} 张卡片待你处理',
   'board.rail.needsYou.other': '{n} 张卡片等你处理',
 };
 

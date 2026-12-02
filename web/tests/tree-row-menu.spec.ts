@@ -4,8 +4,6 @@
 // the patch follows the session id, because a rename changes the label it was first found by.
 import type { Page } from '@playwright/test';
 import { SURFACES } from '../src/menu/surfaces';
-import { en as LEAD_RULES } from '../src/i18n/areas/lead-rules';
-import { readFileSync } from 'node:fs';
 import { expect, grantClipboard, openWindow, test, type Core } from './fixtures';
 import { openQuiet } from './tree-seed';
 import { repo, worktree } from './visual/compare';
@@ -354,11 +352,8 @@ test('row_menu_items_in_korean', async ({ app, core }) => {
   await app.locator('.row.wt2', { hasText: 'calm' }).first().click({ button: 'right' });
   const items = await app.getByRole('menu').getByRole('menuitem').allTextContents();
   expect(items.length).toBeGreaterThan(3);
-  // A line still waiting for its translation (tests/i18n-pending.json, English until the translation pass) is no miss.
-  const pending: Record<string, string[]> = JSON.parse(readFileSync(new URL('./i18n-pending.json', import.meta.url), 'utf8'));
-  const waiting = pending.ko.map((k) => (LEAD_RULES as Record<string, string>)[k]).filter((x): x is string => !!x);
-  const strip = (x: string) => waiting.reduce((rest, w) => rest.replace(new RegExp(w.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{\w+\}/g, '.+?')), ''), x);
-  expect(items.map(strip).filter((x) => /[A-Za-z]{4,}/.test(x.replace(/Diff|F2|⌘|⌃|⇧/g, '')))).toEqual([]);
+  // demo is the fixture's project name, which the app puts into {project}; it is not English left in the line.
+  expect(items.filter((x) => /[A-Za-z]{4,}/.test(x.replace(/Diff|F2|⌘|⌃|⇧/g, '').replace(/\bdemo\b/g, '')))).toEqual([]);
 });
 
 // Look 1117 v3 (C): a row menu stayed open on top of the Settings dialog; a dialog taking the focus ends it.

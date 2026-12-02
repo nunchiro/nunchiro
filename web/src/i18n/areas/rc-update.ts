@@ -23,7 +23,7 @@ export const ko = {
   'rc.update.check': '업데이트 확인',
   'rc.update.none': '새 빌드 없음',
   'rc.update.tip': '앱을 다시 시작합니다. 실행 중인 세션은 계속 실행됩니다.',
-  'rc.update.failed': '설치 실패, 다시 시도',
+  'rc.update.failed': '설치 실패 · 다시 시도',
   'rc.update.later': '나중에',
   'rc.update.checkFailed': '업데이트 확인 실패: {error}',
 };
@@ -32,7 +32,7 @@ export const ja = {
   'rc.update.check': 'アップデートを確認',
   'rc.update.none': '新しいビルドはありません',
   'rc.update.tip': 'アプリを再起動します。実行中のセッションは動き続けます。',
-  'rc.update.failed': 'インストール失敗、再試行',
+  'rc.update.failed': 'インストール失敗 · 再試行',
   'rc.update.later': '後で',
   'rc.update.checkFailed': 'アップデートの確認に失敗しました：{error}',
 };
@@ -41,7 +41,7 @@ export const zhHans = {
   'rc.update.check': '检查更新',
   'rc.update.none': '没有更新的构建',
   'rc.update.tip': '重新启动应用。正在运行的会话会继续运行。',
-  'rc.update.failed': '安装失败，重试',
+  'rc.update.failed': '安装失败 · 重试',
   'rc.update.later': '稍后',
   'rc.update.checkFailed': '检查更新失败：{error}',
 };
@@ -50,7 +50,7 @@ export const zhHant = {
   'rc.update.check': '檢查更新',
   'rc.update.none': "沒有較新的版本",
   'rc.update.tip': '重新啟動 App。執行中的工作階段會繼續執行。',
-  'rc.update.failed': '安裝失敗，重試',
+  'rc.update.failed': '安裝失敗 · 重試',
   'rc.update.later': '稍後',
   'rc.update.checkFailed': '檢查更新失敗：{error}',
 };

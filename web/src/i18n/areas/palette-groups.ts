@@ -73,9 +73,9 @@ export const es = {
   'palette.group.settings': 'Ajustes',
   'palette.state.you': 'Tu turno',
   'palette.state.run': 'Trabajando',
-  'palette.state.done': 'Hecho',
-  'palette.state.bad': 'Fallido',
-  'palette.state.idle': 'Inactivo',
+  'palette.state.done': 'Terminada',
+  'palette.state.bad': 'Fallida',
+  'palette.state.idle': 'Inactiva',
 };
 
 export const fr = {

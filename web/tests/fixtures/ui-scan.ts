@@ -1,7 +1,7 @@
 // The Korean-window scan (ticket 492), shared: every English word in a visible text node, placeholder or selected
 // option under the window, with the text it came from. Product names, commands and code are kept out.
 import type { Page } from '@playwright/test';
-import { EN, pendingWords } from '../i18n-tables';
+import { EN } from '../i18n-tables';
 
 // Ticket 513: `makeT` shows the key when no table has the line, so a missing line looks like `shell.tree.card`. A token of
 // two or more dotted words (hyphens allowed after the first) whose first word is a catalogue area is such a key: a fault.
@@ -48,7 +48,6 @@ export async function english(page: Page): Promise<string[]> {
     }
     return out;
   }, { areas: AREAS, notKey: NOT_KEY.source, keys: KEYS });
-  const pending = pendingWords('ko'); // English-only lines until ticket 1035
-  return words.filter((w) => !KEEP.test(w.split(' (')[0]) && !pending.has(w.split(' (')[0].toLowerCase()));
+  return words.filter((w) => !KEEP.test(w.split(' (')[0]));
 }
 

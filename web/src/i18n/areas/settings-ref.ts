@@ -61,7 +61,7 @@ export const fr = {
   'settingsRef.files': "Fichiers",
   'settingsRef.agentsFile': "Fichier de la liste des agents",
   'settingsRef.copyPath': "Copier le chemin de agents.toml",
-  'settingsRef.open': "Afficher",
+  'settingsRef.open': 'Afficher dans le Finder',
   'settingsRef.noFile': "Pas encore écrit : il apparaît à l’ajout du premier agent.",
 };
 

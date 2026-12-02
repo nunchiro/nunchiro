@@ -46,7 +46,7 @@ export const zhHans = {
   'walk5.composer.resumable': '{name} 已停止（可恢复）：只读',
   'walk5.composer.closed': '{name} 已关闭：只读',
   'walk5.composer.folderGone': '{name} 的文件夹已不存在：只读',
-  'walk5.composer.endedAsk': '{name} 在你回答“{ask}”之前已停止：该请求已不存在，请恢复后在聊天中回复。',
+  'walk5.composer.endedAsk': '{name} 在你回答“{ask}”之前已停止。该问题已不再等待回答。请按“恢复”，然后在聊天中回复。',
 };
 
 export const zhHant = {
@@ -55,7 +55,7 @@ export const zhHant = {
   'walk5.composer.resumable': '{name} 已停止（可繼續）：唯讀',
   'walk5.composer.closed': '{name} 已關閉：唯讀',
   'walk5.composer.folderGone': '{name} 的資料夾已不存在：唯讀',
-  'walk5.composer.endedAsk': '{name} 在你回答「{ask}」之前已停止：該請求已不存在，請繼續後在聊天中回覆',
+  'walk5.composer.endedAsk': '{name} 在你回答「{ask}」之前已停止，這個問題已不再等待回答。請按「繼續」，然後在聊天中回覆。',
 };
 
 export const es = {

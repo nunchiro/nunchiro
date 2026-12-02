@@ -98,7 +98,7 @@ export const en = {
 
 export const ko = {
   "board.watch.col.attention": "내 답 대기",
-  "board.watch.col.working": "진행 중",
+  "board.watch.col.working": "작업 중",
   "board.watch.col.next": "할 일",
   "board.watch.col.done": "완료",
   "board.watch.col.idle": "쉬는 중",
@@ -181,7 +181,7 @@ export const ja = {
   "board.watch.opt.lanesProject": "レーン：プロジェクト別",
   "board.watch.opt.lanesNone": "レーン：なし",
   "board.watch.opt.you": "あなたの番のみ",
-  "board.watch.opt.stale": "古いものだけ",
+  "board.watch.opt.stale": "古いもののみ",
   "board.watch.opt.missing": "証跡なしのみ",
   "board.watch.opt.idle": "アイドルを表示",
   "board.watch.opt.cli": "エージェントは次のコマンドでカードを配置・移動します",

@@ -34,12 +34,12 @@ export const en = {
 };
 export const ko = {
   'hints.prefixDesc': '프로젝트는 {p}1 {p}2, 세션은 탭 순서대로 {s}1 {s}2입니다({s}1은 첫 탭). 이 두 키는 이 라벨의 앞글자로만 씁니다.',
-  'hints.oneKindDesc': '나머지 종류는 Shift를 누른 채 그 키를 치면 그 종류에만 첫 키부터 글자가 다시 붙습니다. 예: Shift+{key}을(를) 치면 탭에만. 드물게 쓰는 버튼도 이렇게 보입니다.',
+  'hints.oneKindDesc': '나머지 종류는 Shift를 누른 채 그 종류의 키를 누르세요. 그 종류만 글자가 남습니다. 예를 들어 Shift+{key}은(는) 탭에만 라벨을 표시합니다. 드물게 쓰는 컨트롤도 이 방법을 씁니다.',
   'hints.prefixKey': '{kind} 라벨의 앞글자',
   'hints.filterKey': 'Shift+{key}: {kind}만',
   'hints.struck': '줄 그은 키는 프로젝트·세션 라벨의 앞글자라서 한 글자 라벨에는 쓰지 않습니다.',
   'hints.fewKeys': '프로젝트·세션 키를 빼면 라벨에 쓸 키가 두 개 미만입니다. 알파벳에 키를 더 넣으세요.',
-  'hints.regionsLegend': '색: 그 키가 라벨이 되는 화면 위치',
+  'hints.regionsLegend': '색은 라벨이 있는 화면 위치를 나타냅니다',
   'hints.region_left': '왼쪽 바',
   'hints.region_top': '위쪽 바',
   'hints.region_right': '오른쪽 바',
@@ -69,7 +69,7 @@ export const zhHans = {
   'hints.filterKey': 'Shift+{key}：只显示{kind}',
   'hints.struck': '划掉的键是项目和会话标签的开头，所以单键标签不使用它们。',
   'hints.fewKeys': '去掉项目和会话键后，可用于标签的键少于两个：请在字母表中添加更多键。',
-  'hints.regionsLegend': '颜色：该键所标注的屏幕位置',
+  'hints.regionsLegend': '颜色表示标签在屏幕上的位置',
   'hints.region_left': '左栏',
   'hints.region_top': '顶栏',
   'hints.region_right': '右栏',
@@ -79,12 +79,12 @@ export const zhHans = {
 };
 export const zhHant = {
   'hints.prefixDesc': '專案標為 {p}1 {p}2，工作階段依選項卡順序標為 {s}1 {s}2（{s}1 是第一個選項卡）。這兩個鍵只用作這些標籤的開頭。',
-  'hints.oneKindDesc': '其他類別：按住 Shift 再按它的鍵，只有該類別保留字母，並從第一個鍵重新編排。例如 Shift+{key} 只留下選項卡。不常用的按鈕也這樣顯示。',
+  'hints.oneKindDesc': '其他類別：按住 Shift 再按該類別的鍵，只有該類別保留字母。例如 Shift+{key} 只在選項卡上顯示標籤。不常用的控制項也用這種方式。',
   'hints.prefixKey': '{kind}標籤的開頭',
   'hints.filterKey': 'Shift+{key}：只顯示{kind}',
   'hints.struck': '劃掉的鍵是專案和工作階段標籤的開頭，所以單鍵標籤不使用它們。',
   'hints.fewKeys': '去掉專案和工作階段鍵後，可用於標籤的鍵少於兩個：請在字母表中加入更多鍵。',
-  'hints.regionsLegend': '顏色：該鍵所標示的螢幕位置',
+  'hints.regionsLegend': '顏色表示標籤在螢幕上的位置',
   'hints.region_left': '左側圖示欄',
   'hints.region_top': '頂部欄',
   'hints.region_right': '右側圖示欄',
@@ -123,8 +123,8 @@ export const fr = {
   'hints.mismatchLink': 'Changer les lettres d’indice',
 };
 export const pt = {
-  'hints.prefixDesc': 'Projetos são {p}1 {p}2 e sessões {s}1 {s}2, na ordem das abas ({s}1 é a primeira). Essas duas teclas só iniciam esses rótulos.',
-  'hints.oneKindDesc': 'Os outros tipos: segure Shift e digite a tecla; só esse tipo mantém letras, desde a primeira tecla. Por exemplo, Shift+{key} deixa só as abas. Controles pouco usados aparecem assim também.',
+  'hints.prefixDesc': 'Os rótulos de projeto são {p}1, {p}2… e os de sessão, {s}1, {s}2…, na ordem das abas ({s}1 é a primeira aba). Essas duas teclas só iniciam esses rótulos.',
+  'hints.oneKindDesc': 'Para os outros tipos, segure Shift e digite a tecla do tipo. Só esse tipo mantém as letras. Por exemplo, Shift+{key} mostra rótulos só nas abas. Controles pouco usados também funcionam assim.',
   'hints.prefixKey': 'início dos rótulos de {kind}',
   'hints.filterKey': 'Shift+{key}: só {kind}',
   'hints.struck': 'As teclas riscadas iniciam os rótulos de projeto e sessão, então os rótulos de uma tecla não as usam.',

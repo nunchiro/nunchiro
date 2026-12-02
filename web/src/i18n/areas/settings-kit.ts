@@ -41,11 +41,11 @@ export const en = {
 
 export const ko = {
   'settings.kit.default': '기본 {value}',
-  'settings.kit.resetRow': '{label} 기본값으로 되돌리기',
+  'settings.kit.resetRow': '{label}을(를) 기본값으로 되돌리기',
   'settings.kit.resetTip': '기본값으로 되돌리기',
-  'settings.kit.resetSec': '{section} 기본값으로 되돌리기',
+  'settings.kit.resetSec': '{section}을(를) 기본값으로 되돌리기',
   'settings.kit.resetDone': '{section}을(를) 기본값으로 되돌렸습니다',
-  'settings.kit.toDefaults': '기본값으로',
+  'settings.kit.toDefaults': '기본값으로 되돌리기',
   'settings.kit.retry': '다시 시도',
   'settings.err.core': 'Nunchiro 백그라운드 서비스와 연결이 끊겼습니다. 잠시 후 다시 시도하세요.',
   'settings.err.busy': 'Nunchiro가 지금 바쁩니다. 잠시 후 다시 시도하세요.',
@@ -73,7 +73,7 @@ export const ja = {
   'settings.err.version': 'バックグラウンドサービスのバージョンが異なります。Nunchiro を再起動してからお試しください。',
   'settings.err.folderTilde': '~ ではなくフォルダーのフルパスを入力してください。',
   'settings.err.folderDots': 'フルパスに ".." は使えません。',
-  'settings.err.folderOut': 'そのフォルダーはリポジトリの外に出ます。リポジトリ内か隣（例：../.worktrees）、またはフルパスを入力してください。',
+  'settings.err.folderOut': 'そのフォルダーはリポジトリの外にあります。リポジトリ内か隣（例：../.worktrees）のフォルダー、またはフルパスを入力してください。',
   'settings.err.folderLong': 'フォルダーのパスは 1024 文字までです。',
 };
 
@@ -130,7 +130,7 @@ export const es = {
   'settings.err.version': 'El servicio en segundo plano es de otra versión. Reinicia Nunchiro e inténtalo de nuevo.',
   'settings.err.folderTilde': 'Escribe la ruta completa en lugar de ~.',
   'settings.err.folderDots': 'Una ruta completa no puede contener "..".',
-  'settings.err.folderOut': 'Esa carpeta sale del repositorio. Usa una dentro o al lado, como ../.worktrees, o una ruta completa.',
+  'settings.err.folderOut': 'Esa carpeta está fuera del repositorio. Usa una carpeta dentro o al lado, como ../.worktrees, o una ruta completa.',
   'settings.err.folderLong': 'La ruta admite 1024 caracteres como máximo.',
 };
 
@@ -158,7 +158,7 @@ export const pt = {
   'settings.kit.resetRow': 'Restaurar {label}',
   'settings.kit.resetTip': 'Restaurar padrão',
   'settings.kit.resetSec': 'Restaurar {section}',
-  'settings.kit.resetDone': '{section} restaurado',
+  'settings.kit.resetDone': '{section}: padrão restaurado',
   'settings.kit.toDefaults': 'Restaurar padrão',
   'settings.kit.retry': 'Tentar novamente',
   'settings.err.core': 'A conexão com o serviço em segundo plano do Nunchiro caiu. Aguarde um momento e tente novamente.',

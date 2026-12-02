@@ -4,7 +4,7 @@
 // language's own translated lines never do. A raw catalogue key (a missing line) is a fault in every language.
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { EN, TABLES, pendingWords } from './i18n-tables';
+import { EN, TABLES } from './i18n-tables';
 import { allPageIds, goPage } from './settings-nav';
 
 const LANGS = ['ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt'] as const;
@@ -50,6 +50,10 @@ const KEEP = new Set(
     'Light', 'Dark', 'Catppuccin', 'Latte', 'Solarized', 'Color', 'Schemes',
     // macOS sound names
     'Glass', 'Ping', 'Basso', 'Blow', 'Bottle', 'Frog', 'Funk', 'Hero', 'Morse', 'Pop', 'Purr', 'Sosumi', 'Submarine', 'Tink',
+    'SOUL', // a product concept name (the bot's SOUL file)
+    'WebKit', // the browser engine's product name
+    'Web', // ja and zh write Web in Latin (スマートフォンと Web)
+    'Issue', // GitHub's feature name, kept in Latin elsewhere in the ja and zh-Hant catalogues
     // the fixtures' own names (project, session, agent)
     'demo', 'alpha', 'beta', 'claude', 'codex', 'shell', 'main', 'src', 'login', 'http',
   ].map((w) => w.toLowerCase()),
@@ -81,12 +85,14 @@ async function texts(page: Page, root: string): Promise<string[]> {
 }
 
 /** The English words (and raw keys) in one view, as `word (text)`. */
-function english(lang: L, lines: string[], pending = pendingWords(lang) /* English-only lines until ticket 1035; the self-test passes none */): string[] {
+function english(lang: L, lines: string[]): string[] {
   const mine = own(lang);
   const latin = ['es', 'fr', 'pt'].includes(lang);
   const out: string[] = [];
-  for (const text of lines) {
-    const from = text.trim().slice(0, 60);
+  for (const line of lines) {
+    const from = line.trim().slice(0, 60);
+    // Exact names and commands that stay in Latin; stripped whole so their common words (Agent, add) stay English elsewhere.
+    const text = line.replace(/Agent Client Protocol|claude mcp add/g, ' ');
     for (const tok of text.split(/\s+/)) {
       const k = tok.replace(/^[^A-Za-z]+|[^\w]+$/g, '');
       if (KEYS.has(k)) out.push(`${k} (${from})`);
@@ -95,7 +101,7 @@ function english(lang: L, lines: string[], pending = pendingWords(lang) /* Engli
     const plain = text.replace(/\S*[/.~$=#_@]\S*/g, ' ');
     for (const w of plain.match(/\p{L}+/gu) ?? []) {
       const lw = w.toLowerCase();
-      if (!/^[A-Za-z]{3,}$/.test(w) || KEEP.has(lw) || pending.has(lw) || (latin && mine.has(lw))) continue;
+      if (!/^[A-Za-z]{3,}$/.test(w) || KEEP.has(lw) || (latin && mine.has(lw))) continue;
       if (latin && !EN_WORDS.has(lw)) continue;
       out.push(`${w} (${from})`);
     }
@@ -147,11 +153,11 @@ for (const lang of LANGS) {
 
 test('six_languages_scan_flags_english_910: a line left in English and a raw key are found in every language', () => {
   for (const lang of LANGS) {
-    expect(english(lang, [EN['settings.keys.kind_left' as keyof typeof EN]], new Set()), lang).not.toEqual([]);
-    expect(english(lang, ['settings.keys.kind_left'], new Set()), lang).not.toEqual([]);
-    expect(english(lang, ['Nunchiro · Claude · GitHub'], new Set()), lang).toEqual([]);
+    expect(english(lang, [EN['settings.keys.kind_left' as keyof typeof EN]]), lang).not.toEqual([]);
+    expect(english(lang, ['settings.keys.kind_left']), lang).not.toEqual([]);
+    expect(english(lang, ['Nunchiro · Claude · GitHub']), lang).toEqual([]);
     // Review r1 SHOULD 1: a word that some CJK line writes in Latin is still English on a CJK screen.
-    if (!['es', 'fr', 'pt'].includes(lang)) expect(english(lang, ['Check for update'], new Set()), lang).toHaveLength(3);
+    if (!['es', 'fr', 'pt'].includes(lang)) expect(english(lang, ['Check for update']), lang).toHaveLength(3);
   }
 });
 

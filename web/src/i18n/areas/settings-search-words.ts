@@ -282,12 +282,12 @@ export const ko = {
   "searchWords.themes": "색상, 색 테마, 컬러",
   "searchWords.themeBrowse": "테마 다운로드, 테마 더 보기",
   "searchWords.themeImport": "테마 가져오기, 테마 파일",
-  "searchWords.scrollback": "스크롤 기록, 버퍼, 이전 출력",
+  "searchWords.scrollback": "스크롤백, 스크롤 기록, 버퍼, 이전 출력",
   "searchWords.strip": "대기 알림, 답변 띠, 입력 대기",
   "searchWords.soundDone": "완료 소리, 알림음, 띵, 효과음",
   "searchWords.soundWaiting": "대기 소리, 알림음, 입력 기다림 소리",
   "searchWords.soundVolume": "음량, 볼륨, 소리 크기, 음소거",
-  "searchWords.prefix": "접두 키, 리더 키, 프리픽스",
+  "searchWords.prefix": "접두사 키, 접두 키, 리더 키, 프리픽스",
   "searchWords.prefixHelpDelay": "키 도움말, 도움말 지연",
   "searchWords.bindings": "단축키, 키 바꾸기, 키맵",
   "searchWords.hintKeys": "힌트 글자, 링크 힌트",
@@ -355,6 +355,7 @@ export const ko = {
   "searchWords.termPadLeft": "왼쪽 여백, 여백, 간격",
   "searchWords.termPadTop": "위쪽 여백, 여백",
   "searchWords.termGpu": "그래픽 가속, 성능, 느림, 버벅임",
+  "searchWords.barsAutohide": "바 자동 숨기기, 아이콘 바 숨기기, 도구 막대 숨기기, 사이드바 아이콘",
 };
 
 export const ja = {
@@ -472,6 +473,7 @@ export const ja = {
   "searchWords.termPadLeft": "左の余白",
   "searchWords.termPadTop": "上の余白",
   "searchWords.termGpu": "GPU, 性能, 遅い",
+  "searchWords.barsAutohide": "バーを自動的に隠す, アイコンバーを隠す, ツールバーを隠す, サイドバーのアイコン",
 };
 
 export const zhHans = {
@@ -589,6 +591,7 @@ export const zhHans = {
   "searchWords.termPadLeft": "左边距, 内边距",
   "searchWords.termPadTop": "上边距",
   "searchWords.termGpu": "硬件加速, 性能, 卡顿",
+  "searchWords.barsAutohide": "自动隐藏栏, 隐藏图标栏, 隐藏工具栏, 侧边栏图标, auto-hide bars, toolbars",
 };
 
 export const zhHant = {
@@ -706,6 +709,7 @@ export const zhHant = {
   "searchWords.termPadLeft": "左邊距, 內距",
   "searchWords.termPadTop": "上邊距",
   "searchWords.termGpu": "硬體加速, 效能, 卡頓",
+  "searchWords.barsAutohide": "自動隱藏圖示欄, 隱藏圖示欄, 隱藏工具列, 側邊欄圖示",
 };
 
 export const es = {
@@ -823,6 +827,7 @@ export const es = {
   "searchWords.termPadLeft": "margen izquierdo, relleno",
   "searchWords.termPadTop": "margen superior",
   "searchWords.termGpu": "aceleración por hardware, rendimiento",
+  "searchWords.barsAutohide": "ocultar barras automáticamente, ocultar barras de iconos, ocultar barras de herramientas, iconos laterales",
 };
 
 export const fr = {
@@ -940,12 +945,13 @@ export const fr = {
   "searchWords.termPadLeft": "marge gauche",
   "searchWords.termPadTop": "marge haute",
   "searchWords.termGpu": "accélération matérielle, performances",
+  "searchWords.barsAutohide": "masquer automatiquement les barres, masquer les barres d’icônes, masquer les barres d’outils, icônes latérales",
 };
 
 export const pt = {
   "searchWords.homeChief": "chefe de gabinete, assistente, e-mail, agenda, permissão, modo, caixa de saída, chief of staff, mail",
   "searchWords.followupDefault": "acompanhamento, fila, interromper",
-  "settings.kbd.cmd.settings.search": "Pesquisar nas configurações",
+  "settings.kbd.cmd.settings.search": "Buscar nas configurações",
   "searchWords.orchEnabled": "orquestração, subagentes",
   "searchWords.newDefaultAgent": "agente padrão, novo agente",
   "searchWords.newDefaultModel": "modelo padrão, esforço",
@@ -1002,7 +1008,7 @@ export const pt = {
   "searchWords.livePrStatus": "solicitação de pull, verificações",
   "searchWords.team": "colega, bot, agente fixo, memória",
   "searchWords.levels": "nível, modelo por nível, esforço por nível, modelo do colega",
-  "searchWords.place": "forma de trabalho, revisão, estrito, assentos, avanço automático, assentos ao mesmo tempo",
+  "searchWords.place": "forma de trabalho, revisão, estrito, postos, avanço automático, escritores, um escritor por tarefa, limite de segurança",
   "searchWords.setupScript": "script de preparação, preparar árvore de trabalho, worktree, instalar ao criar",
   "searchWords.cleanupScript": "script de limpeza, antes de remover",
   "searchWords.setupPolicy": "política de preparação, perguntar antes de executar, aprovar script do repositório",
@@ -1057,4 +1063,5 @@ export const pt = {
   "searchWords.termPadLeft": "margem esquerda",
   "searchWords.termPadTop": "margem superior",
   "searchWords.termGpu": "aceleração de hardware, desempenho",
+  "searchWords.barsAutohide": "ocultar barras automaticamente, ocultar barras de ícones, ocultar barras de ferramentas, ícones da barra lateral",
 };

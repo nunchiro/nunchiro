@@ -68,7 +68,7 @@ export const ko = {
 };
 export const ja = {
   'field.setupScript': "セットアップスクリプト",
-  'setupScripts.setupDesc': "ワークツリーを作るとセットアップタブで実行されます。空のままなら、リポジトリの orca.yaml scripts.setup が代わりに実行されます。その内容をそのまま承認した後だけです。",
+  'setupScripts.setupDesc': 'ワークツリーを作るとセットアップタブで実行されます。空のままなら、内容をそのまま承認した場合に限り、リポジトリの orca.yaml の scripts.setup が代わりに実行されます。',
   'field.cleanupScript': "クリーンアップスクリプト",
   'setupScripts.cleanupDesc': "Nunchiro がワークツリーを削除する前にクリーンアップタブで実行されます。失敗するか 2 分を超えると、ワークツリーは残ります。",
   'field.setupPolicy': "リポジトリのセットアップスクリプト",
@@ -83,7 +83,7 @@ export const ja = {
   'setupSheet.kind': "リポジトリの orca.yaml のセットアップスクリプト",
   'setupSheet.runs': "このワークツリーのセットアップタブに表示して bash で実行されます：",
   'setupSheet.changed': "このスクリプトは承認後に変更されました。もう一度確認してください。",
-  'setupSheet.note': "承認は {project} のすべてのワークツリーで、この内容そのものにだけ有効です。スクリプトが変わると再度確認します。スクリプトはあなたとして、あなたのファイルとネットワークで実行されます。",
+  'setupSheet.note': '承認は {project} のすべてのワークツリーで、この内容そのものにだけ有効です。スクリプトが変わると再度確認します。スクリプトはあなたの権限で、あなたのファイルとネットワークを使って実行されます。',
   'setupSheet.none': "このワークツリーには承認するセットアップスクリプトがありません。",
   'setupSheet.approve': "承認して実行",
 };
@@ -154,7 +154,7 @@ export const fr = {
   'field.setupScript': "Script de préparation",
   'setupScripts.setupDesc': "S’exécute dans un onglet de préparation à la création d’un arbre de travail. Laissé vide, c’est le scripts.setup du orca.yaml du dépôt qui s’exécute, seulement après que vous avez approuvé son texte exact.",
   'field.cleanupScript': "Script de nettoyage",
-  'setupScripts.cleanupDesc': "S’exécute dans un onglet de nettoyage avant que Nunchiro retire un arbre de travail. S’il échoue ou dure plus de 2 minutes, l’arbre de travail est conservé.",
+  'setupScripts.cleanupDesc': 'S’exécute dans un onglet de nettoyage avant que Nunchiro supprime un arbre de travail. S’il échoue ou dure plus de 2 minutes, l’arbre de travail est conservé.',
   'field.setupPolicy': "Script de préparation du dépôt",
   'setupScripts.policyDesc': "Demander affiche un script nouveau ou modifié pour approbation. Exécuter si approuvé n’exécute qu’un script que vous avez approuvé, inchangé. Ignorer n’exécute aucun script de préparation.",
   'setupScripts.ask': "Demander",
@@ -162,7 +162,7 @@ export const fr = {
   'setupScripts.skip': "Ignorer",
   'field.setupWait': "L’agent attend la préparation",
   'setupScripts.waitDesc': "Avec Démarrer un agent ici activé, l’agent ne démarre qu’une fois l’onglet de préparation terminé sans erreur.",
-  'setupScripts.agentLeft': "La préparation a échoué, l’agent n’a donc pas démarré. Son onglet de préparation indique pourquoi ; démarrez l’agent vous-même quand c’est prêt.",
+  'setupScripts.agentLeft': 'La préparation ne s’est pas terminée sans erreur, l’agent n’a donc pas démarré. Son onglet de préparation indique pourquoi ; démarrez l’agent vous-même quand vous êtes prêt.',
   'setupSheet.title': "Approuver le script de préparation de {name}",
   'setupSheet.kind': "Script de préparation du orca.yaml du dépôt",
   'setupSheet.runs': "S’exécute avec bash dans un onglet de préparation visible de cet arbre de travail :",

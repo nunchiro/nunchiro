@@ -57,7 +57,7 @@ export const zhHans = {
   'providers.cmd.again': '更改命令后需要重新批准。',
   'providers.cmd.pending': '{command} 需要批准。批准前，新会话继续使用之前的命令。',
   'providers.cmd.refused': '命令在批准后已被更改，因此新会话不会启动。请在“更改”中重新批准，或恢复默认。',
-  'providers.cmd.codexArgs': '有参数时不会添加 Nunchiro 钩子，等待检测也会关闭。',
+  'providers.cmd.codexArgs': '带参数时，Nunchiro 不会添加其钩子，因此无法得知代理何时在等待。',
   "providers.cmd.envOnly": "会话会获得后台服务的全部环境：这些名称只用于显示“缺失”状态，不会限制 CLI 能看到的变量。",
 };
 
@@ -69,7 +69,7 @@ export const zhHant = {
   'providers.cmd.again': '變更指令後需要重新核准。',
   'providers.cmd.pending': '{command} 需要核准。核准前，新工作階段會繼續使用先前的指令。',
   'providers.cmd.refused': '指令在核准後已被變更，因此新工作階段不會啟動。請在「變更」中重新核准，或重置為預設值。',
-  'providers.cmd.codexArgs': '有引數時不會加入 Nunchiro 掛鉤，等待偵測也會關閉。',
+  'providers.cmd.codexArgs': '有引數時，Nunchiro 不會加入它的掛鉤，因此無法得知代理何時在等待。',
   "providers.cmd.envOnly": "工作階段會取得背景服務的全部環境：這些名稱只用於顯示「缺少」狀態，不會限制 CLI 能看到的變數。",
 };
 

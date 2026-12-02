@@ -239,23 +239,19 @@ for (let n = 1; n <= 9; n++) {
 
 const table = (i: number) => Object.fromEntries(WORDS.flatMap(([ids, words]) => ids.map((id) => [`palette.kw.${id}`, words[i]])));
 
-// Ticket 1071: the window zoom commands, English only until ticket 1035 adds the other seven languages.
-const ZOOM_EN: Record<string, string> = {
-  'palette.kw.zoom.in': 'zoom in|make everything bigger|enlarge the window|bigger interface',
-  'palette.kw.zoom.out': 'zoom out|make everything smaller|shrink the window|smaller interface',
-  'palette.kw.zoom.reset': 'actual size|reset zoom|zoom 100%|default zoom',
-};
+// The window zoom commands (ticket 1071), the split moves (ticket 1069), the bars' auto-hide row (ticket 1093) and the
+// worktree agent (ticket 1130 C2), added after the table above.
+WORDS.push(
+  [['zoom.in'], ['zoom in|make everything bigger|enlarge the window|bigger interface', '확대|크게|모두 크게|창 확대|인터페이스 크게|zoom in', 'ズームイン|すべてを大きく|ウィンドウを拡大|表示を大きく', '放大|放大所有内容|放大窗口|更大的界面', '放大|全部變大|放大視窗|介面變大', 'acercar|ampliar|hacer todo más grande|agrandar la ventana|interfaz más grande|zoom in', 'zoom avant|agrandir|tout agrandir|agrandir la fenêtre|interface plus grande', 'ampliar|aumentar zoom|deixar tudo maior|aumentar a janela|interface maior|zoom in']],
+  [['zoom.out'], ['zoom out|make everything smaller|shrink the window|smaller interface', '축소|작게|모두 작게|창 축소|인터페이스 작게|zoom out', 'ズームアウト|すべてを小さく|ウィンドウを縮小|表示を小さく', '缩小|缩小所有内容|缩小窗口|更小的界面', '縮小|全部變小|縮小視窗|介面變小', 'alejar|reducir|hacer todo más pequeño|encoger la ventana|interfaz más pequeña|zoom out', 'zoom arrière|rétrécir|tout réduire|réduire la fenêtre|interface plus petite', 'reduzir|diminuir zoom|deixar tudo menor|encolher a janela|interface menor|zoom out']],
+  [['zoom.reset'], ['actual size|reset zoom|zoom 100%|default zoom', '실제 크기|확대 초기화|배율 100%|기본 배율', '実際のサイズ|ズームをリセット|ズーム 100%|デフォルトのズーム', '实际大小|重置缩放|缩放 100%|默认缩放', '實際大小|重置縮放|縮放 100%|預設縮放', 'tamaño real|restablecer zoom|zoom 100%|zoom predeterminado', 'taille réelle|réinitialiser le zoom|zoom 100%|zoom par défaut', 'tamanho real|redefinir zoom|zoom 100%|zoom padrão']],
+  [['tab.split.right'], ['split right|move tab right|side by side|open beside', '오른쪽으로 분할|탭을 오른쪽으로|나란히|옆에 열기', '右に分割|タブを右へ移動|横に並べる|隣に開く', '向右拆分|选项卡右移|并排|在旁边打开', '向右分割|選項卡移到右側|並排|在旁邊開啟', 'dividir a la derecha|mover pestaña a la derecha|lado a lado|abrir al lado', 'diviser à droite|déplacer l’onglet à droite|côte à côte|ouvrir à côté', 'dividir à direita|mover aba para a direita|lado a lado|abrir ao lado']],
+  [['tab.split.down'], ['split down|split below|move tab down|open below', '아래로 분할|아래에 분할|탭을 아래로|아래에 열기', '下に分割|下へ分割|タブを下へ移動|下に開く', '向下拆分|在下方拆分|选项卡下移|在下方打开', '向下分割|在下方分割|選項卡移到下方|在下方開啟', 'dividir hacia abajo|dividir debajo|mover pestaña abajo|abrir debajo', 'diviser vers le bas|diviser en dessous|déplacer l’onglet vers le bas|ouvrir en dessous', 'dividir para baixo|dividir abaixo|mover aba para baixo|abrir abaixo']],
+  [['settings.layout.barsAutohide'], ['auto-hide bars|hide icon bars|hide toolbars|autohide sidebar icons', '바 자동 숨기기|아이콘 바 숨기기|도구 막대 숨기기|사이드바 아이콘 자동 숨김', 'バーを自動的に隠す|アイコンバーを隠す|ツールバーを隠す|サイドバーのアイコンを自動的に隠す', '自动隐藏栏|隐藏图标栏|隐藏工具栏|自动隐藏侧边栏图标', '自動隱藏圖示欄|隱藏圖示欄|隱藏工具列|自動隱藏側邊欄圖示', 'ocultar barras automáticamente|ocultar barras de iconos|ocultar barras de herramientas|ocultar iconos laterales', 'masquer automatiquement les barres|masquer les barres d’icônes|masquer les barres d’outils|masquer les icônes latérales', 'ocultar barras automaticamente|ocultar barras de ícones|ocultar barras de ferramentas|ocultar ícones da barra lateral']],
+  [['session.new.worktree'], ['agent in worktree|new worktree agent|parallel agent|start agent on a new branch', '워크트리에서 에이전트|새 워크트리 에이전트|병렬 에이전트|새 브랜치에서 에이전트 시작', 'ワークツリーでエージェント|新しいワークツリーのエージェント|並列エージェント|新しいブランチでエージェントを開始', '工作树中的代理|新建工作树代理|并行代理|在新分支上启动代理', '工作樹中的代理|新工作樹代理|平行代理|在新分支上啟動代理', 'agente en árbol de trabajo|nuevo agente con árbol de trabajo|agente en paralelo|iniciar agente en una rama nueva', 'agent dans un arbre de travail|nouvel agent d’arbre de travail|agent en parallèle|démarrer un agent sur une nouvelle branche', 'agente em árvore de trabalho|novo agente em árvore de trabalho|agente paralelo|iniciar agente em um novo branch|worktree']]
+);
 
-// Ticket 1122: the split moves (ticket 1069) and the bars' auto-hide row (ticket 1093) had no words; English only until 1035.
-const LATER_EN: Record<string, string> = {
-  'palette.kw.tab.split.right': 'split right|move tab right|side by side|open beside',
-  'palette.kw.tab.split.down': 'split down|split below|move tab down|open below',
-  'palette.kw.settings.layout.barsAutohide': 'auto-hide bars|hide icon bars|hide toolbars|autohide sidebar icons',
-  // Ticket 1130 C2.
-  'palette.kw.session.new.worktree': 'agent in worktree|new worktree agent|parallel agent|start agent on a new branch',
-};
-
-export const en = { ...table(0), ...ZOOM_EN, ...LATER_EN };
+export const en = table(0);
 export const ko = table(1);
 export const ja = table(2);
 export const zhHans = table(3);

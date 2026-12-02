@@ -85,7 +85,7 @@ export const en = {
 
 export const ko = {
   'git.prefix': "새 워크트리 브랜치 이름 접두사",
-  'git.prefixDesc': "새 워크트리가 받는 브랜치 앞에 붙습니다. 예: feature/ · 비우면 붙이지 않습니다.",
+  'git.prefixDesc': '새 워크트리의 브랜치 이름 앞에 붙습니다(예: feature/). 비워 두면 아무것도 붙지 않습니다.',
   'git.root': "워크트리를 만들 폴더",
   'git.browse': '찾아보기',
   'git.newWt': "새 워크트리에서 세션 만들기",
@@ -95,12 +95,12 @@ export const ko = {
   'git.providersLede': '로그인과 로그아웃은 그 서비스의 CLI를 보이는 터미널 탭에서 실행합니다. Nunchiro는 토큰을 읽거나 저장하지 않습니다. 계정은 이 Mac에 있으며, SSH 머신은 그 머신의 계정을 씁니다.',
   'git.rescan': '다시 검사',
   'git.stReady': '준비됨',
-  'git.stConnected': '로그인됨',
+  'git.stConnected': '연결됨',
   'git.stOut': '로그인 필요',
   'git.stMissing': '설치 안 됨',
   'git.stUnsupported': '아직 지원 안 함',
   'git.stInstalled': '설치됨',
-  'git.signIn': '터미널에서 로그인',
+  'git.signIn': '로그인',
   'git.install': '설치 안내',
   'git.addHost': '호스트 추가',
   'git.signOut': '로그아웃',
@@ -118,9 +118,10 @@ export const ko = {
   'git.lineMissing': '{cli} CLI가 설치되어 있지 않습니다. 설치한 뒤 터미널 탭에서 {cmd} 명령을 실행하면 연결됩니다.',
   'git.lineBare': "{cli} CLI가 설치되어 있지 않습니다.",
   'git.lineAzure': "{cli} CLI와 {ext} 확장이 필요합니다.",
-  'git.lineCafe': '{cli} CLI를 설치하고 터미널 탭에서 로그인하면 연결됩니다.',
+  'git.lineCafe': '{cli} CLI를 설치한 뒤 터미널 탭에서 로그인하세요.',
   'git.lineCafeIn': '터미널 탭에서 {cli} CLI로 로그인합니다.',
   'git.lineBitbucket': 'Bitbucket은 CLI가 없습니다. Nunchiro는 자격 증명을 저장하지 않으므로 아직 지원하지 않습니다.',
+  'git.rootDesc': '기본값: ~/nunchiro/worktrees(자체 데이터 폴더를 쓰는 Nunchiro 사본은 그 옆 폴더를 씁니다). 다른 디스크를 쓰려면 여기서 폴더를 정하세요.',
 };
 
 export const ja = {
@@ -128,7 +129,7 @@ export const ja = {
   'git.prefixDesc': '新しいワークツリーのブランチ名の前に付きます（例：feature/）。空なら何も付けません。',
   'git.root': 'ワークツリーを作るフォルダー',
   'git.browse': '選択',
-  'git.newWt': '新しいワークツリーでセッションを作る',
+  'git.newWt': '新しいワークツリーでセッションを作成',
   'git.newWtDesc': 'キーはキーボードのページで変更します。',
   'git.noKey': 'キーなし',
   'git.providers': '接続サービス',
@@ -161,6 +162,7 @@ export const ja = {
   'git.lineCafe': '{cli} CLI をインストールし、ターミナルタブでログインしてください。',
   'git.lineCafeIn': 'ターミナルタブで {cli} CLI からログインします。',
   'git.lineBitbucket': 'Bitbucket には CLI がありません。Nunchiro は認証情報を保存しないため、まだ対応していません。',
+  'git.rootDesc': 'デフォルト：~/nunchiro/worktrees（独自のデータフォルダーを使う Nunchiro のコピーは、その隣のフォルダーを使います）。別のディスクを使うにはここでフォルダーを設定してください。',
 };
 
 export const zhHans = {
@@ -173,7 +175,7 @@ export const zhHans = {
   'git.noKey': '无按键',
   'git.providers': '已连接的服务',
   'git.providersLede': '登录和退出登录会在可见的终端选项卡中运行各服务自己的 CLI。Nunchiro 不读取也不存储令牌。账户在这台 Mac 上；SSH 机器使用它自己的账户。',
-  'git.rescan': '重新检查',
+  'git.rescan': '重新扫描',
   'git.stReady': '就绪',
   'git.stConnected': '已连接',
   'git.stOut': '未登录',
@@ -186,7 +188,7 @@ export const zhHans = {
   'git.signOut': '退出登录',
   'git.stCli': '需要 CLI',
   'git.autoPull': '保持默认分支最新',
-  'git.autoPullDesc': '在没有更改的检出中定期拉取默认分支。',
+  'git.autoPullDesc': 'Nunchiro 会在没有本地更改的文件夹中定期拉取默认分支。',
   'field.autoPull': '保持默认分支最新',
   'git.checking': '正在检查…',
   'git.lineGit': '版本控制 · 位于 {path}',
@@ -201,6 +203,7 @@ export const zhHans = {
   'git.lineCafe': '安装 {cli} CLI，然后在终端选项卡中登录。',
   'git.lineCafeIn': '在终端选项卡中用 {cli} CLI 登录。',
   'git.lineBitbucket': 'Bitbucket 没有 CLI。Nunchiro 不存储凭据，因此暂不支持。',
+  'git.rootDesc': '默认：~/nunchiro/worktrees（使用独立数据文件夹的 Nunchiro 副本会使用其旁边的文件夹）。在这里设置文件夹即可使用其他磁盘。',
 };
 
 export const zhHant = {
@@ -226,7 +229,7 @@ export const zhHant = {
   'git.signOut': '登出',
   'git.stCli': '需要 CLI',
   'git.autoPull': '保持預設分支最新',
-  'git.autoPullDesc': "在沒有變更的簽出中，定期從遠端更新預設分支。",
+  'git.autoPullDesc': 'Nunchiro 會在沒有本機變更的資料夾中定期拉取預設分支。',
   'field.autoPull': '保持預設分支最新',
   'git.checking': '正在檢查…',
   'git.lineGit': '版本控制 · 位於 {path}',
@@ -241,11 +244,12 @@ export const zhHant = {
   'git.lineCafe': '安裝 {cli} CLI，然後在終端選項卡中登入。',
   'git.lineCafeIn': '在終端選項卡中用 {cli} CLI 登入。',
   'git.lineBitbucket': 'Bitbucket 沒有 CLI。Nunchiro 不儲存憑證，因此尚不支援。',
+  'git.rootDesc': '預設：~/nunchiro/worktrees（使用自己資料夾的 Nunchiro 副本會使用旁邊的資料夾）。在這裡設定資料夾即可使用其他磁碟。',
 };
 
 export const es = {
   'git.prefix': "Prefijo de rama para árboles de trabajo nuevos",
-  'git.prefixDesc': "Va delante de la rama de un árbol de trabajo nuevo, por ejemplo feature/. Vacío no añade nada.",
+  'git.prefixDesc': 'Se añade delante del nombre de la rama de un árbol de trabajo nuevo, por ejemplo feature/. Si está vacío, no se añade nada.',
   'git.root': "Carpeta para árboles de trabajo nuevos",
   'git.browse': 'Examinar',
   'git.newWt': "Sesión nueva en un árbol de trabajo nuevo",
@@ -266,7 +270,7 @@ export const es = {
   'git.signOut': 'Cerrar sesión',
   'git.stCli': 'Requiere CLI',
   'git.autoPull': 'Mantener actualizada la rama predeterminada',
-  'git.autoPullDesc': 'Trae periódicamente la rama predeterminada en las copias de trabajo sin cambios.',
+  'git.autoPullDesc': 'Nunchiro trae periódicamente la rama predeterminada en las carpetas que no tienen cambios locales.',
   'field.autoPull': 'Mantener actualizada la rama predeterminada',
   'git.checking': 'Comprobando…',
   'git.lineGit': 'Control de versiones · en {path}',
@@ -281,6 +285,7 @@ export const es = {
   'git.lineCafe': 'Instala la CLI {cli} e inicia sesión desde una pestaña de terminal.',
   'git.lineCafeIn': 'Inicia sesión con la CLI {cli} en una pestaña de terminal.',
   'git.lineBitbucket': 'Bitbucket no tiene CLI. Nunchiro no guarda credenciales, así que aún no es compatible.',
+  'git.rootDesc': 'Predeterminado: ~/nunchiro/worktrees (una copia de Nunchiro con su propia carpeta de datos usa una carpeta junto a esa). Define aquí una carpeta para usar otro disco.',
 };
 
 export const fr = {
@@ -321,6 +326,7 @@ export const fr = {
   'git.lineCafe': 'Installez la CLI {cli}, puis connectez-vous depuis un onglet de terminal.',
   'git.lineCafeIn': 'Connectez-vous avec la CLI {cli} dans un onglet de terminal.',
   'git.lineBitbucket': 'Bitbucket n’a pas de CLI. Nunchiro ne stocke aucun identifiant, il n’est donc pas encore pris en charge.',
+  'git.rootDesc': 'Par défaut : ~/nunchiro/worktrees (une copie de Nunchiro sur son propre dossier de données utilise un dossier à côté de celui-ci). Définissez un dossier ici pour utiliser un autre disque.',
 };
 
 export const pt = {
@@ -361,4 +367,5 @@ export const pt = {
   'git.lineCafe': 'Instale a CLI {cli} e faça login em uma aba de terminal.',
   'git.lineCafeIn': 'Faça login com a CLI {cli} em uma aba de terminal.',
   'git.lineBitbucket': 'O Bitbucket não tem CLI. O Nunchiro não armazena credenciais, então ainda não é compatível.',
+  'git.rootDesc': 'Padrão: ~/nunchiro/worktrees (uma cópia do Nunchiro com a própria pasta de dados usa uma pasta ao lado dessa). Defina uma pasta aqui para usar outro disco.',
 };

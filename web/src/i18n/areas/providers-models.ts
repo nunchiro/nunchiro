@@ -62,7 +62,7 @@ export const ja = {
 };
 
 export const zhHans = {
-  'providerModels.claudeSwitch': '添加的模型在新会话启动时使用，无法在运行中的 Claude 会话里切换到它。',
+  'providerModels.claudeSwitch': '自定义模型在新会话启动时使用，无法在运行中的 Claude 会话里切换到它。',
   'providerModels.filter': '筛选模型',
   'providerModels.none': '没有匹配的模型',
   'providerModels.add': '添加模型',
@@ -77,7 +77,7 @@ export const zhHans = {
 };
 
 export const zhHant = {
-  'providerModels.claudeSwitch': '新增的模型會在新工作階段啟動時使用，無法在執行中的 Claude 工作階段裡切換到它。',
+  'providerModels.claudeSwitch': '自訂模型會在新工作階段啟動時使用，無法在執行中的 Claude 工作階段裡切換到它。',
   'providerModels.filter': '篩選模型',
   'providerModels.none': '沒有相符的模型',
   'providerModels.add': '新增模型',
@@ -107,7 +107,7 @@ export const es = {
 };
 
 export const fr = {
-  'providerModels.claudeSwitch': 'Un modèle ajouté sert au démarrage d’une nouvelle session. Impossible d’y passer dans une session Claude en cours.',
+  'providerModels.claudeSwitch': 'Un modèle personnalisé sert au démarrage d’une nouvelle session. Impossible d’y passer dans une session Claude en cours.',
   'providerModels.filter': 'Filtrer les modèles',
   'providerModels.none': 'Aucun modèle ne correspond',
   'providerModels.add': 'Ajouter un modèle',

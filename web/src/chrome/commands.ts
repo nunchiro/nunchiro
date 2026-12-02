@@ -397,7 +397,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
       };
       return {
         id: `tab.split.${side}`,
-        title: side === 'right' ? 'Move tab to split right' : 'Move tab to split below',
+        title: t(side === 'right' ? 'settings.kbd.cmd.tab.split.right' : 'settings.kbd.cmd.tab.split.down'),
         get enabled() {
           return !!pair();
         },

@@ -45,7 +45,7 @@ export const en = {
 
 export const ko = {
   'accountCards.sessionDefaultPick': '새 세션 기본 계정',
-  'accountCards.sessionDefaultAria': '{name} 새 세션 기본 계정',
+  'accountCards.sessionDefaultAria': '새 세션의 기본 {name} 계정',
   'accountCards.sessionDefaultChip': '새 세션 기본값',
   'accountCards.noSessions': '세션 없음',
   'accountCards.sessionsRunning.one': '세션 1개 실행 중',
@@ -171,7 +171,7 @@ export const fr = {
 
 export const pt = {
   'accountCards.sessionDefaultPick': 'Padrão para novas sessões',
-  'accountCards.sessionDefaultAria': 'Conta {name} padrão para novas sessões',
+  'accountCards.sessionDefaultAria': 'Conta padrão do {name} para novas sessões',
   'accountCards.sessionDefaultChip': 'Padrão para novas sessões',
   'accountCards.noSessions': 'Nenhuma sessão',
   'accountCards.sessionsRunning.one': '1 sessão em execução',

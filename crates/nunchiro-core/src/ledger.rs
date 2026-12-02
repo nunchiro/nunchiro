@@ -470,6 +470,10 @@ pub struct Place {
     /// it has none or only a folder on this Mac (`ops::route_here`).
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub ask_main: bool,
+    /// The project's default branch as the user named it (`task default-branch <name>`), the user's alone: nothing git
+    /// says sets or replaces it. Absent: every branch counts as the default one (`checkout::checkout_branch`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_branch: Option<String>,
     /// The session that coordinates this place (`task coordinator <session>`), the user's choice alone. Absent: the
     /// place's lead bot, when it has one, coordinates (places from before the setting read so).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -546,10 +550,6 @@ struct Stored {
     /// never read from the repository, and no request clears it. Such a place never merges locally by the rules again.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     hosted: std::collections::BTreeSet<PathBuf>,
-    /// The branch each place's checkout was on at the user's first rule for it (`Ledger::remember_branch`): its
-    /// default branch when origin names none (`ops::default_branch`). The core's own memory, like `hosted`.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    branches: std::collections::BTreeMap<PathBuf, String>,
 }
 
 /// A task as a reader gets it: the record, and what the core worked out now.
@@ -656,7 +656,6 @@ impl Ledger {
                     tasks: vec![],
                     places: Default::default(),
                     hosted: Default::default(),
-                    branches: Default::default(),
                 });
             }
             Err(e) => return Err(format!("ledger.json: {e}")),

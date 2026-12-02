@@ -1,0 +1,3 @@
+{
+  "there is no branch {} in this project": "cli: only `nunchiro task default-branch` with a name gets it; the window and the browser have no control that sends it"
+}

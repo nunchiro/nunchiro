@@ -828,9 +828,9 @@ pub(crate) fn serve(
         }
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
-        op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended" | "heavy"
-        | "small-fixes" | "reviewer-family" | "turn-budget" | "context-handover"
-        | "run-budget" | "day-budget" | "playbook-file") => {
+        op @ ("main-ask" | "default-branch" | "coordinator" | "judge" | "review-paths"
+        | "unattended" | "heavy" | "small-fixes" | "reviewer-family" | "turn-budget"
+        | "context-handover" | "run-budget" | "day-budget" | "playbook-file") => {
             if who.session.is_some() {
                 return Err(RULES_USER_ONLY.into());
             }
@@ -849,6 +849,9 @@ pub(crate) fn serve(
                 });
             }
             let text = ask.text.trim();
+            if op == "default-branch" && !text.is_empty() && branch_tip(place, text).is_none() {
+                return Err(format!("there is no branch {text} in this project"));
+            }
             // The coordinator: a session of this place, or none. The live seat of the place's lead bot is no stored
             // session: the lead bot coordinates when none is named, so its seat clears the choice.
             let coordinator = if op == "coordinator" {
@@ -874,8 +877,8 @@ pub(crate) fn serve(
                 }
                 rule(p, op, text, coordinator)
             })?;
-            // The user sets a rule here: the core looks at the checkout now (a remote on a host, its branch).
-            owner_saw(&ledger, place);
+            // The user sets a rule here: the core looks at the remotes now, and remembers one on a host.
+            seen_remotes(&ledger, place);
             crate::events::tasks(place);
             let lead = lock()?.coordinator_key(place);
             // Naming a coordinator gives it every open task of the place, however the role got here (a move, an
@@ -955,7 +958,6 @@ pub(crate) fn serve(
                     ledger.set_place(place, None, None, Some(on))?
                 }
             };
-            owner_saw(&ledger, place);
             crate::events::tasks(place);
             if let Some(lead) = who.lead.as_ref() {
                 let body = if op == "way" {
@@ -1441,24 +1443,7 @@ fn head_of(project: &Path) -> Option<String> {
 pub(super) use super::checkout::checkout_branch;
 #[cfg(test)]
 pub(super) use super::checkout::working_branch;
-use super::checkout::{current_branch, default_by_name};
-
-/// The user set a rule for `place` (a rule command, or the playbook file applied from its card): the core looks at
-/// the checkout now. It remembers a remote on a host (`seen_remotes`) and, the first time, the branch the checkout is
-/// on (`checkout_branch`'s `remembered`). Not remembered (a detached HEAD, a failed write): the default branch stays
-/// in doubt, which keeps the card, and the next rule the user sets tries again.
-pub(crate) fn owner_saw(ledger: &Ledger, place: &Path) {
-    seen_remotes(ledger, place);
-    if ledger.home_branch(place).is_none()
-        && let Some(branch) = current_branch(place)
-        && let Err(e) = ledger.remember_branch(place, &branch)
-    {
-        eprintln!(
-            "ledger: the branch of {} was not remembered: {e}",
-            place.display()
-        );
-    }
-}
+use super::checkout::{branch_tip, current_branch, default_by_name};
 
 pub(super) use super::remotes::{Remotes, remotes};
 
@@ -1485,7 +1470,7 @@ pub(crate) fn seen_remotes(ledger: &Ledger, place: &Path) -> Remotes {
 /// the same decision: a checkout that moves between two reads would give a route into main with the flag of a
 /// working branch, and the judge would be skipped.
 fn route_here(ledger: &Ledger, rules: &Place, place: &Path) -> (Route, bool, Option<&'static str>) {
-    let branch = checkout_branch(place, ledger.home_branch(place).as_deref());
+    let branch = checkout_branch(place, rules.default_branch.as_deref());
     let main = branch.as_ref().is_some_and(|(_, main)| *main);
     let hosted = seen_remotes(ledger, place).host();
     match merge_route(rules, branch, hosted) {
@@ -1773,6 +1758,8 @@ pub(crate) fn rule(
     };
     match op {
         "main-ask" => p.ask_main = on_off("asking before merging into main")?,
+        // Empty: none named again. That the branch exists is the caller's check (it has the project).
+        "default-branch" => p.default_branch = Some(text.to_string()).filter(|t| !t.is_empty()),
         "small-fixes" => p.small_fixes = on_off("small fixes")?,
         "heavy" => {
             p.one_heavy = match text {
@@ -1878,8 +1865,8 @@ fn judge_on(p: &Place, project: &Path, branch: &str) -> Option<String> {
 /// when its name makes it the default one (what a merge ask would use, `judge_on`), else from the default branch found
 /// by name (`default_head`), else, when no branch has such a name, from the checked-out one (in doubt it is the
 /// default branch, as for the route).
-// ponytail: words only, so the remembered branch (`Ledger::home_branch`) is not asked: a place whose default branch
-// has another name reads the checked-out branch here also while that is a working branch. Pass the memory down
+// ponytail: words only, so the named branch (`Place.default_branch`) is not asked: a place whose default branch
+// has another name reads the checked-out branch here also while that is a working branch. Pass the name down
 // (`judge_of`, `rule_sentences`) if these words must follow it; no merge is judged by this (`judge_on`).
 pub(crate) fn judge_default(project: &Path) -> Option<String> {
     let head = |branch: String| format!("refs/heads/{branch}");
@@ -1927,21 +1914,7 @@ fn default_head(project: &Path) -> Option<String> {
         .iter()
         .map(String::as_str)
         .chain(["main", "master"])
-        .find_map(|name| {
-            crate::process::git_read(
-                project,
-                &[
-                    "rev-parse",
-                    "--verify",
-                    "--quiet",
-                    &format!("refs/heads/{name}^{{commit}}"),
-                ],
-                std::time::Duration::from_secs(10),
-            )
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o).trim().to_string())
-            .filter(|c| !c.is_empty())
-        })
+        .find_map(|name| branch_tip(project, name))
 }
 
 /// The rule sentences a coordinator is told: the switchboard's values in words (its brief and its room line when the
@@ -1957,6 +1930,8 @@ pub(crate) fn rule_sentences(p: &Place, project: &Path) -> String {
     }];
     out.push(if p.ask_merge {
         "Merging task work into your working branch asks the user.".into()
+    } else if p.default_branch.is_none() {
+        "Every branch counts as the default one, under the rule for main, until the user names the default branch (`nunchiro task default-branch <name> --project DIR` in the user's shell).".into()
     } else {
         "Reviewed task work merges into your working branch without a card.".into()
     });

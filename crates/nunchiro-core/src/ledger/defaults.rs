@@ -35,6 +35,7 @@ impl Default for Place {
             account: None,
             ask_merge: false,
             ask_main: true,
+            default_branch: None,
             coordinator: None,
             coordinator_gone: None,
             judge: None,

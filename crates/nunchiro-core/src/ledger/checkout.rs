@@ -1,4 +1,8 @@
-//! Which branch a project's checkout is on, and whether that is its default branch.
+//! Which branch a project's checkout is on, and whether it counts as its default branch.
+//!
+//! Everything git says here is a session's to write (HEAD, tags, `origin/HEAD`, the repository's config). So git only
+//! ever adds a branch that counts as the default one; the default branch the user named (`Place.default_branch`, kept
+//! in the core's home) is the one thing that lets another branch be a working branch.
 
 use std::path::Path;
 
@@ -12,17 +16,26 @@ fn git_line(project: &Path, args: &[&str]) -> Option<String> {
 
 /// The branch the project's checkout is on; `None` for a detached HEAD or an unreadable checkout.
 pub(crate) fn current_branch(project: &Path) -> Option<String> {
-    // The full ref, cut here: a short name is `heads/main` beside a tag `main`, and cut inside a character before git 2.40.
+    // The full ref, cut here: a short name is `heads/main` beside a tag `main`, and cut inside a character before
+    // git 2.40.
     let head = git_line(project, &["symbolic-ref", "--quiet", "HEAD"])?;
     head.strip_prefix("refs/heads/").map(String::from)
+}
+
+/// The commit of the local branch `branch`; `None` when there is no such branch.
+pub(crate) fn branch_tip(project: &Path, branch: &str) -> Option<String> {
+    // `show-ref --verify` takes the one ref of this whole name. `rev-parse` falls back to a tag of that name
+    // (`refs/tags/refs/heads/x`) once the branch is gone.
+    let full = format!("refs/heads/{branch}");
+    let line = git_line(project, &["show-ref", "--verify", &full])?;
+    line.split_whitespace().next().map(String::from)
 }
 
 /// The branch the checkout is on while that branch's tip is `commit`, a commit the caller already read: one name for
 /// the line of commits it checks. `None` for a detached HEAD, or a checkout that moved since `commit` was read.
 pub(crate) fn branch_at(project: &Path, commit: &str) -> Option<String> {
     let branch = current_branch(project)?;
-    let tip = format!("refs/heads/{branch}^{{commit}}");
-    (git_line(project, &["rev-parse", "--verify", "--quiet", &tip])? == commit).then_some(branch)
+    (branch_tip(project, &branch)? == commit).then_some(branch)
 }
 
 /// Whether `branch` is a default branch by its name alone: `main`, `master` or origin's.
@@ -31,37 +44,29 @@ pub(crate) fn default_by_name(project: &Path, branch: &str) -> bool {
         || crate::auto_pull::origin_default(project).is_ok_and(|d| d == branch)
 }
 
-/// The project checkout's branch, and whether it is the default one: `main` or `master`, the one `default_branch`
-/// names, or, when that is in doubt, whatever is checked out (so the card stays). None for a detached HEAD or an
-/// unreadable checkout. `remembered`: `Ledger::home_branch`.
-pub(crate) fn checkout_branch(project: &Path, remembered: Option<&str>) -> Option<(String, bool)> {
-    let branch = current_branch(project)?;
-    let main = ["main", "master"].contains(&branch.as_str())
-        || default_branch(project, remembered).is_none_or(|d| d == branch);
-    Some((branch, main))
+/// Whether git's `init.defaultBranch`, at any level, names `branch`.
+fn configured_default(project: &Path, branch: &str) -> bool {
+    git_line(project, &["config", "--get-all", "init.defaultBranch"])
+        .is_some_and(|all| all.lines().any(|l| l == branch))
 }
 
-/// The project's default branch by name: origin's (`origin/HEAD`) when there is one; else the branch the checkout was
-/// on at the user's first rule for the place (`remembered`, kept in the core's home); else git's `init.defaultBranch`.
-/// A remembered or configured name counts only while a local branch of that name exists: a default branch that was
-/// renamed leaves none. `None` is doubt, and a caller in doubt takes the checked-out branch for the default one.
-fn default_branch(project: &Path, remembered: Option<&str>) -> Option<String> {
-    if let Ok(origin) = crate::auto_pull::origin_default(project) {
-        return Some(origin);
-    }
-    let named = match remembered {
-        Some(branch) => branch.to_string(),
-        None => git_line(project, &["config", "--get", "init.defaultBranch"])?,
-    };
-    let local = format!("refs/heads/{named}");
-    git_line(project, &["rev-parse", "--verify", "--quiet", &local]).map(|_| named)
+/// The project checkout's branch, and whether it counts as the default one. It does unless the user named another
+/// branch that exists (`named`) and neither its name (`default_by_name`) nor git's config claims this one. With none
+/// named, or the named one renamed away, whatever is checked out counts, so "Into main: ask me" decides. None for a
+/// detached HEAD or an unreadable checkout.
+pub(crate) fn checkout_branch(project: &Path, named: Option<&str>) -> Option<(String, bool)> {
+    let branch = current_branch(project)?;
+    let working = named.is_some_and(|d| d != branch && branch_tip(project, d).is_some())
+        && !default_by_name(project, &branch)
+        && !configured_default(project, &branch);
+    Some((branch, !working))
 }
 
 /// The project checkout's branch a coordinator may merge reviewed task work into: a named branch that is not the
 /// default one.
 #[cfg(test)]
-pub(crate) fn working_branch(project: &Path, remembered: Option<&str>) -> Option<String> {
-    checkout_branch(project, remembered)
+pub(crate) fn working_branch(project: &Path, named: Option<&str>) -> Option<String> {
+    checkout_branch(project, named)
         .filter(|(_, main)| !main)
         .map(|(b, _)| b)
 }

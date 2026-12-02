@@ -992,6 +992,15 @@ fn a_yes_for_the_working_branch_is_no_reviewed_work_on_main() {
         ops::granted_of(&l, &place, &on_work).unwrap(),
         Vec::<String>::new()
     );
+    // The user names that branch the default one: the yes it got as a working branch, with no judge, counts no more.
+    git(&place, &["checkout", "-q", "work"]);
+    l.set_rule(&place, |p| ops::rule(p, "default-branch", "work", None))
+        .unwrap();
+    assert_eq!(
+        ops::granted_of(&l, &place, &on_work).unwrap(),
+        Vec::<String>::new()
+    );
+    git(&place, &["checkout", "-q", "main"]);
     // The user's own yes on a card names no branch: the same commit is reviewed work on main too.
     l.merge_ok(&t.id, &at, 3).unwrap();
     reviewed(&head(&place)).unwrap();
@@ -1268,71 +1277,131 @@ fn an_automatic_blocker_that_goes_leaves_its_waiter_asking() {
     let _ = std::fs::remove_dir_all(home);
 }
 
-/// Which branch is the default one in a project with no origin: the one remembered from the user's first rule for
-/// the place, else git's `init.defaultBranch`, each only while that branch exists; in doubt, whatever is checked out
-/// (so the card stays). `main` and `master` always are. A detached HEAD is no branch at all.
-#[test]
-fn the_default_branch_of_a_project_with_no_origin() {
-    let home = home("default-branch");
+/// A scratch repository on `trunk` with one commit, `lead-work` beside it, and its git.
+fn two_branches(name: &str) -> (PathBuf, PathBuf) {
+    let home = home(name);
     let repo = home.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
-    let git = |args: &[&str]| {
-        let out = std::process::Command::new("git")
-            .current_dir(&repo)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{args:?}: {out:?}");
-    };
-    let on = |remembered: Option<&str>| ops::checkout_branch(&repo, remembered);
-    let (default, working) = (
-        |b: &str| Some((b.to_string(), true)),
-        |b: &str| Some((b.to_string(), false)),
-    );
-    // trunk, and a configured default name that is no branch here (as a user's own git config may say): in doubt.
-    git(&["init", "-q", "-b", "trunk"]);
-    git(&["config", "init.defaultBranch", "absent"]);
-    git(&["commit", "-q", "--allow-empty", "-m", "first"]);
-    assert_eq!(on(None), default("trunk"), "nothing names the default");
-    assert_eq!(on(Some("trunk")), default("trunk"));
-    git(&["checkout", "-q", "-b", "lead-work"]);
-    assert_eq!(on(None), default("lead-work"), "in doubt: the card stays");
-    assert_eq!(on(Some("trunk")), working("lead-work"));
-    // develop remembered, beside an old master: both are default branches, the coordinator's own is not.
-    git(&["branch", "-q", "-m", "trunk", "develop"]);
-    git(&["branch", "-q", "master"]);
-    assert_eq!(on(Some("develop")), working("lead-work"));
-    git(&["checkout", "-q", "develop"]);
-    assert_eq!(on(Some("develop")), default("develop"));
-    git(&["checkout", "-q", "master"]);
-    assert_eq!(on(Some("develop")), default("master"));
-    // The remembered branch was renamed: it names nothing now, so whatever is checked out is the default.
-    git(&["checkout", "-q", "lead-work"]);
-    assert_eq!(on(Some("trunk")), default("lead-work"), "a renamed default");
-    git(&["branch", "-q", "-m", "develop", "primary"]);
-    git(&["checkout", "-q", "primary"]);
-    assert_eq!(on(Some("develop")), default("primary"));
-    // git's own configured name counts while that branch exists, after the memory.
-    git(&["config", "init.defaultBranch", "primary"]);
-    assert_eq!(on(None), default("primary"));
-    git(&["checkout", "-q", "lead-work"]);
-    assert_eq!(on(None), working("lead-work"));
+    git(&repo, &["init", "-q", "-b", "trunk"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(&repo, &["branch", "lead-work"]);
+    (home, repo)
+}
+
+fn on_default(branch: &str) -> Option<(String, bool)> {
+    Some((branch.to_string(), true))
+}
+
+fn on_working(branch: &str) -> Option<(String, bool)> {
+    Some((branch.to_string(), false))
+}
+
+/// Only the default branch the user named lets another branch be a working branch. With none named, or a name that is
+/// no branch any more, whatever is checked out counts as the default one (so the card stays). `main` and `master`
+/// always do. A detached HEAD is no branch at all.
+#[test]
+fn a_working_branch_needs_the_default_branch_the_user_named() {
+    let (home, repo) = two_branches("default-branch");
+    let on = |named: Option<&str>| ops::checkout_branch(&repo, named);
+    assert_eq!(on(None), on_default("trunk"), "nothing names the default");
+    assert_eq!(on(Some("trunk")), on_default("trunk"));
+    git(&repo, &["checkout", "-q", "lead-work"]);
     assert_eq!(
-        on(Some("develop")),
-        default("lead-work"),
-        "a memory that names nothing is doubt"
+        on(None),
+        on_default("lead-work"),
+        "in doubt: the card stays"
     );
-    // A detached HEAD is no branch: the caller's route is the card.
-    git(&["checkout", "-q", "--detach"]);
+    assert_eq!(on(Some("trunk")), on_working("lead-work"));
+    git(&repo, &["branch", "-q", "master"]);
+    git(&repo, &["checkout", "-q", "master"]);
+    assert_eq!(on(Some("trunk")), on_default("master"));
+    git(&repo, &["checkout", "-q", "lead-work"]);
+    git(&repo, &["branch", "-q", "-m", "trunk", "primary"]);
+    assert_eq!(
+        on(Some("trunk")),
+        on_default("lead-work"),
+        "a renamed default"
+    );
+    git(&repo, &["checkout", "-q", "--detach"]);
     assert_eq!(on(None), None);
     assert_eq!(on(Some("primary")), None);
-    // The ledger keeps the first branch it is told, in the core's home.
-    let l = Ledger::open(&home);
-    assert_eq!(l.home_branch(&repo), None);
-    l.remember_branch(&repo, "primary").unwrap();
-    l.remember_branch(&repo, "lead-work").unwrap();
-    assert_eq!(l.home_branch(&repo).as_deref(), Some("primary"));
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// A tag named like the default branch fools no reading of it: git shortens such a branch to `heads/trunk`, and
+/// resolves `refs/heads/trunk` to a tag of that whole name once the branch is gone.
+#[test]
+fn a_tag_named_like_the_default_branch_changes_nothing() {
+    let (home, repo) = two_branches("default-tag");
+    git(&repo, &["tag", "trunk"]);
+    assert_eq!(
+        ops::checkout_branch(&repo, Some("trunk")),
+        on_default("trunk")
+    );
+    git(&repo, &["checkout", "-q", "lead-work"]);
+    assert_eq!(
+        ops::checkout_branch(&repo, Some("trunk")),
+        on_working("lead-work")
+    );
+    git(&repo, &["branch", "-q", "-D", "trunk"]);
+    git(&repo, &["tag", "refs/heads/trunk"]);
+    assert_eq!(
+        ops::checkout_branch(&repo, Some("trunk")),
+        on_default("lead-work"),
+        "a tag is no branch: the named default is gone"
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// `origin/HEAD` is a ref any session can write: it adds a branch that counts as the default one and takes none away.
+#[test]
+fn origin_head_never_outranks_the_users_default_branch() {
+    let (home, repo) = two_branches("default-origin");
+    let points = |branch: &str| {
+        let to = format!("refs/remotes/origin/{branch}");
+        git(&repo, &["update-ref", &to, "HEAD"]);
+        git(&repo, &["symbolic-ref", "refs/remotes/origin/HEAD", &to]);
+    };
+    points("elsewhere");
+    assert_eq!(
+        ops::checkout_branch(&repo, Some("trunk")),
+        on_default("trunk")
+    );
+    assert_eq!(ops::checkout_branch(&repo, None), on_default("trunk"));
+    git(&repo, &["checkout", "-q", "lead-work"]);
+    assert_eq!(
+        ops::checkout_branch(&repo, None),
+        on_default("lead-work"),
+        "origin/HEAD alone makes no working branch"
+    );
+    points("lead-work");
+    assert_eq!(
+        ops::checkout_branch(&repo, Some("trunk")),
+        on_default("lead-work")
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// The repository's `init.defaultBranch` is a session's to write: the same rule.
+#[test]
+fn a_configured_default_branch_exempts_no_branch() {
+    let (home, repo) = two_branches("default-config");
+    git(&repo, &["config", "init.defaultBranch", "lead-work"]);
+    assert_eq!(
+        ops::checkout_branch(&repo, None),
+        on_default("trunk"),
+        "a configured name makes no other branch a working branch"
+    );
+    git(&repo, &["checkout", "-q", "lead-work"]);
+    assert_eq!(
+        ops::checkout_branch(&repo, Some("trunk")),
+        on_default("lead-work")
+    );
+    git(&repo, &["config", "init.defaultBranch", "absent"]);
+    assert_eq!(
+        ops::checkout_branch(&repo, Some("trunk")),
+        on_working("lead-work")
+    );
     let _ = std::fs::remove_dir_all(home);
 }
 

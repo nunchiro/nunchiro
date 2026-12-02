@@ -34,23 +34,6 @@ impl Ledger {
         self.change(|s| Ok(((), s.hosted.insert(place.to_path_buf()))))
     }
 
-    /// The branch the checkout of `place` was on at the user's first rule for it (`remember_branch`); `None` when
-    /// none was remembered, or the ledger does not read (the default branch is then in doubt, which keeps the card).
-    pub fn home_branch(&self, place: &Path) -> Option<String> {
-        self.read().ok()?.branches.get(place).cloned()
-    }
-
-    /// The user set a rule for `place` while its checkout was on `branch`: remembered once, never replaced.
-    pub fn remember_branch(&self, place: &Path, branch: &str) -> Result<(), String> {
-        self.change(|s| {
-            let new = !s.branches.contains_key(place);
-            if new {
-                s.branches.insert(place.to_path_buf(), branch.to_string());
-            }
-            Ok(((), new))
-        })
-    }
-
     /// The session that coordinates `place`, when the user named one.
     pub fn coordinator(&self, place: &Path) -> Option<String> {
         self.place(place).coordinator
@@ -151,9 +134,7 @@ impl Ledger {
                 .map(|t| t.place.clone())
                 .ok_or_else(|| format!("no open task {id}"))?;
             let rules = s.places.get(&place).cloned().unwrap_or_default();
-            if (rules.ask_main, rules.ask_merge, &rules.judge)
-                != (given.ask_main, given.ask_merge, &given.judge)
-            {
+            if merge_rules(&rules) != merge_rules(given) {
                 return Err("the user's merge rules changed while this was decided: nothing was merged; ask again".into());
             }
             let t = s
@@ -211,19 +192,27 @@ impl Ledger {
     }
 }
 
-/// "Task work: ask me", "Into main: ask me" or the judge changed: a no-card yes the old rules gave (`MergeOk.into`)
-/// goes from the place's open tasks, so the next ask follows the rules in force. A yes the user gave on a card stays.
+/// The rules a no-card yes rests on.
+fn merge_rules(p: &Place) -> (bool, bool, &Option<String>, &Option<String>) {
+    (p.ask_main, p.ask_merge, &p.judge, &p.default_branch)
+}
+
+/// "Task work: ask me", "Into main: ask me", the judge or the default branch changed: a no-card yes the old rules gave
+/// (`MergeOk.into`) goes from the place's open tasks, so the next ask follows the rules in force. A yes the user gave
+/// on a card stays.
 pub(super) fn merge_rules_changed(s: &mut Stored, place: &Path, was: &Place, now: &Place) {
     // A changed or cleared judge is another check than the one a no-card yes passed: such a yes goes too.
-    if was.ask_main == now.ask_main && was.ask_merge == now.ask_merge && was.judge == now.judge {
+    if merge_rules(was) == merge_rules(now) {
         return;
     }
-    for t in s
-        .tasks
-        .iter_mut()
-        .filter(|t| t.place == place && t.closed.is_none())
-    {
-        if t.merge.as_ref().is_some_and(|m| m.into.is_some()) {
+    for t in s.tasks.iter_mut().filter(|t| t.place == place) {
+        // A branch the user now names the default one may have had yeses as a working branch, with no judge behind
+        // them: they no longer make anything reviewed work there.
+        if was.default_branch != now.default_branch {
+            t.granted_into
+                .retain(|(_, into)| now.default_branch.as_ref() != Some(into));
+        }
+        if t.closed.is_none() && t.merge.as_ref().is_some_and(|m| m.into.is_some()) {
             t.merge = None;
         }
     }

@@ -7426,6 +7426,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "default_branch": {
+          "description": "The project's default branch as the user named it (`task default-branch <name>`), the user's alone: nothing git\nsays sets or replaces it. Absent: every branch counts as the default one (`checkout::checkout_branch`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "direction": {
           "anyOf": [
             {

@@ -1023,14 +1023,20 @@ its room. With it set, a session of that place may start sessions on that accoun
 ### `nunchiro task merge-ask on|off`
 `nunchiro task merge-ask on|off --project DIR` (off by default) is the owner's "Task work: ask me": a merge card before
 task work merges into the coordinator's working branch. Off, `nunchiro task ask-merge <id>` on approved, committed work
-raises no card while the project's checkout is on a named branch that is not the default one: it tells the coordinator
-to merge exactly the reviewed commit there. The default branch is origin's (`origin/HEAD`); with none, the branch the
-checkout was on when the owner first set a rule for the place (the core remembers it in its own home), else git's
-`init.defaultBranch`, each only while a branch of that name exists. `main` and `master` always count as default. When
-nothing names it, whatever is checked out counts as the default branch, so "Into main: ask me" decides. A detached HEAD always asks. A session is
-refused; the coordinator hears the change in its room. Changing this rule, "Into main: ask me" or the judge clears every no-card
+raises no card while the project's checkout is on a named branch that is not the default one (`task default-branch`,
+below): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
+refused; the coordinator hears the change in its room. Changing this rule, "Into main: ask me", the judge or the default
+branch clears every no-card
 yes the old rules gave on the place's open tasks (a yes on a card stays), and a stored no-card yes is said again only
 while the rules in force still give that route (the checkout may be on another branch since).
+
+### `nunchiro task default-branch <name>|""`
+`nunchiro task default-branch <name> --project DIR` names the project's default branch. It is the owner's alone: a session
+asking it is refused. The name must be a local branch; `""` names none. The core keeps it in its own home. Until it is
+named, and while no local branch has that name, every checked-out branch counts as the default one, so "Into main: ask
+me" decides. Named, another branch is a working branch ("Task work: ask me") unless it is `main`, `master`, origin's
+default (`origin/HEAD`) or a value of git's `init.defaultBranch`: what git says can only add a branch that counts as
+the default one, never take the named one's place. A tag never counts as a branch.
 
 ### `nunchiro task main-ask on|off | coordinator <session id>|""`
 ### The place's rules (Settings > Team > How this place works)

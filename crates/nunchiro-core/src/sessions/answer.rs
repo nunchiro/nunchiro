@@ -416,9 +416,9 @@ impl Sessions {
                         *p = crate::playbook::approved(p, &text)?;
                         Ok(())
                     })?;
-                    // The user's rules were set, as by any rule command: the core looks at the checkout now and
-                    // remembers a remote on a host and its branch (this file can turn "Into main: ask me" off).
-                    crate::ledger::owner_saw(&ledger, place);
+                    // The user's rules were set, as by any rule command: the core looks at the remotes now and
+                    // remembers one on a host (this file can turn "Into main: ask me" off).
+                    crate::ledger::seen_remotes(&ledger, place);
                     applied
                 } else {
                     ledger.place(place)

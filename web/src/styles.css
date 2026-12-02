@@ -38,7 +38,7 @@ progress {
   vertical-align: middle;
   border-radius: var(--r-4);
   background: var(--raised);
-  box-shadow: inset 0 0 0 1.5px var(--faint);
+  box-shadow: var(--ring-check);
   cursor: pointer;
 }
 :where(input[type='radio']:not([class])) {
@@ -64,7 +64,7 @@ progress {
 }
 :where(input[type='radio']:not([class])):where(:checked) {
   background: var(--panel);
-  box-shadow: inset 0 0 0 5px var(--text);
+  box-shadow: var(--ring-radio-on);
 }
 :where(input[type='checkbox']:not([class]), input[type='radio']:not([class])):where(:disabled) {
   opacity: 0.4;
@@ -79,7 +79,7 @@ progress {
   /* Design book, fields: a --tint-1 box with the --line hairline drawn inside (fields keep their line), radius 7. The
      1 px border stays clear so a refused value can still draw it red. */
   border: 1px solid transparent;
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: var(--ring-line);
   border-radius: var(--field-r);
   background: var(--tint-1);
   color: var(--text);
@@ -1060,7 +1060,7 @@ button:disabled {
 }
 .btn:active:not(:disabled, [aria-disabled='true']) {
   background: var(--tint-3);
-  box-shadow: inset 0 0 0 40px var(--tint-1);
+  box-shadow: var(--shadow-press);
 }
 .btn.p {
   background: var(--primary);
@@ -1105,7 +1105,7 @@ button:disabled {
   border: 0;
   background: none;
   color: inherit;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
+  box-shadow: var(--ring-current);
 }
 /* fid-66 */
 .palette {

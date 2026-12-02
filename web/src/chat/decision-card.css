@@ -206,7 +206,7 @@
   text-overflow: ellipsis;
 }
 .deccard.docked .dc-what {
-  font-size: 13.5px; /* the book's card question (index.html .n-card .q) */
+  font-size: var(--fs-135); /* the book's card question (index.html .n-card .q) */
   font-weight: 500;
 }
 .deccard.docked .dc-why {
@@ -272,7 +272,7 @@
   margin-left: 6px;
   padding: 0 4px;
   border-radius: var(--kbd-r);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
+  box-shadow: var(--ring-current);
   font: 500 var(--fs-kbd) / 1 var(--font-ui);
   font-variant-numeric: tabular-nums;
   color: inherit;

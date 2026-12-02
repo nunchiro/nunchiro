@@ -71,6 +71,46 @@ test('tokens_match_mockup: the default theme computes the design book values, li
   }
 });
 
+test('rule_values_read_tokens: the last rule-file literals (radius 5, 13.5px, the toast edge, the key ring, the done ring, the field line and the one-use rings) compute as written, light and dark', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'a');
+  await openWindow(app);
+  // [markup, selector of the element, property, the value as it was written in the rule]
+  const CASES: [string, string, string, string][] = [
+    ['<div class="tabw"><span class="x"></span></div>', '.tabw > .x', 'border-top-left-radius', '5px'],
+    ['<div class="deccard docked"><div class="dc-what"></div></div>', '.dc-what', 'font-size', '13.5px'],
+    ['<div class="toast"></div>', '.toast', 'box-shadow', 'var(--shadow-float), 0 0 0 0.5px color-mix(in srgb, var(--text) 12%, transparent)'],
+    ['<button class="btn" style="color: rgb(200, 40, 40)"><span class="kbd"></span></button>', '.btn .kbd', 'box-shadow', 'inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent)'],
+    ['<span class="sdot" data-dot="done"></span>', '.sdot', 'box-shadow', 'inset 0 0 0 1.5px var(--light-done)'],
+    ['<div class="field-box"></div>', '.field-box', 'box-shadow', 'inset 0 0 0 1px var(--line)'],
+    ['<input type="checkbox">', 'input[type=checkbox]', 'box-shadow', 'inset 0 0 0 1.5px var(--faint)'],
+    ['<input type="radio" checked>', 'input[type=radio]', 'box-shadow', 'inset 0 0 0 5px var(--text)'],
+    ['<div class="tdir-line"></div>', '.tdir-line', 'box-shadow', '0 0 0 1px var(--tint-2)'],
+    ['<div class="face" data-you=""></div>', '.face', 'box-shadow', '0 0 14px 2px color-mix(in srgb, var(--you-glow) 45%, transparent)'],
+  ];
+  for (const scheme of ['light', 'dark'] as const) {
+    await app.emulateMedia({ colorScheme: scheme });
+    await expect(app.locator('html')).toHaveAttribute('data-theme', scheme);
+    const got = await app.evaluate((cases) =>
+      cases.map(([html, sel, prop, written]) => {
+        const host = document.createElement('div');
+        host.innerHTML = html;
+        document.body.append(host);
+        const el = host.querySelector(sel) as HTMLElement;
+        // The same element with the old literal inline: equal computed values mean the token holds exactly that value.
+        const twin = el.cloneNode() as HTMLElement;
+        el.after(twin);
+        twin.style.setProperty(prop, written);
+        const r = [sel, getComputedStyle(el).getPropertyValue(prop), getComputedStyle(twin).getPropertyValue(prop)];
+        host.remove();
+        return r;
+      }), CASES);
+    for (const [sel, rule, written] of got) {
+      expect(rule, `${scheme} ${sel}`).not.toBe('none');
+      expect(rule, `${scheme} ${sel}`).toBe(written);
+    }
+  }
+});
+
 plain('tokens_cited: every custom property in tokens.css names its ko/ mockup source or says derived:', () => {
   const lines = read('tokens.css').split('\n').filter((l) => /^\s*--[\w-]+\s*:/.test(l));
   expect(lines.length).toBeGreaterThan(40);

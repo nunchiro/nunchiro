@@ -143,6 +143,18 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
         }
         p.seats = v;
     }
+    // The two free-text rules: the card shows them and the yes stores them, and anything that can write the file wrote
+    // them, so they pass the check of every agent-written card text. Checked here, for the card (`edited`) and for
+    // the yes (`approved`) alike. A value already in force is the user's own (Settings checks its own typing) and
+    // nothing new is stored for it, so the file written from the rules in force always reads.
+    let new_judge = p.judge.as_ref().filter(|_| p.judge != current.judge);
+    let new_paths = p
+        .review_paths
+        .iter()
+        .filter(|path| !current.review_paths.contains(path));
+    for text in new_judge.into_iter().chain(new_paths) {
+        crate::sessions::schedules::shown_as_stored(text)?;
+    }
     Ok(p)
 }
 

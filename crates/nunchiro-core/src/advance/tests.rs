@@ -98,6 +98,36 @@ fn a_finished_report_is_no_stall() {
     assert!(!reported(&later));
     let _ = std::fs::remove_dir_all(dir);
 }
+/// A Builder told only "a STATUS line" wrote a heading first and `STATUS: DONE` (a bot trial lost 21 minutes): the
+/// common forms read as done; a report that says the work is not done starts no review.
+#[test]
+fn a_done_report_reads_in_its_common_forms_and_a_not_done_one_never() {
+    let dir = home("forms");
+    let f = Facts {
+        cwd: dir.clone(),
+        ..live(NOW - 30 * MIN, false)
+    };
+    for done in [
+        "# REPORT: t16 rename\n\nSTATUS: DONE\nROUND: 1\n",
+        "**Status:** done\n",
+        "\n\n**STATUS: Done**\n",
+        "`STATUS: done`\n",
+        "# Report\n## Task t16\nstatus: done, commit 5122ed9\n",
+    ] {
+        std::fs::write(dir.join("REPORT.md"), done).unwrap();
+        assert!(reported(&f), "{done:?}");
+    }
+    for not in [
+        "STATUS: blocked\n",
+        "**STATUS:** not done\n",
+        "# Report\nThe work is done.\nSTATUS: done\n",
+        "Done.\n",
+    ] {
+        std::fs::write(dir.join("REPORT.md"), not).unwrap();
+        assert!(!reported(&f), "{not:?}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
 #[test]
 fn a_seat_marked_working_but_silent_twenty_five_minutes_is_stalled() {
     assert!(

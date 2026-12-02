@@ -83,3 +83,67 @@ fn an_agent_cannot_run_now() {
         "go"
     );
 }
+
+/// A Shell seat's pid is the user's own shell: a job it stopped (Ctrl-Z, kill -STOP) is a stopped child while the
+/// shell still takes input. Such a seat is never stuck, and a send to it is delivered.
+#[test]
+fn a_shell_seat_with_a_stopped_job_is_not_stuck_and_takes_its_send() {
+    let home = scratch("shell-stopped-job");
+    let mut core = Sessions::open(&home).unwrap();
+    let mut launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Shell,
+            project: home.clone(),
+            worktree: false,
+            label: String::new(),
+            args: ["/bin/sh", "-c", "sleep 61 & kill -STOP $!; exec cat"]
+                .map(String::from)
+                .to_vec(),
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .prepare()
+        .unwrap();
+    let id = core.start(&launch).unwrap().id;
+    launch.committed = true;
+    let pid = core.entries[&id].pty.as_ref().unwrap().pid();
+    let signal_kids = |pid: u32, sig: libc::c_int| {
+        let mut kids = [0 as libc::pid_t; 4];
+        let size = std::mem::size_of_val(&kids) as libc::c_int;
+        let n = unsafe { libc::proc_listchildpids(pid as i32, kids.as_mut_ptr().cast(), size) };
+        for &k in kids.iter().take(n.max(0) as usize).filter(|&&k| k > 0) {
+            unsafe { libc::kill(k, sig) };
+        }
+    };
+    // Ends the stopped job also when an assert fails.
+    struct End<F: Fn(u32, libc::c_int)>(u32, F);
+    impl<F: Fn(u32, libc::c_int)> Drop for End<F> {
+        fn drop(&mut self) {
+            (self.1)(self.0, libc::SIGKILL);
+        }
+    }
+    let _end = End(pid, signal_kids);
+    // Darwin can drop a SIGSTOP that reaches a child just after its exec (holder/stopped_tests.rs): sent again.
+    wait_for("the job is stopped", &mut || {
+        signal_kids(pid, libc::SIGSTOP);
+        crate::peer::stopped(pid)
+    });
+    assert!(
+        !core.seat_stuck(&id),
+        "a Shell seat with a stopped job read as stuck"
+    );
+    core.prompt_as_user(&id, "echo hi".into()).unwrap();
+    wait_for("the send reaches the shell", &mut || {
+        screen_of(&core, &id).contains("echo hi")
+    });
+    let queued = core.entries[&id]
+        .meta
+        .send_queue
+        .iter()
+        .any(|q| q.status == "queued");
+    assert!(!queued, "the send stayed queued");
+    drop(_end);
+    end(core, launch);
+}

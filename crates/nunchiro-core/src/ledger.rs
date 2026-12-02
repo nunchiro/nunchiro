@@ -17,6 +17,7 @@ mod coordinate;
 pub mod goal;
 mod ops;
 pub(crate) mod record;
+mod remotes; // what a project's git remotes mean for the no-card route into main
 pub(crate) use ops::under;
 mod defaults;
 mod staff; // a place's defaults and their serde helpers
@@ -456,8 +457,9 @@ pub struct Place {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ask_merge: bool,
     /// The user's "Into main: ask me" (`task main-ask on|off`), on by default: every merge into the default branch
-    /// waits for the user's card. Off: it merges after the review passes, through a pull request where the repository
-    /// has a remote, never by a direct push (`ops::merge_route`).
+    /// waits for the user's card. Off: it merges after the review and the judge pass (no judge: the card stays),
+    /// through a pull request where the repository has a remote on a host, never by a direct push, and locally where
+    /// it has none or only a folder on this Mac (`ops::route_here`).
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub ask_main: bool,
     /// The session that coordinates this place (`task coordinator <session>`), the user's choice alone. Absent: the
@@ -532,6 +534,10 @@ struct Stored {
     tasks: Vec<Task>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     places: std::collections::BTreeMap<PathBuf, Place>,
+    /// The places the core has seen with a remote on a host (`Ledger::see_host`). The core's own memory, in its home:
+    /// never read from the repository, and no request clears it. Such a place never merges locally by the rules again.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    hosted: std::collections::BTreeSet<PathBuf>,
 }
 
 /// A task as a reader gets it: the record, and what the core worked out now.
@@ -637,6 +643,7 @@ impl Ledger {
                     next: 1,
                     tasks: vec![],
                     places: Default::default(),
+                    hosted: Default::default(),
                 });
             }
             Err(e) => return Err(format!("ledger.json: {e}")),
@@ -1727,7 +1734,7 @@ pub(crate) fn views(
             t.closed.is_none()
                 && t.worktrees.iter().any(|w| {
                     crate::sessions::report_status(w, since)
-                        .is_some_and(|s| s.starts_with("STATUS: done"))
+                        .is_some_and(|s| crate::sessions::says_done(&s))
                 })
         })
         .collect();

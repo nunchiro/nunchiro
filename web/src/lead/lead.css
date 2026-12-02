@@ -840,6 +840,7 @@ button.lead-go {
 .rc-words p {
   margin: 2px 0;
   color: var(--muted);
+  overflow-wrap: anywhere; /* a job of one long token wraps inside the card */
 }
 .rc-pills {
   display: flex;

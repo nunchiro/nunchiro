@@ -46,6 +46,7 @@ impl Sessions {
             account_tab: false,
             owner: false,
             owner_terminal: false,
+            machine: None,
             home_lock,
             home_mode: None,
             no_mcp,

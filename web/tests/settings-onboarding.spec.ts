@@ -276,7 +276,7 @@ test('default_agent_setting_picks_new_session_agent: no default keeps today, a d
   // Ticket 391: the default is picked on Providers > Default agent (onboarding no longer writes it).
   await app.keyboard.press('Meta+Comma');
   await goPage(app, 'Providers');
-  await app.getByRole('combobox', { name: 'Default agent' }).selectOption('claude');
+  await app.getByRole('radiogroup', { name: 'Default agent' }).getByRole('radio', { name: 'Claude', exact: true }).click();
   await closeSettings(app);
   await app.locator('.tadd').click();
   await expect(firstRow(app)).toContainText('Claude');

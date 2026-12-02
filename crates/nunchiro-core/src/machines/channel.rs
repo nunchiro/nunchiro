@@ -80,6 +80,10 @@ const HELLO_WAIT: Duration = Duration::from_secs(10);
 const BACKOFF_SECS: [u64; 6] = [1, 2, 4, 8, 16, 30];
 /// An idle channel's longest wait between stop, retry and hello checks; relay output ends it at once.
 const IDLE_WAIT: Duration = Duration::from_millis(250);
+// The waits of `stream` on this thread that ran their whole `IDLE_WAIT`: a test counts them where it once bounded
+// the time (`stream_reads_a_large_push_without_sleeping_per_buffer`).
+#[cfg(test)]
+thread_local!(static TIMED_WAITS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -547,13 +551,21 @@ fn stream(
             // The timeout only bounds how late the stop and hello checks above run (it was 20 ms: 50 wakes a second
             // for an idle machine).
             let err_fd = if err_open { err.as_raw_fd() } else { -1 };
-            let mut fds = [out.as_raw_fd(), err_fd].map(|fd| libc::pollfd {
-                fd,
-                events: libc::POLLIN,
-                revents: 0,
-            });
-            unsafe { libc::poll(fds.as_mut_ptr(), 2, IDLE_WAIT.as_millis() as i32) };
+            wait_readable([out.as_raw_fd(), err_fd]);
         }
+    }
+}
+/// Returns when one of `fds` is readable (a negative one is skipped), or after `IDLE_WAIT`.
+fn wait_readable(fds: [std::os::fd::RawFd; 2]) {
+    let mut fds = fds.map(|fd| libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    });
+    let _ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, IDLE_WAIT.as_millis() as i32) };
+    #[cfg(test)]
+    if _ready == 0 {
+        TIMED_WAITS.set(TIMED_WAITS.get() + 1);
     }
 }
 #[derive(Deserialize)]
@@ -806,8 +818,9 @@ mod tests {
             retry: Arc::default(),
         };
         let started = Instant::now();
+        TIMED_WAITS.set(0);
         let end = stream(&mut child, &registry, "box", &stop, &mut 0, &mut false);
-        let took = started.elapsed();
+        let (took, timed) = (started.elapsed(), TIMED_WAITS.get());
         unsafe {
             libc::killpg(child.id() as i32, libc::SIGKILL);
         }
@@ -817,7 +830,14 @@ mod tests {
             matches!(&end, End::Lost(e) if e.contains("over 8 MiB")),
             "the oversize line drops the master"
         );
-        // ~0.1 s when reads wait on readiness; ~10 s with a sleep per buffer.
-        assert!(took < Duration::from_secs(4), "8 MiB took {took:?}");
+        // Counted, not timed (on a busy machine the same read took 4.2 s of a 4 s bound): a wait that ran its whole
+        // time, although the relay had more to send, is what a sleep per buffer is. 8 MiB needs at least 128 reads of
+        // the 64 KiB buffer, so a sleep per buffer gives 128 timed waits or more; waiting on readiness gives one only
+        // when the relay itself was silent for the whole `IDLE_WAIT` (its start on a busy machine).
+        eprintln!("8 MiB took {took:?} with {timed} timed waits");
+        assert!(
+            timed < 32,
+            "{timed} waits ran their whole time while 8 MiB arrived"
+        );
     }
 }

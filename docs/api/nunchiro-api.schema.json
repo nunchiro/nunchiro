@@ -1211,6 +1211,10 @@
         "stale": {
           "type": "boolean"
         },
+        "stuck": {
+          "description": "Ticket 1191: the agent process makes no progress (it is stopped), so the seat reads stuck, not idle. Set per\nsnapshot from `Sessions::seat_stuck`, never stored; left out while false.",
+          "type": "boolean"
+        },
         "waiting": {
           "type": "boolean"
         },
@@ -2932,6 +2936,10 @@
     },
     "Details": {
       "properties": {
+        "access": {
+          "$ref": "#/$defs/MachineAccess",
+          "default": "approval-required"
+        },
         "channel": {
           "anyOf": [
             {
@@ -2976,6 +2984,13 @@
             "integer",
             "null"
           ]
+        },
+        "projects": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
         },
         "saved": {
           "$ref": "#/$defs/Saved",
@@ -5539,8 +5554,22 @@
       ],
       "type": "object"
     },
+    "MachineAccess": {
+      "description": "The highest permission a session this Mac starts on a paired machine may run with (T3 Code's access words). A\nceiling: below `FullAccess` the core caps that Mac's own stored choice and never passes a skip or bypass flag.",
+      "enum": [
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access"
+      ],
+      "type": "string"
+    },
     "MachinesStatus": {
       "properties": {
+        "access": {
+          "$ref": "#/$defs/MachineAccess",
+          "default": "approval-required"
+        },
         "channel": {
           "anyOf": [
             {
@@ -5559,6 +5588,13 @@
         },
         "machine": {
           "type": "string"
+        },
+        "projects": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
         },
         "status": {
           "type": "string"
@@ -6397,7 +6433,7 @@
           "type": "object"
         },
         {
-          "description": "Ticket 990 slice h: a lead asks to merge a task whose review passed at `revision`. The card shows the task and\nthe lessons its seats proposed (`learned`, at most two); the user keeps a lesson as a note with its own\nrequest (`note keep`) before the yes.",
+          "description": "Ticket 990 slice h: a lead asks to merge a task whose review passed at `revision`. The card shows the task and\nthe lessons its seats proposed (`learned`, at most two); the user keeps a lesson as a note with its own\nrequest (`note keep`) before the yes. `reason`: \"Into main: ask me\" is off, yet the card is asked, and the card\nsays why: `no_judge` (the place has no judge) or `host_gone` (the project had a remote on a host, and that\nremote is gone or is a folder now).",
           "properties": {
             "learned": {
               "default": [],
@@ -6408,6 +6444,12 @@
             },
             "place": {
               "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "revision": {
               "type": "string"
@@ -7318,7 +7360,7 @@
           ]
         },
         "ask_main": {
-          "description": "The user's \"Into main: ask me\" (`task main-ask on|off`), on by default: every merge into the default branch\nwaits for the user's card. Off: it merges after the review passes, through a pull request where the repository\nhas a remote, never by a direct push (`ops::merge_route`).",
+          "description": "The user's \"Into main: ask me\" (`task main-ask on|off`), on by default: every merge into the default branch\nwaits for the user's card. Off: it merges after the review and the judge pass (no judge: the card stays),\nthrough a pull request where the repository has a remote on a host, never by a direct push, and locally where\nit has none or only a folder on this Mac (`ops::route_here`).",
           "type": "boolean"
         },
         "ask_merge": {
@@ -11640,6 +11682,67 @@
           "required": [
             "op",
             "alias"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The owner's access ceiling and project folders for a listed machine; an omitted field keeps its value and\n`projects` replaces the map whole. Applies from the machine's next start.",
+          "properties": {
+            "access": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MachineAccess"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "alias": {
+              "type": "string"
+            },
+            "op": {
+              "const": "machine_set",
+              "type": "string"
+            },
+            "projects": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "alias"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Made by this core only (`remote_authorize`): the owner's start on another machine with that machine's access,\nwhich the other Mac's core enforces. An older core fails to read it, so a start never goes there uncapped.",
+          "properties": {
+            "access": {
+              "$ref": "#/$defs/MachineAccess"
+            },
+            "op": {
+              "const": "machine_start",
+              "type": "string"
+            },
+            "start": {
+              "$ref": "#/$defs/Request"
+            }
+          },
+          "required": [
+            "op",
+            "access",
+            "start"
           ],
           "type": "object",
           "x-stability": "window"

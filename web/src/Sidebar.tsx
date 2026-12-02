@@ -28,7 +28,7 @@ import { openNotes, useProjectNotes } from './projectnotes/projectNotes'; // lea
 import { DocIcon } from './projectnotes/NotesView';
 import { shortAge } from './stateDot';
 import type { CoreClient } from './api';
-import { askAddProject, askNew } from './NewSession'; // v1a-59
+import { askAddProject, askNew, type QuickKind } from './NewSession'; // v1a-59
 import { useFeatureSetting } from './settings/useFeatureSetting';
 import { DEFAULT_AGENT } from './settings/onboarding/state';
 import { leadAgent } from './settings/agents/newDefaults';
@@ -93,14 +93,15 @@ interface Props {
   /** V2-CF4: the core client, for the session's sub-agent rows. Absent, none are shown. */
   core?: CoreClient;
   /** Ticket 1130 C1: the project row's "+" starts this agent in that folder at once. Absent, "+" opens New tab. */
-  onStartIn?: (project: string, kind: 'claude' | 'codex') => void;
+  onStartIn?: (project: string, kind: QuickKind) => void;
 }
 
 
 export function Tree(p: Props) {
   const t = p.t ?? enT;
   const [defaultAgent] = useFeatureSetting(DEFAULT_AGENT);
-  const quickKind = leadAgent(defaultAgent, p.sessions) as 'claude' | 'codex' | undefined;
+  const lead = leadAgent(defaultAgent, p.sessions);
+  const quickKind: QuickKind | undefined = lead === 'terminal' ? 'shell' : lead === 'claude' || lead === 'codex' || lead?.startsWith('acp:') ? (lead as QuickKind) : undefined;
   const [toolError, setToolError] = useState('');
   // V2-CF4: one read per running session, window only; a shell or a silent ACP agent contributes none. `now` is that
   // read's own clock, so a child's "working 1m" moves with it and not on a timer of its own.
@@ -713,7 +714,7 @@ export function Tree(p: Props) {
               const more = units.slice(2).reduce((n, u) => n + ('line' in u ? u.line.items.length : linesOf(u.r.w).reduce((m, l) => m + l.items.length, pillN(u.r))), 0);
               const remote = all.find((x) => x.machine)?.machine;
               const plusKind = !remote && p.onStartIn ? quickKind : undefined;
-              const plusName = plusKind ? t('firstUse.rowPlus', { agent: plusKind === 'codex' ? 'Codex' : 'Claude', name: g.name }) : t('tree.newSession', { name: g.name });
+              const plusName = plusKind === 'claude' || plusKind === 'codex' ? t('firstUse.rowPlus', { agent: plusKind === 'codex' ? 'Codex' : 'Claude', name: g.name }) : t('tree.newSession', { name: g.name });
               const open = (sessions: Session[]) => (sessions.find((s) => status(s) === 'waiting') ?? sessions.find((s) => status(s) === 'failed') ?? sessions.find((s) => status(s) === 'working') ?? sessions.find((s) => agentState(s) === 'running') ?? sessions[0])?.id;
               return (
                 <div key={g.project} className="grp" data-urgency={g.urgency} data-project={g.name} role="group" aria-label={t('tree.projectLabel', { name: g.name, urgency: t(`mw.status.${g.urgency}`) })}>

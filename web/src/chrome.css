@@ -63,7 +63,7 @@
   display: grid;
   place-items: center;
   padding: 0;
-  border-radius: 5px; /* design book (tabs): close 18 square, radius 5, x 12 */
+  border-radius: var(--r-5); /* design book (tabs): close 18 square, radius 5, x 12 */
   color: var(--muted);
   visibility: hidden; /* room kept: a hovered or focused tab never changes width */
 }
@@ -946,7 +946,7 @@ html[data-resizing] * {
   padding: 5px 12px;
   border-radius: var(--r-6);
   background: var(--panel);
-  box-shadow: 0 0 0 1px var(--tint-2);
+  box-shadow: var(--ring-tint);
   color: var(--muted);
   font-size: var(--fs-12);
   pointer-events: none;

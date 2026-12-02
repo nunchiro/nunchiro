@@ -40,7 +40,7 @@ export type OwnerAsk =
   // Needs 225: an agent's ask to use one Codex reset ticket; `folder` null is "Your own". Allow or Deny, window only.
   | { type: 'codex_reset'; folder: string | null; account: string; reason: string }
   // Ticket 990 slice h: a lead asks to merge a reviewed task; `learned` (at most two) may each be kept as a note first.
-  | { type: 'merge'; task: string; title: string; place: string; revision: string; learned?: Lesson[] }
+  | { type: 'merge'; task: string; title: string; place: string; revision: string; learned?: Lesson[]; reason?: string }
   // A bot offers the user a new bot; `place` is where it was offered.
   | { type: 'bot'; name: string; job: string; why: string; from: string; place: string }
   /** A project lead's proposed trigger (the core's `OwnerAsk::Trigger`): only the yes adds it, asking first. */
@@ -125,6 +125,8 @@ export interface Attention {
   asking?: boolean;
   /** v19-Q9-cx: the agent does not read its terminal; the last write to it was refused (pty.rs `input_blocked`). */
   input_blocked?: boolean;
+  /** Ticket 1191: the agent process makes no progress (it is stopped), so the seat is stuck, not idle (sessions/seats.rs `seat_stuck`). */
+  stuck?: boolean;
   /** Its `Bash` call waits for the Mac (governor.rs): its place in line, 1 next. Absent while it does not wait. */
   mac_wait?: number;
 }
@@ -285,7 +287,7 @@ export const agentState = (s: Session): SessionState => (s.agent_ended && s.stat
 
 /** Look 1117 v5 (C S3-6): the word for a session's state. A resumable one reads "Resumable" everywhere (tree, header, tab,
  *  status bar), not "done". */
-export const statusKey = (s: Session): Key => (blockedInput(s) ? 'mw.status.inputBlocked' : s.state === 'resumable' && status(s) === 'done' ? 'mw.status.resumable' : (`mw.status.${shownStatus(s)}` as Key));
+export const statusKey = (s: Session): Key => (stuckAgent(s) ? 'mw.status.stuck' : blockedInput(s) ? 'mw.status.inputBlocked' : s.state === 'resumable' && status(s) === 'done' ? 'mw.status.resumable' : (`mw.status.${shownStatus(s)}` as Key));
 
 /** Look 1117 v12 B N11-S2-3: the state as the tab, the tree and the status bar show it: a turn blocked in `agent ask --wait`
  *  reads "waiting for an answer". Only shown: what acts on a running turn (the composer, Stop, alerts) keeps `status`. */
@@ -303,6 +305,8 @@ export function withResumed(byId: Map<string, Session>, sessions: Session[]) {
 
 /** v19-Q9-cx: a live session whose terminal refused the last write reads as broken, "not reading input", not idle. */
 export const blockedInput = (s: Session) => !!s.attention.input_blocked && agentState(s) === 'running';
+/** Ticket 1191: a live session whose agent process makes no progress reads as broken, "stuck", not idle. */
+export const stuckAgent = (s: Session) => !!s.attention.stuck && agentState(s) === 'running';
 
 export function status(s: Session): Status {
   // v1a-08: a stale flag is a queue item too, but it reads as stale, not waiting; a background note (N12-S2-4) as working.
@@ -311,7 +315,7 @@ export function status(s: Session): Status {
   // A failed handoff check waits for the user's pick (lead/Turnover.tsx): the row reads "needs you".
   if (s.turnover?.state === 'failed' && agentState(s) === 'running') return 'waiting';
   if (s.limit) return 'limited'; // ticket 372: the core sends it for a live session while its screen shows the limit
-  if (s.state === 'failed' || s.attention.failed || s.problem || blockedInput(s)) return 'failed'; // V2-5b: a card is a failure
+  if (s.state === 'failed' || s.attention.failed || s.problem || blockedInput(s) || stuckAgent(s)) return 'failed'; // V2-5b: a card is a failure
   if (agentState(s) !== 'running') return 'done';
   if (s.attention.stale) return 'stale';
   if (s.attention.working) return 'working';

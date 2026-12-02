@@ -18,6 +18,9 @@ async function setMinutes(app: Page, value: string) {
   await field.fill(value);
   await field.press('Enter');
 }
+// The core writes board.toml before its reply reaches the window; the next save needs that reply's revision (or it is
+// refused as stale), and the reply resets the field to the saved value. The hint shows the reply has landed.
+const landed = (app: Page, n: number) => expect(app.locator('.board .bstrip .bhint')).toHaveText(`New cards land in To do · stale after ${n} min`);
 
 test('board_settings_stale_and_nudge: threshold 5 and nudge off land in board.toml [settings] and come back from the core', async ({ app, core }) => {
   const panel = await panelOf(app, core);
@@ -26,6 +29,7 @@ test('board_settings_stale_and_nudge: threshold 5 and nudge off land in board.to
   await expect(nudge).toBeChecked();
   await setMinutes(app, '5');
   await expect.poll(() => (fs.existsSync(toml(core)) ? fs.readFileSync(toml(core), 'utf8') : '')).toContain('[settings]\nstale_minutes = 5\nturn_end_nudge = true\n');
+  await landed(app, 5);
   await nudge.click();
   await expect.poll(() => fs.readFileSync(toml(core), 'utf8')).toContain('[settings]\nstale_minutes = 5\nturn_end_nudge = false\n');
   await expect(app.locator('.board .bstrip .bhint')).toHaveText('New cards land in To do · stale after 5 min');
@@ -40,6 +44,7 @@ test('board_settings_stale_and_nudge edge: 0, 1441 and a non-number are refused 
   const panel = await panelOf(app, core);
   await setMinutes(app, '12');
   await expect.poll(() => (fs.existsSync(toml(core)) ? fs.readFileSync(toml(core), 'utf8') : '')).toContain('stale_minutes = 12\n');
+  await landed(app, 12);
   const saved = fs.readFileSync(toml(core), 'utf8');
   for (const bad of ['0', '1441', 'ten', '5.5']) {
     await setMinutes(app, bad);
@@ -57,6 +62,7 @@ test('board_settings_stale_and_nudge edge: a stale revision (another window save
   await panelOf(app, core);
   await setMinutes(app, '20');
   await expect.poll(() => (fs.existsSync(toml(core)) ? fs.readFileSync(toml(core), 'utf8') : '')).toContain('stale_minutes = 20');
+  await landed(app, 20);
   const other = await app.context().newPage();
   await other.addInitScript((boot) => (window.__NUNCHIRO__ = boot), core.boot());
   await openWindow(other, {}, core);

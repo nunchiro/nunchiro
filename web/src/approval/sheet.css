@@ -105,7 +105,7 @@
   height: 10px;
   border-radius: 50%;
   background: var(--raised);
-  box-shadow: 0 0 0 1px var(--g4);
+  box-shadow: var(--ring-knob);
 }
 .ps-switch i.on {
   background: var(--ink);

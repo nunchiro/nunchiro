@@ -1,6 +1,6 @@
 // V2.5-15 (ticket 154, needs 139): the project row's icon, "Open in editor" and "Set icon", and the new-project wizard.
 import { PLAIN } from '../plainText';
-import { useEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 import type { CloneState, CoreClient } from '../api';
 import { Icon, type IconName } from '../icons/Icon';
 import { pickFolder } from '../pickFolder';
@@ -74,12 +74,17 @@ export async function pickIcon(core: CoreClient, project: string, f: File | unde
 /** Two hover buttons on the project row. Errors go to `onError` (the tree's alert line). */
 export function ProjectTools({ core, project, name, onError, t = enT }: { core: CoreClient; project: string; name: string; onError: (m: string) => void; t?: T }) {
   const file = useRef<HTMLInputElement>(null);
-  const pick = (f: File | undefined) => pickIcon(core, project, f, onError, t);
+  const pick = useRef((_f: File | undefined) => {});
+  pick.current = (f) => void pickIcon(core, project, f, onError, t);
+  const label = t('projects.icon');
+  // One element for the row's life: with a new `onChange` on each draw React writes the input's `type` and `name` again,
+  // and the tree is drawn on every snapshot (page-row-rework.spec.ts).
+  const input = useMemo(() => <input ref={file} type="file" hidden accept="image/png,image/jpeg,image/svg+xml" aria-label={label} onChange={(e) => (pick.current(e.target.files?.[0]), (e.target.value = ''))} />, [label]);
   return (
     <>
       <button className="ptool ped" aria-label={t('projects.editor')} title={t('projects.editorTitle', { name })} onClick={() => (onError(''), void core.request({ op: 'open_in_editor', path: project }).catch((e) => onError(lineError(t, e))))} />
-      <button className="ptool pic" aria-label={t('projects.icon')} title={t('projects.iconTitle', { name })} onClick={() => file.current?.click()} />
-      <input ref={file} type="file" hidden accept="image/png,image/jpeg,image/svg+xml" aria-label={t('projects.icon')} onChange={(e) => (void pick(e.target.files?.[0]), (e.target.value = ''))} />
+      <button className="ptool pic" aria-label={label} title={t('projects.iconTitle', { name })} onClick={() => file.current?.click()} />
+      {input}
     </>
   );
 }

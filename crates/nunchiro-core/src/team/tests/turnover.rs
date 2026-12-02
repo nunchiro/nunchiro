@@ -665,6 +665,7 @@ fn a_full_context_hands_the_coordinator_over_with_its_work() {
                     place: proj.clone(),
                     revision: "0".repeat(40),
                     learned: vec![],
+                    reason: None,
                 },
             )
             .unwrap();
@@ -969,7 +970,7 @@ fn the_loop_asks_once_and_a_failed_start_waits_for_the_user() {
             .count()
     };
     let pass = || {
-        std::thread::sleep(std::time::Duration::from_millis(2100)); // the loop looks every 2 s per core
+        turnover::look_now(&home); // the loop looks every 2 s per core: a pass here is the next look, at once
         turnover::watch(&reg);
     };
     ticking(&reg, || {
@@ -1018,6 +1019,13 @@ fn the_loop_asks_once_and_a_failed_start_waits_for_the_user() {
                 turnover::shown(&home, &old),
                 Some(Turnover::StartFailed { .. })
             )
+        });
+        // The failed start's hand-off ends just after its card shows (the passes slept 2 s each before `look_now`).
+        until("the failed start's hand-off ended", || {
+            !crate::team::handover::HANDING
+                .lock()
+                .unwrap()
+                .contains(old.as_str())
         });
         for _ in 0..2 {
             pass();

@@ -83,6 +83,9 @@ export function MergeCard({ d, core, onAnswer, t, who }: { d: Decision; core: Co
         <b>{title}</b>
         <span className="mc-meta">{who && `${plain(who)} · `}{by ? t('notes.merge.reviewedBy', { rev: short, name: plain(by) }) : t('notes.merge.reviewed', { rev: short })}</span>
       </div>
+      {/* "Into main: ask me" is off, yet the card is here: the place has no judge, or it lost its host. The card says so. */}
+      {ask.reason === 'no_judge' && <p className="dc-hint">{t('notes.merge.noJudge')}</p>}
+      {ask.reason === 'host_gone' && <p className="dc-hint">{t('notes.merge.hostGone')}</p>}
       {learned.length > 0 && (
         <div className="mc-learned">
           <h4>{t('notes.merge.learned', { count: learned.length })}</h4>

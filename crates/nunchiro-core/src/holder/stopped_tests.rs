@@ -11,6 +11,9 @@ use std::{
 const WAIT: Duration = Duration::from_millis(1500);
 /// Past the holder's first look (it looks each second) and before `WAIT` from it.
 const FIRST_LOOK: Duration = Duration::from_millis(1300);
+/// The holder's `GONE_WAIT` (30 s) in these tests: past a few of its one-second looks, so a home that is back by the
+/// next look is still inside it on a loaded machine.
+const GONE: Duration = Duration::from_secs(5);
 
 fn wait(what: &str, ok: impl FnMut() -> bool) {
     wait_for(what, Duration::from_secs(10), ok)
@@ -27,6 +30,7 @@ fn wait_for(what: &str, limit: Duration, mut ok: impl FnMut() -> bool) {
 fn orphan(name: &str) -> (std::path::PathBuf, crate::holder::Record, u32) {
     // The same value the orphan test in pty.rs sets, so tests running at once agree on it.
     *super::ORPHAN_WAIT_TEST.lock().unwrap() = Some(WAIT);
+    *super::GONE_WAIT_TEST.lock().unwrap() = Some(GONE);
     // Under the system temp dir: holder sockets bind under this home, and `.scratch` paths can pass `sun_path`.
     let home = std::env::temp_dir().join(format!("ns-stop-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
@@ -125,11 +129,11 @@ fn an_orphan_whose_home_stayed_deleted_ends() {
     // The socket went with the home, so the holder's end shows as its agent's: dropping the PTY stops it.
     wait_for(
         "the holder ends its agent",
-        super::GONE_WAIT + Duration::from_secs(10),
+        GONE + Duration::from_secs(10),
         || !crate::peer::running_since(agent, None),
     );
     assert!(
-        removed.elapsed() >= super::GONE_WAIT,
+        removed.elapsed() >= GONE,
         "ended before the home stayed gone"
     );
 }
@@ -155,7 +159,7 @@ fn an_orphan_whose_home_comes_back_is_kept() {
         read().contains("data folder and socket are back")
     });
     // Past the window from the first miss: a holder that kept counting would have ended by now.
-    thread::sleep((super::GONE_WAIT + Duration::from_secs(2)).saturating_sub(missed.elapsed()));
+    thread::sleep((GONE + Duration::from_secs(2)).saturating_sub(missed.elapsed()));
     assert!(
         crate::peer::running_since(agent, None),
         "the agent was ended"
@@ -211,4 +215,14 @@ fn an_end_whose_answer_was_lost_is_kept_for_the_next_core() {
     wait("the next core sees the end", || !core.alive().unwrap());
     assert_eq!(core.exit_code(), Some(7), "the exit code was lost");
     let _ = std::fs::remove_dir_all(&home);
+}
+
+// The tests above set `GONE_WAIT_TEST`; without it a holder still waits the full 30 s for its home to come back.
+#[test]
+fn the_gone_wait_is_thirty_seconds_without_a_test_value() {
+    assert_eq!(super::GONE_WAIT, Duration::from_secs(30));
+    // nextest gives this test a process of its own; under `cargo test` another test may have set a value.
+    if super::GONE_WAIT_TEST.lock().unwrap().is_none() {
+        assert_eq!(super::gone_wait(), Duration::from_secs(30));
+    }
 }

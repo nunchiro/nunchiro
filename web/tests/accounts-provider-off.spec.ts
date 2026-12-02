@@ -113,8 +113,8 @@ test('accounts-provider-off: with every agent off the New tab and the worktree d
   openQuiet(core);
   await show(app, 'light');
   await turnOff(app, 'Claude', 'Codex');
-  // Ticket 391: the default agent is a select at the top of Providers; with both off it offers only Last used and the shell.
-  await expect(app.getByRole('combobox', { name: 'Default agent' }).locator('option')).toHaveText(['Last used', 'Plain shell']);
+  // Ticket 391: the default agent is a select at the top of Providers; with both off it offers only Last used and the shell (Phase 3: the Provider column's radios).
+  await expect(app.getByRole('radiogroup', { name: 'Default agent' }).getByRole('radio').locator('.pk3-l')).toHaveText(['Last used', 'Plain shell']);
   await closeSettings(app);
 
   const dlg = await newTab(app);

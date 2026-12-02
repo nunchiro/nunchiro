@@ -368,6 +368,21 @@ pub(crate) fn running_since(pid: u32, started: Option<u64>) -> bool {
         Err(e) => e.raw_os_error() != Some(libc::ESRCH),
     }
 }
+/// Ticket 1191: `pid` or one of its children is stopped (SIGSTOP, a job-control stop or a tracer): it runs nothing until
+/// it is continued. As herdr's `live_pane_process_group` (src/platform/macos.rs), from the kernel's `pbi_status`;
+/// unreadable reads as no. A terminal seat's pid is the agent wrapper (`sh -c`, spawn.rs `AGENT_WRAPPER`), which runs
+/// the agent as its child, so the children are read too.
+pub(crate) fn stopped(pid: u32) -> bool {
+    let is = |p: i32| {
+        pidinfo::<libc::proc_bsdinfo>(p, libc::PROC_PIDTBSDINFO)
+            .is_ok_and(|info| info.pbi_status == libc::SSTOP)
+    };
+    let mut kids = [0 as libc::pid_t; 16];
+    let size = std::mem::size_of_val(&kids) as libc::c_int;
+    // A count of pids; zeroed slots past it are skipped, so a byte count read as one still reads only real pids.
+    let n = unsafe { libc::proc_listchildpids(pid as i32, kids.as_mut_ptr().cast(), size) };
+    is(pid as i32) || kids.iter().take(n.max(0) as usize).any(|&k| k > 0 && is(k))
+}
 /// V2-1a r3: only a live process read back with exactly this start time; what the core may signal.
 pub(crate) fn is_same(pid: u32, started: u64) -> bool {
     pidinfo::<libc::proc_bsdinfo>(pid as i32, libc::PROC_PIDTBSDINFO).is_ok_and(|info| {
@@ -411,6 +426,60 @@ pub(crate) fn busy_once(stream: &UnixStream) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ticket 1191: an agent stopped under its wrapper (`sh -c`, as a terminal seat runs it) reads stopped; a slow one
+    /// (asleep: no output, no CPU) and a busy one never do.
+    #[test]
+    fn a_stopped_agent_reads_stopped_and_a_slow_or_busy_one_does_not() {
+        let until = |what: &str, ok: &dyn Fn() -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !ok() {
+                assert!(std::time::Instant::now() < end, "timed out: {what}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        for (cmd, what) in [("sleep 30; :", "slow"), ("yes > /dev/null; :", "busy")] {
+            use std::os::unix::process::CommandExt;
+            // Its own process group, ended as one by `Group` right after the spawn: a panic at any step after it
+            // (the start wait too) leaves no `yes` running and no stopped child holding the test's output open.
+            let mut sh = std::process::Command::new("/bin/sh")
+                .args(["-c", cmd])
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            let pid = sh.id();
+            struct Group(u32);
+            impl Drop for Group {
+                fn drop(&mut self) {
+                    unsafe {
+                        libc::killpg(self.0 as i32, libc::SIGKILL);
+                    }
+                }
+            }
+            let group = Group(pid);
+            let kid = || {
+                let out = std::process::Command::new("/usr/bin/pgrep")
+                    .args(["-P", &pid.to_string()])
+                    .output()
+                    .unwrap();
+                String::from_utf8_lossy(&out.stdout)
+                    .trim()
+                    .parse::<i32>()
+                    .ok()
+            };
+            until("the agent starts", &|| kid().is_some());
+            let kid = kid().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            assert!(!stopped(pid), "a {what} agent read as stopped");
+            // Darwin can drop a SIGSTOP that reaches a child just after its exec (holder/stopped_tests.rs): sent again.
+            until(
+                "the stop shows",
+                &|| unsafe { libc::kill(kid, libc::SIGSTOP) } == 0 && stopped(pid),
+            );
+            drop(group);
+            let _ = sh.wait();
+        }
+    }
 
     #[test]
     fn own_pid_version_matches_the_audit_token() {

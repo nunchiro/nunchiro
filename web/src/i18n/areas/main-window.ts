@@ -120,6 +120,9 @@ declare module '../index' {
     'mw.status.failed': true;
     'mw.status.inputBlocked': true;
     'mw.inputBlockedTip': true;
+    // Ticket 1191: a stopped agent (English only until ticket 1035).
+    'mw.status.stuck': true;
+    'mw.stuckTip': true;
     'mw.picker.model': true;
     'mw.picker.effort': true;
     'mw.picker.effortChip': true;
@@ -271,6 +274,8 @@ export const en = {
   'mw.status.failed': 'failed',
   'mw.status.inputBlocked': 'not reading input', // v19-Q9-cx
   'mw.inputBlockedTip': 'The program is not reading what you type. Close the session or wait.',
+  'mw.status.stuck': 'stuck', // ticket 1191
+  'mw.stuckTip': 'The agent process is stopped and makes no progress. Messages to it wait until it runs again. Close the session or start a new conversation.',
   'mw.picker.model': 'Model',
   'mw.picker.effort': 'Effort',
   'mw.picker.effortChip': 'effort {level}',

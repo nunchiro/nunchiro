@@ -360,11 +360,14 @@ never reads it as finished; list `failed` or `exited` to get its record with exi
 A session that started an agent (`agent start` from inside a session) needs no wait loop: when that worker reaches
 done, blocked (a question or a permission prompt), failed or exited, the core sends its parent one line through the
 same "send when ready" queue, `worker <label> <state>; report says: "<STATUS line>"` (the session id when the label is
-empty), where the STATUS part is the first line of
-`REPORT.md` in the worker's folder when it starts with `STATUS:` (one line, control bytes removed, at most 200
-characters; a symlinked REPORT.md is ignored). A turn end names the report only when the worker wrote it during that
-turn; a turn end with no such report is `worker <label> ended a turn (no report yet)`, so a standing seat that writes
-no report still wakes its lead. A subagent's end is no turn end and wakes nobody. One line per state per turn; nested workers wake only their own
+empty), where the STATUS part is the status line of
+`REPORT.md` in the worker's folder: its first non-empty line, or the first one under leading headings, in any letter
+case, with or without bold marks or backticks (one line, control bytes removed, at most 200 characters; a symlinked
+REPORT.md is ignored). Only `STATUS: done` starts a review. A turn end names the report only when the worker wrote it
+during that turn; a turn end with no such report is `worker <label> ended a turn (no report yet)`, so a standing seat
+that writes no report still wakes its lead. A turn end whose new report has no readable status is
+`worker <label> ended a turn; REPORT.md has no status line (expected "STATUS: done" or "STATUS: blocked" first),
+found: "<the line found>"`, so the lead knows at once that no review starts. A subagent's end is no turn end and wakes nobody. One line per state per turn; nested workers wake only their own
 parent; a parent that is closed or gone gets nothing and no other session does; sessions without a parent wake nobody.
 Only agent parents (Claude, Codex, ACP) get the line; a shell parent gets nothing, because a shell would run it.
 
@@ -1022,7 +1025,7 @@ its room. With it set, a session of that place may start sessions on that accoun
 task work merges into the coordinator's working branch. Off, `nunchiro task ask-merge <id>` on approved, committed work
 raises no card while the project's checkout is on a named branch that is not the default one (origin's, `main` or
 `master`): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
-refused; the coordinator hears the change in its room. Changing this rule or "Into main: ask me" clears every no-card
+refused; the coordinator hears the change in its room. Changing this rule, "Into main: ask me" or the judge clears every no-card
 yes the old rules gave on the place's open tasks (a yes on a card stays), and a stored no-card yes is said again only
 while the rules in force still give that route (the checkout may be on another branch since).
 
@@ -1034,7 +1037,9 @@ to that file outside Settings changes nothing until the owner says Apply on its 
 file back). `.nunchiro/playbook.toml` and the project notes (exactly `.nunchiro/notes/decisions.md`, `roadmap.md`
 and `progress.md`) are the only files of the project a clean check (the automatic pull, a judge's tree) leaves aside.
 - `main-ask on|off` (on): "Into main: ask me". On, every merge into the default branch takes the owner's card. Off, the
-  review must still have passed and the core runs the judge first, in each of the task's worktrees (with their installed
+  review must still have passed and the place must have a judge (the one set with `judge` below, else the project's
+  test command): with none the owner's card stays and says that no test command is set for this place. The core runs
+  the judge first, in each of the task's worktrees (with their installed
   dependencies), which must be exactly the reviewed commit with no uncommitted change before and after the run, and
   which must not hold the core's home or a credential store. Its sandbox writes only in that worktree, the temp folders
   and the build caches' data folders (`~/.cargo/registry`, `~/.cargo/git`, `~/.gradle/caches`, `~/.m2/repository`,
@@ -1042,14 +1047,23 @@ and `progress.md`) are the only files of the project a clean check (the automati
   neither the core's home, any `core.token`, nor the credential stores; a denied write is named in the
   refusal. It runs in a session of its own, never with the owner's authority (a call from it, or from any process it
   started, is refused), and every process it started is killed when it ends. A failing or timed-out judge, or files
-  that changed while it ran, refuse the merge; the core keeps the last 64 KB of its output in its `judge/<task>.log`. Then a repository with any remote goes into
-  the default branch through a pull request and its green checks, never a direct push; one with no remote merges
-  locally. Any remote counts as "changes only through pull requests": the core does not read the host's branch rules.
+  that changed while it ran, refuse the merge; the core keeps the last 64 KB of its output in its `judge/<task>.log`. Then a repository with a remote on a
+  host goes into the default branch through a pull request and its green checks, never a direct push. One with no
+  remote merges locally. One whose remotes are all folders on this Mac (a path or a `file://` URL; push URLs and
+  `insteadOf` rewrites count; a URL the core cannot place, a branch or push default that names a URL instead of a
+  remote, and a remote with a `vcs` helper count as a host) merges locally too, and its lead is told never to push the
+  default branch. The core remembers, in its own home, that a project had a remote on a host: when that remote is
+  later gone or turned into a folder, the rule gives no local merge; the owner's card stays and says so, and the
+  owner's yes on it is the way through. Any remote on a host counts as "changes only through pull requests": the core
+  does not read the host's branch rules.
 - `coordinator <session id>` or `""`: the session that coordinates the place (`""`: none; the place's lead bot then
   coordinates, as it did before the setting). A session cannot close the coordinator (`nunchiro session close`),
   itself included: only the owner's close of that session clears the choice.
 - `judge "<command>"`, `""` (none) or `default` (the project's test command: `cargo test`, and `pnpm test` or `npm test`
-  for a package.json with a test script).
+  for a package.json with a test script). The project's test command is read from the manifests committed on the
+  branch the work goes into (the checked-out default branch): a manifest that is only in the working tree, or only on
+  another branch such as the task's own, names none. An agent that can commit on the local default branch can still
+  put a manifest there; only a judge the owner set is out of an agent's reach.
 - `review-paths "<path>"` (one per line, inside the project; none by default): `task ask-merge` refuses work that
   touches one until a Reviewer passed those files, whatever the way of working.
 - `small-fixes on|off` (on).
@@ -1167,8 +1181,10 @@ For a bot's own session (the seat of a teammate, a lead included): when the same
 no teammate's job covers it, the bot offers the user a new bot for it. `--why` says what it counted ("3 of the last 5
 tasks were release notes"). The user gets a card with the name, the job and the reason; nothing is made before
 their yes, which makes the bot in the offering bot's place (its project, or Home) with no seat. A second offer of the
-same name replaces the first card. Refused to any other caller ("only a bot offers a bot"), without a reason, and for
-a name a teammate of the place already has.
+same name replaces the first card. Refused to any other caller ("only a bot offers a bot"), without a reason, for
+a name a teammate of the place already has, and when the name, the job or the reason has a hidden character (one the
+card would not show, such as a zero-width space, a tag character or a variation selector): the user reads on the
+card all of what the new bot gets as its job. A line break or a tab is fine; the card shows the text as one line.
 
 ## Schedules
 

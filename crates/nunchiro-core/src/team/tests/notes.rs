@@ -512,6 +512,13 @@ fn an_agents_roadmap_goes_through_a_card() {
     let reg = std::sync::Mutex::new(Sessions::open(&home).unwrap());
     ticking(&reg, || {
         let coord = plain_coordinator(&reg, &home, &proj);
+        // A roadmap with hidden characters is refused: the card would not show them, and the yes would store them.
+        let hidden = text(crate::ledger::dispatch(
+            &reg,
+            Some(&caller(&reg, &coord)),
+            ask("roadmap", "1. Search box\u{E0069}", None),
+        ));
+        assert!(hidden.unwrap_err().contains("hidden characters"));
         let said = text(crate::ledger::dispatch(
             &reg,
             Some(&caller(&reg, &coord)),
@@ -585,6 +592,22 @@ fn design_first_holds_seats_until_the_user_approves() {
         assert!(
             notes::exists(&proj),
             "asking to design first starts the notes"
+        );
+        // A question with hidden characters is refused, not asked: the card would not show them.
+        assert!(
+            design_ask("Values too?\u{E0069}")
+                .unwrap_err()
+                .contains("hidden characters")
+        );
+        // An option with hidden characters is refused too.
+        let mut req = ask("design-ask", "Values too?", None);
+        if let Request::Task { accept, .. } = &mut req {
+            *accept = vec!["Row names only\u{E0069}".into()];
+        }
+        assert!(
+            text(crate::ledger::dispatch(&reg, Some(&me), req))
+                .unwrap_err()
+                .contains("hidden characters")
         );
         // No seat of the place starts meanwhile.
         let start = crate::api::StartSession {
@@ -1019,4 +1042,32 @@ fn design_first_holds_a_task_for_an_open_seat() {
     });
     notes::forget(&s.home);
     s.end();
+}
+
+// The one check of every agent-written card text: a character that draws nothing, or moves text, is refused, and
+// ordinary text in any script is not.
+#[test]
+fn a_card_text_is_refused_unless_every_character_shows() {
+    use crate::sessions::schedules::shown_as_stored;
+    for hidden in [
+        "a variation selector\u{FE01}",
+        "a supplement selector\u{E0101}",
+        "a soft\u{AD}hyphen",
+        "a Hangul\u{3164}filler",
+        "an escape\u{1B}[31m",
+        "x\u{FE0F}\u{FE0F}",
+        "\u{FE0F}lead",
+    ] {
+        assert!(shown_as_stored(hidden).is_err(), "{hidden:?}");
+    }
+    for fine in [
+        "Plain English,\n\twith a line break and a tab.",
+        "한글로 쓴 작업",
+        "日本語のタスク",
+        "café naïve Ångström",
+        "I \u{2764}\u{FE0F} tests",
+        "a keycap 1\u{FE0F}\u{20E3}",
+    ] {
+        assert_eq!(shown_as_stored(fine), Ok(()), "{fine:?}");
+    }
 }

@@ -13,6 +13,8 @@ pub const MAX_AGE_MS: u64 = 24 * 60 * 60 * 1000;
 pub const MAX_EVENT_BYTES: u64 = 128 * 1024;
 pub const QUARANTINE_MAX_FILES: usize = 64;
 pub const QUARANTINE_MAX_BYTES: u64 = 8 * 1024 * 1024;
+/// How old (ms) a part of a journal file is before a core start removes it: far past any write still going.
+pub const PART_STALE_MS: u64 = 60_000;
 #[derive(Serialize, Deserialize)]
 pub struct Event {
     pub version: u32,
@@ -262,6 +264,17 @@ pub fn recover(home: &Path, now: u64) -> Result<(Vec<(PathBuf, Event)>, usize), 
     let mut rejected = 0;
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
         let path = entry.map_err(|e| e.to_string())?.path();
+        // A hook killed inside its write (`store::atomic_write`) left a part no one finishes; a write still going
+        // is seconds old at most. A part that cannot be removed stays and is tried again at the next start.
+        if path.extension().and_then(|e| e.to_str()) == Some("tmp")
+            && fs::symlink_metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                .is_some_and(|at| now.saturating_sub(at.as_millis() as u64) > PART_STALE_MS)
+        {
+            let _ = fs::remove_file(&path);
+        }
         if path.extension().and_then(|e| e.to_str()) != Some("json") {
             continue;
         }

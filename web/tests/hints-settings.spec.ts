@@ -61,7 +61,7 @@ test('hints_tab_reachable_in_2_clicks', async ({ app, core }) => {
   // needs 192 (ticket 250, notes.md): hints have no nav entry; they are 2 clicks from the Settings sidebar, Keyboard then
   // the Options link on the hints row. Opening Settings is the visible control the count starts from.
   await app.locator('.ai.gear').click();
-  await click(app.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Keyboard' }));
+  await click(app.locator('#snav-keys')); // Phase 3: Keyboard is a fold of General, the section Settings opens on
   await click(app.getByRole('button', { name: 'Options ↓' }));
   await expect(app.getByRole('heading', { name: /^Hints/, level: 2 })).toBeFocused();
   await expect(app.getByRole('textbox', { name: 'Hint alphabet' })).toBeVisible();

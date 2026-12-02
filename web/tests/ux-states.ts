@@ -9,6 +9,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { append, expect, rec, test as base, type ChatCore } from './fixtures/chat/harness';
 import { icon } from './d5b';
+import { goPage } from './settings-nav';
 
 export const test = base;
 export { expect };
@@ -261,7 +262,7 @@ export const STATES: UxState[] = [
       await c.page.getByRole('button', { name: /^Settings/ }).first().click();
       const settings = c.page.getByRole('region', { name: 'Settings' });
       await expect(settings).toBeVisible();
-      await settings.getByRole('button', { name, exact: true }).click();
+      await goPage(c.page, name); // Phase 3: the page is a fold inside a section
     },
   })),
   {

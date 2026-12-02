@@ -1,6 +1,6 @@
 //! v1a-69: a command with a home whose `core.sock` is too long fails with the length, not a log pointer.
 //! And the test homes' own watcher (fixtures/home.rs): its list, and what it does once the test process is gone.
-use std::{fs, thread};
+use std::{fs, path::Path, process::Command, thread};
 #[path = "../../nunchiro-core/tests/fixtures/home.rs"]
 mod home;
 
@@ -28,6 +28,22 @@ fn cli_shows_socket_path_refusal() {
     fs::remove_dir_all(base).unwrap();
 }
 
+/// Runs the test homes' watcher on `home` as if its test process were already gone.
+fn reap(base: &Path, home: &Path) {
+    let list = base.join("reap-list");
+    fs::write(&list, format!("{}\n", home.display())).unwrap();
+    let mut gone = Command::new("true").spawn().unwrap();
+    gone.wait().unwrap();
+    let cli = Path::new(env!("CARGO_BIN_EXE_nunchiro"));
+    assert!(
+        home::reaper(&gone.id().to_string(), &list, cli)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(!list.exists(), "the watcher removes its list");
+}
+
 #[test]
 fn homes_listed_from_several_threads_stay_one_a_line() {
     let base = home::short("reap-list");
@@ -52,5 +68,20 @@ fn homes_listed_from_several_threads_stay_one_a_line() {
         broken[0]
     );
     assert_eq!(text.lines().count(), 8 * 500);
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn watcher_removes_a_long_homes_holder_socket_from_the_shared_folder() {
+    let base = home::short("reap-long");
+    let long = base.join("x".repeat(60));
+    fs::create_dir_all(&long).unwrap();
+    let socket = nunchiro_core::holder::socket_path(&long, "a-session").unwrap();
+    assert!(!socket.starts_with(&long), "{}", socket.display());
+    let _holder = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    reap(&base, &long);
+    let left = socket.exists();
+    let _ = fs::remove_file(&socket);
+    assert!(!left, "the holder socket stays: {}", socket.display());
     fs::remove_dir_all(base).unwrap();
 }

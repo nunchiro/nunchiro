@@ -66,6 +66,7 @@ pub fn short(tag: &str) -> PathBuf {
 /// signal as `exit`: the session holders it started outlive it by design (own process group) and their home stays,
 /// so they never end. One detached watcher per test process removes the holder sockets of this process's homes once
 /// the process is gone; each holder then exits on its own (ticket 416: socket gone for 30 s). The homes stay.
+/// The sockets of a home whose path is too long for a socket in it lie in `/tmp/nunchiro-<uid>/`; those go too.
 /// A core that still answers then is one the signal never reached: a test's `serve restart` (or any CLI call on a
 /// home with no core) starts it detached, in a session of its own, and while it lives its holders stay attached and
 /// do not end by that rule. The watcher asks it to stop first, through its own home (`serve stop` ends its sessions
@@ -107,6 +108,22 @@ pub fn list_home(list: &Path, home: &Path) {
     }
 }
 
+/// What the watcher runs, as `sh -c WATCH sh <pid> <list> <cli>`.
+const WATCH: &str = r#"
+while kill -0 "$1" 2>/dev/null; do sleep 1; done
+tmp=/tmp/nunchiro-$(id -u)
+sha12() { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi | cut -c1-12; }
+while IFS= read -r h; do
+  [ -L "$h" ] && continue
+  [ -S "$h/core.sock" ] && [ -x "$3" ] && env -u NUNCHIRO_TOKEN -u NUNCHIRO_SESSION -u NUNCHIRO_MACHINE NUNCHIRO_HOME="$h" "$3" serve stop >/dev/null 2>&1
+  [ -L "$h/holders" ] || rm -f "$h"/holders/*.sock
+  # A home too long for a socket in it: the holders' other place, named by the home's hash (holder/mod.rs
+  # `socket_path`). /tmp is shared: only a real folder of this user's is touched.
+  [ -d "$tmp" ] && [ ! -L "$tmp" ] && [ -O "$tmp" ] && rm -f "$tmp/$(printf %s "$h" | sha12)"-*.sock
+done < "$2"
+rm -f "$2"
+"#;
+
 /// The watcher: waits until process `pid` is gone, then goes through the homes in `list` (one a line) and removes it.
 pub fn reaper(pid: &str, list: &Path, cli: &Path) -> std::process::Command {
     use std::os::unix::process::CommandExt;
@@ -115,7 +132,7 @@ pub fn reaper(pid: &str, list: &Path, cli: &Path) -> std::process::Command {
     // homes live in the user's private TMPDIR, upgrade to fd-relative unlinks if they ever move out of it.
     let mut watcher = std::process::Command::new("/bin/sh");
     watcher
-        .args(["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; while IFS= read -r h; do [ -L \"$h\" ] && continue; [ -S \"$h/core.sock\" ] && [ -x \"$3\" ] && env -u NUNCHIRO_TOKEN -u NUNCHIRO_SESSION -u NUNCHIRO_MACHINE NUNCHIRO_HOME=\"$h\" \"$3\" serve stop >/dev/null 2>&1; [ -L \"$h/holders\" ] || rm -f \"$h\"/holders/*.sock; done < \"$2\"; rm -f \"$2\""])
+        .args(["-c", WATCH])
         .arg("sh")
         .arg(pid)
         .arg(list)

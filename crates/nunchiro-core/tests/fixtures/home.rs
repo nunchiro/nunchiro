@@ -71,7 +71,8 @@ pub fn short(tag: &str) -> PathBuf {
 /// home with no core) starts it detached, in a session of its own, and while it lives its holders stay attached and
 /// do not end by that rule. The watcher asks it to stop first, through its own home (`serve stop` ends its sessions
 /// and never starts a core). A core its test stopped gets CONT first, by the PID that test left in
-/// `<home>/stopped-core.pid`.
+/// `<home>/stopped-core.pid`. A home that is still there (a cut run; a passed test removes its home) gets a second
+/// pass 20 s later, for the core that a CLI call in flight at the cut starts after the first one.
 fn reap_holders_after_exit(home: &Path) {
     static LIST: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     let list = LIST.get_or_init(|| {
@@ -109,23 +110,34 @@ pub fn list_home(list: &Path, home: &Path) {
     }
 }
 
-/// What the watcher runs, as `sh -c WATCH sh <pid> <list> <cli>`.
+/// What the watcher runs, as `sh -c WATCH sh <pid> <list> <cli> [<seconds before the second pass>]`.
 const WATCH: &str = r#"
 while kill -0 "$1" 2>/dev/null; do sleep 1; done
+cli=$3
 tmp=/tmp/nunchiro-$(id -u)
 sha12() { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi | cut -c1-12; }
-while IFS= read -r h; do
-  [ -L "$h" ] && continue
-  # A core its own test stopped (SIGSTOP) cannot answer `serve stop`: that test left the core's PID here.
-  p=$(cat "$h/stopped-core.pid" 2>/dev/null)
-  case $p in '' | *[!0-9]*) ;; *) kill -CONT "$p" 2>/dev/null ;; esac
-  [ -S "$h/core.sock" ] && [ -x "$3" ] && env -u NUNCHIRO_TOKEN -u NUNCHIRO_SESSION -u NUNCHIRO_MACHINE NUNCHIRO_HOME="$h" "$3" serve stop >/dev/null 2>&1
-  [ -L "$h/holders" ] || rm -f "$h"/holders/*.sock
-  # A home too long for a socket in it: the holders' other place, named by the home's hash (holder/mod.rs
-  # `socket_path`). /tmp is shared: only a real folder of this user's is touched.
-  [ -d "$tmp" ] && [ ! -L "$tmp" ] && [ -O "$tmp" ] && rm -f "$tmp/$(printf %s "$h" | sha12)"-*.sock
-done < "$2"
+# One pass over the homes on stdin. Prints each home that is still there: those get the second pass.
+pass() {
+  while IFS= read -r h; do
+    [ -L "$h" ] && continue
+    # A core its own test stopped (SIGSTOP) cannot answer `serve stop`: that test left the core's PID here. The
+    # file goes with the CONT: by the second pass the PID may be another process's.
+    p=$(cat "$h/stopped-core.pid" 2>/dev/null)
+    case $p in '' | *[!0-9]*) ;; *) kill -CONT "$p" 2>/dev/null; rm -f "$h/stopped-core.pid" ;; esac
+    [ -S "$h/core.sock" ] && [ -x "$cli" ] && env -u NUNCHIRO_TOKEN -u NUNCHIRO_SESSION -u NUNCHIRO_MACHINE NUNCHIRO_HOME="$h" "$cli" serve stop </dev/null >/dev/null 2>&1
+    [ -L "$h/holders" ] || rm -f "$h"/holders/*.sock
+    # A home too long for a socket in it: the holders' other place, named by the home's hash (holder/mod.rs
+    # `socket_path`). /tmp is shared: only a real folder of this user's is touched.
+    [ -d "$tmp" ] && [ ! -L "$tmp" ] && [ -O "$tmp" ] && rm -f "$tmp/$(printf %s "$h" | sha12)"-*.sock
+    [ -d "$h" ] && printf '%s\n' "$h"
+  done
+}
+again=$(pass < "$2")
 rm -f "$2"
+# A CLI call in flight at the cut (a test's `serve restart`) outlives its test process and starts its core after the
+# pass above; it first waits up to 15 s for the old core's answer. shortcut: one more pass 20 s later; a call that
+# takes longer is not caught, upgrade to passes until a pass finds no core.
+[ -z "$again" ] || { sleep "${4:-20}"; printf '%s\n' "$again" | pass >/dev/null; }
 "#;
 
 /// The watcher: waits until process `pid` is gone, then goes through the homes in `list` (one a line) and removes it.

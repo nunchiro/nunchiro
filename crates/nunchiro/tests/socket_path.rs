@@ -1,6 +1,6 @@
 //! v1a-69: a command with a home whose `core.sock` is too long fails with the length, not a log pointer.
 //! And the test homes' own watcher (fixtures/home.rs): its list, and what it does once the test process is gone.
-use std::{fs, path::Path, process::Command, thread};
+use std::{fs, path::Path, process::Command, thread, time::Duration};
 #[path = "../../nunchiro-core/tests/fixtures/home.rs"]
 mod home;
 
@@ -28,20 +28,25 @@ fn cli_shows_socket_path_refusal() {
     fs::remove_dir_all(base).unwrap();
 }
 
-/// Runs the test homes' watcher on `home` as if its test process were already gone.
-fn reap(base: &Path, home: &Path) {
+/// The test homes' watcher on `home`, as if its test process were already gone; `wait` seconds between its passes.
+fn watcher(base: &Path, home: &Path, wait: &str) -> Command {
     let list = base.join("reap-list");
     fs::write(&list, format!("{}\n", home.display())).unwrap();
     let mut gone = Command::new("true").spawn().unwrap();
     gone.wait().unwrap();
     let cli = Path::new(env!("CARGO_BIN_EXE_nunchiro"));
+    let mut watcher = home::reaper(&gone.id().to_string(), &list, cli);
+    watcher.arg(wait);
+    watcher
+}
+
+/// Runs that watcher to its end.
+fn reap(base: &Path, home: &Path) {
+    assert!(watcher(base, home, "0").status().unwrap().success());
     assert!(
-        home::reaper(&gone.id().to_string(), &list, cli)
-            .status()
-            .unwrap()
-            .success()
+        !base.join("reap-list").exists(),
+        "the watcher removes its list"
     );
-    assert!(!list.exists(), "the watcher removes its list");
 }
 
 #[test]
@@ -94,6 +99,7 @@ fn watcher_resumes_a_core_its_test_stopped() {
     fs::write(base.join("stopped-core.pid"), &pid).unwrap();
     let kill = Command::new("/bin/kill").args(["-STOP", &pid]).status();
     reap(&base, &base);
+    assert!(!base.join("stopped-core.pid").exists(), "used once");
     let state = Command::new("/bin/ps")
         .args(["-o", "stat=", "-p", &pid])
         .output();
@@ -112,5 +118,27 @@ fn watcher_does_not_carry_the_mark_of_a_test_sh_run() {
         watcher
             .get_envs()
             .any(|(name, value)| name == "TEST_SH_RUN" && value.is_none())
+    );
+}
+
+/// A `serve restart` in flight when the run is cut outlives its test process, and starts its core after the watcher
+/// went through that home.
+#[test]
+fn watcher_stops_a_core_started_after_its_first_pass() {
+    let base = home::short("reap-again");
+    // The first pass removes this, after its own `serve stop`: the core below starts later than that.
+    let first_pass = base.join("holders/first-pass.sock");
+    fs::create_dir(base.join("holders")).unwrap();
+    fs::write(&first_pass, "").unwrap();
+    let mut watcher = watcher(&base, &base, "5").spawn().unwrap();
+    home::wait_for("the first pass", Duration::from_secs(10), || {
+        !first_pass.exists()
+    });
+    let mut core = home::spawn_serve(&base, &[]);
+    assert!(watcher.wait().unwrap().success());
+    home::wait_for(
+        "the core started after the watcher's first pass to end",
+        Duration::from_secs(5),
+        || core.child.try_wait().unwrap().is_some(),
     );
 }

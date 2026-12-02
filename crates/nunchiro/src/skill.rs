@@ -1,8 +1,9 @@
 //! V2.5-31 (needs 145): `nunchiro skill get <name> [--file <f>] [--full]` prints a guide compiled into this binary:
 //! `orchestration`, `nunchiro` (the files the short nunchiro skill sends an agent to when a task needs them) or `team`
 //! (the files a teammate's short brief sends it to).
-//! A file of the same name in `<home>/skills/<name>/` replaces the built-in one (never for `team`). That folder is the user's: this
-//! command only reads it, and only the listed names, never through a link, and never more than `MAX_BYTES`.
+//! `team` and `nunchiro` are built in only: no file replaces them. For `orchestration`, a file of the same name in
+//! `<home>/skills/orchestration/` replaces the built-in one. That folder is the user's: this command only reads it, and
+//! only the listed names, never through a link, and never more than `MAX_BYTES`.
 use std::{fs, io::Read, path::Path};
 
 const MAX_BYTES: u64 = 256 * 1024;
@@ -58,8 +59,9 @@ fn get(skills: &Path, args: &[String]) -> Result<String, String> {
         "team" => &TEAM[..],
         _ => return Err(format!("unknown skill: {name}")),
     };
-    // `team` is part of a seat's brief: never replaced by a file, which another session could plant.
-    let dir = (name != "team").then(|| skills.join(name));
+    // Only `orchestration` holds templates the user edits. A seat follows the others as its brief, so a file another
+    // session could plant never replaces them.
+    let dir = (name == "orchestration").then(|| skills.join(name));
     let dir = dir.as_deref();
     match rest {
         [] => file(dir, files, files[0].0),

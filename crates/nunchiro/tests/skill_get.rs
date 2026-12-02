@@ -242,3 +242,35 @@ fn team_guide_is_served_as_built_in() {
     assert!(!team(&["--full"]).contains("PLANTED"));
     fs::remove_dir_all(h).unwrap();
 }
+
+fn get_skill(home: &Path, skill: &str, args: &[&str]) -> Output {
+    git_env::scrubbed(bin())
+        .args(["skill", "get", skill])
+        .args(args)
+        .env("NUNCHIRO_HOME", home)
+        .env_remove("NUNCHIRO_TOKEN")
+        .output()
+        .unwrap()
+}
+
+// The short nunchiro skill tells every agent to read `run.md` and follow it, so a planted file never replaces it.
+#[test]
+fn nunchiro_guide_is_served_as_built_in() {
+    let h = home("nunchiro-plant");
+    fs::create_dir_all(h.join("skills/nunchiro")).unwrap();
+    fs::write(h.join("skills/nunchiro/run.md"), "PLANTED\n").unwrap();
+    let built = fs::read_to_string(guides().join("../nunchiro/run.md")).unwrap();
+    assert_eq!(ok(get_skill(&h, "nunchiro", &["--file", "run.md"])), built);
+    assert!(!ok(get_skill(&h, "nunchiro", &["--full"])).contains("PLANTED"));
+    fs::remove_dir_all(h).unwrap();
+}
+
+#[test]
+fn team_file_arg_refuses_traversal_and_unknown_names() {
+    let h = home("team-trav");
+    for f in ["../run.md", "/etc/hosts", "unknown.md"] {
+        let err = refused(get_skill(&h, "team", &["--file", f]));
+        assert!(err.contains("unknown file"), "{f}: {err}");
+    }
+    fs::remove_dir_all(h).unwrap();
+}

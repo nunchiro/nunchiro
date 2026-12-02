@@ -369,8 +369,10 @@ pub const ASK_SHELL: &str = "Home seat: shell commands always ask (ticket 1002)"
 
 const SETUP: &str = "Home seat: a setup step of its brief";
 
-/// The two setup steps a seat's brief names, unasked in every mode (they asked before the seat was ready):
-/// `nunchiro task list`, and `cat` of a bot's SOUL file in this core's `team/<bot>/` folder. Exactly that line, plain
+/// The setup steps a seat's brief names, unasked in every mode (they asked before the seat was ready):
+/// `nunchiro task list`, reading a built-in guide the brief or the `nunchiro` skill sends it to (`skill get team`,
+/// `skill get nunchiro --file run.md`; neither is ever replaced by a user's file), and `cat` of a bot's SOUL file in
+/// this core's `team/<bot>/` folder. Exactly that line, plain
 /// ASCII, the path absolute and of `[A-Za-z0-9._/-]` only (no glob, quote or shell mark); the file resolves to
 /// `<team>/<bot>/SOUL.md` (a linked bot folder or file resolves elsewhere: another session could plant one) and has one link (a hard link
 /// shows another file's content). Anything else asks as before.
@@ -381,7 +383,17 @@ pub fn setup_line(home: &Path, command: &str) -> bool {
     }
     let words: Vec<&str> = command.split(' ').filter(|w| !w.is_empty()).collect();
     match words[..] {
-        ["nunchiro", "task", "list"] => true,
+        ["nunchiro", "task", "list"]
+        | ["nunchiro", "skill", "get", "team"]
+        | [
+            "nunchiro",
+            "skill",
+            "get",
+            "team",
+            "--file",
+            "member.md" | "lead.md" | "home.md",
+        ]
+        | ["nunchiro", "skill", "get", "nunchiro", "--file", "run.md"] => true,
         ["cat", path]
             if path.starts_with('/')
                 && path.split('/').all(|c| c != ".." && c != ".")
@@ -827,6 +839,47 @@ mod tests {
             assert!(matches!(b(&line, Mode::Ask), Decision::Ask(_)), "{line}");
         }
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    // The briefs send a seat to these built-in guides: reading them runs unasked, and no other `skill get` does.
+    #[test]
+    fn the_briefs_built_in_guides_run_unasked() {
+        let home = Path::new("/nonexistent-home");
+        let b = |c: &str, m| decide("Bash", &json!({ "command": c }), m, home);
+        for line in [
+            "nunchiro skill get team",
+            "nunchiro skill get team --file member.md",
+            "nunchiro skill get team --file lead.md",
+            "nunchiro skill get team --file home.md",
+            "nunchiro skill get nunchiro --file run.md",
+        ] {
+            for m in [Mode::Ask, Mode::AcceptEdits] {
+                assert!(matches!(b(line, m), Decision::Allow(_)), "{line} {m:?}");
+            }
+        }
+        for line in [
+            "nunchiro skill get orchestration",
+            "nunchiro skill get orchestration --file guide.md",
+            "nunchiro skill get nunchiro",
+            "nunchiro skill get nunchiro --file dialogs.md",
+            "nunchiro skill get nunchiro --full",
+            "nunchiro skill get team --full",
+            "nunchiro skill get team --file ../etc/passwd",
+            "nunchiro skill get team --file run.md",
+            "nunchiro skill get team --file home.md --full",
+            "nunchiro skill get team --machine m",
+            "nunchiro skill get team; rm -rf x",
+            "nunchiro skill get team && rm -rf x",
+            "nunchiro skill get team | sh",
+            "nunchiro skill get team > x",
+            "nunchiro skill get team\nrm -rf x",
+            "nunchiro skill get nunchiro --file run.md;id",
+            "X=1 nunchiro skill get team",
+        ] {
+            for m in [Mode::Ask, Mode::AcceptEdits] {
+                assert!(matches!(b(line, m), Decision::Ask(_)), "{line:?} {m:?}");
+            }
+        }
     }
 
     /// A stand-in core for `OutboxSpend` (lane 2's rule: the card id once for the one approved hash, Err otherwise); it

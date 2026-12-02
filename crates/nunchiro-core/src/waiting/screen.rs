@@ -460,18 +460,19 @@ impl Screen {
         // prompt) is outside it, whatever it says.
         let column = conversation(kind, text);
         let text = column.as_deref().unwrap_or(text);
-        self.read(kind, text, under_box(kind, text))
+        self.read(kind, text, under_box(kind, text), true)
     }
     /// The whole screen reads as a dialog that holds a prompt (a permission, a question, a start dialog), though
     /// `detect_in` reads none in the agent's own region. That is text the agent only shows above its input box, or a
     /// dialog still being drawn over the frame before it (Claude draws top down, the old box under it erased last).
-    /// The screen cannot tell the two apart, so it is no card.
+    /// The screen cannot tell the two apart, so it is no card. Read without `live_start`: the old frame still under a
+    /// start question being drawn keeps its rows from ending the screen.
     fn shows_dialog(&self, kind: AgentKind) -> bool {
         *self.shows_cache.get_or_init(|| {
             let text = self.text();
             kind != AgentKind::Shell
                 && self.detect_in(kind, &text).is_none()
-                && self.read(kind, &text, &text).is_some_and(|d| {
+                && self.read(kind, &text, &text, false).is_some_and(|d| {
                     matches!(d.kind, Kind::Permission | Kind::Question | Kind::Dialog)
                 })
         })
@@ -483,8 +484,8 @@ impl Screen {
         self.changed.elapsed() < settle && self.shows_dialog(kind)
     }
     /// What `text` (the rows a dialog may be in) reads as; `shown` is the whole conversation: the input box and a
-    /// start dialog are read from it.
-    fn read(&self, kind: AgentKind, shown: &str, text: &str) -> Option<Detection> {
+    /// start dialog are read from it. `live`: a trust question counts only as the live screen (`live_start`).
+    fn read(&self, kind: AgentKind, shown: &str, text: &str, live: bool) -> Option<Detection> {
         let normalized = prompt_region(kind, text)
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -499,7 +500,7 @@ impl Screen {
         let trust = trust || normalized.contains(CUT_OFF) || start_rows(text);
         // Ticket 1192: only a question that is the live screen; its words inside a diff, a file view or tool output
         // (an agent editing a test fixture) never make a dialog.
-        let trust = trust && live_start(text);
+        let trust = trust && (!live || live_start(text));
         let (mut choices, cursors) = Self::choices(text);
         // Ticket 1190: Claude draws its folder-trust rows unnumbered (an Ink list moved by arrows), so `choices` reads
         // none. Its two rows are the card's choices only while the whole question is on the screen with the cursor on
@@ -896,8 +897,14 @@ pub fn cut_off(text: &str) -> bool {
         .contains(CUT_OFF)
 }
 
-/// The unnumbered rows of Claude's start questions (`start_rows`).
-const START_LABELS: [&str; 3] = ["No, exit", crate::queue::TRUST_YES, "Yes, add it"];
+/// The unnumbered rows of the start questions: Claude's (`start_rows`), and Codex's trust list without numbers.
+const START_LABELS: [&str; 5] = [
+    "No, exit",
+    crate::queue::TRUST_YES,
+    "Yes, add it",
+    "Trust and continue",
+    "Quit",
+];
 /// Ticket 1192: a start question is the live screen only when its own rows end it: below its last block of option rows
 /// come only key-footer rows, and that block has at least two rows, one led by the cursor (Codex's `›` too). A diff row
 /// starts with its line number, so it is never an option row; an agent at work ends the screen with its own footer and

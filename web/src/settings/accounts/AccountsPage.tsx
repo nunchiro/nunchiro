@@ -845,7 +845,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
               <span className="prv-calm">{t('providersPage.calm')}</span>
             </Block>
             {!form && <AcpModelSection t={t} row={r} />}
-            {!form && r.acp && <UseAsDefault t={t} id={`acp:${r.name}`} block />}
+            {!form && r.acp && r.state === 'approved' && <UseAsDefault t={t} id={`acp:${r.name}`} block />}
             <Block title={t('providersPage.advanced')}>
               {r.state == null && r.setup && changing !== r.name ? (
                 // The pinned card before it is added: the same add steps its tile opened.

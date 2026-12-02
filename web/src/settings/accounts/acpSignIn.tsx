@@ -100,6 +100,9 @@ function followTab(core: CoreClient, row: AcpRow, id: string) {
   void tick();
 }
 
+/** Reads the sign-in state of an approved agent once, quietly, when nothing is known yet (the default picker shows "Sign in" before its row is opened). */
+export const ensureCheck = (core: CoreClient, row: AcpRow) => void (live.get(row.name)?.check || void readCheck(core, row));
+
 /** What the last check of agent `name` said about its sign-in: undefined while nothing is known (the default picker reads it). */
 export const useAcpSigned = (name: string) => useLive(name).check?.signed_in;
 

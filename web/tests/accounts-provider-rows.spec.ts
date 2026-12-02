@@ -103,3 +103,14 @@ test('every_block_of_an_open_row_is_present_in_order: Claude, Codex, an approved
   await expect(heads('antigravity').first()).toHaveText('Connection & sign-in');
   await expect(heads('antigravity').last()).toHaveText('Advanced');
 });
+
+test('an_unapproved_agent_row_has_no_use_as_default_button', async ({ app, core }) => {
+  fakes(core);
+  fakeAcp(core, 'agy', 'agy 1.0'); // found, not approved
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await providers(app);
+  await openRow(app, 'antigravity');
+  await expect(app.locator('#s-accounts .acct-agent[data-agent="antigravity"] .prv-body')).toBeVisible();
+  await expect(app.getByRole('button', { name: 'Use as default for new sessions' })).toHaveCount(0);
+});

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { STORE_VERSION } from '../src/settings';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
-import { expect, openWindow, test, type Core } from './fixtures';
+import { REPO, expect, openWindow, test, type Core } from './fixtures';
 import { closeSettings, openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 import { startOf } from './start-op';
@@ -156,10 +156,10 @@ test('the_preview_uses_the_composer_chip_words', async ({ app, core }) => {
   await expect(preview(app)).toHaveAttribute('aria-live', 'polite');
   await expect(preview(app)).toHaveText('Last used');
   await opt(app, 'provider', 'Claude').click();
-  await expect(preview(app)).toHaveText('Claude Code › Agent default › Agent default');
+  await expect(preview(app)).toHaveText('Claude › Agent default › Agent default');
   await opt(app, 'model', 'Opus').click();
   await opt(app, 'thinking', 'xHigh').click(); // the composer names the level "xHigh"
-  await expect(preview(app)).toHaveText('Claude Code › Opus › xHigh');
+  await expect(preview(app)).toHaveText('Claude › Opus › xHigh');
   await opt(app, 'provider', 'Plain shell').click();
   await expect(preview(app)).toHaveText('Plain shell');
   await expect(col(app, 'model')).toContainText('A terminal has no model');
@@ -216,7 +216,7 @@ test('a_typed_model_name_is_checked_and_stored_like_today', async ({ app, core }
   await field.fill('claude-opus-5-5');
   await expect(col(app, 'model').getByRole('alert')).toHaveCount(0);
   await expect.poll(async () => ((await feature(app, 'agents.new_session_defaults')) as { all: { claude: { model: string } } }).all.claude.model).toBe('claude-opus-5-5');
-  await expect(preview(app)).toHaveText('Claude Code › Opus 5.5 › Agent default'); // the composer names a full id the same way;
+  await expect(preview(app)).toHaveText('Claude › Opus 5.5 › Agent default'); // the composer names a full id the same way;
 });
 
 test('per_project_values_keep_their_source_tag', async ({ app, core }) => {
@@ -318,4 +318,31 @@ test('tree_plus_with_an_acp_or_terminal_default_starts_that_agent', async ({ app
   await head.hover();
   await head.getByRole('button', { name: 'New session in demo' }).click();
   await expect.poll(shells).toBe(before + 1);
+});
+
+test('an_unready_stored_default_says_so_and_the_arrow_keys_enter_the_live_options', async ({ app, core }) => {
+  await seed(app, { 'onboarding.default_agent': 'acp:gone' });
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await providers(app);
+  await expect(opt(app, 'provider', 'acp:gone')).toHaveAttribute('aria-disabled', 'true');
+  await expect(app.locator('[data-row="newDefaultAgent"]')).toContainText('until this one is ready');
+  await opt(app, 'provider', 'acp:gone').focus();
+  await app.keyboard.press('ArrowDown');
+  await expect(checked(app, 'provider')).toHaveText('Last used');
+  await expect(app.locator('[data-row="newDefaultAgent"]')).not.toContainText('until this one is ready');
+});
+
+test('antigravity_signed_out_shows_sign_in_before_its_row_is_opened_and_a_click_opens_the_row', async ({ app, core }) => {
+  const cmd = path.join(core.home, 'bin/antigravity-fake');
+  fs.writeFileSync(cmd, `#!/bin/sh\n[ "$1" = --version ] && { echo 'antigravity 1.5.21'; exit 0; }\nexec /usr/bin/python3 ${path.join(REPO, 'crates/nunchiro-core/tests/fixtures/acp/signin_agent.py')} ${path.join(core.home, 'agy.state')} methods:google "$@"\n`, { mode: 0o700 });
+  fs.writeFileSync(agentsToml(core), tomlEntry('antigravity', cmd));
+  ownerOk(core, { op: 'acp_agent_grant', name: 'antigravity', hash: ownerOk(core, { op: 'acp_agent_status', name: 'antigravity' }).view.hash });
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await providers(app);
+  await expect(opt(app, 'provider', 'Antigravity')).toContainText('Sign in', { timeout: 20_000 });
+  await expect(opt(app, 'provider', 'Antigravity')).toHaveAttribute('aria-disabled', 'true');
+  await opt(app, 'provider', 'Antigravity').click({ force: true }); // aria-disabled: Playwright would wait for it
+  await expect(app.locator('#s-accounts [data-row="antigravity"] .prv-chv')).toHaveAttribute('aria-expanded', 'true');
 });

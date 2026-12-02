@@ -4,7 +4,7 @@
 // What it writes is what the old rows wrote: `onboarding.default_agent`, `agents.new_session_defaults.all[kind]` for Claude and
 // Codex (ModelPick's rule: a model change drops an effort the new model lacks) and `agents.acp_new_defaults[name]` for ACP.
 import { PLAIN } from '../../plainText';
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { AcpRow, CoreClient } from '../../api';
 import type { Key } from '../../i18n';
 import { efforts, effortLabel, modelLabel, models, reportedLabel } from '../../picker/catalog';
@@ -14,7 +14,7 @@ import { DEFAULT_AGENT } from '../onboarding/state';
 import { ACP_NEW_DEFAULTS, AGENTS_OFF, isOff, MODEL_NAME, modelChoices, MODELS_OFF, NEW_DEFAULTS, useCustomModels, type AgentCli, type ModelDefault } from '../agents/newDefaults';
 import { sourceOf } from './defaults';
 import { PINNED_ACP } from './providers';
-import { useAcpSigned } from './acpSignIn';
+import { ensureCheck, useAcpSigned } from './acpSignIn';
 import './picker3.css';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
@@ -24,7 +24,7 @@ export type PickerPage = 'team' | 'assistants' | 'usage';
 type Opt = { id: string; label: string; word?: string; disabled?: boolean; pick: () => void };
 
 /** One radiogroup. `checked` is an option id, or none (the group still has one tab stop, on its first option). */
-function Column({ title, label, opts, checked, reset, note, children }: { title: string; label: string; opts: Opt[]; checked: string | null; reset?: ReactNode; note?: string; children?: ReactNode }) {
+function Column({ col, title, label, opts, checked, reset, note, children }: { col: 'provider' | 'model' | 'thinking'; title: string; label: string; opts: Opt[]; checked: string | null; reset?: ReactNode; note?: string; children?: ReactNode }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const enabled = opts.map((o, i) => (o.disabled ? -1 : i)).filter((i) => i >= 0);
   const stop = opts.findIndex((o) => o.id === checked) >= 0 ? opts.findIndex((o) => o.id === checked) : (enabled[0] ?? -1);
@@ -36,7 +36,8 @@ function Column({ title, label, opts, checked, reset, note, children }: { title:
     const at = refs.current.findIndex((r) => r === document.activeElement);
     if (at < 0 || !enabled.length) return;
     const pos = enabled.indexOf(at);
-    const to = e.key === 'ArrowDown' ? enabled[(pos + 1) % enabled.length] : e.key === 'ArrowUp' ? enabled[(pos - 1 + enabled.length) % enabled.length] : e.key === 'Home' ? enabled[0] : e.key === 'End' ? enabled[enabled.length - 1] : -1;
+    // Focus on a disabled option (a stored default that is not ready): Down enters the list at its first live option, Up at its last.
+    const to = e.key === 'ArrowDown' ? enabled[pos < 0 ? 0 : (pos + 1) % enabled.length] : e.key === 'ArrowUp' ? enabled[pos < 0 ? enabled.length - 1 : (pos - 1 + enabled.length) % enabled.length] : e.key === 'Home' ? enabled[0] : e.key === 'End' ? enabled[enabled.length - 1] : -1;
     if (to >= 0) {
       e.preventDefault();
       return go(to);
@@ -54,7 +55,7 @@ function Column({ title, label, opts, checked, reset, note, children }: { title:
     }
   };
   return (
-    <div className="pk3-col" data-col={title.toLowerCase()}>
+    <div className="pk3-col" data-col={col}>
       <div className="pk3-h">
         {title}
         {reset}
@@ -106,6 +107,10 @@ export function DefaultPicker({ t, core, acp, known, onOpenPage, onOpenRow }: { 
   // Provider column
   const approved = acp.filter((r) => r.acp && r.state === 'approved');
   const pinned = acp.find((r) => r.name === PINNED_ACP);
+  useEffect(() => {
+    if (pinned?.acp && pinned.state === 'approved' && !pinned.refused) ensureCheck(core, pinned);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per approval of the pinned row
+  }, [core, pinned?.name, pinned?.state, pinned?.hash]);
   const waiting = pinned?.acp && pinned.found_path && (pinned.state !== 'approved' ? t('picker3.approve') : antigravitySigned === false ? t('picker3.signIn') : undefined);
   const acpOpts = [...approved].sort((a, b) => Number(b.name === PINNED_ACP) - Number(a.name === PINNED_ACP));
   const providers: Opt[] = [
@@ -119,9 +124,10 @@ export function DefaultPicker({ t, core, acp, known, onOpenPage, onOpenRow }: { 
   if (!listed) {
     // A stored value the list lacks keeps its place as the one checked option (today's words) and is never rewritten.
     const named = cli ? `${cli === 'claude' ? 'Claude' : 'Codex'} (${t('providersManage.off')})` : null;
-    providers.splice(1, 0, acpName ? { id: agent, label: row?.label ?? agent, word: t('picker3.notReady'), pick: () => onOpenRow(acpName) } : { id: agent, label: named ?? agent, pick: () => setAgent(agent) });
+    providers.splice(1, 0, acpName ? { id: agent, label: row?.label ?? agent, word: t('picker3.notReady'), disabled: true, pick: () => onOpenRow(acpName) } : { id: agent, label: named ?? agent, pick: () => setAgent(agent) });
   }
 
+  const ready = providers.some((o) => o.id === agent && !o.disabled);
   // Model and Thinking columns
   const unset = t('agents.new.agentDefault');
   const listedModel = (m?: string) => !!cli && models(cli).some((o) => o.value === m);
@@ -145,12 +151,18 @@ export function DefaultPicker({ t, core, acp, known, onOpenPage, onOpenRow }: { 
     modelOpts.push({ id: CUSTOM, label: t('agents.new.custom'), pick: () => pickModel(CUSTOM) });
   } else if (acpName) {
     modelNote = '';
-    const mine = (row?.models ?? []).filter((m) => !modelsOff.acp?.[acpName]?.includes(m.value));
-    if (!mine.length && !cur.model) modelOpts.push({ id: '__none', label: t('picker3.signInModels'), disabled: true, pick: () => {} });
+    const all = row?.models ?? [];
+    const mine = all.filter((m) => !modelsOff.acp?.[acpName]?.includes(m.value));
+    const shown = (v: string) => {
+      const label = all.find((m) => m.value === v)?.label ?? v;
+      return modelsOff.acp?.[acpName]?.includes(v) ? t('providers.offTag', { label }) : label;
+    };
+    // Nothing reported yet: a line, not a control. Everything turned off by the owner is a different case (the list is not empty).
+    if (!all.length && !cur.model) modelNote = t('picker3.signInModels');
     else {
       modelOpts.push({ id: '', label: unset, pick: () => store(undefined) });
       for (const m of mine) modelOpts.push({ id: m.value, label: m.label, pick: () => store(m.value) });
-      if (cur.model && !mine.some((m) => m.value === cur.model)) modelOpts.push({ id: cur.model, label: cur.model, pick: () => store(cur.model) });
+      if (cur.model && !mine.some((m) => m.value === cur.model)) modelOpts.push({ id: cur.model, label: shown(cur.model), pick: () => store(cur.model) });
     }
   } else if (agent === 'terminal') modelNote = t('picker3.noModel');
   const effortList = cli ? efforts(cli, cur.model ?? null).filter((o) => o.value !== null).map((o) => ({ value: o.value!, label: o.label })) : (row?.efforts ?? []);
@@ -162,14 +174,14 @@ export function DefaultPicker({ t, core, acp, known, onOpenPage, onOpenRow }: { 
   const modelWord = !cur.model ? unset : cli ? modelLabel(cli, cur.model, modelChoices(cli, custom)) || reportedLabel(cli, cur.model) || cur.model : (row?.models?.find((m) => m.value === cur.model)?.label ?? cur.model);
   const effortWord = !cur.effort ? unset : cli ? effortLabel(cli, cur.model ?? null, cur.effort) : (row?.efforts?.find((e) => e.value === cur.effort)?.label ?? cur.effort);
   const chosen = providers.find((o) => o.id === agent);
-  const preview = cli || acpName ? [cli === 'claude' ? 'Claude Code' : cli === 'codex' ? 'Codex' : (row?.label ?? chosen?.label ?? agent), modelWord, effortWord].join(' › ') : (chosen?.label ?? agent);
+  const preview = cli || acpName ? [cli === 'claude' ? 'Claude' : cli === 'codex' ? 'Codex' : (row?.label ?? chosen?.label ?? agent), modelWord, effortWord].join(' › ') : (chosen?.label ?? agent);
   const label = t('agents.new.agent');
 
   return (
     <div className="pk3" data-row="newDefaultAgent">
       <div className="pk3-cols">
-        <Column title={t('picker3.provider')} label={label} opts={providers} checked={agent} reset={<Reset t={t} label={label} show={agent !== ''} run={() => setAgent('')} />} />
-        <Column title={t('picker3.model')} label={t('agents.new.model')} opts={modelOpts} checked={typing ? CUSTOM : (cur.model ?? (modelOpts.some((o) => o.id === '') ? '' : null))} note={modelNote} reset={<Reset t={t} label={t('agents.new.model')} show={!!cur.model} run={() => pickModel('')} />}>
+        <Column col="provider" title={t('picker3.provider')} label={label} opts={providers} checked={agent} reset={<Reset t={t} label={label} show={agent !== ''} run={() => setAgent('')} />} />
+        <Column col="model" title={t('picker3.model')} label={t('agents.new.model')} opts={modelOpts} checked={typing ? CUSTOM : (cur.model ?? (modelOpts.some((o) => o.id === '') ? '' : null))} note={modelNote} reset={<Reset t={t} label={t('agents.new.model')} show={!!cur.model} run={() => pickModel('')} />}>
           {typing && <input {...PLAIN} className="prv-inp mono" aria-label={t('agents.new.customName', { agent: cli === 'codex' ? 'Codex' : 'Claude' })} aria-invalid={bad} autoComplete="off" spellCheck={false} value={typed === agent ? draft : (cur.model ?? '')} onChange={(e) => (setTyping(agent), setDraft(e.target.value), store(MODEL_NAME.test(e.target.value) ? e.target.value : undefined))} />}
           {bad && (
             <p className="conflict" role="alert">
@@ -178,11 +190,11 @@ export function DefaultPicker({ t, core, acp, known, onOpenPage, onOpenRow }: { 
           )}
           {source('model')}
         </Column>
-        <Column title={t('picker3.thinking')} label={t('agents.new.effort')} opts={effortOpts} checked={cur.effort ?? ''} note={modelNote} reset={<Reset t={t} label={t('agents.new.effort')} show={!!cur.effort} run={() => write({ ...cur, effort: undefined })} />}>
+        <Column col="thinking" title={t('picker3.thinking')} label={t('agents.new.effort')} opts={effortOpts} checked={cur.effort ?? ''} note={modelNote} reset={<Reset t={t} label={t('agents.new.effort')} show={!!cur.effort} run={() => write({ ...cur, effort: undefined })} />}>
           {source('effort')}
         </Column>
       </div>
-      {!listed && <p className="pk3-note">{t('picker3.pending')}</p>}
+      {!ready && <p className="pk3-note">{t('picker3.pending')}</p>}
       <p className="pk3-prev" aria-live="polite" data-pk3="preview">
         {preview}
       </p>

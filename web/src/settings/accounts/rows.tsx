@@ -10,7 +10,7 @@ import { useFeatureSetting } from '../useFeatureSetting';
 import { AcpSteps, costWord } from './steps';
 import { TileSlot } from './failed';
 import { AGENT_TILES, Chevron, KEY_TILES, Mark, ProviderForm, UNCONFIRMED } from './providers';
-import { limitUsed, pillTone } from './sections';
+import { limitUsed, pillTone, usedBar } from './sections';
 import { Block } from './head';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
@@ -38,8 +38,8 @@ export function UsageLine({ t, account, usage }: { t: T; account?: Account; usag
   if (!row?.session && !row?.weekly) return null;
   return (
     <div className="pk3-usage" data-usage={account!.agent}>
-      {row.session && <span className="acct-chip lim" data-tone={pillTone(row.session)}>{t('usage.v4.session')} · {limitUsed(t, row.session)}</span>}
-      {row.weekly && <span className="acct-chip lim" data-tone={pillTone(row.weekly)}>{t('usage.v4.weekly')} · {limitUsed(t, row.weekly)}</span>}
+      {row.session && <span className="acct-chip lim" data-tone={pillTone(row.session)} style={usedBar(row.session)}>{t('usage.v4.session')} · {limitUsed(t, row.session)}</span>}
+      {row.weekly && <span className="acct-chip lim" data-tone={pillTone(row.weekly)} style={usedBar(row.weekly)}>{t('usage.v4.weekly')} · {limitUsed(t, row.weekly)}</span>}
     </div>
   );
 }

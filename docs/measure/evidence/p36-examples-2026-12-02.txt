@@ -1,0 +1,19 @@
+p36 Extensibility for others: XO1-XO5 shown on a core of this run
+
+Run: 2026-12-02 00:47, 1-min load 19 (UTC+10), at commit 98806b5e (origin/main), exit 0.
+Command: python3 -B scripts/measure/p36_examples.py --nunchiro <measure target>/debug/nunchiro
+`<measure target>/debug/nunchiro` is a debug CLI built from that commit. The script starts its own core on a new
+home under a temp folder (`<temp>`), never the owner's home, with the fixture agents of
+crates/nunchiro/tests/fixtures/agent-cli on its PATH: no real model, no real account.
+Private paths are replaced by `<temp>` and `<measure target>` and the log's time and load lines are left out;
+the rows are as printed, one line each.
+Network: `plugin install` reads the catalogue's files from GitHub (the one network step, XO3).
+Limits: XO4's event was signed and posted by the script to the core's loopback webhook, not sent by GitHub;
+the session it started runs the fixture `claude`.
+
+XO1 yes quiet-hours on, approved; command `status` printed 'Quiet time until 07:00; 0 agents still working.'; its check refused a trigger start: nunchiro: Not started. The plugin "Quiet hours" refused it: Quiet hours until 00:00. Only the owner can start it anyway.
+XO2 yes `plugin new hello` (created <temp>/home/plugins/hello); `plugin check hello` exit 0, parts {'main': True, 'hello': True, 'start': True}
+XO3 yes catalogue lists ['quiet-hours']; `plugin install quiet-hours` exit 0 (installed plugin quiet-hours: off); 5 files match their SHA-256: True
+XO4 yes signed check_suite POST -> HTTP/1.1 202 Accepted; wrong signature -> 401; Claude session 9c12233c-6c9f-4fa1-8f86-03cdaa684439 started with the task and the event as data
+XO5 yes agents.py listed 2 agents; 2 sessions checked against $defs.Session: missing none, not in schema none
+home <temp>/home (core log <temp>/core.log)

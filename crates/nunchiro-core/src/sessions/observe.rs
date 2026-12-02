@@ -170,6 +170,7 @@ impl Sessions {
                 ran_changed |= !past && entry.observer.screen.started(); // saved, so a core restart keeps it
                 if waiting::screen::past_start(&text) {
                     entry.observer.own_folder = None;
+                    entry.observer.trusted = None;
                     entry.observer.before_box = false;
                 }
                 // w25-m: a question cut off by a short window takes only "No": no key, a card at once (`detect_in`).
@@ -180,8 +181,10 @@ impl Sessions {
                     && text.contains("Accessing workspace:")
                     && !text.contains("Adding a new directory");
                 let adding = starting && text.contains("Adding a new directory") || trusting;
+                // Ticket 1190: or the folder the owner trusted on the card, answered by this same method.
                 let folder = if trusting {
-                    own_home(&self.home, &entry.meta).and_then(unloaded)
+                    (entry.observer.trusted.clone())
+                        .or_else(|| own_home(&self.home, &entry.meta).and_then(unloaded))
                 } else {
                     adding
                         .then(|| own_artifacts(&self.home, &entry.meta))
@@ -218,6 +221,7 @@ impl Sessions {
                     let since = *entry.observer.own_folder_since.get_or_insert(at);
                     if at.duration_since(since) > waiting::OWN_GIVE_UP {
                         entry.observer.own_folder = None;
+                        entry.observer.trusted = None;
                         entry.observer.own_folder_key = None;
                         entry.observer.own_folder_since = None;
                         None
@@ -243,6 +247,7 @@ impl Sessions {
                         if !trusting {
                             entry.observer.own_folder = None;
                         }
+                        entry.observer.trusted = None; // one click, one Enter
                         entry.observer.own_folder_key = None;
                         entry.observer.own_folder_since = None;
                     } else if on_yes {
@@ -498,7 +503,8 @@ impl Sessions {
                     .map(|e| {
                         let mut row = self.snapshot_session(&e.meta);
                         // The board never reads these; the cache keeps rows cheap to hand out.
-                        (row.send_log, row.send_queue, row.pending) = (vec![], vec![], vec![]);
+                        (row.send_log, row.send_queue, row.pending) =
+                            (Default::default(), vec![], vec![]);
                         row
                     })
                     .collect();

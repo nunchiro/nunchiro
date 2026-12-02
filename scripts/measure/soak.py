@@ -34,6 +34,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "scripts/scenario"))
 import accuracy as acc  # noqa: E402
 import lib  # noqa: E402
+import v1b_full  # noqa: E402
 
 BASE_S = 120  # minute 2, the soak bar's base (measurelib.GROWTH_AT)
 STEP_SESSIONS, ANCHOR_SESSIONS, DAY_H = 20, 5, 24  # rubric: the step's 20 sessions; the memory anchor's 5; a day
@@ -184,8 +185,17 @@ class Soak:
         import release as rel
         alive = self.core.poll() is None
         lost = self.lost() if alive else list(self.seats)
-        holders, agents = self.parts()
-        found = rel.footprint(([self.core.pid] if alive else []) + holders + agents)
+        # An agent's short-lived child (a hook process) can end between the listing and the read: `footprint` then
+        # prints an error line the parser refuses. List and read again; the third failure ends the run as before.
+        for attempt in range(3):
+            holders, agents = self.parts()
+            try:
+                found = rel.footprint(([self.core.pid] if alive else []) + holders + agents)
+                break
+            except ValueError:
+                if attempt == 2:
+                    raise
+                time.sleep(1)
         app = sum(found.get(p, 0) for p in [self.core.pid, *holders])
         return dict(t=round(t), app=app, agents=sum(found.get(p, 0) for p in agents), holders=len(holders),
                     core=alive, lost=lost, stuck=stuck, load=rel.load())
@@ -243,7 +253,7 @@ def run(a, raw):
             shutil.rmtree(s.work, ignore_errors=True)
 
 
-def report(raw, out=None):
+def report(raw, out=None, home=lib.HOME):
     lines = [json.loads(l) for l in raw.read_text().splitlines() if l.strip()]
     f = figures(lines)
     print(json.dumps(f, indent=1))
@@ -252,7 +262,19 @@ def report(raw, out=None):
     for l in lines:
         if "end" in l:
             end.update(l)  # the run's own end line, then the guard's
-    if f["written"]:
+    # The guard's stored lines are read again with today's rule, so a run that ended before a writer was ruled
+    # another program's (v1b_full.FOREIGN_PATHS) keeps its figures; any line left is a config change: nothing is written.
+    stored = end.get("guard_problems")
+    problems = [l for l in stored or [] if not v1b_full.foreign_line(l, acc.guard_ours(), home)]
+    dropped = [l for l in stored or [] if l not in problems]
+    guard = "not recorded" if stored is None else "clean"
+    if dropped:
+        guard = (f"clean, guard re-read from the raw file: {len(dropped)} stored lines are another program's writes under "
+                 f"{', '.join(v1b_full.FOREIGN_PATHS)} ({'; '.join(dropped[:3])}{' ...' if len(dropped) > 3 else ''})")
+        print(f"guard re-read: dropped {len(dropped)} lines under {', '.join(v1b_full.FOREIGN_PATHS)}")
+    if problems:
+        print("not written: config guard: " + "; ".join(problems))
+    elif f["written"]:
         import scorecard
         base = next(l for l in ticks if l["t"] >= BASE_S)
         scorecard.write_manual(out, f["written"], (
@@ -262,7 +284,7 @@ def report(raw, out=None):
             f"minute 2 {round(base['app'] / 2**20, 1)} MiB, end {round(ticks[-1]['app'] / 2**20, 1)} MiB (ratio "
             f"{f['growth_work']}, 24 h slope extrapolation {f['growth_time']}, the worse {f['growth']}); the agents' "
             f"own {round(base['agents'] / 2**20, 1)} to {round(ticks[-1]['agents'] / 2**20, 1)} MiB; config guard: "
-            f"{end.get('guard_problems') or 'clean'}; raw {raw.name}"))
+            f"{guard}; raw {raw.name}"))
     else:
         print("not written: " + "; ".join(f["not_written"]))
     return f

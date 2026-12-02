@@ -258,6 +258,8 @@ export interface AcpSignIn {
   phase: 'starting' | 'waiting' | 'signed_in' | 'failed' | 'cancelled';
   link: string | null;
   reason: string | null;
+  /** The attempt takes the redirect URL of a sign-in that was finished on another device (Antigravity). */
+  paste?: boolean;
 }
 /** Ticket 358: Claude's or Codex's own command; `state` null means no override (the agent on PATH runs). */
 export interface CommandView {
@@ -888,8 +890,9 @@ export class CoreClient {
   acpSignIn(name: string, method: string, project?: string) {
     return this.request({ op: 'acp_agent_sign_in', name, method, ...(project ? { project } : {}) }) as Promise<{ state: AcpSignIn } | { session: Session }>;
   }
-  async acpSignInState(attempt: string) {
-    return ((await this.request({ op: 'acp_agent_sign_in_state', attempt })) as { state: AcpSignIn }).state;
+  /** `callback`: the redirect URL the owner pasted; the core checks it against the attempt and never stores it. */
+  async acpSignInState(attempt: string, callback?: string) {
+    return ((await this.request({ op: 'acp_agent_sign_in_state', attempt, ...(callback ? { callback } : {}) })) as { state: AcpSignIn }).state;
   }
   acpSignInCancel(attempt: string) {
     return this.request({ op: 'acp_agent_sign_in_cancel', attempt });

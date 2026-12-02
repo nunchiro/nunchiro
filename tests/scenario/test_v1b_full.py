@@ -111,9 +111,13 @@ class Manifest(Home):
         self.assertEqual(self.diff(before), ([], []))
         self.put(sibling, "b")
         self.put(".claude/skills/synced/a_b/SKILL.md", "b")
-        problems, _ = self.diff(before)
+        self.put(".claude/skills/mine/SKILL.md", "b")
+        problems, foreign = self.diff(before)
         self.assertTrue(any(sibling in p for p in problems), problems)
-        self.assertTrue(any("skills/synced/a_b/SKILL.md" in p for p in problems), problems)
+        # The desktop app's synced skills are its own writes (owner ruling 2026-12-02); the user's own skills are not.
+        self.assertFalse(any("skills/synced/a_b/SKILL.md" in p for p in problems), problems)
+        self.assertTrue(any("skills/synced/a_b/SKILL.md" in f for f in foreign), foreign)
+        self.assertTrue(any("skills/mine/SKILL.md" in p for p in problems), problems)
 
     def test_claude_run_markers_are_ignored_but_their_neighbours_are_not(self):
         plugin = ".claude/plugins/synced/a_b/pdf-viewer"
@@ -221,6 +225,50 @@ class Rows(unittest.TestCase):
             self.assertIsNotNone(first)
             self.addCleanup(first.close)
             self.assertIsNone(v1b_full.lock(os.path.join(d, "v1b-full.lock")))
+
+
+class ForeignWriters(Home):
+    """Codex's own bundled skills (.codex/skills/.system) are another program's writes; one folder up is the user's."""
+
+    def diff(self, before, ours=()):
+        return v1b_full.manifest_diff(before, v1b_full.manifest(self.home), ours, self.home)
+
+    def test_a_rewrite_of_the_bundled_codex_skills_is_foreign(self):
+        self.put(".codex/skills/.system/imagegen/SKILL.md", "# old\n")
+        self.put(".codex/skills/.system/.codex-system-skills.marker", "aaaa\n")
+        before = v1b_full.manifest(self.home)
+        self.put(".codex/skills/.system/imagegen/SKILL.md", "# new\n")
+        self.put(".codex/skills/.system/review-agent/SKILL.md", "# added\n")
+        os.remove(os.path.join(self.home, ".codex/skills/.system/.codex-system-skills.marker"))
+        problems, foreign = self.diff(before)
+        self.assertEqual(problems, [])
+        self.assertEqual(len(foreign), 3)
+        self.assertIn(".codex/skills/.system/imagegen/SKILL.md changed", foreign[1])
+
+    def test_the_same_change_one_folder_up_is_a_problem(self):
+        self.put(".codex/skills/mine/SKILL.md", "# old\n")
+        self.put(".codex/skills/.systemic/SKILL.md", "# old\n")
+        before = v1b_full.manifest(self.home)
+        self.put(".codex/skills/mine/SKILL.md", "# new\n")
+        self.put(".codex/skills/.systemic/SKILL.md", "# new\n")
+        self.put(".codex/skills/added.md", "# added\n")
+        problems, foreign = self.diff(before)
+        self.assertEqual(problems, [".codex/skills/.systemic/SKILL.md changed", ".codex/skills/added.md added", ".codex/skills/mine/SKILL.md changed"])
+        self.assertEqual(foreign, [])
+
+    def test_a_bundled_skill_that_names_our_paths_is_a_problem(self):
+        before = v1b_full.manifest(self.home)
+        self.put(".codex/skills/.system/x/SKILL.md", "run /repo/scripts/hook.sh\n")
+        self.assertEqual(self.diff(before, ours=["/repo/scripts"])[0], [".codex/skills/.system/x/SKILL.md added"])
+        self.assertEqual(self.diff(before, ours=["/elsewhere"])[0], [])
+
+    def test_what_cannot_be_read_stays_a_problem(self):
+        before = v1b_full.manifest(self.home)
+        os.makedirs(os.path.join(self.home, ".codex/skills/.system"))
+        os.symlink(self.home, os.path.join(self.home, ".codex/skills/.system/linked"))  # a folder link: hashed as the link, not readable as text
+        self.assertEqual(self.diff(before)[0], [".codex/skills/.system/linked added"])
+        self.assertFalse(v1b_full.foreign_line(".codex/skills/.system/../../config.toml changed", (), self.home))
+        self.assertFalse(v1b_full.foreign_line(self.home + "/.claude/settings.json: ['+x']", (), self.home))  # a lib.guard_check line
 
 
 class Guard(unittest.TestCase):

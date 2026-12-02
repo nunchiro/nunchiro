@@ -3,7 +3,7 @@
 // its schedules, and "Models and limits", closed, holding the controls Settings > Team has today. Workers are not listed
 // (1115: a worker is work). The words Light, Standard and Deep are not on this screen (994).
 // Lane 1 of three: making a bot here (lane 2) and the handover card (lane 3) are not in it; "New bot" opens today's form.
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import type { CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import type { T } from '../i18n';
@@ -42,14 +42,36 @@ export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
   const eyes = new Map(bots.map((b) => [b.id, eyesOf(sessions, b.id)]));
   const bot = bots.find((b) => b.id === shown);
   const chat = (id: string) => void openSeat(core, id).then(({ session }) => open(session.id), () => {});
-  if (bot) return <BotPage core={core} t={t} bot={bot} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} back={() => setShown(null)} chat={() => chat(bot.id)} memory={first === bot.id + MEMORY_TAB} />;
+  // A row and the back button unmount the control that had focus: the page's heading takes it, or the open bot's row on the
+  // way back, so focus stays in the overlay. The view's first draw (a page opened by link) leaves focus to the overlay.
+  const root = useRef<HTMLDivElement>(null);
+  const was = useRef(shown);
+  useEffect(() => {
+    const from = was.current;
+    was.current = shown;
+    if (from === shown) return;
+    const to = shown ? 'h2' : `.bot-row[data-bot="${CSS.escape(from!)}"]`;
+    root.current?.querySelector<HTMLElement>(to)?.focus();
+  }, [shown]);
+  // The open bot removed (elsewhere) while its page shows: the list comes back without that row, so its first row (with no
+  // bot left, New bot) takes the focus that went with the page. An async move takes only focus on nothing: focus the person
+  // put elsewhere (the close button, the palette) stays there.
+  const page = bot?.id ?? null;
+  const had = useRef(page);
+  useEffect(() => {
+    const from = had.current;
+    had.current = page;
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (from && !page && shown === from && lost) (root.current?.querySelector<HTMLElement>('.bot-row') ?? root.current?.querySelector<HTMLElement>('[data-bots-new]'))?.focus();
+  }, [page, shown]);
+  if (bot) return <BotPage root={root} core={core} t={t} bot={bot} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} back={() => setShown(null)} chat={() => chat(bot.id)} memory={first === bot.id + MEMORY_TAB} />;
   const n = (e: Eyes) => bots.filter((b) => eyes.get(b.id) === e).length;
   const groups: [string, string, string, Bot[]][] = [
     ['seat', t('bots.group.seat'), t('bots.group.seatNote'), bots.filter((b) => b.seat.kind !== 'none')],
     ['none', t('bots.group.none'), t('bots.group.noneNote'), bots.filter((b) => b.seat.kind === 'none')],
   ];
   return (
-    <div className="botsv" data-bots>
+    <div className="botsv" data-bots ref={root}>
       <div className="botsv-in">
         <div className="bots-top">
           <span className="dim" data-bots-sum>
@@ -132,12 +154,12 @@ export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
   );
 }
 
-function BotPage({ core, t, bot, record, mate, eyes, table, line, back, chat, memory }: { core: CoreClient; t: T; bot: Bot; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; back: () => void; chat: () => void; memory?: boolean }) {
+function BotPage({ root, core, t, bot, record, mate, eyes, table, line, back, chat, memory }: { root: RefObject<HTMLDivElement | null>; core: CoreClient; t: T; bot: Bot; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; back: () => void; chat: () => void; memory?: boolean }) {
   const schedules = (useScheduleList() ?? []).filter((s) => s.run.teammate === bot.id);
   const [tab, setTab] = useState<'profile' | 'memory'>(memory ? 'memory' : 'profile');
   const pinned = line !== t('bots.model.follows', { agent: agentWord(bot) });
   return (
-    <div className="botsv" data-bots data-bot-page={bot.id}>
+    <div className="botsv" data-bots data-bot-page={bot.id} ref={root}>
       <div className="botsv-in">
         <button type="button" className="bot-back" onClick={back}>
           ← {t('bots.back')}
@@ -145,7 +167,7 @@ function BotPage({ core, t, bot, record, mate, eyes, table, line, back, chat, me
         <div className="bot-head">
           <Face t={t} face={bot.face} name={bot.name} eyes={eyes} size={56} />
           <div>
-            <h2>
+            <h2 tabIndex={-1}>
               <span className="wordcut">{bot.name}</span>
               {bot.seat.kind !== 'none' && <i className="bot-seat" data-seat={bot.seat.kind}>{seatWord(t, bot)}</i>}
             </h2>
@@ -211,18 +233,23 @@ function Soul({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }) {
   const [error, setError] = useState<unknown>('');
   const ask = (text?: string) =>
     core.request({ op: 'bot_soul', id: bot.id, ...(text === undefined ? {} : { text }) }).then(
-      (r) => (setText((r as { text: string }).text), setDraft(null), setError('')),
-      (e) => setError(e),
+      (r) => (setText((r as { text: string }).text), setDraft(null), setError(''), true),
+      (e) => (setError(e), false),
     );
   useEffect(() => void ask(), [core, bot.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const save = (e: FormEvent) => (e.preventDefault(), void ask(draft ?? ''));
+  // Save and Cancel unmount the form that had focus: Edit, back in its place, takes it. A failed save keeps the form and its focus.
+  // Only focus that went with the form (now on the body) moves: a person who went elsewhere while a save ran stays there.
+  const edit = useRef<HTMLButtonElement>(null);
+  const closing = useRef(false);
+  const save = (e: FormEvent) => (e.preventDefault(), (closing.current = true), void ask(draft ?? '').then((ok) => ok || (closing.current = false)));
+  useEffect(() => void (draft === null && closing.current && ((closing.current = false), (!document.activeElement || document.activeElement === document.body) && edit.current?.focus())), [draft]);
   return (
     <section className="bot-card" data-bot-soul aria-label={t('bots.soul')}>
       <header>
         {t('bots.soul')} <small>{t('bots.soul.who', { name: bot.name })}</small>
         <span className="sp" />
         {draft === null && text !== null && (
-          <button type="button" className="btn" data-soul-edit onClick={() => setDraft(text)}>
+          <button type="button" className="btn" data-soul-edit ref={edit} onClick={() => setDraft(text)}>
             {t('bots.soul.edit')}
           </button>
         )}
@@ -237,7 +264,7 @@ function Soul({ core, t, bot }: { core: CoreClient; t: T; bot: Bot }) {
             <button type="submit" className="btn" disabled={!draft.trim()}>
               {t('bots.soul.save')}
             </button>
-            <button type="button" className="btn" onClick={() => (setDraft(null), setError(''))}>
+            <button type="button" className="btn" onClick={() => ((closing.current = true), setDraft(null), setError(''))}>
               {t('bots.soul.cancel')}
             </button>
           </div>

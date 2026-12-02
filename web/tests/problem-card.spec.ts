@@ -10,7 +10,8 @@ test.beforeEach(({ core }) => stripOnTop(core));
 const snapshot = (core: Core) => core.cli('snapshot', '--json').sessions as Session[];
 /** A fake agent: prints `text`, waits for `<project>/go` when `wait` is set, then exits with `code`. */
 function fake(core: Core, name: 'claude' | 'codex', text: string, code: number, wait = false) {
-  const go = wait ? 'while [ ! -f "$PWD/go" ]; do sleep 0.02; done\n' : '';
+  // The core's status check (`claude auth status`, `codex login status`) runs outside the project: it would wait for `go` for ever.
+  const go = wait ? 'case "$1 $2" in "auth status" | "login status") exit 2 ;; esac\nwhile [ ! -f "$PWD/go" ]; do sleep 0.02; done\n' : '';
   const script = `#!/bin/sh\nif [ "$1" = --version ]; then echo '${name === 'codex' ? 'codex-cli 0.161.0' : '2.1.310 (Claude Code)'}'; exit; fi\nprintf '%s\\r\\n' '${text.replaceAll("'", "'\\''")}'\n${go}sleep 0.2\nexit ${code}\n`;
   fs.writeFileSync(path.join(core.home, 'bin', name), codexFake(script), { mode: 0o700 });
 }

@@ -933,6 +933,11 @@ fn sign_in(
 fn test_owner(app: &AppHandle, space: &str, secret: &str) -> Result<(), String> {
     let wv = current(app, space)?;
     let p = js(&wv, json!({"op": "password"}))?;
+    if p["focused"] != true {
+        return Err(
+            "The password field would not take the keyboard focus; nothing was typed".into(),
+        );
+    }
     let (x, y) = (
         p["x"].as_f64().ok_or("no password field")?,
         p["y"].as_f64().unwrap_or(0.0),

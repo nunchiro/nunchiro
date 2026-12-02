@@ -71,6 +71,7 @@ declare module '../index' {
     "chat.empty.waitTitle": true;
     "chat.empty.waitHint": true;
     "chat.empty.waitCard": true;
+    "chat.empty.waitAnswer": true;
     "chat.empty.seatTitle": true;
     "chat.theAgent": true;
     "chat.feed": true;
@@ -196,6 +197,7 @@ export const en = {
   "chat.empty.waitTitle": "{name} asks you something first",
   "chat.empty.waitHint": "Answer in the terminal at the side. The conversation starts after that.",
   "chat.empty.waitCard": "Answer on the card above the message box. The conversation starts after that.", // ticket 1097, English only
+  "chat.empty.waitAnswer": "The conversation starts after you answer.", // ticket 1190, English only
   "chat.empty.seatTitle": "What should {name} do?",
   "chat.theAgent": "the agent",
   "chat.feed": "Chat",

@@ -219,7 +219,9 @@ class Runner(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             suite(d, {"test_skip.py": "self.skipTest('why')", "test_ok.py": "pass"})
             r = run(d)
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            # One skip passes only while the script's SKIP_LIMIT allows one (test_scenario_runner_fails_over_the_skip_limit).
+            limit = int(re.search(r"^SKIP_LIMIT=(\d+)$", open(SCRIPT).read(), re.M).group(1))
+            self.assertEqual(r.returncode, int(limit < 1), r.stdout + r.stderr)
             self.assertRegex(r.stdout, r"ok   test_skip\.py \(1 tests, skipped=1,")
             self.assertNotRegex(r.stdout, r"test_ok\.py \([^)]*skipped")
             self.assertIn("2 units, 2 tests, 0 failing, skipped=1,", r.stdout)

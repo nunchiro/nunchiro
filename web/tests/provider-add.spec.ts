@@ -197,7 +197,7 @@ test('tiles_route_by_what_each_tool_can_do', async ({ app, core }) => {
   await expect(form(app, 'Kimi').locator('.prv-tag')).toHaveText(['MOONSHOT_API_KEY×']);
   // No "new" chips from the mock, and every group is complete.
   await expect(app.locator('#s-accounts')).not.toContainText('새로 필요');
-  await expect(app.locator('#s-accounts .prv-tile')).toHaveCount(21);
+  await expect(app.locator('#s-accounts .prv-tile')).toHaveCount(20); // 17 agent tiles + 3 key tiles; Antigravity is the pinned row, not a tile (#398)
   // A listed agent's tile says what it costs.
   await expect(tile(app, 'gemini')).toContainText('Paid key');
   // vc-4 (look 1117): every tile says its state; Muse Code (no install page known) is set up by hand.

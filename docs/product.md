@@ -25,7 +25,7 @@ for everything waiting on you, a lead with a team, standing bots, handoff to a n
 
 | Peer | What it is | Where Nunchiro differs |
 |---|---|---|
-| Orca | Electron workspace, richest design tools | Much lighter (Orca 1,091 MB measured, docs/research/landscape.md; Nunchiro 344 MiB with 20 shell sessions, docs/measure/results-2026-11-26.json, a floor with no agent session); one approval queue across agent kinds; asks before outward actions for every agent |
+| Orca | Electron workspace, richest design tools | Lighter (idle memory as footprint: Orca 521 MiB with no session of ours, docs/measure/rubric.md peer table; Nunchiro 344 MiB with 20 shell sessions, docs/measure/results-2026-11-26.json, a floor with no agent session); one approval queue across agent kinds; asks before outward actions for every agent |
 | T3 Code | Electron + Node, orchestrator, ACP registry | Native core and real terminals; T3 defaults to full access with no outward gate (packages/contracts/src/providerPolicy.ts:32) |
 | herdr | Rust TUI multiplexer | A GUI with chat, files, diff and cards per session, not only panes |
 | Claude Desktop | Anthropic's chat app with a Code tab | Used alongside it, not instead: Claude Desktop for conversation and planning, Nunchiro to run and watch many coding agents of several kinds in one window |

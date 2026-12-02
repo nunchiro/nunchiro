@@ -132,7 +132,7 @@ export function ProjectRows({ t, core, team, sessions, owner, open, decide }: { 
   const rows = digest?.projects ?? [];
   const rowOf = (x: Waiting) => rows.find((r) => r.project === (x.s ? x.s.project : placeOfCard(x.d)));
   const asked = new Set(items.map(rowOf));
-  if (!rows.length && !items.length) return <p className="lead-empty">{t('home.empty')}</p>;
+  if (!rows.length && !items.length) return <p className="lead-empty">{t('home.empty')} {t('home.empty.how')}</p>;
   // Ticket 993 rule 6: a failed scheduled run, with why; a press opens the Schedules widget on its row.
   const run = (d: Decision, f: NonNullable<ReturnType<typeof failedRunCard>>) => {
     const why = t('schedule.failedRun', { reason: knownOrRaw(t, f.reason) });

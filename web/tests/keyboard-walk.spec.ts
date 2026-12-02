@@ -1,4 +1,4 @@
-// Accessibility check "every main screen works with the keyboard only": one walk each of chat, the Board and Home. After
+// Accessibility check "every main screen works with the keyboard only": one walk each of chat, the Board, Home and Bots. After
 // the page loads, the only input is keyboard.press and keyboard.type: a key the product binds, arrows, Tab, Enter and
 // Escape, else a hint label (the prefix, f, then the letters on the control). The page counts every pointer event and
 // each walk ends on a count of 0; the last test reads this file for a call that would use the pointer or set focus.
@@ -37,12 +37,16 @@ async function hintPick(page: Page, target: Locator) {
   for (const k of label) await page.keyboard.press(codeOf(k));
   await expect(page.locator('.hint')).toHaveCount(0);
 }
-/** Presses `key` until `at` holds the focused element (40 presses at most), then expects it. */
+/** Presses `key` until `at` holds the focused element (40 presses at most), expects it, and returns how many presses it took. */
 async function pressUntil(page: Page, key: string, at: string) {
   const focused = page.locator(`:is(${at}):focus`);
-  for (let i = 0; i < 40 && !(await focused.count()); i++) await page.keyboard.press(key);
+  let i = 0;
+  for (; i < 40 && !(await focused.count()); i++) await page.keyboard.press(key);
   await expect(focused).toHaveCount(1);
+  return i;
 }
+/** A step a user would take: at most this many presses of one key to reach a control. */
+const FEW = 12;
 const inside = (sel: string) => `${sel} *`;
 
 test('keyboard_walk_chat: tabs by number, a message typed and sent, the view cycled, the other session opened from the tree, where its composer takes the typing', async ({ page, chatCore }) => {
@@ -82,7 +86,7 @@ test('keyboard_walk_chat: tabs by number, a message typed and sent, the view cyc
   await prefix(page, 'KeyE');
   await expect(page.locator(`:is(${inside('.tree')}):focus`)).toHaveCount(1);
   await page.keyboard.press('Home');
-  await pressUntil(page, 'ArrowDown', `.tree button.row.wt2[data-menu-session="${other}"]`);
+  expect(await pressUntil(page, 'ArrowDown', `.tree button.row.wt2[data-menu-session="${other}"]`)).toBeLessThanOrEqual(FEW);
   await page.keyboard.press('Enter');
   await expect(page.locator(`.tab[data-tab="${other}"]`)).toHaveAttribute('aria-selected', 'true');
   await expect(chat(page, other).locator('.clist')).toHaveAttribute('aria-busy', 'false');
@@ -109,7 +113,7 @@ test('keyboard_walk_board: the Board opens by its key, Tab reaches a card, Enter
   await expect(board.locator('.wcard').first()).toBeVisible();
 
   // B2: WebKit's plain Tab skips buttons unless Full Keyboard Access is on; Option+Tab walks every control.
-  await pressUntil(app, browserName === 'webkit' ? 'Alt+Tab' : 'Tab', '.wcard');
+  expect(await pressUntil(app, browserName === 'webkit' ? 'Alt+Tab' : 'Tab', '.wcard')).toBeLessThanOrEqual(FEW);
   const card = app.locator(`.wcard[data-card="${await app.locator('.wcard:focus').getAttribute('data-card')}"]`);
   await app.keyboard.press('Enter');
   await expect(app.locator('.wdetail')).toBeVisible();
@@ -143,7 +147,7 @@ test('keyboard_walk_home: the Home lead opens from the tree, its Team view by a 
   await prefix(app, 'KeyE');
   await expect(app.locator(`:is(${inside('.tree')}):focus`)).toHaveCount(1);
   await app.keyboard.press('Home');
-  await pressUntil(app, 'ArrowDown', inside('.home-mate[data-mate="mate-chief"]'));
+  expect(await pressUntil(app, 'ArrowDown', inside('.home-mate[data-mate="mate-chief"]'))).toBeLessThanOrEqual(FEW);
   await app.keyboard.press('Enter');
   let chief = '';
   await expect.poll(() => (chief = sessions(core).find((x) => x.teammate === 'mate-chief' && x.state === 'running')?.id ?? ''), { timeout: 15_000 }).not.toBe('');
@@ -157,6 +161,8 @@ test('keyboard_walk_home: the Home lead opens from the tree, its Team view by a 
   await expect(view).toBeVisible();
   const tabs = view.locator('[role="tab"]');
   await expect(tabs).toHaveText(['Projects', 'Assistants', 'Room']);
+  // Opening the view moves focus to its selected tab a frame later (focusTeam); the next keys wait for that move.
+  await expect(view.locator('[role="tab"][aria-selected="true"]')).toBeFocused();
 
   // H3: the parts by arrows, with the wrap at both ends.
   const part = (name: string) => view.getByRole('tab', { name });
@@ -174,6 +180,12 @@ test('keyboard_walk_home: the Home lead opens from the tree, its Team view by a 
   await shown('Projects');
   await app.keyboard.press('ArrowLeft');
   await shown('Room');
+  // The chip again, with the view open: Room stays the shown part and its tab keeps focus. The chip's focus move comes a
+  // frame later; a frame asked for after the pick runs after it (frames run in the order they were asked for).
+  await hintPick(app, chip);
+  await app.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
+  await expect(view.locator('.teamv-room')).toBeVisible();
+  await shown('Room');
 
   // H4: a line typed into the room and sent with Enter.
   const line = view.locator('.room-composer input');
@@ -190,11 +202,87 @@ test('keyboard_walk_home: the Home lead opens from the tree, its Team view by a 
   expect(await pointer(app)).toBe(0);
 });
 
-test('keyboard_walk_source: this file names no call that uses the pointer or sets focus, and no helper that clicks', () => {
+test('keyboard_walk_bots: the Bots view opens from the palette, Tab reaches a bot, Enter opens its page, its SOUL is edited and saved, the back button and Escape leave', async ({ app, core, browserName }) => {
+  core.shell(core.project('alpha'), 'a1');
+  mates(core, [
+    { id: 'mate-chief', name: 'Chief', lead: true },
+    { id: 'mate-inbox', name: 'Inbox' },
+  ]);
+  await countPointer(app);
+  await openWindow(app, {}, core);
+  const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab'; // as in the Board walk
+
+  // T1: the palette by its key, the command by its name, Enter.
+  await app.keyboard.press('Meta+KeyK');
+  const search = app.getByRole('combobox', { name: 'Command palette search' });
+  await expect(search).toBeFocused();
+  await app.keyboard.type('Open Bots');
+  await expect(search).toHaveValue('Open Bots');
+  await expect(app.getByRole('option', { selected: true })).toContainText('Open Bots');
+  await app.keyboard.press('Enter');
+  const view = app.getByRole('dialog', { name: 'Bots' });
+  await expect(view.locator('.bot-row')).toHaveCount(2);
+
+  // T2: Tab to the second bot's row.
+  expect(await pressUntil(app, tab, '.bot-row[data-bot="mate-inbox"]')).toBeLessThanOrEqual(FEW);
+
+  // T3: Enter opens the bot's page; its heading takes focus (the row that had it is gone).
+  await app.keyboard.press('Enter');
+  const bot = view.locator('[data-bot-page="mate-inbox"]');
+  await expect(bot.locator('h2')).toContainText('Inbox');
+  await expect(bot.locator('h2')).toBeFocused();
+
+  // T4: its SOUL, the page's own field: Tab to Edit, Enter, the field takes the typing, Tab to Save, Enter.
+  await expect(bot.locator('[data-soul-edit]')).toBeVisible(); // it shows once the page has read the SOUL
+  expect(await pressUntil(app, tab, '[data-soul-edit]')).toBeLessThanOrEqual(FEW);
+  await app.keyboard.press('Enter');
+  const soul = bot.locator('[data-bot-soul] textarea');
+  await expect(soul).toBeFocused();
+  await app.keyboard.type('walk soul');
+  await expect(soul).toHaveValue(/walk soul/);
+  expect(await pressUntil(app, tab, '[data-bot-soul] button[type="submit"]')).toBeLessThanOrEqual(FEW);
+  await app.keyboard.press('Enter');
+  await expect(soul).toHaveCount(0);
+  await expect(bot.locator('pre.bot-soul')).toContainText('walk soul');
+  await expect(bot.locator('[data-soul-edit]')).toBeFocused(); // Edit, back in the form's place, holds focus
+  // Edit again, then Cancel: as after Save, Edit holds focus.
+  await app.keyboard.press('Enter');
+  await expect(soul).toBeFocused();
+  expect(await pressUntil(app, tab, '[data-bot-soul] .bot-acts button[type="button"]')).toBeLessThanOrEqual(FEW);
+  await app.keyboard.press('Enter');
+  await expect(soul).toHaveCount(0);
+  await expect(bot.locator('[data-soul-edit]')).toBeFocused();
+
+  // T5: back to every bot by the page's back button (the shorter way, backwards), then Escape closes the view.
+  expect(await pressUntil(app, `Shift+${tab}`, '.bot-back')).toBeLessThanOrEqual(FEW);
+  await app.keyboard.press('Enter');
+  await expect(bot).toHaveCount(0);
+  await expect(view.locator('.bot-row')).toHaveCount(2);
+  await expect(view.locator('.bot-row[data-bot="mate-inbox"]')).toBeFocused(); // the row of the bot that was open
+
+  // T6: the list's last fold (Memory, after Models and limits) by Tab; Enter opens it.
+  const fold = view.locator('[data-bots-memory]');
+  expect(await pressUntil(app, tab, '[data-bots-memory] > summary')).toBeLessThanOrEqual(FEW);
+  await app.keyboard.press('Enter');
+  await expect(fold.locator('[role="region"]')).toBeVisible();
+  await app.keyboard.press('Escape');
+  await expect(app.locator('.ovl')).toHaveCount(0);
+  expect(await pointer(app)).toBe(0);
+});
+
+test('keyboard_walk_source: this file imports only known names, names no call that uses the pointer or sets focus, and sends no key press to a locator', () => {
   const source = fs.readFileSync(path.join(REPO, 'web/tests/keyboard-walk.spec.ts'), 'utf8');
+  // A new import could click or focus for the walk: every imported name is one of these.
+  const lines = [...source.matchAll(/^import\b([^;]*?)\sfrom\s/gms)];
+  expect(lines.length, 'every import line has a from').toBe(source.match(/^import\b/gm)!.length);
+  const imports = lines.flatMap((m) => m[1].split(/[\s,{}]+/).filter((n) => n && n !== 'type'));
+  expect(imports.sort()).toEqual(['fs', 'path', 'Locator', 'Page', 'openWindow', 'REPO', 'busyShell', 'append', 'chat', 'expect', 'rec', 'test', 'mates', 'sessions', 'tokenClaude'].sort());
   // Built from parts so this file does not contain the names it hunts for.
-  const calls = ['click', 'dblclick', 'hover', 'tap', 'focus', 'fill', 'check', 'selectOption', 'dragTo'].map((n) => `.${n}(`);
+  const names = ['click', 'dblclick', 'hover', 'tap', 'focus', 'fill', 'check', 'selectOption', 'dragTo', 'clear', 'selectText', 'blur', 'setInputFiles', 'uncheck', 'setChecked'];
+  // No fixture helper that clicks (the chat, seat, team and Board openers, the composer's show).
   const helpers = [...['Chat', 'Seat', 'Team', 'Board'].map((n) => `open${n}`), `show${'Composer'}`];
-  const banned = [...calls, `.${'mouse'}`, `dispatch${'Event'}`, ...helpers];
+  const banned = [...names.map((n) => `.${n}(`), `.${'mouse'}`, `dispatch${'Event'}`, `${'import'}(`, `${'require'}(`, ...helpers];
   expect(banned.filter((b) => source.includes(b))).toEqual([]);
+  // A key press sent to a locator focuses it by script first: every press and every typed word goes to the keyboard.
+  expect(source.match(/(?<!keyboard)\.(press|type|pressSequentially)\(/g)).toBeNull();
 });

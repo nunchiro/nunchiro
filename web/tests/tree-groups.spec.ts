@@ -8,7 +8,7 @@ import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { MENU_ONLY, SURFACES } from '../src/menu/surfaces';
 import { boxes, expect, HANGUL, openWindow, showComposer, test, unmoved, type Core, stripOnTop, stripBeside, openSessionFromPalette } from './fixtures';
-import { seed } from './tree-seed';
+import { palette, seed } from './tree-seed';
 
 // tree/commands registers the project and group surfaces; it reaches NewSession's CSS import, which Node cannot load.
 registerHooks({ load: (url, context, next) => (url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context)) });
@@ -30,17 +30,6 @@ const grpOf = (app: Page, name: string) => app.locator(`.grp[data-project="${nam
 const leave = async (app: Page) => (await showComposer(app), await app.mouse.move(900, 400), await app.locator('.cbox textarea').focus()); // V2.5-34: a shell's composer is asked for
 const group = (app: Page, name: string) => app.locator(`.pgrp[data-group="${name}"]`);
 const menu = (p: Page) => p.getByRole('menu', { name: 'Actions' });
-/** Runs a palette command by its title. */
-async function palette(app: Page, query: string) {
-  // A name or picker dialog wears the class "palette" too and stays up until the core answers its edit: wait for it to go, or
-  // `.palette input` matches two inputs (strict-mode violation) and Meta+K opens the palette over it.
-  await expect(app.locator('.palette')).toHaveCount(0);
-  await app.keyboard.press('Meta+KeyK');
-  const box = app.getByRole('dialog', { name: 'Command palette' });
-  await box.getByRole('combobox').fill(query);
-  await app.keyboard.press('Enter');
-  await expect(box).toHaveCount(0); // the command ran; a dialog it opens is a different element
-}
 /** Composes text through its jamo stages over CDP, as hangul.spec does. */
 async function compose(app: Page, text: string, leaveLast = false) {
   const cdp = await app.context().newCDPSession(app);

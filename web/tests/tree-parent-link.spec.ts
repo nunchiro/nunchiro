@@ -64,6 +64,7 @@ test('closed coordinator: its workers keep their own rows and nest under nothing
 // A fake Claude that fails once `<folder>/end` exists.
 const ENDING = `#!/bin/sh
 if [ "$1" = --version ]; then echo '2.1.310 (Claude Code)'; exit; fi
+if [ "$1 $2" = "auth status" ]; then exit 2; fi # the core's status check runs outside the folder: without this it waits for \`end\` for ever
 printf 'fake worker\\r\\n'
 while [ ! -f end ]; do sleep 0.05; done
 exit 3

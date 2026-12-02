@@ -248,3 +248,39 @@ fn replayed_ids_alone_do_not_rewrite_the_store() {
     );
     fs::remove_dir_all(home).ok();
 }
+
+/// A hook whose save fails is not counted as seen. The store goes back, and so do the replayed ids, which no copy
+/// is kept of: the id is unseen and an old id this pass dropped is there again. The hook was not acknowledged, so its
+/// journal file stays, and its replay is taken then.
+#[test]
+fn a_hook_whose_save_fails_is_taken_at_its_replay() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, mut q) = open("seen-undo");
+    let old = store::new_id().unwrap();
+    q.change(|q| {
+        q.disk.seen.insert(old.clone(), 1); // older than a journal file lives: the next hook drops it
+        Ok(())
+    })
+    .unwrap();
+    let event = journal::Event {
+        version: 1,
+        event_id: store::new_id().unwrap(),
+        session_id: "s".into(),
+        event: "UserPromptSubmit".into(),
+        payload: json!({}),
+        created: now_ms(),
+    };
+    // No file can be made in the home, so the save of the turn's start fails.
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o500)).unwrap();
+    let refused = q.replay(&event);
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(refused.is_err(), "the save was to fail: {refused:?}");
+    assert!(!q.attention("s").working, "the store went back");
+    assert!(!q.disk.seen.contains_key(&event.event_id));
+    assert!(q.disk.seen.contains_key(&old));
+    q.replay(&event).unwrap();
+    assert!(q.attention("s").working, "the replay is taken");
+    assert!(q.disk.seen.contains_key(&event.event_id));
+    assert!(!q.disk.seen.contains_key(&old));
+    fs::remove_dir_all(home).ok();
+}

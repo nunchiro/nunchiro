@@ -312,7 +312,7 @@ transcript of the turn, as it does for Home folders. The version is recorded in 
 agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off` turns this turn off; the seats then wait
 for your own session's first message. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
 
-### `nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
+### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the

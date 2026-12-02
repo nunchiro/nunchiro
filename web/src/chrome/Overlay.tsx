@@ -26,7 +26,8 @@ export const saveOverlay = (o: OverlayKind) => {
   }
 };
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+// A fold's summary is a Tab stop too: without it a closed fold at the end of a view sat past the trap's last control.
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), details > summary, [tabindex]:not([tabindex="-1"])';
 
 export function Overlay({ kind, label, onClose, children }: { kind: Exclude<OverlayKind, null>; label: string; onClose: () => void; children: ReactNode }) {
   // Read while rendering, before a child's autoFocus moves focus; kept while the content switches between Settings and Board.

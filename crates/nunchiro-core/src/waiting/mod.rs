@@ -28,6 +28,10 @@ pub struct Observer {
     /// stops answering it and it shows as a card; while it waits the observer reads the screen even with no new output
     /// (`recheck`), so a key Claude did not take is pressed again.
     pub own_folder_since: Option<Instant>,
+    /// Ticket 1190: the folder the owner trusted with a click on the trust question's card. The core answers that
+    /// question about exactly this folder as it answers its own (Down, then Enter once the screen shows the cursor on
+    /// Yes); cleared with `own_folder`, by the Enter, or when the core gives up (the card comes back).
+    pub trusted: Option<PathBuf>,
     pub recheck: bool,
     /// Seventh look (B S1-1): the screen as the agent last drew it, kept when a resize blanks `screen`, and since when.
     /// An agent that draws nothing after the resize (no SIGWINCH reached it, or it saw no change) leaves the terminal
@@ -104,6 +108,7 @@ impl Default for Observer {
             own_folder: None,
             own_folder_key: None,
             own_folder_since: None,
+            trusted: None,
             recheck: false,
             unredrawn: None,
             reread: None,

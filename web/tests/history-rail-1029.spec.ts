@@ -11,6 +11,7 @@ import type { Locator, Page } from '@playwright/test';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
 import * as words from '../src/i18n/areas/history';
 import { patchSnapshots } from './tree-mock-states';
+import { lowContrast } from './contrast-scan';
 
 // Shots at two device pixels a point, as the mockup's renders (.scratch/compare/mock.mjs) and the owner's screen.
 test.use({ deviceScaleFactor: 2 });
@@ -158,6 +159,8 @@ test('history_wide_tab_rows: as a tab each session is one row, its columns line 
   for (const scheme of ['dark', 'light'] as const) {
     await app.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     await expect(hist.locator('[data-history]')).toHaveCount(3);
+    // The count, the day and the run length are text: 4.5:1 or more (the themes sweep found the icon token on them).
+    expect((await app.evaluate(lowContrast)).filter((l) => /\t(span\.histv-cnt|h4\.histv-day|span\.hr-len)\t/.test(l))).toEqual([]);
     const boxes = async (part: string) => Promise.all([quick, boom, halt].map(async (id) => (await hist.locator(`[data-history="${id}"] ${part}`).boundingBox())!));
     // One line: the summary beside the name, not under it.
     const [names, sums, starts, lens] = [await boxes('.hr-go b'), await boxes('.hr-sum'), await boxes('.hr-st'), await boxes('.hr-len')];
@@ -414,6 +417,8 @@ test('history_empty_state: before the first session ends, three hollow bars and 
   const hist = app.locator('[data-history-view]');
   await expect(hist.locator('.histv-empty b')).toHaveText('No finished sessions yet');
   await expect(hist.locator('.histv-empty small')).toHaveText('Sessions land here when they end.');
+  // The hint is text, so it reads at 4.5:1 or more (the themes sweep found the icon token on it, at 3.3:1).
+  expect((await app.evaluate(lowContrast)).filter((l) => l.includes('Sessions land'))).toEqual([]);
   await expect(hist.locator('.histv-empty .dbar i')).toHaveCount(3);
   await expect(hist.locator('.histv-cnt')).toHaveCount(0);
   await expect(hist.getByRole('searchbox')).toBeVisible(); // the filters stay

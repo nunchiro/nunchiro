@@ -9,6 +9,9 @@ import { fakes, gitRepo, pending, PERMISSION, proxy, QUESTION, show } from './de
 import { icon, sidebar } from './d5b';
 
 const TRUST = ' Do you trust this folder?\r\n ❯ 1. Yes, I trust this folder\r\n   2. No, exit\r\n';
+/** The numbered question that names the session's own folder: the core takes Yes for no other screen. */
+const TRUST_OWN = (cwd: string) =>
+  ` Accessing work${'space'}:\r\n\r\n ${cwd}\r\n\r\n Quick safety check: Is this a project you created or one you trust?\r\n\r\n${TRUST.slice(TRUST.indexOf('\n') + 1)}`;
 type Agent = { id: string; cwd: string };
 async function setup(app: Page, core: Core) {
   fakes(core);
@@ -51,12 +54,17 @@ test('decision_card_lists_all_options: a question lists every option in order; t
   expect(px.sent.map((s) => s.answer)).toEqual([{ type: 'choose', index: 1 }]);
 });
 
-test('decision_card_lists_all_options (dialog): a folder-trust prompt draws no choice buttons, only Open terminal; Deny (Esc) stays the one answer sent', async ({ app, core }) => {
+// Ticket 1190 (needs 230): the folder-trust question is answered on the card with the screen's own two rows; Open terminal
+// stays as a secondary link. Only a click sends Yes: no digit key does.
+test('decision_card_lists_all_options (dialog): a folder-trust prompt shows its own Yes and No, the folder and what trust allows; no key sends Yes', async ({ app, core }) => {
   const { a, px } = await setup(app, core);
   const card = await ask(app, core, a, TRUST);
   await expect(card.locator('.dc-opts, [data-act="option"], [data-act="choose"]')).toHaveCount(0);
-  await expect(card.locator('.dc-what')).toContainText('Do you trust this folder?');
-  await expect(card.locator('.dc-why')).toContainText('terminal');
+  await expect(card.locator('.dc-what')).toHaveText('Do you trust this folder?');
+  await expect(card.locator('.dc-path')).toHaveText(a.cwd); // the numbered form names no folder: the session's own
+  await expect(card.locator('.dc-why')).toHaveText("Claude can read, edit and run files here, and loads this folder's own settings and hooks.");
+  await expect(card.locator('[data-act="trust"]')).toHaveText('Yes, I trust this folder');
+  await expect(card.locator('[data-act="deny"]')).toHaveText('No, exit');
   await expect(card.locator('[data-act="terminal"]')).toBeVisible();
   await app.keyboard.press('Digit1');
   await app.keyboard.press('Digit2');
@@ -106,5 +114,14 @@ test('trust_prompt_cue_in_empty_chat: while the agent asks its folder-trust ques
   show(a.cwd, 'go-a', TRUST);
   // The core reads the prompt off the screen: give it the 8 s `ask` gives the same read (5 s ran out in the 11-21 nightly).
   await expect(head.locator('h3')).toHaveText('wt-a asks you something first', { timeout: 8000 });
-  await expect(head.locator('p')).toContainText('terminal');
+  // Ticket 1190: the card answers it, so the side terminal stays closed and the line says only when the chat starts.
+  await expect(head.locator('p')).toHaveText('The conversation starts after you answer.');
+});
+
+test('trust_prompt_yes_from_the_card: the owner\'s click on Yes sends the Yes row, the agent takes it (ticket 1190)', async ({ app, core }) => {
+  const { a, px } = await setup(app, core);
+  const card = await ask(app, core, a, TRUST_OWN(a.cwd));
+  await card.locator('[data-act="trust"]').click();
+  await expect.poll(() => core.read(a.id)).toContain('answered 1');
+  expect(px.sent.map((s) => s.answer)).toEqual([{ type: 'choose', index: 0 }]);
 });

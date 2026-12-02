@@ -66,35 +66,100 @@ pub fn short(tag: &str) -> PathBuf {
 /// signal as `exit`: the session holders it started outlive it by design (own process group) and their home stays,
 /// so they never end. One detached watcher per test process removes the holder sockets of this process's homes once
 /// the process is gone; each holder then exits on its own (ticket 416: socket gone for 30 s). The homes stay.
+/// The sockets of a home whose path is too long for a socket in it lie in `/tmp/nunchiro-<uid>/`; those go too.
+/// A core that still answers then is one the signal never reached: a test's `serve restart` (or any CLI call on a
+/// home with no core) starts it detached, in a session of its own, and while it lives its holders stay attached and
+/// do not end by that rule. The watcher asks it to stop first, through its own home (`serve stop` ends its sessions
+/// and never starts a core). A core its test stopped gets CONT first, by the PID that test left in
+/// `<home>/stopped-core.pid`. A home that is still there (a cut run; a passed test removes its home) gets a second
+/// pass 20 s later, for the core that a CLI call in flight at the cut starts after the first one.
 fn reap_holders_after_exit(home: &Path) {
-    use std::{io::Write, os::unix::process::CommandExt};
     static LIST: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     let list = LIST.get_or_init(|| {
         let pid = std::process::id().to_string();
-        let list = std::env::temp_dir().join(format!("ns-reap-{pid}"));
+        // The start time too: a list an earlier process of this PID left (its watcher was killed) never takes the name.
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let list = std::env::temp_dir().join(format!("ns-reap-{pid}-{started}"));
         // create_new: never follows or truncates a file planted at the name (Codex w21 r1 MUST); none, no watcher.
-        fs::OpenOptions::new().write(true).create_new(true).open(&list).ok()?;
-        // Its own process group: the signal that ends the run's group does not end the watcher. A symlinked home or
-        // holders folder is skipped (Codex w21 r2). shortcut: a swap between the check and rm is not caught; the
-        // homes live in the user's private TMPDIR, upgrade to fd-relative unlinks if they ever move out of it.
-        std::process::Command::new("/bin/sh")
-            .args(["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; while IFS= read -r h; do [ -L \"$h\" ] || [ -L \"$h/holders\" ] || rm -f \"$h\"/holders/*.sock; done < \"$2\"; rm -f \"$2\""])
-            .arg("sh")
-            .arg(&pid)
-            .arg(&list)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&list)
             .ok()?;
+        // Where `cli::path` looks, without its assert: a test that starts no core needs no CLI, and none, no stop.
+        let cli = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.parent()?.join("nunchiro")))
+            .unwrap_or_default();
+        reaper(&pid, &list, &cli).spawn().ok()?;
         Some(list)
     });
-    if let Some(list) = list
-        && let Ok(mut f) = fs::OpenOptions::new().append(true).open(list)
-    {
-        let _ = writeln!(f, "{}", home.display());
+    if let Some(list) = list {
+        list_home(list, home);
     }
+}
+
+/// Adds one home to the watcher's list, in one write: `writeln!` on a File is two (the path, then the newline), and
+/// the lines of tests on several threads then ran together, so the watcher saw 2 homes of 6.
+pub fn list_home(list: &Path, home: &Path) {
+    use std::io::Write;
+    if let Ok(mut f) = fs::OpenOptions::new().append(true).open(list) {
+        let _ = f.write_all(format!("{}\n", home.display()).as_bytes());
+    }
+}
+
+/// What the watcher runs, as `sh -c WATCH sh <pid> <list> <cli> [<seconds before the second pass>]`.
+const WATCH: &str = r#"
+while kill -0 "$1" 2>/dev/null; do sleep 1; done
+cli=$3
+tmp=/tmp/nunchiro-$(id -u)
+sha12() { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi | cut -c1-12; }
+# One pass over the homes on stdin. Prints each home that is still there: those get the second pass.
+pass() {
+  while IFS= read -r h; do
+    [ -L "$h" ] && continue
+    # A core its own test stopped (SIGSTOP) cannot answer `serve stop`: that test left the core's PID here. The
+    # file goes with the CONT: by the second pass the PID may be another process's.
+    p=$(cat "$h/stopped-core.pid" 2>/dev/null)
+    case $p in '' | *[!0-9]*) ;; *) kill -CONT "$p" 2>/dev/null; rm -f "$h/stopped-core.pid" ;; esac
+    [ -S "$h/core.sock" ] && [ -x "$cli" ] && env -u NUNCHIRO_TOKEN -u NUNCHIRO_SESSION -u NUNCHIRO_MACHINE NUNCHIRO_HOME="$h" "$cli" serve stop </dev/null >/dev/null 2>&1
+    [ -L "$h/holders" ] || rm -f "$h"/holders/*.sock
+    # A home too long for a socket in it: the holders' other place, named by the home's hash (holder/mod.rs
+    # `socket_path`). /tmp is shared: only a real folder of this user's is touched.
+    [ -d "$tmp" ] && [ ! -L "$tmp" ] && [ -O "$tmp" ] && rm -f "$tmp/$(printf %s "$h" | sha12)"-*.sock
+    [ -d "$h" ] && printf '%s\n' "$h"
+  done
+}
+again=$(pass < "$2")
+rm -f "$2"
+# A CLI call in flight at the cut (a test's `serve restart`) outlives its test process and starts its core after the
+# pass above; it first waits up to 15 s for the old core's answer. shortcut: one more pass 20 s later; a call that
+# takes longer is not caught, upgrade to passes until a pass finds no core.
+[ -z "$again" ] || { sleep "${4:-20}"; printf '%s\n' "$again" | pass >/dev/null; }
+"#;
+
+/// The watcher: waits until process `pid` is gone, then goes through the homes in `list` (one a line) and removes it.
+pub fn reaper(pid: &str, list: &Path, cli: &Path) -> std::process::Command {
+    use std::os::unix::process::CommandExt;
+    // Its own process group: the signal that ends the run's group does not end the watcher. A symlinked home or
+    // holders folder is skipped (Codex w21 r2). shortcut: a swap between the check and rm is not caught; the
+    // homes live in the user's private TMPDIR, upgrade to fd-relative unlinks if they ever move out of it.
+    let mut watcher = std::process::Command::new("/bin/sh");
+    watcher
+        .args(["-c", WATCH])
+        .arg("sh")
+        .arg(pid)
+        .arg(list)
+        .arg(cli)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // Not a part of the run for scripts/test.sh to name and stop: on Linux it reads the mark of a /bin/sh too.
+        .env_remove("TEST_SH_RUN")
+        .process_group(0);
+    watcher
 }
 
 /// Ticket 1002: the core skips a run more than 2 h late. Tests make their entries at time 0 to mean "missed while no

@@ -97,3 +97,35 @@ for (const width of [1440, 900, 560]) {
     await expect(btns.locator('[data-act="deny"]')).toHaveText('Cancel');
   });
 }
+
+// Question card id: the core keeps one id for a question from its hooks to the frames of its dialog, so its card is one
+// node: the frame that brings the choices fills the buttons in place. A second id (what the core gave before) is a new
+// node, which the last step shows this test can tell.
+test('question_card_is_the_same_node_when_its_dialog_frame_arrives', async ({ app, core }) => {
+  const a = core.agent(core.project('agents'), 'a', 'never-created');
+  const st = await wire(app);
+  await openWindow(app, {}, core);
+  await app.locator(`.tab[data-tab="${a.id}"]`).click();
+  await expect(app.locator(`.chat[data-session="${a.id}"]`)).toBeVisible();
+  const input = JSON.stringify({ questions: [{ header: 'Letter', multiSelect: false, options: [{ label: 'A', description: 'Write A.' }, { label: 'B', description: 'Write B.' }], question: 'Which letter should I write into x.txt?' }] });
+  const DRAWN = ['A', 'B', 'Type something.', 'Chat about this'];
+  // The hooks' item (no choices yet), then the same item with its dialog's frame.
+  const card = (id: string, labels: string[]) => ask(a.id, id, 'question', input, labels, { scope: 'main', reconciled: false, sources: labels.length ? ['hook', 'screen'] : ['hook'] });
+  st.items[a.id] = [card('q1', [])];
+  st.push();
+  const item = app.locator('.composer .deccard.docked .dc-item');
+  await expect(item).toHaveAttribute('data-item', 'q1');
+  await expect(item.locator('[data-act="choose"]')).toHaveCount(0);
+  await item.evaluate((e) => {
+    (e as HTMLElement & { first?: boolean }).first = true;
+  });
+  st.items[a.id] = [card('q1', DRAWN)];
+  st.push();
+  await expect(item.locator('[data-act="choose"][data-n="2"]')).toHaveText(/B/);
+  await expect(item).toHaveAttribute('data-item', 'q1');
+  await expect(item).toHaveJSProperty('first', true);
+  st.items[a.id] = [card('q2', DRAWN)];
+  st.push();
+  await expect(item).toHaveAttribute('data-item', 'q2');
+  await expect(item).not.toHaveJSProperty('first', true);
+});

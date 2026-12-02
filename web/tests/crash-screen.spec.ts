@@ -79,15 +79,38 @@ test('a throw before the first draw (the boot hand-off) shows the same screen', 
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
 });
 
+/** The core serves the shipped build, which has no test switch (the core embeds web/dist; test runs build their own copy
+ *  since PR #296). So the throw comes from the browser: setting `<html lang>` throws, which the browser role does while
+ *  drawing its first screen (pairing/boot.ts applyBrowserLanguage) and the crash screen never does. */
+const langThrows = (page: Page) =>
+  page.addInitScript(() => {
+    const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'lang')!;
+    Object.defineProperty(HTMLElement.prototype, 'lang', {
+      ...own,
+      set(this: HTMLElement, v: string) {
+        if (this === document.documentElement) throw new Error('test crash (lang)');
+        own.set!.call(this, v);
+      },
+    });
+  });
+
 test('the browser role has the same screen', async ({ app, browser }) => {
   test.setTimeout(60_000);
   const port = await freePort();
   await enable(app, port);
   const context = await browser.newContext();
   const page = await context.newPage();
-  await crashing(page, 'render');
+  await crashing(page, null); // the clipboard recorder only: the shipped build has no switch to set
+  await langThrows(page);
   await page.goto(`http://127.0.0.1:${port}/`);
-  await expect(screen(page)).toBeVisible();
+  await expect(page.locator('meta[name="nunchiro-browser"]')).toHaveCount(1); // the page the core serves, as it ships
+  await expect(screen(page)).toContainText('Your sessions keep running in the background service.');
+  await expect(page.getByRole('button', { name: 'Reload window' })).toBeVisible();
+  // The screen is this test's throw, not another failure.
+  await page.getByRole('button', { name: 'Copy details' }).click();
+  await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible();
+  const copied = await page.evaluate(() => (window as unknown as { __copied: string[] }).__copied);
+  expect(copied[0]).toContain('Error: test crash (lang)');
   await context.close();
 });
 

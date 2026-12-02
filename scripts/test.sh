@@ -8,14 +8,59 @@
 # stdout and stderr stream apart; the exit code is COMMAND's real exit (128+N when a signal N ended it), not the end of
 # its output. On INT or TERM, a runner error, or COMMAND's end, its process group (created here) gets TERM, 5 s, then KILL,
 # and test.sh returns only when the group is gone. If test.sh itself is killed, the waiter stops the group the same way.
-# Nothing outside that group is signalled. The holder's own rule is unchanged.
+# What left that group is found by this run's mark: COMMAND gets TEST_SH_RUN=<unique> in its environment, and so does
+# all it starts that keeps its environment, whatever group or session it moves to: a core started detached (a test's
+# `serve restart`, a CLI call on a home with no core), a session holder, a page server in a group of its own. At the end
+# (COMMAND's end, INT or TERM, a kill of test.sh) each live process that carries the mark gets TERM, then KILL after the
+# grace, and is named on stderr; a COMMAND that passed but left one behind makes test.sh exit 1. One whose NUNCHIRO_HOME
+# is a folder that is already removed is stopped too but not named: it was ending on its own. Limit: macOS shows the
+# environment of the user's own programs only, not of system ones (/bin/sh, sleep), so a left shell script is not seen.
+# Nothing outside that group and those marked processes is signalled. The holder's own rule is unchanged.
 [ $# -gt 0 ] || { echo "usage: sh scripts/test.sh COMMAND [ARGS...]" >&2; exit 2; }
 exec python3 -I -c '
-import os, select, signal, sys, time
+import os, re, select, signal, subprocess, sys, time
 GRACE = 5  # seconds between TERM and KILL
 cmd = sys.argv[1:]
 env = {k: v for k, v in os.environ.items()
        if k not in ("NUNCHIRO_SESSION", "NUNCHIRO_TOKEN", "NUNCHIRO_ARTIFACTS", "NUNCHIRO_HOME")}
+# The mark of this run: in the environment of COMMAND, and so of all it starts that keeps its environment.
+MARK = "TEST_SH_RUN=%d-%d" % (os.getpid(), time.time_ns())
+env["TEST_SH_RUN"] = MARK.split("=", 1)[1]
+
+
+def marked():
+    """{pid: (command line, its NUNCHIRO_HOME or None)} of the live processes that carry this run mark, whatever
+    group or session they are in."""
+    found = {}
+    if os.path.isdir("/proc/self"):
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open("/proc/%s/environ" % pid, "rb") as f:
+                    its = f.read().split(b"\0")
+                if MARK.encode() not in its:
+                    continue
+                home = [e[14:].decode(errors="replace") for e in its if e.startswith(b"NUNCHIRO_HOME=")]
+                with open("/proc/%s/cmdline" % pid, "rb") as f:
+                    found[int(pid)] = (f.read().replace(b"\0", b" ").decode(errors="replace").strip(), (home or [None])[0])
+            except OSError:
+                pass
+        return found
+    # macOS: -E adds the environment of the user own processes after the command line.
+    ps = subprocess.run(["/bin/ps", "-E", "-ww", "-x", "-o", "pid=,command="], capture_output=True)
+    for line in ps.stdout.decode(errors="replace").splitlines():
+        pid, _, rest = line.strip().partition(" ")
+        if " %s " % MARK in rest + " " and pid.isdigit():
+            home = re.search(r" NUNCHIRO_HOME=(\S*)", rest)
+            found[int(pid)] = (re.split(r" [A-Za-z_][A-Za-z0-9_]*=", rest, maxsplit=1)[0], home and home.group(1))
+    return found
+
+
+def signal_marked(sig):
+    for pid in marked():
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
 cancel = []
 for s in (signal.SIGINT, signal.SIGTERM):  # before the first fork: no window where a signal ends test.sh unhandled
     signal.signal(s, lambda sig, _frame: cancel.append(sig))
@@ -52,6 +97,7 @@ if first == 0:
                 end = time.monotonic() + GRACE
                 while not os.waitpid(child, os.WNOHANG)[0] and time.monotonic() < end:  # reap, or it stays a zombie
                     time.sleep(0.1)
+                signal_marked(signal.SIGTERM)  # what left the group (a detached core, a holder): TERM only, the waiter goes next
                 os.killpg(0, signal.SIGKILL)
             pid, status = os.waitpid(child, os.WNOHANG)
             if pid:
@@ -108,13 +154,26 @@ try:
         pump(0.2)
 finally:
     stop()
+    # The group is gone. What of this run still lives left it (a core started detached, a session holder, a server in
+    # a group of its own): each gets TERM, then KILL after the grace. Only PIDs that carry the mark. Named, as left
+    # behind, are those that would have stayed: not a session holder or agent whose test home is already removed
+    # (a test that kills its core on purpose leaves them, and the holder ends on its own 30 s after its home went).
+    live = marked()
+    left = {pid: command for pid, (command, home) in live.items() if home is None or os.path.isdir(home)}
+    signal_marked(signal.SIGTERM)
+    end = time.monotonic() + GRACE
+    while live and marked() and time.monotonic() < end:
+        time.sleep(0.2)
+    signal_marked(signal.SIGKILL)
 end = time.monotonic() + GRACE  # the group is gone; read what it left in the pipes
 while sinks and time.monotonic() < end:
     pump(0.1)
+if left:
+    sys.stderr.write("test.sh: this run left behind (stopped now):\n%s\n" % "\n".join("  %d %s" % p for p in sorted(left.items())))
 if cancel:
     sys.exit(128 + cancel[0])
 if rc is None:
     sys.stderr.write("test.sh: no exit code from %s; its waiter ended early\n" % cmd[0])
     sys.exit(125)
-sys.exit(rc)
+sys.exit(1 if left and rc == 0 else rc)  # a run that passed but left something behind fails
 ' "$@"

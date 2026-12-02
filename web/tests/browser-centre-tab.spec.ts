@@ -6,13 +6,7 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { icon, sidebar } from './d5b';
 
-type Call = [string, Record<string, unknown>];
-const fakeApp = (page: Page) =>
-  page.addInitScript(() => {
-    const w = window as unknown as { __calls: Call[]; __TAURI_INTERNALS__: unknown };
-    w.__calls = [];
-    w.__TAURI_INTERNALS__ = { invoke: (cmd: string, args: Record<string, unknown>) => (w.__calls.push([cmd, args]), Promise.resolve(null)), transformCallback: () => 1, metadata: {} };
-  });
+import { type Call, fakeApp } from './browser-seed';
 const calls = (page: Page, cmd: string) => page.evaluate((c) => (window as unknown as { __calls: Call[] }).__calls.filter((x) => x[0] === c).map((x) => x[1]), cmd);
 const centre = (app: Page) => app.locator('.centre .pane');
 const browserTab = (app: Page) => app.locator('.tabs [role="tab"][data-browser-tab]');

@@ -16,6 +16,15 @@ review time is the limit: a small pull request with a clear reason gets in faste
 - **Tests:** a bug fix comes with a test that failed before the fix. A new feature comes with tests of what it does.
 - **Run the checks** that the [README's CI section](README.md#ci) lists for the parts you touched. Changes in `app/`
   also need `scripts/check-app.sh`.
+- **Tests a change can break:** before you open or update a pull request, run `sh scripts/changed-tests.sh` (base
+  `origin/main`; `--print` shows the choice without running). It lists what changed, which Rust tests, window specs and
+  scenario tests it chose and why, runs them, and says what share of the Rust set it ran; the merge queue runs the rest.
+  It runs the whole Rust set itself, and says so, when the change touches what every test depends on (Cargo files, the
+  toolchain, the nextest config, `scripts/test.sh`, a `build.rs`, `lib.rs` or `main.rs`, the shared test helpers) or a
+  module most test files name (`api`, `server`). Its blind spots: a test that reaches a changed module only through
+  another module, items a macro makes, and core behaviour a CLI test sees over the socket (only `src/api` changes
+  choose the CLI tests). When your change sits in one of those, run the whole set: `sh scripts/test.sh cargo nextest
+  run --config-file scripts/nextest.toml`.
 - **Write for users** in the pull request text: what changes for someone using Nunchiro. When users can see the
   change, add its line as a new file `changelog.d/<short-slug>.md` (see [changelog.d/README.md](changelog.d/README.md));
   do not edit CHANGELOG.md, which changes only at a version bump.

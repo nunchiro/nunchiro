@@ -34,6 +34,9 @@ on:
     types: [checks_requested]
   push:
     branches: [main]
+  # .github/workflows/auto-revert.yml starts it on a revert branch: a pull request opened with a workflow's token starts
+  # no run of its own. It is judged like a pull request against main (`changes` diffs against main, as in a merge-queue run).
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -315,7 +318,7 @@ jobs:
       - if: github.event_name != 'push'
         run: git fetch --no-tags origin "refs/heads/$BASE:refs/remotes/origin/$BASE"
         env:
-          BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
+          BASE: ${{ github.base_ref || (github.event.merge_group.base_ref || github.event_name == 'workflow_dispatch') && 'main' }}
       # A push to main of a commit whose merge-queue run passed `gate`, that changes no cache key and finds both Rust
       # caches on main: the macOS jobs are skipped. Fails open: an API or git error, a first push (no `before`) or a
       # commit the queue did not test gives false, and every job runs.
@@ -369,7 +372,7 @@ jobs:
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
+          BASE: ${{ github.base_ref || (github.event.merge_group.base_ref || github.event_name == 'workflow_dispatch') && 'main' }}
       - id: docs
         run: |
           # Fails open to running everything: only exit 0 skips; 1, a bad ref or a broken script all give false.
@@ -378,7 +381,7 @@ jobs:
           echo "only=$only" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
+          BASE: ${{ github.base_ref || (github.event.merge_group.base_ref || github.event_name == 'workflow_dispatch') && 'main' }}
       - id: web
         run: |
           # Window code and tests no Rust file reads (scripts/web-only.sh): the web job still compiles the core and runs
@@ -388,7 +391,7 @@ jobs:
           echo "only=$only" >> "$GITHUB_OUTPUT"
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref || github.event.merge_group.base_ref && 'main' }}
+          BASE: ${{ github.base_ref || (github.event.merge_group.base_ref || github.event_name == 'workflow_dispatch') && 'main' }}
       # A pull request runs the macOS web job (the core set, cli docs, the scenario suite) without the `ready-ci` label
       # only when it changes what the core-needing specs read: window code (web/), the core's protocol (its API types,
       # the published schema, the window's HTTP server), or a browser ratchet's baseline or check script. A change to

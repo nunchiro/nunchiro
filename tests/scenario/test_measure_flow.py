@@ -689,5 +689,52 @@ class DevSpeed(UtcClock):
         self.assertEqual(d["owner"]["chat_messages_by_day"], {"2026-11-27": 1})
 
 
+class CapacityCancel(UtcClock):
+    """A main run whose only failures are jobs GitHub gave no runner is INFRA, not RED (owner decision 2026-12-01)."""
+    NOTE = [cilog.NOT_ACQUIRED]
+
+    def jobs(self, *bad):
+        return [dict(id=1, name="lint", conclusion="success", steps=[{}]),
+                dict(id=2, name="rust-build", conclusion="cancelled", steps=[]),
+                dict(id=9, name="gate", conclusion="failure", steps=[{}])] + list(bad)
+
+    def log(self, jobs):
+        runs = [run(B, "2026-11-26T17:00:00Z", "2026-11-26T17:20:00Z", "failure", n=5)]
+        return cilog.build("", None, cilog.mark_infra(runs, lambda run_id, n: jobs,
+                                                      lambda job: self.NOTE if job == 2 else ["Process completed with exit code 1."]))
+
+    def test_an_all_capacity_cancel_run_is_infra_not_red(self):
+        text = self.log(self.jobs())
+        self.assertEqual(text.splitlines()[1:], [f"17:00:00 testing {B}", f"17:20:00 INFRA {B}: Actions run 5 (runner not acquired)"])
+        r, d = s.parse_main_log(text), s.parse_deploys(text)
+        self.assertEqual((r["runs"], r["green"], r["infra"]), (0, 0, 1))
+        self.assertEqual((d["tested"], d["failures"], d["infra"], d["still_red"]), (0, 0, 1, False))
+
+    def test_a_real_test_failure_beside_a_capacity_cancel_is_red(self):
+        text = self.log(self.jobs(dict(id=3, name="rust-test (1)", conclusion="failure", steps=[{}, {}])))
+        self.assertIn(f"17:20:00 RED {B}: Actions run 5", text)
+        self.assertEqual((s.parse_main_log(text)["infra"], s.parse_deploys(text)["failures"]), (0, 1))
+
+    def test_a_cancel_that_ran_a_step_or_lacks_the_note_is_red(self):
+        notes = lambda job: self.NOTE  # noqa: E731
+        self.assertFalse(cilog.capacity_only([dict(id=2, name="web", conclusion="cancelled", steps=[{}])], notes, {}))
+        self.assertFalse(cilog.capacity_only([dict(id=2, name="web", conclusion="cancelled", steps=[])], lambda job: [], {}))
+        self.assertFalse(cilog.capacity_only([dict(id=9, name="gate", conclusion="failure", steps=[{}])], notes, {}))  # gate alone
+
+    def test_a_skipped_job_counts_only_when_it_needs_a_job_with_no_runner(self):
+        needs = cilog.ci_needs((ROOT / ".github/workflows/ci.yml").read_text())
+        self.assertEqual(needs["rust-test"], ["changes", "rust-build", "watch-build"])
+        notes = lambda job: self.NOTE  # noqa: E731
+        lost = dict(id=2, name="rust-build", conclusion="cancelled", steps=[])
+        rust_test = dict(id=4, name="rust-test (1)", conclusion="skipped", steps=[])
+        app = dict(id=5, name="app", conclusion="skipped", steps=[])
+        changes = dict(id=6, name="changes", conclusion="success", steps=[{}])
+        self.assertTrue(cilog.capacity_only([lost, rust_test, changes], notes, needs))  # skipped behind the lost runner
+        self.assertTrue(cilog.capacity_only([lost, rust_test, changes, app], notes, needs))  # app skipped by its own condition
+        broken = dict(changes, conclusion="failure")  # app's need failed for real
+        self.assertFalse(cilog.capacity_only([lost, rust_test, broken, app], lambda job: self.NOTE if job == 2 else [], needs))
+        self.assertFalse(cilog.capacity_only([lost, app], notes, needs))  # changes did not run: app's skip is not explained
+
+
 if __name__ == "__main__":
     unittest.main()

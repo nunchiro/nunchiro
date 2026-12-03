@@ -3,10 +3,9 @@ import { useNotesBridge } from './projectnotes/projectNotes';
 import { lineError, OwnWords, rawError, type Note } from './errors';
 import { PermissionSheet } from './approval/PermissionSheet';
 import { usePluginCommands, withPluginKeys } from './plugins/commands';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { CoreClient, type Boot, type BrowserNotice, type PairRequest } from './api';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { CoreClient, type Boot } from './api';
 import { hasTranscript } from './chat/ChatView'; // v1b-03
-import { prefetchMarkdown } from './chat/Rows';
 import { bindCore } from './artifacts/host'; // v1b-06
 import { select, setDock, useDock } from './artifacts/store'; // v1b-06; `dock` is the request "open Preview" (AGENTVIEW: the session's pane)
 import { useAutoOpen } from './pane/auto';
@@ -107,51 +106,7 @@ import './pane/browser/view/browser-view.css'; // ticket 379: the startup failur
 import { useCacheTrack } from './tree/CacheTimer'; // ticket 257
 import './palette.css'; // the palette's scope chips and session row
 import './pr/pr.css'; // V2.5-8: the PR view dialog (PrChip.tsx is loaded by node tests, so the sheet loads here)
-
-const loadSettingsView = () => import('./SettingsView').then((m) => ({ default: m.SettingsView }));
-const SettingsView = lazy(loadSettingsView);
-// Palette Settings search needs every feature page's registered fields (features/index.ts, loaded by SettingsView).
-const Palette = lazy(() => Promise.all([import('./Palette'), loadSettingsView()]).then(([m]) => ({ default: m.Palette })));
-const QuickOpen = lazy(() => import('./files/QuickOpen').then((m) => ({ default: m.QuickOpen })));
-const BotsView = lazy(() => import('./bots/BotsView').then((m) => ({ default: m.BotsView }))); // ticket 1168
-const PairSheet = lazy(() => import('./pairing/PairSheet').then((m) => ({ default: m.PairSheet }))); // V2.5-15
-const Search = lazy(() => import('./search/Search').then((m) => ({ default: m.Search }))); // v1b-10
-
-function scheduleIdle(fn: () => void) {
-  const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
-  if (typeof ric === 'function') ric(fn, { timeout: 1500 });
-  else window.setTimeout(fn, 0);
-}
-
-/** Keeps core.onBrowser wired from frame 0 while deferring PairSheet + pairing.css until a pairing request or fresh notice arrives. */
-function PairSheetHost({ core }: { core: CoreClient }) {
-  const [pending, setPending] = useState<PairRequest[]>([]);
-  const [notices, setNotices] = useState<BrowserNotice[]>([]);
-  const [seen, setSeen] = useState<number | null>(null);
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    core.onBrowser = (p, n) => {
-      setPending(p);
-      setNotices(n);
-      // The first event after connecting: what it already lists is history, not news.
-      setSeen((s) => s ?? (n.at(-1)?.seq ?? 0));
-    };
-    return () => {
-      core.onBrowser = () => {};
-    };
-  }, [core]);
-  const hasFresh = seen !== null && notices.some((n) => n.seq > seen);
-  const active = mounted || pending.length > 0 || hasFresh;
-  useEffect(() => {
-    if (active && !mounted) setMounted(true);
-  }, [active, mounted]);
-  if (!active) return null;
-  return (
-    <Suspense fallback={null}>
-      <PairSheet core={core} pending={pending} notices={notices} seen={seen} onSeen={setSeen} />
-    </Suspense>
-  );
-}
+import { BotsView, PairSheetHost, Palette, QuickOpen, scheduleIdlePrefetch, Search, SettingsView, useFixtureSettingsPrefetch } from './chrome/lazyOverlays';
 
 export function App({ core, boot }: { core: CoreClient; boot: Boot }) {
   const first = standIn(boot);
@@ -384,18 +339,13 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   // Ticket 305: the first launch opens Settings > Onboarding, once. Decided on the first snapshot: a user who already has
   // sessions (webview data cleared, flag lost) gets the flag set and stays where they are.
   const firstDecided = useRef(false);
-  useEffect(() => {
-    if (import.meta.env.VITE_FEATURE_FIXTURES) void loadSettingsView().catch(() => {});
-  }, []);
+  useFixtureSettingsPrefetch();
   useEffect(() => {
     if (!firstSnapshot || firstDecided.current) return;
     firstDecided.current = true;
     // Ticket 549: the first snapshot has drawn; scripts/measure/startup.py times launch to the app's stderr line.
     if ('__TAURI_INTERNALS__' in window) void import('@tauri-apps/api/core').then(({ invoke }) => invoke('startup_drawn')).catch(() => {});
-    scheduleIdle(() => {
-      prefetchMarkdown();
-      void loadSettingsView().catch(() => {});
-    });
+    scheduleIdlePrefetch();
     if (everStarted()) return;
     markStarted();
     if (firstSnapshot.length) return;

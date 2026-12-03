@@ -200,6 +200,8 @@ def refusal(tool, args, write_repo=None):
     if _bundled(rest):
         return f"{tool}: bundled short flags are not allowed"
     if pair in READS[tool]:
+        if any(a.startswith(("--body-file", "-F")) for a in rest):  # no read sends a body, so none may name a file
+            return f"{tool}: --body-file and -F are not allowed in a read"
         flags = {"--show-token", "--web", "-w"} | ({"-t"} if pair == ("auth", "status") else set())
         bad = next((a for a in rest if a.split("=")[0] in flags), None)
         return f"{tool} {bad} shows a token or opens a browser" if bad else None

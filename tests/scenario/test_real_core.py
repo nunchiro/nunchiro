@@ -361,6 +361,25 @@ class CoreWrites(Wrapped):
         self.assertEqual(r.returncode, real_core.REFUSED, r.stderr)
         self.assertFalse(self.ran("gh"))
 
+    def test_a_read_takes_no_body_file(self):
+        vectors = (("gh", ["pr", "view", "--body-file=-"]), ("gh", ["pr", "list", "--body-file=/etc/passwd"]),
+                   ("gh", ["pr", "view", "-F", "/etc/passwd"]), ("gh", ["pr", "diff", "--body-file", "/etc/passwd"]),
+                   ("gh", ["issue", "list", "-F/etc/passwd"]), ("gh", ["issue", "view", "1", "-F=/etc/passwd"]),
+                   ("gh", ["auth", "status", "--body-file"]), ("gh", ["pr", "list", "--", "--body-file=-"]),
+                   ("glab", ["mr", "view", "--body-file=/etc/passwd"]),
+                   ("glab", ["issue", "view", "1", "--body-file=/etc/passwd"]),
+                   ("glab", ["issue", "list", "-F", "/etc/passwd"]))
+        for write_repo in (REPO, None):
+            for tool, args in vectors:
+                self.assertIsNotNone(real_core.refusal(tool, args, write_repo), (tool, args, write_repo))
+        # pr/issues.rs `gitlab_view_argv` carries none of them and stays a read
+        view = ["issue", "view", "7", "-R", f"https://gitlab.com/{GL_PROJECT}", "--comments", "--per-page", "100",
+                "--output", "json"]
+        self.assertIsNone(real_core.refusal("glab", view, None))
+        r = self.run_tool("gh", "pr", "view", "-F", "/etc/passwd")
+        self.assertEqual(r.returncode, real_core.REFUSED, r.stderr)
+        self.assertFalse(self.ran("gh"))
+
 
 class Start(unittest.TestCase):
     """A core that does not come up leaves no open log file and no unreaped process."""

@@ -1,0 +1,167 @@
+{
+ "date": "2026-12-03 18:43",
+ "commit": "c5cd98879",
+ "deploy": {
+  "tested": 489,
+  "infra": 0,
+  "episodes": [
+   {
+    "sha": "85e89f6b6",
+    "red_at": "2026-11-22 10:59",
+    "green_at": "2026-11-22 11:48",
+    "minutes": 49
+   },
+   {
+    "sha": "e47ed2a83",
+    "red_at": "2026-11-23 14:43",
+    "green_at": "2026-11-23 18:52",
+    "minutes": 250
+   },
+   {
+    "sha": "76f33cf50",
+    "red_at": "2026-11-24 02:28",
+    "green_at": "2026-11-24 04:58",
+    "minutes": 150
+   },
+   {
+    "sha": "5c1482c8e",
+    "red_at": "2026-11-24 13:44",
+    "green_at": "2026-11-24 15:44",
+    "minutes": 120
+   },
+   {
+    "sha": "d497ae997",
+    "red_at": "2026-11-24 16:17",
+    "green_at": "2026-11-24 16:58",
+    "minutes": 41
+   },
+   {
+    "sha": "9fb0455a2",
+    "red_at": "2026-11-26 13:42",
+    "green_at": "2026-11-26 13:51",
+    "minutes": 9
+   },
+   {
+    "sha": "52f9520ab",
+    "red_at": "2026-11-26 17:52",
+    "green_at": "2026-11-26 18:02",
+    "minutes": 11
+   },
+   {
+    "sha": "a03e87ede",
+    "red_at": "2026-11-26 20:27",
+    "green_at": "2026-11-26 21:22",
+    "minutes": 55
+   },
+   {
+    "sha": "f01586b03",
+    "red_at": "2026-11-27 02:32",
+    "green_at": "2026-11-27 02:50",
+    "minutes": 18
+   },
+   {
+    "sha": "5fd4e4712",
+    "red_at": "2026-11-27 04:15",
+    "green_at": "2026-11-27 04:27",
+    "minutes": 11
+   },
+   {
+    "sha": "0ec963076",
+    "red_at": "2026-11-27 18:07",
+    "green_at": "2026-11-27 19:06",
+    "minutes": 58
+   },
+   {
+    "sha": "dd40fc213",
+    "red_at": "2026-11-27 21:06",
+    "green_at": "2026-11-28 09:13",
+    "minutes": 727
+   },
+   {
+    "sha": "e1f884895",
+    "red_at": "2026-11-28 10:42",
+    "green_at": "2026-11-28 11:36",
+    "minutes": 54
+   },
+   {
+    "sha": "1f346cc61",
+    "red_at": "2026-11-28 11:43",
+    "green_at": "2026-11-28 14:35",
+    "minutes": 172
+   },
+   {
+    "sha": "12486999f",
+    "red_at": "2026-11-28 16:21",
+    "green_at": "2026-11-28 18:03",
+    "minutes": 102
+   },
+   {
+    "sha": "1d3705ccb",
+    "red_at": "2026-11-28 18:33",
+    "green_at": "2026-11-28 19:13",
+    "minutes": 40
+   },
+   {
+    "sha": "40cf9edd1",
+    "red_at": "2026-12-01 11:05",
+    "green_at": "2026-12-01 11:15",
+    "minutes": 11
+   },
+   {
+    "sha": "c63e578b9",
+    "red_at": "2026-12-01 12:00",
+    "green_at": "2026-12-01 12:05",
+    "minutes": 5
+   }
+  ],
+  "still_red": false,
+  "culprits": [
+   "5c1482c8e",
+   "76f33cf50",
+   "91a8c4094",
+   "d497ae997",
+   "e55a887ff",
+   "fc9be5fd2"
+  ],
+  "failures": 18,
+  "change_failure_pct": 3.7,
+  "restore_median_min": 51.5,
+  "restore_max_min": 727,
+  "reverts_landed": [
+   "lead-revert1145",
+   "fable-revert-lead-turnends1094",
+   "fable-revert-fable-w79loops"
+  ]
+ },
+ "supply": {
+  "tools": {
+   "cargo audit": true,
+   "cargo outdated": true,
+   "cargo deny": true
+  },
+  "not_run": "pnpm audit and pnpm outdated send the package list to the npm registry; cargo audit needs the RustSec database from the network: not run (offline-safe rule)",
+  "lockfiles": [
+   "Cargo.lock",
+   "app/src-tauri/Cargo.lock",
+   "pnpm-lock.yaml"
+  ],
+  "sbom_files": [],
+  "dependabot": false,
+  "rust_packages": 86,
+  "rust_duplicate_names": 4,
+  "npm_packages": 247,
+  "clean_clone": {
+   "a": {
+    "commit": "c5cd98879",
+    "build_min": 2.1,
+    "sha256": "ba6fb1fc7b418c2f50b7ca08a07b976166e908a18b512857baa53f3fbc880293"
+   },
+   "b": {
+    "commit": "c5cd98879",
+    "build_min": 2.22,
+    "sha256": "ba6fb1fc7b418c2f50b7ca08a07b976166e908a18b512857baa53f3fbc880293"
+   },
+   "same_binary": true
+  }
+ }
+}

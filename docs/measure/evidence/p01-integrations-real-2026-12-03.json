@@ -1,0 +1,202 @@
+{
+  "schema": "p01-real/1",
+  "real": true,
+  "commit": "c9e81f46ece6b578ed02d5901ef67d2bfb6d8b60",
+  "started": "2026-12-03T08:43:15Z",
+  "finished": "2026-12-03T08:43:21Z",
+  "repo": "nunchiro/nunchiro",
+  "issues_repo": "cli/cli",
+  "gitlab_project": null,
+  "machine": null,
+  "tool_versions": {
+    "gh": "gh version 2.102.0 (2026-09-30)",
+    "glab": null,
+    "claude": "2.1.334 (Claude Code)",
+    "ssh": "OpenSSH_10.5p1, LibreSSL 3.3.6"
+  },
+  "rows": {
+    "X1": {
+      "status": "yes",
+      "evidence": "gh issue list on cli/cli: 5 issue(s) ['#15219', '#15218', '#15211', '#15197', '#15188']; gh issue view 15219 exit 0: '[aw] Issue Triage (skills-driven): failed before agent execution started'",
+      "commands": [
+        {
+          "argv": [
+            "gh",
+            "auth",
+            "status"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "missing": false,
+          "seconds": 0.42,
+          "stdout_head": "github.com\n  ✓ Logged in to github.com account <account> (<gh config>)\n  - Active account: true\n  - Git operations protocol: https\n  - Token: gho_************************************\n  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'\n",
+          "stderr_head": ""
+        },
+        {
+          "argv": [
+            "gh",
+            "issue",
+            "list",
+            "--repo",
+            "cli/cli",
+            "--state",
+            "open",
+            "--limit",
+            "5",
+            "--json",
+            "number,title,url"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "missing": false,
+          "seconds": 0.62,
+          "stdout_head": "[{\"number\":15219,\"title\":\"[aw] Issue Triage (skills-driven): failed before agent execution started\",\"url\":\"https://github.com/cli/cli/issues/15219\"},{\"number\":15218,\"title\":\"[aw] Issue Triage (skills-driven): failed before agent execution started\",\"url\":\"https://github.com/cli/cli/issues/15218\"},{\"n",
+          "stderr_head": ""
+        },
+        {
+          "argv": [
+            "gh",
+            "issue",
+            "view",
+            "--repo",
+            "cli/cli",
+            "--json",
+            "number,title,url,state,comments",
+            "--",
+            "15219"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "missing": false,
+          "seconds": 0.62,
+          "stdout_head": "{\"comments\":[],\"number\":15219,\"state\":\"OPEN\",\"title\":\"[aw] Issue Triage (skills-driven): failed before agent execution started\",\"url\":\"https://github.com/cli/cli/issues/15219\"}\n",
+          "stderr_head": ""
+        }
+      ]
+    },
+    "X8": {
+      "status": "yes",
+      "evidence": "gh pr list on nunchiro/nunchiro: 10 pull request(s) ['#430', '#429', '#428', '#427', '#426', '#425', '#424', '#423', '#422', '#421']",
+      "commands": [
+        {
+          "argv": [
+            "gh",
+            "auth",
+            "status"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "missing": false,
+          "seconds": 0.42,
+          "stdout_head": "github.com\n  ✓ Logged in to github.com account <account> (<gh config>)\n  - Active account: true\n  - Git operations protocol: https\n  - Token: gho_************************************\n  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'\n",
+          "stderr_head": ""
+        },
+        {
+          "argv": [
+            "gh",
+            "pr",
+            "list",
+            "--repo",
+            "nunchiro/nunchiro",
+            "--state",
+            "all",
+            "--limit",
+            "10",
+            "--json",
+            "number,title,url,state,statusCheckRollup"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "missing": false,
+          "seconds": 1.49,
+          "stdout_head": "[{\"number\":430,\"state\":\"MERGED\",\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"completedAt\":\"2026-12-03T06:39:10Z\",\"conclusion\":\"SUCCESS\",\"detailsUrl\":\"https://github.com/nunchiro/nunchiro/actions/runs/47051491794/job/144064262108\",\"name\":\"lint\",\"startedAt\":\"2026-12-03T06:37:48Z\",\"status\":\"COMPLETED",
+          "stderr_head": ""
+        }
+      ]
+    },
+    "G3": {
+      "status": "yes",
+      "evidence": "gh pr view 430 exit 0: checks ['lint', 'ci-guard', 'changes', 'route', 'app', 'watch-idle', 'web-mac', 'watch-web']",
+      "commands": [
+        {
+          "argv": [
+            "gh",
+            "auth",
+            "status"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "missing": false,
+          "seconds": 0.42,
+          "stdout_head": "github.com\n  ✓ Logged in to github.com account <account> (<gh config>)\n  - Active account: true\n  - Git operations protocol: https\n  - Token: gho_************************************\n  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'\n",
+          "stderr_head": ""
+        },
+        {
+          "argv": [
+            "gh",
+            "pr",
+            "view",
+            "--repo",
+            "nunchiro/nunchiro",
+            "--json",
+            "number,url,state,statusCheckRollup",
+            "--",
+            "430"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "missing": false,
+          "seconds": 0.72,
+          "stdout_head": "{\"number\":430,\"state\":\"MERGED\",\"statusCheckRollup\":[{\"__typename\":\"CheckRun\",\"completedAt\":\"2026-12-03T06:39:10Z\",\"conclusion\":\"SUCCESS\",\"detailsUrl\":\"https://github.com/nunchiro/nunchiro/actions/runs/47051491794/job/144064262108\",\"name\":\"lint\",\"startedAt\":\"2026-12-03T06:37:48Z\",\"status\":\"COMPLETED\"",
+          "stderr_head": ""
+        }
+      ]
+    },
+    "G6": {
+      "status": "yes",
+      "evidence": "claude -p (model haiku, no tools, one run over a 6-line diff) exit 0 and wrote 'Call b() from a()'",
+      "commands": [
+        {
+          "argv": [
+            "claude",
+            "-p",
+            "--model",
+            "haiku",
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--permission-mode",
+            "manual",
+            "--no-session-persistence",
+            "--setting-sources",
+            "project",
+            "--output-format",
+            "json"
+          ],
+          "exit_code": 0,
+          "timed_out": false,
+          "missing": false,
+          "seconds": 2.52,
+          "stdout_head": "{\"duration_api_ms\":1888,\"stop_reason\":\"end_turn\",\"session_id\":\"87f24969-12dd-401e-a41d-e051a8924d2b\",\"total_cost_usd\":0.00079819,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":3244,\"cache_read_input_tokens\":649,\"output_tokens\":9,\"output_tokens_details\":{\"thinking_tokens\":0},\"server_tool_use",
+          "stderr_head": ""
+        }
+      ]
+    },
+    "X1-gitlab": {
+      "status": "skip",
+      "evidence": "no --gitlab-project given (nothing was run)",
+      "commands": []
+    },
+    "M1": {
+      "status": "skip",
+      "evidence": "needs --machine ALIAS --remote-project DIR and a built --nunchiro (nothing was run)",
+      "commands": []
+    }
+  },
+  "sources": {
+    "count": 1,
+    "github": true,
+    "gitlab": false,
+    "note": "counted only when a real list and view ran in this run; Jira and Linear have no page in the app"
+  }
+}

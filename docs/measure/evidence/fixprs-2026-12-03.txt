@@ -1,0 +1,14 @@
+p12 TR3: python3 -B scripts/measure/scorecard.py fixprs (read only), 2026-12-03 18:43 (UTC+10), at c9e81f46e.
+The last 10 merged fix pull requests of nunchiro/nunchiro and whether each shows red-first proof, as printed.
+
+#430 2026-12-03 NO proof  web: fix remaining full.yml failures (lazy Search focus, useTasks burst, SidePane focus steal, and updated specs)
+#429 2026-12-03 NO proof  Polish delta i18n native read, measured product comparison, and default pre-push hook setup
+#428 2026-12-03 NO proof  Fix scorecard paint build, inputs-one-style, and lazy-palette Esc/focus regressions
+#416 2026-12-02 NO proof  Rollup: 5 accepted pull requests in one queue run (ci-log, idle core CPU, lead guides, Codex start gate, dialog region)
+#412 2026-12-02 red-first Design: dark and light sweep of the Phase 3 screens, and Providers head counts that include Antigravity
+#400 2026-12-02 red-first web: Settings has five sections; every old page is a fold inside one
+#395 2026-12-02 red-first digest: one line for a task whose Reviewer ran on the writer's family in a folder the other agent does not trust
+#399 2026-12-02 red-first acp: managed Antigravity runtime installer and sign-in model discovery
+#383 2026-12-02 red-first ledger: the core's Reviewer runs on another family only where that agent already trusts the folder
+#398 2026-12-02 red-first acp: Antigravity is a pinned provider card with a checked Google sign-in link and a pasted redirect
+TR3: 6 of 10 show red-first proof (pass: 8 of 10)

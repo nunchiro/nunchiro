@@ -1,0 +1,369 @@
+{
+ "rubric": 2,
+ "agents": "shell",
+ "restored": [
+  {
+   "sessions": 20,
+   "chat_events": 5000
+  },
+  {
+   "sessions": 20,
+   "chat_events": 5000
+  },
+  {
+   "sessions": 20,
+   "chat_events": 5000
+  },
+  {
+   "sessions": 20,
+   "chat_events": 5000
+  },
+  {
+   "sessions": 20,
+   "chat_events": 5000
+  }
+ ],
+ "date": "2026-12-03 17:51 / 2026-12-03 17:58 / 2026-12-03 18:01",
+ "commit": "c9e81f46e",
+ "host": "Mac16,10",
+ "macos": "27.2.1 26B131",
+ "repeats": 5,
+ "sessions": 20,
+ "load": [
+  2.0,
+  3.69
+ ],
+ "figures": {
+  "launch_cold_s": {
+   "median": 1.151,
+   "min": 1.147,
+   "max": 1.417,
+   "n": 5,
+   "values": [
+    1.417,
+    1.15,
+    1.147,
+    1.151,
+    1.308
+   ],
+   "run_medians": [
+    1.284,
+    1.149,
+    1.308
+   ]
+  },
+  "launch_warm_s": {
+   "median": 0.464,
+   "min": 0.452,
+   "max": 0.601,
+   "n": 5,
+   "values": [
+    0.48,
+    0.456,
+    0.464,
+    0.452,
+    0.601
+   ],
+   "run_medians": [
+    0.468,
+    0.458,
+    0.601
+   ]
+  },
+  "launch_restored_s": {
+   "median": 0.418,
+   "min": 0.412,
+   "max": 0.454,
+   "n": 5,
+   "values": [
+    0.417,
+    0.454,
+    0.418,
+    0.448,
+    0.412
+   ],
+   "run_medians": [
+    0.435,
+    0.433,
+    0.412
+   ]
+  },
+  "core_start_s": {
+   "median": 0.247,
+   "min": 0.212,
+   "max": 0.506,
+   "n": 5,
+   "values": [
+    0.506,
+    0.247,
+    0.306,
+    0.212,
+    0.223
+   ],
+   "run_medians": [
+    0.377,
+    0.259,
+    0.223
+   ]
+  },
+  "send_ms": {
+   "median": 3.9,
+   "min": 3.6,
+   "max": 10.5,
+   "n": 5,
+   "values": [
+    4.2,
+    10.5,
+    3.6,
+    3.8,
+    3.9
+   ],
+   "run_medians": [
+    7.35,
+    3.7,
+    3.9
+   ]
+  },
+  "idle_cpu_pct": {
+   "median": 0.37,
+   "min": 0.17,
+   "max": 0.4,
+   "n": 5,
+   "values": [
+    0.37,
+    0.4,
+    0.17,
+    0.4,
+    0.37
+   ],
+   "run_medians": [
+    0.385,
+    0.285,
+    0.37
+   ]
+  },
+  "idle_mib": {
+   "median": 144.4,
+   "min": 143.8,
+   "max": 146.1,
+   "n": 5,
+   "values": [
+    143.8,
+    145.3,
+    144.4,
+    144.3,
+    146.1
+   ],
+   "run_medians": [
+    144.55,
+    144.35,
+    146.1
+   ]
+  },
+  "idle_mib_5_shell": {
+   "median": 155.5,
+   "min": 153.7,
+   "max": 157.9,
+   "n": 5,
+   "values": [
+    155.5,
+    154.7,
+    156.1,
+    153.7,
+    157.9
+   ],
+   "run_medians": [
+    155.1,
+    154.9,
+    157.9
+   ]
+  },
+  "idle_cpu_pct_5_shell": {
+   "median": 0.63,
+   "min": 0.23,
+   "max": 0.7,
+   "n": 5,
+   "values": [
+    0.63,
+    0.7,
+    0.66,
+    0.23,
+    0.47
+   ],
+   "run_medians": [
+    0.665,
+    0.445,
+    0.47
+   ]
+  },
+  "mib_per_session": {
+   "median": 2.31,
+   "min": 2.07,
+   "max": 2.39,
+   "n": 5,
+   "values": [
+    2.27,
+    2.07,
+    2.39,
+    2.31,
+    2.39
+   ],
+   "run_medians": [
+    2.17,
+    2.35,
+    2.39
+   ]
+  },
+  "sessions_json_kib_per_session": {
+   "median": 1.14,
+   "min": 1.14,
+   "max": 1.14,
+   "n": 5,
+   "values": [
+    1.14,
+    1.14,
+    1.14,
+    1.14,
+    1.14
+   ],
+   "run_medians": [
+    1.14,
+    1.14,
+    1.14
+   ]
+  },
+  "snapshot_kib_per_session": {
+   "median": 0.59,
+   "min": 0.59,
+   "max": 0.59,
+   "n": 5,
+   "values": [
+    0.59,
+    0.59,
+    0.59,
+    0.59,
+    0.59
+   ],
+   "run_medians": [
+    0.59,
+    0.59,
+    0.59
+   ]
+  },
+  "cpu_pct_sessions": {
+   "median": 0.56,
+   "min": 0.4,
+   "max": 1.76,
+   "n": 5,
+   "values": [
+    1.76,
+    0.53,
+    1.0,
+    0.56,
+    0.4
+   ],
+   "run_medians": [
+    1.145,
+    0.78,
+    0.4
+   ]
+  },
+  "mib_sessions": {
+   "median": 190.3,
+   "min": 184.2,
+   "max": 193.8,
+   "n": 5,
+   "values": [
+    189.1,
+    184.2,
+    192.1,
+    190.3,
+    193.8
+   ],
+   "run_medians": [
+    186.65,
+    191.2,
+    193.8
+   ]
+  }
+ },
+ "installs": {
+  "ok": 5,
+  "of": 5
+ },
+ "launches": {
+  "drawn": 10,
+  "of": 10
+ },
+ "sessions_alive_pct": {
+  "median": 100.0,
+  "min": 100.0,
+  "max": 100.0,
+  "n": 5,
+  "values": [
+   100.0,
+   100.0,
+   100.0,
+   100.0,
+   100.0
+  ]
+ },
+ "main_log": {
+  "runs": 30,
+  "green": 30,
+  "infra": 0,
+  "green_pct": 100.0,
+  "median_min": 28.299999999999997,
+  "min_min": 17.1,
+  "max_min": 75.2,
+  "installs": {
+   "n": 20,
+   "installed": 0,
+   "skipped": 20,
+   "failed": 0,
+   "landed_pct": 0.0
+  }
+ },
+ "locale": {
+  "english_keys": 6427,
+  "per_language_pct": {
+   "ko": 100.0,
+   "ja": 100.0,
+   "zh-Hans": 100.0,
+   "zh-Hant": 100.0,
+   "es": 100.0,
+   "fr": 100.0,
+   "pt": 100.0
+  },
+  "mean_pct": 100.0
+ },
+ "repeat_loads": [
+  2.0,
+  2.65,
+  3.67,
+  2.86,
+  3.14
+ ],
+ "owner_check": {
+  "same": true,
+  "owner_files_open_by_our_processes": [],
+  "owner_core": [
+   "29865"
+  ]
+ },
+ "run_loads": [
+  [
+   2.0,
+   3.69
+  ],
+  [
+   2.86,
+   3.67
+  ],
+  [
+   3.14,
+   3.65
+  ]
+ ],
+ "runs": 3
+}

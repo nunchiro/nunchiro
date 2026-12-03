@@ -2,7 +2,7 @@
 
 The scorecard scores 37 parts of Nunchiro 0 to 100, each on its own (parts 26 to 32 added by the owner on 2026-11-24 and
 11-25; part 28, product direction, is a judgment part; parts 33 to 37 added with rubric v2 on 2026-11-26). Open
-[scorecard.html](scorecard.html). Until the first v2 run that page is still the v1 card of 2026-11-26.
+[scorecard.html](scorecard.html): the v2 card of the newest measured run (2026-12-03, commit c9e81f46e).
 
 Rubric v2 in one line: a figure that was not measured the way the rubric names scores 0, a check that rests on a test
 counts only when the test ran green in the same run, and anchors come from measured peers.

@@ -1,0 +1,202 @@
+{
+ "date": "2026-12-03 19:08",
+ "commit": "c9e81f46e",
+ "results": [
+  {
+   "cmd": [
+    "cargo",
+    "test",
+    "--manifest-path",
+    "app/src-tauri/Cargo.toml",
+    "rc_update"
+   ],
+   "green": true,
+   "tests": 23,
+   "exit": 0,
+   "seconds": 84.3,
+   "tail": ""
+  },
+  {
+   "cmd": [
+    "cargo",
+    "test",
+    "-p",
+    "nunchiro",
+    "--test",
+    "holder",
+    "core_swap_keeps_sessions_and_the_window"
+   ],
+   "green": true,
+   "tests": 1,
+   "exit": 0,
+   "seconds": 12.0,
+   "tail": ""
+  },
+  {
+   "cmd": [
+    "pnpm",
+    "-C",
+    "web",
+    "exec",
+    "playwright",
+    "test",
+    "crash-screen.spec.ts"
+   ],
+   "green": true,
+   "tests": 11,
+   "exit": 0,
+   "seconds": 14.1,
+   "tail": ""
+  },
+  {
+   "cmd": [
+    "pnpm",
+    "-C",
+    "web",
+    "exec",
+    "playwright",
+    "test",
+    "settings-focus-walk-521.spec.ts",
+    "tree-keynav.spec.ts",
+    "pane-focus.spec.ts",
+    "palette-focus.spec.ts",
+    "keyboard-walk.spec.ts"
+   ],
+   "green": true,
+   "tests": 50,
+   "exit": 0,
+   "seconds": 68.2,
+   "tail": ""
+  },
+  {
+   "cmd": [
+    "pnpm",
+    "-C",
+    "web",
+    "exec",
+    "playwright",
+    "test",
+    "frame-chrome.spec.ts"
+   ],
+   "green": true,
+   "tests": 22,
+   "exit": 0,
+   "seconds": 22.1,
+   "tail": ""
+  },
+  {
+   "cmd": [
+    "pnpm",
+    "-C",
+    "web",
+    "exec",
+    "playwright",
+    "test",
+    "contrast.spec.ts"
+   ],
+   "green": true,
+   "tests": 38,
+   "exit": 0,
+   "seconds": 48.2,
+   "tail": ""
+  },
+  {
+   "cmd": [
+    "pnpm",
+    "-C",
+    "web",
+    "exec",
+    "playwright",
+    "test",
+    "i18n-translations.spec.ts"
+   ],
+   "green": true,
+   "tests": 24,
+   "exit": 0,
+   "seconds": 4.0,
+   "tail": ""
+  },
+  {
+   "cmd": [
+    "cargo",
+    "test",
+    "-p",
+    "nunchiro",
+    "--test",
+    "holder",
+    "core_kill9_reattach_30x"
+   ],
+   "green": true,
+   "tests": 1,
+   "exit": 0,
+   "seconds": 4.0,
+   "tail": ""
+  },
+  {
+   "cmd": [
+    "cargo",
+    "test",
+    "-p",
+    "nunchiro",
+    "--test",
+    "sessions",
+    "corrupt_metadata_is_rejected_without_overwrite"
+   ],
+   "green": true,
+   "tests": 1,
+   "exit": 0,
+   "seconds": 4.0,
+   "tail": ""
+  },
+  {
+   "cmd": [
+    "cargo",
+    "test",
+    "-p",
+    "nunchiro-core",
+    "--test",
+    "machines_page",
+    "broken_machine_store_keeps_local_window_connected"
+   ],
+   "green": true,
+   "tests": 1,
+   "exit": 0,
+   "seconds": 2.0,
+   "tail": ""
+  },
+  {
+   "cmd": [
+    "pnpm",
+    "-C",
+    "web",
+    "exec",
+    "playwright",
+    "test",
+    "settings-one-head.spec.ts",
+    "inputs-one-style.spec.ts"
+   ],
+   "green": true,
+   "tests": 26,
+   "exit": 0,
+   "seconds": 50.2,
+   "tail": ""
+  },
+  {
+   "cmd": [
+    "pnpm",
+    "-C",
+    "web",
+    "exec",
+    "playwright",
+    "test",
+    "empty-states-469.spec.ts",
+    "empty-states-550.spec.ts"
+   ],
+   "green": true,
+   "tests": 40,
+   "exit": 0,
+   "seconds": 22.1,
+   "tail": ""
+  }
+ ]
+}

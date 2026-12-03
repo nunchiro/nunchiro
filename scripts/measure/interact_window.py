@@ -71,6 +71,113 @@ def extra_fixture(arm, fx):
         raise RuntimeError(f"the manual card {CARD!r} is not on the board")
 
 
+WINDOW_COVERED = "not run: window covered"
+
+# Layer-0 on-screen geometry for pid and every opaque layer-0 window above it (front-to-back order).
+WINDOW_OCCLUSION = """import CoreGraphics
+import Foundation
+let pid = Int32(CommandLine.arguments[1])!
+let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as! [[String: Any]]
+var above: [[String: Any]] = []
+var target: [String: Any]? = nil
+for w in list {
+  let layer = (w[kCGWindowLayer as String] as? Int) ?? 1
+  if layer != 0 { continue }
+  let alpha = (w[kCGWindowAlpha as String] as? Double) ?? 1.0
+  if alpha <= 0.05 { continue }
+  guard let b = w[kCGWindowBounds as String] as? [String: Any] else { continue }
+  let x = (b["X"] as? NSNumber)?.doubleValue ?? 0
+  let y = (b["Y"] as? NSNumber)?.doubleValue ?? 0
+  let width = (b["Width"] as? NSNumber)?.doubleValue ?? 0
+  let height = (b["Height"] as? NSNumber)?.doubleValue ?? 0
+  if width <= 0 || height <= 0 { continue }
+  if (w[kCGWindowOwnerPID as String] as? Int32) == pid {
+    target = ["x": x, "y": y, "w": width, "h": height]
+    break
+  }
+  above.append(["owner": (w[kCGWindowOwnerName as String] as? String) ?? "", "x": x, "y": y, "w": width, "h": height])
+}
+var payload: [String: Any] = ["above": above]
+if let t = target { payload["target"] = t }
+let data = try JSONSerialization.data(withJSONObject: payload)
+print(String(data: data, encoding: .utf8)!)
+"""
+
+
+def covered_fraction(target, above):
+    """Fraction in [0.0, 1.0] of `target` rect ({x, y, w, h}) covered by the union of `above` rects."""
+    tx, ty, tw, th = target["x"], target["y"], target["w"], target["h"]
+    if tw <= 0 or th <= 0:
+        return 1.0
+    tx2, ty2 = tx + tw, ty + th
+    clipped = []
+    xs, ys = {tx, tx2}, {ty, ty2}
+    for r in above:
+        x1, y1 = max(tx, r["x"]), max(ty, r["y"])
+        x2, y2 = min(tx2, r["x"] + r["w"]), min(ty2, r["y"] + r["h"])
+        if x2 > x1 and y2 > y1:
+            clipped.append((x1, y1, x2, y2))
+            xs.update((x1, x2))
+            ys.update((y1, y2))
+    if not clipped:
+        return 0.0
+    sx, sy = sorted(xs), sorted(ys)
+    covered = 0.0
+    for i in range(len(sx) - 1):
+        mx = (sx[i] + sx[i + 1]) / 2.0
+        dx = sx[i + 1] - sx[i]
+        for j in range(len(sy) - 1):
+            my = (sy[j] + sy[j + 1]) / 2.0
+            if any(x1 <= mx <= x2 and y1 <= my <= y2 for x1, y1, x2, y2 in clipped):
+                covered += dx * (sy[j + 1] - sy[j])
+    return min(1.0, covered / (tw * th))
+
+
+def occlusion_reason(snapshot, threshold=0.95):
+    """Returns 'not run: window covered' (with covering owner detail when known) if occluded, else None."""
+    if snapshot is None:
+        return None
+    target = snapshot.get("target")
+    if target is None:
+        return f"{WINDOW_COVERED} (window not on screen)"
+    above = snapshot.get("above") or []
+    share = covered_fraction(target, above)
+    if share < threshold:
+        return None
+    tx, ty, tx2, ty2 = target["x"], target["y"], target["x"] + target["w"], target["y"] + target["h"]
+    owners = []
+    for r in above:
+        if min(tx2, r["x"] + r["w"]) > max(tx, r["x"]) and min(ty2, r["y"] + r["h"]) > max(ty, r["y"]):
+            o = (r.get("owner") or "").strip()
+            if o and o not in owners:
+                owners.append(o)
+    detail = f" ({', '.join(owners)}, {round(share * 100)}%)" if owners else f" ({round(share * 100)}%)"
+    return f"{WINDOW_COVERED}{detail}"
+
+
+def check_window_covered(pid, occlusion_swift):
+    """Checks macOS window occlusion via CoreGraphics; retries once briefly to avoid launch-order races."""
+    if not occlusion_swift or not Path(occlusion_swift).is_file():
+        return None
+    for attempt in range(2):
+        try:
+            p = subprocess.run(["swift", str(occlusion_swift), str(pid)], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if p.returncode != 0 or not p.stdout.strip():
+            return None
+        try:
+            snap = json.loads(p.stdout)
+        except ValueError:
+            return None
+        reason = occlusion_reason(snap)
+        if not reason:
+            return None
+        if attempt == 0:
+            time.sleep(0.3)
+    return reason
+
+
 def screenshot(pid, name, out, swift):
     wid = win.window_id(pid, swift)
     shot = out / f"{name}.png"
@@ -79,12 +186,15 @@ def screenshot(pid, name, out, swift):
     return str(shot.relative_to(ROOT)) if shot.is_file() else None
 
 
-def collect(sink, job, pid, out, swift, timeout):
+def collect(sink, job, pid, out, swift, timeout, occlusion_swift=None):
     """Accepts the page (again after each reload), sends it the job, gathers rows until {done}."""
     rows, shots, fatal = {}, {}, None
     until = time.monotonic() + timeout
     while time.monotonic() < until:
         sink.accept(max(1, until - time.monotonic()))
+        covered = check_window_covered(pid, occlusion_swift)
+        if covered:
+            return rows, shots, covered
         sink.send(json.dumps(job))
         try:
             while True:
@@ -99,6 +209,9 @@ def collect(sink, job, pid, out, swift, timeout):
                     shots[m["shot"]] = screenshot(pid, m["shot"], out, swift)
                     sink.send("k")
                 elif "fatal" in m:
+                    msg = str(m.get("fatal") or "")
+                    if msg.startswith(WINDOW_COVERED):
+                        return rows, shots, msg
                     shots["fatal"] = screenshot(pid, "fatal", out, swift)
                     fatal = m
                     return rows, shots, fatal
@@ -164,6 +277,8 @@ def measure(sink, repeats, composer_n, max_load, only, tag="q4w", timeout=3600):
     out.mkdir(parents=True)
     swift = out / "window_id.swift"
     swift.write_text(win.WINDOW_ID)
+    occlusion_swift = out / "window_occlusion.swift"
+    occlusion_swift.write_text(WINDOW_OCCLUSION)
     rel.APP = app_bundle()  # release.Nunchiro.open() starts this bundle's copy under its own bundle id
     arm = rel.Nunchiro(v1b="plain")
     res = dict(load_start=load0, budget_ms=ia.BUDGET_MS, app=str(APP), core=str(rel.CORE), home=str(arm.home))
@@ -175,8 +290,10 @@ def measure(sink, repeats, composer_n, max_load, only, tag="q4w", timeout=3600):
         job = dict(terms=fx["terms"], chats=fx["chats"], lead=fx["lead"], long_events=fx["long_events"], repeats=repeats,
                    composer_n=composer_n, keys=list(rel.WORK["keys"]), card_title=CARD, only=only)
         arm.open()
-        got, shots, fatal = collect(sink, job, arm.app.pid, out, swift, timeout=timeout)
+        got, shots, fatal = collect(sink, job, arm.app.pid, out, swift, timeout=timeout, occlusion_swift=occlusion_swift)
         res.update(rows=summarise(got), raw=got, shots=shots, fatal=fatal, sessions=len(fx["terms"]) + len(fx["chats"]) + bool(fx["lead"]))
+        if isinstance(fatal, str) and fatal.startswith(WINDOW_COVERED):
+            res["not_run"] = fatal
     finally:
         arm.stop()
         shutil.rmtree(rel.APP.parent, ignore_errors=True)
@@ -210,6 +327,8 @@ def main():
     if res.get("fatal"):
         print(f"driver stopped: {res['fatal']}")
     print(f"1-min load: {res['load_start']} at start, {res['load_end']} at end. Result: {(out / 'result.json').relative_to(ROOT)}")
+    if res.get("not_run"):
+        raise SystemExit(res["not_run"])
 
 
 if __name__ == "__main__":

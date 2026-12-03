@@ -52,7 +52,7 @@ branch fix 'pub fn add(a: i32, b: i32) -> i32 {
 fn two_and_two_make_four() {
     assert_eq!(fx::add(2, 2), 4);
 }'
-check 0 "Red: proven at"
+check 0 "Red first: tests/add.rs"
 
 case=green-on-old-code-is-refused
 branch green 'pub fn add(a: i32, b: i32) -> i32 {
@@ -94,12 +94,12 @@ fn two_and_two_make_four() {
     assert_eq!(fx::add(2, 2), 4);
 }'
 g rm -q src/extra/unused.rs; g commit -qm "delete a source file"
-check 0 "Red: proven at"
+check 0 "Red first: tests/add.rs"
 
 case=deleted-test-file-last-in-the-diff
 fresh; g checkout -q -b deltest fix
 g rm -q tests/zz.rs; g commit -qm "delete a test file"
-check 0 "Red: proven at"
+check 0 "Red first: tests/add.rs"
 
 case=one-red-file-that-never-passes-is-not-proven
 # tests/add.rs is red then green; tests/b.rs is red on the old code and aborts on the branch.

@@ -79,10 +79,12 @@ class CheckMessages(unittest.TestCase):
     def test_fix_pr_needs_a_red_line(self):
         r = self.fake_gh("fix/a-bug", "What and why.")
         self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("'Red:' line", r.stderr)
+        self.assertIn("Red first", r.stderr)
         r = self.fake_gh("fix/a-bug", "Red: not proven, no changed test fails on the old code")
         self.assertEqual(r.returncode, 1, r.stderr)
         r = self.fake_gh("fix/a-bug", "Red: proven at 1234567")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        r = self.fake_gh("fix/a-bug", "Red first: tests/add.rs failed at 1234567")
         self.assertEqual((r.returncode, r.stderr), (0, ""))
 
     def test_feature_pr_needs_no_red_line(self):

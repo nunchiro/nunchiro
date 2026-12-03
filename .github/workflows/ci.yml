@@ -100,6 +100,22 @@ jobs:
           base=HEAD^
           if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then base=$BEFORE; fi
           "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts="$base..HEAD" .
+      # Personal data in file contents (a personal path such as /Users/<name>, a personal email address), which the message
+      # check above does not read. The whole tree, so nothing already on main is missed, and each new commit on its own
+      # (same base as the secret scan), so a value added and removed again inside one branch is found: it was public in
+      # that commit. The same scan runs in .githooks/pre-push, before the commits leave a machine. Rules and the short
+      # allowlist: the header of scripts/check-personal-data.sh; a hit prints file and line, never the value.
+      - name: Personal-data scan (scripts/check-personal-data.sh)
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          base=HEAD^
+          if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then base=$BEFORE; fi
+          sh scripts/check-personal-data.sh --all
+          sh scripts/check-personal-data.sh --range "$base..HEAD"
+      # Its tests: the rules on fixtures, the diff and commit-range modes (added lines only), and the pre-push hook that
+      # blocks a push with personal data in its commits (against a temp bare repository).
+      - run: python3 -B -m unittest tests/scenario/test_check_personal_data.py
       # The one scenario test that reads the docs scripts/docs-only.sh lets skip the web job (every exported *.md), so it
       # runs here on every run too.
       - run: python3 -B -m unittest tests/scenario/test_export_links.py
@@ -124,6 +140,7 @@ jobs:
       # Security review: SC2115 at the DMG cleanup; both release scripts stay ShellCheck clean. Here and not in the scenario
       # suite: this Linux image has ShellCheck, the macOS image of the `web` job has none (the test skipped there).
       - run: shellcheck --shell=sh scripts/build-release.sh scripts/supply-chain.sh
+      - run: shellcheck --shell=sh scripts/check-personal-data.sh .githooks/pre-push
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1, version from packageManager
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

@@ -1,12 +1,85 @@
 #!/bin/sh
-# The CI ratchets against the newest main before a push, so a size cap that main moved under shows here, not in review.
-# Advisory only, never blocks: it reads the working tree against the main tip while CI judges the merge commit, so a
-# branch behind main or uncommitted edits can differ, and a fetch can fail offline or on another remote.
+# The gate before work leaves this machine for the public repository. A pushed commit is public at once, so what CI
+# finds after the push is found too late; this hook runs the same scans over the commits being pushed, first.
+#   Blocks (exit 1): personal data in the lines the pushed commits add (scripts/check-personal-data.sh --range: a
+#     personal path or email address, found per commit so a value added and removed again is found too), and, when
+#     gitleaks is installed, a secret in them (gitleaks with .gitleaks.toml, the rules CI uses, or its default rules
+#     where a branch lacks that file; --redact never prints the value). An installed gitleaks that fails blocks too, as
+#     the commits were not scanned. Without gitleaks the hook says so and goes on: CI still scans.
+#   Advises only: the CI ratchets against the newest main. They read the working tree against the main tip while CI
+#     judges the merge commit, so a branch behind main or uncommitted edits can differ, and a fetch can fail offline.
+# `git push --no-verify` skips the hook; CI runs the same scans, so it only moves the failure to the pull request.
 # Enable once per clone: git config core.hooksPath .githooks
-if ! git fetch origin main; then
-  echo "pre-push: no fetch, ratchets skipped" >&2
-  exit 0
+remote=${1:-}
+zero=0000000000000000000000000000000000000000
+refs=$(cat) # one `<local ref> <local sha> <remote ref> <remote sha>` line per pushed ref
+
+# The public repository is `github` where a clone names it so (origin may be a private mirror), else the pushed remote
+# when it is a name, else origin.
+base=origin
+if git remote get-url github >/dev/null 2>&1; then
+  base=github
+elif [ -n "$remote" ] && git remote get-url "$remote" >/dev/null 2>&1; then
+  base=$remote
 fi
-python3 -B .github/scripts/ratchets.py origin/main ||
-  echo "pre-push: ratchets would fail against newest main (CI judges the merge)" >&2
-exit 0
+if [ -f .github/scripts/ratchets.py ]; then
+  if ! git fetch "$base" main; then
+    echo "pre-push: no fetch, ratchets skipped" >&2
+  else
+    python3 -B .github/scripts/ratchets.py "$base/main" ||
+      echo "pre-push: ratchets would fail against newest main (CI judges the merge)" >&2
+  fi
+fi
+
+guard=scripts/check-personal-data.sh
+have_guard=1
+if [ ! -f "$guard" ]; then
+  have_guard=0
+  echo "pre-push: $guard missing, personal-data scan skipped (CI still scans)" >&2
+fi
+have_gitleaks=1
+if ! command -v gitleaks >/dev/null 2>&1; then
+  have_gitleaks=0
+  echo "pre-push: gitleaks not installed, skipping local secret scan (CI still scans)" >&2
+fi
+
+status=0 # 1: gitleaks did not complete a scan
+found=0  # 1: a scan listed a value
+while read -r _ lsha _ rsha; do
+  [ -n "$lsha" ] || continue
+  [ "$lsha" != "$zero" ] || continue # a deletion pushes no commit
+  # The commits this push adds: those past the remote's old tip; a new branch (or an old tip this clone lacks): those no
+  # remote-tracking ref of the pushed remote has.
+  if [ "$rsha" != "$zero" ] && git cat-file -e "$rsha^{commit}" 2>/dev/null; then
+    set -- "$rsha..$lsha"
+  elif git remote get-url "$remote" >/dev/null 2>&1; then
+    set -- "$lsha" --not "--remotes=$remote"
+  else
+    set -- "$lsha"
+  fi
+  if [ $have_guard -eq 1 ] && ! sh "$guard" --range "$@"; then
+    found=1
+  fi
+  if [ $have_gitleaks -eq 1 ]; then
+    set -- --log-opts="$*"
+    [ ! -f .gitleaks.toml ] || set -- --config .gitleaks.toml "$@"
+    # --exit-code 2 sets a leak apart from a CLI or config error (1, 126, ...), where nothing may have been scanned.
+    gitleaks git --redact --verbose --no-banner --exit-code 2 "$@" .
+    rc=$?
+    case $rc in
+      0) ;;
+      2) found=1 ;;
+      *)
+        status=1
+        echo "pre-push: gitleaks failed (exit $rc), local secret scan did not complete; fix gitleaks/.gitleaks.toml or use git push --no-verify" >&2
+        ;;
+    esac
+  fi
+done <<EOF
+$refs
+EOF
+if [ $found -ne 0 ]; then
+  echo "pre-push: push blocked, a pushed commit holds personal data or a secret (listed above); amend it, or git push --no-verify to skip this check (CI scans too)" >&2
+  status=1
+fi
+exit $status

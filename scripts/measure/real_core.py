@@ -102,7 +102,7 @@ def _names(tool, value, write_repo):
     return value == write_repo or re.fullmatch(link, value) is not None
 
 
-def _write_refusal(tool, args, write_repo):
+def _write_refusal(tool, args, write_repo, stdin_body=False):
     """The target must come first, where it cannot be the value of another flag such as -m or --body."""
     if args[:1] in (["-R"], ["--repo"]):
         target, after = "".join(args[1:2]), args[2:]
@@ -114,9 +114,14 @@ def _write_refusal(tool, args, write_repo):
         return f"the first argument must be -R {write_repo}, --repo {write_repo} or a link into it"
     if not _names(tool, target, write_repo):
         return f"does not target exactly {write_repo}"
-    for a in after:
+    words = iter(after)
+    for a in words:
         long = a.startswith("--")
         name, eq, value = a.partition("=") if long else (a, "", "")
+        if stdin_body and name == "--body-file":  # a path here would publish a local file as the body
+            if (value if eq else next(words, "")) != "-":
+                return "--body-file may only be - (stdin)"
+            continue
         if a.startswith("-") and a != "--" and name not in WRITE_FLAGS[tool]:
             return f"{name if long else a[:2]} is not allowed in a write"
         word = value if eq else a
@@ -200,7 +205,7 @@ def refusal(tool, args, write_repo=None):
         return f"{tool} {bad} shows a token or opens a browser" if bad else None
     if not write_repo or pair not in WRITES[tool]:
         return f"not a read-only {tool} command"
-    why = _write_refusal(tool, rest, write_repo)
+    why = _write_refusal(tool, rest, write_repo, (tool, pair) == ("gh", ("pr", "create")))  # how the core sends it
     return f"{tool} {' '.join(pair)}: {why}" if why else None
 
 

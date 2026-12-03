@@ -319,6 +319,49 @@ class Bypasses(Wrapped):
         self.assertFalse(self.ran("claude"))
 
 
+class CoreWrites(Wrapped):
+    """The gh writes the core itself builds run for the write repository, and a body comes from stdin only."""
+
+    def create(self, repo=MINE, *tail, title="t"):
+        """git_write.rs `create_argv`, which sends the body on stdin."""
+        return ["pr", "create", f"--repo={repo}", "--head=feature/x", "--base=main", f"--title={title}",
+                "--body-file=-", *tail]
+
+    def test_the_argv_the_core_opens_a_pull_request_with_runs(self):
+        for args in (self.create(), self.create(MINE, "--draft")):
+            self.assertIsNone(real_core.refusal("gh", args, MINE), args)
+            self.assertIsNotNone(real_core.refusal("gh", args, None), args)
+            self.assertIsNotNone(real_core.refusal("gh", args, SCRATCH), args)
+        self.assertIsNotNone(real_core.refusal("gh", self.create(OTHER), MINE))
+        r = self.run_tool("gh", *self.create(title="stdin-please"), write_repo=MINE, stdin="the body\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("the body\n", r.stdout)
+
+    def test_the_argv_the_core_merges_with_runs(self):
+        """pr/mod.rs `merge_argv_with`."""
+        merge = ["pr", "merge", f"https://github.com/{MINE}/pull/1", "--squash", "--match-head-commit", "b" * 40]
+        for args in (merge, [*merge, "--body=--admin"]):
+            self.assertIsNone(real_core.refusal("gh", args, MINE), args)
+            self.assertIsNotNone(real_core.refusal("gh", args, None), args)
+
+    def test_a_body_file_may_only_be_stdin(self):
+        start = ["pr", "create", f"--repo={MINE}", "--title=t"]
+        self.assertIsNone(real_core.refusal("gh", [*start, "--body-file", "-"], MINE))
+        self.assertIsNone(real_core.refusal("gh", [*start, "--body-file", "-", "--draft"], MINE))
+        for tail in (["--body-file=/etc/passwd"], ["--body-file", "/etc/passwd"], ["--body-file=/tmp/secret"],
+                     ["--body-file", "/tmp/secret"], ["--body-file="], ["--body-file"], ["--body-file=./-"],
+                     ["--body-file=-x"], ["--body-file=-", "--body-file=/etc/passwd"],
+                     ["--body-file", "-", "--body-file", "/etc/passwd"], ["--body-file", "--draft"],
+                     ["-F", "/etc/passwd"], ["-F/etc/passwd"], ["-F", "-"], ["-"]):
+            self.assertIsNotNone(real_core.refusal("gh", [*start, *tail], MINE), tail)
+        for tool, args in (("gh", ["pr", "comment", "-R", MINE, "1", "--body-file=-"]),
+                           ("glab", ["mr", "create", "-R", MINE, "--body-file=-"])):
+            self.assertIsNotNone(real_core.refusal(tool, args, MINE), (tool, args))
+        r = self.run_tool("gh", *start, "--body-file", "/etc/passwd", write_repo=MINE)
+        self.assertEqual(r.returncode, real_core.REFUSED, r.stderr)
+        self.assertFalse(self.ran("gh"))
+
+
 class Start(unittest.TestCase):
     """A core that does not come up leaves no open log file and no unreaped process."""
 

@@ -9,7 +9,7 @@
 .pk3-o:hover { background: var(--tint-1); }
 .pk3-o[aria-checked="true"] { background: var(--tint-2); font-weight: 600; border-left-color: var(--primary); }
 .pk3-o[aria-disabled="true"] { opacity: 0.7; }
-.pk3-o:focus-visible { outline: var(--focus-width) solid var(--ring-focus); outline-offset: -2px; }
+.pk3-o:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
 .pk3-w { color: var(--muted); opacity: 0.75; white-space: nowrap; }
 .pk3-note { margin: 0; opacity: 0.75; }
 .pk3-prev { margin: 0; padding: var(--sp-4) var(--sp-8); background: var(--raised); border-radius: var(--r-10); }

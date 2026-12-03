@@ -1,6 +1,7 @@
 // Lead structure stage 1 (mockup docs/design/lead-structure-m1 F1, F2): any session can coordinate its project from its
 // ⋯ menu (the tree row menu and ⌘K carry the same command), with the flag on its row, the header badge, the quiet line and
 // a 10 s Undo; Settings > Team > How this place works is the user's rules switchboard, grouped as F2 draws it.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -16,6 +17,10 @@ async function scene(app: Page, core: Core) {
   fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'vitest' } }));
   fs.writeFileSync(path.join(project, 'pnpm-lock.yaml'), '');
   fs.writeFileSync(path.join(project, 'Cargo.toml'), '[workspace]\n');
+  // The core reads the default judge from committed manifests alone: a file a session only wrote names no judge.
+  const git = (...a: string[]) => execFileSync('git', ['-C', project, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a]);
+  git('add', 'package.json', 'pnpm-lock.yaml', 'Cargo.toml');
+  git('commit', '-q', '-m', 'manifests');
   const a = core.agent(project, 'Settings search', 'never');
   const b = core.agent(project, 'Search index', 'never');
   // Working rows: a main-folder session has its own tree row while it works or waits.

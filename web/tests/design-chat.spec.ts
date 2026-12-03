@@ -89,7 +89,7 @@ test('working_row_in_korean', async ({ page, chatCore }) => {
   await expect(chat(page, s.id).locator('.wline .sr')).toHaveText('작업 중');
   // Ticket 780 (walk 9): the time unit is the window's language too, not an English "s".
   await page.clock.runFor(65_000);
-  await expect(chat(page, s.id).locator('.wline .wtime')).toHaveText('작업 중 1분 5초');
+  await expect(chat(page, s.id).locator('.wline .wtime')).toHaveText('1분 5초째 작업 중');
 });
 
 test('chat_controls_reachable: transcript view control', async ({ page, chatCore }) => {

@@ -133,6 +133,7 @@ test('cohesion_gaps: every place has a palette row, the bar icons name their com
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.keyboard.press('Meta+KeyK');
+  await app.locator('.palette [data-command]').first().waitFor();
   const ids = await app.locator('.palette [data-command]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.command));
   for (const id of ['usage.page', 'team.page', 'assistants.page', 'keys.sheet', 'decisions.open', 'schedules.open', 'schedules.new', 'context.open', 'history.open', 'notify.session.all', 'notify.session.waiting', 'notify.session.off']) expect(ids, id).toContain(id);
   await app.keyboard.press('Escape');
@@ -148,8 +149,8 @@ test('cohesion_gaps: every place has a palette row, the bar icons name their com
   // The session's alert level from the palette: the header chip follows.
   await (await palette(app, 'alerts for this session: off')).first().click();
   await expect(app.locator('.qlevel-btn').first()).toHaveAttribute('data-level', 'muted');
-  // A help line says the bound key, not a fixed one: Settings > Providers names New session's key.
+  // A help line says the bound key, not a fixed one: Settings > General names Close tab's key (#411 replaced Providers' DefaultAgentRow with DefaultPicker).
   await app.keyboard.press('Meta+Comma');
-  await goPage(app, 'providers');
-  await expect(app.locator('.settings')).toContainText('New session (⌘T) starts this agent.');
+  await goPage(app, 'general');
+  await expect(app.locator('.settings')).toContainText('Closing the tab of a running session with ⌘W or its close button asks once.');
 });

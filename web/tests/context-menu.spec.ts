@@ -25,6 +25,7 @@ test('context_menu_items_map_to_palette_ids', async ({ app, core }) => {
   core.shell(core.project('demo'), 'beta'); // needs 171: "Close other tabs" is in the palette only with a second tab
   await openWindow(app);
   await app.keyboard.press('Meta+KeyK');
+  await app.locator('.palette [data-command]').first().waitFor();
   const ids = await app.locator('.palette [data-command]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.command));
   for (const [surface, list] of Object.entries(SURFACES)) {
     expect(list.length, surface).toBeGreaterThan(0);

@@ -89,6 +89,8 @@ type Deps = {
   active?: string | null;
   /** Widgets with something waiting inside (a pending decision): their icon gets a dot. */
   waiting: (w: string) => boolean;
+  /** Bumps Search's autoFocus counter so opening Search focuses its field even while the lazy chunk loads. */
+  focusSearch: () => void;
 };
 
 /** v1a-60: side panels fold to their icon bar while the main zone is under MAIN_MIN_COLS columns; a panel's icon and
@@ -135,7 +137,7 @@ export function useRailFold({ layout, editing, settings, active, bars }: FoldDep
 
 /** The icon bars and sidebars (LAYOUT D5b): one Tree (needs 157 (2)), a bar icon's click, the arrangement steps of the
  *  trail, the drag and the peek split, and each side's sidebar. */
-export function useRails({ store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, waiting, core, sessions, deciding, filesSession, owner, active, project }: Deps) {
+export function useRails({ store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, waiting, focusSearch, core, sessions, deciding, filesSession, owner, active, project }: Deps) {
   const [drag, setDrag] = useState<DragSource | null>(null);
   const [peek, setPeek] = useState<string | null>(null); // PEEKSPLIT: the bar icon dragged outside edit mode
   // Ticket 990 (owner 11-17): the Team view of the focused place's lead. Its icon is not kept in the arrangement: it joins the right
@@ -304,8 +306,9 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     if (sd && sd === youSide && bars.active[sd] === w) return showYou(false);
     const opening = !pressed(w);
     showWidget(w, true);
-    // rc2b-fb (coordinator item 8): the Search icon opens the panel with its field focused, as the palette's Search does.
-    if (kindOf(w) === 'search' && opening) requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.spanel .sscope:not([hidden]) input[type="search"]')?.focus()));
+    // rc2b-fb (coordinator item 8): the Search icon opens the panel with its field focused, as the palette's Search does;
+    // Search is lazy-loaded, so signal Search's own autoFocus effect instead of querying before Suspense mounts.
+    if (kindOf(w) === 'search' && opening) focusSearch();
   };
   /** The commands of a widget open it (never collapse it), unfolding a folded sidebar. */
   const openCmd = (w: string, toggleIt = false) => () => {

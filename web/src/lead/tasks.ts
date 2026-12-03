@@ -56,47 +56,102 @@ export type Direction = { goal: string; done?: string[]; judge?: string; stop?: 
 export type PlaceOp = 'way' | 'grant' | 'auto' | 'account' | 'merge-ask' | 'main-ask' | 'coordinator' | 'judge' | 'review-paths' | 'unattended' | 'small-fixes' | 'reviewer-family' | 'heavy' | 'turn-budget' | 'context-handover' | 'run-budget' | 'day-budget' | 'direction-judge' | 'direction-start' | 'direction-drop';
 export type Role = { name: string; job: string; kind: string; model?: string; effort?: string; writes: boolean };
 
-// A change made in this window (the way menu) reads every list again at once.
-const readers = new Set<() => void>();
-export const tasksChanged = () => readers.forEach((f) => f());
+type Snapshot = { tasks: TaskView[]; place: Place | null };
+type Store = { got: Snapshot; seats: string; subs: Set<(s: Snapshot) => void>; inFlight: boolean; dirty: boolean; again?: ReturnType<typeof setTimeout>; refresh: () => void; stop: () => void };
+
+// Shared per-(core, place) store: several mounted views call useTasks for the same place, so one in-flight `task list`
+// serves all of them instead of bursting past core MAX_JOBS on room events or setPlace.
+const stores = new WeakMap<CoreClient, Map<string, Store>>();
+const active = new Set<Store>();
+export const tasksChanged = () => active.forEach((s) => s.refresh());
 
 // The window hears no `tasks` event (the core sends it only `room`), so the list is read again on a room change, on a
 // seat's state change, on coming back to the window, and on a slow poll as the last fallback.
 const POLL_MS = 15_000;
+function openStore(core: CoreClient, place: string, seats: string): Store {
+  let byPlace = stores.get(core);
+  if (!byPlace) stores.set(core, (byPlace = new Map()));
+  const existing = byPlace.get(place);
+  if (existing) return existing;
+  const store: Store = {
+    got: NONE,
+    seats,
+    subs: new Set(),
+    inFlight: false,
+    dirty: false,
+    refresh() {
+      if (!store.subs.size) return;
+      if (store.inFlight) return void (store.dirty = true);
+      store.inFlight = true;
+      store.dirty = false;
+      clearTimeout(store.again);
+      store.again = undefined;
+      core.request({ op: 'task', operation: 'list', project: place, all: true }).then(
+        (r) => {
+          store.inFlight = false;
+          if (!store.subs.size) return;
+          const reply = r as { tasks?: TaskView[]; place?: Place };
+          store.got = { tasks: reply.tasks ?? [], place: reply.place ?? null };
+          store.subs.forEach((f) => f(store.got));
+          if (store.dirty) store.refresh();
+        },
+        // Q4 lead-row-team (v9-Home-S3-7): a press on the lead's row starts a burst of off-loop reads, and the core refuses
+        // one past its in-flight cap (MAX_JOBS); the Team view then kept no rows until the 15 s tick. That refusal reads
+        // again shortly, as useDigest does; any other (a core without the ledger has no tasks) shows none.
+        (e: unknown) => {
+          store.inFlight = false;
+          if (!store.subs.size) return;
+          if (rawError(e).includes('in flight')) store.again = setTimeout(() => ((store.again = undefined), store.refresh()), 100);
+        },
+      );
+    },
+    stop: () => {},
+  };
+  const tick = () => document.visibilityState === 'visible' && store.refresh();
+  const timer = setInterval(tick, POLL_MS);
+  const off = core.onRoom(tick);
+  document.addEventListener('visibilitychange', tick);
+  window.addEventListener('focus', tick);
+  store.stop = () => {
+    clearInterval(timer);
+    clearTimeout(store.again);
+    off();
+    document.removeEventListener('visibilitychange', tick);
+    window.removeEventListener('focus', tick);
+    active.delete(store);
+    byPlace!.delete(place);
+  };
+  byPlace.set(place, store);
+  active.add(store);
+  return store;
+}
+
 export function useTasks(core: CoreClient, place: string | null, connected: boolean, sessions: Session[]): { tasks: TaskView[]; place: Place | null } {
-  const [got, setGot] = useState<{ tasks: TaskView[]; place: Place | null }>(NONE);
-  const asked = useRef(place);
-  asked.current = place;
-  const [read, setRead] = useState(0);
-  useEffect(() => {
-    setGot(NONE);
-    if (!place || !connected) return;
-    const tick = () => document.visibilityState === 'visible' && setRead((n) => n + 1);
-    readers.add(tick);
-    const timer = setInterval(tick, POLL_MS);
-    const off = core.onRoom(tick);
-    document.addEventListener('visibilitychange', tick);
-    window.addEventListener('focus', tick);
-    return () => (readers.delete(tick), clearInterval(timer), off(), document.removeEventListener('visibilitychange', tick), window.removeEventListener('focus', tick));
-  }, [core, place, connected]);
+  const [got, setGot] = useState<Snapshot>(NONE);
   // Only what a task's state reads from a session: which runs and whether it works or waits.
   const seats = sessions.map((s) => `${s.id}:${s.state}:${shownStatus(s)}`).join(',');
+  const seatsRef = useRef(seats);
+  seatsRef.current = seats;
+  useEffect(() => {
+    if (!place || !connected) return void setGot(NONE);
+    const store = openStore(core, place, seatsRef.current);
+    const first = store.subs.size === 0;
+    store.subs.add(setGot);
+    setGot(store.got);
+    if (first) store.refresh();
+    return () => {
+      store.subs.delete(setGot);
+      if (store.subs.size === 0) store.stop();
+    };
+  }, [core, place, connected]);
   useEffect(() => {
     if (!place || !connected) return;
-    let live = true;
-    let again: ReturnType<typeof setTimeout> | undefined;
-    core.request({ op: 'task', operation: 'list', project: place, all: true }).then(
-      (r) => {
-        const reply = r as { tasks?: TaskView[]; place?: Place };
-        if (live && asked.current === place) setGot({ tasks: reply.tasks ?? [], place: reply.place ?? null });
-      },
-      // Q4 lead-row-team (v9-Home-S3-7): a press on the lead's row starts a burst of off-loop reads, and the core refuses
-      // one past its in-flight cap (MAX_JOBS); the Team view then kept no rows until the 15 s tick. That refusal reads
-      // again shortly, as useDigest does; any other (a core without the ledger has no tasks) shows none.
-      (e: unknown) => void (live && rawError(e).includes('in flight') && (again = setTimeout(() => live && setRead((n) => n + 1), 100))),
-    );
-    return () => void ((live = false), clearTimeout(again));
-  }, [core, place, connected, seats, read]);
+    const store = stores.get(core)?.get(place);
+    if (store && store.seats !== seats) {
+      store.seats = seats;
+      store.refresh();
+    }
+  }, [core, place, connected, seats]);
   return useMemo(() => {
     const byId = new Map(sessions.map((s) => [s.id, s]));
     return { ...got, tasks: got.tasks.map((x) => nowState(x, byId)) };

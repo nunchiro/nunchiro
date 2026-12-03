@@ -30,6 +30,7 @@ test('ticket 812 key_chip_spoken_in_language: a key chip speaks Korean key names
   await korean(app);
   // A key after the prefix, in the palette: "<prefix>, 다음 <key>", no English word.
   await app.keyboard.press('Meta+KeyK');
+  await app.getByRole('dialog').locator('.kbd[role="img"]').first().waitFor();
   const names = await app.getByRole('dialog').locator('.kbd[role="img"]').evaluateAll((e) => e.map((x) => x.getAttribute('aria-label') ?? ''));
   expect(names.some((n) => n.startsWith('컨트롤 마침표, 다음 '))).toBe(true);
   expect(names.filter((n) => /Control|Shift|Command|Option|Space|period|then/.test(n))).toEqual([]);

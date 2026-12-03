@@ -775,7 +775,7 @@ fn serve_status(home: &Path, json: bool) -> Result<(), String> {
     if json {
         println!(
             "{}",
-            serde_json::json!({"core": core, "holders": holders, "record": record, "low_memory_kills_7d": kills,
+            serde_json::json!({"core": core, "holders": holders, "record": record.legacy(), "low_memory_kills_7d": kills,
                 "delivery": record.delivery()})
         );
         return Ok(());

@@ -25,6 +25,11 @@ const RECENT: usize = 100;
 const EDGES: [u64; 12] = [
     250, 500, 1_000, 2_000, 3_000, 5_000, 10_000, 30_000, 60_000, 300_000, 1_800_000, 3_600_000,
 ];
+const BUCKETS: usize = EDGES.len() + 1;
+/// Drop reasons besides the saved settle marks (`delivery::SETTLE_MARKS`); any other is not counted or kept.
+const OTHER_REASONS: [&str; 4] = ["enter_dropped_behind", "gave_up", "failed", "canceled"];
+/// Longest id a kept send may carry; a longer one is a damaged file, not a send.
+const ID_MAX: usize = 128;
 static CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,11 +101,32 @@ pub struct Record {
     pub sends: Vec<Sent>,
 }
 
+/// The record as `serve status --json` showed it before the delivery detail: days, restarts and lost agents only.
+#[derive(Debug, Serialize)]
+pub struct Legacy<'a> {
+    pub days: &'a BTreeMap<String, Day>,
+    pub restarts: &'a Vec<Restart>,
+    pub lost: &'a Vec<String>,
+}
+
+/// A drop reason the record counts and keeps.
+pub fn known(reason: &str) -> bool {
+    crate::delivery::SETTLE_MARKS.contains(&reason) || OTHER_REASONS.contains(&reason)
+}
+
 impl Record {
-    /// The delivery summary `serve status --json` shows.
+    /// The `record` value of `serve status --json`, as it was before `delivery` (which alone shows the new detail).
+    pub fn legacy(&self) -> Legacy<'_> {
+        Legacy {
+            days: &self.days,
+            restarts: &self.restarts,
+            lost: &self.lost,
+        }
+    }
+    /// The delivery summary `serve status --json` shows. A count past the largest number reads as it.
     pub fn delivery(&self) -> Delivery {
         let days = self.detail.iter().map(|(day, d)| {
-            let count = d.latency.iter().sum();
+            let count = d.latency.iter().fold(0u64, |a, n| a.saturating_add(*n));
             let summary = DaySummary {
                 count,
                 p50_ms: rank(&d.latency, count, 50),
@@ -116,15 +142,32 @@ impl Record {
     }
 }
 
-/// The upper edge of the bucket holding the `pct` percentile of `count` samples (nearest rank).
+/// The upper edge of the bucket holding the `pct` percentile of `count` samples (nearest rank); none without samples.
+/// In u128, so no count a file holds can overflow it.
 fn rank(buckets: &[u64], count: u64, pct: u64) -> Option<u64> {
-    let want = (count * pct).div_ceil(100).max(1);
-    let mut seen = 0;
+    if count == 0 {
+        return None;
+    }
+    let want = (u128::from(count) * u128::from(pct)).div_ceil(100).max(1);
+    let mut seen = 0u128;
     let at = buckets.iter().position(|n| {
-        seen += n;
+        seen += u128::from(*n);
         seen >= want
     })?;
     Some(EDGES[at.min(EDGES.len() - 1)])
+}
+
+/// `YYYY-MM-DD`, as `loops::today` writes it.
+fn is_day(day: &str) -> bool {
+    let b = day.as_bytes();
+    b.len() == 10
+        && b.iter().enumerate().all(|(i, c)| {
+            if i == 4 || i == 7 {
+                *c == b'-'
+            } else {
+                c.is_ascii_digit()
+            }
+        })
 }
 
 /// The record of the last `DAYS` days in `home`; empty when the file is missing or unreadable.
@@ -141,7 +184,24 @@ fn trim(record: &mut Record, now: u64) {
     let since = now.saturating_sub((DAYS - 1) * DAY_MS);
     let first = crate::loops::today(since);
     record.days.retain(|day, _| *day >= first);
-    record.detail.retain(|day, _| *day >= first);
+    // A day ahead of tomorrow is a clock that jumped or a damaged file; so is a key that is no date.
+    let last = crate::loops::today(now.saturating_add(DAY_MS));
+    record
+        .detail
+        .retain(|day, _| is_day(day) && *day >= first && *day <= last);
+    for d in record.detail.values_mut() {
+        if d.latency.len() != BUCKETS {
+            d.latency.clear(); // another bucket list is no histogram of these edges
+        }
+        d.drops.retain(|reason, _| known(reason));
+    }
+    record.sends.retain(|s| {
+        s.at_ms >= since
+            && s.at_ms <= now.saturating_add(DAY_MS)
+            && (s.outcome == "delivered" || known(&s.outcome))
+            && [&s.send_id, &s.session].iter().all(|id| id.len() <= ID_MAX)
+            && s.incarnation.as_ref().is_none_or(|i| i.len() <= ID_MAX)
+    });
     let over = record.sends.len().saturating_sub(RECENT);
     record.sends.drain(..over);
     record.restarts.retain(|r| r.at_ms >= since);
@@ -239,20 +299,23 @@ pub(crate) fn sent(home: &Path, sent: Sent, reasons: &[&str], resent: bool, pers
     change(home, |r| {
         let today = crate::loops::today(crate::queue::now_ms());
         let delivered = sent.outcome == "delivered";
-        let day = r.days.entry(today.clone()).or_default();
-        day.delivered = day.delivered.saturating_add(u64::from(delivered));
-        day.resent = day.resent.saturating_add(u64::from(resent));
-        day.person = day.person.saturating_add(u64::from(person));
+        // A drop alone makes no day: the day's counts read as before the detail.
+        if delivered || resent || person {
+            let day = r.days.entry(today.clone()).or_default();
+            day.delivered = day.delivered.saturating_add(u64::from(delivered));
+            day.resent = day.resent.saturating_add(u64::from(resent));
+            day.person = day.person.saturating_add(u64::from(person));
+        }
         let detail = r.detail.entry(today).or_default();
         if let Some(ms) = sent.latency_ms.filter(|_| delivered) {
-            detail.latency.resize(EDGES.len() + 1, 0);
+            detail.latency.resize(BUCKETS, 0);
             let at = EDGES
                 .iter()
                 .position(|edge| ms <= *edge)
                 .unwrap_or(EDGES.len());
             detail.latency[at] = detail.latency[at].saturating_add(1);
         }
-        for reason in reasons {
+        for reason in reasons.iter().filter(|r| known(r)) {
             let n = detail.drops.entry((*reason).into()).or_default();
             *n = n.saturating_add(1);
         }
@@ -554,6 +617,150 @@ mod tests {
             json,
             serde_json::json!({"days": {}, "restarts": [], "lost": []})
         );
+    }
+
+    #[test]
+    fn huge_bucket_counts_neither_panic_nor_wrap() {
+        let today = crate::loops::today(crate::queue::now_ms());
+        let mut record = Record::default();
+        let mut put = |latency: Vec<u64>| {
+            record.detail.insert(
+                today.clone(),
+                Detail {
+                    latency,
+                    ..Detail::default()
+                },
+            );
+            let d = record.delivery();
+            let d = &d.days[&today];
+            (d.count, d.p50_ms, d.p95_ms)
+        };
+        let max = u64::MAX;
+        assert_eq!(put(vec![max; 13]), (max, Some(250), Some(250)));
+        let mut late = vec![0; 13];
+        late[12] = max;
+        late[0] = 1;
+        assert_eq!(put(late), (max, Some(3_600_000), Some(3_600_000)));
+        assert_eq!(
+            put(vec![0; 13]),
+            (0, None, None),
+            "no samples: no percentile"
+        );
+        assert_eq!(put(vec![]), (0, None, None));
+    }
+
+    #[test]
+    fn the_legacy_record_value_is_unchanged_and_a_drop_alone_makes_no_day() {
+        let home = home("legacy");
+        sent(
+            &home,
+            one("q1", "enter_dropped_blocked", None),
+            &["enter_dropped_blocked"],
+            false,
+            false,
+        );
+        let record = read(&home);
+        assert!(
+            record.days.is_empty(),
+            "a drop is no delivered, resent or person count"
+        );
+        let today = crate::loops::today(crate::queue::now_ms());
+        assert_eq!(
+            record.delivery().days[&today].drops["enter_dropped_blocked"],
+            1
+        );
+        sent(&home, one("q2", "delivered", Some(10)), &[], false, false);
+        let record = read(&home);
+        let legacy = serde_json::to_value(record.legacy()).unwrap();
+        assert_eq!(
+            legacy,
+            serde_json::json!({
+                "days": {today: {"delivered": 1, "resent": 0, "person": 0}},
+                "restarts": [],
+                "lost": [],
+            })
+        );
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn corrupted_detail_and_sends_are_bounded_on_load_and_rewrite() {
+        let home = home("corrupt");
+        let now = crate::queue::now_ms();
+        let today = crate::loops::today(now);
+        let tomorrow = crate::loops::today(now + DAY_MS);
+        let far = crate::loops::today(now + 3 * DAY_MS);
+        let mut sends: Vec<serde_json::Value> = (0..150)
+            .map(|i| {
+                serde_json::json!({"send_id": format!("q{i}"), "session": "s1", "incarnation": null,
+                "at_ms": now, "outcome": "delivered", "latency_ms": 1})
+            })
+            .collect();
+        sends[149]["at_ms"] = (now + 3 * DAY_MS).into();
+        sends[148]["outcome"] = "x".repeat(1_000).into();
+        sends[147]["send_id"] = "y".repeat(1_000).into();
+        let raw = serde_json::json!({
+            "days": {}, "restarts": [], "lost": [],
+            "detail": {
+                today.clone(): {"latency": vec![1; 20], "drops": {"gave_up": 2, "z".repeat(1_000): 5}},
+                tomorrow.clone(): {"latency": [1, 2], "drops": {}},
+                far: {"latency": [], "drops": {"gave_up": 1}},
+                "not-a-day": {"latency": [], "drops": {"gave_up": 1}},
+                "2026-12-04x": {"latency": [], "drops": {"gave_up": 1}},
+            },
+            "sends": sends,
+        });
+        std::fs::write(home.join(FILE), serde_json::to_vec(&raw).unwrap()).unwrap();
+        let check = |record: &Record| {
+            let days: Vec<_> = record.detail.keys().cloned().collect();
+            assert!(
+                days.iter().all(|d| *d == today || *d == tomorrow),
+                "{days:?}"
+            );
+            assert!(
+                record
+                    .detail
+                    .values()
+                    .all(|d| d.latency.is_empty() || d.latency.len() == 13)
+            );
+            assert!(
+                record
+                    .detail
+                    .values()
+                    .all(|d| d.drops.keys().all(|k| known(k)))
+            );
+            assert!(record.sends.len() <= RECENT);
+            assert!(record.sends.iter().all(|s| s.at_ms <= now + DAY_MS
+                && s.send_id.len() <= 128
+                && (s.outcome == "delivered" || known(&s.outcome))));
+        };
+        let record = read(&home);
+        check(&record);
+        assert_eq!(record.detail[&today].drops["gave_up"], 2);
+        assert!(
+            record.detail[&tomorrow].latency.is_empty(),
+            "a bucket list of another length is no histogram"
+        );
+        sent(&home, one("q-new", "delivered", Some(1)), &[], false, false);
+        let rewritten: Record =
+            serde_json::from_slice(&std::fs::read(home.join(FILE)).unwrap()).unwrap();
+        check(&rewritten);
+        assert_eq!(rewritten.sends.last().unwrap().send_id, "q-new");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn an_unknown_reason_is_not_counted() {
+        let home = home("unknown");
+        sent(
+            &home,
+            one("q1", "enter_dropped_blocked", None),
+            &["no_such_reason"],
+            false,
+            false,
+        );
+        assert!(read(&home).detail.values().all(|d| d.drops.is_empty()));
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

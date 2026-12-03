@@ -8,9 +8,9 @@ import { expect, openWindow, REPO, test } from './fixtures';
 import { git, setup } from './git-push-seed';
 
 /** Every request the window sends, by op. */
-function spy(app: Page) {
+async function spy(app: Page) {
   const sent: { op: string; [k: string]: unknown }[] = [];
-  void app.routeWebSocket(/\/ws$/, (ws) => {
+  await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const msg = typeof m === 'string' ? JSON.parse(m) : null;
@@ -35,7 +35,7 @@ const shot = (page: Page, name: string) => page.screenshot({ path: path.join(REP
 test('git push: the strip names the commits, the remote and the head; Push moves the remote and asks no agent', async ({ app, core }) => {
   const { origin, s } = setup(core, 3);
   const head = git(s.cwd, 'rev-parse', 'HEAD');
-  const sent = spy(app);
+  const sent = await spy(app);
   await openWindow(app);
   await diffIcon(app).click();
   const dock = app.getByRole('complementary', { name: 'Diff' });
@@ -89,7 +89,7 @@ test('git push: a commit made after the strip showed is refused and the remote s
 test('git push: works while the agent is working; Ask the agent is the other choice and is remembered', async ({ app, core }) => {
   const { origin, s } = setup(core, 2);
   core.hook(s.id, 'UserPromptSubmit');
-  const sent = spy(app);
+  const sent = await spy(app);
   await openWindow(app);
   await diffIcon(app).click();
   const dock = app.getByRole('complementary', { name: 'Diff' });
@@ -108,6 +108,7 @@ test('git push: works while the agent is working; Ask the agent is the other cho
   await app.keyboard.press('Escape');
   core.hook(s.id, 'Stop');
   await dock.getByRole('button', { name: 'Push choices' }).click();
+  await expect(ask).not.toHaveAttribute('aria-disabled', 'true');
   await ask.click();
   // The choice is remembered: the main button now asks the agent, and the window keeps the pick for the next Diff.
   expect(await app.evaluate(() => localStorage.getItem('nunchiro.diffGitWay'))).toBe('agent');

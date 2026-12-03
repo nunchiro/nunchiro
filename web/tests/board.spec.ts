@@ -225,9 +225,18 @@ test('board no network beyond core', async ({ app, core }) => {
   busyShell(core, core.project('demo'), 'busy');
   const requests: string[] = [];
   const sockets: string[] = [];
-  app.on('request', (r) => requests.push(r.url()));
+  let appOrigin: string | null = null;
+  // Ignore same-origin Vite /assets/ static bundle prefetches (lazy chunks idle-fetched by App.tsx).
+  app.on('request', (r) => {
+    try {
+      const u = new URL(r.url());
+      if (appOrigin && u.origin === appOrigin && u.pathname.startsWith('/assets/')) return;
+    } catch { /* record non-URL requests as unexpected */ }
+    requests.push(r.url());
+  });
   app.on('websocket', (ws) => sockets.push(ws.url()));
   await openWindow(app);
+  appOrigin = new URL(app.url()).origin;
   await expect.poll(() => cardsIn(app, 'working')).toEqual(['busy']);
   requests.length = 0;
   await newCard(app, 'offline', 'review');

@@ -84,6 +84,7 @@ test.describe('first run', () => {
 
   test('onboarding_lists_eight_steps_in_a_browser (ticket 1034 adds the assistant step): no macOS step, every step counted, none coming soon', async ({ app }) => {
     await launch(app);
+    await expect(app.locator('.ob-step')).toHaveCount(8);
     expect(await app.locator('.ob-step').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.step))).toEqual(['look', 'providers', 'notify', 'keys', 'project', 'skills', 'assistant', 'session']);
     await expect(count(app)).toHaveText('0/8');
     await expect(count(app)).toHaveAttribute('data-tip', 'A step gets a check mark when Nunchiro finds that it is done on this Mac'); // ledger v4f-C-S3-5

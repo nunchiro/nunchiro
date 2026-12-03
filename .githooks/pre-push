@@ -9,7 +9,8 @@
 #   Advises only: the CI ratchets against the newest main. They read the working tree against the main tip while CI
 #     judges the merge commit, so a branch behind main or uncommitted edits can differ, and a fetch can fail offline.
 # `git push --no-verify` skips the hook; CI runs the same scans, so it only moves the failure to the pull request.
-# Enabled automatically by `pnpm install` (package.json prepare) and `scripts/setup-worktree.sh`; manually: git config core.hooksPath .githooks
+# Enabled automatically by `pnpm install` (package.json prepare) and `scripts/setup-worktree.sh` when unset;
+# manually: `git config core.hooksPath .githooks`.
 remote=${1:-}
 zero=0000000000000000000000000000000000000000
 refs=$(cat) # one `<local ref> <local sha> <remote ref> <remote sha>` line per pushed ref

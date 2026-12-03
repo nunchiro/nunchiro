@@ -7,8 +7,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 if [ -e .git ] && command -v git >/dev/null 2>&1; then
-  if [ -z "$(git config --local --get core.hooksPath 2>/dev/null || true)" ]; then
-    git config core.hooksPath .githooks
+  if [ -z "$(git config --get core.hooksPath 2>/dev/null || true)" ]; then
+    git config core.hooksPath .githooks || echo "setup-worktree: could not set core.hooksPath" >&2
   fi
 fi
 pnpm install --frozen-lockfile --prefer-offline

@@ -6,6 +6,6 @@
   "scripts": {
     "test": "pnpm --filter nunchiro-web test",
     "build": "pnpm --filter nunchiro-web build",
-    "prepare": "sh -c 'if [ -e .git ] && command -v git >/dev/null 2>&1 && [ -z \"$(git config --local --get core.hooksPath 2>/dev/null || true)\" ]; then git config core.hooksPath .githooks; fi' || true"
+    "prepare": "sh -c 'if [ -e .git ] && command -v git >/dev/null 2>&1 && [ -z \"$(git config --get core.hooksPath 2>/dev/null || true)\" ]; then git config core.hooksPath .githooks; fi' || true"
   }
 }

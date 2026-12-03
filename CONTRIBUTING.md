@@ -38,12 +38,16 @@ review time is the limit: a small pull request with a clear reason gets in faste
   a flaky test includes the failure counts from `scripts/load-flake.sh` for that test binary before and after the fix
   (same runs, burners and threads).
 - **Keep files within their size limits** (`scripts/file-size-ratchet.sh`) and do not raise a ratchet baseline to make
-  a check pass. `pnpm install` (via `package.json` `prepare`) and `scripts/setup-worktree.sh` configure
-  `core.hooksPath .githooks` automatically when unset (or run `git config core.hooksPath .githooks` manually). Before
-  each push, `.githooks/pre-push` runs the CI ratchets against the newest main (they only warn), and scans the commits
-  being pushed for personal data (a personal path such as `/Users/<name>`, a personal email address) and, when gitleaks
-  is installed, for secrets; a hit or a failed gitleaks run blocks the push, because a pushed commit is public at once.
-  `scripts/check-personal-data.sh` explains its rules; `git push --no-verify` skips the hook and CI scans the same.
+  a check pass. `pnpm install` (via `package.json` `prepare`) and `scripts/setup-worktree.sh` set
+  `core.hooksPath .githooks` only when `core.hooksPath` is unset in git config (preserving any global or per-worktree
+  hooks manager; if you use one, chain `.githooks/pre-push` or set `core.hooksPath` locally). Setting `core.hooksPath`
+  replaces default `.git/hooks/*` for this clone; in a linked worktree, plain `git config` writes the shared
+  `.git/config`, and because `.githooks` is a relative path, each worktree runs its own checkout's hooks. You can also
+  run `git config core.hooksPath .githooks` manually. Before each push, `.githooks/pre-push` runs the CI ratchets
+  against the newest main (they only warn), and scans the commits being pushed for personal data (a personal path such
+  as `/Users/<name>`, a personal email address) and, when gitleaks is installed, for secrets; a hit or a failed
+  gitleaks run blocks the push, because a pushed commit is public at once. `scripts/check-personal-data.sh` explains
+  its rules; `git push --no-verify` skips the hook and CI scans the same.
 
 ## What happens next
 

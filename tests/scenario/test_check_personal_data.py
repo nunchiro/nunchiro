@@ -2,6 +2,7 @@
 never the value); placeholders and reserved addresses pass; --diff, --staged and --range read only the lines a change
 adds. .githooks/pre-push blocks a push whose commits add personal data (a temp bare repository as the remote).
 The offending values are written in two halves so this file passes the check it tests."""
+import json
 import os
 import shutil
 import stat
@@ -372,7 +373,6 @@ class PrePushHook(Fixture):
             self.assertEqual(f.read(), "github/main")
 
 
-
 class HookSetupTest(unittest.TestCase):
     """package.json prepare and scripts/setup-worktree.sh wire core.hooksPath .githooks by default."""
 
@@ -380,34 +380,53 @@ class HookSetupTest(unittest.TestCase):
         self.dir = tempfile.mkdtemp(prefix="hook-setup-")
         self.addCleanup(shutil.rmtree, self.dir, True)
         with open(os.path.join(ROOT, "package.json"), encoding="utf-8") as f:
-            self.prepare_cmd = __import__("json").load(f)["scripts"]["prepare"]
+            self.prepare_cmd = json.load(f)["scripts"]["prepare"]
 
-    def git(self, repo, *args):
+    def clean_env(self, **extra):
+        env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        env.update(extra)
+        return env
+
+    def git(self, repo, *args, env=None):
         return run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-                    "-c", "commit.gpgsign=false", "-C", repo, *args])
+                    "-c", "commit.gpgsign=false", "-C", repo, *args],
+                   env=env if env is not None else self.clean_env())
+
+    def make_pnpm_stub(self, log_path=None):
+        fake_bin = tempfile.mkdtemp(prefix="pnpm-stub-", dir=self.dir)
+        stub = os.path.join(fake_bin, "pnpm")
+        with open(stub, "w") as f:
+            if log_path is not None:
+                f.write("#!/bin/sh\nprintf '%%s\\n' \"$*\" >> \"%s\"\nexit 0\n" % log_path)
+            else:
+                f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(stub, 0o755)
+        return fake_bin
 
     def test_prepare_wires_hooks_path_in_clone_and_worktree_idempotently(self):
         repo = os.path.join(self.dir, "clone")
         os.makedirs(repo)
         self.assertEqual(self.git(repo, "init", "-q").returncode, 0)
         # Unset before setup
-        before = self.git(repo, "config", "--local", "--get", "core.hooksPath")
+        before = self.git(repo, "config", "--get", "core.hooksPath")
         self.assertNotEqual(before.returncode, 0)
 
         # Running prepare sets .githooks
-        r = run(["sh", "-c", self.prepare_cmd], cwd=repo)
+        r = run(["sh", "-c", self.prepare_cmd], cwd=repo, env=self.clean_env())
         self.assertEqual(r.returncode, 0, r.stderr)
         after = self.git(repo, "config", "--local", "--get", "core.hooksPath")
         self.assertEqual(after.stdout.strip(), ".githooks")
 
         # Idempotent second run and preserves explicit custom override
         self.assertEqual(self.git(repo, "config", "core.hooksPath", ".custom-hooks").returncode, 0)
-        r2 = run(["sh", "-c", self.prepare_cmd], cwd=repo)
+        r2 = run(["sh", "-c", self.prepare_cmd], cwd=repo, env=self.clean_env())
         self.assertEqual(r2.returncode, 0, r2.stderr)
         kept = self.git(repo, "config", "--local", "--get", "core.hooksPath")
         self.assertEqual(kept.stdout.strip(), ".custom-hooks")
 
-        # Works in a git worktree where .git is a file, not a directory
+        # Works in a git worktree where .git is a file, not a directory. Plain `git config`
+        # writes the shared .git/config, and because `.githooks` is a relative path, each
+        # worktree resolves and runs its own checkout's hooks.
         with open(os.path.join(repo, "a.txt"), "w") as f:
             f.write("ok\n")
         self.assertEqual(self.git(repo, "add", "a.txt").returncode, 0)
@@ -416,16 +435,65 @@ class HookSetupTest(unittest.TestCase):
         wt = os.path.join(self.dir, "wt")
         self.assertEqual(self.git(repo, "worktree", "add", "-q", "-b", "wt-branch", wt).returncode, 0)
         self.assertTrue(os.path.isfile(os.path.join(wt, ".git")))
-        r3 = run(["sh", "-c", self.prepare_cmd], cwd=wt)
+        r3 = run(["sh", "-c", self.prepare_cmd], cwd=wt, env=self.clean_env())
         self.assertEqual(r3.returncode, 0, r3.stderr)
         wt_cfg = self.git(wt, "config", "--local", "--get", "core.hooksPath")
         self.assertEqual(wt_cfg.stdout.strip(), ".githooks")
+        shared_cfg = self.git(repo, "config", "--local", "--get", "core.hooksPath")
+        self.assertEqual(shared_cfg.stdout.strip(), ".githooks")
+
+    def test_prepare_and_setup_worktree_preserve_global_and_worktree_hooks_path(self):
+        global_cfg = os.path.join(self.dir, "gitconfig")
+        with open(global_cfg, "w") as f:
+            f.write("[core]\n\thooksPath = .global-hooks\n")
+        global_env = self.clean_env(GIT_CONFIG_GLOBAL=global_cfg)
+
+        # Global core.hooksPath is preserved by prepare
+        repo = os.path.join(self.dir, "global-prepare")
+        os.makedirs(repo)
+        self.assertEqual(self.git(repo, "init", "-q", env=global_env).returncode, 0)
+        r = run(["sh", "-c", self.prepare_cmd], cwd=repo, env=global_env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotEqual(self.git(repo, "config", "--local", "--get", "core.hooksPath", env=global_env).returncode, 0)
+        self.assertEqual(self.git(repo, "config", "--get", "core.hooksPath", env=global_env).stdout.strip(), ".global-hooks")
+
+        # Global core.hooksPath is preserved by setup-worktree.sh
+        wt_repo = os.path.join(self.dir, "global-wt-script")
+        os.makedirs(os.path.join(wt_repo, "scripts"))
+        self.assertEqual(self.git(wt_repo, "init", "-q", env=global_env).returncode, 0)
+        shutil.copy(os.path.join(ROOT, "scripts", "setup-worktree.sh"),
+                    os.path.join(wt_repo, "scripts", "setup-worktree.sh"))
+        fake_bin = self.make_pnpm_stub()
+        wt_env = dict(global_env, PATH=fake_bin + os.pathsep + os.environ.get("PATH", ""))
+        r2 = run(["sh", "scripts/setup-worktree.sh"], cwd=wt_repo, env=wt_env)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertNotEqual(self.git(wt_repo, "config", "--local", "--get", "core.hooksPath", env=global_env).returncode, 0)
+        self.assertEqual(self.git(wt_repo, "config", "--get", "core.hooksPath", env=global_env).stdout.strip(), ".global-hooks")
+
+        # Per-worktree core.hooksPath (extensions.worktreeConfig) is preserved too
+        base = os.path.join(self.dir, "wt-config-base")
+        os.makedirs(base)
+        self.assertEqual(self.git(base, "init", "-q").returncode, 0)
+        with open(os.path.join(base, "a.txt"), "w") as f:
+            f.write("ok\n")
+        self.assertEqual(self.git(base, "add", "a.txt").returncode, 0)
+        self.assertEqual(self.git(base, "commit", "-q", "-m", "init").returncode, 0)
+        self.assertEqual(self.git(base, "config", "extensions.worktreeConfig", "true").returncode, 0)
+        wt = os.path.join(self.dir, "wt-config-linked")
+        self.assertEqual(self.git(base, "worktree", "add", "-q", "-b", "wt-cfg", wt).returncode, 0)
+        self.assertEqual(self.git(wt, "config", "--worktree", "core.hooksPath", ".worktree-hooks").returncode, 0)
+        r3 = run(["sh", "-c", self.prepare_cmd], cwd=wt, env=self.clean_env())
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertNotEqual(self.git(wt, "config", "--local", "--get", "core.hooksPath").returncode, 0)
+        self.assertEqual(self.git(wt, "config", "--get", "core.hooksPath").stdout.strip(), ".worktree-hooks")
 
     def test_prepare_is_safe_outside_git_repo(self):
         plain = os.path.join(self.dir, "no-git")
         os.makedirs(plain)
-        r = run(["sh", "-c", self.prepare_cmd], cwd=plain)
+        r = run(["sh", "-c", self.prepare_cmd], cwd=plain, env=self.clean_env())
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(plain, ".git")))
+        self.assertEqual(os.listdir(plain), [])
 
     def test_setup_worktree_wires_hooks_path_before_pnpm(self):
         repo = os.path.join(self.dir, "wt-script")
@@ -434,17 +502,39 @@ class HookSetupTest(unittest.TestCase):
         shutil.copy(os.path.join(ROOT, "scripts", "setup-worktree.sh"),
                     os.path.join(repo, "scripts", "setup-worktree.sh"))
         # Stub pnpm so the test exercises setup-worktree.sh without touching node_modules
-        fake_bin = os.path.join(self.dir, "bin")
-        os.makedirs(fake_bin)
-        stub = os.path.join(fake_bin, "pnpm")
-        with open(stub, "w") as f:
-            f.write("#!/bin/sh\nexit 0\n")
-        os.chmod(stub, 0o755)
-        env = dict(os.environ, PATH=fake_bin + os.pathsep + os.environ.get("PATH", ""))
+        fake_bin = self.make_pnpm_stub()
+        env = self.clean_env(PATH=fake_bin + os.pathsep + os.environ.get("PATH", ""))
         r = run(["sh", "scripts/setup-worktree.sh"], cwd=repo, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         cfg = self.git(repo, "config", "--local", "--get", "core.hooksPath")
         self.assertEqual(cfg.stdout.strip(), ".githooks")
+
+    def test_setup_worktree_continues_when_git_config_is_read_only(self):
+        repo = os.path.join(self.dir, "wt-readonly")
+        os.makedirs(os.path.join(repo, "scripts"))
+        self.assertEqual(self.git(repo, "init", "-q").returncode, 0)
+        shutil.copy(os.path.join(ROOT, "scripts", "setup-worktree.sh"),
+                    os.path.join(repo, "scripts", "setup-worktree.sh"))
+        pnpm_log = os.path.join(self.dir, "pnpm.log")
+        fake_bin = self.make_pnpm_stub(log_path=pnpm_log)
+        env = self.clean_env(PATH=fake_bin + os.pathsep + os.environ.get("PATH", ""))
+        git_dir = os.path.join(repo, ".git")
+        git_cfg = os.path.join(git_dir, "config")
+        os.chmod(git_cfg, 0o444)
+        os.chmod(git_dir, 0o555)
+        try:
+            r = run(["sh", "scripts/setup-worktree.sh"], cwd=repo, env=env)
+        finally:
+            os.chmod(git_dir, 0o755)
+            os.chmod(git_cfg, 0o644)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("setup-worktree: could not set core.hooksPath", r.stderr)
+        with open(pnpm_log, encoding="utf-8") as f:
+            logged = f.read().splitlines()
+        self.assertEqual(logged, [
+            "install --frozen-lockfile --prefer-offline",
+            "--filter nunchiro-web build",
+        ])
 
 if __name__ == "__main__":
     unittest.main()

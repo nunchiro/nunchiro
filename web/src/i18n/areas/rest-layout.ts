@@ -56,6 +56,7 @@ declare module '../index' {
     'rest.layout.note.board': true;
     'rest.layout.note.artifacts': true;
     'rest.layout.note.decisions': true;
+    'rest.layout.note.context': true;
     'rest.layout.chip.all': true;
     'rest.layout.chip.builtin': true;
     'rest.layout.chip.mine': true;
@@ -134,6 +135,7 @@ export const en = {
   'rest.layout.note.board': 'work board',
   'rest.layout.note.artifacts': 'attachments · artifacts',
   'rest.layout.note.decisions': 'pending answers · risky allow',
+  'rest.layout.note.context': 'context window of the session',
   'rest.layout.chip.all': 'All',
   'rest.layout.chip.builtin': 'Built-in',
   'rest.layout.chip.mine': 'My widgets',
@@ -211,6 +213,7 @@ export const ko = {
   'rest.layout.note.board': '작업 보드',
   'rest.layout.note.artifacts': '첨부 · 아티팩트',
   'rest.layout.note.decisions': '대기 중인 답변 · 위험한 허용',
+  'rest.layout.note.context': '세션의 컨텍스트 창',
   'rest.layout.chip.all': '전체',
   'rest.layout.chip.builtin': '기본 제공',
   'rest.layout.chip.mine': '내 위젯',
@@ -288,6 +291,7 @@ export const ja = {
   'rest.layout.note.board': '作業ボード',
   'rest.layout.note.artifacts': '添付 · アーティファクト',
   'rest.layout.note.decisions': '保留中の回答 · 危険な許可',
+  'rest.layout.note.context': 'セッションのコンテキストウィンドウ',
   'rest.layout.chip.all': 'すべて',
   'rest.layout.chip.builtin': '組み込み',
   'rest.layout.chip.mine': '自分のウィジェット',
@@ -365,6 +369,7 @@ export const zhHans = {
   'rest.layout.note.board': '工作看板',
   'rest.layout.note.artifacts': '附件 · 产物',
   'rest.layout.note.decisions': '待回答 · 高风险允许',
+  'rest.layout.note.context': '会话的上下文窗口',
   'rest.layout.chip.all': '全部',
   'rest.layout.chip.builtin': '内置',
   'rest.layout.chip.mine': '我的小组件',
@@ -442,6 +447,7 @@ export const zhHant = {
   'rest.layout.note.board': '工作看板',
   'rest.layout.note.artifacts': '附件 · 產物',
   'rest.layout.note.decisions': '待回答 · 高風險允許',
+  'rest.layout.note.context': '工作階段的上下文視窗',
   'rest.layout.chip.all': '全部',
   'rest.layout.chip.builtin': '內建',
   'rest.layout.chip.mine': '我的小工具',
@@ -519,6 +525,7 @@ export const es = {
   'rest.layout.note.board': 'tablero de trabajo',
   'rest.layout.note.artifacts': 'adjuntos · artefactos',
   'rest.layout.note.decisions': 'respuestas pendientes · permisos de riesgo',
+  'rest.layout.note.context': 'ventana de contexto de la sesión',
   'rest.layout.chip.all': 'Todos',
   'rest.layout.chip.builtin': 'Integrados',
   'rest.layout.chip.mine': 'Mis widgets',
@@ -596,6 +603,7 @@ export const fr = {
   'rest.layout.note.board': 'tableau',
   'rest.layout.note.artifacts': 'pièces jointes · artefacts',
   'rest.layout.note.decisions': 'réponses en attente · autorisations à risque',
+  'rest.layout.note.context': 'fenêtre de contexte de la session',
   'rest.layout.chip.all': 'Tous',
   'rest.layout.chip.builtin': 'Intégrés',
   'rest.layout.chip.mine': 'Mes widgets',
@@ -673,6 +681,7 @@ export const pt = {
   'rest.layout.note.board': 'quadro de trabalho',
   'rest.layout.note.artifacts': 'anexos · artefatos',
   'rest.layout.note.decisions': 'respostas pendentes · permissões de risco',
+  'rest.layout.note.context': 'janela de contexto da sessão',
   'rest.layout.chip.all': 'Todos',
   'rest.layout.chip.builtin': 'Integrados',
   'rest.layout.chip.mine': 'Meus widgets',

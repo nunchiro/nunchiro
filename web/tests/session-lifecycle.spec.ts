@@ -346,14 +346,19 @@ test('new_tab_popover_no_dead_selector: the composer key is not swallowed while 
 test('stop_ask_label_translated: the Stop confirmation reads its label and words from the catalogue in all 8 languages', async ({ app, core }) => {
   const s = core.agent(core.project('alpha'), 'agent', 'never');
   await openWindow(app);
-  await app.locator(`.tab[data-tab="${s.id}"]`).click();
-  await palette(app, 'session.stop');
   const ask = app.getByRole('alertdialog');
-  await expect(ask).toHaveAccessibleName('Stop agent?');
-  const want: Record<string, string> = { ko: 'agent를 중지하시겠습니까?', ja: 'agent を停止しますか？', 'zh-Hans': '停止 agent？', 'zh-Hant': '停止 agent？', es: '¿Detener agent?', fr: 'Arrêter agent ?', pt: 'Parar agent?' };
+  const want: Record<string, string> = { en: 'Stop agent?', ko: 'agent를 중지하시겠습니까?', ja: 'agent を停止しますか？', 'zh-Hans': '停止 agent？', 'zh-Hant': '停止 agent？', es: '¿Detener agent?', fr: 'Arrêter agent ?', pt: 'Parar agent?' };
   for (const [lang, label] of Object.entries(want)) {
-    await app.evaluate((l) => document.documentElement.setAttribute('lang', l), lang);
+    // The language comes from the setting: a language other than English is a chunk the window loads before its first draw.
+    await app.evaluate((l) => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language: l })), lang);
+    await app.reload();
+    await expect(app.locator('html'), lang).toHaveAttribute('lang', lang);
+    await app.locator(`.tab[data-tab="${s.id}"]`).click();
+    await app.keyboard.press('Meta+KeyK'); // not `palette`: it finds the dialog by its English name
+    await app.locator('[data-command="session.stop"]').click();
     await expect(ask, lang).toHaveAccessibleName(label);
     await expect(ask.locator('b'), lang).toHaveText(label);
+    await app.keyboard.press('Escape');
+    await expect(ask, lang).toHaveCount(0);
   }
 });

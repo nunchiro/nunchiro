@@ -25,6 +25,9 @@ const DENY: [RegExp, string][] = [
 // Rows whose whole job is a file's location, beside its Copy and Show buttons (the brief's "copy actions" rule). The
 // window has no home folder to shorten them with (the core sends absolute paths).
 const PATH_ROWS = '.prv-file, .ext-dir';
+// The command a provider row runs, exactly as typed (`agy acp`): its arguments are not the window's words. Only the
+// `acp` word is let through, and only for a line that is such a command; a path or id in it still fails.
+const COMMANDS = '.prv-cmd';
 // An absolute path into a home or this checkout (the test's own folders live under the checkout).
 const ABS = new RegExp(`(/Users/|/home/|/private/|${REPO.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`);
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
@@ -42,9 +45,11 @@ async function scan(app: Page, where: string, ids: string[], root = 'body') {
     },
     [root, PATH_ROWS] as const,
   );
+  const commands = new Set((await app.locator(`${root} ${COMMANDS}`).allInnerTexts()).map((c) => c.trim()));
   const out: string[] = [];
   for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
-    const hit = [ABS.test(line) && 'path', UUID.test(line) && 'uuid', ids.some((id) => line.includes(id)) && 'session id', ...DENY.filter(([re]) => re.test(line)).map(([re]) => `word ${re.source}`)].filter(Boolean);
+    const words = DENY.filter(([re]) => re.test(line) && !(re.source === '\\bacp\\b' && commands.has(line)));
+    const hit = [ABS.test(line) && 'path', UUID.test(line) && 'uuid', ids.some((id) => line.includes(id)) && 'session id', ...words.map(([re]) => `word ${re.source}`)].filter(Boolean);
     if (hit.length) out.push(`${where}: ${hit.join(', ')}: "${line.slice(0, 140)}"`);
   }
   return out;

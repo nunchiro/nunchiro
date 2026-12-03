@@ -295,7 +295,7 @@ test('board_columns_follow_language: the four column names come from the app lan
     const want = ['attention', 'working', 'next', 'done'].map((b) => table[`board.watch.col.${b}`]);
     await expect(app.locator('.board .wch b')).toHaveText(want);
     if (language === 'en') expect(want).toEqual(['Needs you', 'Working', 'To do', 'Done']);
-    else if (language === 'ko') expect(want).toEqual(['내 답 대기', '진행 중', '할 일', '완료']);
+    else if (language === 'ko') expect(want).toEqual(['내 답 대기', '작업 중', '할 일', '완료']);
     // One language per UI: an English window shows no Hangul in the column heads, a Korean one no English names.
     const heads = (await app.locator('.board .wch b').allInnerTexts()).join(' ');
     if (language === 'en') expect(heads).not.toMatch(/[가-힣]/);

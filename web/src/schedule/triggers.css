@@ -7,8 +7,10 @@
 }
 .trig-head {
   display: flex;
+  flex-wrap: wrap; /* a long Add label (French) goes under the title, not past a 250 px sidebar */
   align-items: center;
   justify-content: space-between;
+  gap: var(--sp-6);
   margin: 0;
   font-size: var(--fs-12);
 }

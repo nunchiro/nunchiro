@@ -3,6 +3,7 @@
 
   python3 -B scripts/measure-dev-speed.py [--days 7] [--out FILE] [--prs FILE] [--runs FILE] [--main-log FILE]
   python3 -B scripts/measure-dev-speed.py --record KIND (--pr N | --branch NAME) [--sha SHA] [--verdict accept|reject] [--by WHO] [--at ISO] [--note TEXT]
+  python3 -B scripts/measure-dev-speed.py --record coverage_start [--at ISO] [--note TEXT]
   python3 -B scripts/measure-dev-speed.py --selftest
 
 Read only. Sources:
@@ -20,11 +21,15 @@ Read only. Sources:
   main CI log), written with --record when a fact happens: task (work item created), review_start, verdict (accept or
   reject, by acceptance or maintainer), look (a Codex look: shown, not a round), ask and answer (the owner asked for
   something the pull request waits on). Its notes are never read into the output. Lanes that started before its first
-  line (lines marked "backfill" do not count) and before its first ask or answer have no owner figures: unknown, not 0.
+  line (lines marked "backfill" do not count) and before its first ask, answer or coverage_start have no owner figures:
+  unknown, not 0. A coverage_start line ({"event": "coverage_start", "at": ...}) says that from then on every ask is
+  written down, so a later lane with none had no owner touch. scripts/lane-log.sh appends lines by hand;
+  scripts/measure/lane-record-sync.py appends the review verdicts posted as pull-request comments.
 - the core's event journal ("nunchiro events --history", read from the day files; the owner's shell only) and the agents'
   own transcripts: ~/.claude, the folders in MEASURE_CLAUDE_DIRS (other accounts, ':' between them) and
   MEASURE_CODEX_SESSIONS (default ~/.codex/sessions). A session is joined to the pull requests it worked on (join()):
-  the branches it made a worktree for or pushed, else the one pull request its first message names, else its folder.
+  the branches it made, sent to a remote or opened a pull request from, else the one pull request its first message
+  names, else the branch its transcript records (a session in this repository, started before the merge), else its folder.
   Only token counts, models and times are read into the output, never text.
 
 The four keys:
@@ -286,11 +291,26 @@ def stamped(text, start):
 
 RECORD = Path(os.environ.get("MEASURE_LANE_RECORD") or scorecard.CI_LOG.parent / "lane-record.jsonl")
 KINDS = ("task", "review_start", "verdict", "look", "ask", "answer")
+COVERAGE = "coverage_start"  # written as an "event" line: it belongs to no pull request
+
+
+def append(path, lines):
+    """Adds JSON lines to the record; what is there is never rewritten."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as f:
+        if f.seek(0, os.SEEK_END):
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":  # a line added by hand may lack its end: do not join the next one to it
+                f.write(b"\n")
+        f.write("".join(json.dumps(x) + "\n" for x in lines).encode())
 
 
 def write_record(a, ap):
     """--record: append one line to the private review record (RECORD, outside git). Refuses a bad line whole."""
-    if not (a.pr or a.branch):
+    if a.record == COVERAGE:
+        if a.pr or a.branch or a.sha or a.verdict or a.by:
+            ap.error(f"--record {COVERAGE} takes only --at and --note")
+    elif not (a.pr or a.branch):
         ap.error("--record needs --pr or --branch")
     if (a.record == "verdict") != bool(a.verdict):
         ap.error("--verdict goes with --record verdict, and only with it")
@@ -303,16 +323,15 @@ def write_record(a, ap):
     if at and at.tzinfo is None:
         ap.error("--at needs a zone (Z or +hh:mm)")
     at = a.at or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    line = {k: v for k, v in dict(at=at, kind=a.record, pr=a.pr, branch=a.branch, sha=a.sha, verdict=a.verdict, by=a.by,
+    head = dict(event=COVERAGE, at=at) if a.record == COVERAGE else dict(at=at, kind=a.record)
+    line = {k: v for k, v in dict(head, pr=a.pr, branch=a.branch, sha=a.sha, verdict=a.verdict, by=a.by,
                                   note=a.note).items() if v is not None}
-    RECORD.parent.mkdir(parents=True, exist_ok=True)
-    with open(RECORD, "a") as f:
-        f.write(json.dumps(line) + "\n")
+    append(RECORD, [line])
     print(f"recorded {a.record} in {RECORD}")
 
 
-def read_record(path):
-    """The record's lines with their time as 't' (bad lines and unknown kinds are skipped), oldest first."""
+def timed_lines(path):
+    """Every readable line of the record, with its time as 't'."""
     out = []
     if path and Path(path).is_file():
         for line in Path(path).read_text().splitlines():
@@ -321,9 +340,18 @@ def read_record(path):
                 x["t"] = iso(x["at"])
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
-            if x.get("kind") in KINDS and (x.get("pr") or x.get("branch")):
-                out.append(x)
+            out.append(x)
     return sorted(out, key=lambda x: x["t"])
+
+
+def read_record(path):
+    """The record's lines about a pull request or branch (bad lines and unknown kinds are skipped), oldest first."""
+    return [x for x in timed_lines(path) if x.get("kind") in KINDS and (x.get("pr") or x.get("branch"))]
+
+
+def coverage_from(path, now):
+    """The time of the record's first coverage_start line that is not after 'now'; None without one."""
+    return next((x["t"] for x in timed_lines(path) if x.get("event") == COVERAGE and x["t"] <= now), None)
 
 
 def review_facts(lines, enabled):
@@ -335,7 +363,11 @@ def review_facts(lines, enabled):
     f = dict(task_at=first("task"), review_start=first("review_start"), last_accept=accepts[-1]["t"] if accepts else None,
              looks=sum(1 for x in lines if x["kind"] == "look" or (x["kind"] == "verdict" and x.get("by") == "codex")))
     if verdicts:
-        f.update(rounds=len({x.get("sha") or x["at"] for x in verdicts}), first_accept=verdicts[0].get("verdict") == "accept",
+        seen = []  # one commit may be written short and whole: count it once
+        for sha in sorted({x.get("sha") or x["at"] for x in verdicts}, key=len, reverse=True):
+            if not any(s.startswith(sha) for s in seen):
+                seen.append(sha)
+        f.update(rounds=len(seen), first_accept=verdicts[0].get("verdict") == "accept",
                  accepted_sha=next((x.get("sha") for x in reversed(accepts) if x.get("sha")), None))
     if accepts:
         f["enqueue_after_accept"] = next((t for t in enabled if t >= accepts[-1]["t"]), None)
@@ -385,8 +417,22 @@ def folder_key(name):
 
 # other flags may come first ("worktree add -q -b", "push -q -u", "push --force-with-lease")
 WORKTREE_ADD = re.compile(r"worktree add (?:-\S+ )*?-[bB] ['\"]?([^\s'\";&|]+)['\"]? ['\"]?([^\s'\";&|]+)")
-PUSH = re.compile(r"push (?:-\S+ )*origin ['\"]?([^\s'\";&|]+)")
-PR_NUMBER = re.compile(r"PR #(\d+)|/pull/(\d+)")
+NEW_BRANCH = re.compile(r"\b(?:checkout|switch) (?:-\S+ )*?(?:-[bBcC]|--create) ['\"]?([^\s'\";&|-][^\s'\";&|]*)")
+# the remotes of this repository's clones; a push that deletes is the cleaner's, not the lane's
+PUSH = re.compile(r"\bpush (?!(?:-\S+ )*(?:-d|--delete) )(?:-\S+ )*(?:origin|github|upstream) ['\"]?([^\s'\";&|-][^\s'\";&|]*)")
+PR_HEAD = re.compile(r"\bpr create\b(?:\\\n|[^\n;&|])*? (?:--head|-H)[ =]['\"]?(?:[\w.-]+:)?([^\s'\";&|]+)")
+PR_NUMBER = re.compile(r"PR #(\d+)|(?:github\.com/([\w.-]+/[\w.-]+))?/pull/(\d+)")
+TRUNKS = {"main", "master", "HEAD"}
+
+
+def named_branches(cmd):
+    """The branches a shell command makes, sends to a remote or opens a pull request from."""
+    out = set(NEW_BRANCH.findall(cmd)) | set(PR_HEAD.findall(cmd))
+    for ref in PUSH.findall(cmd):
+        src, colon, dst = ref.lstrip("+").partition(":")
+        if src:  # ":branch" deletes it
+            out.add((dst if colon else src).removeprefix("refs/heads/"))
+    return out - TRUNKS
 
 
 def text_of(content):
@@ -403,11 +449,13 @@ def sessions(claude_dirs, codex_dir, since, seen):
     """Every agent session of the window, read only: Claude session files (projects/*/*.jsonl and their
     */subagents/*.jsonl) changed since the window start, and Codex rollouts of its days. Per session: tokens by model
     ([input, output, cache write, cache read, of them 1-hour writes]; a Claude message id counted once, as the core
-    does), its first time, the branches it made a worktree for or pushed, the worktree folders it made, the one pull
-    request number its first message names, and for a top-level Claude session the owner's typed messages per day.
+    does), its first time, the branches its commands name (named_branches, and those it made a worktree for), the
+    branches its transcript records while in this repository, the worktree folders it made, the one pull request number
+    its first message names, and for a top-level Claude session the owner's typed messages per day.
     'usage' is the whole session (a lane's cost includes its days before the window), 'in_window' its messages since.
     No text leaves this function."""
     out, read = [], set()
+    name = REPO.split("/")[-1]
     for root in claude_dirs:
         proj = (Path(root) / "projects").resolve()
         if proj in read:  # a second account whose projects folder links to the first one's
@@ -421,7 +469,8 @@ def sessions(claude_dirs, codex_dir, since, seen):
                 if f.stat().st_mtime < since:
                     continue
                 s = dict(kind="claude", folder=d.name, subagent=sub, runs_others=not sub and (d / f.stem / "subagents").is_dir(),
-                         usage={}, in_window={}, first=None, branches=set(), made={}, pr=None, typed={})
+                         usage={}, in_window={}, first=None, branches=set(), on=set(), made={}, pr=None, typed={})
+                ours = folder_key(name) in d.name  # another repository may have a branch of the same name
                 asked = False
                 with open(f, errors="replace") as fh:
                     for line in fh:
@@ -438,11 +487,13 @@ def sessions(claude_dirs, codex_dir, since, seen):
                         at = v.get("timestamp") and iso(v["timestamp"])
                         if at and (s["first"] is None or at < s["first"]):
                             s["first"] = at
+                        if ours and v.get("gitBranch") and v["gitBranch"] not in TRUNKS:
+                            s["on"].add(v["gitBranch"])
                         msg = v.get("message") or {}
                         if v["type"] == "user":
                             typed = text_of(msg.get("content"))
                             if typed is not None and not asked:
-                                asked, nums = True, {a or b for a, b in PR_NUMBER.findall(typed)}
+                                asked, nums = True, {a or b for a, repo, b in PR_NUMBER.findall(typed) if repo in ("", REPO)}
                                 s["pr"] = int(nums.pop()) if len(nums) == 1 else None
                             if (not sub and typed and at and at >= since and not typed.startswith("<") and not v.get("isMeta")
                                     and not v.get("isSidechain") and "toolUseResult" not in v):
@@ -455,7 +506,7 @@ def sessions(claude_dirs, codex_dir, since, seen):
                                 for branch, path in WORKTREE_ADD.findall(cmd):
                                     s["branches"].add(branch)
                                     s["made"][Path(path.rstrip("/")).name] = branch
-                                s["branches"].update(PUSH.findall(cmd))
+                                s["branches"].update(named_branches(cmd))
                         u, mid, model = msg.get("usage") or {}, msg.get("id"), msg.get("model")
                         if not u or not mid or mid in seen or model == "<synthetic>":
                             continue
@@ -470,8 +521,14 @@ def sessions(claude_dirs, codex_dir, since, seen):
     while codex_dir and day <= datetime.date.today():
         for f in sorted((Path(codex_dir) / f"{day:%Y/%m/%d}").glob("*.jsonl")):
             with open(f, errors="replace") as fh:
-                meta = json.loads(fh.readline() or "{}").get("payload") or {}
-                s = dict(kind="codex", cwd_parts=Path(meta.get("cwd") or "/").parts, usage={}, first=None)
+                head = json.loads(fh.readline() or "{}")
+                meta = head.get("payload") or {}
+                parts, git_info = Path(meta.get("cwd") or "/").parts, meta.get("git") or {}
+                url, branch = (git_info.get("repository_url") or "").removesuffix(".git"), git_info.get("branch")
+                # a GitHub address says which repository; a clone of a local mirror is told by its folder
+                ours = url.endswith(REPO) or ("github.com" not in url and name in parts)
+                s = dict(kind="codex", cwd_parts=parts, usage={}, on={branch} - TRUNKS - {None} if ours else set(),
+                         first=head.get("timestamp") and iso(head["timestamp"]))
                 model, previous = None, None
                 for line in fh:
                     if '"turn_context"' in line:
@@ -495,31 +552,39 @@ def sessions(claude_dirs, codex_dir, since, seen):
 
 def join(ss, landed):
     """For each session, the indexes of the landed pull requests it worked on, by the first rule that joins it:
-    a. the branches it made a worktree for or pushed; b. the one pull request number its first message names;
-    c. (Codex) its cwd folder, through the folders of rule a, else the branch's last part; d. (Claude) a project folder
-    named after the worktree folder (a seat whose cwd is the worktree). A session that runs others (it has subagents) is
-    never joined: its cost is design, research and running the work. Returns [(session, [indexes], by rule a)]."""
+    a. (Claude) the branches its commands name; b. (Claude) the one pull request number its first message names;
+    c. the branch its transcript records, for a pull request not yet merged when the session started (a name may be used
+    again); d. (Codex) its cwd folder, through the folders a Claude session made, else the branch's last part; (Claude) a
+    project folder named after the branch's last part, the longest that fits (a seat whose cwd is the worktree).
+    A session that runs others (it has subagents) is never joined: its cost is design, research and running the work.
+    Returns [(session, [indexes], by rule a)]."""
     by_branch, by_number, tails = {}, {}, {}
     for i, m in enumerate(landed):
         by_branch.setdefault(m["branch"], []).append(i)
         by_number.setdefault(m["number"], []).append(i)
         tails.setdefault(m["branch"].split("/", 1)[-1], []).append(i)
     made = {k: v for s in ss if s["kind"] == "claude" for k, v in s["made"].items()}
+    recorded = lambda s: sorted({i for b in s.get("on", ()) for i in by_branch.get(b, [])  # noqa: E731
+                                 if not s["first"] or s["first"] <= landed[i]["at"]})
     out = []
     for s in ss:
         got, builder = [], False
         if s["kind"] == "codex":
+            got = recorded(s)
             for part in reversed(s["cwd_parts"]):
-                got = by_branch.get(made.get(part), []) or tails.get(part, [])
                 if got:
                     break
+                got = by_branch.get(made.get(part), []) or tails.get(part, [])
         elif not s["runs_others"]:
             got = sorted({i for b in s["branches"] for i in by_branch.get(b, [])})
             builder = bool(got)
             if not got and s["pr"] is not None:
                 got = by_number.get(s["pr"], [])
             if not got:
-                got = next((v for k, v in tails.items() if s["folder"].endswith("-" + folder_key(k))), [])
+                got = recorded(s)
+            if not got:
+                fits = [k for k in tails if s["folder"].endswith("-" + folder_key(k))]
+                got = tails[max(fits, key=len)] if fits else []
         out.append((s, got, builder))
     return out
 
@@ -618,6 +683,8 @@ def measure(days, record_path=None, log_path=scorecard.CI_LOG, now=None, project
     # owner figures start at the first live ask or answer: a record that never saw an ask cannot say a lane had none
     asks_from = min((x["t"] for x in record if x["kind"] in ("ask", "answer")
                      and not str(x.get("note") or "").startswith("backfill")), default=None)
+    covered = coverage_from(RECORD if record_path is None else record_path, now)
+    asks_from = min((t for t in (asks_from, covered) if t is not None), default=None)
 
     # 1. Deployment frequency
     if not log_path.is_file():
@@ -648,7 +715,7 @@ def measure(days, record_path=None, log_path=scorecard.CI_LOG, now=None, project
                    first_enqueue=f.get("enqueue_after_accept"))
         if "rounds" in f:
             row.update(review_rounds=f["rounds"], first_accept=f["first_accept"],
-                       changed_after_accept=bool(f["accepted_sha"] and m["head_oid"] and f["accepted_sha"] != m["head_oid"]))
+                       changed_after_accept=bool(f["accepted_sha"] and m["head_oid"] and not m["head_oid"].startswith(f["accepted_sha"])))
         if f["looks"]:
             row["looks"] = f["looks"]
         started = m["first_commit"] or m["opened"]
@@ -714,7 +781,7 @@ def measure(days, record_path=None, log_path=scorecard.CI_LOG, now=None, project
     coverage = dict(pull_requests_from=stamp(min((m["at"] for m in ms), default=None)),
                     pull_request_checks=runs_src, checks_from=stamp(min((iso(r["startedAt"]) for r in tried), default=None)),
                     main_log_from=stamp(lines[0][0]) if lines else None, record_from=stamp(record_from),
-                    asks_from=stamp(asks_from), record_lines=len(record))
+                    asks_from=stamp(asks_from), coverage_start=stamp(covered), record_lines=len(record))
 
     # 5. Cost per landed lane: every session joined to it (builder, review seats, fixes, Codex looks); a session joined
     # to n pull requests is split 1/n; the rest is summed as unassigned, by model.
@@ -943,7 +1010,7 @@ def main():
                     help="the place whose core events are read (default: the main checkout)")
     ap.add_argument("--selftest", action="store_true")
     w = ap.add_argument_group("--record: add one line to the private review record (MEASURE_LANE_RECORD, outside git) and stop")
-    w.add_argument("--record", choices=KINDS, metavar="KIND", help="one of " + ", ".join(KINDS))
+    w.add_argument("--record", choices=KINDS + (COVERAGE,), metavar="KIND", help="one of " + ", ".join(KINDS + (COVERAGE,)))
     key = w.add_mutually_exclusive_group()
     key.add_argument("--pr", type=int, help="the pull request number")
     key.add_argument("--branch", help="the head branch (a task line comes before its pull request)")

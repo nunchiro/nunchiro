@@ -34,6 +34,10 @@ export function CommitForm({ core, session, writer, writerOff, onCommitted, onCa
     );
     return () => void (live = false);
   }, [core, session]);
+  // WebKit gives a clicked button no focus and the busy box loses it: after a refusal Esc would reach nothing.
+  useEffect(() => {
+    if (error && document.activeElement === document.body) box.current?.focus();
+  }, [error]);
   const edit = (m: string) => (KEPT.set(session, m), setMessage(m));
   // The message now describes what Write with AI read: Commit checks against that.
   const { writing, row } = useWriteWithAi(core, session, true, busy, (w) => (edit(w.message ?? ''), setSeen((s) => s && { ...s, changes: w.changes })), t, writer, writerOff);

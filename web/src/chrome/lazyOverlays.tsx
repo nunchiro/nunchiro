@@ -1,16 +1,53 @@
 // Lazy overlay chunks and idle prefetch, kept out of App.tsx so the shell stays composition-only.
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { type BrowserNotice, type CoreClient, type PairRequest } from '../api';
 import { prefetchMarkdown } from '../chat/Rows';
+import type { Early } from '../Palette';
+import { PLAIN } from '../plainText';
 
 export const loadSettingsView = () => import('../SettingsView').then((m) => ({ default: m.SettingsView }));
 export const SettingsView = lazy(loadSettingsView);
 // Palette Settings search needs every feature page's registered fields (features/index.ts, loaded by SettingsView).
-export const Palette = lazy(() => Promise.all([import('../Palette'), loadSettingsView()]).then(([m]) => ({ default: m.Palette })));
+const Palette = lazy(() => Promise.all([import('../Palette'), loadSettingsView()]).then(([m]) => ({ default: m.Palette })));
 export const QuickOpen = lazy(() => import('../files/QuickOpen').then((m) => ({ default: m.QuickOpen })));
 export const BotsView = lazy(() => import('../bots/BotsView').then((m) => ({ default: m.BotsView })));
 const PairSheet = lazy(() => import('../pairing/PairSheet').then((m) => ({ default: m.PairSheet })));
 export const Search = lazy(() => import('../search/Search').then((m) => ({ default: m.Search })));
+
+/** Holds the focus and the typed text while the palette's chunk loads (a few hundred ms on the first open). With an empty
+ *  fallback those keys went to whatever had the focus, a terminal or a composer included. A real field, so IME input works. */
+function PaletteWait({ early, label, onClose }: { early: Early; label: string; onClose: () => void }) {
+  const box = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    early.from ??= document.activeElement;
+    box.current?.focus();
+  }, [early]);
+  return (
+    <input
+      {...PLAIN}
+      ref={box}
+      className="sr"
+      aria-label={label}
+      onChange={(e) => void (early.q = e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
+        e.preventDefault();
+        e.stopPropagation();
+        (early.from as HTMLElement | null)?.focus();
+        onClose();
+      }}
+    />
+  );
+}
+
+export function PaletteHost(props: Omit<ComponentProps<typeof Palette>, 'early'>) {
+  const [early] = useState<Early>(() => ({ q: '', from: null }));
+  return (
+    <Suspense fallback={<PaletteWait early={early} label={props.t('palette.search')} onClose={props.onClose} />}>
+      <Palette {...props} t={props.t} early={early} />
+    </Suspense>
+  );
+}
 
 function scheduleIdle(fn: () => void) {
   const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;

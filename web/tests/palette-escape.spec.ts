@@ -20,3 +20,27 @@ test('palette_escape_at_once: Esc right after ⌘K closes the palette, every tim
   }
   expect(stuck, 'presses after which Esc left the palette open').toEqual([]);
 });
+
+// The palette's code loads on its first open. What is typed meanwhile is the search, never input for what had the focus.
+test('palette_keeps_keys_typed_while_it_loads: nothing reaches the focused terminal; Esc then gives it the focus back', async ({ app, core }) => {
+  const s = core.shell(core.project('demo'), 'one');
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await app.route('**/assets/Palette-*.js', async (r) => (await held, r.continue()));
+  await openWindow(app);
+  await app.locator(`.tab[data-tab="${s.id}"]`).click();
+  const terminal = app.locator(`.term[data-session="${s.id}"] textarea`);
+  await terminal.focus();
+  await app.keyboard.press('Meta+KeyK');
+  await expect(terminal).not.toBeFocused();
+  await app.keyboard.type('zqfont');
+  release();
+  const search = app.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox');
+  await expect(search).toHaveValue('zqfont');
+  await expect(search).toBeFocused();
+  await app.keyboard.press('Escape');
+  await expect(terminal).toBeFocused();
+  await app.keyboard.type('echo after-palette');
+  await expect.poll(() => core.read(s.id)).toContain('echo after-palette');
+  expect(core.read(s.id)).not.toContain('zqfont');
+});

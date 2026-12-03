@@ -266,6 +266,28 @@ test('merged_row_folds_into_cleanup: a merged PR (seeded chip) folds the worktre
   expect(branches(p)).toContain('shipped');
 });
 
+test('worktree_list_refused_busy_is_asked_again: a list the core refused as busy still fills the tree', async ({ app, core }) => {
+  const p = repo(core);
+  create(core, p, 'refused-once');
+  // The first list gets the core's in-flight refusal; the next refresh is 30 s away, so only a retry shows the row.
+  let refuse = true;
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const f = typeof m === 'string' ? JSON.parse(m) : null;
+      if (refuse && f?.request?.op === 'worktree' && f.request.operation === 'list') {
+        refuse = false;
+        return ws.send(JSON.stringify({ id: f.id, response: { Err: 'too many requests in flight; try again' } }));
+      }
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await openWindow(app);
+  await expect(row(app, 'refused-once')).toBeVisible();
+  expect(refuse).toBe(false);
+});
+
 test('palette_and_tree_actions: keyboard only, create, rename, open and remove from the palette and the row', async ({ app, core }) => {
   const p = repo(core);
   await start(app, core, p);

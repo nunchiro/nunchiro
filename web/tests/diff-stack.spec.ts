@@ -68,11 +68,12 @@ test('diff_stack_all_files_coloured_and_collapsible', async ({ page, chatCore })
   await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
   // Every file is in the same view: scrolling to the end reaches the last one; a click in the list scrolls to its file.
   // Sections mount as they near the viewport and their heights settle after, so the end moves: scroll again until it holds.
+  // Patches are read one at a time (Stack.tsx) and the last file is last in line: on a slow runner that passes 5 s.
   await expect
     .poll(async () => {
       await dock(page).locator('.dstack').evaluate((e) => (e.scrollTop = e.scrollHeight));
       return file(page, names[19]).locator('tr.add').count();
-    })
+    }, { timeout: 20_000 })
     .toBe(4);
   await list(page).filter({ hasText: names[10] }).click();
   await expect(file(page, names[10]).locator('.fhead')).toBeInViewport();

@@ -2,7 +2,7 @@
 // (crates/nunchiro-core/src/digest.rs, `task daily`); the window shows it as a centre tab, keeps where the user last read
 // it, and keeps the owner items of a group in the Digest out of the cards (Decisions, the needs-you counts).
 import { useEffect, useState } from 'react';
-import type { CoreClient } from '../api';
+import { busyRetry, type CoreClient } from '../api';
 import { defineSetting, useFeatureSetting, writeFeature } from '../settings/useFeatureSetting';
 import type { Decision } from '../types';
 
@@ -56,7 +56,8 @@ const dayStart = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime();
 
 /** The page since `since` (0: since the last read, else the day's start), refreshed every minute. */
 export async function fetchDaily(core: CoreClient, since?: number): Promise<Daily> {
-  const r = (await core.request({ op: 'task', operation: 'daily', text: String(since ?? (readAt() || dayStart())) })) as { digest?: Daily };
+  const text = String(since ?? (readAt() || dayStart()));
+  const r = (await busyRetry(() => core.request({ op: 'task', operation: 'daily', text }))) as { digest?: Daily };
   if (!r?.digest?.modes) throw new Error('no digest in the reply');
   publish(r.digest);
   return r.digest;

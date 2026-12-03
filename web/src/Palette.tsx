@@ -84,7 +84,10 @@ type Prefix = keyof typeof SCOPES;
 const RECENT = 3;
 const MORE = 'palette.sessions.more';
 
-export function Palette({ commands, recent, bindings, onClose, t }: { commands: Command[]; recent?: string[]; bindings: Bindings; onClose: () => void; t: T }) {
+/** What was typed, and where the focus was, before the palette mounted (chrome/lazyOverlays.tsx). */
+export type Early = { q: string; from: Element | null };
+
+export function Palette({ commands, recent, bindings, onClose, t, early }: { commands: Command[]; recent?: string[]; bindings: Bindings; onClose: () => void; t: T; early?: Early }) {
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
   // Ticket 991 A4: Enter on a disabled row says why instead of doing nothing.
@@ -107,7 +110,10 @@ export function Palette({ commands, recent, bindings, onClose, t }: { commands: 
   // before the next keystroke (otherwise WebKit can deliver Esc or prefix keys in the gap before passive useEffect runs).
   useLayoutEffect(() => {
     input.current?.focus();
-    const prev = back.current;
+    // Read here, not at the first render: the waiting field may still take keys until this commit.
+    if (early?.q) setQ(early.q);
+    // `back` saw the waiting field when there was one; the focus goes back to what had it before that.
+    const prev = early?.from ?? back.current;
     return () => (prev as HTMLElement | null)?.focus?.();
   }, []);
   // The selected row stays in view on Up and Down in a long list (needs 171); `nearest` moves the list only when the row is out of it.

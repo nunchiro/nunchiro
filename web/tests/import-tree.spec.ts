@@ -46,18 +46,19 @@ function digest(core: Core) {
   for (const r of ['claude-home', 'codex-home']) if (fs.existsSync(path.join(core.home, r))) walk(path.join(core.home, r));
   return h.digest('hex');
 }
-/** Every `import_list` the window sends (its `projects`), and every request's op with the core's answer by frame id. */
+/** Every `import_list` the window sends (its `projects`), and every request's op with the core's answer by frame id
+ *  (`what` adds the operation, so a request asked again is matched to its refusal). */
 function lists(p: Page) {
   const asked: (string[] | undefined)[] = [];
-  const ops = new Map<number, string>();
-  const answers: { op: string; ok: boolean; err?: string }[] = [];
+  const ops = new Map<number, { op: string; what: string }>();
+  const answers: { op: string; what: string; ok: boolean; err?: string }[] = [];
   p.on('websocket', (ws) => {
     ws.on('framesent', (f) => {
       try {
         const m = JSON.parse(String(f.payload));
         // Ticket 1123: the first run's Quick setup lists Claude's folders (folders_only), apart from the tree's listing.
         const folders = m?.request?.op === 'import_list' && m.request.folders_only;
-        if (m?.request?.op) ops.set(m.id, folders ? 'import_folders' : m.request.op);
+        if (m?.request?.op) ops.set(m.id, { op: folders ? 'import_folders' : m.request.op, what: `${m.request.op} ${m.request.operation ?? ''}` });
         if (m?.request?.op === 'import_list' && !folders) asked.push(m.request.projects);
       } catch {
         /* not JSON */
@@ -66,7 +67,7 @@ function lists(p: Page) {
     ws.on('framereceived', (f) => {
       try {
         const m = JSON.parse(String(f.payload));
-        if (m?.response && ops.has(m.id)) answers.push({ op: ops.get(m.id)!, ok: 'Ok' in m.response, err: m.response.Err });
+        if (m?.response && ops.has(m.id)) answers.push({ ...ops.get(m.id)!, ok: 'Ok' in m.response, err: m.response.Err });
       } catch {
         /* not JSON */
       }
@@ -162,6 +163,8 @@ test.describe('round 2: one listing for the whole tree', () => {
     const before = digest(core);
     const asked = lists(app);
     await openWindow(app);
+    // Settings loads on demand: an Esc before the first run's page mounts closes it before it asks `first_run`.
+    await expect(app.locator('.settings[role="region"]')).toBeVisible();
     await app.keyboard.press('Escape'); // the first run's Settings page covers the bars
     await openHistory(app);
     for (const [i, n] of names.entries()) await expect(past(app, n)).toHaveCount(i + 1);
@@ -169,7 +172,9 @@ test.describe('round 2: one listing for the whole tree', () => {
     expect([...asked]).toEqual([[...projects].sort()]);
     expect(asked.answers.filter((a) => a.op === 'import_list').map((a) => a.ok)).toEqual([true]);
     await expect.poll(() => asked.answers.find((a) => a.op === 'first_run')?.ok, { timeout: 15_000 }).toBe(true);
-    expect(asked.answers.filter((a) => /too many requests/.test(a.err ?? ''))).toEqual([]);
+    // The core runs four such requests at once and refuses a fifth: the window asks a refused read again, so none stays refused.
+    const refused = () => asked.answers.filter((a, i) => /too many requests/.test(a.err ?? '') && !asked.answers.slice(i + 1).some((b) => b.what === a.what && b.ok));
+    await expect.poll(refused).toEqual([]);
     expect(digest(core)).toBe(before);
   });
 });

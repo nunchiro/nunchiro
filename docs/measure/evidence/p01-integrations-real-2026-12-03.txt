@@ -1,0 +1,9 @@
+p01 real: true schema p01-real/1 commit c9e81f46ece6b578ed02d5901ef67d2bfb6d8b60 started 2026-12-03T08:43:15Z finished 2026-12-03T08:43:21Z repo nunchiro/nunchiro
+tools gh gh version 2.102.0 (2026-09-30); glab absent; claude 2.1.334 (Claude Code); ssh OpenSSH_10.5p1, LibreSSL 3.3.6
+G3 yes gh pr view 430 exit 0: checks ['lint', 'ci-guard', 'changes', 'route', 'app', 'watch-idle', 'web-mac', 'watch-web'] [exit codes 0,0]
+G6 yes claude -p (model haiku, no tools, one run over a 6-line diff) exit 0 and wrote 'Call b() from a()' [exit codes 0]
+X1 yes gh issue list on cli/cli: 5 issue(s) ['#15219', '#15218', '#15211', '#15197', '#15188']; gh issue view 15219 exit 0: '[aw] Issue Triage (skills-driven): failed before agent execution started' [exit codes 0,0,0]
+X8 yes gh pr list on nunchiro/nunchiro: 10 pull request(s) ['#430', '#429', '#428', '#427', '#426', '#425', '#424', '#423', '#422', '#421'] [exit codes 0,0]
+X1-gitlab skip no --gitlab-project given (nothing was run)
+M1 skip needs --machine ALIAS --remote-project DIR and a built --nunchiro (nothing was run)
+sources 1 GitHub issues proven, GitLab issues not proven by the real tools in this run; Jira and Linear have no page in the app

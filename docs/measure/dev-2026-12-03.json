@@ -1,0 +1,60 @@
+{
+ "date": "2026-12-03 19:01",
+ "commit": "c9e81f46e",
+ "load": [
+  4.05,
+  2.89
+ ],
+ "figures": {
+  "build_cold_min": 0.85,
+  "build_warm_s": 4.4,
+  "web_build_s": 2.3,
+  "test_stage_min": 9.56,
+  "largest_file_lines": 1989,
+  "files_over_2000": 0,
+  "shared_files_open_lanes": 0
+ },
+ "test_stage": {
+  "exit": 100,
+  "summary": "Summary [ 431.180s] 3918 tests run: 3917 passed (1 slow), 1 failed, 0 skipped",
+  "run": "detached: launchd is its parent, no Nunchiro holder above it"
+ },
+ "largest_files": [
+  [
+   "crates/nunchiro-core/src/api.rs",
+   1989
+  ],
+  [
+   "crates/nunchiro-core/src/http/mod.rs",
+   1983
+  ],
+  [
+   "crates/nunchiro-core/src/ledger/ops.rs",
+   1981
+  ],
+  [
+   "crates/nunchiro-core/src/process.rs",
+   1978
+  ],
+  [
+   "crates/nunchiro-core/src/queue/mod.rs",
+   1957
+  ]
+ ],
+ "open_lanes": {
+  "default-branch-memory": 0,
+  "phase4/p15-lazy-markdown-settings-overlays": 0,
+  "phase4/rejudge-p17-p23-p12-p26": 0,
+  "t3/a1f34b5b": 0
+ },
+ "shared": {},
+ "warm_touch": "crates/nunchiro-core/src/lib.rs",
+ "md2": {
+  "seconds": 52.5,
+  "exit": 0,
+  "steps": 1,
+  "copy": false,
+  "command": "sh scripts/test.sh cargo test -p nunchiro --test version",
+  "tail": ""
+ }
+}

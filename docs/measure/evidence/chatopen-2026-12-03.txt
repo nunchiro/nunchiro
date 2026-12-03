@@ -1,0 +1,8 @@
+p33 chat_open_5000_ms: python3 -B scripts/measure/scorecard.py chatopen at c9e81f46e, 2026-12-03. Not completed:
+no figure was written (the step writes one only with no miss), so the figure scores 0. The runner's note, as kept:
+
+scorecard.py chatopen on c9e81f46e (2026-12-03):
+- Measure app built cleanly into final-1203-target/release/nunchiro-app and connected to the WebSocket sink.
+- chat-open-mark missed the nunchiro:chat-drawn performance mark (5000 ms timeout; opens: [[1227, None]]) and then stalled after emitting chat-open-mark (no subsequent {done: true} message received; interact_window.js still enters strip() when !state.done.includes('switch-chat-to-long-chat') even when only=['chat-open-mark']).
+- Additionally, a full-screen 1920x1080 ego lite window occluded the spawned measure window on screen (requestAnimationFrame paused / screencapture unable to capture occluded window).
+- Stopped per coordinator instruction; no repo files or scorecard.py were edited.

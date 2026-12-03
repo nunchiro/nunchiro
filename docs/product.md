@@ -25,7 +25,7 @@ for everything waiting on you, a lead with a team, standing bots, handoff to a n
 
 | Peer | What it is | Where Nunchiro differs |
 |---|---|---|
-| Orca | Electron workspace, richest design tools | Lighter (idle memory as footprint: Orca 521 MiB with no session of ours, docs/measure/rubric.md peer table; Nunchiro 344 MiB with 20 shell sessions, docs/measure/results-2026-11-26.json, a floor with no agent session); one approval queue across agent kinds; asks before outward actions for every agent |
+| Orca | Electron workspace, richest design tools | Lighter (idle memory as footprint: Orca 521 MiB with no session of ours, docs/measure/rubric.md peer table; Nunchiro 190 MiB with 20 shell sessions, docs/measure/results-2026-12-03.json, a floor with no agent session); one approval queue across agent kinds; asks before outward actions for every agent |
 | T3 Code | Electron + Node, orchestrator, ACP registry | Native core and real terminals; T3 defaults to full access with no outward gate (packages/contracts/src/providerPolicy.ts:32) |
 | herdr | Rust TUI multiplexer | A GUI with chat, files, diff and cards per session, not only panes |
 | Claude Desktop | Anthropic's chat app with a Code tab | Used alongside it, not instead: Claude Desktop for conversation and planning, Nunchiro to run and watch many coding agents of several kinds in one window |
@@ -40,23 +40,23 @@ for everything waiting on you, a lead with a team, standing bots, handoff to a n
 
 ## Measured so far
 
-From the verified 2026-12-03 scorecard run on commit `14b38b91d` (Mac16,10, 5 repeats, medians;
+From the 2026-12-03 scorecard run on commit `c9e81f46e` (Mac16,10, 5 repeats over 3 runs, medians;
 `docs/measure/results-2026-12-03.json`, rubric v2), compared against the same-machine peer runs
 (`docs/measure/evidence/peers-2026-11-26-orca.json` and `peers-2026-11-26-t3code.json`, `docs/measure/rubric.md` peer
 table) on matching measures:
 
-- **Restored launch (`launch_restored_s`):** `0.425 s` restoring 20 sessions and a 5,000-event conversation, versus
+- **Restored launch (`launch_restored_s`):** `0.418 s` restoring 20 sessions and a 5,000-event conversation, versus
   `1.05 s` for Orca and `1.39 s` for T3 Code (later launches to a window without restoring that workload, so the peer
   numbers are floors).
-- **Cold launch (`launch_cold_s`):** `1.153 s` from fresh install to first snapshot drawn, versus `1.71 s` for Orca and
+- **Cold launch (`launch_cold_s`):** `1.151 s` from fresh install to first snapshot drawn, versus `1.71 s` for Orca and
   `3.50 s` for T3 Code (first launch to a window, earlier than first snapshot drawn, so the peer numbers are also
   floors).
-- **Core startup (`core_start_s`):** `0.075 s` to first answer.
-- **Growth per session (`p14`):** `2.16 MiB` RAM (`mib_per_session`, 20 shell sessions, `nunchiro hold` processes
-  counted), `1.25 KiB` in `sessions.json`, and `0.70 KiB` in `snapshot` per session.
-- **Idle footprint (2026-11-26 floor):** Nunchiro `283 MiB` and `0.96 %` CPU with 5 shell sessions (`344 MiB` with 20
-  shell sessions, `docs/measure/results-2026-11-26.json`) versus footprint of `521 MiB` for Orca and `620 MiB` for T3
-  Code with no session of ours. All idle figures remain floors until measured with 5 real agent sessions.
+- **Core startup (`core_start_s`):** `0.247 s` to first answer.
+- **Growth per session (`p14`):** `2.31 MiB` RAM (`mib_per_session`, 20 shell sessions, `nunchiro hold` processes
+  counted), `1.14 KiB` in `sessions.json`, and `0.59 KiB` in `snapshot` per session.
+- **Idle footprint (floor):** Nunchiro `155.5 MiB` and `0.63 %` CPU with 5 shell sessions (`190.3 MiB` with 20 shell
+  sessions, holders counted) versus footprint of `521 MiB` for Orca and `620 MiB` for T3 Code with no session of ours.
+  All idle figures remain floors until measured with 5 real agent sessions.
 
 Not yet measured: idle cost with real agent sessions, the peer tasks timed in the running apps, missed questions per
 day and agent wait time, which would show the "nothing missed" claim directly.

@@ -1,0 +1,13 @@
+{
+ "date": "2026-12-03",
+ "figures": {
+  "term_paint_p95_ms": {
+   "value": 36,
+   "evidence": "scorecard.py paint 2026-12-03 18:07: paint.py --only echo --engines webkit --repeats 5 on the RC core built with release optimisation and debug assertions (fake agents, 3 busy sessions, headless WebKit 27.2); n 1500, misses 0, p50 29 ms, p95 36 ms, max 58 ms, p95 per repeat [35, 37, 36, 35, 36]; 1-min load 3.09 to 2.78; raw .scratch/measure/20261203-180449-paint/result.json"
+  },
+  "stream8_worst_frame_ms": {
+   "value": 70,
+   "evidence": "scorecard.py stream8 2026-12-03 18:08: paint.py --only stream --sizes 8 --engines webkit on the RC core built with release optimisation and debug assertions (the page's window token; fake agents, 8 terminals x 20 MiB, headless WebKit 27.2); worst frame per repeat [58, 77, 70] ms, the median written; stalls [0, 0, 0], probe max 94 ms, wall [2.02, 2.06, 2.04] s; 1-min load 2.68 to 3.24; raw .scratch/measure/20261203-180804-paint/result.json"
+  }
+ }
+}

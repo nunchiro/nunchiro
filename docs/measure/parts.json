@@ -18,7 +18,8 @@
   "v2 judge 12-01 at 28eda6e6 (two independent judges, by reading: no test, measure command or app was run; the lines dated 11-26 stay as that run's record): every rubric check and every Nunchiro row cell of p01-p03, p06-p10, p12, p14, p16-p29, p31, p32, p36 and p37 re-read with file:line on public main; peer cells kept as they were. p14 gets its check ML1, which the rubric added after 11-26. Not applied, waiting for a ruling on the source (the files these seven checks read are kept out of the public tree, where the judges read fail or partial; their 11-26 verdicts and evidence stand until the owner rules which source the rubric reads): RR5, DA4, DA5, MD3, PD4, PD5, SC3. Not written by this pass: the checks only a script of the run measures (MD2, SC5, DV1-DV9, UO2, UO3, RE2, RE3) and every verdict that waits for a step of the run.",
   "v2 judge 12-02 at 98806b5e (one judge; a re-read of only the checks and rows that a step of the 12-02 run or a change on main since 28eda6e6 touches; the judge ran no test, build or app; the run's kept output is docs/measure/evidence/p36-examples-, p01-integrations-, p32-unattended- and reach-2026-12-02.txt and agent-kinds-2026-12-02.json): raised RR4, AC4, UO4, RE1 and RE2 to pass and XO1-XO5, A3 and EX5 to yes; the p06 count is 2 of 2 (claude, codex). Same verdict with newer evidence: the p01 rows G2, G3, G6, X1, X8, T10, M1, M2 and the p01 count, EX1-EX4 and the p22 count, DE4, UO1, UO2, RE4. Not raised although the run's scripts printed more: the p01 count stays 1 (GitLab was shown only against a fake glab), M1 and M2 stay partial, UO2 stays fail (no measured day). Not touched: B1, B2, UO3, UO5, RE3 and every check outside this list. Rule 3 in that run (scorecard.py tests at 98806b5e): 10 of 12 commands green; not green were crash-screen.spec.ts (ST2: the browser-role case failed on both engines, in the run and again by hand) and the two empty-states specs (DE4: one case failed once under load and passed by hand, which rule 3 does not count).",
   "Rule pass 12-02 (two owner rulings of 2026-12-02 on the method; one judge, by reading, on the 12-02 verdicts above; no test of the product, build or app was run). Rule 6, proven only against a fake is partial, now holds for every part: lowered from yes or pass to partial were the p01 rows G2, G3, G6, X1 and X8 (a fake gh, a fake claude), VC1 of p06 (unit tests on fixture screens), BT3 and BT7 of p16 (fake agents, a gh shim) and XO4 of p36 (a script in GitHub's place and the fixture agent); the p01 count went from 1 to 0 (GitHub was shown only against a fake gh, as GitLab only against a fake glab). Each names the real evidence it lacks. Kept with real evidence named: A1, A2, A3, EX5, XO3, UO4, RR1, RE1, RE2, RE4, RE5. Borderline and left, with the reason: ML1 (the rubric's own text names a faked pressure reading as its evidence, and what the test shows is the app's own hold; a real reading on record would need an owner change to the check), RR3 (the check asks for an update path that a test covers; the real update between two releases is RE3, which is fail), SE3 (the gate is the app's own hook; real agents meeting it is p34's outward figure), T10 and EX1 to EX4 (adding, switching and editing are the app's own surfaces; a real agent loading the added server was not shown), DS5 (its test is the app's own round trip), CT1 and the p06 rows A4, A5, C4, S3, S4, S5 and p16 rows BT1, BT4, BT5, BT6 (read in the code with no run: no stand-in is their proof, so the ruling's re-judging does not reach them). p34 and p35: the fake mail server and the fixture mails, calendar and bare remote are stand-ins the method names for safety; they do not lower those figures and prove nothing about a real account. The other ruling: in p35 a stopped wait counts as one owner touch (rubric.md p35, p35-runner.md, bottasks.py).",
-  "v2 judge 2026-12-03 at 18e5d33e0 (re-judgment of six rubric checks on main since 98806b5e; scripts run: scorecard.py fixprs, raw-literals.sh, raw-literal-ratchet.sh, test_test_sh.py; no Cargo build or browser test run): raised p12 TR3 (from fail) and p23 DE1, DE2, DE4 (from partial) to pass; refreshed evidence and kept partial on p17 DA3 (fresh 64-term blind sample 8/10) and p26 MD1 (docs/measure/evidence/gate-in-session-2026-12-02.md was run at 1faee9e, not 18e5d33e0, and did not run shellcheck --shell=sh, scripts/check-messages.sh, or the later-added page-free web specs). Rule 3 on DE4: browser tests were not re-run here, so DE4 counts in the scorecard score only once scorecard.py tests runs green at the measured commit. All other checks untouched."
+  "v2 judge 2026-12-03 at 18e5d33e0 (re-judgment of six rubric checks on main since 98806b5e; scripts run: scorecard.py fixprs, raw-literals.sh, raw-literal-ratchet.sh, test_test_sh.py; no Cargo build or browser test run): raised p12 TR3 (from fail) and p23 DE1, DE2, DE4 (from partial) to pass; refreshed evidence and kept partial on p17 DA3 (fresh 64-term blind sample 8/10) and p26 MD1 (docs/measure/evidence/gate-in-session-2026-12-02.md was run at 1faee9e, not 18e5d33e0, and did not run shellcheck --shell=sh, scripts/check-messages.sh, or the later-added page-free web specs). Rule 3 on DE4: browser tests were not re-run here, so DE4 counts in the scorecard score only once scorecard.py tests runs green at the measured commit. All other checks untouched.",
+  "v2 judge 2026-12-03 at c9e81f46e (one judge, the first card rendered since 11-26; the run's files: results-, tests-, dev-, ops-, devspeed- and manual-2026-12-03.json; evidence/agent-kinds-, p01-integrations-, p01-integrations-real-, p36-examples-, reach-, fixprs-, chatopen- and gate-in-session-2026-12-03): raised RR2, IN1, IN2, DV4 and RE4 (done in this run) to pass and the p01 row G6 to yes; lowered TR3 (6 of 10), MD1 (rust-test failed in and out of a session, the test unnamed), SC5 (the clean clones were of c5cd98879, not this main), DV1 (no owner install in 7 days) and DV8 (first pass not measured) to fail. Same verdict on new evidence: G3, X1, X8 partial (the real-tools run called gh itself, with other arguments than the app), the p01 count 0, the p06 count 2 of 2, A3, VC1 partial, EX1-EX5 and the p22 count, XO1-XO5, TR1, TR2 fail, MD2, MD4 and MD5 fail, DP2 fail, PD3 partial, SE4, RE1, RE2, RE3 fail, RE5, UO1, UO4, UO5 (7 of 7 nights). Not re-read: the checks no step of this run and no change on main since 18e5d33e touches (p03, p07, p09, p16, p17, p19 to p21, p24, p31 and the rest of p02, p10, p23, p25, p28), and the seven checks still waiting for a ruling on their source (RR5, DA4, DA5, MD3, PD4, PD5, SC3). Rule 3: scorecard.py tests ran 12 commands at c9e81f46e, all 12 green, so all 11 test-backed checks count. Two sources read an old main: `scorecard.py ops` and measure-dev-speed.py read git's origin/main, the local bare mirror at c5cd98879 (11-26); their GitHub and main-CI-log figures are of this run, their git-log parts are not (see p27, p29, p30)."
  ],
  "parts": [
   {
@@ -43,7 +44,9 @@
     "Shown on a core of this run (docs/measure/evidence/p01-integrations-2026-12-02.txt, 2026-12-02 at 98806b5e): G2, G3, G6, X1, X8 and T10 each done by the core through the window's own requests, with stand-ins for gh, claude and the remote (fixed answers, a local bare repository); their verdicts stay yes. B1 and B2 cannot be shown on a core and the script prints `no` for them, which is not a finding: B1 stays yes by reading and B2 stays partial, because the live drive of the app (tests/scenario/browser_tasks.py) was not run in this run.",
     "Rule 6 (owner ruling 2026-12-02: proven only against a fake is partial, one rule for every part), judged 2026-12-02 on the verdicts above, by reading; nothing was run. Each of these rows claims the app works with something outside it, and its only proof is a stand-in (the run's own header: a fake gh with fixed JSON, a fake claude with a fixed answer; every test on main puts a shim in place of gh). G2 partial (was yes): the push ran the real git to a local bare repository, but the pull request was created only through the fake gh. Missing for yes: one pull request created by the app through the real gh on a real GitHub repository, recorded. G3 partial (was yes): the checks were read only from the gh fixture. Missing for yes: one pull request's checks read through the real gh (the by-hand test crates/nunchiro-core/src/pr/mod.rs real_gh_output_parses run and its output kept, or a core of the run reading a real pull request). G6 partial (was yes): Write with AI ran only against the fake claude. Missing for yes: one commit message or pull request text written by a real `claude -p` run, recorded. X1 partial (was yes): the issue list and view came only from the fake gh. Missing for yes: one list and one view of a real repository's issues through the real gh in the run. X8 partial (was yes): the pull request list came only from the gh fixture. Missing for yes: one list of a real repository's pull requests through the real gh in the run. Left as they were: B1 yes (the pane is the app's own web view; no stand-in is its proof), T10 yes (the row asks that a server or skill is added in the app, which is the app's own configuration; that a real agent then loads the server was shown only with the fake claude and is not what the row words), B2, M1 and M2 already partial (M1's proof is also a stand-in for SSH, M2's a loopback for the phone's network: each needs the real thing beside its missing features).",
     "Limit: coding-tool integrations only (GitHub, PRs, browser, SSH, phone). Assistant-type integrations (mail, calendar, chat apps) are not in these rows.",
-    "Peer cells: Orca and T3 Code cells kept from docs/peers/inventory-1115.md with the 1170 audit's corrections (Orca X8 and T10 yes). The best peer (Orca, 10 of 10) is unchanged by any T3 Code cell. Rows Orca has that are not rows (Slack and Linear triggers, a native phone app) are not added: the judge may not change checks (doubt in notes)."
+    "Peer cells: Orca and T3 Code cells kept from docs/peers/inventory-1115.md with the 1170 audit's corrections (Orca X8 and T10 yes). The best peer (Orca, 10 of 10) is unchanged by any T3 Code cell. Rows Orca has that are not rows (Slack and Linear triggers, a native phone app) are not added: the judge may not change checks (doubt in notes).",
+    "Real tools, 2026-12-03 at c9e81f46e (docs/measure/evidence/p01-integrations-real-2026-12-03.txt and .json, `p01_integrations.py --real`, read only): gh 2.102.0 signed in; `gh pr view 430` read 8 checks of a real pull request (G3); `gh issue list` and `gh issue view 15219` on cli/cli (X1); `gh pr list` on nunchiro/nunchiro, 10 pull requests (X8); one real `claude -p` (Claude Code 2.1.334, haiku) wrote 'Call b() from a()' over a 6-line diff (G6); X1-gitlab and M1 were skipped (no glab, no --machine). G6 yes (was partial): the real run used the exact argv of Write with AI (scripts/measure/p01_real.py CLAUDE_ARGS = crates/nunchiro-core/src/text_gen.rs:36-55: -p, haiku, no tools, --strict-mcp-config, manual, no persistence, project settings, json), the bar the rule-6 pass named ('one commit message or pull request text written by a real claude -p run, recorded'); the app's default-mode run beside it committed with the fake claude's text. Limit: the real run's prompt is the script's, not the app's fenced prompt, and the app's parse of the real answer was not run. G3, X1, X8 stay partial: the real reads were made by the script calling gh itself, not by the app, and with other arguments than the app's (p01_real.py check_gh: `--json number,title,url` and `number,url,state,statusCheckRollup`, no --jq; the app: crates/nunchiro-core/src/pr/mod.rs:22-27,199 VIEW_FIELDS and the CHECKS jq, crates/nunchiro-core/src/pr/issues.rs:303-322, crates/nunchiro-core/src/pr_live.rs:41). They show the owner's real gh answers; they do not show the app reading a real answer. Missing for yes: the same list, view and checks done by a core of the run through the real gh, its output kept. G2 stays partial (real mode never creates a pull request). Judged 2026-12-03 at c9e81f46e.",
+    "Default mode, 2026-12-03 at c9e81f46e (docs/measure/evidence/p01-integrations-2026-12-03.txt): the same rows as 12-02 through the stand-ins (fake gh, fake glab, fake claude, fake-ssh, loopback): G2, G3, G6, X1, X8, M1, M2 and T10 printed yes, B1 and B2 no (not provable on a core). Verdicts unchanged by it: B1 yes by reading; B2 partial (tests/scenario/browser_tasks.py, the live drive of the app, was not run in this run); M1 and M2 partial (fake-ssh and loopback). Depth 65 (was 60: G6). Judged 2026-12-03 at c9e81f46e."
    ],
    "peers": [
     "Orca",
@@ -61,7 +64,7 @@
      "T3 Code": "yes"
     },
     "G6": {
-     "Nunchiro": "partial",
+     "Nunchiro": "yes",
      "Orca": "yes",
      "T3 Code": "yes"
     },
@@ -107,7 +110,7 @@
      "Nunchiro": 0,
      "best": 4,
      "best_app": "Orca",
-     "source": "Orca src/renderer/src/components/task-page/{github,gitlab,jira,linear} at 00910c0495 (GitHub issues and PRs, GitLab, Jira, Linear). Nunchiro: 1, GitHub (pull requests in web/src/pr/PrView.tsx and issues in web/src/pr/Issues.tsx: one source, as Orca's GitHub is one), shown in this run on a core: the Issues tab's list and view (X1) and the PR list (X8) in docs/measure/evidence/p01-integrations-2026-12-02.txt, with a gh stand-in, the kind of proof the last pass asked for; a read of the real gh is a by-hand test (crates/nunchiro-core/src/pr/mod.rs:918-921). GitLab issues are on main now (crates/nunchiro-core/src/pr/issues.rs:6,159,175; web/src/pr/Issues.tsx:5,20; web/tests/issue-view.spec.ts:21) and the same run listed and opened one, but only against a fake glab with fixed JSON, and the change that added the source says it was never run against a real glab or GitLab server (the JSON shape is taken from glab's source). Ours counts only what was proven in this run, and a source that has only ever met a fake is not proven: the count stays 1. Missing for 2: one list and one view of a real GitLab project through a signed-in glab in the run. Judged 2026-12-02 at 98806b5e. Rule 6 (owner ruling 2026-12-02, one rule for every part; judged 2026-12-02 by reading, nothing run): 0 (was 1). The reason that kept GitLab out holds for GitHub in the same way: its list, view and pull request list were shown in the run only against a fake gh with fixed JSON, every test on main uses a gh shim, and the one read of the real gh is a by-hand test with no kept output (crates/nunchiro-core/src/pr/mod.rs real_gh_output_parses). A count has no partial, so a source proven only against a fake is not counted. Missing for 1: one list and one view of a real GitHub repository's issues, and its pull request list, through the real gh on a core of the run, with the output kept; for 2, the same for GitLab through a signed-in glab."
+     "source": "Orca src/renderer/src/components/task-page/{github,gitlab,jira,linear} at 00910c0495 (GitHub issues and PRs, GitLab, Jira, Linear). Nunchiro: 1, GitHub (pull requests in web/src/pr/PrView.tsx and issues in web/src/pr/Issues.tsx: one source, as Orca's GitHub is one), shown in this run on a core: the Issues tab's list and view (X1) and the PR list (X8) in docs/measure/evidence/p01-integrations-2026-12-02.txt, with a gh stand-in, the kind of proof the last pass asked for; a read of the real gh is a by-hand test (crates/nunchiro-core/src/pr/mod.rs:918-921). GitLab issues are on main now (crates/nunchiro-core/src/pr/issues.rs:6,159,175; web/src/pr/Issues.tsx:5,20; web/tests/issue-view.spec.ts:21) and the same run listed and opened one, but only against a fake glab with fixed JSON, and the change that added the source says it was never run against a real glab or GitLab server (the JSON shape is taken from glab's source). Ours counts only what was proven in this run, and a source that has only ever met a fake is not proven: the count stays 1. Missing for 2: one list and one view of a real GitLab project through a signed-in glab in the run. Judged 2026-12-02 at 98806b5e. Rule 6 (owner ruling 2026-12-02, one rule for every part; judged 2026-12-02 by reading, nothing run): 0 (was 1). The reason that kept GitLab out holds for GitHub in the same way: its list, view and pull request list were shown in the run only against a fake gh with fixed JSON, every test on main uses a gh shim, and the one read of the real gh is a by-hand test with no kept output (crates/nunchiro-core/src/pr/mod.rs real_gh_output_parses). A count has no partial, so a source proven only against a fake is not counted. Missing for 1: one list and one view of a real GitHub repository's issues, and its pull request list, through the real gh on a core of the run, with the output kept; for 2, the same for GitLab through a signed-in glab. Re-judged 2026-12-03 at c9e81f46e: stays 0. The real-tools run listed and opened real GitHub issues and listed real pull requests (p01-integrations-real-2026-12-03.txt prints 'sources 1'), but gh was called by the script with its own arguments, not by a core of the run with the app's (see the p01 evidence line of 12-03); the bar written 12-02 for 1 is that list, view and pull request list 'through the real gh on a core of the run'. GitLab: no glab installed, nothing run."
     }
    ]
   },
@@ -121,17 +124,17 @@
     {
      "id": "RR1",
      "verdict": "pass",
-     "evidence": "scripts/build-release.sh:183-206 (codesign --options runtime, notarytool submit and wait, staple, spctl), :240-245 (the DMG signed, notarized, stapled); release v0.1.0 of nunchiro/nunchiro (2026-11-30) carries Nunchiro.dmg, Nunchiro.app.tar.gz and latest.json (gh release view) | A repository script makes the signed, notarized build, and a build made by it is now published. | Judged 2026-12-01 at 28eda6e6."
+     "evidence": "scripts/build-release.sh:183-206 (codesign --options runtime, notarytool submit and wait, staple, spctl), :240-245 (the DMG signed, notarized, stapled); release v0.1.0 of nunchiro/nunchiro (2026-11-30) carries Nunchiro.dmg, Nunchiro.app.tar.gz and latest.json (gh release view) | A repository script makes the signed, notarized build, and a build made by it is now published. | Judged 2026-12-01 at 28eda6e6. | 12-03: the published v0.1.0 build was downloaded again and Gatekeeper accepted it as Notarized Developer ID (docs/measure/evidence/reach-2026-12-03.txt)."
     },
     {
      "id": "RR2",
-     "verdict": "partial",
-     "evidence": ".github/workflows/ci.yml:64-80 (gitleaks over the new commits of every pull request, merge-queue run and push; allowlist .gitleaks.toml); .github/workflows/ci.yml:57-59 with scripts/check-messages.sh:11 (ticket numbers and personal paths refused in a pull request's title, body and commit messages); scripts/publish-scan.sh, scripts/public-sync.sh and .githooks/ are not on main (scripts/public-exclude.txt); gh api repos/nunchiro/nunchiro: secret_scanning and secret_scanning_push_protection disabled | Work now goes straight to the public repository. Secrets are scanned in CI, but only after the branch is already public, and no scan on main looks for personal data in file contents. The old evidence (publish-scan and public-sync before each snapshot) is no longer how work leaves. | Judged 2026-12-01 at 28eda6e6."
+     "verdict": "pass",
+     "evidence": ".githooks/pre-push:1-13 (before work leaves the machine: blocks on personal data in the lines the pushed commits add, scripts/check-personal-data.sh --range, and on a secret found by gitleaks with the CI rules when gitleaks is installed); enabled by default: package.json:9 (prepare) and scripts/setup-worktree.sh:10-11 set core.hooksPath when unset (#429), CONTRIBUTING.md:42-46; .github/workflows/ci.yml:90-102 (gitleaks over the new commits) and :108-114 (check-personal-data.sh --all and --range on every pull request, merge-queue run and push, #417); scripts/check-personal-data.sh:1-12 (personal paths and addresses in file contents); its use in this run: docs/measure/evidence/gate-in-session-2026-12-03.md (the personal-data stage, --all and --range, exit 0), and the judge's own runs of --all and --range on this change | A script scans file contents for personal data and the commits for secrets before a push leaves the machine, it is on by default, and CI repeats it (was partial: no content scan, secrets only after the branch was public). Doubts: the hook can be skipped with the no-verify flag of git; without gitleaks installed the local secret scan is skipped with a warning; GitHub's own secret scanning and push protection are off (gh api repos/nunchiro/nunchiro security_and_analysis, read 12-03). Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "RR3",
      "verdict": "pass",
-     "evidence": "app/src-tauri/src/rc_update.rs:41 (RELEASES = https://github.com/nunchiro/nunchiro/releases), :78-83 (the release build reads <RELEASES>/latest/download/latest.json, then the local feed), :1-9 (install through `nunchiro update install`, sessions kept); release v0.1.0 (2026-11-30, not a prerelease) carries latest.json and Nunchiro.app.tar.gz; tests: cargo test --manifest-path app/src-tauri/Cargo.toml rc_update (23 tests in rc_update.rs) | An update path a test covers, and the public feed it reads now exists (the old reason for partial: no release). Doubt: no update between two public versions has happened yet (0.1.0 to 0.1.1 will be the first), and rc_update.rs:13-15 still says the repository is private. | Judged 2026-12-01 at 28eda6e6.",
+     "evidence": "app/src-tauri/src/rc_update.rs:41 (RELEASES = https://github.com/nunchiro/nunchiro/releases), :78-83 (the release build reads <RELEASES>/latest/download/latest.json, then the local feed), :1-9 (install through `nunchiro update install`, sessions kept); release v0.1.0 (2026-11-30, not a prerelease) carries latest.json and Nunchiro.app.tar.gz; tests: cargo test --manifest-path app/src-tauri/Cargo.toml rc_update (23 tests in rc_update.rs) | An update path a test covers, and the public feed it reads now exists (the old reason for partial: no release). Doubt: no update between two public versions has happened yet (0.1.0 to 0.1.1 will be the first), and rc_update.rs:13-15 still says the repository is private. | Judged 2026-12-01 at 28eda6e6. | 12-03: its command ran green at c9e81f46e (docs/measure/tests-2026-12-03.json: 23 tests); still no update between two public releases (RE3).",
      "tests": [
       [
        "cargo",
@@ -236,7 +239,8 @@
     "S5 yes (was yes): web/src/chat/perm-chip.ts; web/src/chat/PermChip.tsx; web/src/queue/answer.ts (plan approval answers) | Unchanged. | Judged 2026-12-01 at 28eda6e6.",
     "Rule 6 (owner ruling 2026-12-02: proven only against a fake is partial, one rule for every part), judged 2026-12-02 on the verdicts above, by reading; nothing was run. VC1 partial (was yes): see the check below. Kept: A1 and A2 yes, each with a real turn in this run (the count's evidence, agent-kinds-2026-12-02.json: claude, codex); A3 yes, with the real ACP turns of opencode and hermes in the same file (none of them a self_test record). Not under the ruling's re-judging: A4, A5, C4, S3, S4 and S5 rest on reading the code with no run, so no stand-in is their proof; whether S3 to S5 (model, effort and plan mode of a real agent) need a real switch on record is open.",
     "Count: 2 of 2. docs/measure/evidence/agent-kinds-2026-12-02.json: claude (Claude Code 2.1.333) and codex (codex-cli 0.161.0) each have sent, answer read and turn end true, set by the chat rows of scripts/scenario/v1b_full.py that agent-kinds.sh runs; the run's two receipts read by the judge: check v1b-full, rows chat-claude and chat-codex each pass, exit 0, no leftover process, config_problems empty (the config guard found the sign-in folders' configuration unchanged). opencode and hermes are listed too, as the rubric allows; they are outside the standard set and do not change the score. Limits: one turn per kind on the cheapest models; for Claude and Codex the three flags are set together from the row's exit, not read one by one; the receipts stay in the run's scratch folder and are not in the repository. Judged 2026-12-02 at 98806b5e.",
-    "VC1 yes (was partial): crates/nunchiro-core/src/agent_canary/delivery.rs:1-15 (on a new Claude Code or Codex version the first message is watched: landed, Enter submitted, turn end read), :331 seat_waits, :504 (test: seats wait until delivery is seen); crates/nunchiro-core/src/pressure.rs:338-348 (the hold, with the owner's Start anyway); crates/nunchiro-core/src/agent_canary/turn.rs (one turn of its own per new version, one miss fails); crates/nunchiro-core/src/agent_canary.rs:1-12 (input box and footer read) | A check runs on each new version, holds seats until it passes and raises a card on a miss: the rubric's yes. Proven by unit tests; no record on main of a real new version passing it. | Judged 2026-12-01 at 28eda6e6."
+    "VC1 yes (was partial): crates/nunchiro-core/src/agent_canary/delivery.rs:1-15 (on a new Claude Code or Codex version the first message is watched: landed, Enter submitted, turn end read), :331 seat_waits, :504 (test: seats wait until delivery is seen); crates/nunchiro-core/src/pressure.rs:338-348 (the hold, with the owner's Start anyway); crates/nunchiro-core/src/agent_canary/turn.rs (one turn of its own per new version, one miss fails); crates/nunchiro-core/src/agent_canary.rs:1-12 (input box and footer read) | A check runs on each new version, holds seats until it passes and raises a card on a miss: the rubric's yes. Proven by unit tests; no record on main of a real new version passing it. | Judged 2026-12-01 at 28eda6e6.",
+    "Re-judged 2026-12-03 at c9e81f46e on docs/measure/evidence/agent-kinds-2026-12-03.json (`sh scripts/scenario/agent-kinds.sh`, self_test false): claude, codex, opencode v2.2.5 and Hermes Agent v0.21.6 each sent, answer read and turn end true; antigravity 1.5.21 failed to start ('language server failed to start: $HOME is not defined'); 12 named kinds not installed. A1, A2 yes (a real turn each); A3 yes (two real ACP turns, opencode and hermes). Count 2 of 2. VC1 stays partial: Claude Code moved from 2.1.333 (12-02) to 2.1.334 (12-03), and no record of the canary taking that new version was kept in this run (crates/nunchiro-core/src/agent_canary/delivery.rs:1-15 is in place, unit tests only). Judged 2026-12-03 at c9e81f46e."
    ],
    "checks": [
     {
@@ -306,7 +310,7 @@
      "set": ["claude", "codex"],
      "best": 2,
      "best_app": "standard set",
-     "source": "owner's standard set, 12-01; Nunchiro: the ids of docs/measure/evidence/agent-kinds-2026-12-02.json whose sent, answer_read and turn_end are all true (the 12-02 run at 98806b5e); of the set, claude and codex: their v1b-full chat rows passed in that run",
+     "source": "owner's standard set, 12-01; Nunchiro: the ids of docs/measure/evidence/agent-kinds-2026-12-03.json whose sent, answer_read and turn_end are all true (the 12-03 run at c9e81f46e, self_test false); of the set, claude (Claude Code 2.1.334) and codex (codex-cli 0.161.0): their v1b-full chat rows passed in that run (agent-kinds log: PASS, 94.1 s and 12.6 s)",
      "note": "peer catalogue: Orca 45 launch ids, src/shared/agent-launch/catalog/tui-agent.ts:2-46 at 00910c0495; other kinds with a real turn (agent-kinds.sh) may be listed here, they do not change the score"
     }
    ]
@@ -384,6 +388,9 @@
       ]
      ]
     }
+   ],
+   "evidence": [
+    "12-03 at c9e81f46e: ST1 and ST2 ran green (docs/measure/tests-2026-12-03.json). seats_lost_per_restart, missed_prompts_per_1000 (`scorecard.py record`, 1 day) and soak_clean_hours (soak.py, 20 real sessions) were not run: 0 each. Gate green rate 100 % (30 of the last 30 main CI runs)."
    ]
   },
   {
@@ -523,17 +530,17 @@
     {
      "id": "TR1",
      "verdict": "pass",
-     "evidence": "Recounted on main at a220c9e (2026-12-02). Skips removed since the 12-01 count: #334 removed the six scenario skips and the midnight inline skip and lowered SKIP_LIMIT to 3; #335 moved ShellCheck to lint; #366 (rollup of #362 and #365) removed the remaining three scenario skips and set SKIP_LIMIT=0. Merge-queue run 46872785122 on a220c9e, web job 143431169239, printed 'scenario: 92 units, 671 tests, 0 failing, skipped=0'. Remaining: `#[ignore]` 1 real (app/src-tauri/tests/dev_load.rs:96); @live 3 tests in 3 files; no inline test.skip, no quarantine file | 4 skipped tests, 5 or fewer. The scenario skips counted 2026-12-01 (9 at 28eda6e6) are gone. | Recounted 2026-12-02 at a220c9e."
+     "evidence": "Recounted at c9e81f46e (git grep): `#[ignore]` 1 (app/src-tauri/tests/dev_load.rs:96, needs a release build); @live specs 3 (web/tests/artifacts-live.spec.ts, chat-live.spec.ts, thumbnails-live.spec.ts; skipped by every automatic run, docs/measure/README.md 'Live tests'); no test.skip, .skip( or test.fixme in web/tests or web/src; scripts/scenario-tests.sh:15 SKIP_LIMIT=0; docs/measure/evidence/gate-in-session-2026-12-03.md scenario stage 'skipped=0' | 4 skipped, 5 or fewer. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "TR2",
      "verdict": "fail",
-     "evidence": "gh run list --repo nunchiro/nunchiro --workflow full.yml: the last completed run is 46323537394 (schedule, 2026-11-29 23:28 UTC, sha f229c031, conclusion failure; the 11-30 run was cancelled). Its full-run.json: chromium 3257 passed, 8 failed, 0 flaky; webkit 3182 passed, 11 failed, 1 flaky; shots 72 passed; web_shards 7 of 9 reported; rust_extended measure FAIL; clean false | The last full run had 19 failed and 1 flaky, and two shards did not report. | Judged 2026-12-01 at 28eda6e6."
+     "evidence": "gh run view 47057737223 -R nunchiro/nunchiro (full.yml, workflow_dispatch, sha c9e81f46e, started 2026-12-03 07:24 UTC; read 10:00 UTC): rust-extended success, shots success; web (chromium, 1), (chromium, 2), (chromium, 3), (chromium, 4), (webkit, 1) and (webkit, 2) failure ('Process completed with exit code 1'); web (webkit, 3) cancelled ('The job was not acquired by Runner of type hosted even after multiple attempts'); web (webkit, 4) still in progress; the run had no conclusion yet, so its full-run.json (failed and flaky counts) could not be read. The last completed run before it, 46323537394 (2026-11-29, f229c031), ended failure | The newest full run has six web shards that failed on tests (exit 1), so it did not end with 0 failed. Stays fail. The Rust extended set and the shots passed. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "TR3",
-     "verdict": "pass",
-     "evidence": "python3 -B scripts/measure/scorecard.py fixprs (read-only, run 2026-12-03 at 18e5d33e): 9 of 10 qualifying merged pull requests show red-first proof (pass bar: 8 of 10) — #412, #400, #395, #399, #383, #398, #326, #390 and #393 marked red-first; #397 marked NO proof. All 10 bodies read directly via gh pr view -R nunchiro/nunchiro: every one of the 9 marked PRs names concrete tests and shows real failures on the old code (#412 accounts-providers.spec.ts 8 failed and themes-sweep.spec.ts 2 failed; #400 settings-shell-phase3.spec.ts 14 failed, 73 failed across 9 specs; #395 advance::tests::the_digest_names_a_task_reviewed_on_the_writers_family FAILED; #399 acp_setup.rs 7 failed, agent_update.rs 1 failed, accounts-antigravity-runtime.spec.ts 8 failed; #383 advance::tests and advance_start_tests FAILED; #398 acp_setup.rs 8 failed and accounts-antigravity-signin.spec.ts red; #326 browser_cannot_trust_a_folder and four t1190_* tests FAILED; #390 test_a_line_from_before_the_rule_is_not_counted and test_report_writes_the_p35_figures_only_when_complete FAIL/AssertionError; #393 test_a_failed_read_is_not_free and sibling tests ERROR/FAIL); #397 showed a manual process reproduction without a named failing test | 9 of 10 show verified red-first proof under the rubric rule (was fail: docs/tickets absent on public main before the PR-based rule). Note: under the rubric rule, PRs with a 'Red first' heading qualify alongside fix-titled PRs, so feature PRs carrying red-first proof enter the 10-PR window. | Judged 2026-12-03 at 18e5d33e."
+     "verdict": "fail",
+     "evidence": "docs/measure/evidence/fixprs-2026-12-03.txt (scorecard.py fixprs, read only, at c9e81f46e): 6 of the last 10 merged fix pull requests show red-first proof (#412, #400, #395, #399, #383, #398); no proof: #430, #429, #428, #416. The judge read the four bodies (gh pr view): #430 has no red-first part; #429's '## Red-first & verification' names no test that failed (its red lines are a missing git setting and stale translations); #428's 'Red-First Proof' names 'inputs-one-style failed 22/26' and 'palette-focus webkit failed 1/80' but no test in a form the rule counts (no .spec file name, test_ name, a::b, tests/ path or name in backticks in that part); #416's 'Red first' points to its constituent pull requests and says 'none was run again here', with no fail word | 6 of 10, under the 8 the check needs; the rule has no partial (was pass at 18e5d33e with 9 of 10: four newer merges without proof pushed four older ones out of the window). Judged 2026-12-03 at c9e81f46e."
     }
    ]
   },
@@ -561,6 +568,9 @@
      "verdict": "pass",
      "evidence": "crates/nunchiro-core/src/pressure.rs:1-5 (one kern.memorystatus_vm_pressure_level read at a seat's start; above normal the start is held with a plain sentence; the owner can start it anyway; a held start waits and goes by itself once memory is free), :169 (the faked reading, debug builds), :391 (unit test); crates/nunchiro-core/src/pressure/wait.rs:529; crates/nunchiro/tests/sessions.rs:2047 a_new_seat_is_held_under_memory_pressure, :2076 only_the_owner_starts_a_held_seat_anyway; web/tests/memory-wait.spec.ts; web/tests/start-anyway.spec.ts | It reads the system's memory pressure, says so, and holds a new seat until the owner overrides or pressure falls; a test fakes the reading and shows the hold. The rubric row was added after the 11-26 judging, so parts.json has no ML1 entry yet. | Judged 2026-12-01 at 28eda6e6."
     }
+   ],
+   "evidence": [
+    "12-03 at c9e81f46e: growth figures measured (mib_per_session 2.31, sessions.json 1.14 KiB and snapshot 0.59 KiB per session). idle_mib_5 and idle_cpu_pct_5 (`scorecard.py weigh` with 5 real agent sessions) and jetsam_kills_7d (`scorecard.py kills`, 1 day) were not run: 0 each. Floors shown, not scored: 155.5 MiB and 0.63 % CPU with 5 shell sessions."
    ]
   },
   {
@@ -568,7 +578,10 @@
    "name": "Speed",
    "label": "number: restored launch, cold launch, core start, terminal key to paint (rubric v2)",
    "method": "number",
-   "was": 60
+   "was": 60,
+   "evidence": [
+    "12-03 at c9e81f46e: term_paint_p95_ms 36 (scorecard.py paint, 5 repeats on the measure core, fake agents, 1,500 keys, 0 misses, p95 per repeat 35-37 ms; docs/measure/manual-2026-12-03.json). The three launch figures are from results-2026-12-03.json (5 repeats over 3 runs)."
+   ]
   },
   {
    "id": "p16",
@@ -664,13 +677,13 @@
    "checks": [
     {
      "id": "IN1",
-     "verdict": "partial",
-     "evidence": "docs/i18n-terms.md:54-174 (the native reads of 2026-11-19 and 11-20 for ko, ja, zh-Hans, zh-Hant, es, fr and pt, with their decisions); web/tests/i18n-pending.json (1,354 keys per language still English only); pull request 281 (the full pass with a native read of each) is a draft, not on main | The reads of 11-20 are recorded, but 1,354 strings added since were never translated or read. | Judged 2026-12-01 at 28eda6e6."
+     "verdict": "pass",
+     "evidence": "docs/i18n/native-read-2026-11-30.md:1-20 (every English key, 6,220, read end to end in each of the seven languages; 1,258 lines added and 184-300 changed per language), :104-131 (the 12 Diff and 84 Digest keys of the first two merges with main, translated in that pass), :140-170 (the delta merges and the polish); docs/measure/evidence/native-read-2026-12-03.md:1-14 (a separate read of all 117 keys added or changed in 0388b51..14b38b91d, 819 strings, 71 fixes) with its fixes on main (#429, ff8d80a4e); the judge's own count of the English catalogue: 6,316 keys at 0388b51, 6,427 at 14b38b91d (111 added, 6 changed: the 117 read), and 0 added or changed from 14b38b91d to c9e81f46e; web/tests/i18n-pending.json is gone | Every language was read whole and every key added since was read, with the fixes landed (was partial: 1,354 keys per language were never translated). Doubts: the reads were made by agents reading as native speakers, not by people, as the earlier reads; the lines were read as text, not on screen (native-read-2026-11-30.md:132-135). Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "IN2",
-     "verdict": "partial",
-     "evidence": "web/tests/i18n-translations.spec.ts:8-27 (a missing key fails unless web/tests/i18n-pending.json lists it; exact toEqual per language); the list holds 1,354 keys for each of 7 languages | A new missing key fails; the 1,354 listed missing keys pass. | Judged 2026-12-01 at 28eda6e6.",
+     "verdict": "pass",
+     "evidence": "web/tests/i18n-translations.spec.ts:7-22 (all_keys_all_languages: every English key in every language, none outside English, no empty line, the same placeholders; a missing key fails with no pending list); web/tests/i18n-pending.json is not on main, so no key is exempt; the command ran green at c9e81f46e (docs/measure/tests-2026-12-03.json: 24 tests) | A spec fails when a key is missing in any language, and nothing is listed as allowed to be missing (was partial: 1,354 listed keys passed). Judged 2026-12-03 at c9e81f46e.",
      "tests": [
       [
        "pnpm",
@@ -685,7 +698,8 @@
     }
    ],
    "evidence": [
-    "Coverage below 100 % is the owner decision of 11-21: new strings English only until the one translation pass (ticket 1035)."
+    "Coverage below 100 % is the owner decision of 11-21: new strings English only until the one translation pass (ticket 1035).",
+    "12-03 at c9e81f46e: locale key coverage 100.0 % in all seven languages of 6,427 English keys (results-2026-12-03.json locale): the one translation pass of the line above landed (#281 in 14b38b91d)."
    ]
   },
   {
@@ -876,7 +890,8 @@
     "EX4 yes: crates/nunchiro/src/widget.rs:1-2 (widget new, widget allow); crates/nunchiro/src/plugin.rs:1 (plugin panels are served as widgets) | Widgets added without changing the app.",
     "Shown on a core of this run (docs/measure/evidence/p01-integrations-2026-12-02.txt, 2026-12-02 at 98806b5e): EX1 a skill made, listed and switched from the CLI and the window; EX2 a hook item made, read and saved from the window; EX3 global servers reach every session and a --project server only that project's; EX4 a widget made, allowed and run. Verdicts unchanged (yes). EX5 cannot be shown by that script (it prints `no`); its real turns are in docs/measure/evidence/agent-kinds-2026-12-02.json.",
     "EX5 yes (was partial): docs/measure/evidence/agent-kinds-2026-12-02.json (opencode v2.2.5 and Hermes Agent v0.21.6: a real ACP turn each in this run, sent, answer read and turn end); crates/nunchiro-core/src/acp/mod.rs:1-4 (ACP v1 over stdio) | A real ACP agent turn in this run: the rubric's condition for yes. Limit: a third installed ACP agent, antigravity 1.3.5, failed its check (see A3 of p06). | Judged 2026-12-02 at 98806b5e.",
-    "Count: 5 by the p22 rule (one per row that is not no), and each of the five kinds was used in this run: skills, hooks, MCP servers and widgets on an isolated core (docs/measure/evidence/p01-integrations-2026-12-02.txt, EX1-EX4), ACP agents by two real turns (docs/measure/evidence/agent-kinds-2026-12-02.json). The earlier doubt (a kind not proven in the run) is closed. Judged 2026-12-02 at 98806b5e."
+    "Count: 5 by the p22 rule (one per row that is not no), and each of the five kinds was used in this run: skills, hooks, MCP servers and widgets on an isolated core (docs/measure/evidence/p01-integrations-2026-12-02.txt, EX1-EX4), ACP agents by two real turns (docs/measure/evidence/agent-kinds-2026-12-02.json). The earlier doubt (a kind not proven in the run) is closed. Judged 2026-12-02 at 98806b5e.",
+    "Re-judged 2026-12-03 at c9e81f46e: EX1-EX4 shown again on a core of this run (docs/measure/evidence/p01-integrations-2026-12-03.txt: a skill made, listed and switched; a hook item edited from the window; global and --project MCP servers; a widget made, allowed and run); EX5 yes on two real ACP turns in this run (docs/measure/evidence/agent-kinds-2026-12-03.json: opencode v2.2.5 and Hermes Agent v0.21.6; antigravity 1.5.21 failed to start). Count 5, each kind used in this run. Verdicts unchanged. Judged 2026-12-03 at c9e81f46e."
    ]
   },
   {
@@ -981,7 +996,7 @@
     {
      "id": "SE4",
      "verdict": "pass",
-     "evidence": ".github/workflows/ci.yml:64-80 gitleaks over the new commits of every pull request, merge-queue entry and push (.gitleaks.toml allows exact fake values only); ci.yml:57-59 scripts/check-messages.sh refuses a personal path in a pull request's title, body and commit messages; this judge's own grep of main for the owner's home, volume names and private mail addresses: 0 hits | A secret scan in the gate and a clean tree. Doubt: no gate step scans file contents for personal paths since scripts/publish-scan.sh left main; a path in a doc would land unseen."
+     "evidence": "ci.yml:90-102 gitleaks over the new commits of every pull request, merge-queue run and push (.gitleaks.toml allows exact fake values only); ci.yml:108-114 scripts/check-personal-data.sh --all and --range (personal paths and addresses in file contents, #417); .githooks/pre-push runs the same scans before a push (on by default, #429); the judge's runs of check-personal-data.sh --all and --range github/main..HEAD on this change: exit 0 | A secret scan and a content scan for personal paths in the gate, and a clean tree. The doubt of 12-01 (no gate step scanned file contents for personal paths) is closed. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "SE5",
@@ -999,13 +1014,13 @@
    "checks": [
     {
      "id": "MD1",
-     "verdict": "partial",
-     "evidence": "docs/measure/evidence/gate-in-session-2026-12-02.md (landed in #403 890ece179): run at 1faee9e (98806b5 + #323, not 18e5d33e0) by a Claude Code agent inside a real Nunchiro session (nunchiro 0.1.1 1aa9c3abe, process tree under nunchiro hold, NUNCHIRO_SESSION, NUNCHIRO_TOKEN and NUNCHIRO_HOME set), recording 17 stages through `sh scripts/test.sh sh -c '<command>'` exiting 0 (lint ratchets, self-tests, reuse ledger, export links, fmt, sh -n, gitleaks, typecheck; rust-build setup, clippy, doctests, stamped core; web core set 268 passed, cli docs 142 commands, scenario 84 units / 563 tests; app check-app.sh; cargo nextest run --workspace 3,734 passed, 0 skipped). Not run in that 12-02 evidence: `shellcheck --shell=sh` (.github/workflows/ci.yml:126), `scripts/check-messages.sh` (.github/workflows/ci.yml:71-85), and the later-added page-free web specs (.github/workflows/ci.yml:138-139). scripts/test.sh:2-18 drops NUNCHIRO_SESSION, NUNCHIRO_TOKEN, NUNCHIRO_ARTIFACTS and NUNCHIRO_HOME, double-forks with setsid outside the session's process tree, and stops detached TEST_SH_RUN-marked cores or holders on exit (#397 4b1d1b1a8); tests/scenario/test_test_sh.py passed 8/8 at 18e5d33e0. CONTRIBUTING.md:18-20 documents running checks inside a Nunchiro session via `sh scripts/test.sh <command>` | Stays partial: scripts/test.sh and CONTRIBUTING.md:18-20 tell an agent how to run checks from a session and the 17 recorded stages passed at 1faee9e, but the 12-02 run was not at 18e5d33e0 and did not run `shellcheck --shell=sh`, `scripts/check-messages.sh`, or the later-added page-free web specs, so not every current gate stage of .github/workflows/ci.yml is proven in-session at the measured commit. | Judged 2026-12-03 at 18e5d33e0."
+     "verdict": "fail",
+     "evidence": "docs/measure/evidence/gate-in-session-2026-12-03.md (from an isolated Nunchiro session at c9e81f46e, process tree under `nunchiro hold`, each stage through scripts/test.sh): 21 of 22 stages passed, among them shellcheck, check-messages, the page-free web specs, the web core set (272 passed), the scenario tests (824, 0 failing), check-app and clippy; rust-test failed (`cargo nextest run --workspace`, exit 100, 'error: test run failed'). The same stage failed outside a session too: docs/measure/dev-2026-12-03.json test_stage, run detached under launchd, exit 100, '3918 tests run: 3917 passed (1 slow), 1 failed'. Neither record names the failing test, and no CI run tested the workspace at this commit (merge-queue run 47053577759 and push run 47056312432 skipped the Rust jobs for this web-only change; full.yml 47057737223's rust-extended runs the extended groups, not the workspace set) | Not pass: a gate stage fails when run from a session. Not partial: the check's partial needs the failing tests named, with AGENTS.md or the test runner saying how to run them, and the kept evidence names no failing test; the failure is not tied to the session (it failed detached too), so scripts/test.sh and CONTRIBUTING.md:18-20 do not cover it (was partial). Missing for partial: the failing test's name (target/nextest/default/junit.xml, scripts/nextest.toml:9-11) and a line on how to run it or why it fails; for pass, all 22 stages green from a session. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "MD2",
      "verdict": "pass",
-     "evidence": "scorecard.py dev (dev-2026-11-26.json, c5cd98879, 1-min load 6.9-12.2): `sh scripts/test.sh cargo test -p nunchiro --test version` in a fresh detached worktree, 56.4 s cold build included, exit 0, 1 step, no copy | One command, no copy, under 5 min."
+     "evidence": "scorecard.py dev at c9e81f46e (docs/measure/dev-2026-12-03.json md2): `sh scripts/test.sh cargo test -p nunchiro --test version` in a fresh detached worktree, 52.5 s with its cold build, exit 0, 1 step, no copy | One command, no copy, under 5 min. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "MD3",
@@ -1015,18 +1030,19 @@
     {
      "id": "MD4",
      "verdict": "fail",
-     "evidence": "gh pr list --state open at 14:30 on 12-01: 18 open pull requests, 23 files changed by two or more of them (docs/api/nunchiro-api.schema.json by three; crates/nunchiro-core/src/queue/mod.rs, web/src/types.ts, web/src/api.ts and others by two); 3 of the 18 are CONFLICTING with main (9 not yet computed); the conflict share of lane tries has no source in the pull-request flow (rubric.md, source names 2026-11-27) | Not pass: files are shared by open lanes. Partial needs conflicts under 15 % of tries, which nothing on main measures, and the one reading there is (3 of 18 open) is not under it (was partial)."
+     "evidence": "docs/measure/devspeed-2026-12-03.json collisions (scripts/measure-dev-speed.py, 7 days to 2026-12-03 19:09, GitHub data): 40 conflicts in 357 merge-queue tries (11.2 %); files changed by two or more open pull requests: 2 (of 2 open); merges of main into branches 492 in 177 pull requests; its own limit: conflicts count merge-queue removals only, a pull request that conflicted before any try is not seen; scorecard.py dev shared_files_open_lanes 0 (its open lanes are read from the local mirror's branches) | Not pass: two open pull requests share files. Not partial: 11.2 % is a floor by the script's own limit (the conflicts before a queue try, which the 492 merges of main suggest are many, are not counted), so 'under 15 % of lane tries' is not shown (rule 2). Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "MD5",
      "verdict": "fail",
-     "evidence": "main CI log (scorecard.py parse_main_log and parse_deploys on today's log): last 30 runs 28 green (93.3 %); over the log (11-26 to 12-01) 19 red of 209 results (9.1 %), 12 red episodes, main red 519 of 7,494 minutes (6.9 %); beside them 81 runs of 11-27 and 11-28 ended cancelled with no result ('red at ... (cancelled): infra or unnamed'), which left 81 main tips with no verdict: with those, 100 of 290 = 34 % | Main red 6.9 % of the time (not under 2 %); results red or without a verdict 34 % when the cancelled runs count, 9.1 % when they do not. The strict reading stays fail; by the queue era alone (since 11-29: 2 red of about 120, 16 red minutes) it would pass."
+     "evidence": "main CI log of this run (results-2026-12-03.json main_log; ops-2026-12-03.json episodes): last 30 main CI runs 30 green; red episodes in the 7 days since 11-26 19:09: 11, with 1,253 red minutes of 10,080 (12.4 %), the longest 727 min (11-27 to 11-28); since the merge queue (11-29) 2 episodes, 16 min | Main red 12.4 % of the window's time, not under 10 % (partial) nor 2 % (pass). By the queue era alone it would pass, as on 12-01. Judged 2026-12-03 at c9e81f46e."
     }
    ],
    "evidence": [
     "Re-aimed 2026-11-25 by the owner (\"유지 보수 개발 편의성은 에이전트 개발에 초점을 맞춰주고\": maintainability and developer convenience, focused on agent development): how easily an AI coding agent (a Builder seat in a worktree) changes Nunchiro correctly. MD1-MD5 replace MX1-MX5 (2026-11-24: partial, partial, partial, pass, fail). The number figures are unchanged (scorecard.py NUMBER_PARTS p26).",
     "Added 2026-11-24 by the owner (26th part); no earlier estimate.",
-    "Figures from scorecard.py dev at a04c8ec8f (dev-2026-11-26.json, 06:48, 1-min load 2.2 at the start, 6.0 at the end): cold build 0.76 min, warm 3.9 s, web build 2.5 s, Rust test stage 9.23 min (3133 of 3134 passed; the failure is the load-bound t1150 test, see limits), largest file queue/mod.rs 4576 lines, 7 files over 2,000 (scorecard SOURCE rules; was 16 with sessions.rs 15055), no open lane."
+    "Figures from scorecard.py dev at a04c8ec8f (dev-2026-11-26.json, 06:48, 1-min load 2.2 at the start, 6.0 at the end): cold build 0.76 min, warm 3.9 s, web build 2.5 s, Rust test stage 9.23 min (3133 of 3134 passed; the failure is the load-bound t1150 test, see limits), largest file queue/mod.rs 4576 lines, 7 files over 2,000 (scorecard SOURCE rules; was 16 with sessions.rs 15055), no open lane.",
+    "Figures from scorecard.py dev at c9e81f46e (docs/measure/dev-2026-12-03.json, 19:01, 1-min load 4.05 at the start, 2.89 at the end): cold build 0.85 min, warm 4.4 s, web build 2.3 s, Rust test stage 9.56 min (3917 of 3918 passed, 1 failed, unnamed; see MD1), largest file crates/nunchiro-core/src/api.rs 1,989 lines, 0 files over 2,000, 0 files shared by the open lanes it read. Gate median 28.3 min (last 30 main CI runs)."
    ]
   },
   {
@@ -1044,19 +1060,20 @@
     {
      "id": "DP2",
      "verdict": "fail",
-     "evidence": "git log --first-parent 28eda6e6: no commit with a Revert subject; main CI log 11-26 to 12-01: 12 red episodes and no culprit line; the 16 main tips of 11-26 to 11-28 whose only run is red (e1f88489, 0ec96307, 1f346cc6 and 13 more) were followed by fix pull requests (the spec fixes 138 to 143 among them), never by a revert; the automatic revert is pull request 278, open, so not on main | No culprit's revert landed and nothing on main reverts without a person (was partial: 3 of 6 reverts). Since 11-29 the queue keeps a red tree out, so the next window may have no culprit at all."
+     "evidence": "git log github/main --first-parent since 11-20: no commit with a Revert subject; .github/workflows/auto-revert.yml is on main since ef38b90ee (12-02, #278: a red gate run on main opens a revert pull request), and its 10 runs so far were all skipped (no red main to act on; gh run list --workflow auto-revert.yml); the main CI log of this run names 6 culprit lanes and 18 red episodes since 11-20, none reverted on public main | The automatic revert is in place now, but no culprit's revert has landed, so by the check's own words it stays fail; it can pass once a red main is reverted by it, or once the window holds no culprit. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "DP3",
      "verdict": "pass",
-     "evidence": "main CI log: 46 owner installs; the 44 made since the pull-request flow each follow a GREEN of the same commit earlier in the log (the first two, 11-26 06:15 and 09:30, are commits of the private line from before the log's first CI line) | No red build reached the owner's app. No script enforces it: the installs are made by hand and recorded with ci-log.py --install."
+     "evidence": "main CI log: 46 owner installs; the 44 made since the pull-request flow each follow a GREEN of the same commit earlier in the log (the first two, 11-26 06:15 and 09:30, are commits of the private line from before the log's first CI line) | No red build reached the owner's app. No script enforces it: the installs are made by hand and recorded with ci-log.py --install. | 12-03: the main CI log of this run has no owner install after 11-26 09:30 (0 of the last 20 green runs installed: results-2026-12-03.json main_log installs), so no new install could carry a red build; the verdict rests on the earlier installs."
     }
    ],
    "evidence": [
     "Added 2026-11-24 by the owner. Source: the mainwatch and landloop logs, read only, by scorecard.py ops (docs/measure/ops-2026-11-26.json).",
     "Window: 2026-11-20 to 2026-11-24, 117 tested main tips. Change failures: 5 culprit lanes (4.3 %). Red episodes: 11-22 10:59-11:48 (49 min), 11-23 14:43-18:52 (250 min, two culprit lanes), 11-24 02:28-04:58 (150 min), 11-24 13:44-15:44 (120 min, 1094). Median 135 min.",
     "The lead's note said the 1094 revert landed 14:33; the landloop log shows 15:33:57 (line 786), and main tested green at 15:44:18.",
-    "A tested tip can hold several lanes; per landed lane the failure rate would be lower."
+    "A tested tip can hold several lanes; per landed lane the failure rate would be lower.",
+    "12-03 run (docs/measure/ops-2026-12-03.json): change failure rate 3.7 % (18 landings that broke main of 489 tested tips) and time to restore median 51.5 min (max 727) are read from the main CI log alone (scorecard.py parse_deploys), which runs to ff8d80a4e on 12-03 16:33, so they are this run's figures. Not this run's: ops records `commit` c5cd98879 and its reverts_landed list, because `scorecard.py ops` reads git's origin/main, here the local bare mirror, which stood at c5cd98879 (11-26); the judge read DP2 from github/main instead."
    ]
   },
   {
@@ -1079,7 +1096,7 @@
     {
      "id": "PD3",
      "verdict": "partial",
-     "evidence": "docs/product.md:41-54 'Measured so far' cites the 11-26 card: restored launch 0.524 s against Orca 1.05 s and T3 Code 1.39 s (peer floors), and idle figures it calls floors itself; :28 still sets Orca's 1,091 MB (RSS, from a file not on main) against Nunchiro's 344 MiB footprint, where rubric.md's own peer table gives Orca's footprint as 521 MiB; :53-54 lists what is not measured | Some measured difference, much of it floors, one comparison on unlike measures."
+     "evidence": "docs/product.md:41-62 'Measured so far' now cites the 12-03 run at c9e81f46e (results-2026-12-03.json): restored launch 0.418 s and cold launch 1.151 s against Orca 1.05 s and 1.71 s and T3 Code 1.39 s and 3.50 s (peer floors, measured the same way on this Mac); idle 155.5 MiB with 5 shell sessions, which it calls a floor; :28 compares footprints with footprints now (Orca 521 MiB, Nunchiro 190 MiB with 20 shell sessions, a floor); :61-62 lists what is not measured | Speed is a measured difference. Lightness with real agents, the approval queue and the outward gate (the other rows of 'How it differs') are not measured: idle with real agent sessions, the p34 trial and the peer tasks were not run. Stays partial. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "PD4",
@@ -1125,8 +1142,8 @@
     },
     {
      "id": "SC5",
-     "verdict": "partial",
-     "evidence": "scorecard.py ops --clones (ops-2026-11-26.json): two clean clones of origin/main c5cd98879 via scripts/update-clone.sh, cargo build --release --locked --offline -p nunchiro: 3.44 and 2.70 min, sha256 ba6fb1fc...0293 in both (same binary) | The CLI is byte-identical; the app bundle and web build were not shown identical (scripts/repro-check.sh, no recorded result)."
+     "verdict": "fail",
+     "evidence": "docs/measure/ops-2026-12-03.json clean_clone: two clean clones built the same binary (sha256 ba6fb1fc...0293, 2.10 and 2.22 min), but of c5cd98879, the commit of 11-26: `scorecard.py ops` clones git's origin/main, here the local bare mirror, not github/main c9e81f46e | The run did not build main as it is (rule 1: not measured at this run's main scores 0; was partial on the 11-26 build of the then main). Missing: the same build of github/main at the measured commit. Judged 2026-12-03 at c9e81f46e."
     }
    ],
    "evidence": [
@@ -1142,48 +1159,48 @@
    "checks": [
     {
      "id": "DV1",
-     "verdict": "pass",
-     "evidence": "devspeed-2026-11-26.json (this run: scripts/measure-dev-speed.py --days 7 --project '' at c5cd98879, HOME set to an empty folder so no transcript under ~/.claude or ~/.codex was read, no nunchiro on PATH so no core events): 338 lanes in 214 landings on 8 of 8 days; owner installs 75 on 6 days | Pass."
+     "verdict": "fail",
+     "evidence": "docs/measure/devspeed-2026-12-03.json (scripts/measure-dev-speed.py --days 7, 2026-12-03 19:11; pull requests and Actions runs read from GitHub; its git reads use origin/main, the local mirror at c5cd98879; no review record lines, no core events, no transcripts read): 334 lanes in 318 landings on 8 of 8 days; owner installs 0 on 0 days (the main CI log records none in the window) | Landings pass the bar, but partial and pass both need at least one owner install in the 7 days, and none is recorded (was pass: 75 installs on 6 days in the 11-26 window). Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "DV2",
      "verdict": "pass",
-     "evidence": "devspeed-2026-11-26.json (this run: scripts/measure-dev-speed.py --days 7 --project '' at c5cd98879, HOME set to an empty folder so no transcript under ~/.claude or ~/.codex was read, no nunchiro on PATH so no core events): first lane commit to main median 1.3 h, p90 5.4 h (n 338) | Pass."
+     "evidence": "docs/measure/devspeed-2026-12-03.json (scripts/measure-dev-speed.py --days 7, 2026-12-03 19:11; pull requests and Actions runs read from GitHub; its git reads use origin/main, the local mirror at c5cd98879; no review record lines, no core events, no transcripts read): first lane commit to merge on main median 4.1 h, p90 17.2 h (n 334) | Median under 24 h, p90 under 7 days. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "DV3",
      "verdict": "pass",
-     "evidence": "devspeed-2026-11-26.json (this run: scripts/measure-dev-speed.py --days 7 --project '' at c5cd98879, HOME set to an empty folder so no transcript under ~/.claude or ~/.codex was read, no nunchiro on PATH so no core events): 7 of 338 lanes reverted or culprit = 2.1 % (lead-revert lanes and Revert commits now counted, ticket 1157); gate rejects 8.4 % shown only | Pass."
+     "evidence": "docs/measure/devspeed-2026-12-03.json (scripts/measure-dev-speed.py --days 7, 2026-12-03 19:11; pull requests and Actions runs read from GitHub; its git reads use origin/main, the local mirror at c5cd98879; no review record lines, no core events, no transcripts read): 0 of 334 landed lanes reverted or named culprit (0.0 %); gate rejects 12.6 % shown only | 15 % or less. Note: the main CI log has red episodes in the window with no culprit named; p27 counts those. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "DV4",
-     "verdict": "partial",
-     "evidence": "devspeed-2026-11-26.json (this run: scripts/measure-dev-speed.py --days 7 --project '' at c5cd98879, HOME set to an empty folder so no transcript under ~/.claude or ~/.codex was read, no nunchiro on PATH so no core events): 5 red episodes, median 120 min, max 250 min (ci-mainwatch.log has no result after 11-25 16:15) | Under 24 h, not under 60 min."
+     "verdict": "pass",
+     "evidence": "docs/measure/devspeed-2026-12-03.json (scripts/measure-dev-speed.py --days 7, 2026-12-03 19:11; pull requests and Actions runs read from GitHub; its git reads use origin/main, the local mirror at c5cd98879; no review record lines, no core events, no transcripts read): time to restore median 54 min, max 727 min over 11 red episodes of the main CI log | Median under 60 min (was partial: 120 min in the 11-26 window). Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "DV5",
      "verdict": "fail",
-     "evidence": "devspeed-2026-11-26.json (this run: scripts/measure-dev-speed.py --days 7 --project '' at c5cd98879, HOME set to an empty folder so no transcript under ~/.claude or ~/.codex was read, no nunchiro on PATH so no core events): gate queue median 8 min (p90 94), gate run median 13 min (n 338); review times known for 0 lanes (task ledger not read) | Not measured in this run: the review split needs the owner's shell (rule 1)."
+     "evidence": "docs/measure/devspeed-2026-12-03.json (scripts/measure-dev-speed.py --days 7, 2026-12-03 19:11; pull requests and Actions runs read from GitHub; its git reads use origin/main, the local mirror at c5cd98879; no review record lines, no core events, no transcripts read): gate queue median 74 min (p90 611, n 269), gate run median 16 min (n 334); build, review and review-to-enqueue times known for 0 lanes (the review record has 0 lines) | Review times are known for no lane, so neither pass nor partial (rule 1). Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "DV6",
      "verdict": "fail",
-     "evidence": "devspeed-2026-11-26.json (this run: scripts/measure-dev-speed.py --days 7 --project '' at c5cd98879, HOME set to an empty folder so no transcript under ~/.claude or ~/.codex was read, no nunchiro on PATH so no core events): cost known for 0 lanes | Not measured: the transcripts are in ~/.claude and ~/.codex, which this judge may not open (owner-run)."
+     "evidence": "docs/measure/devspeed-2026-12-03.json (scripts/measure-dev-speed.py --days 7, 2026-12-03 19:11; pull requests and Actions runs read from GitHub; its git reads use origin/main, the local mirror at c5cd98879; no review record lines, no core events, no transcripts read): cost known for 0 lanes | Not measured: no transcript was joined to a landed lane. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "DV7",
      "verdict": "fail",
-     "evidence": "devspeed-2026-11-26.json (this run: scripts/measure-dev-speed.py --days 7 --project '' at c5cd98879, HOME set to an empty folder so no transcript under ~/.claude or ~/.codex was read, no nunchiro on PATH so no core events): owner touches over 0 lanes with a task | Not measured: needs the core events and the task ledger (owner-run)."
+     "evidence": "docs/measure/devspeed-2026-12-03.json (scripts/measure-dev-speed.py --days 7, 2026-12-03 19:11; pull requests and Actions runs read from GitHub; its git reads use origin/main, the local mirror at c5cd98879; no review record lines, no core events, no transcripts read): owner touches over 0 lanes (no review record, no core events) | Not measured. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "DV8",
-     "verdict": "partial",
-     "evidence": "devspeed-2026-11-26.json (this run: scripts/measure-dev-speed.py --days 7 --project '' at c5cd98879, HOME set to an empty folder so no transcript under ~/.claude or ~/.codex was read, no nunchiro on PATH so no core events): first pass 70.5 % of 88 reviewed lanes; rework 11.1 % (29 rejected then landed, 6 repeat landings, 3 reverts) | First pass at least 50 %, rework at most 30 %."
+     "verdict": "fail",
+     "evidence": "docs/measure/devspeed-2026-12-03.json (scripts/measure-dev-speed.py --days 7, 2026-12-03 19:11; pull requests and Actions runs read from GitHub; its git reads use origin/main, the local mirror at c5cd98879; no review record lines, no core events, no transcripts read): first pass None (0 reviewed lanes in the record); rework 12.9 % (43 rejected then landed, 0 repeat landings, 0 reverts) | Both bands need a first-pass rate, which was not measured (was partial on the 11-26 record: 70.5 %). Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "DV9",
      "verdict": "fail",
-     "evidence": "devspeed-2026-11-26.json (this run: scripts/measure-dev-speed.py --days 7 --project '' at c5cd98879, HOME set to an empty folder so no transcript under ~/.claude or ~/.codex was read, no nunchiro on PATH so no core events): 0 seat hours | Not measured: needs the core events (owner-run)."
+     "evidence": "docs/measure/devspeed-2026-12-03.json (scripts/measure-dev-speed.py --days 7, 2026-12-03 19:11; pull requests and Actions runs read from GitHub; its git reads use origin/main, the local mirror at c5cd98879; no review record lines, no core events, no transcripts read): seat use None (core events not read) | Not measured. Judged 2026-12-03 at c9e81f46e."
     }
    ],
    "evidence": [
@@ -1240,7 +1257,7 @@
     {
      "id": "UO1",
      "verdict": "partial",
-     "evidence": "crates/nunchiro-core/src/advance.rs:1-4 (nudge, Reviewer start, findings forwarded, the lead's heartbeat); docs/measure/evidence/p32-unattended-2026-12-02.txt (UO1: on a core of this run, in 118 s and with no one stepping in, a done report started a Reviewer, its 'changes' reached the Builder, a second Reviewer passed and the lead was woken; the 20-minute quiet nudge was not waited for) | In place, and seen working in this run only with fixture agents, an easier condition than a real team: partial, as the script itself rules. Pass needs it seen on real seats. | Judged 2026-12-02 at 98806b5e."
+     "evidence": "crates/nunchiro-core/src/advance.rs:1-4 (nudge, Reviewer start, findings forwarded, the lead's heartbeat); docs/measure/evidence/p32-unattended-2026-12-02.txt (UO1: on a core of this run, in 118 s and with no one stepping in, a done report started a Reviewer, its 'changes' reached the Builder, a second Reviewer passed and the lead was woken; the 20-minute quiet nudge was not waited for) | In place, and seen working in this run only with fixture agents, an easier condition than a real team: partial, as the script itself rules. Pass needs it seen on real seats. | Judged 2026-12-02 at 98806b5e. | 12-03: scripts/measure/p32_unattended.py was not run in this run; the verdict rests on the code being in place (advance.rs:1-4), which is partial with or without the fixture run."
     },
     {
      "id": "UO2",
@@ -1255,12 +1272,12 @@
     {
      "id": "UO4",
      "verdict": "pass",
-     "evidence": "crates/nunchiro/src/update.rs:10-13 (an install stands only when every session that ran before still runs; otherwise the backup goes back), :1175 (the roll-back names the sessions that did not come back); crates/nunchiro/tests/holder.rs:1631 core_swap_keeps_sessions_and_the_window; the last restart on record, the main CI log's install line of 2026-12-01 17:05 (UTC+10): 'installed 1aa9c3ab [...] with 22 session(s) kept (update install), app relaunched'; docs/measure/evidence/p32-unattended-2026-12-02.txt (UO4: `serve restart` on a core of this run: journal core_started kept 2, lost 0; the task still links its seats and the Builder took a new turn with no one stepping in; fixture agents) | No seat lost on the last restart on record: the owner's update kept all 22 sessions, and the install line names the count again (was partial: the line named none). Doubts: one restart; the line is in the owner's local CI log, not on main; it counts sessions and does not show that each seat's turn went on without a person, which this run shows only with fixture agents. | Judged 2026-12-02 at 98806b5e."
+     "evidence": "crates/nunchiro/src/update.rs:10-13 (an install stands only when every session that ran before still runs; otherwise the backup goes back), :1175 (the roll-back names the sessions that did not come back); crates/nunchiro/tests/holder.rs:1631 core_swap_keeps_sessions_and_the_window; the last restart on record, the main CI log's install line of 2026-12-01 17:05 (UTC+10): 'installed 1aa9c3ab [...] with 22 session(s) kept (update install), app relaunched'; docs/measure/evidence/p32-unattended-2026-12-02.txt (UO4: `serve restart` on a core of this run: journal core_started kept 2, lost 0; the task still links its seats and the Builder took a new turn with no one stepping in; fixture agents) | No seat lost on the last restart on record: the owner's update kept all 22 sessions, and the install line names the count again (was partial: the line named none). Doubts: one restart; the line is in the owner's local CI log, not on main; it counts sessions and does not show that each seat's turn went on without a person, which this run shows only with fixture agents. | Judged 2026-12-02 at 98806b5e. | 12-03: no newer restart is on record (the main CI log of this run has no install line after 11-26 09:30), and p32_unattended.py was not run in this run; kept on the last restart on record."
     },
     {
      "id": "UO5",
      "verdict": "pass",
-     "evidence": "git log --first-parent 28eda6e6, landings 00:00-07:00 local (UTC+10): 11-27 10, 11-28 36, 11-29 13, 11-30 16, 12-01 13; 11-26 none; 11-25 is before this main's pull-request history | 5 of 7 nights, at the bar. Doubt: the landings are pull requests merged by GitHub's queue; main cannot show that the agents behind them were Nunchiro seats."
+     "evidence": "git log github/main --first-parent, merge times 00:00-07:00 local (UTC+10) on the nights of 11-27 to 12-03: 10, 36, 13, 16, 17, 2 and 5 landings | 7 of 7 nights. Doubt (unchanged): the landings are pull requests merged by GitHub's queue; main cannot show that the agents behind them were Nunchiro seats. Judged 2026-12-03 at c9e81f46e."
     }
    ],
    "evidence": [
@@ -1273,7 +1290,8 @@
    "label": "number: long chat, streaming, a day's memory growth, prompt delivery (rubric v2, new)",
    "method": "number",
    "evidence": [
-    "New in rubric v2 (ticket 1171). All four figures are owner-run or not yet scripted; see rubric.md, Owner-run steps."
+    "New in rubric v2 (ticket 1171). All four figures are owner-run or not yet scripted; see rubric.md, Owner-run steps.",
+    "12-03 at c9e81f46e: stream8_worst_frame_ms 70 (scorecard.py stream8: worst frame per repeat 58, 77 and 70 ms, 0 stalls, on the measure core with fake agents; docs/measure/manual-2026-12-03.json) scores 100. chat_open_5000_ms not measured: `scorecard.py chatopen` missed the nunchiro:chat-drawn mark on its first open (5,000 ms timeout) while a full-screen browser window covered the measure window, then stalled, and wrote no figure (docs/measure/evidence/chatopen-2026-12-03.txt). mem_growth_24h_ratio and prompt_delivery_ms were not run. Three of the four figures score 0 (rule 1)."
    ]
   },
   {
@@ -1282,7 +1300,8 @@
    "label": "number (trial): delivery, shown state, cards, outward gate (rubric v2, new)",
    "method": "number",
    "evidence": [
-    "New in rubric v2 (ticket 1171). A trial with real agent sessions; not yet run."
+    "New in rubric v2 (ticket 1171). A trial with real agent sessions; not yet run.",
+    "12-03: the trial (`scorecard.py accuracy` with a second Mac) and `scorecard.py waits` were not run; every figure scores 0."
    ]
   },
   {
@@ -1291,7 +1310,8 @@
    "label": "number (trial + field): task success, owner touches, first-pass review (rubric v2, new)",
    "method": "number",
    "evidence": [
-    "New in rubric v2 (ticket 1171). first_pass_review_pct comes from scripts/measure-dev-speed.py; the task set has not been run."
+    "New in rubric v2 (ticket 1171). first_pass_review_pct comes from scripts/measure-dev-speed.py; the task set has not been run.",
+    "12-03: the bot task set was not run; first_pass_review_pct is not measured (devspeed-2026-12-03.json: the review record has 0 lines). All three figures score 0."
    ]
   },
   {
@@ -1333,7 +1353,8 @@
     "XO4 yes (was partial): docs/measure/evidence/p36-examples-2026-12-02.txt (XO4: a check_suite event with a valid GitHub signature posted to the core's webhook answered 202 and started a Claude session with the task and the event as data; a wrong signature answered 401); docs/triggers.md:1-5; crates/nunchiro-core/src/schedule/webhook.rs:1-8,225,239; docs/cli.md:1496-1526 | A trigger others can call was fired at an isolated core in this run and started agent work: the rubric's condition for yes. Limits: the event was signed and posted by the script, not sent by GitHub; the webhook listens on loopback, so a real delivery needs the user's own forwarder; the session ran the fixture agent. | Judged 2026-12-02 at 98806b5e.",
     "Rule 6 (owner ruling 2026-12-02: proven only against a fake is partial, one rule for every part), judged 2026-12-02 on the verdicts above, by reading; nothing was run. XO4 partial (was yes): the row is an event from GitHub, Slack or Linear that starts agent work, and both outside ends were stand-ins: the event was signed and posted by the script, not sent by GitHub, and the session it started ran the fixture agent. The working example the row asks for was made, so it is not lower than partial. Missing for yes: one event delivered by GitHub itself (through the user's forwarder to the loopback webhook) that starts a session of a real agent, recorded. Left as they were: XO1 and XO2 yes (the plugin loaded and the starter made are real ones, and the API is the app's own), XO3 yes (the catalogue was read from GitHub itself in the run and the install's five files matched their SHA-256: a real read), XO5 yes (the app's own API, called by a real client).",
     "XO5 yes (was partial): docs/measure/evidence/p36-examples-2026-12-02.txt (XO5: docs/api/examples/agents.py ran against a core of this run and listed its agents; every session of a raw agent_list answer had exactly the fields of $defs.Session in the schema); docs/api.md:1-6; docs/api/nunchiro-api.schema.json (JSON Schema 2020-12, written from the core's types by a test); docs/cli.md:1443 `nunchiro api schema`; crates/nunchiro/tests/api_schema.rs | The local API is published as a schema and the example client ran against it in this run. | Judged 2026-12-02 at 98806b5e.",
-    "XO2 yes (was partial): docs/measure/evidence/p36-examples-2026-12-02.txt (XO2: `plugin new hello` made a starter and `plugin check hello` ended 0 with every part ok); docs/cli.md:1455-1459; docs/plugins.md:20-25, :114-118 (docs/api/plugin.schema.json, generated from the core's types, named by the starter's #:schema line); crates/nunchiro/tests/plugins_cli.rs:80 | One command made a plugin that passes its check in this run, with a schema for its fields. Note: docs/plugins.md:30 still shows the schema address under the old owner name. | Judged 2026-12-02 at 98806b5e."
+    "XO2 yes (was partial): docs/measure/evidence/p36-examples-2026-12-02.txt (XO2: `plugin new hello` made a starter and `plugin check hello` ended 0 with every part ok); docs/cli.md:1455-1459; docs/plugins.md:20-25, :114-118 (docs/api/plugin.schema.json, generated from the core's types, named by the starter's #:schema line); crates/nunchiro/tests/plugins_cli.rs:80 | One command made a plugin that passes its check in this run, with a schema for its fields. Note: docs/plugins.md:30 still shows the schema address under the old owner name. | Judged 2026-12-02 at 98806b5e.",
+    "Re-judged 2026-12-03 at c9e81f46e on docs/measure/evidence/p36-examples-2026-12-03.txt (p36_examples.py on its own core, fixture agents): XO1 the sample plugin's command ran and its check refused a start; XO2 `plugin new` and `plugin check` passed; XO3 the catalogue listed and installed quiet-hours with 5 files matching their SHA-256; XO4 a script-signed check_suite event answered 202 and started a fixture Claude session, a wrong signature 401; XO5 agents.py ran against the core and both sessions matched $defs.Session. XO1-XO3 and XO5 yes; XO4 stays partial (the event was not sent by GitHub and the session ran the fixture agent, rule 6). Judged 2026-12-03 at c9e81f46e."
    ]
   },
   {
@@ -1345,39 +1366,40 @@
     {
      "id": "RE1",
      "verdict": "pass",
-     "evidence": "https://github.com/nunchiro/nunchiro/releases/latest/download/Nunchiro.dmg, the link on the public page https://nunchiro.github.io/nunchiro/install; downloaded in this run (docs/measure/evidence/reach-2026-12-02.txt): 200, 34,307,915 bytes, sha256 89e3b8862ef2b003e1c73702ae62d5bb95c2a5738367b9d631af9d47b05876a0, equal to the digest release v0.1.0 lists for the file; signed: see RE2; the judge re-read the page's link, its redirect and the release's digest on 12-02 (nothing downloaded again) | A signed build was downloaded from a public page in this run (was partial: not downloaded, signature not checked). | Judged 2026-12-02 at 98806b5e."
+     "evidence": "docs/measure/evidence/reach-2026-12-03.txt (2026-12-03 19:12, anonymous): the public page https://nunchiro.github.io/nunchiro/install answered 200 and links https://github.com/nunchiro/nunchiro/releases/latest/download/Nunchiro.dmg; the file was downloaded through that link in this run: 200, 34,307,915 bytes, sha256 89e3b8862ef2b003e1c73702ae62d5bb95c2a5738367b9d631af9d47b05876a0, equal to the release API's digest | A signed build was downloaded from a public page in this run. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "RE2",
      "verdict": "pass",
-     "evidence": "docs/measure/evidence/reach-2026-12-02.txt: `spctl -a -vv` on the downloaded Nunchiro.dmg: accepted, source=Notarized Developer ID; on Nunchiro.app inside it (image attached read-only): accepted, source=Notarized Developer ID; codesign verify 0; stapler validate worked; version 0.1.0 | macOS accepts the downloaded build as a notarized Developer ID app, as it does Orca and T3 Code (was fail: not measured). Limit: the app was not opened, so 'opens without a warning' rests on Gatekeeper's verdict, which is the check's own measure. | Judged 2026-12-02 at 98806b5e."
+     "evidence": "docs/measure/evidence/reach-2026-12-03.txt: `spctl -a -vv` on the downloaded Nunchiro.dmg: accepted, source=Notarized Developer ID; on Nunchiro.app inside it (image attached, app not opened): accepted, source=Notarized Developer ID; codesign verify 0; stapler validate worked; version 0.1.0 | macOS accepts the downloaded build as a notarized Developer ID app. Limit: the app was not opened. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "RE3",
      "verdict": "fail",
-     "evidence": "not yet measured: no release to update from."
+     "evidence": "Not done in this run: the only public release is v0.1.0 (reach-2026-12-03.txt, the release API), so there is no release to update from | Stays fail. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "RE4",
      "verdict": "pass",
-     "evidence": "https://nunchiro.github.io/nunchiro/ (GitHub Pages, .github/workflows/docs-site.yml); fetched by this judge on 12-01, each 200: /install, /first-run and /tasks/t01-first-prompt, t02-new-session, t03-permission, t04-switch-model, t05-find-conversation, t06-two-worktrees, t07-diff, t08-shell, t09-quit-reopen, t10-integration, t11-keyboard-answer, t12-fresh-conversation (sources docs-site/); the twelve titles match docs/measure/tasks.json names T1-T12 | A public docs site with install, first run and a page per task (was fail). The README line that said there was no download is gone (1805f32a); the pages were not fetched again on 12-02."
+     "evidence": "Fetched by the judge in this run, 2026-12-03 10:02 UTC, anonymous GET, each 200: https://nunchiro.github.io/nunchiro/, /install, /first-run and /tasks/t01-first-prompt, t02-new-session, t03-permission, t04-switch-model, t05-find-conversation, t06-two-worktrees, t07-diff, t08-shell, t09-quit-reopen, t10-integration, t11-keyboard-answer, t12-fresh-conversation (sources docs-site/) | A public docs site with install, first run and a page per task, checked in this run (the 12-02 verdict rested on a 12-01 fetch). Read: the pages answer; their text was not re-read against the app. Judged 2026-12-03 at c9e81f46e."
     },
     {
      "id": "RE5",
      "verdict": "pass",
-     "evidence": "gh release view v0.1.0 --repo nunchiro/nunchiro in this run: published 2026-11-30T14:38:04Z, not a draft, 'Nunchiro 0.1.0 (pre-release)', notes in user words (what it does, what it needs, signed and notarized, updates itself) | A public release one day old with user-facing notes (was fail). It calls itself a pre-release in its title; GitHub lists it as the latest release."
+     "evidence": "docs/measure/evidence/reach-2026-12-03.txt (release API, this run): v0.1.0 published 2026-11-30T14:38:04Z, not a prerelease, with the DMG, the update bundle, latest.json and four SBOMs; its notes are user-facing (the 12-01 reading: what it does, what it needs, signed and notarized, updates itself) | A public release 3 days old with user-facing notes. Judged 2026-12-03 at c9e81f46e."
     }
    ]
   }
  ],
  "limits": [
   "No app was driven: every peer task cell (p04, p11, p13) is not measured and scores 0. tasks.json step counts are v1 readings, notes only.",
-  "Owner-run figures not measured, each 0: term_paint_p95_ms, idle_mib_5 and idle_cpu_pct_5 (scorecard.py weigh, not run against the owner's app by rule), seats_lost_per_restart, soak_clean_hours, stream8_worst_frame_ms, mem_growth_24h_ratio, the p34 trial (4 figures), bot_task_success_pct and bot_owner_touches. Not yet scriptable: missed_prompts_per_1000, chat_open_5000_ms, prompt_delivery_ms.",
-  "Floors shown, not scored: idle 5 shell sessions 283.2 MiB and 0.96 % CPU (holders counted); with no session 353.0 MiB and 2.49 %.",
-  "measure-dev-speed.py ran with HOME set to an empty folder and no nunchiro on PATH, so it read no transcript under ~/.claude or ~/.codex and no core events: DV5 review split, DV6 cost, DV7 owner touches, DV9 seat use and UO1-UO3 are not measured (0) until the owner runs it in their own shell.",
-  "p06 count: sh scripts/scenario/v1b-full.sh (real Claude and Codex rows) and a real ACP turn were not run (owner's sign-ins and config guard): 0.",
-  "p37: done in this run with gh api: 0 releases on develku/nunchiro, no Pages site, no homepage: all five checks fail.",
-  "Isolation: run gave every process a fresh temp HOME and NUNCHIRO_HOME; owner core the same process before and after; no owner file open by our processes (results owner_check). No pnpm audit or cargo audit (network); Dependabot via gh api: 1 open alert, medium (glib).",
-  "Load: the mini was shared with one other lane (1-min load in the header); idle CPU and launch medians rise with load."
+  "Owner-run figures measured in this run: term_paint_p95_ms 36 ms and stream8_worst_frame_ms 70 ms (manual-2026-12-03.json, measure core, fake agents). Not measured, each 0: idle_mib_5 and idle_cpu_pct_5 (scorecard.py weigh with 5 real agent sessions), jetsam_kills_7d, seats_lost_per_restart, missed_prompts_per_1000, soak_clean_hours, chat_open_5000_ms (the chatopen step stalled with its window covered; evidence/chatopen-2026-12-03.txt), mem_growth_24h_ratio, prompt_delivery_ms, the p34 trial (six figures) and the p35 task set (two figures); first_pass_review_pct (no review record lines).",
+  "Floors shown, not scored: idle with 5 shell sessions 155.5 MiB and 0.63 % CPU (holders counted); with no session 144.4 MiB and 0.37 %; 20 shell sessions 190.3 MiB.",
+  "Old main read by two steps: scorecard.py ops and scripts/measure-dev-speed.py read git's origin/main, the local bare mirror at c5cd98879 (11-26), not github/main c9e81f46e. Their figures from the main CI log and from GitHub are of this run (change failure rate, time to restore, lanes, lead time, collisions); the clean-clone build (SC5) and the revert list are not, and are not counted.",
+  "Rust test stage at c9e81f46e: 1 of 3,918 tests failed in scorecard.py dev (detached) and in the gate-in-session run; the kept records do not name it. No CI run tested the Rust workspace at this commit (its queue and push runs skipped the Rust jobs for a web-only change).",
+  "Weekly full run (TR2): full.yml 47057737223 at c9e81f46e had six web shards fail, one cancelled for want of a runner and one still running when judged; rust-extended and shots passed.",
+  "main CI log of this run: last 30 main CI runs 30 green, median 28.3 min; owner installs: 0 of the last 20 green runs (none recorded).",
+  "Isolation: run gave every process a fresh temp HOME and NUNCHIRO_HOME; owner core the same process before and after; no owner file open by our processes (results owner_check). No pnpm audit or cargo audit (network).",
+  "Load: the mini was shared with other seats (1-min load per run in the header); idle CPU and launch medians rise with load. core_start_s ranged 0.212-0.506 s across repeats."
  ]
 }

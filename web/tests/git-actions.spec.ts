@@ -29,9 +29,9 @@ function setup(core: Core) {
 }
 
 /** Every agent_prompt the window sends, read off its socket. */
-function spy(app: Page) {
+async function spy(app: Page) {
   const prompts: { id: string; text: string }[] = [];
-  void app.routeWebSocket(/\/ws$/, (ws) => {
+  await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const msg = typeof m === 'string' ? JSON.parse(m) : null;
@@ -56,7 +56,7 @@ test('git actions: a worktree session runs nothing until pressed; a press puts t
   const s = core.cli('session', 'start', '--kind', 'claude', '--project', w.path, '--label', 'calm').session as { id: string; cwd: string };
   fs.writeFileSync(path.join(s.cwd, 'login.ts'), 'export const a = 2;\n');
   const head = git(s.cwd, 'rev-parse', 'HEAD');
-  const prompts = spy(app);
+  const prompts = await spy(app);
   // The agent path (the app's own Commit is git-commit.spec.ts): the last pick, kept by the window.
   await app.addInitScript(() => localStorage.setItem('nunchiro.diffGitWay', 'agent'));
   await openWindow(app);
@@ -104,7 +104,7 @@ test('git actions: on the default branch the button is disabled with a reason an
   const s = core.cli('session', 'start', '--kind', 'claude', '--project', project, '--label', 'main-agent').session as { id: string; cwd: string };
   expect(git(s.cwd, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
   fs.writeFileSync(path.join(s.cwd, 'login.ts'), 'export const a = 3;\n');
-  const prompts = spy(app);
+  const prompts = await spy(app);
   await openWindow(app);
   await diffIcon(app).click();
   // The app's own Commit is the default path; on the default branch it is off too.
@@ -128,7 +128,7 @@ test('git actions: a local commit with no upstream offers Push & PR; a press aft
   // An app worktree starts from a sha: its branch has no upstream. One local commit, nothing uncommitted.
   fs.writeFileSync(path.join(s.cwd, 'login.ts'), 'export const a = 4;\n');
   git(s.cwd, 'commit', '-q', '-am', 'fix login');
-  const prompts = spy(app);
+  const prompts = await spy(app);
   // The agent path (the app's own path is git-push.spec.ts and pr-create.spec.ts): the last pick, kept by the window.
   await app.addInitScript(() => localStorage.setItem('nunchiro.diffGitWay', 'agent'));
   await openWindow(app);

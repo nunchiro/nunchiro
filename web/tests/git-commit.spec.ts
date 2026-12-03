@@ -38,9 +38,9 @@ function setup(core: Core) {
 }
 
 /** Every request the window sends, by op. */
-function spy(app: Page) {
+async function spy(app: Page) {
   const sent: { op: string; [k: string]: unknown }[] = [];
-  void app.routeWebSocket(/\/ws$/, (ws) => {
+  await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const msg = typeof m === 'string' ? JSON.parse(m) : null;
@@ -58,7 +58,7 @@ const shot = (page: Page, name: string) => page.screenshot({ path: path.join(REP
 test('git commit: Write with AI fills the message, the person edits it, and the app commits every change', async ({ app, core }) => {
   const s = setup(core);
   const head = git(s.cwd, 'rev-parse', 'HEAD');
-  const sent = spy(app);
+  const sent = await spy(app);
   await openWindow(app);
   await diffIcon(app).click();
   const dock = app.getByRole('complementary', { name: 'Diff' });

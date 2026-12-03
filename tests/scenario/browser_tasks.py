@@ -118,6 +118,27 @@ def row_of(snapshot, words):
     raise AssertionError(f"no row with {words} in:\n{snapshot}")
 
 
+def png_problem(data):
+    """Why `data` is not a whole PNG with pixels (signature, chunks with good CRCs, a size, IDAT, IEND), or None."""
+    if not data:
+        return "empty"
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return "no PNG signature"
+    i, kinds = 8, []
+    while i + 12 <= len(data) and kinds[-1:] != [b"IEND"]:
+        n, kind = struct.unpack(">I4s", data[i:i + 8])
+        end = i + 12 + n
+        if end > len(data) or zlib.crc32(data[i + 4:end - 4]) != int.from_bytes(data[end - 4:end], "big"):
+            return f"chunk {kind!r} is cut short or has a bad CRC"
+        if not kinds and (kind != b"IHDR" or n != 13 or 0 in struct.unpack(">II", data[i + 8:i + 16])):
+            return "no IHDR with a width and a height"
+        kinds.append(kind)
+        i = end
+    if kinds[-1:] != [b"IEND"]:
+        return "no IEND chunk"
+    return None if b"IDAT" in kinds else "no pixel data"
+
+
 def png_row(data, y):
     """(width, height, pixels of row y as (r, g, b) tuples) of an 8-bit RGB or RGBA PNG, read with the standard library."""
     if data[:8] != b"\x89PNG\r\n\x1a\n":
@@ -325,11 +346,13 @@ def main():
             w, h, seen = 0, 0, [repr(e)]
         want = browser_site.SHOT_RGB
         numbers["screenshot"] = {"width": w, "height": h, "bytes": len(shot), "sampled": seen}
+        broken = png_problem(shot)
         check("screenshot_png_of_page",
-              code == 0 and os.path.dirname(file) == shots and pngs() == [file] and shot[:8] == b"\x89PNG\r\n\x1a\n"
+              code == 0 and os.path.dirname(file) == shots and pngs() == [file] and broken is None
               and w >= 200 and h >= 200 and len(shot) > 1024
               and all(isinstance(p, tuple) and all(abs(v - t) <= 24 for v, t in zip(p, want)) for p in seen),
-              f"exit {code}, {said[:120] or o.strip()[:120]}; {w} x {h} px, {len(shot)} bytes; block pixels {seen}, "
+              f"exit {code}, {said[:120] or o.strip()[:120]}; {w} x {h} px, {len(shot)} bytes, "
+              f"PNG {broken or 'whole'}; block pixels {seen}, "
               f"fixture rgb{want}; PNGs under home: {[os.path.relpath(p, os.path.realpath(lab.home)) for p in pngs()]}")
 
         # A2 live: two more sessions; each gets an empty space of its own and its verbs drive only that space.

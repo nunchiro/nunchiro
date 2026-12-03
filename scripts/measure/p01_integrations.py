@@ -23,9 +23,9 @@ requests go over the window's own socket (its token from `window_auth`), as the 
   sources: issue and task sources with a page that this run proved (GitHub by X1, GitLab by X1-gitlab), each named
        proven or not; Jira and Linear have no page in the app.
 Prints `<row> yes|no <evidence>` per row; exits 1 when a check could not run. Stops only the cores it started.
-`--real` leaves all of the above alone and runs G3, X1, X8, G6, X1-gitlab and M1 through the real gh, claude, glab and
-ssh, read-only, and keeps the evidence (Rule 6): scripts/measure/p01_real.py."""
-import argparse, base64, json, os, socket, subprocess, sys, tempfile, time
+`--real` leaves all of the above alone and runs G3, X1, X8, G6, X1-gitlab, M1 and (with --bt7) BT7 through a live core
+whose gh, claude, glab and ssh are the real ones, read-only, and keeps the evidence (Rule 6): scripts/measure/p01_real.py."""
+import argparse, json, socket, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -34,10 +34,10 @@ sys.path.insert(0, str(ROOT / "scripts/scenario"))
 from lib import clean_env  # noqa: E402
 sys.path.insert(0, str(HERE))
 import p01_real  # noqa: E402
+from real_core import CoreProcess, RealCore, Ws, frame, git, ok, read_frame, wait  # noqa: E402
 
 FAKE_AGENTS = ROOT / "crates/nunchiro/tests/fixtures/agent-cli"
 FAKE_SSH = ROOT / "scripts/scenario/fake-ssh"
-ORIGIN = "tauri://localhost"  # the app's own window origin (http/mod.rs DEFAULT_ORIGINS)
 REPO = "example/app"
 GH_URL = f"https://github.com/{REPO}.git"
 PR_URL = f"https://github.com/{REPO}/pull/58"
@@ -112,85 +112,6 @@ exec '{agents}/claude' "$@"
 """
 
 
-def frame(data, mask):
-    """One masked client text frame (RFC 6455 5.2)."""
-    n = len(data)
-    size = bytes([0x80 | n]) if n < 126 else (bytes([0xFE]) + n.to_bytes(2, "big") if n < 65536
-                                                else bytes([0xFF]) + n.to_bytes(8, "big"))
-    return bytes([0x81]) + size + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data))
-
-
-def read_frame(read):
-    """(fin, opcode, payload) of one server frame; `read(n)` returns exactly n bytes."""
-    b0, b1 = read(2)
-    n = b1 & 0x7F
-    if n >= 126:
-        n = int.from_bytes(read(2 if n == 126 else 8), "big")
-    mask = read(4) if b1 & 0x80 else b""
-    data = read(n)
-    if mask:
-        data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
-    return bool(b0 & 0x80), b0 & 0x0F, data
-
-
-class Ws:
-    """A minimal WebSocket client for the core's `/ws` (stdlib only): text frames, ping, fragments."""
-
-    def __init__(self, port, token, origin, host=None):
-        self.s = socket.create_connection(("127.0.0.1", port), timeout=60)
-        key = base64.b64encode(os.urandom(16)).decode()
-        self.s.sendall((f"GET /ws HTTP/1.1\r\nHost: {host or f'127.0.0.1:{port}'}\r\nUpgrade: websocket\r\n"
-                        f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
-                        f"Sec-WebSocket-Protocol: nunchiro.v1, nunchiro.token.{token}\r\nOrigin: {origin}\r\n\r\n").encode())
-        self.f = self.s.makefile("rb")
-        status = self.f.readline().decode().strip()
-        if " 101 " not in status + " ":
-            raise RuntimeError(f"websocket refused: {status}")
-        while self.f.readline() not in (b"\r\n", b""):
-            pass
-        self.n = 0
-
-    def _read(self, n):
-        b = self.f.read(n)
-        if len(b) != n:
-            raise ConnectionError("websocket closed")
-        return b
-
-    def recv(self):
-        buf, op0 = b"", None
-        while True:
-            fin, op, data = read_frame(self._read)
-            if op == 8:
-                raise ConnectionError("websocket closed")
-            if op == 9:
-                self.s.sendall(frame(data, os.urandom(4)).replace(b"\x81", b"\x8a", 1))
-            if op in (9, 10):
-                continue
-            op0, buf = op0 or op, buf + data
-            if fin:
-                if op0 == 1:
-                    return buf.decode()
-                buf, op0 = b"", None  # a binary frame (terminal bytes): not a reply
-
-    def call(self, body, key="request"):
-        self.n += 1
-        self.s.sendall(frame(json.dumps({"id": self.n, key: body}).encode(), os.urandom(4)))
-        while True:
-            m = json.loads(self.recv())
-            if m.get("id") == self.n:
-                return m.get("response")
-
-    def close(self):
-        self.s.close()
-
-
-def ok(response):
-    """A window reply's Ok body; raises with the core's refusal."""
-    if not isinstance(response, dict) or "Ok" not in response:
-        raise RuntimeError(f"refused: {str(response)[:300]}")
-    return response["Ok"]
-
-
 def runs(text, verb):
     """The gh argv lines (`a|b|c|`) that start with `verb` (e.g. 'pr|create')."""
     return [l for l in text.splitlines() if l.startswith(verb + "|")]
@@ -209,12 +130,7 @@ def line(row, ok_, evidence):
     return f"{row} {'yes' if ok_ else 'no'} {' '.join(str(evidence).split())}"
 
 
-def git(cwd, *args):
-    return subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-                           "-c", "gc.auto=0", *args], capture_output=True, text=True, check=True).stdout.strip()
-
-
-class Core:
+class Core(CoreProcess):
     def __init__(self, bin_, name, settings=None, env=None):
         self.bin = bin_
         self.dir = Path(tempfile.mkdtemp(prefix=f"p01{name}-", dir="/tmp")).resolve()  # short: core.sock path limit
@@ -233,67 +149,7 @@ class Core:
                               "NUNCHIRO_STARTUP_QUIET_MS": "300", "NUNCHIRO_SHELL_SIZE_WAIT_MS": "0",
                               "NUNCHIRO_TEST_OPENER": "record", **(env or {})})
         self.env.pop("NUNCHIRO_TOKEN", None)
-        self.log = open(self.dir / "core.log", "wb")
-        self.proc = subprocess.Popen([self.bin, "serve"], env=self.env, stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.DEVNULL, stderr=self.log)
-        until = time.time() + 30
-        while True:
-            try:
-                self.call({"op": "snapshot"})
-                break
-            except (OSError, ValueError):
-                if time.time() > until or self.proc.poll() is not None:
-                    raise RuntimeError(f"core did not start; log {self.dir / 'core.log'}")
-                time.sleep(0.1)
-        self.ws = None
-
-    def run(self, *args, stdin=""):
-        return subprocess.run([self.bin, *args], env=self.env, input=stdin, capture_output=True, text=True, timeout=60)
-
-    def ok(self, *args):
-        r = self.run(*args)
-        if r.returncode:
-            raise RuntimeError(f"nunchiro {' '.join(args)}: {(r.stderr or r.stdout).strip()}")
-        return r.stdout
-
-    def call(self, request):
-        token = (self.home / "core.token").read_text()
-        with socket.socket(socket.AF_UNIX) as s:
-            s.settimeout(60)
-            s.connect(str(self.home / "core.sock"))
-            s.sendall((json.dumps({"token": token, "request": request}) + "\n").encode())
-            return json.loads(s.makefile(encoding="utf-8").readline())
-
-    def window(self, request, key="request"):
-        """One request as the app's window sends it, on the window socket."""
-        if self.ws is None:
-            auth = ok(self.call({"op": "window_auth"}))
-            self.ws = Ws(auth["port"], auth["token"], ORIGIN)
-        return self.ws.call(request, key)
-
-    def file(self, name):
-        p = self.dir / name
-        return p.read_text() if p.exists() else ""
-
-    def stop(self):
-        if self.ws:
-            self.ws.close()
-        try:
-            self.run("serve", "stop", "--yes")
-            self.proc.wait(timeout=15)
-        except Exception:
-            self.proc.kill()  # only the core this run started
-        self.log.close()
-
-
-def wait(pred, secs=20):
-    until = time.time() + secs
-    while time.time() < until:
-        v = pred()
-        if v:
-            return v
-        time.sleep(0.2)
-    return None
+        self.start()
 
 
 def setup_repo(c):
@@ -573,7 +429,7 @@ def main():
     a = ap.parse_args()
     p01_real.check_remote_flags(a, ap.error)
     if a.real:  # the real tools; the default mode below is untouched
-        return p01_real.main(a, Core, ok, ROOT)
+        return p01_real.main(a, RealCore, ok, ROOT)
     if a.self_test:
         return self_test()
     if not Path(a.nunchiro).is_file():

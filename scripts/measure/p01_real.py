@@ -1,30 +1,37 @@
 """Scorecard p01 `--real` mode: the same capability rows, shown through the real tools (Rule 6).
-Usage: p01_integrations.py --real [--repo OWNER/NAME] [--issues-repo OWNER/NAME] [--gitlab-project GROUP/PROJECT]
-                          [--machine ALIAS --remote-project DIR --nunchiro BIN] [--evidence-dir DIR] [--strict]
+Usage: p01_integrations.py --real --nunchiro BIN [--repo OWNER/NAME] [--pr N] [--issues-repo OWNER/NAME]
+                          [--gitlab-project GROUP/PROJECT] [--machine ALIAS --remote-project DIR]
+                          [--bt7 PR_URL [--bt7-wait SECONDS]] [--write-repo OWNER/NAME] [--evidence-dir DIR] [--strict]
 
 The default mode of p01_integrations.py answers from stand-ins (a fake gh, claude and ssh); a row proven only that
-way is partial. This mode runs the real tools and keeps what they said. It never builds anything, never writes to
-GitHub or GitLab and never changes a tracked file:
-  G3, X1, X8  `gh auth status`, `gh issue list`, `gh issue view`, `gh pr list`, `gh pr view` on --repo (default
-              nunchiro/nunchiro): the issue list and view, the pull request list and one pull request's checks.
-              X1 reads --issues-repo when given (a repository with no issue, such as one with issues unused, cannot
-              show a list and view). gh is only ever asked to read: assert_read_only refuses every other gh and glab command.
-  G6          one `claude -p` run (the arguments Write with AI uses: no tools, no MCP, nothing saved) over a small
-              diff of its own, with a timeout; skipped when claude is not installed.
-  X1-gitlab   with --gitlab-project, `glab issue list` and `glab issue view` on it; skipped, with the reason, when
-              glab is not installed or not signed in. The source count is 1 (GitHub) until that passes, then 2.
-  M1          with --machine and --remote-project (and --nunchiro, an existing build; real mode never builds): a
-              core with the real ssh starts a session on the machine and the remote's file list, read, Go to file,
-              Search and one write are done on a scratch folder made inside --remote-project (p01-scratch-<time>,
-              removed at the end); the core's own confinement must refuse `root: data`, `.git`, a write to `.nunchiro` and
-              `..` paths, each with a policy reason (never `not found` or an ssh failure); the evidence is scrubbed of tokens.
-Writes <evidence-dir>/p01-integrations-real-<date>.txt and .json: the commit, the tool versions, the times, each
-command's argv and exact exit code, and `real: true`. A row is yes, no (it ran and failed) or skip (it could not
-run: no tool, no sign-in, not asked). Exit 1 on a no, and with --strict on a skip too.
+way is partial. This mode starts the --nunchiro build (never builds one; a debug build, since a release build gives its
+window socket only to the app) as a core on its own temporary homes, whose gh, glab, claude and ssh are the host's real
+ones behind a logging, read-only wrapper (real_core.py). The core builds each argument vector and parses each answer. A row is yes only when the core's answer is right and the wrapper holds a
+receipt of the real tool's run with exit code 0:
+  G3, X8, X1  the core's pr_list, pr_view and issues list and view of --repo (default nunchiro/nunchiro); X1 reads
+              --issues-repo when given. G3 views --pr, or the first open pull request with checks.
+  G6          the core's Write with AI (pr_write) over a small change of its own: one `claude -p` run with no tools.
+  X1-gitlab   with --gitlab-project, the core's issues list and view of a project with that GitLab origin, through
+              glab; skipped, with the reason, when glab is not installed or not signed in. The source count is 1
+              (GitHub) until that passes, then 2.
+  M1          with --machine and --remote-project: a session on the machine and the remote's file list, read, Go to
+              file, Search and one write on a scratch folder made inside --remote-project (p01-scratch-<time>, removed
+              at the end); the core's own confinement must refuse `root: data`, `.git`, a write to `.nunchiro` and
+              `..` paths, each with a policy reason (never `not found` or an ssh failure).
+  BT7-read    with --bt7 (a pull request with a failing check): the core's view names the failing checks, and a
+              checks_failed trigger on that repository reads it through the real gh.
+  BT7         that trigger fires on a new failing check within --bt7-wait seconds (it raises a card; no agent starts).
+              Skipped when none appears: what fails before the first read is the trigger's starting point.
+This harness writes nothing to GitHub or GitLab: the wrapper refuses every gh and glab write. --write-repo lifts that
+for commands that target exactly that scratch repository. Writes <evidence-dir>/p01-integrations-real-<date>.txt and
+.json: the commit, the core's and the tools' versions, the times, each row's receipts (tool, scrubbed argv, exit code,
+size and shape of stdout) and `real: true`. A row is yes, no (it ran and failed) or skip (it could not run: no build,
+no tool, no sign-in, not asked). Exit 1 on a no, and with --strict on a skip too.
 """
 import argparse
 import datetime
 import json
+import os
 import re
 import shlex
 import shutil
@@ -32,9 +39,13 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-SCHEMA = "p01-real/1"
+import real_core
+from real_core import REDACTED, redact  # callers and tests read both here
+
+SCHEMA = "p01-real/2"
 DEFAULT_REPO = "nunchiro/nunchiro"
-ROWS = ["G3", "G6", "X1", "X8", "X1-gitlab", "M1"]
+ROWS = ["G3", "G6", "X1", "X8", "X1-gitlab", "M1", "BT7-read", "BT7"]
+FIRST_READ = 60  # seconds a new trigger may take to read its repository once
 # The only commands gh and glab are ever asked: reads. Everything else (create, merge, close, comment, api, ...) is
 # refused before it starts.
 READ_ONLY = {
@@ -53,24 +64,6 @@ CLAUDE_ARGS = ["-p", "--model", "{model}", "--tools", "", "--strict-mcp-config",
 
 # gh and glab flags that would print a token or open a browser, whatever the command.
 FORBIDDEN_FLAGS = {"--show-token", "--web", "-w"}
-REDACTED = "[REDACTED]"
-# Token shapes gh, glab and claude can print, and bearer headers. Scrubbed from everything written as evidence.
-SECRET_PATTERNS = [
-    (re.compile(r"Authorization:\s*Bearer\s+\S+", re.IGNORECASE), f"Authorization: {REDACTED}"),
-    (re.compile(r"Bearer\s+\S+"), f"Bearer {REDACTED}"),
-    (re.compile(r"gh[pousr]_[A-Za-z0-9_]+"), REDACTED),
-    (re.compile(r"github_pat_[A-Za-z0-9_]+"), REDACTED),
-    (re.compile(r"glpat-[A-Za-z0-9_-]+"), REDACTED),
-    (re.compile(r"sk-ant-[A-Za-z0-9_-]+"), REDACTED),
-]
-
-
-def redact(text):
-    """`text` with every token and bearer header replaced by [REDACTED]."""
-    text = text if isinstance(text, str) else str(text)
-    for pattern, replacement in SECRET_PATTERNS:
-        text = pattern.sub(replacement, text)
-    return text
 
 
 def redact_obj(v):
@@ -131,7 +124,7 @@ def _text(v):
 
 def add_args(ap):
     ap.add_argument("--real", action="store_true",
-                    help="run the rows through the real gh, claude, glab and ssh (read-only; never builds)")
+                    help="run the rows through a live core and the real gh, claude, glab and ssh (read-only; never builds)")
     ap.add_argument("--repo", default=DEFAULT_REPO, help="the GitHub repository gh reads (--real)")
     ap.add_argument("--issues-repo", help="the GitHub repository whose issues X1 reads (--real; default --repo)")
     ap.add_argument("--gitlab-project", help="GROUP/PROJECT glab reads (--real); skipped without glab")
@@ -139,7 +132,11 @@ def add_args(ap):
     ap.add_argument("--remote-project", help="a project folder on --machine; a scratch folder is made in it")
     ap.add_argument("--timeout", type=int, default=60, help="seconds each gh or glab command may take (--real)")
     ap.add_argument("--claude-timeout", type=int, default=120, help="seconds the claude run may take (--real)")
-    ap.add_argument("--claude-model", default="haiku", help="the model of the claude run (--real)")
+    ap.add_argument("--claude-model", default="haiku", help="the model of a direct claude run; the core picks its own")
+    ap.add_argument("--pr", type=int, help="the pull request of --repo that G3 views (--real)")
+    ap.add_argument("--bt7", metavar="PR_URL", help="a GitHub pull request with a failing check, for BT7 (--real)")
+    ap.add_argument("--bt7-wait", type=int, default=0, help="seconds to wait for the BT7 trigger to fire (--real)")
+    ap.add_argument("--write-repo", help="the one scratch repository gh and glab writes may target (--real)")
     ap.add_argument("--evidence-dir", help="write the evidence .txt and .json here (--real)")
     ap.add_argument("--strict", action="store_true", help="a skipped row fails the run (--real)")
     return ap
@@ -187,6 +184,9 @@ def remote_project_problem(path):
     return None
 
 
+PULL_LINK = re.compile(rf"https://github\.com/({_SEGMENT}/{_SEGMENT})/pull/([1-9]\d{{0,8}})", re.ASCII)
+
+
 def check_remote_flags(a, error):
     """Every real-mode flag, checked before any command runs; `error` is the parser's (it exits)."""
     if bool(a.machine) != bool(a.remote_project):
@@ -200,6 +200,14 @@ def check_remote_flags(a, error):
         problem = remote_project_problem(a.remote_project)
         if problem:
             error(f"--remote-project: {problem}")
+    if a.write_repo is not None and not valid_gitlab_project(a.write_repo):
+        error(f"--write-repo must be OWNER/NAME, got {a.write_repo!r}")
+    if a.bt7 is not None and not (PULL_LINK.fullmatch(a.bt7) and _plain(a.bt7[len("https://"):])):
+        error(f"--bt7 must be https://github.com/OWNER/NAME/pull/N, got {a.bt7!r}")
+    if a.pr is not None and a.pr <= 0:
+        error(f"--pr must be a pull request number, got {a.pr}")
+    if a.bt7_wait < 0:
+        error(f"--bt7-wait must be 0 or more seconds, got {a.bt7_wait}")
     for flag, v in (("--timeout", a.timeout), ("--claude-timeout", a.claude_timeout)):
         if v <= 0:
             error(f"{flag} must be above 0 seconds, got {v}")
@@ -357,6 +365,202 @@ def check_glab(run, which, project, timeout):
     good = view["exit_code"] == 0 and opened is not None
     return row("yes" if good else "no", f"glab issue list on {project}: {len(issues)} issue(s); glab issue view {n} exit "
                                         f"{view['exit_code']}", cmds)
+
+
+CORE_FAILURES = (RuntimeError, OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError)
+
+
+def ran(receipts, tool, *words):
+    """The receipts of real runs of `tool` that exited 0 and whose argv starts with `words`."""
+    return [r for r in receipts if r["tool"] == tool and r["rc"] == 0 and not r["refused"]
+            and tuple(r["argv"][:len(words)]) == words]
+
+
+def proven(core, since, good, said, needs):
+    """A row from the core's answer (`good`, `said`) and the receipts since `since`: yes only when every (tool, *words)
+    in `needs` has a real run behind it."""
+    receipts = core.receipts(since)
+    found = [ran(receipts, *n) for n in needs]
+    missing = [" ".join(n[:3]) for n, f in zip(needs, found) if not f]
+    if missing:
+        said = f"{said}; no receipt of a real `{'`, `'.join(missing)}` exiting 0"
+    good = good and not missing
+    kept = [r for f in found for r in f] if good else receipts
+    return {**row("yes" if good else "no", said), "receipts": kept}
+
+
+def hinted(listing):
+    return f" (the core's hint: {listing['hint']})" if listing.get("hint") else ""
+
+
+def core_x8(core, a):
+    since = len(core.receipts())
+    listing = core.pr_list()
+    mine = [p for p in listing["prs"] if p["repo"].lower() == a.repo.lower()]
+    said = (f"core pr_list: {len(mine)} open pull request(s) of {a.repo} {['#%s' % p['number'] for p in mine][:10]}"
+            if mine else f"the core listed no open pull request of {a.repo}{hinted(listing)} (name one that has some "
+                         f"with --repo)")
+    return proven(core, since, bool(mine), said, [("gh", "pr", "list", "--repo", a.repo)])
+
+
+def core_g3(core, a):
+    number = a.pr
+    if number is None:
+        listing = core.pr_list()
+        number = next((p["number"] for p in listing["prs"]
+                       if p["repo"].lower() == a.repo.lower() and p["checks"] != "none"), None)
+        if number is None:
+            return row("no", f"no open pull request of {a.repo} with checks{hinted(listing)} (name one with --pr)")
+    url = f"https://github.com/{a.repo}/pull/{number}"
+    since = len(core.receipts())
+    view = core.pr_view(url)
+    good = view["number"] == number and view["checks"] in ("pass", "fail", "pending")
+    said = f"core pr_view of {a.repo} #{view['number']}: checks {view['checks']!r}, failing " \
+           f"{[f['name'] for f in view['failed']][:8]}"
+    return proven(core, since, good, said, [("gh", "pr", "view", url)])
+
+
+def core_x1(core, a):
+    repo = a.issues_repo or a.repo
+    since = len(core.receipts())
+    listing = core.issues_list()
+    mine = [i for i in listing["issues"] if i["source"] == "github" and i["repo"].lower() == repo.lower()]
+    needs = [("gh", "issue", "list", "--repo", repo)]
+    if not mine:
+        return proven(core, since, False, f"the core listed no open issue of {repo}{hinted(listing)} (name another "
+                                          f"repository with --issues-repo)", needs)
+    first = mine[0]
+    issue = core.issue_view(first["url"])
+    said = f"core issues list: {len(mine)} of {repo}; opened #{issue['number']} {issue['title']!r}"
+    return proven(core, since, issue["number"] == first["number"], said, needs + [("gh", "issue", "view", first["url"])])
+
+
+def core_g6(core, a):
+    session = core.session(core.project("p01-write"), "claude", "p01-write")
+    since = len(core.receipts())
+    written = core.text_gen(session)
+    message = str(written["message"]).strip()
+    said = f"core Write with AI (pr_write) over a one-line change: {message[:120]!r}"
+    return proven(core, since, bool(message), said, [("claude", "-p")])
+
+
+def core_gitlab(core, a):
+    repo = f"https://gitlab.com/{a.gitlab_project}"
+    core.session(core.project("p01-gitlab", origin=repo + ".git"), "shell", "p01-gitlab")
+    since = len(core.receipts())
+    listing = core.issues_list()
+    mine = [i for i in listing["issues"]
+            if i["source"] == "gitlab" and i["repo"].lower() == a.gitlab_project.lower()]
+    needs = [("glab", "issue", "list", "-R", repo)]
+    if not mine:
+        why = f"the core listed no open GitLab issue of {a.gitlab_project}{hinted(listing)}"
+        if "not logged in" in str(listing.get("hint")):
+            return {**row("skip", why), "receipts": core.receipts(since)}
+        return proven(core, since, False, why, needs)
+    first = mine[0]
+    issue = core.issue_view(first["url"])
+    said = f"core issues list: {len(mine)} of GitLab {a.gitlab_project}; opened #{issue['number']} {issue['title']!r}"
+    return proven(core, since, issue["number"] == first["number"], said,
+                  needs + [("glab", "issue", "view", str(first["number"]), "-R", repo)])
+
+
+def core_bt7(core, a):
+    """{BT7-read, BT7}: the failing checks of --bt7's pull request, and its repository watched by a real trigger."""
+    repo, number = PULL_LINK.fullmatch(a.bt7).groups()
+    since = len(core.receipts())
+    core.pin(a.bt7)
+    view = core.pr_view(a.bt7)
+    names = [f["name"] for f in view["failed"]]
+    project = core.project("p01-watch")
+    core.session(project, "shell", "p01-watch")  # a trigger takes only a project the core knows
+    core.watch_failing_checks(repo, project)
+
+    def reads():
+        return [r for r in ran(core.receipts(since), "gh", "pr", "list", "--repo", repo)
+                if real_core.CHECKS_FIELDS in r["argv"]]
+    first = real_core.wait(reads, FIRST_READ, 1) or []
+    failing = bool(first) and first[0]["shape"] not in ("empty", "json-array(0)")
+    good = view["number"] == int(number) and view["checks"] == "fail" and bool(names) and failing
+    said = (f"core pr_view of {repo} #{number}: checks {view['checks']!r}, failing {names[:8]}; the checks_failed "
+            f"trigger's read through gh answered {first[0]['shape'] if first else 'nothing'}")
+    read = proven(core, since, good, said, [("gh", "pr", "view", a.bt7), ("gh", "pr", "list", "--repo", repo)])
+    if read["status"] != "yes":
+        return {"BT7-read": read, "BT7": row("skip", "BT7-read did not pass, so no fire was awaited")}
+    fired = a.bt7_wait and real_core.wait(lambda: "waiting for your yes" in core.trigger_last(), a.bt7_wait, 5)
+    if not fired:
+        why = (f"no new failing check on {repo} within {a.bt7_wait}s" if a.bt7_wait else
+               "no --bt7-wait given, so no fire was awaited")
+        return {"BT7-read": read, "BT7": row("skip", f"{why}; what failed before the first read fires nothing")}
+    said = f"the checks_failed trigger on {repo} fired on a new failing check: a card waits for the owner's yes"
+    return {"BT7-read": read, "BT7": proven(core, since, True, said, [("gh", "pr", "list", "--repo", repo)])}
+
+
+def core_reads(a, which, core_cls=real_core.RealCore):
+    """The rows a live core answers (all but M1), each with its receipts."""
+    names = ["G3", "X8", "X1", "G6", "X1-gitlab"] + (["BT7-read", "BT7"] if a.bt7 else [])
+
+    def every(status, why):
+        return {n: row(status, why) for n in names}
+    if not a.nunchiro or not Path(a.nunchiro).is_file():
+        return every("skip", "needs an existing --nunchiro build; real mode never builds (nothing was run)")
+    try:
+        core = core_cls(a.nunchiro, "g", env={"NUNCHIRO_WRITE_AI_MS": str(a.claude_timeout * 1000)},
+                        write_repo=a.write_repo, which=which)
+    except CORE_FAILURES as e:
+        return every("no", f"the core did not start: {type(e).__name__}: {e}")
+    out = {}
+
+    def check(name, fn, needs_tool):
+        if not which(needs_tool):
+            out[name] = row("skip", f"{needs_tool} is not installed (nothing was run)")
+            return
+        try:
+            out[name] = fn(core, a)
+        except CORE_FAILURES as e:
+            out[name] = {**row("no", f"{type(e).__name__}: {e}"), "receipts": core.receipts()}
+    try:
+        core.timeout = max(60, a.claude_timeout + 30)
+        try:
+            core.live_on()
+            for repo in dict.fromkeys((a.repo, a.issues_repo or a.repo)):
+                core.pin(f"https://github.com/{repo}/pull/1")  # any number: the lists read the repository
+        except CORE_FAILURES as e:
+            hint = (" (a release build gives its window socket only to the app: pass a debug build as --nunchiro)"
+                    if "operation not granted" in str(e) else "")
+            return every("no", f"the core would not watch the repository: {e}{hint}")
+        check("X8", core_x8, "gh")
+        check("G3", core_g3, "gh")
+        check("X1", core_x1, "gh")
+        check("G6", core_g6, "claude")
+        if a.gitlab_project:
+            check("X1-gitlab", core_gitlab, "glab")
+        else:
+            out["X1-gitlab"] = row("skip", "no --gitlab-project given (nothing was run)")
+        if a.bt7:
+            if which("gh"):
+                try:
+                    out.update(core_bt7(core, a))
+                except CORE_FAILURES as e:
+                    out["BT7-read"] = {**row("no", f"{type(e).__name__}: {e}"), "receipts": core.receipts()}
+                    out["BT7"] = row("skip", "BT7-read did not pass, so no fire was awaited")
+            else:
+                out["BT7-read"] = out["BT7"] = row("skip", "gh is not installed (nothing was run)")
+    finally:
+        core.stop()
+    return out
+
+
+def core_version(path):
+    """What `path --version` says, on a home of its own."""
+    if not path or not Path(path).is_file():
+        return None
+    with tempfile.TemporaryDirectory(prefix="p01-version-") as home:
+        try:
+            r = subprocess.run([str(Path(path).resolve()), "--version"], capture_output=True, text=True, timeout=20,
+                               env={**os.environ, "NUNCHIRO_HOME": home})
+        except (OSError, subprocess.SubprocessError):
+            return "unknown"
+    return r.stdout.strip() or "unknown"
 
 
 def sources(rows, gitlab):
@@ -533,15 +737,19 @@ def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def collect(a, run=run_cmd, which=shutil.which, commit=None, now=utc_now, remote=None):
-    """The evidence record. `remote` is a callable (machine, remote_project, stamp) -> row for M1, made by the
-    caller that owns a core; without it M1 is a skip with its reason."""
+def collect(a, run=run_cmd, which=shutil.which, commit=None, now=utc_now, remote=None, reads=None):
+    """The evidence record. `reads` is a callable (a, which) -> rows answered by a live core (core_reads); without it
+    the tools are asked directly, which says nothing about the core. `remote` is a callable (machine, remote_project,
+    stamp) -> row for M1, made by the caller that owns a core; without it M1 is a skip with its reason."""
     started = now()
     versions = tool_versions(run, which)
     rows = {}
-    rows.update(check_gh(run, which, a.repo, a.timeout, a.issues_repo))
-    rows.update(check_claude(run, which, a.claude_timeout, a.claude_model))
-    rows["X1-gitlab"] = check_glab(run, which, a.gitlab_project, a.timeout)
+    if reads:
+        rows.update(reads(a, which))
+    else:
+        rows.update(check_gh(run, which, a.repo, a.timeout, a.issues_repo))
+        rows.update(check_claude(run, which, a.claude_timeout, a.claude_model))
+        rows["X1-gitlab"] = check_glab(run, which, a.gitlab_project, a.timeout)
     if a.machine and remote:
         stamp = started.replace("-", "").replace(":", "")
         rows["M1"] = remote(a.machine, a.remote_project, stamp)
@@ -549,6 +757,8 @@ def collect(a, run=run_cmd, which=shutil.which, commit=None, now=utc_now, remote
         rows["M1"] = row("skip", "needs --machine ALIAS --remote-project DIR and a built --nunchiro (nothing was run)"
                          if not a.machine else "needs an existing --nunchiro build; real mode never builds")
     return {"schema": SCHEMA, "real": True, "commit": commit or git_commit(Path(__file__).resolve().parents[2]),
+            "routed": "core" if reads else "direct",
+            "core": core_version(getattr(a, "nunchiro", None)) if reads else None, "write_repo": a.write_repo,
             "started": started, "finished": now(), "repo": a.repo, "issues_repo": a.issues_repo or a.repo, "gitlab_project": a.gitlab_project,
             "machine": a.machine, "tool_versions": versions, "rows": rows,
             "sources": sources(rows, rows["X1-gitlab"])}
@@ -557,13 +767,17 @@ def collect(a, run=run_cmd, which=shutil.which, commit=None, now=utc_now, remote
 def render_text(ev):
     lines = [f"p01 real: true schema {ev['schema']} commit {ev['commit']} started {ev['started']} finished "
              f"{ev['finished']} repo {ev['repo']}",
+             f"routed {ev.get('routed', 'direct')} core {ev.get('core') or 'none'}",
              "tools " + "; ".join(f"{k} {v or 'absent'}" for k, v in ev["tool_versions"].items())]
     for name in ROWS:
         r = ev["rows"].get(name)
         if r:
             codes = ",".join("timeout" if c["timed_out"] else "missing" if c["missing"] else str(c["exit_code"])
                              for c in r["commands"])
-            lines.append(f"{name} {r['status']} {r['evidence']}" + (f" [exit codes {codes}]" if codes else ""))
+            got = ", ".join(f"{c['tool']} {' '.join(c['argv'][:2]) if c['tool'] != 'ssh' else 'relay'} rc={c['rc']}"
+                            for c in r.get("receipts", [])[:8])
+            lines.append(f"{name} {r['status']} {r['evidence']}" + (f" [exit codes {codes}]" if codes else "")
+                         + (f" [receipts {got}]" if got else ""))
     s = ev["sources"]
     lines.append(f"sources {s['count']} GitHub issues {'proven' if s['github'] else 'not proven'}, GitLab issues "
                  f"{'proven' if s['gitlab'] else 'not proven'} by the real tools in this run; Jira and Linear have no "
@@ -596,7 +810,7 @@ def remote_runner(a, core_cls, ok, root):
         if not a.nunchiro or not Path(a.nunchiro).is_file():
             return row("skip", f"no built nunchiro at {a.nunchiro}; real mode never builds (run cargo build first)")
         bin_ = str(Path(a.nunchiro).resolve())
-        local, session_id, result, close_problem = None, None, None, None
+        local, session_id, result, close_problem, receipts = None, None, None, None, None
         try:
             local = core_cls(bin_, "r", settings={"machines": {machine: {"projects": {str(root): remote_project}}}},
                              env={"NUNCHIRO_BIN": bin_})
@@ -623,9 +837,17 @@ def remote_runner(a, core_cls, ok, root):
             finally:
                 if local is not None:
                     local.stop()
+                    if hasattr(local, "receipts"):
+                        receipts = local.receipts()
+        if receipts is not None:
+            relay = [r for r in ran(receipts, "ssh") if "nunchiro machine relay" in " ".join(r["argv"][-1:])]
+            if result["status"] == "yes" and not relay:
+                result = row("no", f"{result['evidence']} (no receipt of the core's own ssh relay run exiting 0)",
+                             result["commands"])
+            result["receipts"] = relay or receipts
         if close_problem:
-            result = row("no", f"{result['evidence']} (M1: session close {session_id} on {machine} failed: "
-                               f"{close_problem})", result["commands"])
+            result = {**result, **row("no", f"{result['evidence']} (M1: session close {session_id} on {machine} "
+                                            f"failed: {close_problem})", result["commands"])}
         return result
     return go
 
@@ -634,9 +856,9 @@ def run_cmd_ssh(argv, timeout, stdin=None):
     return run_cmd(argv, timeout, stdin)
 
 
-def main(a, core_cls=None, ok=None, root=None, **collect_kw):
+def main(a, core_cls=None, ok=None, root=None, reads=core_reads, **collect_kw):
     remote = remote_runner(a, core_cls, ok, root) if (a.machine and core_cls) else None
-    ev = collect(a, remote=remote, **collect_kw)
+    ev = collect(a, remote=remote, reads=reads, **collect_kw)
     text = redact(render_text(redact_obj(ev)))  # stdout is scrubbed like the evidence files
     print(text, end="")
     if a.evidence_dir:

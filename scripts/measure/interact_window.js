@@ -44,10 +44,72 @@ function markAfter(entries, name, t0) {
   return m ? m.startTime : null;
 }
 
+const WINDOW_COVERED = 'not run: window covered';
+const SWITCH_ROWS = ['switch-terminal-to-chat', 'switch-chat-to-long-chat'];
+
+/** Whether row `name` is selected by `only` (prefix list; empty/absent means all rows). */
+function wantRow(name, only) {
+  return !only?.length || only.some((p) => name.startsWith(p));
+}
+
+/** Whether the switch-row tab strip needs to be opened before running switch rows. */
+function needsStrip(only, done = []) {
+  return SWITCH_ROWS.some((name) => wantRow(name, only) && !done.includes(name));
+}
+
+/** True when the document reports itself hidden/not visible (e.g. window covered/occluded on macOS). */
+function isDocumentHidden(doc) {
+  return Boolean(doc?.hidden) || (doc?.visibilityState !== undefined && doc.visibilityState !== 'visible');
+}
+
+/**
+ * Checks that the window is visible and painting animation frames.
+ * Resolves true when the document is visible and a frame fires within `timeoutMs`;
+ * resolves false when the document is hidden or no animation frame fires before `timeoutMs`.
+ */
+function checkWindowVisible({ doc, raf, after, timeoutMs = 1000 }) {
+  if (isDocumentHidden(doc)) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      cancel();
+      resolve(ok);
+    };
+    const cancel = after(timeoutMs, () => finish(false));
+    raf(() => finish(!isDocumentHidden(doc)));
+  });
+}
+
 if (typeof document !== 'undefined' && typeof window !== 'undefined' && window.__Q4W_SINK__) (() => {
   const KEY = 'nunchiro.q4w';
   const state = (() => { try { return JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch { return null; } })() || { done: [], cold: [] };
   const save = () => sessionStorage.setItem(KEY, JSON.stringify(state));
+
+  const coveredError = () => {
+    const err = new Error(WINDOW_COVERED);
+    err.windowCovered = true;
+    return err;
+  };
+  const isCoveredError = (e) => Boolean(e && (e.windowCovered || String(e.message ?? e).startsWith(WINDOW_COVERED)));
+  let coveredSeen = isDocumentHidden(document);
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (isDocumentHidden(document)) coveredSeen = true;
+    });
+  }
+  let frameTimeoutMs = 1000;
+  const assertVisible = async () => {
+    if (coveredSeen || isDocumentHidden(document)) throw coveredError();
+    const ok = await checkWindowVisible({
+      doc: document,
+      raf: (f) => requestAnimationFrame(f),
+      after: (ms, f) => { const t = setTimeout(f, ms); return () => clearTimeout(t); },
+      timeoutMs: frameTimeoutMs,
+    });
+    if (!ok || coveredSeen) throw coveredError();
+  };
 
   const rendered = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   const holds = (c) => {
@@ -85,12 +147,22 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined' && window._
   const first = (sel) => [...document.querySelectorAll(sel)].find(rendered) ?? null;
   const until = async (cond, ms = 15000) => {
     const end = performance.now() + ms;
-    while (performance.now() < end) { if (holds(cond)) return; await sleep(50); }
+    while (performance.now() < end) {
+      if (coveredSeen || isDocumentHidden(document)) throw coveredError();
+      if (holds(cond)) return;
+      await sleep(50);
+    }
+    await assertVisible();
     throw new Error(`not shown in ${ms} ms: ${JSON.stringify(cond)}`);
   };
   const gone = async (sel, ms = 5000) => {
     const end = performance.now() + ms;
-    while (performance.now() < end) { if (!first(sel)) return; await sleep(50); }
+    while (performance.now() < end) {
+      if (coveredSeen || isDocumentHidden(document)) throw coveredError();
+      if (!first(sel)) return;
+      await sleep(50);
+    }
+    await assertVisible();
     throw new Error(`still shown after ${ms} ms: ${sel}`);
   };
   /** A button (or any element) by its aria-label or its own text, inside `within`. */
@@ -133,7 +205,9 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined' && window._
   const timed = async (cond, act) => {
     const done = probe.arm(cond);
     await act();
-    return (await done) ?? 5000;
+    const elapsed = await done;
+    if (elapsed === null) await assertVisible();
+    return elapsed ?? 5000;
   };
 
   const connected = () => until({ sel: '[role="status"]', text: 'onnected' }, 30000); // interact.mjs: /connected/i
@@ -141,6 +215,7 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined' && window._
   const run = async () => {
     await connect();
     const job = JSON.parse(await next());
+    if (typeof job.frame_timeout_ms === 'number') frameTimeoutMs = job.frame_timeout_ms;
     const T = job.terms, C = job.chats;
     const otherTerms = Object.keys(T).filter((l) => !l.startsWith('shop-'));
     const termDrawn = (id, label) => ({ sel: `.term[data-session="${id}"]:not([hidden]) .xterm-rows`, text: `FIXTURE_READY ${label}` });
@@ -162,13 +237,15 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined' && window._
       await sleep(300);
     };
     const rows = {};
-    const want = (name) => !job.only?.length || job.only.some((p) => name.startsWith(p));
+    const want = (name) => wantRow(name, job.only);
     const row = async (name, what, fn) => {
       if (!want(name) || state.done.includes(name)) return;
+      await assertVisible();
       rows[name] = { what, ms: [] };
       try {
         await fn(rows[name].ms, rows[name]);
       } catch (e) {
+        if (isCoveredError(e)) throw e;
         rows[name].error = String(e.message ?? e).split('\n')[0];
         await shot(`${name}-error`);
       }
@@ -180,7 +257,9 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined' && window._
       return false;
     };
 
+    await assertVisible();
     await connected();
+    await assertVisible();
     if (!state.started) {
       state.started = true;
       save();
@@ -220,13 +299,16 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined' && window._
       const name = `nunchiro:chat-drawn ${C.history}`;
       for (let i = 0; i < job.repeats; i++) {
         await closeFromTree(C.history, chatDrawn(C.history)); // ends on shop-t0, another session, selected
+        await assertVisible();
         const t0 = performance.now();
         await press(treeRow(C.history));
         let m = null;
         while (m === null && performance.now() < t0 + 5000) {
+          if (coveredSeen || isDocumentHidden(document)) throw coveredError();
           m = markAfter(performance.getEntriesByType('mark'), name, t0);
           if (m === null) await sleep(20);
         }
+        if (m === null) await assertVisible();
         r.opens.push([t0, m]);
         ms.push(m === null ? 5000 : m - t0);
         await settle();
@@ -241,7 +323,7 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined' && window._
         await settle();
       }
     };
-    if (!state.done.includes('switch-chat-to-long-chat')) await strip();
+    if (needsStrip(job.only, state.done)) await strip();
     const pair = (a, condA, b, condB) => async (ms, back) => {
       for (let i = 0; i < job.repeats; i++) {
         await show(a, condA);
@@ -490,7 +572,7 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined' && window._
   run().catch(async (e) => {
     try {
       const tree = document.querySelector('.tree');
-      send({ fatal: String(e.message ?? e), size: [innerWidth, innerHeight], tree: !!tree, rows: document.querySelectorAll('.tree .row').length, wt2: document.querySelectorAll('.tree .row.wt2').length, menu: [...document.querySelectorAll('[data-menu-session]')].slice(0, 5).map((x) => `${x.tagName}.${x.className}`) });
+      send({ fatal: String(e.message ?? e), hidden: document.hidden, visibilityState: document.visibilityState, size: [innerWidth, innerHeight], tree: !!tree, rows: document.querySelectorAll('.tree .row').length, wt2: document.querySelectorAll('.tree .row.wt2').length, menu: [...document.querySelectorAll('[data-menu-session]')].slice(0, 5).map((x) => `${x.tagName}.${x.className}`) });
     } catch { /* no sink */ }
   });
 })();

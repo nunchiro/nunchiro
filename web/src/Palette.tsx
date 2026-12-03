@@ -1,7 +1,7 @@
 // Cmd+K palette: every command by name, plus "go to" each session.
 import { PLAIN } from './plainText';
 import { KeyChip } from './KeyChip';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Bindings, Command } from './keys';
 import type { Key } from './i18n';
 import { commandTitle, commandWords, pageWord } from './i18n/lib/commandTitle';
@@ -103,7 +103,9 @@ export function Palette({ commands, recent, bindings, onClose, t }: { commands: 
   const sessions = !q.trim() && all.length > RECENT ? [...all.slice(0, RECENT), { id: MORE, title: t('palette.sessions.more', { n: all.length }), name: '', run: () => {} }] : all;
   const list = GROUPS.flatMap((g) => (g === 'sessions' ? sessions : ranked.filter((c) => groupOf(c) === g))); // a header is no row: Up, Down and `sel` count rows only
   const enter = (prefix: Prefix) => (setQ(prefix + query), setSel(0), setSaid(''), input.current?.focus());
-  useEffect(() => {
+  // Layout effects so lazy Suspense mounts focus and arm Esc before paint, and unmounts restore focus synchronously
+  // before the next keystroke (otherwise WebKit can deliver Esc or prefix keys in the gap before passive useEffect runs).
+  useLayoutEffect(() => {
     input.current?.focus();
     const prev = back.current;
     return () => (prev as HTMLElement | null)?.focus?.();
@@ -119,7 +121,7 @@ export function Palette({ commands, recent, bindings, onClose, t }: { commands: 
   // right after ⌘K). The listeners read the latest `onClose` through the ref.
   const close = useRef(onClose);
   close.current = onClose;
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Ticket 535: Esc closes without acting, so a page the palette was opened from gets its keys back.
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && (e.stopPropagation(), pageFocus(true), close.current());
     const away = (e: PointerEvent) => !root.current?.contains(e.target as Node) && close.current();

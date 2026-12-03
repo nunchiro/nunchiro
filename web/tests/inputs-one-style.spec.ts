@@ -354,6 +354,7 @@ test('inputs_one_style_unopened_drift: each of the six components still draws it
 // walks it (or the reason it is not a field of the kit), and the shared rule must name both elements. A file with more
 // of them than listed, or an unlisted file, fails.
 const WALKED: Record<string, { count: number; by: string }> = {
+  'NewSession.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (the Run on machine select of New tab, Phase 3 PR 3, shows only when remote machines exist; named by its wrapping label)' },
   'board/CardEditor.tsx': { count: 3, by: 'inputs_one_style: card editor' },
   'bots/BotMemory.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the memory box opens on Edit in a bot\'s Memory tab; tests/bot-memory.spec.ts bot_memory_tab fills it)' },
   'bots/BotsView.tsx': { count: 1, by: 'inputs_one_style_unopened: bot soul box (opens on Edit)' },
@@ -381,6 +382,8 @@ const WALKED: Record<string, { count: number; by: string }> = {
   'schedule/TriggersSection.tsx': { count: 1, by: 'the shared :where(textarea) rule; not walked (the task box of the New trigger form, #123, opens on Add trigger in the Schedules widget; named by its aria-label)' },
   'search/Sessions.tsx': { count: 3, by: 'exception: filter chips (EXCEPTIONS); walked in inputs_one_style: search sessions' },
   'settings/accounts/providers.tsx': { count: 1, by: 'inputs_one_style: settings providers (Enter manually)' },
+  'settings/machines/MachineFolders.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (Project folders local-project select opens on Edit folders in a remote machine row, Phase 3 PR 3; aria-label machinesAccess.folderLocal)' },
+  'settings/machines/MachineRow.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (bound-folder select opens on New session here for a connected remote machine with bound folders, Phase 3 PR 3; aria-label machinesAccess.startFolder)' },
   'settings/machines/MachinesPage.tsx': { count: 1, by: 'the shared :where(select) rule; not walked (Share this Mac picks a host only when the Mac has more than one, ticket 1050; aria-label machines.shareHost)' },
   'settings/onboarding/OnboardingPage.tsx': { count: 1, by: 'exception: the Quick setup folder select is transparent inside its .ob-sel box, which draws the field and its focus ring (ticket 1123, onboarding.css); tests/first-use-1123.spec.ts walks it' },
   'settings/shell/Row.tsx': { count: 1, by: 'inputs_one_style: every Settings page' },

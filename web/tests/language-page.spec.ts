@@ -53,6 +53,7 @@ test('language_page_axe_clean: 0 serious or critical', async ({ app, core }) => 
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
+  await expect(pick(app)).toBeVisible(); // Settings loads as its own chunk: axe must not look before it is drawn
   const r = await new AxeBuilder({ page: app }).include('.settings').analyze();
   expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
 });

@@ -87,11 +87,23 @@ echo "Red-first check against $short ($(wc -l <"$tmp/src" | tr -d ' ') source fi
 paste -d ' ' "$tmp/old" "$tmp/new" | while read -r f o _ n; do echo "  $f: old code $o, branch $n"; done
 reds=$(paste -d ' ' "$tmp/old" "$tmp/new" | grep -c ' red [^ ]* green$' || true)
 bad=$(paste -d ' ' "$tmp/old" "$tmp/new" | grep -cE ' (red|compile)$| red [^ ]* none$' || true)
+proven_list() {
+  paste -d ' ' "$tmp/old" "$tmp/new" | while read -r f o _ n; do
+    [ "$o" = red ] && [ "$n" = green ] || continue
+    case $f in
+      *.rs) fn=$(names "$f" rs | sed -n '1p') ;;
+      *) fn="" ;;
+    esac
+    if [ -n "$fn" ]; then printf "%s (\`%s\`), " "$f" "$fn"
+    else printf '%s, ' "$f"; fi
+  done | sed 's/, $//'
+}
+proven=$(proven_list)
 if [ ! -s "$tmp/tests" ]; then why="the branch adds or changes no test file"
 elif [ "$reds" -eq 0 ] && grep -q ' compile$' "$tmp/old"; then why="the old code does not compile the changed tests"
-elif [ "$reds" -eq 0 ] && grep -q ' red$' "$tmp/old"; then why="a changed test that fails on the old code does not pass on the branch"
+elif [ "$reds" -eq 0 ] && grep -q ' red$' "$tmp/old"; then why="a changed test that was red on the old code does not pass on the branch"
 elif [ "$reds" -eq 0 ]; then why="no changed test fails on the old code"
 elif [ "$bad" -ne 0 ]; then why="a changed test does not pass on the branch"
-else echo "Red: proven at $short, $reds test file(s) fail on the old code and pass on the branch"; exit 0; fi
-echo "Red: not proven, $why (test output: $log)"
+else echo "Red first: $proven failed at $short ($reds test file(s) failed on the old code and passed on the branch)"; exit 0; fi
+echo "Red first: not proven, $why (test output: $log)"
 exit 1

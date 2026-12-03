@@ -181,7 +181,7 @@ export function RadioCards<V extends string>({ name, value, options, onChange, l
   return (
     <div className={`sradios${cols ? ' cols' : ''}`} role="radiogroup" aria-labelledby={labelledBy}>
       {options.map(([v, title, cap]) => (
-        <label key={v} className={`src${value === v ? ' on' : ''}`}>
+        <label key={v} className="src">
           <input type="radio" name={name} value={v} data-setting={setting} aria-label={ariaLabels?.[v]} checked={value === v} onChange={() => onChange(v)} />
           <span>
             <b>{title}</b>

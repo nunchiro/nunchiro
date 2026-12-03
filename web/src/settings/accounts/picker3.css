@@ -14,7 +14,7 @@
 .pk3-note { margin: 0; opacity: 0.75; }
 .pk3-prev { margin: 0; padding: var(--sp-4) var(--sp-8); background: var(--raised); border-radius: var(--r-10); }
 .pk3-links { display: flex; flex-wrap: wrap; gap: var(--sp-12); margin: 0; }
-.pk3-links button { background: none; border: 0; padding: 0; color: var(--link-text); cursor: pointer; text-decoration: underline; }
+.pk3-links button { min-height: 24px; background: none; border: 0; padding: 0; color: var(--link-text); cursor: pointer; text-decoration: underline; }
 .pk3-use { display: flex; align-items: center; gap: var(--sp-8); }
 .pk3-usage { display: flex; flex-wrap: wrap; gap: var(--sp-4); padding: 0 var(--sp-12) var(--sp-4); }
 @media (max-width: 760px) { .pk3-cols { grid-template-columns: 1fr; } }

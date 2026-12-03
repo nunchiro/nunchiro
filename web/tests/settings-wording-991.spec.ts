@@ -23,7 +23,7 @@ test('libraries_title_once_C19: the page head names Artifact Libraries; no secon
   expect(await app.locator('#h-libs').evaluate((e) => e.getBoundingClientRect().width)).toBeLessThan(3);
 });
 
-// Ticket 991 C15: one control style. Add machine and Add teammate are the same button kind (outlined, with the plus);
+// Ticket 991 C15: one control style. Pair a machine and Add teammate are the same button kind (outlined, with the plus);
 // the scrollback count is in the window's font with no native spin arrows, as the kit's steppers. Ticket 993: Add
 // schedule left Settings with its page (the Schedules widget's "+" is its header's icon button).
 test('one_add_button_kind_C15: the Add buttons look alike; the scrollback box is a kit number box', async ({ app }) => {
@@ -35,7 +35,7 @@ test('one_add_button_kind_C15: the Add buttons look alike; the scrollback box is
     const b = app.getByRole('button', { name, exact: true });
     return b.evaluate((e) => [e.className, !!e.querySelector('svg'), getComputedStyle(e).backgroundColor]);
   };
-  const looks = [await look('team', 'Add teammate'), await look('machines', 'Add machine')];
+  const looks = [await look('team', 'Add teammate'), await look('machines', 'Pair a machine')];
   expect(looks[1]).toEqual(looks[0]);
   await goPage(nav, 'terminal');
   const box = app.locator('[data-setting="scrollback"]');

@@ -94,10 +94,13 @@ test('settings_kit_retry_after_failed_read: plain words, no endless reading line
     });
     server.onMessage((msg) => ws.send(msg));
   });
+  // Settings opens straight on Skills & hooks (the orchestration switch lives here). Reached through the rail, the
+  // Providers fold of the same section reads the core's settings first and would take the one refused read.
+  await app.addInitScript(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ settingsPage: 'extensions' })));
   await openWindow(app);
-  await app.keyboard.press('Meta+Comma');
   refuse = 1;
-  await goPage(app, 'Skills & hooks'); // ticket 391: the orchestration switch lives here
+  await app.keyboard.press('Meta+Comma');
+  await expect(app.locator('.settings button.sfoldhd[data-page="extensions"]')).toHaveAttribute('aria-expanded', 'true');
   await expect(app.getByRole('alert')).toContainText('Lost the connection');
   await expect(app.locator('.sbody [role="status"]')).toHaveCount(0);
   await app.getByRole('button', { name: 'Try again' }).click();

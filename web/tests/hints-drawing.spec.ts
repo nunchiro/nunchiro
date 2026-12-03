@@ -17,7 +17,8 @@ test('hints-drawing-legend: on the Hints tab a key shows glyph + dots, names in 
   await goPage(app, 'Keyboard');
   await app.getByRole('button', { name: 'Options ↓' }).click(); // needs 192 (ticket 250): hints are the Keyboard page's last part, reached from the Options link
   await app.locator('details.hk-adv > summary').click(); // final.html: the drawing is in the closed Advanced fold
-  const board = app.locator('.spage > .sbody').getByRole('group', { name: 'Keyboard' });
+  // Exact: the Keyboard fold is itself a group, named by its header ("Keyboard Shortcuts …").
+  const board = app.locator('.spage > .sbody').getByRole('group', { name: 'Keyboard', exact: true });
   await expect(board).toBeVisible();
 
   // Every kind is in the legend with its key, and the label keys have their own entry (V1A-57).

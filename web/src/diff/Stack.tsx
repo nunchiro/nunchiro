@@ -24,10 +24,13 @@ function storedMode(): 'unified' | 'split' {
 }
 
 type Got = { patch: Patch | null; error: string };
-/** A patch read waiting its turn; `live` is false once its file scrolled away or the view closed. */
-type Read = { live: () => boolean; run: () => Promise<void> };
+/** A patch read waiting its turn; `live` is false once its file scrolled away or the view closed, `seen` is how many
+ *  pixels of its file are on screen now. */
+type Read = { live: () => boolean; seen: () => number; run: () => Promise<void> };
 const HEAD = 27; // a file header's height
 const LINE = 17; // a code row's height (diff.css .dl line-height)
+/** An open file's height before its patch is measured. */
+const room = (f: Change) => HEAD + ((f.additions ?? 0) + (f.deletions ?? 0) + 4) * LINE;
 
 /** `at` is the file the list chose; a new `jump` scrolls to it again (a click on the file already chosen). `machine`
  *  sends the reads over Remote (an SSH session), `branch` reads the Branch scope's patches, and a new `force` (Refresh)
@@ -42,19 +45,21 @@ export function Stack({ core, session, machine, branch, force, files, at, jump, 
   const [got, setGot] = useState<Map<string, Got>>(new Map());
   const scroller = useRef<HTMLDivElement>(null);
   // One patch read at a time: the window's requests reach the core in order, so a burst of reads (every mounted file)
-  // would hold the list's own re-read behind it. A read whose file left the view is dropped before it is sent.
+  // would hold the list's own re-read behind it. A read whose file left the view is dropped before it is sent. The file
+  // most on screen goes next: in mount order, the file scrolled to waited seconds behind files nobody was looking at.
   const reads = useRef<{ busy: boolean; queue: Read[] }>({ busy: false, queue: [] });
   const ask = (r: Read) => {
     const q = reads.current;
     q.queue.push(r);
     const next = () => {
-      let job: Read | undefined;
-      while ((job = q.queue.shift()) && !job.live());
+      q.queue = q.queue.filter((j) => j.live()).sort((a, b) => b.seen() - a.seen());
+      const job = q.queue.shift();
       if (!job) return void (q.busy = false);
-      q.busy = true;
       void job.run().finally(next);
     };
-    if (!q.busy) next();
+    if (q.busy) return;
+    q.busy = true;
+    queueMicrotask(next); // after the commit's other effects, so the first pick sees every file mounted with this one
   };
   const keys = files.map((f) => f.path);
   // The file at the top of the view and how far into it the view starts. A re-read list that adds or drops files
@@ -73,7 +78,7 @@ export function Stack({ core, session, machine, branch, force, files, at, jump, 
   const v = useVirtualizer({
     count: files.length,
     getScrollElement: () => scroller.current,
-    estimateSize: (i) => HEAD + (closed.has(files[i].path) ? 0 : ((files[i].additions ?? 0) + (files[i].deletions ?? 0) + 4) * LINE),
+    estimateSize: (i) => (closed.has(files[i].path) ? HEAD : room(files[i])),
     getItemKey: (i) => files[i].path,
     overscan: 3,
   });
@@ -92,7 +97,9 @@ export function Stack({ core, session, machine, branch, force, files, at, jump, 
   useLayoutEffect(() => {
     const a = anchor.current;
     const el = scroller.current;
-    if (!restoring.current || !a || !el) return;
+    // A jump's scroll event comes before the sections at the new place are in the DOM, so a render records the place too.
+    if (!restoring.current) return void (el?.scrollTop && remember());
+    if (!a || !el) return;
     const sec = [...el.querySelectorAll<HTMLElement>('.dsec')].find((x) => x.dataset.key === a.key);
     if (!sec) return;
     const drift = el.getBoundingClientRect().top - sec.getBoundingClientRect().top - a.offset;
@@ -182,11 +189,18 @@ function Section({ core, session, machine, branch, force, f, shut, toggle, got, 
   // counts) or Refresh was pressed, so the list's re-read (window
   // focus, every 30 s, a finished turn) costs no patch reads and keeps scroll, folds and an open note in place.
   const changed = `${f.status} ${f.old_path} ${f.additions} ${f.deletions} ${f.stamp}`;
+  const box = useRef<HTMLElement>(null);
+  const seen = () => {
+    const el = box.current?.getBoundingClientRect();
+    const view = box.current?.closest('.dstack')?.getBoundingClientRect();
+    return el && view ? Math.max(0, Math.min(el.bottom, view.bottom) - Math.max(el.top, view.top)) : 0;
+  };
   useEffect(() => {
     if (shut) return;
     let live = true;
     ask({
       live: () => live,
+      seen,
       run: () =>
         core
           .request(diffRequest(machine, { op: 'diff_file', session, path, ...(branch ? { scope: 'branch' } : {}) }))
@@ -200,7 +214,9 @@ function Section({ core, session, machine, branch, force, f, shut, toggle, got, 
   }, [core, session, machine, branch, path, changed, force, shut]);
   const gone = f.status === 'D';
   return (
-    <section aria-label={t('mw.diff.of', { path })}>
+    // A file still loading keeps its estimated room (one screen at most): at the height of the word "Loading", more files
+    // mounted and asked for their patches, and the end of the stack moved when they arrived.
+    <section ref={box} aria-label={t('mw.diff.of', { path })} style={shut || got ? undefined : { minHeight: `min(${room(f)}px, 100vh)` }}>
       <div className="fhead">
         <button type="button" className="chev" aria-expanded={!shut} aria-label={t(shut ? 'diffview.expand' : 'diffview.collapse', { path })} onClick={toggle}>
           {shut ? '▸' : '▾'}

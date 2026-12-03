@@ -4,11 +4,16 @@ import { type BrowserNotice, type CoreClient, type PairRequest } from '../api';
 import { prefetchMarkdown } from '../chat/Rows';
 import type { Early } from '../Palette';
 import { PLAIN } from '../plainText';
+import { usePaletteDismiss } from './paletteDismiss';
 
 export const loadSettingsView = () => import('../SettingsView').then((m) => ({ default: m.SettingsView }));
 export const SettingsView = lazy(loadSettingsView);
-// Palette Settings search needs every feature page's registered fields (features/index.ts, loaded by SettingsView).
-const Palette = lazy(() => Promise.all([import('../Palette'), loadSettingsView()]).then(([m]) => ({ default: m.Palette })));
+// An IME composition in the palette's waiting field, and its end.
+let composing: Promise<void> | undefined;
+let composed = () => {};
+// Palette Settings search needs every feature page's registered fields (features/index.ts, loaded by SettingsView). The
+// palette takes the waiting field's place only between compositions: a swap while a syllable is composing breaks it.
+const Palette = lazy(() => Promise.all([import('../Palette'), loadSettingsView()]).then(async ([m]) => (await composing, { default: m.Palette })));
 export const QuickOpen = lazy(() => import('../files/QuickOpen').then((m) => ({ default: m.QuickOpen })));
 export const BotsView = lazy(() => import('../bots/BotsView').then((m) => ({ default: m.BotsView })));
 const PairSheet = lazy(() => import('../pairing/PairSheet').then((m) => ({ default: m.PairSheet })));
@@ -22,6 +27,11 @@ function PaletteWait({ early, label, onClose }: { early: Early; label: string; o
     early.from ??= document.activeElement;
     box.current?.focus();
   }, [early]);
+  useEffect(() => () => composed(), []); // a field closed while composing may get no compositionend
+  usePaletteDismiss(box, () => {
+    (early.from as HTMLElement | null)?.focus();
+    onClose();
+  });
   return (
     <input
       {...PLAIN}
@@ -29,13 +39,8 @@ function PaletteWait({ early, label, onClose }: { early: Early; label: string; o
       className="sr"
       aria-label={label}
       onChange={(e) => void (early.q = e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
-        e.preventDefault();
-        e.stopPropagation();
-        (early.from as HTMLElement | null)?.focus();
-        onClose();
-      }}
+      onCompositionStart={() => (composing = new Promise((r) => (composed = r)))}
+      onCompositionEnd={() => composed()}
     />
   );
 }

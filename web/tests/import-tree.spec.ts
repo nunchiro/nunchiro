@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
+import { unrecovered, type Answered } from './busy-refusals';
 import { expect, openWindow, REPO, test, type Core } from './fixtures';
 import { seed } from './tree-seed';
 
@@ -46,19 +47,20 @@ function digest(core: Core) {
   for (const r of ['claude-home', 'codex-home']) if (fs.existsSync(path.join(core.home, r))) walk(path.join(core.home, r));
   return h.digest('hex');
 }
-/** Every `import_list` the window sends (its `projects`), and every request's op with the core's answer by frame id
- *  (`what` adds the operation, so a request asked again is matched to its refusal). */
+/** Every `import_list` the window sends (its `projects`), and every request with the core's answer to it. */
 function lists(p: Page) {
   const asked: (string[] | undefined)[] = [];
-  const ops = new Map<number, { op: string; what: string }>();
-  const answers: { op: string; what: string; ok: boolean; err?: string }[] = [];
+  const answers: (Answered & { op: string })[] = [];
+  let frames = 0;
   p.on('websocket', (ws) => {
+    // Frame ids start again with each socket.
+    const sent = new Map<number, { op: string; request: Answered['request']; sent: number }>();
     ws.on('framesent', (f) => {
       try {
         const m = JSON.parse(String(f.payload));
         // Ticket 1123: the first run's Quick setup lists Claude's folders (folders_only), apart from the tree's listing.
         const folders = m?.request?.op === 'import_list' && m.request.folders_only;
-        if (m?.request?.op) ops.set(m.id, { op: folders ? 'import_folders' : m.request.op, what: `${m.request.op} ${m.request.operation ?? ''}` });
+        if (m?.request?.op) sent.set(m.id, { op: folders ? 'import_folders' : m.request.op, request: m.request, sent: ++frames });
         if (m?.request?.op === 'import_list' && !folders) asked.push(m.request.projects);
       } catch {
         /* not JSON */
@@ -67,7 +69,7 @@ function lists(p: Page) {
     ws.on('framereceived', (f) => {
       try {
         const m = JSON.parse(String(f.payload));
-        if (m?.response && ops.has(m.id)) answers.push({ ...ops.get(m.id)!, ok: 'Ok' in m.response, err: m.response.Err });
+        if (m?.response && sent.has(m.id)) answers.push({ ...sent.get(m.id)!, got: ++frames, ok: 'Ok' in m.response, err: m.response.Err });
       } catch {
         /* not JSON */
       }
@@ -173,8 +175,7 @@ test.describe('round 2: one listing for the whole tree', () => {
     expect(asked.answers.filter((a) => a.op === 'import_list').map((a) => a.ok)).toEqual([true]);
     await expect.poll(() => asked.answers.find((a) => a.op === 'first_run')?.ok, { timeout: 15_000 }).toBe(true);
     // The core runs four such requests at once and refuses a fifth: the window asks a refused read again, so none stays refused.
-    const refused = () => asked.answers.filter((a, i) => /too many requests/.test(a.err ?? '') && !asked.answers.slice(i + 1).some((b) => b.what === a.what && b.ok));
-    await expect.poll(refused).toEqual([]);
+    await expect.poll(() => unrecovered(asked.answers)).toEqual([]);
     expect(digest(core)).toBe(before);
   });
 });
@@ -197,4 +198,15 @@ test('tree_past_row_leaves_out_live_conversations (N11)', async ({ app, core }) 
   await openWindow(app);
   await openHistory(app);
   await expect(past(app, 'shop').locator('.hr-go b')).toHaveText(['order API tests']);
+});
+
+// A refused request is answered only by the very same request asked again: another agent's account check is not it.
+test('busy_refusal_needs_the_same_request_again', () => {
+  const claude = { op: 'account_check', agent: 'claude' };
+  const refused = { request: claude, sent: 1, got: 3, ok: false, err: 'too many requests in flight; try again' };
+  expect(unrecovered([refused, { request: { op: 'account_check', agent: 'codex' }, sent: 4, got: 5, ok: true }])).toEqual([refused]);
+  expect(unrecovered([refused, { request: { ...claude, force: true }, sent: 4, got: 5, ok: true }])).toEqual([refused]);
+  // Sent before the refusal came back, so it is not the second try.
+  expect(unrecovered([refused, { request: claude, sent: 2, got: 4, ok: true }])).toEqual([refused]);
+  expect(unrecovered([refused, { request: { agent: 'claude', op: 'account_check' }, sent: 4, got: 5, ok: true }])).toEqual([]);
 });

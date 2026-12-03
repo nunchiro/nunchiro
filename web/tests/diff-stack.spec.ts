@@ -68,12 +68,11 @@ test('diff_stack_all_files_coloured_and_collapsible', async ({ page, chatCore })
   await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
   // Every file is in the same view: scrolling to the end reaches the last one; a click in the list scrolls to its file.
   // Sections mount as they near the viewport and their heights settle after, so the end moves: scroll again until it holds.
-  // Patches are read one at a time (Stack.tsx) and the last file is last in line: on a slow runner that passes 5 s.
   await expect
     .poll(async () => {
       await dock(page).locator('.dstack').evaluate((e) => (e.scrollTop = e.scrollHeight));
       return file(page, names[19]).locator('tr.add').count();
-    }, { timeout: 20_000 })
+    })
     .toBe(4);
   await list(page).filter({ hasText: names[10] }).click();
   await expect(file(page, names[10]).locator('.fhead')).toBeInViewport();
@@ -94,6 +93,35 @@ test('diff_stack_all_files_coloured_and_collapsible', async ({ page, chatCore })
   await expect(dock(page).locator('.dstack table.dl').first()).toBeVisible();
   await expect(dock(page).locator('.dstack .fhead .chev[aria-expanded="false"]')).toHaveCount(0);
   await expect(bar.getByRole('button', { name: 'Expand all' })).toBeDisabled();
+});
+
+// Patches are read one at a time (Stack.tsx). The file the reader looks at must not wait behind the reads of files off
+// screen: after a scroll to the end of the stack, the last file once waited for six other reads.
+test('diff_stack_reads_the_file_on_screen_first: a chosen file is the next read, ahead of the files mounted above it', async ({ page, chatCore }) => {
+  const s = session(chatCore, Object.fromEntries(names.map((n) => [n, 'export const a = 1;\n'])), Object.fromEntries(names.map((n, i) => [n, ts(i)])));
+  const asked: string[] = [];
+  const held: (() => void)[] = [];
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const request = typeof m === 'string' ? JSON.parse(m).request : undefined;
+      if (request?.op !== 'diff_file') return server.send(m);
+      asked.push(request.path);
+      held.push(() => server.send(m));
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await openChat(page, s.id);
+  await openDiff(page);
+  await expect.poll(() => asked).toEqual([names[0]]);
+  // While the first read is on its way, the reader chooses a file in the middle of the list.
+  await list(page).filter({ hasText: names[10] }).click();
+  await expect(file(page, names[10]).locator('.fhead')).toBeInViewport();
+  held[0]();
+  await expect.poll(() => asked.slice(1)).toEqual([names[10]]);
+  held[1]();
+  await expect(file(page, names[10]).locator('tr.add')).toHaveCount(4);
+  await expect.poll(() => asked.slice(2)).toEqual([names[11]]);
 });
 
 test('diff_line_note_goes_to_composer_unsent', async ({ page, chatCore }) => {

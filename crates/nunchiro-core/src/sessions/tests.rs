@@ -2947,6 +2947,20 @@ fn a_pending_enter_waits_while_the_observer_is_behind_then_honors_the_dialog() {
     // Ticket 1094: the user's own message waits again for every drop reason; the composer says why.
     assert_eq!(row.status, "queued", "{row:?}");
     assert_eq!(row.settle.as_deref(), Some("enter_dropped_blocked"));
+    // The delivery record names the drop, the send and the agent process it was dropped in.
+    let record = crate::record::read(&f.home);
+    let last = record.sends.last().expect("the drop is recorded");
+    assert_eq!(
+        (last.send_id.as_str(), last.outcome.as_str()),
+        (send.as_str(), "enter_dropped_blocked")
+    );
+    let pty = f.core.entries[&f.id].pty.as_ref().unwrap();
+    let incarnation = format!("{}:{}", pty.pid(), pty.agent_started().unwrap_or(0));
+    assert_eq!(last.incarnation.as_deref(), Some(incarnation.as_str()));
+    let drops: u64 = (record.delivery().days.values())
+        .filter_map(|d| d.drops.get("enter_dropped_blocked"))
+        .sum();
+    assert_eq!(drops, 1);
     assert!(
         pending_text(&mut f)
             .unwrap()

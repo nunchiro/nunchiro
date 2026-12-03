@@ -230,8 +230,10 @@ class Trial:
             self.env = lib.clean_env({"NUNCHIRO_HOME": str(self.home)})
             for key in ("NUNCHIRO_TOKEN", "NUNCHIRO_SESSION", "NUNCHIRO_MACHINE"):
                 self.env.pop(key, None)
+        # Full access on this trial's own home only (never the owner's settings): below it the core refuses the remote
+        # seat's start arguments that set a permission (`--permission-mode manual`, `--mcp-config`) and its card answers.
         (self.home / "settings.json").write_text(json.dumps(
-            {"machines": {machine: {"projects": {str(self.project): str(self.remote_project)}}}}))
+            {"machines": {machine: {"projects": {str(self.project): str(self.remote_project)}, "access": "full-access"}}}))
         self.core = self.serve(self.env, self.home)
         # Step 5's second core here: its agents get empty config folders, so they start signed out.
         self.ohome = self.work / "o"

@@ -152,7 +152,6 @@ impl Sessions {
                 continue;
             }
             if let Some(reason) = dropped {
-                eprintln!("session {id} Enter dropped: {reason}");
                 // Ticket 1085: an automatic line (a wake line, the room's notice, the core's heartbeat) stays typed in the
                 // box. It is cleared before the next submit, and the row waits in the queue once more: the owner's next
                 // message was typed behind it and both went in as one.
@@ -161,6 +160,7 @@ impl Sessions {
                 // logged only; the user's row then reads as a composer drop, which the composer shows the same way.
                 row.settle = crate::delivery::saved_mark(reason)
                     .or_else(|| (!automatic).then(|| "enter_dropped_composer".into()));
+                self.enter_dropped(&id, &enter.send, reason);
                 self.left_typed.insert(id.clone());
                 let again = automatic && self.retried.insert(enter.send.clone());
                 // Ticket 1094: the user's own message is never left failed out of sight with its words typed in the
@@ -672,7 +672,7 @@ impl Sessions {
                     }
                     // The delivery record: the core gives up on it, so it needs a person, once.
                     if give_up && self.spent.insert(send_id.clone()) {
-                        crate::record::count(&self.home, false, false, true);
+                        self.gave_up(&id, &send_id);
                     }
                     if self.spent.contains(&send_id) && automatic {
                         self.mark_send(&id, &send_id, "failed")?;
@@ -1133,6 +1133,86 @@ pub(super) struct Submitted {
     /// The output offset last seen and when it last changed (the box is read from a still screen only).
     last: u64,
     quiet: std::time::Instant,
+}
+/// What `mark_send` keeps of a row it retires, for the delivery record (`record_end`).
+pub(super) struct Ended {
+    send: String,
+    /// When it was queued (ms).
+    at: u64,
+    settle: Option<String>,
+    /// Keys, text without Enter, answers and model switches are no prompt.
+    prompt: bool,
+}
+impl Ended {
+    pub(super) fn of(row: &crate::delivery::Send) -> Self {
+        Self {
+            send: row.id.clone(),
+            at: row.at,
+            settle: row.settle.clone(),
+            prompt: row.submit,
+        }
+    }
+}
+impl Sessions {
+    /// The delivery record's row for send `send` of session `id`, with the agent process it went to (`pid:start`).
+    fn sent_row(
+        &self,
+        id: &str,
+        send: &str,
+        outcome: &str,
+        latency_ms: Option<u64>,
+    ) -> crate::record::Sent {
+        let incarnation = (self.entries.get(id).and_then(|e| e.pty.as_ref()))
+            .map(|pty| format!("{}:{}", pty.pid(), pty.agent_started().unwrap_or(0)));
+        crate::record::Sent {
+            send_id: send.into(),
+            session: id.into(),
+            incarnation,
+            at_ms: queue::now_ms(),
+            outcome: outcome.into(),
+            latency_ms,
+        }
+    }
+    /// A pending Enter of send `send` was dropped for `reason`: logged, and counted in the delivery record.
+    fn enter_dropped(&self, id: &str, send: &str, reason: &str) {
+        eprintln!("session {id} Enter dropped: {reason}");
+        let row = self.sent_row(id, send, reason, None);
+        crate::record::sent(&self.home, row, &[reason], false, false);
+    }
+    /// The core gave up on send `send` (`spent`): it needs a person, counted once by the caller.
+    fn gave_up(&self, id: &str, send: &str) {
+        let row = self.sent_row(id, send, "gave_up", None);
+        crate::record::sent(&self.home, row, &["gave_up"], false, true);
+    }
+    /// The delivery record of a row `mark_send` retired with `status`. As before, a delivered prompt counts (resent when
+    /// its Enter was dropped before: `dropped`), and a failed row once dropped needs a person unless the core gave up on
+    /// it already (`spent`). Each prompt's end also keeps its send id, agent process and latency (queued to delivered);
+    /// an Enter written unseen at its deadline counts as `settle_timeout`, a failed or canceled prompt by that name.
+    pub(super) fn record_end(
+        &self,
+        id: &str,
+        row: &Ended,
+        status: &str,
+        dropped: bool,
+        spent: bool,
+    ) {
+        let person = status == "failed" && dropped && !spent;
+        match status {
+            "delivered" if row.prompt => {
+                let latency = queue::now_ms().saturating_sub(row.at);
+                let unseen = row.settle.as_deref() == Some("settle_timeout");
+                let reasons: &[&str] = if unseen { &["settle_timeout"] } else { &[] };
+                let sent = self.sent_row(id, &row.send, "delivered", Some(latency));
+                crate::record::sent(&self.home, sent, reasons, dropped, false);
+            }
+            "failed" | "canceled" if row.prompt => {
+                let sent = self.sent_row(id, &row.send, status, None);
+                crate::record::sent(&self.home, sent, &[status], false, person);
+            }
+            _ if person => crate::record::count(&self.home, false, false, true),
+            _ => {}
+        }
+    }
 }
 pub(super) struct PendingEnter {
     pub(super) send: String,

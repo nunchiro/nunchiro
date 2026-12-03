@@ -101,6 +101,7 @@ export function SidePane({ core, session, all, term, insert, t }: Props) {
     let tries = 0;
     let raf = 0;
     const go = () => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"]') || document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return void clearFocus(session.id);
       const t = terminals.get(id);
       if (t) return (t.focus(), clearFocus(session.id));
       if (tries++ < 40 || Date.now() - at < FOCUS_FRESH_MS) raf = requestAnimationFrame(go);

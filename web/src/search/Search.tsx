@@ -156,8 +156,10 @@ export function Search({
   }, [root, connected]);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
   useEffect(() => {
-    if (autoFocus && scope === 'files') input.current?.focus();
-  }, [autoFocus, scope]);
+    if (!autoFocus) return;
+    if (scope === 'files') input.current?.focus();
+    else document.querySelector<HTMLInputElement>(`#${CSS.escape(listId)}-sessions input[type="search"]`)?.focus();
+  }, [autoFocus, scope, listId]);
 
   const result = shown && shown.ask.root === root && shown.ask.machine === session?.machine ? shown.result : null;
   const matches = result && 'matches' in result ? result.matches : [];

@@ -279,6 +279,7 @@ test('group_commands_map_to_palette_ids: every menu item and button of the tree 
   core.shell(a, 's1');
   await openWindow(app);
   await app.keyboard.press('Meta+KeyK');
+  await app.locator('.palette [data-command]').first().waitFor();
   const ids = await app.locator('.palette [data-command]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.command));
   for (const surface of ['project', 'project-loose', 'group'] as const) {
     expect(SURFACES[surface].length, surface).toBeGreaterThan(0);

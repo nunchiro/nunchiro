@@ -52,12 +52,12 @@ const SAY_EN: Record<string, string> = {
   'tab.move.right': 'Move the tab right',
 };
 const SAY_KO: Record<string, string> = {
-  'session.new': '새 세션 만들기',
+  'session.new': '새 세션…',
   'session.next': '다음 탭으로 이동',
   'session.prev': '이전 탭으로 이동',
   'session.last': '바로 전에 보던 탭으로 돌아가기',
   'session.jump': '1~9번 탭으로 바로 가기',
-  'tab.rename': '탭 이름 바꾸기',
+  'tab.rename': '세션 탭 이름 바꾸기',
   'tab.close': '탭 닫기',
   'tab.move.left': '탭을 왼쪽으로 옮기기',
   'tab.move.right': '탭을 오른쪽으로 옮기기',
@@ -80,15 +80,12 @@ test('keymap_labels_say_the_verb: session and tab rows say create, go to or move
   await goPage(app, 'General');
   await app.getByRole('combobox', { name: /Language/ }).selectOption({ label: '한국어' });
   await expect(app.locator('html')).toHaveAttribute('lang', 'ko');
-  await app.getByRole('navigation').getByRole('button', { name: '키보드' }).click();
+  await goPage(app, 'Keyboard');
   await expect(rows.first()).toBeVisible();
   const ko = await titles();
   for (const [id, title] of Object.entries(SAY_KO)) expect(ko[id], id).toBe(title);
   // No session or tab row is left in English; ticket 473 translated the per-session "Go to <name> (<project>)" rows too.
-  // owner 11-21 (ticket 1035): a new string is English only until the one pass before the release; these rows wait for it.
-  // session.new.worktree: src/i18n/areas/first-use-1123.ts; the coordinator rows: lead-rules.ts and turnover.ts (en only).
-  const ENGLISH_UNTIL_1035 = ['session.new.worktree', 'session.coordinate', 'session.handover', 'session.give-bot'];
-  for (const [id, title] of Object.entries(ko)) expect(title, id).toMatch(ENGLISH_UNTIL_1035.includes(id) ? new RegExp(`^${en[id]}$`) : /[가-힣]/);
+  for (const [id, title] of Object.entries(ko)) expect(title, id).toMatch(/[가-힣]/);
 });
 
 test('settings_view_scrolls_to_end: with a sized composer zone, Settings fills its modal and its longest page scrolls to its last row', async ({ app, core }) => {

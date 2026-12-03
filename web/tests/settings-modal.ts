@@ -16,6 +16,8 @@ export async function openSettings(app: Page) {
     else await app.keyboard.press('Meta+Comma');
   }
   await expect(dialog(app)).toBeVisible();
+  // PR #426 lazy-loads SettingsView inside Overlay: wait for the settings region itself before callers read its DOM or styles.
+  await expect(dialog(app).locator('.settings[role="region"]')).toBeVisible();
 }
 
 /** Closes Settings when it is open, before a click on what sits behind it. */

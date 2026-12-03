@@ -1,7 +1,7 @@
 // Ticket 821: ⌘P finds a file of the shown session's folder by part of its name and opens its file tab. The names come
 // from the core's `files_search` with `names` (it leaves ignored files out); the look is the palette's (`.palette`).
 import { PLAIN } from '../plainText';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import { label, type Bindings } from '../keys';
 import type { Key } from '../i18n';
@@ -64,7 +64,7 @@ export function QuickOpen({ core, root, machine, bindings, onClose, t }: { core:
   }, [core, root, query, machine]);
   const shown = found && same(found, root ? { root, machine, q: query } : null) ? found : null;
   const list = shown?.paths ?? [];
-  useEffect(() => {
+  useLayoutEffect(() => {
     input.current?.focus();
     const prev = back.current;
     return () => (prev as HTMLElement | null)?.focus?.();
@@ -72,15 +72,18 @@ export function QuickOpen({ core, root, machine, bindings, onClose, t }: { core:
   useEffect(() => {
     document.getElementById(`qo-${sel}`)?.scrollIntoView({ block: 'nearest' });
   }, [sel]);
-  // As the palette: Esc (wherever focus is) and a press outside close it.
+  // As the palette: Esc (wherever focus is) and a press outside close it, registered in a layout effect via ref so
+  // lazy Suspense mounts and snapshot re-renders never leave an unguarded gap for Esc.
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && (e.stopPropagation(), pageFocus(true), onClose());
-    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && onClose();
+  const close = useRef(onClose);
+  close.current = onClose;
+  useLayoutEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !e.isComposing && (e.stopPropagation(), pageFocus(true), close.current());
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && close.current();
     window.addEventListener('keydown', esc, true);
     document.addEventListener('pointerdown', away, true);
     return () => (window.removeEventListener('keydown', esc, true), document.removeEventListener('pointerdown', away, true));
-  }, [onClose]);
+  }, []);
   const open = (p?: string) => {
     if (!p || !root) return;
     pageFocus(false);

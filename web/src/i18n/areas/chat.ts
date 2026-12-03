@@ -198,8 +198,8 @@ export const ja = {
   'chat.held.starting': 'エージェントの起動が終わるのを待っています：',
   'chat.held.retry': 'エージェントはまだ受け取っていません。準備ができたら再送します：',
   'chat.held.stopped': 'エージェントは受け取らず、もう貼り付けられません。「送信を取り消す」で入力欄に戻せます：',
-  'chat.held.stuck': '未配信：エージェントが停滞しています。エージェントが再び動くと送信されます。「送信を取り消す」で入力欄に戻せます：',
-  'knock.why.stuck': '未配信：エージェントが停滞しています。エージェントが再び動くと送信されます。',
+  'chat.held.stuck': '未配信：エージェントが停滞しています。エージェントが再び動き出すと配信されます。「送信を取り消す」で入力欄に戻せます：',
+  'knock.why.stuck': '未配信：エージェントが停滞しています。エージェントが再び動き出すと配信されます。',
 };
 export const zhHans = {
   'chat.held.second': '已有一条消息在等待发送；你输入的内容保留在输入框中。',
@@ -345,8 +345,8 @@ export const es = {
   'chat.held.starting': 'Esperando a que el agente termine de iniciarse:',
   'chat.held.retry': 'El agente aún no lo tomó. Se vuelve a enviar cuando el agente esté listo:',
   'chat.held.stopped': 'El agente no lo tomó y no se volverá a pegar. Cancelar el envío lo devuelve al cuadro:',
-  'chat.held.stuck': 'No entregado: el agente está atascado. Se entregará en cuanto el agente reanude; Cancelar el envío lo devuelve al cuadro:',
-  'knock.why.stuck': 'No entregado: el agente está atascado. Se entregará en cuanto el agente reanude.',
+  'chat.held.stuck': 'No entregado: el agente está atascado. Se entregará en cuanto el agente se reanude; Cancelar el envío lo devuelve al cuadro:',
+  'knock.why.stuck': 'No entregado: el agente está atascado. Se entregará en cuanto el agente se reanude.',
 };
 export const fr = {
   'chat.held.second': 'Un message attend déjà ; le vôtre reste dans la zone de saisie.',
@@ -394,8 +394,8 @@ export const fr = {
   'chat.held.starting': 'En attente de la fin du démarrage de l’agent :',
   'chat.held.retry': 'L’agent ne l’a pas encore pris. Il repart quand l’agent est prêt :',
   'chat.held.stopped': 'L’agent ne l’a pas pris et il ne sera plus collé. Annuler l’envoi le remet dans la zone :',
-  'chat.held.stuck': 'Non remis : l’agent est bloqué. Il sera remis quand l’agent redémarrera ; Annuler l’envoi le remet dans la zone :',
-  'knock.why.stuck': 'Non remis : l’agent est bloqué. Il sera remis quand l’agent redémarrera.',
+  'chat.held.stuck': 'Non remis : l’agent est bloqué. Il sera remis quand l’agent reprendra ; Annuler l’envoi le remet dans la zone :',
+  'knock.why.stuck': 'Non remis : l’agent est bloqué. Il sera remis quand l’agent reprendra.',
 };
 export const pt = {
   'chat.held.second': 'Já há uma mensagem aguardando; a sua fica na caixa.',

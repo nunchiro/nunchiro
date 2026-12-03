@@ -73,7 +73,7 @@ export const ko = {
   'providerUpdate.runtimeInstalling': '런타임 {version} 설치 중',
   'providerUpdate.runtimeProgress': '{done} / {total}',
   'providerUpdate.runtimeFailed': '런타임 설치 실패',
-  'providerUpdate.runtimeReplaceCli': '설치하면 현재 명령이 교체되고, 새 승인이 필요하며, 다시 로그인해야 합니다.',
+  'providerUpdate.runtimeReplaceCli': '설치하면 현재 명령을 대체하며, 새 승인이 필요하고 다시 로그인해야 합니다.',
 };
 
 export const ja = {

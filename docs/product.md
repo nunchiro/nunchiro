@@ -40,15 +40,23 @@ for everything waiting on you, a lead with a team, standing bots, handoff to a n
 
 ## Measured so far
 
-From the scorecard run of 2026-11-26 on commit c5cd98879 (Mac16,10, 5 repeats, medians;
-docs/measure/results-2026-11-26.json, scored in docs/measure/scorecard.html under rubric v2):
+From the verified 2026-12-03 scorecard run on commit `14b38b91d` (Mac16,10, 5 repeats, medians;
+`docs/measure/results-2026-12-03.json`, rubric v2), compared against the same-machine peer runs
+(`docs/measure/evidence/peers-2026-11-26-orca.json` and `peers-2026-11-26-t3code.json`, `docs/measure/rubric.md` peer
+table) on matching measures:
 
-- Restored launch (20 sessions and a 5,000-event conversation) 0.524 s, cold launch 1.14 s, core start 0.079 s
-  (p15 Speed 69). The same day, launch to a window measured 1.05 s for Orca and 1.39 s for T3 Code (docs/measure/parts.json
-  notes); that is a floor for the peers, who restored nothing.
-- Growth per session: memory -0.42 MiB, sessions.json 1.27 KiB, snapshot 0.68 KiB (p14).
-- Idle memory 283 MiB and idle CPU 0.96 % with 5 shell sessions: a floor only, since the rubric asks for 5 real agent
-  sessions, which this run did not measure.
+- **Restored launch (`launch_restored_s`):** `0.425 s` restoring 20 sessions and a 5,000-event conversation, versus
+  `1.05 s` for Orca and `1.39 s` for T3 Code (later launches to a window without restoring that workload, so the peer
+  numbers are floors).
+- **Cold launch (`launch_cold_s`):** `1.153 s` from fresh install to first snapshot drawn, versus `1.71 s` for Orca and
+  `3.50 s` for T3 Code (first launch to a window, earlier than first snapshot drawn, so the peer numbers are also
+  floors).
+- **Core startup (`core_start_s`):** `0.075 s` to first answer.
+- **Growth per session (`p14`):** `2.16 MiB` RAM (`mib_per_session`, 20 shell sessions, `nunchiro hold` processes
+  counted), `1.25 KiB` in `sessions.json`, and `0.70 KiB` in `snapshot` per session.
+- **Idle footprint (2026-11-26 floor):** Nunchiro `283 MiB` and `0.96 %` CPU with 5 shell sessions (`344 MiB` with 20
+  shell sessions, `docs/measure/results-2026-11-26.json`) versus footprint of `521 MiB` for Orca and `620 MiB` for T3
+  Code with no session of ours. All idle figures remain floors until measured with 5 real agent sessions.
 
 Not yet measured: idle cost with real agent sessions, the peer tasks timed in the running apps, missed questions per
 day and agent wait time, which would show the "nothing missed" claim directly.

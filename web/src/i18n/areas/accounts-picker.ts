@@ -41,7 +41,7 @@ export const ko = {
   'picker3.provider': '프로바이더',
   'picker3.model': '모델',
   'picker3.thinking': '생각',
-  'picker3.signInModels': '모델을 불러오려면 로그인',
+  'picker3.signInModels': '모델을 불러오려면 로그인하세요',
   'picker3.followsAgent': '새 세션은 시작할 때 쓴 에이전트를 따릅니다',
   'picker3.noModel': '터미널에는 모델이 없습니다',
   'picker3.notReady': '준비 안 됨',
@@ -58,7 +58,7 @@ export const ja = {
   'picker3.provider': 'プロバイダー',
   'picker3.model': 'モデル',
   'picker3.thinking': '思考',
-  'picker3.signInModels': 'モデルを読み込むにはログイン',
+  'picker3.signInModels': 'モデルを読み込むにはログインしてください',
   'picker3.followsAgent': '新しいセッションは、開始時のエージェントに従います',
   'picker3.noModel': 'ターミナルにはモデルがありません',
   'picker3.notReady': '準備ができていません',
@@ -68,7 +68,7 @@ export const ja = {
   'picker3.linkTeam': 'ワーカーのモデル：チーム',
   'picker3.linkAssistants': 'アシスタントのモデル：アシスタント',
   'picker3.linkUsage': '使用量',
-  'picker3.useAsDefault': '新規セッションのデフォルトにする',
+  'picker3.useAsDefault': '新しいセッションのデフォルトにする',
   'picker3.addToggle': 'エージェント追加タイルの表示・非表示',
 };
 export const zhHans = {

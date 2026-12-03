@@ -331,7 +331,7 @@ export const ja = {
   'lead.newConvNoContinue': 'このエージェントは古い会話を続けられないため、新しい会話にするとこの会話は失われます。',
   'lead.newConvUndoStale': '新しい会話を開いた後にこの席が変わったため、何も元に戻されませんでした。両方の会話が履歴にあります。',
   'lead.newConvUndoKept': '{error}。何も削除されていません：両方の会話が履歴にあります。',
-  'lead.freshAgentStuck': '{name} が停滞しています：エージェントのプロセスが進まないため、未完了の内容を書き出せません。開いたままで、新しい会話は始まっていません。',
+  'lead.freshAgentStuck': '{name} が停滞しています。エージェントのプロセスが進まないため、未完了の内容を書き出せません。開いたままで、新しい会話は始まっていません。',
 };
 export const zhHans = {
   'lead.tag': '负责人',

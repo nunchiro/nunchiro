@@ -1057,9 +1057,19 @@ mod tests {
     /// not take effect. The precondition assert catches any storage that drops them.
     #[test]
     fn acp_write_drops_setuid_bits() {
+        assert_write_drops_special_bits(&std::env::temp_dir());
+    }
+
+    /// The same under /tmp whatever TMPDIR says: its group (wheel) is not one of a normal user's groups.
+    #[test]
+    fn acp_write_drops_setuid_bits_under_a_foreign_group_folder() {
+        assert_write_drops_special_bits(Path::new("/tmp"));
+    }
+
+    fn assert_write_drops_special_bits(base: &Path) {
         use std::os::unix::fs::PermissionsExt;
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
+        let root = base.join(format!(
             "ns-acp-suid-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
@@ -1067,6 +1077,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let root = std::fs::canonicalize(&root).unwrap();
+        // macOS gives a new file its folder's group, and chmod silently drops setgid when the user is not in that
+        // group. So the folder takes our own group, and the files made in it inherit that one.
+        std::os::unix::fs::chown(&root, None, Some(unsafe { libc::getegid() })).unwrap();
         let mut modes = vec![];
         // Empty content too: with no byte written, the kernel's clear-on-write never runs.
         for (name, bits, content) in [

@@ -62,6 +62,10 @@ export const ko = {
   'shell.chrome.resumeSession': '세션 재개',
   'shell.chrome.notRestarted': '다시 시작하지 못함: {error}',
   'shell.chrome.waiting': '내 답 대기',
+  'shell.chrome.barsAutohide': '아이콘 바 자동 숨기기',
+  'field.barsAutohide': '아이콘 바 자동 숨기기',
+  'shell.chrome.barsAutohideDesc': '아이콘 바가 밀려 들어갔다가, 포인터가 창의 왼쪽이나 오른쪽 가장자리에 닿거나 키보드 포커스가 들어오면 다시 나타납니다. 기본값은 꺼짐입니다.',
+  'shell.chrome.autoHideBars': '아이콘 바 자동 숨기기',
 };
 
 export const ja = {
@@ -80,6 +84,10 @@ export const ja = {
   'shell.chrome.resumeSession': 'セッションを再開',
   'shell.chrome.notRestarted': '再起動できませんでした：{error}',
   'shell.chrome.waiting': 'あなたの対応待ち',
+  'shell.chrome.barsAutohide': 'アイコンバーを自動的に隠す',
+  'field.barsAutohide': 'アイコンバーを自動的に隠す',
+  'shell.chrome.barsAutohideDesc': 'アイコンバーがスライドして隠れ、ポインタがウィンドウの左端か右端に来たとき、またはキーボードフォーカスが入ったときに戻ります。デフォルトはオフです。',
+  'shell.chrome.autoHideBars': 'アイコンバーを自動的に隠す',
 };
 
 export const zhHans = {
@@ -97,7 +105,11 @@ export const zhHans = {
   'shell.chrome.restartSession': '重新启动会话',
   'shell.chrome.resumeSession': '恢复会话',
   'shell.chrome.notRestarted': '未能重新启动：{error}',
-  'shell.chrome.waiting': '等待你处理',
+  'shell.chrome.waiting': '等你处理',
+  'shell.chrome.barsAutohide': '自动隐藏图标栏',
+  'field.barsAutohide': '自动隐藏图标栏',
+  'shell.chrome.barsAutohideDesc': '图标栏会滑开隐藏，当指针到达窗口左边缘或右边缘，或键盘焦点进入时再出现。默认关闭。',
+  'shell.chrome.autoHideBars': '自动隐藏图标栏',
 };
 
 export const zhHant = {
@@ -116,6 +128,10 @@ export const zhHant = {
   'shell.chrome.resumeSession': '繼續工作階段',
   'shell.chrome.notRestarted': '未能重新啟動：{error}',
   'shell.chrome.waiting': '等你處理',
+  'shell.chrome.barsAutohide': '自動隱藏圖示欄',
+  'field.barsAutohide': '自動隱藏圖示欄',
+  'shell.chrome.barsAutohideDesc': '圖示欄會滑出畫面，當指標移到視窗左右邊緣，或鍵盤焦點進入時再出現。預設關閉。',
+  'shell.chrome.autoHideBars': '自動隱藏圖示欄',
 };
 
 export const es = {
@@ -134,6 +150,10 @@ export const es = {
   'shell.chrome.resumeSession': 'Reanudar la sesión',
   'shell.chrome.notRestarted': 'No se pudo reiniciar: {error}',
   'shell.chrome.waiting': 'esperando tu respuesta',
+  'shell.chrome.barsAutohide': 'Ocultar automáticamente las barras de iconos',
+  'field.barsAutohide': 'Ocultar automáticamente las barras de iconos',
+  'shell.chrome.barsAutohideDesc': 'Las barras de iconos se deslizan fuera y vuelven cuando el puntero llega al borde izquierdo o derecho de la ventana, o cuando el foco del teclado entra en ellas. Desactivado de forma predeterminada.',
+  'shell.chrome.autoHideBars': 'Ocultar automáticamente las barras de iconos',
 };
 
 export const fr = {
@@ -151,7 +171,11 @@ export const fr = {
   'shell.chrome.restartSession': 'Redémarrer la session',
   'shell.chrome.resumeSession': 'Reprendre la session',
   'shell.chrome.notRestarted': 'Redémarrage impossible : {error}',
-  'shell.chrome.waiting': 'vous attend',
+  'shell.chrome.waiting': 'attend votre réponse',
+  'shell.chrome.barsAutohide': 'Masquer automatiquement les barres d’icônes',
+  'field.barsAutohide': 'Masquer automatiquement les barres d’icônes',
+  'shell.chrome.barsAutohideDesc': 'Les barres d’icônes s’escamotent et reviennent quand le pointeur atteint le bord gauche ou droit de la fenêtre, ou quand le focus clavier y entre. Désactivé par défaut.',
+  'shell.chrome.autoHideBars': 'Masquer automatiquement les barres d’icônes',
 };
 
 export const pt = {
@@ -170,4 +194,8 @@ export const pt = {
   'shell.chrome.resumeSession': 'Retomar a sessão',
   'shell.chrome.notRestarted': 'Não foi possível reiniciar: {error}',
   'shell.chrome.waiting': 'esperando você',
+  'shell.chrome.barsAutohide': 'Ocultar automaticamente as barras de ícones',
+  'field.barsAutohide': 'Ocultar automaticamente as barras de ícones',
+  'shell.chrome.barsAutohideDesc': 'As barras de ícones somem e voltam quando o ponteiro chega à borda esquerda ou direita da janela, ou quando o foco do teclado entra nelas. Desligado por padrão.',
+  'shell.chrome.autoHideBars': 'Ocultar barras de ícones automaticamente',
 };

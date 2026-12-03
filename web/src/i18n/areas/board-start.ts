@@ -16,7 +16,7 @@ export const en = {
 export const ko = {
   "board.start.button": "세션 시작…",
   "board.start.another": "다른 세션 시작…",
-  "board.start.hint": "이 카드의 제목, 메모, 프로젝트로 새 세션 창을 엽니다. 거기서 시작을 누르면 세션이 이 카드의 작업자가 됩니다.",
+  "board.start.hint": "이 카드의 제목, 메모, 프로젝트로 새 세션 창을 엽니다. 거기서 시작을 누르면 세션이 이 카드의 워커가 됩니다.",
 };
 
 export const ja = {
@@ -40,13 +40,13 @@ export const zhHant = {
 export const es = {
   "board.start.button": "Iniciar una sesión…",
   "board.start.another": "Iniciar otra sesión…",
-  "board.start.hint": "Abre Nueva sesión con el título, la nota y el proyecto de esta tarjeta; al iniciarla allí queda asociada como su trabajador.",
+  "board.start.hint": "Abre Nueva sesión con el título, la nota y el proyecto de esta tarjeta. Cuando pulses Iniciar allí, la sesión pasa a ser el trabajador de esta tarjeta.",
 };
 
 export const fr = {
   "board.start.button": "Démarrer une session…",
   "board.start.another": "Démarrer une autre session…",
-  "board.start.hint": "Ouvre Nouvelle session avec le titre, la note et le projet de cette carte ; Démarrer l’y associe comme agent de la carte",
+  "board.start.hint": "Ouvre Nouvelle session avec le titre, la note et le projet de cette carte. Quand vous y appuyez sur Démarrer, la session devient l’exécutant de cette carte.",
 };
 
 export const pt = {

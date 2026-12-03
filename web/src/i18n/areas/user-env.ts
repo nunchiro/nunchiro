@@ -50,6 +50,7 @@ export const ko = {
   'field.envKeepSecrets': "에이전트에 넘길 변수",
   'userEnv.keepDesc': "정확한 이름을 공백으로 구분해 적으세요. 값은 저장하지 않고 이름만 저장합니다.",
   'searchWords.envStripSecrets': "비밀, API 키, 토큰, 암호, 환경 변수, env",
+  'userEnv.keepOff': '위 스위치가 꺼져 있는 동안에는 이 이름을 쓰지 않습니다. 재설정하면 지워집니다.',
 };
 export const ja = {
   'userEnv.title': "シェル環境",
@@ -61,16 +62,17 @@ export const ja = {
   'searchWords.envInheritShell': "環境変数, シェル環境, ログインシェル, env",
   // Ticket 1008: awaiting a native read.
   'field.envStripSecrets': "秘密情報らしい変数をエージェントに渡さない",
-  'userEnv.stripDesc': "Claude と Codex のセッション、およびエージェントが開始したシェルは、名前に KEY、TOKEN、SECRET、PASSWORD、AUTH などの語を含む変数なしで開始します。自分で開いたシェルタブには渡されます。各エージェントは自分のサインイン用の変数を受け取ります。",
-  'userEnv.leftOut': "現在除外中: {names}。",
+  'userEnv.stripDesc': 'Claude と Codex のセッション、およびエージェントが開始したシェルは、名前に KEY、TOKEN、SECRET、PASSWORD、AUTH などの語を含む変数なしで開始します。自分で開いたシェルタブには残ります。各エージェントは自分のログイン用の変数を受け取ります。',
+  'userEnv.leftOut': '現在除外中：{names}。',
   'field.envKeepSecrets': "エージェントに渡す変数",
   'userEnv.keepDesc': "正確な名前をスペースで区切って入力します。保存されるのは名前だけで、値は保存されません。",
   'searchWords.envStripSecrets': "秘密情報, API キー, トークン, パスワード, 環境変数, env",
+  'userEnv.keepOff': '上のスイッチがオフの間、これらの名前は使われません。「リセット」でクリアされます。',
 };
 export const zhHans = {
   'userEnv.title': "Shell 环境",
   'field.envInheritShell': "使用我的登录 Shell 环境",
-  'userEnv.inheritDesc': "Claude、Codex 和 Shell 选项卡会获得登录 Shell 设置的变量。更改后启动的会话生效。",
+  'userEnv.inheritDesc': 'Claude、Codex 和 Shell 选项卡会获得登录 Shell 设置的变量。对更改后启动的会话生效。',
   'field.envNames': "从 Shell 传递的变量",
   'userEnv.namesDesc': "变量名以空格分隔。PATH、区域设置和 SSH_AUTH_SOCK 始终会传递。",
   'userEnv.failed': "无法读取登录 Shell 的环境（{error}），因此会话使用 Nunchiro 自身的环境。",
@@ -82,6 +84,7 @@ export const zhHans = {
   'field.envKeepSecrets': "仍传递给代理的变量",
   'userEnv.keepDesc': "准确的变量名，以空格分隔。只存储名称，从不存储值。",
   'searchWords.envStripSecrets': "机密, API 密钥, 令牌, 密码, 环境变量, env",
+  'userEnv.keepOff': '上方开关关闭时不使用这些名称。“重置”会清除它们。',
 };
 export const zhHant = {
   'userEnv.title': "shell 環境",
@@ -98,6 +101,7 @@ export const zhHant = {
   'field.envKeepSecrets': "仍傳給代理的變數",
   'userEnv.keepDesc': "準確的變數名稱，以空格分隔。只儲存名稱，從不儲存值。",
   'searchWords.envStripSecrets': "機密, API 金鑰, 權杖, 密碼, 環境變數, env",
+  'userEnv.keepOff': '上方開關關閉時不會使用這些名稱。重置會清除它們。',
 };
 export const es = {
   'userEnv.title': "Entorno del shell",
@@ -114,6 +118,7 @@ export const es = {
   'field.envKeepSecrets': "Variables que se pasan igualmente a los agentes",
   'userEnv.keepDesc': "Nombres exactos separados por espacios. Solo se guardan los nombres, nunca los valores.",
   'searchWords.envStripSecrets': "secretos, clave de API, token, contraseña, variables de entorno, env",
+  'userEnv.keepOff': 'Estos nombres no se usan mientras el interruptor de arriba esté desactivado. Restablecer los borra.',
 };
 export const fr = {
   'userEnv.title': "Environnement du shell",
@@ -130,6 +135,7 @@ export const fr = {
   'field.envKeepSecrets': "Variables transmises malgré tout aux agents",
   'userEnv.keepDesc': "Noms exacts séparés par des espaces. Seuls les noms sont enregistrés, jamais les valeurs.",
   'searchWords.envStripSecrets': "secrets, clé d'API, jeton, mot de passe, variables d'environnement, env",
+  'userEnv.keepOff': 'Ces noms ne sont pas utilisés tant que l’interrupteur ci-dessus est désactivé. Réinitialiser les efface.',
 };
 export const pt = {
   'userEnv.title': "Ambiente do shell",
@@ -146,4 +152,5 @@ export const pt = {
   'field.envKeepSecrets': "Variáveis passadas mesmo assim aos agentes",
   'userEnv.keepDesc': "Nomes exatos separados por espaços. Só os nomes são guardados, nunca os valores.",
   'searchWords.envStripSecrets': "segredos, chave de API, token, senha, variáveis de ambiente, env",
+  'userEnv.keepOff': 'Estes nomes não são usados enquanto a opção acima estiver desligada. Redefinir os limpa.',
 };

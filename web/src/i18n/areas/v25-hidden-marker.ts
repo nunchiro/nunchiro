@@ -30,7 +30,7 @@ export const es = {
 };
 
 export const fr = {
-  "decisions.hiddenRemoved": "Des caractères masqués ont été retirés de cette demande",
+  "decisions.hiddenRemoved": "Des caractères invisibles ont été retirés de cette demande",
 };
 
 export const pt = {

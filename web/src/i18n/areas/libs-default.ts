@@ -144,7 +144,7 @@ export const fr = {
   "libsFor.none": "Pas encore téléchargée",
   "libsDefault.chip": "Par défaut",
   "libsDefault.note":
-    "Activé par défaut : les versions exactes qui correspondent au manifeste se chargent sans carte. Désactivé, il demande une fois.",
+    "Activé par défaut : les versions exactes qui correspondent au manifeste se chargent sans carte. Désactivé : Nunchiro demande une fois.",
 };
 export const pt = {
   "libsFor.Chart.js": "Gráficos",
@@ -162,5 +162,5 @@ export const pt = {
   "libsFor.none": "Ainda não baixada",
   "libsDefault.chip": "Padrão",
   "libsDefault.note":
-    "Ativado por padrão: versões exatas que correspondem ao manifesto carregam sem cartão. Desativado, pergunta uma vez.",
+    "Ativado por padrão: versões exatas que correspondem ao manifesto carregam sem cartão. Quando desativado, o Nunchiro pergunta uma vez.",
 };

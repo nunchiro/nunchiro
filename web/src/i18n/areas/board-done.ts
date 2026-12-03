@@ -45,7 +45,7 @@ export const ko = {
 
 // Check and review words follow `pr.ts` in each language.
 export const ja = {
-  "board.done.checks.pass": "チェックすべて成功",
+  "board.done.checks.pass": "すべてのチェックに成功",
   "board.done.checks.fail": "チェック失敗",
   "board.done.checks.pending": "チェック実行中",
   "board.done.checks.none": "チェックなし",
@@ -62,7 +62,7 @@ export const zhHans = {
   "board.done.checks.pass": "检查全部通过",
   "board.done.checks.fail": "检查失败",
   "board.done.checks.pending": "检查进行中",
-  "board.done.checks.none": "无检查",
+  "board.done.checks.none": "未找到检查",
   "board.done.details": "详情",
   "board.done.hide": "收起",
   "board.done.detail": "拉取请求详情",
@@ -76,9 +76,9 @@ export const zhHant = {
   "board.done.checks.pass": "檢查全部通過",
   "board.done.checks.fail": "檢查失敗",
   "board.done.checks.pending": "檢查進行中",
-  "board.done.checks.none": "無檢查",
+  "board.done.checks.none": "找不到檢查",
   "board.done.details": "詳情",
-  "board.done.hide": "收起",
+  "board.done.hide": "隱藏",
   "board.done.detail": "Pull Request 詳情",
   "board.done.branch": "{head} → {base}",
   "board.done.files": "變更的檔案：{n}",

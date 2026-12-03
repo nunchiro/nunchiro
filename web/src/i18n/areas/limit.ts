@@ -32,7 +32,7 @@ export const ko = {
   'limit.cancel': '취소',
   'limit.saving': '저장 중…',
   'limit.failed': '예약하지 못했으며 자세한 내용은 아래에 있습니다.',
-  'limit.failed.noAnswer': '세션이 응답하지 않아 예약하지 못했으니 잠시 후 다시 시도하세요.',
+  'limit.failed.noAnswer': '세션이 응답하지 않아 예약하지 못했습니다. 잠시 후 다시 시도하세요.',
   'limit.failed.gone': '이 세션 화면에 사용 한도가 더 이상 없어 예약하지 못했습니다.',
   'limit.row': '한도',
 };
@@ -43,13 +43,13 @@ export const ja = {
   'limit.cancel': 'キャンセル',
   'limit.saving': '保存中…',
   'limit.failed': '予約できませんでした（詳細は下にあります）。',
-  'limit.failed.noAnswer': 'セッションが応答しなかったため予約できませんでした。しばらくしてからもう一度お試しください。',
+  'limit.failed.noAnswer': 'セッションが応答しなかったため予約できませんでした。しばらくしてからもう一度試してください。',
   'limit.failed.gone': 'このセッションの画面に使用上限がもう表示されていないため、予約できませんでした。',
   'limit.row': '上限',
 };
 export const zhHans = {
   'limit.reached': '已达到使用上限 · {time} 重置',
-  'limit.armed': '将在 {time} 向此会话发送一次继续消息',
+  'limit.armed': '将在 {time} 向此会话发送一条“continue”消息',
   'limit.resume': '在 {time} 继续',
   'limit.cancel': '取消',
   'limit.saving': '正在保存…',
@@ -60,7 +60,7 @@ export const zhHans = {
 };
 export const zhHant = {
   'limit.reached': '已達到使用上限 · {time} 重置',
-  'limit.armed': '將在 {time} 向此工作階段傳送一次繼續訊息',
+  'limit.armed': '將在 {time} 向此工作階段傳送一則「繼續」訊息',
   'limit.resume': '在 {time} 繼續',
   'limit.cancel': '取消',
   'limit.saving': '正在儲存…',
@@ -82,7 +82,7 @@ export const es = {
 };
 export const fr = {
   'limit.reached': "Limite d’utilisation atteinte · réinitialisation à {time}",
-  'limit.armed': 'À {time}, cette session reçoit un message pour continuer',
+  'limit.armed': 'À {time}, un message « continue » sera envoyé à cette session',
   'limit.resume': 'Reprendre à {time}',
   'limit.cancel': 'Annuler',
   'limit.saving': 'Enregistrement…',

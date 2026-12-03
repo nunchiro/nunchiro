@@ -1,7 +1,7 @@
 // Settings: the window's settings state, `t`, and the Agents sheet (split out of App.tsx, needs 183).
-import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import { heights, load, save, type Settings, type SettingsPage } from '../settings';
-import { htmlLang, makeT, type Key } from '../i18n';
+import { htmlLang, loadLocale, localeVersion, makeT, onLocale, resolveLanguage, type Key } from '../i18n';
 import { setKindNames } from '../layout/model';
 import { AGENTS_EVENT, SETTING_EVENT, USAGE_EVENT } from './agents/open';
 import { ABOUT_EVENT } from '../features/about';
@@ -40,10 +40,13 @@ export function useAppSettings() {
     if ('__TAURI_INTERNALS__' in window) void import('@tauri-apps/api/webview').then(({ getCurrentWebview }) => getCurrentWebview().setZoom(settings.uiZoom)).catch(() => {});
   }, [settings.uiZoom]);
   // V2-14: the window's text language (same call as SettingsView); <html lang> follows the language actually shown.
-  const t = useMemo(() => makeT(settings.language, navigator.language), [settings.language]);
+  // A language picked in Settings loads its catalogue (one chunk) first; <html lang> and `t` switch when it is in.
+  const loaded = useSyncExternalStore(onLocale, localeVersion);
+  useEffect(() => void loadLocale(resolveLanguage(settings.language, navigator.language)), [settings.language]);
+  const t = useMemo(() => makeT(settings.language, navigator.language), [settings.language, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   // V2.5-54 A12: widget names (rails, sidebar headers, zone tabs) in the UI language, read by WIDGET_LABEL and TITLE during this render.
   setKindNames((k) => (NAME_KEY[k] ? t(NAME_KEY[k]) : undefined));
-  useEffect(() => void (document.documentElement.lang = htmlLang(settings.language, navigator.language)), [settings.language]);
+  useEffect(() => void (document.documentElement.lang = htmlLang(settings.language, navigator.language)), [settings.language, loaded]);
   return { settings, setSettings, update, t, settingsFocus, setSettingsFocus };
 }
 

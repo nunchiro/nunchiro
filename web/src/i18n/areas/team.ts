@@ -87,8 +87,8 @@ export const ko = {
   'team.nameMax': "이름은 최대 40자입니다.",
   'team.jobHint': "한두 줄로 이 팀원의 역할을 적습니다.",
   'team.where': "일하는 곳",
-  'team.whereTip': "프로젝트 팀원은 그 프로젝트에서 일하고 그 프로젝트의 대화방에 들어갑니다. Home 팀원은 폴더 하나와 대화방 하나를 함께 씁니다.",
-  'team.home': "Home (프로젝트 없음)",
+  'team.whereTip': '프로젝트 팀원은 그 프로젝트에서 일하고 그 프로젝트의 대화방에 들어갑니다. 비서는 폴더 하나와 대화방 하나를 함께 씁니다.',
+  'team.home': '비서 (프로젝트 없음)',
   'team.agent': "에이전트",
   'team.agentTip': "팀원은 이 에이전트의 세션으로 실행되며, 에이전트 자체의 권한 모드를 씁니다.",
   'team.save': "저장",
@@ -108,6 +108,7 @@ export const ko = {
   'team.form': "팀원",
   'team.edit': "편집",
   'team.remove': "제거",
+  'field.place': '작업 방식',
 };
 export const ja = {
   'field.team': "チーム",
@@ -122,8 +123,8 @@ export const ja = {
   'team.nameMax': "名前は最大 40 文字です。",
   'team.jobHint': "1、2 行で：このチームメイトの目的を書きます。",
   'team.where': "作業場所",
-  'team.whereTip': "プロジェクトのチームメイトはそのプロジェクトで作業し、そのルームに参加します。ホームのチームメイトは 1 つのフォルダーと 1 つのルームを共有します。",
-  'team.home': "ホーム（プロジェクトなし）",
+  'team.whereTip': 'プロジェクトのチームメイトはそのプロジェクトで作業し、そのルームに参加します。アシスタントは 1 つのフォルダーと 1 つのルームを共有します。',
+  'team.home': 'アシスタント（プロジェクトなし）',
   'team.agent': "エージェント",
   'team.agentTip': "チームメイトはこのエージェントのセッションとして動き、エージェント自身の権限モードを使います。",
   'team.save': "保存",
@@ -143,6 +144,7 @@ export const ja = {
   'team.form': "チームメイト",
   'team.edit': "編集",
   'team.remove': "削除",
+  'field.place': 'この場の仕組み',
 };
 export const zhHans = {
   'field.team': "团队",
@@ -157,8 +159,8 @@ export const zhHans = {
   'team.nameMax': "名称最多 40 个字符。",
   'team.jobHint': "一两行：这位队友是做什么的。",
   'team.where': "工作位置",
-  'team.whereTip': "项目队友在该项目中工作，并加入该项目的聊天室。主页队友共用一个文件夹和一个聊天室。",
-  'team.home': "主页（无项目）",
+  'team.whereTip': '项目队友在该项目中工作，并加入该项目的聊天室。助理共用一个文件夹和一个聊天室。',
+  'team.home': '助理（无项目）',
   'team.agent': "代理",
   'team.agentTip': "队友作为此代理的会话运行，并使用该代理自己的权限模式。",
   'team.save': "保存",
@@ -178,6 +180,7 @@ export const zhHans = {
   'team.form': "队友",
   'team.edit': "编辑",
   'team.remove': "移除",
+  'field.place': '此处的工作方式',
 };
 export const zhHant = {
   'field.team': "團隊",
@@ -192,8 +195,8 @@ export const zhHant = {
   'team.nameMax': "名稱最多 40 個字元。",
   'team.jobHint': "一兩行：這位隊友是做什麼的。",
   'team.where': "工作位置",
-  'team.whereTip': "專案隊友在該專案中工作，並加入該專案的聊天室。首頁隊友共用一個資料夾和一個聊天室。",
-  'team.home': "首頁（無專案）",
+  'team.whereTip': '專案隊友在該專案中工作，並加入該專案的聊天室。助理共用一個資料夾和一個聊天室。',
+  'team.home': '助理（無專案）',
   'team.agent': "代理",
   'team.agentTip': "隊友以此代理的工作階段執行，並使用該代理自己的權限模式。",
   'team.save': "儲存",
@@ -202,7 +205,7 @@ export const zhHant = {
   'team.openOf': "開啟 {name}",
   'team.editOf': "編輯 {name}",
   'team.about': "關於{label}",
-  'team.removeAsk': "刪除 {name}？它的記憶檔案會保留在此 Mac 上。",
+  'team.removeAsk': '移除 {name}？它的記憶檔案會保留在此 Mac 上。',
   'team.removeSeat': "它開啟中的工作階段會結束。",
   'team.removeSchedules.one': "它的排程會被關閉。",
   'team.removeSchedules.other': "它的 {n} 個排程會被關閉。",
@@ -212,7 +215,8 @@ export const zhHant = {
   'team.whereGone': "{where}（不在樹狀清單中）",
   'team.form': "隊友",
   'team.edit': "編輯",
-  'team.remove': "刪除",
+  'team.remove': '移除',
+  'field.place': '此處的運作方式',
 };
 export const es = {
   'field.team': "Equipo",
@@ -227,8 +231,8 @@ export const es = {
   'team.nameMax': "El nombre tiene como máximo 40 caracteres.",
   'team.jobHint': "Una o dos líneas: para qué sirve este compañero.",
   'team.where': "Trabaja en",
-  'team.whereTip': "Un compañero de proyecto trabaja en ese proyecto y entra en su sala. Los compañeros de Inicio comparten una carpeta y una sala.",
-  'team.home': "Inicio (sin proyecto)",
+  'team.whereTip': 'Un compañero de proyecto trabaja en ese proyecto y entra en su sala. Los asistentes comparten una carpeta y una sala.',
+  'team.home': 'Asistentes (sin proyecto)',
   'team.agent': "Agente",
   'team.agentTip': "Un compañero se ejecuta como una sesión de este agente y usa el modo de permiso del propio agente.",
   'team.save': "Guardar",
@@ -248,6 +252,7 @@ export const es = {
   'team.form': "Compañero",
   'team.edit': "Editar",
   'team.remove': "Quitar",
+  'field.place': 'Cómo funciona este lugar',
 };
 export const fr = {
   'field.team': "Équipe",
@@ -262,8 +267,8 @@ export const fr = {
   'team.nameMax': "Un nom a 40 caractères au plus.",
   'team.jobHint': "Une ou deux lignes : à quoi sert ce coéquipier.",
   'team.where': "Travaille dans",
-  'team.whereTip': "Un coéquipier de projet travaille dans ce projet et rejoint sa salle. Les coéquipiers Accueil partagent un dossier et une salle.",
-  'team.home': "Accueil (aucun projet)",
+  'team.whereTip': 'Un coéquipier de projet travaille dans ce projet et rejoint sa salle. Les assistants partagent un dossier et une salle.',
+  'team.home': 'Assistants (aucun projet)',
   'team.agent': "Agent",
   'team.agentTip': "Un coéquipier fonctionne comme une session de cet agent et utilise le mode d’autorisation de l’agent.",
   'team.save': "Enregistrer",
@@ -283,6 +288,7 @@ export const fr = {
   'team.form': "Coéquipier",
   'team.edit': "Modifier",
   'team.remove': "Retirer",
+  'field.place': 'Fonctionnement de ce lieu',
 };
 export const pt = {
   'field.team': "Equipe",
@@ -297,8 +303,8 @@ export const pt = {
   'team.nameMax': "O nome tem no máximo 40 caracteres.",
   'team.jobHint': "Uma ou duas linhas: para que serve este colega.",
   'team.where': "Trabalha em",
-  'team.whereTip': "Um colega de projeto trabalha nesse projeto e entra na sala dele. Os colegas do Início compartilham uma pasta e uma sala.",
-  'team.home': "Início (sem projeto)",
+  'team.whereTip': 'Um colega de projeto trabalha nesse projeto e entra na sala dele. Os assistentes compartilham uma pasta e uma sala.',
+  'team.home': 'Assistentes (sem projeto)',
   'team.agent': "Agente",
   'team.agentTip': "Um colega roda como uma sessão deste agente e usa o modo de permissão do próprio agente.",
   'team.save': "Salvar",
@@ -318,4 +324,5 @@ export const pt = {
   'team.form': "Colega",
   'team.edit': "Editar",
   'team.remove': "Remover",
+  'field.place': 'Como este lugar funciona',
 };

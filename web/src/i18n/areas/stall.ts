@@ -26,12 +26,12 @@ export const ja = {
 export const zhHans = {
   'stall.title': "停滞：{title}",
   'stall.quiet': "{seat} 连续两次结束回合，但没有任何变化",
-  'stall.error': "{seat} 停在此错误：{error}",
+  'stall.error': '{seat} 因错误停止：{error}',
 };
 export const zhHant = {
   'stall.title': "停滯：{title}",
   'stall.quiet': "{seat} 連續兩次結束回合，但沒有任何變化",
-  'stall.error': "{seat} 停在此錯誤：{error}",
+  'stall.error': '{seat} 因錯誤而停止：{error}',
 };
 export const es = {
   'stall.title': "Atascada: {title}",
@@ -44,7 +44,7 @@ export const fr = {
   'stall.error': "{seat} s’est arrêté sur : {error}",
 };
 export const pt = {
-  'stall.title': "Parada: {title}",
+  'stall.title': 'Sem progresso: {title}',
   'stall.quiet': "{seat} terminou dois turnos seguidos e nada mudou",
   'stall.error': "{seat} parou em: {error}",
 };

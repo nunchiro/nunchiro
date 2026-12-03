@@ -64,7 +64,7 @@ export const ja = {
   'wtFiles.addLabel': "共有するパス",
   'wtFiles.add': "追加",
   'field.sparsePreset': "スパースチェックアウト",
-  'wtFiles.sparseDesc': "新しいワークツリーがチェックアウトするフォルダーを 1 行に 1 つ書きます。最上位のファイルは常に含まれます。空ならすべてをチェックアウトします。",
+  'wtFiles.sparseDesc': '新しいワークツリーがチェックアウトするフォルダーを 1 行に 1 つ書きます（git sparse-checkout、cone モード）。最上位のファイルは常に含まれます。空ならすべてをチェックアウトします。',
   'wtFiles.failed': "ワークツリーは作成されましたが、次は共有できませんでした：{paths}",
   'wtFiles.linkedLabel': "プロジェクトからリンク",
   'wtFiles.linked': "プロジェクトからリンク：ワークツリーを削除してもリンクだけが消え、プロジェクトのファイルは残ります。",
@@ -81,7 +81,7 @@ export const zhHans = {
   'wtFiles.addLabel': "要共享的路径",
   'wtFiles.add': "添加",
   'field.sparsePreset': "稀疏检出",
-  'wtFiles.sparseDesc': "新工作树检出的文件夹，每行一个；顶层文件始终会包含。留空则检出全部。",
+  'wtFiles.sparseDesc': '新工作树检出的文件夹，每行一个（git sparse-checkout，cone 模式）；顶层文件始终会包含。留空则检出全部。',
   'wtFiles.failed': "工作树已创建，但以下内容未能共享：{paths}",
   'wtFiles.linkedLabel': "从项目链接",
   'wtFiles.linked': "从项目链接：移除工作树只会删除链接，项目中的文件保留。",
@@ -98,7 +98,7 @@ export const zhHant = {
   'wtFiles.addLabel': "要共用的路徑",
   'wtFiles.add': "新增",
   'field.sparsePreset': "稀疏檢出",
-  'wtFiles.sparseDesc': "新工作樹檢出的資料夾，每行一個；最上層檔案一律包含。留空則檢出全部。",
+  'wtFiles.sparseDesc': '新工作樹要檢出的資料夾，每行一個（git sparse-checkout，cone 模式）；最上層的檔案一律包含。留空則檢出全部。',
   'wtFiles.failed': "工作樹已建立，但以下項目未能共用：{paths}",
   'wtFiles.linkedLabel': "從專案連結",
   'wtFiles.linked': "從專案連結：移除工作樹只會刪除連結，專案中的檔案會保留。",
@@ -118,7 +118,7 @@ export const es = {
   'wtFiles.sparseDesc': "Carpetas que extrae un árbol de trabajo nuevo, una por línea (git sparse-checkout, modo cone); los archivos de la raíz siempre vienen. Vacío extrae todo.",
   'wtFiles.failed': "Se creó el árbol de trabajo, pero esto no se compartió: {paths}",
   'wtFiles.linkedLabel': "Enlazado desde el proyecto",
-  'wtFiles.linked': "Enlazado desde el proyecto: al quitar el árbol de trabajo solo se quita el enlace y el proyecto conserva su archivo.",
+  'wtFiles.linked': 'Enlazado desde el proyecto: al eliminar el árbol de trabajo solo se elimina el enlace, y el proyecto conserva su archivo.',
 };
 
 export const fr = {
@@ -133,9 +133,9 @@ export const fr = {
   'wtFiles.add': "Ajouter",
   'field.sparsePreset': "Extraction partielle",
   'wtFiles.sparseDesc': "Dossiers qu’un nouvel arbre de travail extrait, un par ligne (git sparse-checkout, mode cone) ; les fichiers de la racine sont toujours inclus. Vide : tout est extrait.",
-  'wtFiles.failed': "L’arbre de travail a été créé, mais ceci n’a pas été partagé : {paths}",
+  'wtFiles.failed': 'L’arbre de travail a été créé, mais ces éléments n’ont pas été partagés : {paths}',
   'wtFiles.linkedLabel': "Lié depuis le projet",
-  'wtFiles.linked': "Lié depuis le projet : retirer l’arbre de travail ne supprime que le lien, le projet garde son fichier.",
+  'wtFiles.linked': 'Lié depuis le projet : supprimer l’arbre de travail ne retire que le lien, et le projet garde son fichier.',
 };
 
 export const pt = {

@@ -76,7 +76,7 @@ export const ja = {
   "perms.fullDisk": "フルディスクアクセス",
   "perms.fullDiskDesc": "この Mac のすべてのフォルダーを読み取ります。このアクセスは Nunchiro が起動するすべてのエージェントにも及びます。",
   "perms.volumes": "リムーバブルボリューム",
-  "perms.volumesDesc": "外部ドライブ上のプロジェクトを読み取ります。アプリを更新するたびに確認してください。",
+  "perms.volumesDesc": '外部ドライブ上のプロジェクトを読み取ります。アプリをアップデートするたびにもう一度確認してください。',
   "perms.network": "ローカルネットワーク",
   "perms.networkDesc": "エージェントがネットワーク上のデバイスに接続できるようにします。macOS はこの状態を報告しません。",
 };

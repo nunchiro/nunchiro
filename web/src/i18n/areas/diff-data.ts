@@ -61,7 +61,7 @@ export const es = {
 };
 export const fr = {
   'diff.scope.branch': 'Branche',
-  'diff.branch.base': "là où elle s’est écartée de {branch}",
+  'diff.branch.base': 'là où elle a divergé de {branch}',
   'diff.branch.onDefault': 'Sur la branche par défaut, il n’y a pas de branche à comparer.',
   'diff.branch.noOrigin': 'Il n’y a pas d’origin, donc rien à comparer.',
   'diff.branch.empty': 'Cette branche ne diffère en rien de la branche par défaut.',

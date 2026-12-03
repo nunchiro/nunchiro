@@ -10,7 +10,7 @@ export const en = {
   'search.files.trySessions': "Search sessions",
 };
 export const ko = {
-  'search.files.noneHint': "파일은 이 폴더만 찾습니다. 대화에 나온 말은 세션에서 찾으세요.",
+  'search.files.noneHint': '파일은 이 폴더만 찾습니다. 채팅을 찾으려면 세션에서 찾으세요.',
   'search.files.trySessions': "세션에서 찾기",
 };
 export const ja = {
@@ -18,7 +18,7 @@ export const ja = {
   'search.files.trySessions': "セッションを検索",
 };
 export const zhHans = {
-  'search.files.noneHint': "文件只搜索此文件夹。聊天中的文字请在会话中搜索。",
+  'search.files.noneHint': '“文件”只搜索此文件夹。要搜索聊天，请使用“会话”。',
   'search.files.trySessions': "搜索会话",
 };
 export const zhHant = {

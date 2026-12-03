@@ -144,6 +144,9 @@ export const ko = {
   'rest.st.matchesMore': '{n}개 이상 일치',
   'rest.st.matchOf': '{n}개 중 {i}번째',
   'rest.st.copyStatus': '복사 모드 · v 선택 · y 복사 · esc 나가기',
+  'rest.st.splitReplace': '대신 여기에 표시',
+  'rest.st.splitNeedsTab': '분할하려면 탭이 하나 더 있어야 합니다',
+  'rest.st.splitNotThis': '이 탭은 아직 분할로 옮길 수 없습니다',
 };
 
 export const ja = {
@@ -190,6 +193,9 @@ export const ja = {
   'rest.st.matchesMore': '{n} 件以上一致',
   'rest.st.matchOf': '{n} 件中 {i} 件目',
   'rest.st.copyStatus': 'コピーモード · v 選択 · y コピー · esc 終了',
+  'rest.st.splitReplace': '代わりにここに表示',
+  'rest.st.splitNeedsTab': '分割には 2 つ目のタブが必要です',
+  'rest.st.splitNotThis': 'このタブはまだ分割に移せません',
 };
 
 export const zhHans = {
@@ -236,6 +242,9 @@ export const zhHans = {
   'rest.st.matchesMore': '{n}+ 个匹配项',
   'rest.st.matchOf': '第 {i} 个，共 {n} 个',
   'rest.st.copyStatus': '复制模式 · v 选择 · y 复制 · esc 退出',
+  'rest.st.splitReplace': '改为在此显示',
+  'rest.st.splitNeedsTab': '拆分需要第二个选项卡',
+  'rest.st.splitNotThis': '此选项卡暂时无法放入拆分',
 };
 
 export const zhHant = {
@@ -281,7 +290,10 @@ export const zhHant = {
   'rest.st.findCloseTip': '關閉（Esc）',
   'rest.st.matchesMore': '{n}+ 個符合項目',
   'rest.st.matchOf': '第 {i} 個，共 {n} 個',
-  'rest.st.copyStatus': '複製模式 · v 選取 · y 複製 · esc 離開',
+  'rest.st.copyStatus': '複製模式 · v 選取 · y 複製 · Esc 離開',
+  'rest.st.splitReplace': '改為在這裡顯示',
+  'rest.st.splitNeedsTab': '分割需要第二個選項卡',
+  'rest.st.splitNotThis': '此選項卡目前還不能移到分割區',
 };
 
 export const es = {
@@ -324,10 +336,13 @@ export const es = {
   'rest.st.findTerm': 'Buscar en el terminal',
   'rest.st.prevTip': 'Anterior (⇧↵)',
   'rest.st.nextTip': 'Siguiente (↵)',
-  'rest.st.findCloseTip': 'Cerrar (esc)',
+  'rest.st.findCloseTip': 'Cerrar (Esc)',
   'rest.st.matchesMore': '{n}+ coincidencias',
   'rest.st.matchOf': '{i} de {n}',
   'rest.st.copyStatus': 'Modo copia · v seleccionar · y copiar · esc salir',
+  'rest.st.splitReplace': 'Mostrar aquí en su lugar',
+  'rest.st.splitNeedsTab': 'Una división necesita una segunda pestaña',
+  'rest.st.splitNotThis': 'Esta pestaña aún no puede ir a una división',
 };
 
 export const fr = {
@@ -338,7 +353,7 @@ export const fr = {
   'rest.st.sentBy': 'envoyé par {who}',
   'rest.st.widget': 'widget {name}',
   'rest.st.anAgent': 'un agent',
-  'rest.st.closedGone': 'Cette session est fermée. Son historique de défilement a été supprimé à son arrêt.',
+  'rest.st.closedGone': 'Cette session est fermée. Son historique du terminal a été supprimé à son arrêt.',
   'rest.st.pinnedTip': 'Épinglé : ce widget affiche une seule session',
   'rest.st.notRunning': 'arrêtée',
   'rest.st.pinNotRunning': '{name} n’est pas en cours d’exécution.',
@@ -374,6 +389,9 @@ export const fr = {
   'rest.st.matchesMore': '{n}+ occurrences',
   'rest.st.matchOf': '{i} sur {n}',
   'rest.st.copyStatus': "Mode copie · v sélectionner · y copier · Échap quitter",
+  'rest.st.splitReplace': 'Afficher ici à la place',
+  'rest.st.splitNeedsTab': 'Une division demande un second onglet',
+  'rest.st.splitNotThis': 'Cet onglet ne peut pas encore aller dans une division',
 };
 
 export const pt = {
@@ -384,7 +402,7 @@ export const pt = {
   'rest.st.sentBy': 'enviado por {who}',
   'rest.st.widget': 'widget {name}',
   'rest.st.anAgent': 'um agente',
-  'rest.st.closedGone': 'Esta sessão está fechada. O histórico de rolagem foi removido quando ela foi parada.',
+  'rest.st.closedGone': 'Esta sessão está fechada. O histórico do terminal foi apagado quando ela parou.',
   'rest.st.pinnedTip': 'Fixado: este widget mostra uma sessão',
   'rest.st.notRunning': 'não está em execução',
   'rest.st.pinNotRunning': '{name} não está em execução.',
@@ -420,4 +438,7 @@ export const pt = {
   'rest.st.matchesMore': '{n}+ ocorrências',
   'rest.st.matchOf': '{i} de {n}',
   'rest.st.copyStatus': 'Modo cópia · v selecionar · y copiar · esc sair',
+  'rest.st.splitReplace': 'Mostrar aqui em vez disso',
+  'rest.st.splitNeedsTab': 'Uma divisão precisa de uma segunda aba',
+  'rest.st.splitNotThis': 'Esta aba ainda não pode ir para uma divisão',
 };

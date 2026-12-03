@@ -91,7 +91,7 @@ Decided 2026-11-13 (ticket 527), following the large localized apps (VS Code, Gi
   and `arbre de travail` (Worktree) stays as it is.
 - pt **Key** (keyboard) and **Kind key** are `tecla` and `tecla de tipo`: Apple and Google pt-BR say `tecla` for a key on
   the keyboard, as French says `touche`; `chave` is a lock, data, SSH or API key. Spanish likewise uses `tecla`, never
-  `clave`, for a keyboard key. `Start at login` is `Iniciar no login` (the macOS login, a noun).
+  `clave`, for a keyboard key; `clave` is a password, data, SSH or API key (`clave de host`, `clave SSH`, `Clave de pago`). `Start at login` is `Iniciar no login` (the macOS login, a noun).
 - es **register** is `tú` (the catalogue's form: `Elige`, `Marca`, `Pulsa`), not `usted` imperatives (`Elija`, `Marque`,
   `Presione`); checkbox labels use the infinitive (`Mantener este Mac activo`).
 
@@ -101,6 +101,7 @@ not `« »` or ASCII `"`), except a quoted literal such as `".."`. Portuguese ca
 `Configurações`; `Ajustes do Sistema` (and its `Ajustes` button) is Apple's name for macOS System Settings.
 French UI lines say `vous`; a prompt Nunchiro sends to an agent, and an example of what the user types to
 one, keep `tu`. `tests/i18n-glossary-terms.spec.ts` counts each old term and lists the keys kept with a reason.
+Names that stay in Latin on a translated screen (product, protocol and key names, units, literal command words) are the `KEEP` list in `web/tests/i18n-six-english-910.spec.ts`, each with its reason; add a new kept name there.
 
 Each locale has the exact English key set, including both `.one` and `.other` entries.
 Korean, Japanese and Chinese do not inflect count nouns; both entries express the count.

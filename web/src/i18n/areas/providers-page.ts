@@ -34,7 +34,7 @@ export const en = {
 };
 export const ko = {
   'providersPage.forAll': '모든 에이전트 공통',
-  'providersPage.agentDesc': '새 세션({key})이 고르는 에이전트입니다. 사용을 끈 에이전트는 목록에서 빠집니다.',
+  'providersPage.agentDesc': '새 세션({key})을 누르면 이 에이전트가 시작됩니다. 사용을 끈 에이전트는 표시되지 않습니다.',
   'providersPage.shell': '일반 셸',
   'providersPage.login': '연결·로그인',
   'providersPage.calm': '문제가 없습니다. 나중에 연결이나 로그인에 문제가 생기면 여기에 표시됩니다.',
@@ -79,7 +79,7 @@ export const zhHans = {
 };
 export const zhHant = {
   'providersPage.forAll': '所有代理通用',
-  'providersPage.agentDesc': '「新增工作階段」（{key}）選擇的代理。關閉「使用」的代理不在清單中。',
+  'providersPage.agentDesc': '「新增工作階段」（{key}）會啟動此代理。在「使用」中關閉的代理不會顯示。',
   'providersPage.shell': '一般 shell',
   'providersPage.login': '連線與登入',
   'providersPage.calm': '沒有問題。之後連線或登入出現問題時會顯示在這裡。',
@@ -124,7 +124,7 @@ export const fr = {
 };
 export const pt = {
   'providersPage.forAll': 'Para todos os agentes',
-  'providersPage.agentDesc': 'O agente que Nova sessão ({key}) inicia. Um agente com Usar desativado fica de fora.',
+  'providersPage.agentDesc': 'Nova sessão ({key}) inicia este agente. Agentes desativados em Usar não aparecem.',
   'providersPage.shell': 'Shell simples',
   'providersPage.login': 'Conexão e login',
   'providersPage.calm': 'Sem problemas. Um problema de conexão ou de login aparecerá aqui.',

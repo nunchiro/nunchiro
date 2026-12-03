@@ -28,6 +28,13 @@ const DATA_KEYS: Record<string, string> = {
   'providers.envNote': 'an API key in the environment',
   'providers.howToLine': 'the API key placeholder for launchctl setenv',
   'settings.row.maskDesc': 'secret key names in terminal history',
+  'err.g.hostKeyRead': 'SSH host key',
+  'machines.shareNote': 'SSH host key fingerprint, and no password or key',
+  'machines.linkKey': 'SSH host key',
+  'machines.linkTrusted': 'SSH host key',
+  'machines.linkMismatch': 'SSH host key',
+  'machines.copyId': 'SSH host key and public key',
+  'providersSteps.word.paid_key': 'a paid API key',
 };
 
 // Common usted imperatives; lowercase forms also catch a subjunctive, which the kept keys below name.

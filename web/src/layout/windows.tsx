@@ -1,12 +1,11 @@
 // Window views of the widget registry (v1b-28): what each kind renders inside its zone. Kept apart from
 // registry.tsx because these import the widget components (and their CSS), which the pure layout specs cannot load.
 // A kind missing here is a type error, so a new widget is its registry entry plus one line here.
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import type { Boot, CoreClient } from '../api';
 import type { T } from '../i18n'; // V2-14h
 import { Artifacts } from '../artifacts-widget/Artifacts'; // v1b-13
 import { Preview } from '../artifacts/Preview'; // v1b-06
-import { Board } from '../board/Board'; // v1b-16
 import { DiffDock } from '../diff/Diff'; // v1b-11
 import { sessionName } from '../Sidebar';
 import type { Decision, Session } from '../types';
@@ -15,6 +14,8 @@ import { RoomPane } from '../room/RoomPane'; // ticket 990
 import { ContextWidget } from './ContextWidget'; // ticket 1048
 import type { RoomWorktrees } from '../room/RoomView';
 import { isUserKind, kindOf, pinOf, type Item, type Kind } from './model';
+
+const Board = lazy(() => import('../board/Board').then((m) => ({ default: m.Board }))); // v1b-16
 
 /** What the window already has, handed to every widget view. App-built views come as functions. */
 export interface WindowCtx {
@@ -75,7 +76,7 @@ const WINDOWS: Record<Kind, (c: WindowCtx, at: At) => ReactNode> = {
   // v1b-13: follows the focused session, or its pinned one
   artifacts: (c, { session: s }) => <Artifacts boot={c.boot} core={c.core} session={s?.id ?? null} label={s ? sessionName(s) : ''} t={c.t} />,
   decisions: (c) => c.decisions(), // V2-8e
-  board: (c, at) => <Board core={c.core} sessions={c.sessions} onOpen={c.open} t={c.t} zone={at.zone} />, // v1b-16; V2-14h; V2.5-38: zone
+  board: (c, at) => <Suspense fallback={null}><Board core={c.core} sessions={c.sessions} onOpen={c.open} t={c.t} zone={at.zone} /></Suspense>, // v1b-16; V2-14h; V2.5-38: zone
   room: (c, at) => <RoomPane core={c.core} t={c.t} session={at.session} sessions={c.sessions} open={c.open} wt={c.wt} />, // ticket 990
   context: (c, at) => <ContextWidget core={c.core} session={at.session} t={c.t} />, // ticket 1048
 };

@@ -39,7 +39,7 @@ export const zhHant = {
 };
 
 export const es = {
-  'diff.scope.turnUnknown': 'No se pudo saber qué archivos cambió este turno: ejecutó comandos.',
+  'diff.scope.turnUnknown': 'Nunchiro no puede saber qué archivos cambió este turno, porque ejecutó comandos.',
   'diff.scope.turnPartial': 'Este turno ejecutó comandos, así que pudo cambiar archivos que no aparecen aquí.',
   'diff.scope.showChanges': 'Ver todos los cambios',
 };

@@ -36,7 +36,7 @@ export const ja = {
   'settingsWhy.ghOut': 'GitHub にログインしていないため、PR の状態を読めません。',
   'settingsWhy.needsApp': '消去と削除は Nunchiro アプリでのみ使えます。アプリで設定を開いてください。',
   'settingsWhy.profilesMax': 'プロファイルは最大 {n} 個です。1 つ削除すると追加できます。',
-  'settingsWhy.agentsOff': 'プロバイダーですべてのエージェントがオフのため、予約できません。',
+  'settingsWhy.agentsOff': 'プロバイダーですべてのエージェントがオフのため、スケジュールを設定できません。',
   'settingsWhy.openProviders': 'プロバイダーを開く',
   'settingsWhy.notifyBlocked': 'macOS は Nunchiro の通知を表示していません。システム設定 > 通知 > Nunchiro でオンにしてください。',
 };
@@ -46,7 +46,7 @@ export const zhHans = {
   'settingsWhy.ghOut': '未登录 GitHub，因此无法读取 PR 状态。',
   'settingsWhy.needsApp': '清除和移除只能在 Nunchiro 应用中进行。请在应用中打开设置。',
   'settingsWhy.profilesMax': '最多 {n} 个配置文件。移除一个后即可添加。',
-  'settingsWhy.agentsOff': '提供方中所有代理都已关闭，因此无法安排。',
+  'settingsWhy.agentsOff': '提供方中所有代理都已关闭，因此无法设置定时任务。',
   'settingsWhy.openProviders': '打开提供方',
   'settingsWhy.notifyBlocked': 'macOS 未显示 Nunchiro 的通知。请在“系统设置 > 通知 > Nunchiro”中打开。',
 };

@@ -66,6 +66,14 @@ export const ko = {
   'providerUpdate.cancel': '취소',
   'providerUpdate.retry': '다시 시도',
   'providerUpdate.progress': '업데이트 진행 중',
+  'providerUpdate.runtimeLabel': '런타임',
+  'providerUpdate.runtimeInstall': '런타임 설치',
+  'providerUpdate.runtimeMeta': '{version} · {size}',
+  'providerUpdate.runtimeInstalled': '{version} 설치됨',
+  'providerUpdate.runtimeInstalling': '런타임 {version} 설치 중',
+  'providerUpdate.runtimeProgress': '{done} / {total}',
+  'providerUpdate.runtimeFailed': '런타임 설치 실패',
+  'providerUpdate.runtimeReplaceCli': '설치하면 현재 명령이 교체되고, 새 승인이 필요하며, 다시 로그인해야 합니다.',
 };
 
 export const ja = {
@@ -83,6 +91,14 @@ export const ja = {
   'providerUpdate.cancel': 'キャンセル',
   'providerUpdate.retry': '再試行',
   'providerUpdate.progress': 'アップデート進行中',
+  'providerUpdate.runtimeLabel': 'ランタイム',
+  'providerUpdate.runtimeInstall': 'ランタイムをインストール',
+  'providerUpdate.runtimeMeta': '{version} · {size}',
+  'providerUpdate.runtimeInstalled': '{version} インストール済み',
+  'providerUpdate.runtimeInstalling': 'ランタイム {version} をインストール中',
+  'providerUpdate.runtimeProgress': '{done} / {total}',
+  'providerUpdate.runtimeFailed': 'ランタイムのインストールに失敗',
+  'providerUpdate.runtimeReplaceCli': 'インストールすると現在のコマンドが置き換えられ、新しい承認と再ログインが必要になります。',
 };
 
 export const zhHans = {
@@ -100,6 +116,14 @@ export const zhHans = {
   'providerUpdate.cancel': '取消',
   'providerUpdate.retry': '重试',
   'providerUpdate.progress': '正在更新',
+  'providerUpdate.runtimeLabel': '运行时',
+  'providerUpdate.runtimeInstall': '安装运行时',
+  'providerUpdate.runtimeMeta': '{version} · {size}',
+  'providerUpdate.runtimeInstalled': '已安装 {version}',
+  'providerUpdate.runtimeInstalling': '正在安装运行时 {version}',
+  'providerUpdate.runtimeProgress': '{done} / {total}',
+  'providerUpdate.runtimeFailed': '运行时安装失败',
+  'providerUpdate.runtimeReplaceCli': '安装会替换当前命令，需要重新批准，并需要重新登录。',
 };
 
 export const zhHant = {
@@ -117,6 +141,14 @@ export const zhHant = {
   'providerUpdate.cancel': '取消',
   'providerUpdate.retry': '重試',
   'providerUpdate.progress': '正在更新',
+  'providerUpdate.runtimeLabel': '執行階段',
+  'providerUpdate.runtimeInstall': '安裝執行階段',
+  'providerUpdate.runtimeMeta': '{version} · {size}',
+  'providerUpdate.runtimeInstalled': '已安裝 {version}',
+  'providerUpdate.runtimeInstalling': '正在安裝執行階段 {version}',
+  'providerUpdate.runtimeProgress': '{done} / {total}',
+  'providerUpdate.runtimeFailed': '執行階段安裝失敗',
+  'providerUpdate.runtimeReplaceCli': '安裝會取代目前的指令，需要重新核准，並需要重新登入。',
 };
 
 export const es = {
@@ -134,6 +166,14 @@ export const es = {
   'providerUpdate.cancel': 'Cancelar',
   'providerUpdate.retry': 'Reintentar',
   'providerUpdate.progress': 'Actualización en curso',
+  'providerUpdate.runtimeLabel': 'Entorno de ejecución',
+  'providerUpdate.runtimeInstall': 'Instalar entorno de ejecución',
+  'providerUpdate.runtimeMeta': '{version} · {size}',
+  'providerUpdate.runtimeInstalled': '{version} instalado',
+  'providerUpdate.runtimeInstalling': 'Instalando entorno de ejecución {version}',
+  'providerUpdate.runtimeProgress': '{done} / {total}',
+  'providerUpdate.runtimeFailed': 'Falló la instalación del entorno de ejecución',
+  'providerUpdate.runtimeReplaceCli': 'La instalación sustituye el comando actual, requiere una nueva aprobación y obliga a iniciar sesión de nuevo.',
 };
 
 export const fr = {
@@ -151,6 +191,14 @@ export const fr = {
   'providerUpdate.cancel': 'Annuler',
   'providerUpdate.retry': 'Réessayer',
   'providerUpdate.progress': 'Mise à jour en cours',
+  'providerUpdate.runtimeLabel': 'Environnement d’exécution',
+  'providerUpdate.runtimeInstall': 'Installer l’environnement d’exécution',
+  'providerUpdate.runtimeMeta': '{version} · {size}',
+  'providerUpdate.runtimeInstalled': '{version} installé',
+  'providerUpdate.runtimeInstalling': 'Installation de l’environnement d’exécution {version}',
+  'providerUpdate.runtimeProgress': '{done} / {total}',
+  'providerUpdate.runtimeFailed': 'Échec de l’installation de l’environnement d’exécution',
+  'providerUpdate.runtimeReplaceCli': 'L’installation remplace la commande actuelle, exige une nouvelle approbation et vous oblige à vous reconnecter.',
 };
 
 export const pt = {
@@ -168,4 +216,12 @@ export const pt = {
   'providerUpdate.cancel': 'Cancelar',
   'providerUpdate.retry': 'Tentar novamente',
   'providerUpdate.progress': 'Atualização em andamento',
+  'providerUpdate.runtimeLabel': 'Ambiente de execução',
+  'providerUpdate.runtimeInstall': 'Instalar ambiente de execução',
+  'providerUpdate.runtimeMeta': '{version} · {size}',
+  'providerUpdate.runtimeInstalled': '{version} instalado',
+  'providerUpdate.runtimeInstalling': 'Instalando ambiente de execução {version}',
+  'providerUpdate.runtimeProgress': '{done} / {total}',
+  'providerUpdate.runtimeFailed': 'Falha ao instalar o ambiente de execução',
+  'providerUpdate.runtimeReplaceCli': 'A instalação substitui o comando atual, exige uma nova aprovação e obriga a fazer login de novo.',
 };

@@ -1,17 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { readFileSync } from 'node:fs';
 import { LANGUAGES, resolveLanguage, type Key } from '../src/i18n';
 import { EN, TABLES, htmlLang, makeT } from './i18n-tables';
 
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
-// owner 11-21 (ticket 1035): new strings are English only until the one pass before the release; a missing line shows
-// English. So a language may lack only the keys named in i18n-pending.json (ticket 1146), holds no key English lacks,
-// and the lines it has are whole with English's placeholders. The pending list only shrinks: a key translated since
-// leaves it. Ticket 1035 empties it.
-const PENDING: Record<string, string[]> = JSON.parse(readFileSync(new URL('./i18n-pending.json', import.meta.url), 'utf8'));
-
-test('all_keys_all_languages: every key in every language or pending, none outside English, placeholders match', () => {
+// IN2: every language has every English key (a missing line would show English), holds no key English lacks, and the
+// lines it has are whole with English's placeholders. A new English key fails here until all seven languages have it.
+test('all_keys_all_languages: every key in every language, none outside English, placeholders match', () => {
   const keys = Object.keys(EN).sort() as Key[];
   for (const { id } of LANGUAGES) {
     if (id === 'system') continue;
@@ -23,7 +18,7 @@ test('all_keys_all_languages: every key in every language or pending, none outsi
     expect(have.filter((key) => placeholders(table[key]!).join() !== placeholders(EN[key]).join()), `${id}: placeholders unlike English`).toEqual([]);
     expect(htmlLang(id, 'en')).toBe(id);
     if (id === 'en') continue;
-    expect(keys.filter((k) => !(k in table)), `${id}: missing keys not in tests/i18n-pending.json`).toEqual(PENDING[id] ?? []);
+    expect(keys.filter((k) => !(k in table)), `${id}: missing keys`).toEqual([]);
   }
 });
 

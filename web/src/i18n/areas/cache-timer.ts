@@ -62,7 +62,7 @@ export const zhHans = {
   'cacheTimer.title': '提示缓存计时器',
   'cacheTimer.lede': 'Claude 会缓存对话，让每条消息花费更少。停顿一段时间后缓存过期，下一条消息会按全价重新发送全部内容。',
   'field.cacheTimer': '缓存计时器',
-  'cacheTimer.desc': 'Claude 会话停止工作后，它的行会倒数到缓存过期。',
+  'cacheTimer.desc': 'Claude 会话停止工作后，其所在行会显示缓存过期倒计时。',
   'field.cacheTtl': '缓存时长',
   'cacheTimer.ttlDesc': '与你所用套餐的缓存时间一致。默认 5 分钟。',
   'cacheTimer.fiveMin': '5 分钟',

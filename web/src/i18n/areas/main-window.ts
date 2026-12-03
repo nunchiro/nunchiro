@@ -367,7 +367,7 @@ export const ko = {
   'mw.ss.notSearched': '검색하지 않음: {error}',
   'mw.ss.error': '오류',
   'mw.ss.missing': '대화 기록 없음',
-  'mw.ss.untested': '테스트되지 않은 에이전트 버전: 채팅에 최종 텍스트만 보이며 검색하지 않음',
+  'mw.ss.untested': '테스트되지 않은 에이전트 버전입니다. 채팅에 최종 텍스트만 보이므로 검색하지 않습니다.',
   'mw.ss.noPlain': '검색어에 글자나 숫자를 하나 이상 넣으세요',
   'mw.ss.running': '실행 중',
   'mw.ss.closed': '닫힘',
@@ -455,6 +455,9 @@ export const ko = {
   'mw.clip.ask.other': '{name}이(가) {n}바이트를 클립보드에 복사하려고 합니다',
   'mw.term.paused': '입력 일시 중지 · 백그라운드 서비스에 다시 연결 중',
   'mw.keys.then': '다음',
+  'mw.ss.enterOpens': 'Enter를 누르면 첫 결과를 엽니다',
+  'mw.status.stuck': '멈춤',
+  'mw.stuckTip': '에이전트 프로세스가 멈춰 진행되지 않습니다. 에이전트에게 보낸 메시지는 다시 실행될 때까지 대기합니다. 세션을 닫거나 새 대화를 시작하세요.',
 };
 
 export const ja = {
@@ -516,7 +519,7 @@ export const ja = {
   'mw.ss.notSearched': '未検索：{error}',
   'mw.ss.error': 'エラー',
   'mw.ss.missing': 'トランスクリプトがありません',
-  'mw.ss.untested': '未検証のエージェントバージョン：チャットは最終テキストのみで、検索対象外',
+  'mw.ss.untested': 'このエージェントのバージョンは未検証です。チャットには最終テキストしか表示されないため、検索されません。',
   'mw.ss.noPlain': '検索文字列には通常の文字が 1 つ以上必要です',
   'mw.ss.running': '実行中',
   'mw.ss.closed': '終了',
@@ -604,6 +607,9 @@ export const ja = {
   'mw.clip.ask.other': '{name} が {n} バイトをクリップボードにコピーしようとしています',
   'mw.term.paused': '入力を一時停止 · バックグラウンドサービスに再接続中',
   'mw.keys.then': "次に",
+  'mw.ss.enterOpens': 'Enter で最初の結果を開く',
+  'mw.status.stuck': '停滞',
+  'mw.stuckTip': 'エージェントのプロセスが止まっていて進みません。送ったメッセージは、再び動くまで待機します。セッションを閉じるか、新しい会話を始めてください。',
 };
 
 export const zhHans = {
@@ -665,13 +671,13 @@ export const zhHans = {
   'mw.ss.notSearched': '未搜索：{error}',
   'mw.ss.error': '错误',
   'mw.ss.missing': '缺少对话记录',
-  'mw.ss.untested': '未测试的代理版本：聊天只显示最终文本，未搜索。',
+  'mw.ss.untested': '此代理版本未经测试。其聊天只显示最终文本，因此不会被搜索。',
   'mw.ss.noPlain': '搜索文本至少要包含一个字母或数字',
   'mw.ss.running': '运行中',
   'mw.ss.closed': '已关闭',
   'mw.ss.closedToday': '今天关闭',
   'mw.ss.closedDays': '{n} 天前关闭',
-  'mw.ss.openedNotEvent': '已打开聊天，但未定位到该事件：{error}',
+  'mw.ss.openedNotEvent': '已打开聊天，但未找到该消息：{error}',
   'mw.ss.eventGone': '该事件已不在聊天中：请重新搜索',
   'mw.ss.who.you': '你',
   'mw.ss.who.agent': '代理',
@@ -753,6 +759,9 @@ export const zhHans = {
   'mw.clip.ask.other': '{name} 想将 {n} 字节复制到剪贴板',
   'mw.term.paused': '输入已暂停 · 正在重新连接后台服务',
   'mw.keys.then': '然后',
+  'mw.ss.enterOpens': '按 Enter 打开第一个结果',
+  'mw.status.stuck': '停滞',
+  'mw.stuckTip': '代理进程已停止，没有进展。发给它的消息会等到它再次运行。请关闭会话或开始新对话。',
 };
 
 export const zhHant = {
@@ -802,20 +811,20 @@ export const zhHant = {
   'mw.ss.onlyNunchiro': '只搜尋在 Nunchiro 中啟動的工作階段',
   'mw.ss.allDates': '搜尋所有日期',
   'mw.ss.filesInstead': '改為搜尋檔案',
-  'mw.ss.hits': '結果',
-  'mw.ss.hit.one': '{n} 個結果',
-  'mw.ss.hit.other': '{n} 個結果',
-  'mw.ss.hitMore': '{n}+ 個結果',
+  'mw.ss.hits': '符合項目',
+  'mw.ss.hit.one': '{n} 筆符合項目',
+  'mw.ss.hit.other': '{n} 筆符合項目',
+  'mw.ss.hitMore': '{n}+ 筆符合項目',
   'mw.ss.session.one': '{n} 個工作階段',
   'mw.ss.session.other': '{n} 個工作階段',
   'mw.ss.hitsIn': '{sessions}中有 {hits}',
   'mw.ss.scanned': '{what} · 已檢查 {total} 個中的 {n} 個',
-  'mw.ss.noHits': '沒有「{query}」的結果',
+  'mw.ss.noHits': '沒有符合「{query}」的項目',
   'mw.ss.notSearched': '未搜尋：{error}',
   'mw.ss.error': '錯誤',
   'mw.ss.missing': '缺少對話記錄',
-  'mw.ss.untested': '未測試的代理版本：聊天只顯示最終文字，未搜尋',
-  'mw.ss.noPlain': '搜尋文字至少需要一個一般字元',
+  'mw.ss.untested': '此代理版本未經測試。它的聊天只顯示最終文字，因此不會搜尋。',
+  'mw.ss.noPlain': '搜尋文字至少需要一個字母或數字',
   'mw.ss.running': '執行中',
   'mw.ss.closed': '已關閉',
   'mw.ss.closedToday': '今天關閉',
@@ -902,6 +911,9 @@ export const zhHant = {
   'mw.clip.ask.other': '{name} 想將 {n} 位元組複製到剪貼簿',
   'mw.term.paused': '輸入已暫停 · 正在重新連線背景服務',
   'mw.keys.then': '然後',
+  'mw.ss.enterOpens': '按 Enter 開啟第一個結果',
+  'mw.status.stuck': '停滯',
+  'mw.stuckTip': '代理處理程序已停止，沒有進展。傳給它的訊息會等到它再次執行。請關閉工作階段或開始新對話。',
 };
 
 export const es = {
@@ -963,7 +975,7 @@ export const es = {
   'mw.ss.notSearched': 'no buscada: {error}',
   'mw.ss.error': 'error',
   'mw.ss.missing': 'falta la transcripción',
-  'mw.ss.untested': 'versión del agente no probada: su chat solo muestra el texto final, no se busca',
+  'mw.ss.untested': 'Esta versión del agente no está probada. Su chat solo muestra el texto final, así que no se busca.',
   'mw.ss.noPlain': 'Usa al menos una letra o un dígito en el texto de búsqueda',
   'mw.ss.running': 'en curso',
   'mw.ss.closed': 'cerrada',
@@ -993,11 +1005,11 @@ export const es = {
   'mw.diff.st.T': 'tipo cambiado',
   'mw.diff.st.U': 'en conflicto',
   'mw.diff.st.?': 'sin seguimiento',
-  'mw.diff.view': 'Vista de cambios',
-  'mw.diff.layout': 'Disposición de los cambios',
+  'mw.diff.view': 'Vista Diff',
+  'mw.diff.layout': 'Disposición del Diff',
   'mw.diff.unified': 'Unificada',
   'mw.diff.split': 'En paralelo',
-  'mw.diff.of': 'Cambios de {path}',
+  'mw.diff.of': 'Diff de {path}',
   'mw.diff.openFile': 'Abrir archivo',
   'mw.diff.deletedNoFile': 'Eliminado: no hay archivo que abrir',
   'mw.diff.cannot': 'No se puede mostrar este archivo: {error}',
@@ -1018,7 +1030,7 @@ export const es = {
   'mw.status.idle': 'inactiva',
   'mw.status.done': 'terminada',
   'mw.status.resumable': 'se puede reanudar',
-  'mw.status.failed': 'con error',
+  'mw.status.failed': 'fallida',
   'mw.status.inputBlocked': 'no lee la entrada', // v19-Q9-cx
   'mw.inputBlockedTip': 'El programa no está leyendo lo que escribes. Cierra la sesión o espera.',
   'mw.picker.model': 'Modelo',
@@ -1051,11 +1063,14 @@ export const es = {
   'mw.clip.ask.other': '{name} quiere copiar {n} bytes al portapapeles',
   'mw.term.paused': 'Entrada en pausa · reconectando con el servicio en segundo plano',
   'mw.keys.then': 'luego',
+  'mw.ss.enterOpens': 'Enter abre el primer resultado',
+  'mw.status.stuck': 'atascada',
+  'mw.stuckTip': 'El proceso del agente está detenido y no avanza. Los mensajes que se le envían esperan hasta que se reanude. Cierra la sesión o inicia una conversación nueva.',
 };
 
 export const fr = {
   'settings.page.inapp-browser': 'Navigateur intégré',
-  'settings.desc.inapp-browser': "Recherche, page d’accueil et réglages des nouvelles pages.",
+  'settings.desc.inapp-browser': 'Recherche, page d’accueil et ce qu’affichent les nouvelles pages.',
   'mw.close': 'Fermer',
   'mw.dismiss': 'Ignorer',
   'mw.undo': 'Annuler',
@@ -1200,6 +1215,9 @@ export const fr = {
   'mw.clip.ask.other': '{name} veut copier {n} octets dans le presse-papiers',
   'mw.term.paused': 'Saisie en pause · reconnexion au service d’arrière-plan',
   'mw.keys.then': 'puis',
+  'mw.ss.enterOpens': 'Entrée ouvre le premier résultat',
+  'mw.status.stuck': 'bloquée',
+  'mw.stuckTip': 'Le processus de l’agent est arrêté et n’avance pas. Les messages qui lui sont envoyés attendent qu’il redémarre. Fermez la session ou démarrez une nouvelle conversation.',
 };
 
 export const pt = {
@@ -1349,4 +1367,7 @@ export const pt = {
   'mw.clip.ask.other': '{name} quer copiar {n} bytes para a área de transferência',
   'mw.term.paused': 'Entrada pausada · reconectando ao serviço em segundo plano',
   'mw.keys.then': 'depois',
+  'mw.ss.enterOpens': 'Enter abre o primeiro resultado',
+  'mw.status.stuck': 'sem progresso',
+  'mw.stuckTip': 'O processo do agente está parado e não avança. As mensagens enviadas a ele esperam até que rode de novo. Feche a sessão ou inicie uma nova conversa.',
 };

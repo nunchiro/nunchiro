@@ -140,6 +140,8 @@ export const ko = {
   'rest.shell.strip.new': "새 항목 {n}",
   'rest.shell.strip.boardDecisions': "보드 결정",
   'rest.shell.strip.toCard': "카드로 이동 · 포커스된 카드에서 답변 키가 작동합니다",
+  'rest.shell.prefixHelp.prefixIs': '◆ = 접두사 키({keys}), 그다음 키',
+  'rest.shell.prefixHelp.change': '설정 > 키보드에서 키 바꾸기',
 };
 
 export const ja = {
@@ -185,6 +187,8 @@ export const ja = {
   'rest.shell.strip.new': "新着 {n}",
   'rest.shell.strip.boardDecisions': "ボードの判断",
   'rest.shell.strip.toCard': "でカードへ · フォーカスしたカードで回答キーが使えます",
+  'rest.shell.prefixHelp.prefixIs': '◆ ＝ プレフィックス（{keys}）、続けてキー',
+  'rest.shell.prefixHelp.change': 'キーは設定 > キーボードで変更',
 };
 
 export const zhHans = {
@@ -230,6 +234,8 @@ export const zhHans = {
   'rest.shell.strip.new': "新 {n}",
   'rest.shell.strip.boardDecisions': "看板决策",
   'rest.shell.strip.toCard': "跳到卡片 · 回答键在聚焦的卡片上生效",
+  'rest.shell.prefixHelp.prefixIs': '◆ = 前缀 ({keys})，然后按键',
+  'rest.shell.prefixHelp.change': '在“设置 > 键盘”中更改按键',
 };
 
 export const zhHant = {
@@ -275,18 +281,20 @@ export const zhHant = {
   'rest.shell.strip.new': "新 {n}",
   'rest.shell.strip.boardDecisions': "看板決策",
   'rest.shell.strip.toCard': "跳到卡片 · 回答鍵在選取的卡片上生效",
+  'rest.shell.prefixHelp.prefixIs': '◆ = 前綴鍵（{keys}），接著按該按鍵',
+  'rest.shell.prefixHelp.change': '在「設定 > 鍵盤」中變更按鍵',
 };
 
 export const es = {
-  'rest.shell.inputSource.banner': "macOS usa ⌃Space para “Seleccionar la fuente de entrada anterior”, así que el prefijo {prefix} puede cambiar la fuente de entrada en su lugar.",
+  'rest.shell.inputSource.banner': 'macOS usa ⌃Space para cambiar la fuente de entrada, así que el prefijo {prefix} puede cambiar la fuente de entrada en su lugar.',
   'rest.shell.inputSource.useB': "Usar ⌃B como prefijo",
   'rest.shell.inputSource.keep': "Mantener ⌃Space",
   'rest.shell.stripRemove.title': "¿Quitar la franja de respuestas?",
   'rest.shell.stripRemove.body': "Los elementos en espera no tendrán dónde responder: {signals}. Puedes recuperarla cuando quieras desde la biblioteca de widgets de Disposición.",
   'rest.shell.stripRemove.keep': "Mantenerla",
   'rest.shell.stripRemove.remove': "Quitar",
-  'rest.shell.hints.aria.one': "{n} pista; escribe una etiqueta, o primero Shift y una tecla de tipo, esc para cancelar",
-  'rest.shell.hints.aria.other': "{n} pistas; escribe una etiqueta, o primero Shift y una tecla de tipo, esc para cancelar",
+  'rest.shell.hints.aria.one': '{n} pista; escribe una etiqueta, o primero Shift y una tecla de tipo, Esc para cancelar',
+  'rest.shell.hints.aria.other': '{n} pistas; escribe una etiqueta, o primero Shift y una tecla de tipo, Esc para cancelar',
   'rest.shell.perm.notStarted': "No iniciada: {reason}",
   'rest.shell.perm.checkOwner': "Comprueba el propietario y los permisos de la carpeta (Finder > Obtener información > Compartir y permisos) y vuelve a iniciar.",
   'rest.shell.perm.mayNotAllow': "Puede que macOS no haya permitido a Nunchiro leer esta carpeta. Permite a Nunchiro en Archivos y carpetas > {volumes} (o Escritorio, Documentos, Descargas), o activa {fullDisk}, y vuelve a iniciar.",
@@ -300,7 +308,7 @@ export const es = {
   'rest.shell.perm.step2': "O activa {fullDisk} para Nunchiro.",
   'rest.shell.perm.step3': "Después reinicia esta sesión en la misma carpeta.",
   'rest.shell.perm.closeStart': "Cierra esta sesión y vuelve a iniciarla en {folder} tras conceder el permiso.",
-  'rest.shell.prefixHelp.escCloses': "esc cierra",
+  'rest.shell.prefixHelp.escCloses': 'Esc cierra',
   'rest.shell.menu.actions': "Acciones",
   'rest.shell.menu.stopThis': 'Detener esta sesión',
   'rest.shell.picker.aria': "{label}: {text}",
@@ -320,10 +328,12 @@ export const es = {
   'rest.shell.strip.new': "{n} nuevas",
   'rest.shell.strip.boardDecisions': "decisiones del tablero",
   'rest.shell.strip.toCard': "a una tarjeta · las teclas de respuesta funcionan en una tarjeta enfocada",
+  'rest.shell.prefixHelp.prefixIs': '◆ = el prefijo ({keys}) y luego la tecla',
+  'rest.shell.prefixHelp.change': 'Cambia las teclas en Ajustes > Teclado',
 };
 
 export const fr = {
-  'rest.shell.inputSource.banner': "macOS utilise ⌃Espace pour « Sélectionner la source de saisie précédente » : le préfixe {prefix} risque de changer de source de saisie à la place.",
+  'rest.shell.inputSource.banner': 'macOS utilise ⌃Espace pour changer de source de saisie. Le préfixe {prefix} risque donc de changer votre source de saisie à la place.',
   'rest.shell.inputSource.useB': "Utiliser ⌃B comme préfixe",
   'rest.shell.inputSource.keep': "Garder ⌃Espace",
   'rest.shell.stripRemove.title': "Supprimer la bande de réponse ?",
@@ -365,10 +375,12 @@ export const fr = {
   'rest.shell.strip.new': "nouveau : {n}",
   'rest.shell.strip.boardDecisions': "décisions du tableau",
   'rest.shell.strip.toCard': "vers une carte · les touches de réponse agissent sur la carte active",
+  'rest.shell.prefixHelp.prefixIs': '◆ = le préfixe ({keys}), puis la touche',
+  'rest.shell.prefixHelp.change': 'Changez les touches dans Réglages > Clavier',
 };
 
 export const pt = {
-  'rest.shell.inputSource.banner': "O macOS usa ⌃Space para “Selecionar a fonte de entrada anterior”, então o prefixo {prefix} pode trocar a fonte de entrada em vez disso.",
+  'rest.shell.inputSource.banner': 'O macOS usa ⌃Space para trocar a fonte de entrada. Por isso, o prefixo {prefix} pode trocar a fonte de entrada em vez disso.',
   'rest.shell.inputSource.useB': "Usar ⌃B como prefixo",
   'rest.shell.inputSource.keep': "Manter ⌃Space",
   'rest.shell.stripRemove.title': "Remover a faixa de respostas?",
@@ -410,4 +422,6 @@ export const pt = {
   'rest.shell.strip.new': "{n} novas",
   'rest.shell.strip.boardDecisions': "decisões do quadro",
   'rest.shell.strip.toCard': "para um cartão · as teclas de resposta funcionam no cartão em foco",
+  'rest.shell.prefixHelp.prefixIs': '◆ = o prefixo ({keys}), depois a tecla',
+  'rest.shell.prefixHelp.change': 'Altere as teclas em Configurações > Teclado',
 };

@@ -7,7 +7,7 @@ declare module '../index' {
 }
 
 export const en = { "board.legend.label": "State key" };
-export const ko = { "board.legend.label": "상태 키" };
+export const ko = { "board.legend.label": "상태 범례" };
 export const ja = { "board.legend.label": "状態の凡例" };
 export const zhHans = { "board.legend.label": "状态说明" };
 export const zhHant = { "board.legend.label": "狀態說明" };

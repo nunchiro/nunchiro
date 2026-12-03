@@ -35,7 +35,7 @@ export const zhHans = {
 export const zhHant = {
   'providers.checkFail.noAnswer': "{name} 的狀態指令沒有回應，因此不知道登入狀態。",
   'providers.checkFail.error': "無法執行檢查：{error}",
-  'providers.checkFail.next': "請登入，或在終端中執行一次 {name}，然後再檢查。",
+  'providers.checkFail.next': '請登入，或在終端中執行一次 {name}，然後按「重新檢查」。',
   'providers.checkFail.at': "檢查時間：{time}",
 };
 export const es = {

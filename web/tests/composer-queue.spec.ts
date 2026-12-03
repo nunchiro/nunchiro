@@ -140,6 +140,8 @@ test('queue_flow_codex: two rows, edit gives the text back, remove drops it, sen
   await expect(rows(app)).toHaveCount(0);
   hook(core, s.id, 'Stop');
   await expect.poll(() => landed(core, s.id, 'third'), { timeout: 15_000 }).toBe(1);
+  // The window must show that turn as ended: a row queued against its older "working" goes in when the end arrives.
+  await expect(app.locator('.composer .send')).toHaveAccessibleName('Send');
   await working(app, core, s.id);
   await queue(app, 'left alone');
   await app.reload();
@@ -358,9 +360,6 @@ test('stop_with_no_rows_holds_the_next: a message sent while the stopped turn st
   await expect.poll(() => reads(core, s.id)).toEqual(['1b']);
   await queue(app, 'typed in the gap');
   await expect(app.locator('.composer .qhead')).toContainText('Stopped');
-  // The core ends the interrupted turn itself once the box has stayed on screen. Wait for that before the next turn:
-  // this fake draws no working footer, so a turn begun first was ended by the same rule a moment after it started.
-  await expect.poll(() => isWorking(core, s.id)).toBe(false);
   w.holdSnapshots = false;
   w.replay();
   hook(core, s.id, 'Stop');

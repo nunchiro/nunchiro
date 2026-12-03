@@ -1211,8 +1211,8 @@ impl Sessions {
                 if !entry.agent_live() {
                     return Err("hook session is not running".into());
                 }
-                // Ticket 501: the agent is working, so a transcript not found yet may exist now.
-                entry.observer.search_soon(std::time::Instant::now());
+                // A transcript may exist now (ticket 501); a new prompt ends what an earlier Esc armed.
+                entry.observer.hooked(&event, &payload);
                 if let (Some(event_id), Some(created)) = (
                     payload["nunchiro_event_id"].as_str(),
                     payload["nunchiro_created"].as_u64(),

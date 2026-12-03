@@ -567,10 +567,11 @@ impl Sessions {
     }
     /// An interrupt key reached a Claude session: for a while its screen may end the turn (see `observe`).
     pub(super) fn interrupted(&mut self, id: &str) -> Result<(), String> {
+        let finished = self.queue.attention(id).completion_seq;
         let entry = self.entry(id)?;
         if entry.meta.kind == AgentKind::Claude {
-            entry.observer.interrupted =
-                Some(std::time::Instant::now() + std::time::Duration::from_secs(30));
+            entry.observer.interrupted = Some(waiting::Interrupt::new(finished));
+            entry.observer.at_box = None;
             entry.observer.clear_box = true;
         }
         Ok(())

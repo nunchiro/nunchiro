@@ -28,7 +28,9 @@ test.use({ firstRun: true });
 test('A20 onboarding_no_blank_band: Quick setup starts right under the page intro', async ({ app }) => {
   await app.goto('/');
   await expect(quick(app)).toBeVisible();
-  const gap = await app.evaluate(() => document.querySelector('.ob-quick')!.getBoundingClientRect().top - document.querySelector('.spage > .phd')!.getBoundingClientRect().bottom);
+  // Onboarding is a fold inside a section: its intro is the line at the top of the fold's body.
+  const gap = await app.evaluate(() => document.querySelector('.ob-quick')!.getBoundingClientRect().top - document.querySelector('[data-page-host="onboarding"] .sfoldtop p')!.getBoundingClientRect().bottom);
+  expect(gap).toBeGreaterThanOrEqual(0);
   expect(gap).toBeLessThan(40); // was 58: the section rule's 30 px room for an outside title, over the body's own 28 px
 });
 

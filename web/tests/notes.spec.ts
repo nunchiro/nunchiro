@@ -179,7 +179,8 @@ test('notes_list: rows with scope and the missing-file warning; edit, remove and
   await form.getByRole('button', { name: 'Save' }).click();
   await expect(row('n4')).toContainText('Builder everywhere · you wrote this');
 
-  expect(sent.filter((r) => r.operation !== 'list')).toEqual([
+  // The section's other pages read the daily digest (a task request) while Notes is open.
+  expect(sent.filter((r) => r.op !== 'task' && r.operation !== 'list')).toEqual([
     { op: 'note', operation: 'edit', id: 'n1', text: 'Reports are short.', scope: { kind: 'me' } },
     { op: 'note', operation: 'remove', id: 'n2' },
     { op: 'note', operation: 'keep', text: 'Ask before touching the payments folder.', scope: { kind: 'role', role: 'builder' } },

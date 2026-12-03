@@ -130,7 +130,10 @@ test('first_use_walk_579: onboarding to a first session, the Room tab, settings 
   }
   await ask('notifications');
   await palette.locator('[data-command^="settings.alerts."]').first().click();
-  await expect(settings.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
+  // A page is a fold inside a Settings section: the row opens that fold and brings it into view.
+  const notifications = settings.getByRole('button', { name: /^Notifications/, expanded: true });
+  await expect(notifications).toHaveAttribute('aria-current', 'page');
+  await expect(notifications).toBeInViewport();
   await see('notifications-page');
   const [first] = (core.cli('snapshot', '--json').sessions as { id: string; kind: string }[]).filter((x) => x.kind === 'claude');
   turn(core, first.id);

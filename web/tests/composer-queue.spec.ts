@@ -358,6 +358,9 @@ test('stop_with_no_rows_holds_the_next: a message sent while the stopped turn st
   await expect.poll(() => reads(core, s.id)).toEqual(['1b']);
   await queue(app, 'typed in the gap');
   await expect(app.locator('.composer .qhead')).toContainText('Stopped');
+  // The core ends the interrupted turn itself once the box has stayed on screen. Wait for that before the next turn:
+  // this fake draws no working footer, so a turn begun first was ended by the same rule a moment after it started.
+  await expect.poll(() => isWorking(core, s.id)).toBe(false);
   w.holdSnapshots = false;
   w.replay();
   hook(core, s.id, 'Stop');

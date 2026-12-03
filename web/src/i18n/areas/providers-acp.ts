@@ -60,8 +60,8 @@ export const ko = {
   'acpLogin.waitingGoogle': '브라우저에서 Google로 로그인하세요. 다른 기기에서 로그인했다면 그 기기의 브라우저가 마지막에 이동한 주소(http://127.0.0.1로 시작)를 붙여넣고 보내기를 누르세요.',
   'acpLogin.paste': '리디렉션 URL',
   'acpLogin.send': '보내기',
-  'acpLogin.badPaste': '이 로그인의 리디렉션 URL이 아닙니다. 로그인한 뒤 브라우저 주소창의 주소를 통째로 복사하세요.',
-  'acpLogin.pasteRejected': '에이전트가 그 리디렉션 URL을 받아들이지 않았습니다. 로그인을 다시 시작하세요.',
+  'acpLogin.badPaste': '이 로그인의 리디렉션 URL이 아닙니다. 로그인한 뒤 브라우저 주소창의 주소 전체를 복사하세요.',
+  'acpLogin.pasteRejected': '에이전트가 해당 리디렉션 URL을 수락하지 않았습니다. 로그인을 다시 시작하세요.',
 };
 
 export const ja = {

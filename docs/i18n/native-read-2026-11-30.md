@@ -166,7 +166,7 @@ pending keys plus the 2 new split-tab command keys). `web/tests/i18n-pending.jso
 The delta lines use the catalogue's existing words and `docs/i18n-terms.md`: sign in is `로그인`,
 `ログイン`, `登录`/`登入`, `iniciar sesión`, `connexion`, `entrar`/`login`; runtime is `런타임`, `ランタイム`, `运行时`,
 `執行階段`, `entorno de ejecución`, `environnement d’exécution`, `ambiente de execução`; hooks are `훅`, `フック`, `钩子`,
-`掛鉤` and `hooks`; the zh-Hant send button is `傳送`. These delta lines have had one drafting pass, not a separate native read.
+`掛鉤` and `hooks`; the zh-Hant send button is `傳送`. The separate native read of all 117 delta keys across the seven languages was completed in `docs/measure/evidence/native-read-2026-12-03.md`.
 
 Review polish applied after the delta merges:
 - `ko` `settings.kbd.cmd.composer.steerNow`: restored the full parenthetical explanation matching English and the other

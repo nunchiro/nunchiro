@@ -372,5 +372,79 @@ class PrePushHook(Fixture):
             self.assertEqual(f.read(), "github/main")
 
 
+
+class HookSetupTest(unittest.TestCase):
+    """package.json prepare and scripts/setup-worktree.sh wire core.hooksPath .githooks by default."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="hook-setup-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        with open(os.path.join(ROOT, "package.json"), encoding="utf-8") as f:
+            self.prepare_cmd = __import__("json").load(f)["scripts"]["prepare"]
+
+    def git(self, repo, *args):
+        return run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                    "-c", "commit.gpgsign=false", "-C", repo, *args])
+
+    def test_prepare_wires_hooks_path_in_clone_and_worktree_idempotently(self):
+        repo = os.path.join(self.dir, "clone")
+        os.makedirs(repo)
+        self.assertEqual(self.git(repo, "init", "-q").returncode, 0)
+        # Unset before setup
+        before = self.git(repo, "config", "--local", "--get", "core.hooksPath")
+        self.assertNotEqual(before.returncode, 0)
+
+        # Running prepare sets .githooks
+        r = run(["sh", "-c", self.prepare_cmd], cwd=repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        after = self.git(repo, "config", "--local", "--get", "core.hooksPath")
+        self.assertEqual(after.stdout.strip(), ".githooks")
+
+        # Idempotent second run and preserves explicit custom override
+        self.assertEqual(self.git(repo, "config", "core.hooksPath", ".custom-hooks").returncode, 0)
+        r2 = run(["sh", "-c", self.prepare_cmd], cwd=repo)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        kept = self.git(repo, "config", "--local", "--get", "core.hooksPath")
+        self.assertEqual(kept.stdout.strip(), ".custom-hooks")
+
+        # Works in a git worktree where .git is a file, not a directory
+        with open(os.path.join(repo, "a.txt"), "w") as f:
+            f.write("ok\n")
+        self.assertEqual(self.git(repo, "add", "a.txt").returncode, 0)
+        self.assertEqual(self.git(repo, "commit", "-q", "-m", "init").returncode, 0)
+        self.assertEqual(self.git(repo, "config", "--unset", "core.hooksPath").returncode, 0)
+        wt = os.path.join(self.dir, "wt")
+        self.assertEqual(self.git(repo, "worktree", "add", "-q", "-b", "wt-branch", wt).returncode, 0)
+        self.assertTrue(os.path.isfile(os.path.join(wt, ".git")))
+        r3 = run(["sh", "-c", self.prepare_cmd], cwd=wt)
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        wt_cfg = self.git(wt, "config", "--local", "--get", "core.hooksPath")
+        self.assertEqual(wt_cfg.stdout.strip(), ".githooks")
+
+    def test_prepare_is_safe_outside_git_repo(self):
+        plain = os.path.join(self.dir, "no-git")
+        os.makedirs(plain)
+        r = run(["sh", "-c", self.prepare_cmd], cwd=plain)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_setup_worktree_wires_hooks_path_before_pnpm(self):
+        repo = os.path.join(self.dir, "wt-script")
+        os.makedirs(os.path.join(repo, "scripts"))
+        self.assertEqual(self.git(repo, "init", "-q").returncode, 0)
+        shutil.copy(os.path.join(ROOT, "scripts", "setup-worktree.sh"),
+                    os.path.join(repo, "scripts", "setup-worktree.sh"))
+        # Stub pnpm so the test exercises setup-worktree.sh without touching node_modules
+        fake_bin = os.path.join(self.dir, "bin")
+        os.makedirs(fake_bin)
+        stub = os.path.join(fake_bin, "pnpm")
+        with open(stub, "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(stub, 0o755)
+        env = dict(os.environ, PATH=fake_bin + os.pathsep + os.environ.get("PATH", ""))
+        r = run(["sh", "scripts/setup-worktree.sh"], cwd=repo, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cfg = self.git(repo, "config", "--local", "--get", "core.hooksPath")
+        self.assertEqual(cfg.stdout.strip(), ".githooks")
+
 if __name__ == "__main__":
     unittest.main()

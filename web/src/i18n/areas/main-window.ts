@@ -1217,7 +1217,7 @@ export const fr = {
   'mw.keys.then': 'puis',
   'mw.ss.enterOpens': 'Entrée ouvre le premier résultat',
   'mw.status.stuck': 'bloquée',
-  'mw.stuckTip': 'Le processus de l’agent est arrêté et n’avance pas. Les messages qui lui sont envoyés attendent qu’il redémarre. Fermez la session ou démarrez une nouvelle conversation.',
+  'mw.stuckTip': 'Le processus de l’agent est arrêté et n’avance pas. Les messages qui lui sont envoyés attendent qu’il reprenne. Fermez la session ou démarrez une nouvelle conversation.',
 };
 
 export const pt = {

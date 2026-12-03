@@ -4,8 +4,9 @@ The core starts on a new NUNCHIRO_HOME and a new HOME under /tmp. Its PATH holds
 host. A wrapper checks the argument vector against a read-only list, runs the real tool with the host's HOME and PATH
 (so the tool finds its own sign-in), passes stdin, stdout, stderr and the exit code through, and appends one receipt to
 a log: tool, scrubbed argv, exit code, and the size and shape of stdout. No environment variable, header value or
-output text is logged. gh and glab writes are refused unless a write repository is named and the command targets
-exactly it. The wrapper runs this file with `--wrap`, under `python -I`: keep the module-level imports standard."""
+output text is logged. gh and glab writes are refused unless a write repository is named, the command names exactly it
+first (-R, --repo or a link into it), and no later flag or link can name another one. The wrapper runs this file with
+`--wrap`, under `python -I`: keep the module-level imports standard."""
 import base64
 import json
 import os
@@ -50,6 +51,21 @@ WRITES = {
             | {("mr", "merge")},
 }
 HOSTS = {"gh": "github.com", "glab": "gitlab.com"}
+# The flags a write may carry after its target. A flag outside this list is refused, because gh and glab also have flags
+# that name a second repository or project (--target-project, --project, glab's -H), and new ones can appear.
+WRITE_FLAGS = {
+    "gh": set("--title -t --body -b --comment -c --reason -r --base -B --head -H --draft -d --label -l --assignee -a "
+              "--add-label --remove-label --add-assignee --remove-assignee --reviewer --add-reviewer --remove-reviewer "
+              "--milestone -m --squash -s --merge --rebase --match-head-commit --approve --request-changes --fill "
+              "--yes".split()),
+    "glab": set("--title -t --description -d --message -m --label -l --assignee -a --reviewer --draft --yes -y "
+                "--target-branch -b --source-branch -s --unlabel -u --squash --milestone".split()),
+}
+LINK = re.compile(r"\s*[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+ENV_PREFIX = {"gh": "GH", "glab": "GITLAB"}
+# The caller's variables that pick a host, repository or group for gh or glab.
+TARGET_ENV = ("GH_HOST", "GH_REPO", "GITLAB_HOST", "GL_HOST", "GITLAB_URI", "GITLAB_API_HOST", "GITLAB_REPO",
+              "GITLAB_GROUP")
 # The flags of Write with AI's run (text_gen.rs `argv`), each with whether a value follows. Any other flag is refused:
 # an interactive start, or a run with tools, could change files or repositories.
 CLAUDE_FLAGS = {"-p": False, "--model": True, "--tools": True, "--strict-mcp-config": False, "--permission-mode": True,
@@ -79,25 +95,34 @@ def _bundled(args):
     return any(a.startswith("-") and not a.startswith(("--", "-R")) and len(a) > 2 for a in args)
 
 
-def _targets(tool, args):
-    """Every repository a gh or glab command names: its --repo/-R values and its links."""
-    host, found, options, i = HOSTS[tool], [], True, 0
-    while i < len(args):
-        a = args[i]
-        if a == "--":
-            options = False
-        elif options and a in ("--repo", "-R"):
-            found.append(args[i + 1] if i + 1 < len(args) else "")
-            i += 1
-        elif options and a.startswith("--repo="):
-            found.append(a[len("--repo="):])
-        elif options and a.startswith("-R"):
-            found.append(a[2:].lstrip("="))
-        elif a.startswith(("https://", "http://")):
-            link = re.fullmatch(rf"https://{re.escape(host)}/(.+?)(?:/-)?/(?:pull|issues|merge_requests)/\d+", a)
-            found.append(link[1] if link else a)
-        i += 1
-    return [t.removeprefix(f"https://{host}/") for t in found]
+def _names(tool, value, write_repo):
+    """Whether `value` is `write_repo`, or a link to it or to one of its pull requests or issues."""
+    host = re.escape(HOSTS[tool])
+    link = rf"(?i:https://{host})/{re.escape(write_repo)}(?:(?:/-)?/(?:pull|issues|merge_requests)/\d+)?"
+    return value == write_repo or re.fullmatch(link, value) is not None
+
+
+def _write_refusal(tool, args, write_repo):
+    """The target must come first, where it cannot be the value of another flag such as -m or --body."""
+    if args[:1] in (["-R"], ["--repo"]):
+        target, after = "".join(args[1:2]), args[2:]
+    elif args and args[0].startswith("--repo="):
+        target, after = args[0][len("--repo="):], args[1:]
+    elif args and LINK.match(args[0]):
+        target, after = args[0], args[1:]
+    else:
+        return f"the first argument must be -R {write_repo}, --repo {write_repo} or a link into it"
+    if not _names(tool, target, write_repo):
+        return f"does not target exactly {write_repo}"
+    for a in after:
+        long = a.startswith("--")
+        name, eq, value = a.partition("=") if long else (a, "", "")
+        if a.startswith("-") and a != "--" and name not in WRITE_FLAGS[tool]:
+            return f"{name if long else a[:2]} is not allowed in a write"
+        word = value if eq else a
+        if LINK.match(word) and not _names(tool, word, write_repo):
+            return f"a link leaves {write_repo}"
+    return None
 
 
 def _api_refusal(args, write_repo):
@@ -120,9 +145,11 @@ def _api_refusal(args, write_repo):
         return "gh api on another host"
     if any(kind == "field" and v.partition("=")[2].startswith("@") for kind, v in seen):
         return "gh api may not read a file into a field"
-    path = endpoints[0].lstrip("/").split("?")[0] if len(endpoints) == 1 else ""
+    path = endpoints[0].split("#")[0].split("?")[0].removeprefix("/") if len(endpoints) == 1 else ""
     root = f"repos/{write_repo}"
-    if ".." in path or not (path == root or path.startswith(root + "/")):
+    # An encoded path is refused, not decoded: a server may decode it once or twice, so decoding here proves nothing.
+    odd = "%" in path or "\\" in path or {"", ".", ".."} & set(path.split("/"))
+    if odd or not (path == root or path.startswith(root + "/")):
         return f"gh api may only touch {root}"
     return None
 
@@ -137,8 +164,12 @@ def _claude_refusal(args):
         flag = args[i]
         if flag not in CLAUDE_FLAGS:
             return f"claude {flag.split('=')[0] if flag.startswith('-') else 'argument'} is not allowed"
+        if flag in seen:  # claude may take either occurrence, so a later harmless one proves nothing
+            return f"claude {flag} may be given only once"
         if CLAUDE_FLAGS[flag]:
             seen[flag], i = (args[i + 1] if i + 1 < len(args) else None), i + 1
+            if (seen[flag] or "").startswith("-"):
+                return f"claude {flag} may not take a flag as its value"
         else:
             seen[flag] = True
         i += 1
@@ -169,10 +200,8 @@ def refusal(tool, args, write_repo=None):
         return f"{tool} {bad} shows a token or opens a browser" if bad else None
     if not write_repo or pair not in WRITES[tool]:
         return f"not a read-only {tool} command"
-    targets = _targets(tool, rest)
-    if not targets or any(t != write_repo for t in targets):
-        return f"{tool} {' '.join(pair)} does not target exactly {write_repo}"
-    return None
+    why = _write_refusal(tool, rest, write_repo)
+    return f"{tool} {' '.join(pair)}: {why}" if why else None
 
 
 # --- the wrapper and its receipts ---
@@ -255,10 +284,12 @@ def wrap(config, tool, args):
             env.pop(name, None)
             if value:
                 env[name] = value
-    env.pop("GH_REPO", None)
-    env.pop("GH_HOST", None)
-    if write_repo and tool == "gh" and tuple(args[:2]) in WRITES["gh"]:
-        env["GH_REPO"] = write_repo  # what gh would otherwise infer from the folder it runs in
+    for name in TARGET_ENV:
+        env.pop(name, None)
+    if write_repo and tool in WRITES and (tuple(args[:2]) in WRITES[tool] or args[:1] == ["api"]):
+        # what the tool would otherwise take from its settings or the folder it runs in
+        env[f"{ENV_PREFIX[tool]}_HOST"] = HOSTS[tool]
+        env[f"{ENV_PREFIX[tool]}_REPO"] = write_repo
     try:
         child = subprocess.Popen([cfg["tools"][tool], *args], env=env, stdout=subprocess.PIPE)
     except OSError as e:
@@ -424,8 +455,12 @@ class CoreProcess:
 
     def start(self):
         self.log = open(self.dir / "core.log", "wb")
-        self.proc = subprocess.Popen([self.bin, "serve"], env=self.env, stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.DEVNULL, stderr=self.log)
+        try:
+            self.proc = subprocess.Popen([self.bin, "serve"], env=self.env, stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.DEVNULL, stderr=self.log)
+        except OSError:
+            self.log.close()
+            raise
         until = time.time() + 30
         while True:
             try:
@@ -434,6 +469,8 @@ class CoreProcess:
             except (OSError, ValueError):
                 if time.time() > until or self.proc.poll() is not None:
                     self.proc.kill()
+                    self.proc.wait()
+                    self.log.close()
                     raise RuntimeError(f"core did not start; log {self.dir / 'core.log'}")
                 time.sleep(0.1)
 

@@ -39,6 +39,9 @@ printf 'home:%s\\n' "$HOME"
 printf 'path:%s\\n' "$PATH"
 printf 'claude-config:%s\\n' "${CLAUDE_CONFIG_DIR-unset}"
 printf 'gh-repo:%s\\n' "${GH_REPO-unset}"
+for n in GH_HOST GITLAB_REPO GITLAB_HOST GL_HOST GITLAB_URI GITLAB_API_HOST GITLAB_GROUP; do
+  eval "printf '%s:%s\\n' $n \"\${$n-unset}\""
+done
 printf 'echoed:%s\\n' "${GH_TOKEN-}"
 case "$*" in *stdin-please*) /bin/cat ;; esac
 echo 'on stderr' >&2
@@ -223,6 +226,136 @@ class Secrets(Wrapped):
         self.run_tool("ssh", "-i", f"{self.host_home}/.ssh/id", "box")
         [seen] = real_core.invocations(self.log)
         self.assertEqual(seen["argv"], ["-i", "~/.ssh/id", "box"])
+
+
+MINE = "me/scratch"
+OTHER = "nunchiro/nunchiro"
+
+
+class Bypasses(Wrapped):
+    """Argument vectors that once passed the policy and would have reached another repository or run claude's tools."""
+
+    def refused(self, tool, write_repo, *vectors):
+        for args in vectors:
+            self.assertIsNotNone(real_core.refusal(tool, args, write_repo), (tool, args))
+
+    def allowed(self, tool, write_repo, *vectors):
+        for args in vectors:
+            self.assertIsNone(real_core.refusal(tool, args, write_repo), (tool, args))
+
+    def test_a_link_with_capitals_in_its_scheme_or_host_is_still_a_link(self):
+        for link in (f"HTTPS://github.com/{OTHER}/pull/1", f"Https://GitHub.com/{OTHER}/pull/1",
+                     f"HTTP://github.com/{OTHER}/pull/1", f" https://github.com/{OTHER}/pull/1",
+                     f"ssh://git@github.com/{OTHER}"):
+            self.refused("gh", MINE, ["pr", "close", link], ["pr", "close", link, "-R", MINE],
+                         ["pr", "close", "-R", MINE, link], ["pr", "close", "-R", MINE, "--", link])
+        self.allowed("gh", MINE, ["pr", "close", f"HTTPS://GitHub.com/{MINE}/pull/1"])
+        r = self.run_tool("gh", "pr", "close", f"HTTPS://github.com/{OTHER}/pull/1", write_repo=MINE)
+        self.assertEqual(r.returncode, real_core.REFUSED, r.stderr)
+        self.assertFalse(self.ran("gh"))
+
+    def test_an_encoded_or_odd_api_path_cannot_leave_the_write_repo(self):
+        root = f"repos/{MINE}"
+        for path in (f"{root}/%2e%2e/%2e%2e/{OTHER}/issues", f"{root}/%2E%2E/%2E%2E/{OTHER}/issues",
+                     f"{root}/.%2e/.%2e/{OTHER}/issues", f"{root}/%252e%252e/%252e%252e/{OTHER}/issues",
+                     f"{root}/..%2f..%2f{OTHER}/issues", f"{root}/..\\..\\{OTHER}/issues", f"{root}/./issues",
+                     f"{root}//issues", f"{root}/..#x", f"{root}/..?x=1", f"{root}-two/issues",
+                     f"https://api.github.com/{root}/issues"):
+            self.refused("gh", MINE, ["api", "-X", "POST", path])
+        self.allowed("gh", MINE, ["api", "-X", "POST", root], ["api", "-X", "POST", f"{root}/issues"],
+                     ["api", f"{root}/issues?q=a%20b#top"])
+
+    def test_a_flags_value_never_counts_as_the_target(self):
+        for tool, verb, host in (("glab", ["mr", "note", "1"], "gitlab.com"),
+                                 ("gh", ["pr", "comment", "1"], "github.com")):
+            self.refused(tool, MINE, [*verb, "-m", f"-R{MINE}"], [*verb, "-m", "-R", MINE],
+                         [*verb, "-m", f"https://{host}/{MINE}"], [*verb, "-b", f"-R{MINE}"],
+                         [*verb, "-b", "-R", MINE], [*verb, "--body", f"https://{host}/{MINE}/pull/1"],
+                         [*verb, "--title", f"--repo={MINE}"], [*verb, "-R", MINE])
+            self.refused(tool, MINE, [*verb[:2], "-R", MINE, "1", "-m", f"https://{host}/{OTHER}"],
+                         [*verb[:2], "-R", MINE, "1", f"--body=HTTPS://{host}/{OTHER}"])
+        self.allowed("glab", MINE, ["mr", "note", "-R", MINE, "1", "-m", "see https://gitlab.com/a/b"],
+                     ["issue", "close", f"https://gitlab.com/{MINE}/-/issues/3"])
+        self.allowed("gh", MINE, ["pr", "comment", "-R", MINE, "1", "-b", "done"],
+                     ["pr", "create", "--repo", MINE, "--title", "t", "--body=b", "--head", "me:x", "--draft"])
+
+    def test_a_flag_that_names_another_project_is_refused(self):
+        create = ["mr", "create", "-R", MINE]
+        self.refused("glab", MINE, [*create, "--target-project", OTHER], [*create, f"--target-project={OTHER}"],
+                     [*create, "--source-project", OTHER], [*create, "--project", OTHER], [*create, "--group", "x"],
+                     [*create, "-g", "x"], [*create, "--head", OTHER], [*create, "-H", OTHER], [*create, "-R", OTHER],
+                     [*create, f"-R{OTHER}"], [*create, f"--repo={OTHER}"], [*create, "--not-yet-known"])
+        self.refused("gh", MINE, ["issue", "create", "-R", MINE, "--project", "Roadmap"],
+                     ["issue", "create", "-R", MINE, "-p", "Roadmap"],
+                     ["issue", "edit", "-R", MINE, "1", "--add-project", "Roadmap"])
+        r = self.run_tool("glab", *create, "--target-project", OTHER, write_repo=MINE)
+        self.assertEqual(r.returncode, real_core.REFUSED, r.stderr)
+        self.assertFalse(self.ran("glab"))
+
+    def test_the_callers_hosts_and_repositories_are_scrubbed_and_a_write_is_pinned(self):
+        hostile = {n: "evil.example/x" for n in ("GH_HOST", "GH_REPO", "GITLAB_REPO", "GITLAB_HOST", "GL_HOST",
+                                                 "GITLAB_URI", "GITLAB_API_HOST", "GITLAB_GROUP")}
+        for tool, verb, pinned in (("glab", ["mr", "create"], "GITLAB_REPO:"), ("gh", ["pr", "create"], "gh-repo:")):
+            r = self.run_tool(tool, *verb, "-R", MINE, write_repo=MINE, env=hostile)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(f"{pinned}{MINE}\n", r.stdout)
+            self.assertNotIn("evil.example", r.stdout)
+            host = "GH_HOST:github.com" if tool == "gh" else "GITLAB_HOST:gitlab.com"
+            self.assertIn(f"{host}\n", r.stdout)
+            r = self.run_tool(tool, "issue", "list", "-R", MINE, env=hostile)
+            self.assertNotIn("evil.example", r.stdout)
+
+    def test_claude_takes_each_flag_once_and_no_flag_as_a_value(self):
+        quiet = ["--strict-mcp-config", "--no-session-persistence"]
+        self.refused("claude", None, ["-p", "--tools", "Bash", "--tools", "", *quiet],
+                     ["-p", "--tools", "", "--tools", "Bash", *quiet],
+                     ["-p", "--tools", "", "--permission-mode", "bypassPermissions", "--permission-mode", "manual",
+                      *quiet],
+                     ["-p", "--tools", "", "--setting-sources", "user", "--setting-sources", "project", *quiet],
+                     ["-p", "-p", "--tools", "", *quiet],
+                     ["-p", "--model", "--dangerously-skip-permissions", "--tools", "", *quiet])
+        r = self.run_tool("claude", "-p", "--tools", "Bash", "--tools", "", *quiet)
+        self.assertEqual(r.returncode, real_core.REFUSED, r.stderr)
+        self.assertFalse(self.ran("claude"))
+
+
+class Start(unittest.TestCase):
+    """A core that does not come up leaves no open log file and no unreaped process."""
+
+    def core(self, script):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        core = real_core.CoreProcess()
+        core.dir = core.home = Path(tmp.name)
+        core.bin, core.env = str(core.dir / "nunchiro"), {"PATH": "/usr/bin:/bin"}
+        if script:
+            Path(core.bin).write_text(script)
+            os.chmod(core.bin, 0o700)
+        return core
+
+    def test_a_binary_that_cannot_run_closes_the_log(self):
+        core = self.core(None)
+        with self.assertRaises(OSError):
+            core.start()
+        self.assertTrue(core.log.closed)
+
+    def test_a_core_that_exits_at_once_closes_the_log(self):
+        core = self.core("#!/bin/sh\nexit 3\n")
+        with self.assertRaises(RuntimeError):
+            core.start()
+        self.assertTrue(core.log.closed)
+        self.assertIsNotNone(core.proc.returncode)
+
+    def test_a_core_that_never_answers_is_ended_reaped_and_its_log_closed(self):
+        core = self.core("#!/bin/sh\nexec /bin/sleep 60\n")
+        clock = iter([0.0])
+        with mock.patch.object(real_core.time, "time", lambda: next(clock, 100.0)):
+            with self.assertRaises(RuntimeError):
+                core.start()
+        self.addCleanup(core.proc.wait)
+        self.addCleanup(core.proc.kill)
+        self.assertTrue(core.log.closed)
+        self.assertIsNotNone(core.proc.returncode)
 
 
 class Isolation(unittest.TestCase):

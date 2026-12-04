@@ -14,9 +14,9 @@ test('keyboard_first_screen_is_frame_a: the frame’s title, search, chips, PREF
   // No scrolling by hand. Keyboard is one fold of General, so opening it may scroll the folds above it away, never its own
   // header: no item, the header first, starts above the settings scroller.
   const view = app.viewportSize()!;
-  const body = (await app.locator('.settings .spage > .sbody').boundingBox())!;
+  const scroller = (await app.locator('.settings .spage').boundingBox())!;
   const first = [
-    app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Keyboard' }), // needs 192 (ticket 250): the page title is the h1
+    app.locator('.settings .phd h1').filter({ hasText: 'Keyboard' }), // needs 192 (ticket 250): the page title is the h1
     app.locator('.ksearch'),
     app.getByRole('button', { name: 'Record' }),
     ...['All', 'Changed', 'Conflicts', 'No key'].map((n) => app.getByRole('group', { name: 'Filter actions' }).getByRole('button', { name: new RegExp(`^${n} \\d+$`) })),
@@ -25,18 +25,18 @@ test('keyboard_first_screen_is_frame_a: the frame’s title, search, chips, PREF
   ];
   for (const [i, el] of first.entries()) {
     const box = (await el.boundingBox())!;
-    expect(Math.round(box.y), `first-screen item ${i}`).toBeGreaterThanOrEqual(Math.round(body.y));
+    expect(Math.round(box.y), `first-screen item ${i}`).toBeGreaterThanOrEqual(Math.round(scroller.y));
     expect(box.y + box.height, `first-screen item ${i}`).toBeLessThanOrEqual(view.height);
   }
-  // The list is not clipped sideways, and .sbody is the only scroller on the page.
+  // The list is not clipped sideways, and .spage is the only scroller on the page.
   expect(await app.locator('[data-keys-list]').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   const scrollers = await app.evaluate(() =>
-    [...document.querySelectorAll('.keys-page, .keys-page *, .sbody')].filter((e) => {
+    [...document.querySelectorAll('.keys-page, .keys-page *, .spage, .sbody')].filter((e) => {
       const oy = getComputedStyle(e).overflowY;
       return (oy === 'auto' || oy === 'scroll') && e.scrollHeight > e.clientHeight + 1;
     }).map((e) => e.className),
   );
-  expect(scrollers).toEqual(['sbody']);
+  expect(scrollers).toEqual(['spage']);
   const out = path.join(REPO, '.scratch/fix-diffspec-keys');
   await app.screenshot({ path: path.join(out, 'keys-app-1440x900.png') });
 });

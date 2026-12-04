@@ -5,8 +5,7 @@ import { useEffect, useState } from 'react';
 import type { CoreClient } from '../../api';
 import type { Key } from '../../i18n';
 import { app } from './tauri';
-import { RadioCards, Reset, Row, Switch } from '../shell/Row';
-import { PageSummary } from '../shell/PageActions';
+import { RadioCards, Reset, Row, Sec, Switch } from '../shell/Row';
 import { StrokeIcon } from '../shell/NavIcon';
 import { ErrorLine, rawError } from '../../errors';
 import { useFeatureSetting } from '../useFeatureSetting';
@@ -51,11 +50,29 @@ export function LifetimeSection({ core, t, part }: { core: CoreClient; t: T; par
   };
   useEffect(load, [core]);
 
-  // Ticket 250 (final draft): General shows when agents end, start at login and keep awake; Terminal History shows the saved
-  // history. Same values, one core request per page (the hook switch moved to 스킬·훅, features/extensions.tsx, ticket 391). r3: the draft's rows (Row kit), every string
-  // from the catalogue.
-  const head = { general: ['h-lifetime', t('settings.section.windowAgents')], history: ['h-history', t('settings.section.termHistory')] }[part];
-  const rows = !values ? null : part === 'general' ? (
+  // Ticket 250 (final draft): General shows when agents end, start at login and keep awake; D1 moves Terminal History into
+  // a card on the Terminal page. Same values, one core request per page (the hook switch moved to 스킬·훅, features/extensions.tsx, ticket 391).
+  if (part === 'history') {
+    const historyRows = !values ? null : (
+      <>
+        <Row icon={<StrokeIcon name="history" />} label={t('settings.row.history')} desc={t('settings.row.historyDesc')} reset={<Reset t={t} label={t('settings.row.history')} show={!values.keep_history} run={() => void apply({ keep_history: true })} />} control={<Switch setting="history" label={t('settings.row.history')} checked={values.keep_history} onChange={(v) => void apply({ keep_history: v })} />} />
+        {values.keep_history && <Row sub label={t('settings.row.mask')} desc={t('settings.row.maskDesc')} reset={<Reset t={t} label={t('settings.row.mask')} show={values.mask_history} run={() => void apply({ mask_history: false })} />} control={<Switch setting="maskHistory" label={t('settings.row.mask')} checked={values.mask_history} onChange={(v) => void apply({ mask_history: v })} />} />}
+      </>
+    );
+    return (
+      <Sec id="h-history" title={t('settings.section.history')} help={t('settings.history.localOnly')}>
+        <ErrorLine t={t} error={error} retry={values ? undefined : load} />
+        {(historyRows || !error) &&
+          (historyRows ?? (
+            <p className="lede srow" role="status">
+              {t('settings.row.reading')}
+            </p>
+          ))}
+      </Sec>
+    );
+  }
+
+  const rows = !values ? null : (
     <>
       <Row
         top
@@ -80,17 +97,10 @@ export function LifetimeSection({ core, t, part }: { core: CoreClient; t: T; par
       <Row label={t('lifetime.keepAwake')} desc={t('lifetime.keepAwakeHint')} reset={<Reset t={t} label={t('lifetime.keepAwake')} show={values.keep_awake} run={() => void apply({ keep_awake: false })} />} control={<Switch setting="keepAwake" label={t('lifetime.keepAwake')} checked={values.keep_awake} onChange={(v) => void apply({ keep_awake: v })} />} />
       <Row label={t('closeAsk.row')} desc={t('closeAsk.rowDesc', { key: keyText('tab.close') })} reset={<Reset t={t} label={t('closeAsk.row')} show={askClose !== false} run={() => setAskClose(false)} />} control={<Switch setting="confirmCloseRunning" label={t('closeAsk.row')} checked={askClose} onChange={setAskClose} />} />
     </>
-  ) : (
-    <>
-      <Row icon={<StrokeIcon name="history" />} label={t('settings.row.history')} desc={t('settings.row.historyDesc')} reset={<Reset t={t} label={t('settings.row.history')} show={!values.keep_history} run={() => void apply({ keep_history: true })} />} control={<Switch setting="history" label={t('settings.row.history')} checked={values.keep_history} onChange={(v) => void apply({ keep_history: v })} />} />
-      {values.keep_history && <Row sub label={t('settings.row.mask')} desc={t('settings.row.maskDesc')} reset={<Reset t={t} label={t('settings.row.mask')} show={values.mask_history} run={() => void apply({ mask_history: false })} />} control={<Switch setting="maskHistory" label={t('settings.row.mask')} checked={values.mask_history} onChange={(v) => void apply({ mask_history: v })} />} />}
-    </>
   );
   return (
-    <section className="ssec" id={`s-${part === 'general' ? 'lifetime' : 'history'}`} aria-labelledby={head[0]}>
-      <h2 id={head[0]}>{head[1]}</h2>
-      {/* General's summary is the language (LanguagePicker); this page's are the history switches. */}
-      {part === 'history' && values && <PageSummary parts={[[t('summary.history'), t(values.keep_history ? 'summary.on' : 'summary.off')], [t('summary.masked'), values.keep_history && t(values.mask_history ? 'summary.on' : 'summary.off')]]} />}
+    <section className="ssec" id="s-lifetime" aria-labelledby="h-lifetime">
+      <h2 id="h-lifetime">{t('settings.section.windowAgents')}</h2>
       <ErrorLine t={t} error={error} retry={values ? undefined : load} />
       {(rows || !error) && (
         <div className="scard">

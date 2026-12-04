@@ -5,6 +5,7 @@
 // Search dock sides left with LAYOUT D5b (dbb7831b): a bar icon moves to either side in Layout.
 import { PLAIN } from '../../plainText';
 import type { Key } from '../../i18n';
+import type { CoreClient } from '../../api';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DEFAULTS, DENSITY, FONT, heights, ROW_MAX, ROW_MIN, type Density, type Osc52, type Settings } from '../../settings';
 import { FontSample } from './sample';
@@ -18,6 +19,7 @@ import { loadFamilies, names } from './serve';
 import { PageSummary } from '../shell/PageActions';
 import { useOsDark } from '../../themes/apply';
 import { allFonts, appFonts, CURATED, entryOf, installedFonts, SYMBOLS, termFontFor, type Family } from './fonts';
+import { LifetimeSection } from '../lifetime/LifetimeSection';
 
 const OSC52: [Osc52, Key][] = [
   ['ask', 'settings.appearance.askTitle'],
@@ -30,7 +32,7 @@ const DEFAULT_ROW = DENSITY[DEFAULTS.density].row;
 type T = (key: Key, args?: Record<string, string | number>) => string;
 type Update = (patch: Partial<Settings>) => void;
 
-export function AppearancePage({ t, settings, update, part }: { t: T; settings: Settings; update: Update; part: 'interface' | 'terminal' }) {
+export function AppearancePage({ core, t, settings, update, part }: { core?: CoreClient; t: T; settings: Settings; update: Update; part: 'interface' | 'terminal' }) {
   const row = heights(settings).row;
   const osDark = useOsDark();
   const fixed = settings.themeMode === 'fixed';
@@ -40,7 +42,7 @@ export function AppearancePage({ t, settings, update, part }: { t: T; settings: 
     const preset = (Object.keys(DENSITY) as Density[]).find((d) => DENSITY[d].row === v);
     update(preset ? { density: preset, rowHeight: null, densityPicked: true } : { rowHeight: v, densityPicked: true });
   };
-  if (part === 'terminal') return <TerminalPart t={t} settings={settings} update={update} />;
+  if (part === 'terminal') return <TerminalPart core={core!} t={t} settings={settings} update={update} />;
   const theme = fixed ? settings.themeFixed : osDark ? settings.themeDark : settings.themeLight;
   // ticket 162: settings grouped by surface, as Zed and VS Code do (docs/research/settings-polish.md (b)). Ticket 250 r3:
   // the final draft's Interface card: steppers for the row height, tab font and chat width, the title bar as a segment.
@@ -63,8 +65,8 @@ export function AppearancePage({ t, settings, update, part }: { t: T; settings: 
   );
 }
 
-/** Ticket 250: the Terminal page's font and clipboard cards (r3: the final draft's rows). */
-function TerminalPart({ t, settings, update }: { t: T; settings: Settings; update: Update }) {
+/** Ticket 250: the Terminal page's font, clipboard and history cards (r3: the final draft's rows; D1: history moved here). */
+function TerminalPart({ core, t, settings, update }: { core: CoreClient; t: T; settings: Settings; update: Update }) {
   const [preview, setPreview] = useState<string | null>(null);
   const [prefs] = useFeatureSetting(TERM_PREFS);
   return (
@@ -103,6 +105,7 @@ function TerminalPart({ t, settings, update }: { t: T; settings: Settings; updat
           control={<Seg name="osc52" label={t('settings.clip.osc52')} value={settings.osc52} onChange={(v) => update({ osc52: v })} options={OSC52.map(([v, title]): [Osc52, string] => [v, t(title)])} />}
         />
       </Sec>
+      <LifetimeSection core={core} t={t} part="history" />
     </>
   );
 }
@@ -307,7 +310,7 @@ function FontPicker({ t, fonts, current, pick, preview }: { t: T; fonts: Family[
   // past the window's edge. The settings scroller moves only by what is cut off.
   useLayoutEffect(() => {
     const pop = list.current?.parentElement;
-    const body = pop?.closest('.spage > .sbody');
+    const body = pop?.closest<HTMLElement>('.spage') ?? pop?.closest<HTMLElement>('.sbody');
     if (!open || !pop || !body) return;
     const over = pop.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
     if (over > 0) body.scrollTop += over;

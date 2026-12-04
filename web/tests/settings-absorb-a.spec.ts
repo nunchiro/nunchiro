@@ -10,7 +10,7 @@ import { goPage } from './settings-nav';
 
 const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 const search = (app: Page) => app.getByRole('searchbox', { name: 'Search settings' });
-const pages = (app: Page) => app.locator('.settings .sfoldhd .sfoldtt'); // Phase 3: the pages of the shown section are its folds
+const pages = (app: Page) => app.locator('.settings > nav button[data-page] .lab');
 
 async function noThemeFetch(app: Page) {
   // The Theme gallery asks for the online index when Appearance opens: answered here, never the network.
@@ -143,7 +143,10 @@ test('settings_search_clear_button_and_esc_return_focus: Clear search (click, En
   await expect(search(app)).toBeFocused();
   for (const key of ['Enter', 'Space']) {
     await search(app).fill('zzzz-nothing');
-    await search(app).press(tab); // the nav holds no page and no match: the card's button is next
+    // The nav holds no page and no match; the top bar's Close button sits before the empty card's Clear search button.
+    await search(app).press(tab);
+    await expect(app.getByRole('button', { name: 'Close Settings', exact: true })).toBeFocused();
+    await app.keyboard.press(tab);
     await expect(clear).toBeFocused();
     await expect(clear).toHaveCSS('outline-style', 'solid'); // the shared focus ring
     await app.keyboard.press(key);

@@ -20,7 +20,7 @@ const landed = (core: Core, id: string, text: string) => reads(core, id).include
 async function openTeam(app: Page) {
   await openSettings(app);
   await goPage(app, 'team');
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Team');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Team');
   return app.locator('.spage > .sbody');
 }
 async function add(body: ReturnType<Page['locator']>, name: string, job: string, where: string) {
@@ -142,7 +142,7 @@ test('team_icon_and_name_focus_C16_C20', async ({ app }) => {
   await openWindow(app);
   const body = await openTeam(app);
   const icon = (id: string) => app.locator(`${id} .nico svg`).evaluate((e) => e.innerHTML);
-  expect(await icon('#snav-team')).not.toBe(await icon('#ssec-general')); // General's gear is on its rail button
+  expect(await icon('#snav-team')).not.toBe(await icon('#snav-general')); // General's gear is on its rail button
   await body.getByRole('button', { name: 'Add teammate', exact: true }).click();
   await expect(body.getByRole('group', { name: 'Teammate', exact: true }).getByLabel('Name', { exact: true })).toBeFocused();
 });
@@ -351,7 +351,7 @@ test('team_words_at_rest (993 rule 8): at most 40 fixed words, in the page head 
   const body = await openTeam(app);
   await expect(body.locator('[data-row^="team:"]')).toHaveCount(4);
   const count = (rows: number) =>
-    app.locator('[data-page-host="team"]').evaluate((page, rows) => {
+    app.locator('.settings .spage').evaluate((page, rows) => {
       const copy = page.cloneNode(true) as HTMLElement;
       // A closed select shows its chosen option only (a clone keeps no selection, so read it from the page).
       const shown = [...page.querySelectorAll('select')].map((s) => s.selectedOptions[0]?.text ?? '');
@@ -393,5 +393,5 @@ test('team_empty_state (993 rule 7)', async ({ app, core }) => {
   await expect(body.getByRole('status')).toHaveText('No teammates yet. Add one for a job you hand over often.');
   // How this place works (the switchboard) has its own Add path; the teammates' empty state has one Add.
   await expect(body.getByRole('button', { name: /add/i }).filter({ hasNotText: 'Add path' })).toHaveText(['Add teammate']);
-  await expect(app.locator('.spage .sfoldtop p')).toHaveText('Saved agents with a name, a job and a memory of their own.');
+  await expect(app.locator('.spage .phd .sdesc')).toHaveText('Saved agents with a name, a job and a memory of their own.');
 });

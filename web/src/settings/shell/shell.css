@@ -3,73 +3,88 @@
    section a shadowed card under its own small title. Colours, type and radii are window tokens; the layout sizes are
    final.html's (notes.md "Tokens taken", from Orca and T3 Code). Loaded after settings-ia.css and wins over it. */
 .settings[role='region'] {
-  --set-nav-w: 260px;
-  --set-col: 800px;
-  /* Look v36 (S3-2): a wider page (Usage) grows to the right only, so its left edge stays with every other page's. */
+  --set-nav-w: 248px;
+  --set-col: 760px;
+  /* Wide pages (Usage, Providers) grow to the right only, so their left edge stays at 464 px at 1440×900. */
   --set-wide: 0px;
-  --set-left: max(24px, calc((100% - var(--set-col)) / 2 + 32px));
-  --set-right: max(24px, calc((100% - var(--set-col)) / 2 + 32px - var(--set-wide)));
-  --set-gap: 32px;
+  --set-left: max(24px, calc((100% - var(--set-col)) / 2));
+  --set-right: max(24px, calc((100% - var(--set-col)) / 2 - var(--set-wide)));
+  --set-gap: 24px;
   --row-py: 12px;
   --row-px: 16px;
   /* Ticket 1041 (A+B+C, owner 15.1 items 1 and 3, 11-22): Settings' controls are neutral. The kit's accent (switch on,
      radio dot, primary action) is the ink control colour and every focus ring the neutral ring, so no control reads as
      blue = working or orange = your turn. Data that means working keeps --run / --light-run by name. */
   --accent: var(--control-bg);
+  /* :root resolves var(--accent) to tide blue where these are declared (tokens.css, book-tokens.css),
+     and descendants inherit that resolved value. Redeclare here so Settings focus rings stay neutral ink. */
+  --focus-ring: var(--accent);
+  --ring-focus: var(--accent);
+  --focus: var(--focus-ring);
+  --split-ring: inset 0 0 0 var(--focus-width) var(--focus-ring);
+  /* The one primary button of a Settings page is neutral ink. Ember is "needs you" and is never used
+     in Settings. Redeclare hover/press/foreground so .btn.p never flashes ember or loses contrast. */
+  --primary: var(--control-bg);
+  --primary-hover: color-mix(in srgb, var(--control-bg) 90%, var(--control-text));
+  --primary-press: color-mix(in srgb, var(--control-bg) 82%, var(--control-text));
+  --on-primary: var(--control-text);
   accent-color: var(--accent); /* the root's accent-color is resolved there (blue); native checks here take the ink */
   background: var(--page);
   color: var(--text);
+}
+.settings[role='region'][data-page='usage'],
+.settings[role='region'][data-page='providers'] {
+  --set-wide: 160px;
 }
 /* Owner 15.1 item 3: every error in Settings is red (it was orange --you, the your-turn colour). */
 .settings[role='region'] .conflict:not(.warn) {
   color: var(--error);
 }
 
-/* Sidebar: the search on top, then the groups in their own scroll. */
+/* Sidebar: 48 px search cell on top, then 1-click grouped pages fitting without overflow at 1440×900. */
 .settings[role='region'] > nav {
+  box-sizing: border-box;
   width: var(--set-nav-w);
   padding: 0;
   gap: 0;
-  background: var(--tint-1); /* ticket 1041 A: the sidebar is one tint step off the page, no rule */
-  /* Ticket 1043 (mockup settings-1122 A): translucent as macOS System Settings; the Settings panel itself stays solid (owner
-     answer 6), so the blur is the side bar's only. Reduced transparency draws the same step solid. */
-  backdrop-filter: var(--glass-blur);
-  border-right: 0;
+  background: var(--page);
+  border-right: 1px solid var(--line);
   overflow: hidden;
-}
-@media (prefers-reduced-transparency: reduce) {
-  .settings[role='region'] > nav {
-    backdrop-filter: none;
-    background: color-mix(in srgb, var(--text) 4.5%, var(--page));
-  }
 }
 .settings[role='region'] > nav > .snavsearch {
   position: relative;
   flex: none;
   display: flex;
   align-items: center;
-  margin: var(--sp-12);
+  height: 48px;
+  padding: 0 var(--sp-12);
+  margin: 0;
 }
 .settings[role='region'] > nav > .snavsearch > svg {
   position: absolute;
-  left: var(--sp-8);
+  left: 20px;
   color: var(--muted);
   pointer-events: none;
 }
 .settings[role='region'] > nav > .snavsearch > input.search {
   flex: 1;
-  min-width: 0; /* ticket 516 r3: shrinks at 900 px so the ⌘F chip beside it stays inside the nav */
+  min-width: 0;
   box-sizing: border-box;
   width: auto;
   height: var(--field-h);
   margin: 0;
-  padding: 0 var(--sp-12) 0 28px; /* design book search: the 16 icon at 8, then the text */
+  padding: 0 38px 0 28px;
+  border-radius: var(--r-7);
+  background: var(--tint-1);
 }
-/* Ticket 516: the search command's key (⌘F) sits beside the box, outside it (no overlay on the text or the clear button);
- * typing hides it but keeps its space, so the box does not move on the first keystroke. */
+/* Key chip sits inside the right edge of the search field; typing hides it without resizing the field. */
 .settings[role='region'] > nav > .snavsearch > .kbd {
-  flex: none;
-  margin-left: var(--sp-8);
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+  margin: 0;
+  pointer-events: none;
 }
 .settings[role='region'] > nav > .snavsearch > input.search:not(:placeholder-shown) ~ .kbd {
   visibility: hidden;
@@ -104,71 +119,70 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--sp-8) var(--sp-8) var(--sp-16);
+  padding: var(--sp-8) var(--sp-8) var(--sp-12);
 }
 .settings[role='region'] > nav .sgrp {
   display: flex;
   flex-direction: column;
-  margin-top: var(--sp-12);
-}
-.settings[role='region'] > nav .sgrp:first-child {
-  margin-top: var(--sp-4);
+  margin: 0;
 }
 .settings[role='region'] > nav .sgrp h3 {
-  margin: 0 0 var(--sp-2);
-  padding: 0 var(--sp-12);
-  font-size: var(--fs-11);
-  font-weight: 600; /* ticket 1043: a plain caption (mockup .grp), no capitals */
-  color: var(--muted); /* final.html draws --faint, which fails AA at 11 px on the panel (axe); --muted passes */
+  margin: var(--sp-6) 0 0;
+  padding: 0 var(--sp-8);
+  height: 20px;
+  line-height: 20px;
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--muted);
 }
 .settings[role='region'] > nav .sgrp button {
   display: flex;
   align-items: center;
   gap: var(--sp-8);
+  height: 28px;
   min-height: 28px;
-  padding: 0 var(--sp-12);
+  padding: 0 var(--sp-8);
   border-radius: var(--r-6);
   font-size: var(--fs-13);
+  font-weight: 400;
+  color: var(--text);
+}
+.settings[role='region'] > nav .sgrp button .lab {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .settings[role='region'] > nav .sgrp button:hover {
   background: var(--tint-1);
 }
-/* Selected: the select step and the bold (aria-current carries it for a screen reader); no shadow, no blue icon. */
+/* Selected: the select step and medium weight (aria-current carries it for a screen reader); no shadow, no blue icon. */
 .settings[role='region'] > nav .sgrp button[aria-current='page'] {
   background: var(--select-bg);
   color: var(--select-text);
-  font-weight: 600;
+  font-weight: 500;
   box-shadow: none;
 }
-/* Ticket 1043: one small rounded tile per page, a white glyph on the nav palette (tokens.css --nav-tone-*). Phase 3: on the
-   rail's section buttons and on each fold's header. */
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico {
+/* Bare 16 px stroke icon: --muted idle, --select-text active, no tile or tone. */
+.settings[role='region'] > nav .sgrp button .nico {
   flex: none;
-  display: grid;
+  display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--r-6);
-  background: var(--nav-tone-grey);
-  color: var(--nav-glyph);
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
 }
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='purple'] {
-  background: var(--nav-tone-purple);
+.settings[role='region'] > nav .sgrp button[aria-current='page'] .nico {
+  color: var(--select-text);
 }
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='indigo'] {
-  background: var(--nav-tone-indigo);
-}
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='teal'] {
-  background: var(--nav-tone-teal);
-}
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='green'] {
-  background: var(--nav-tone-green);
-}
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='pink'] {
-  background: var(--nav-tone-pink);
-}
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='graphite'] {
-  background: var(--nav-tone-graphite);
+/* Section 4.6: 6 px red dot at the right edge of a rail row (Providers default agent error, missing required permission). */
+.settings[role='region'] > nav .sgrp button .sdot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--light-bad);
 }
 .settings[role='region'] > nav .smatches {
   /* Ticket 991 C14: under the search field; a long list scrolls itself and leaves the page names room. */
@@ -178,55 +192,101 @@
   margin: 0 var(--sp-8) var(--sp-8);
 }
 
-/* Content: the header and the body share one centred column; the body scrolls under the header. */
+/* Content: fixed 48 px top bar, then scrollable .spage holding the header and cards in one centred column. */
 .settings[role='region'] .smain {
   background: var(--page);
+}
+.settings[role='region'] .stopbar {
+  box-sizing: border-box;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  height: 48px;
+  padding: 0 10px 0 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--page);
+}
+.settings[role='region'] .sbread {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-13);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings[role='region'] .sbread .ssep {
+  color: var(--faint);
+}
+.settings[role='region'] .sbread .scur {
+  color: var(--text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings[role='region'] .stopbar .acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+.settings[role='region'] .stopbar .acts:empty {
+  display: none;
+}
+.settings[role='region'] .sclose {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.settings[role='region'] .sclose:hover {
+  background: var(--tint-1);
+  color: var(--text);
+}
+.settings[role='region'] .sclose:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .settings[role='region'] .spage {
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
+  overflow-y: auto;
+  display: block;
 }
 .settings[role='region'] .phd {
   margin: 0 var(--set-right) 0 var(--set-left);
-}
-.settings[role='region'] .phd {
-  flex: none;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  column-gap: var(--sp-12);
-  padding: 32px 0 var(--sp-8); /* ticket 1041 A: no rule under the head; space parts it from the body */
-}
-/* The actions share the title's line only: the description runs under both, so English keeps to two lines beside them. */
-.settings[role='region'] .phd .tt {
-  display: contents;
-}
-.settings[role='region'] .phd h1 {
-  grid-area: 1 / 1;
-}
-.settings[role='region'] .phd :is(p, .ssum) {
-  grid-column: 1 / -1;
-}
-.settings[role='region'] .phd .acts {
-  grid-area: 1 / 2;
+  padding: 24px 0 16px;
+  border-bottom: 1px solid var(--line);
 }
 .settings[role='region'] .phd h1 {
   margin: 0;
-  font-size: var(--fs-26); /* ticket 1043 (mockup settings-1122 A .hd h2): the large title */
-  font-weight: 700;
+  font-size: var(--fs-22);
+  font-weight: 600;
   letter-spacing: -0.01em;
-  line-height: 32px;
+  line-height: 28px;
   outline-offset: 4px;
 }
 /* Ticket 1043: one line of the page's current values under the title (settings/shell/PageActions.tsx PageSummary). */
 .settings[role='region'] .phd .ssum {
-  margin: 2px 0 0;
+  margin: var(--sp-4) 0 0;
   color: var(--muted);
-  font-size: var(--fs-2);
+  font-size: var(--fs-13);
   line-height: 20px;
-  min-height: 20px; /* every page has a line: an empty one keeps its place while the page reads, so the body never moves */
+  min-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .settings[role='region'] .phd .ssum b {
   color: var(--text);
@@ -237,27 +297,17 @@
 .settings[role='region'] .phd h1[data-quiet]:focus-visible {
   outline: 0;
 }
-.settings[role='region'] .phd p {
+.settings[role='region'] .phd p.sdesc {
   margin: var(--sp-4) 0 0;
-  max-width: 640px;
+  max-width: 68ch;
   color: var(--muted);
-  font-size: var(--fs-1);
-  line-height: 18px;
-}
-.settings[role='region'] .phd .acts {
-  display: flex;
-  gap: var(--sp-8);
-  padding-top: var(--sp-4);
-}
-.settings[role='region'] .phd .acts > button {
-  min-height: 28px; /* final.html .btn: 28 px, over the 24 px hit target */
-}
-.settings[role='region'] .phd .acts:empty {
-  display: none;
+  font-size: var(--fs-13);
+  line-height: 20px;
 }
 .settings[role='region'] .spage > .sbody {
   display: block;
-  padding: 28px var(--set-right) 96px var(--set-left);
+  overflow: visible;
+  padding: 24px var(--set-right) 64px var(--set-left);
 }
 
 /* A section is a card under its own title: the title sits above the card's top edge. */
@@ -266,9 +316,10 @@
   position: relative;
   margin: 30px 0 var(--set-gap);
   padding: var(--sp-4) var(--row-px);
-  border: 0; /* ticket 1041 A: a card is one surface step (--panel on --page), no outline, no shadow */
+  border: 0;
   border-radius: var(--r-10);
   background: var(--panel);
+  box-shadow: var(--ring-line);
 }
 .settings[role='region'] .sbody > section:not(.sempty) > h2,
 .settings[role='region'] .sbody > .keys-page > section > h3:first-child {
@@ -395,9 +446,9 @@
   }
 }
 
-/* The keys area headers stick to the scroller's top edge: they offset the body's 28 px top padding (keys-list.css assumes 16). */
+/* The keys area headers stick to .spage's top edge now that .spage scrolls. */
 .settings[role='region'] .sbody .khead {
-  top: -28px;
+  top: 0;
 }
 /* The final draft's 800 px column is narrower than the old full-width body: an account's name cell wraps its blocker
    button ("Resumable: …") onto a second line instead of clipping it. */
@@ -425,11 +476,32 @@
   background: none;
   box-shadow: none;
 }
+/* S-20 (Section 4.4): normal-flow flex header when a section carries actions or a scope tag, keeping h2 as a direct
+   child of section.ssec so long titles wrap cleanly above/beside actions without colliding. */
+.settings[role='region'] .sbody section.ssec:has(> .sec-act),
+.settings[role='region'] .sbody section.ssec:has(> .sec-scope) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--sp-12);
+}
+.settings[role='region'] .sbody section.ssec:has(> .sec-act) > h2,
+.settings[role='region'] .sbody section.ssec:has(> .sec-scope) > h2 {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.settings[role='region'] .sbody section.ssec:has(> .sec-act) > :not(h2):not(.sec-act):not(.sec-scope),
+.settings[role='region'] .sbody section.ssec:has(> .sec-scope) > :not(h2):not(.sec-act):not(.sec-scope) {
+  flex: 1 0 100%;
+  min-width: 0;
+}
 .settings[role='region'] .sbody section.ssec > h2 {
   position: static;
   font-size: var(--fs-13);
   font-weight: 600;
-  color: var(--text); /* ticket 1043 (mockup .sec): the caption in ink above its card */
+  line-height: 20px;
+  white-space: normal;
+  color: var(--text);
   display: flex;
   align-items: center;
   gap: var(--sp-8);
@@ -439,19 +511,88 @@
   margin-left: auto;
   font-weight: 400;
 }
+.settings[role='region'] .sbody section.ssec > .sec-scope,
+.settings[role='region'] .sbody section.ssec .sec-head > .sec-scope {
+  flex: 0 0 auto;
+  margin: 0 0 var(--sp-8);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--muted);
+}
+/* S-20: normal-flow section header row for callers grouping h2 and .sec-act inside .sec-head. */
+.settings[role='region'] .sbody section.ssec > .sec-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--sp-12);
+  flex-wrap: wrap;
+  margin: 0 0 var(--sp-8);
+}
+.settings[role='region'] .sbody section.ssec > .sec-head > h2 {
+  position: static;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: 20px;
+  white-space: normal;
+  color: var(--text);
+}
+.settings[role='region'] .sbody section.ssec > .sec-head > .sec-scope,
+.settings[role='region'] .sbody section.ssec > .sec-head > .sec-act {
+  margin-bottom: 0;
+}
 .settings[role='region'] .sbody section.ssec > .lede {
   margin: -2px 0 var(--sp-12);
 }
-/* Ticket 1041 A (N162): a card is one surface step (--panel on the --page body), no outline, no shadow. */
+/* Section 4.4: unified card surface (--panel), hairline edge (--ring-line), radius --r-10, no drop shadow. */
 .settings[role='region'] .scard {
   border: 0;
-  border-radius: var(--r-12); /* ticket 1043 (mockup .card) */
+  border-radius: var(--r-10);
   background: var(--panel);
+  box-shadow: var(--ring-line);
   overflow: hidden;
 }
-/* Ticket 1043 (mockup .row+.row): a faint line between a card's rows, none above the first. */
-.settings[role='region'] .scard > .srow + .srow {
+/* Section 4.4: faint row separator on every row after the first, and after a card's help slot. */
+.settings[role='region'] .scard > .srow + .srow,
+.settings[role='region'] .scard > .scard-help + *,
+.settings[role='region'] .scard > .srow + :is(.sgroup, .sgrp-line) {
   box-shadow: var(--row-rule);
+}
+/* Section 4.4: section help is the first line inside the card, never outside. */
+.settings[role='region'] .scard-help {
+  margin: 0;
+  padding: 10px var(--row-px);
+  font-size: var(--fs-12);
+  line-height: 18px;
+  color: var(--muted);
+}
+/* Section 4.4: sentence-case group line inside a card (replaces tracked upper-case .place-grp). */
+.settings[role='region'] .scard :is(.sgroup, .sgrp-line, .place-grp) {
+  margin: 0;
+  padding: 10px var(--row-px) var(--sp-4);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 20px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+}
+/* Section 4.4: inset sub-list well (no nested cards). */
+.settings[role='region'] .swell {
+  border: 0;
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+}
+/* Section 4.4: danger card keeps the same hairline edge; only destructive action button text is --error. */
+.settings[role='region'] .ssec.sdanger > .scard,
+.settings[role='region'] .scard.sdanger {
+  box-shadow: var(--ring-line);
+}
+.settings[role='region'] .btn.danger {
+  color: var(--error);
 }
 .settings[role='region'] .srow {
   /* c-es-term (look 1117): the text keeps 320 px; a control wider than the rest moves below it, at the right. */
@@ -460,6 +601,7 @@
   column-gap: var(--sp-16);
   row-gap: var(--sp-8);
   align-items: center;
+  min-height: 44px;
   padding: var(--row-py) var(--row-px);
 }
 .settings[role='region'] .srow.top {
@@ -493,35 +635,50 @@
   margin-top: 2px;
   color: var(--muted);
 }
-/* final.html .chip and ghost button: the status in a Row's chip slot (Git providers, Agents, Agent extensions). */
-.settings[role='region'] :is(.srow, .libs-table) .chip {
+/* Section 4.6: four status tones (Neutral, Off, Error, Running); .ok and .warn map to Neutral. */
+.settings[role='region'] :is(.srow, .libs-table, .stable) .chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 20px;
   padding: 0 var(--sp-8);
-  border-radius: var(--r-10); /* 20px-high pill */
-  border: 0; /* ticket 1041 A (N158): a tint pill, the dot and the word carry the state */
+  border-radius: var(--r-10);
+  border: 0;
   background: var(--tint-1);
   font-size: var(--fs-11);
   font-weight: 500;
   color: var(--muted);
   white-space: nowrap;
 }
-.settings[role='region'] :is(.srow, .libs-table) .chip::before {
+.settings[role='region'] :is(.srow, .libs-table, .stable) .chip::before {
   content: '';
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--muted);
 }
-.settings[role='region'] :is(.srow, .libs-table) .chip.ok {
-  color: color-mix(in srgb, var(--ok) 75%, var(--text)); /* the plain colour read 4.4:1 on its own tint */
-  background: color-mix(in srgb, var(--ok) 10%, transparent);
+.settings[role='region'] :is(.srow, .libs-table, .stable) .chip.ok,
+.settings[role='region'] :is(.srow, .libs-table, .stable) .chip.warn {
+  color: var(--muted);
+  background: var(--tint-1);
 }
-.settings[role='region'] :is(.srow, .libs-table) .chip.warn {
-  color: color-mix(in srgb, var(--warn) 75%, var(--text)); /* the plain colour read 4.4:1 on its own tint */
-  background: color-mix(in srgb, var(--warn) 10%, transparent);
+.settings[role='region'] :is(.srow, .libs-table, .stable) .chip.off::before {
+  background: none;
+  box-shadow: var(--ring-faint);
+}
+.settings[role='region'] :is(.srow, .libs-table, .stable) .chip:is(.bad, .err) {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+}
+.settings[role='region'] :is(.srow, .libs-table, .stable) .chip:is(.bad, .err)::before {
+  background: var(--light-bad);
+}
+.settings[role='region'] :is(.srow, .libs-table, .stable) .chip:is(.run, [data-running]) {
+  color: var(--muted);
+  background: var(--tint-1);
+}
+.settings[role='region'] :is(.srow, .libs-table, .stable) .chip:is(.run, [data-running])::before {
+  background: var(--light-run);
 }
 /* The kit's buttons are the book's (styles.css .btn). The icon-only button is the book's small icon button: 24, radius 7,
    --muted, a --tint-1 square under the pointer. */
@@ -539,10 +696,10 @@
   color: var(--text);
 }
 /* A row's flat button is the book's quiet one. */
-.settings[role='region'] :is(.srow, .libs-table) .btn.flat {
+.settings[role='region'] :is(.srow, .libs-table, .stable) .btn.flat {
   background: none;
 }
-.settings[role='region'] :is(.srow, .libs-table) .btn.flat:hover:not(:disabled) {
+.settings[role='region'] :is(.srow, .libs-table, .stable) .btn.flat:hover:not(:disabled) {
   background: var(--tint-1);
 }
 /* Tickets 311, 312: the row's reset arrow, a card's "Reset to defaults", Retry after a failed read. */
@@ -565,19 +722,22 @@
 }
 .settings[role='region'] .sreset:focus-visible {
   outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
   color: var(--text);
 }
-.settings[role='region'] .sbody section.ssec:has(> .sec-act) {
-  position: relative;
-}
-.settings[role='region'] .sbody section.ssec > .sec-act {
-  position: absolute;
-  top: -6px;
-  right: 0;
-  /* Look 1117 v15 Q6-11: a flex row as the page head's actions, so its buttons are the same height there and here and
-     two sit side by side (Skills & hooks: New skill, New hook). */
+.settings[role='region'] .sbody section.ssec > .sec-act,
+.settings[role='region'] .sbody section.ssec .sec-head > .sec-act {
+  position: static;
+  flex: 0 0 auto;
+  margin: 0 0 var(--sp-8) auto;
+  /* Normal-flow flex row so buttons sit side by side and wrap cleanly without overlapping long titles (S-20). */
   display: flex;
+  align-items: center;
   gap: var(--sp-8);
+}
+.settings[role='region'] .sbody section.ssec > .sec-act:empty,
+.settings[role='region'] .sbody section.ssec .sec-head > .sec-act:empty {
+  display: none;
 }
 .settings[role='region'] .sretry {
   margin-left: var(--sp-8);
@@ -589,12 +749,14 @@
   flex-wrap: wrap;
   font-size: var(--fs-2);
   font-weight: 500;
+  line-height: 20px;
   color: var(--text);
 }
 .settings[role='region'] .srow .sds {
   margin-top: 2px;
-  max-width: 520px;
-  font-size: var(--fs-1);
+  max-width: 60ch;
+  font-size: var(--fs-12);
+  line-height: 18px;
   color: var(--muted);
 }
 /* Ticket 518: where a value comes from (Row.tsx SourceTag): muted text, quieter than a chip. */
@@ -603,17 +765,17 @@
   font-size: var(--fs-11);
   white-space: nowrap;
 }
-/* Ticket 475: the kit's Why line (Row.tsx Why): why a control cannot work, then its fix. Block wherever it sits (a row,
-   a section lede, a provider rule), so one look on every page. */
+/* Ticket 475 + Section 4.6 (S-5): why a control cannot work is a missing requirement (--error, never amber). */
 .settings[role='region'] .swhy {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px var(--sp-8);
   margin-top: 4px;
-  max-width: 520px;
-  font-size: var(--fs-1);
-  color: color-mix(in srgb, var(--warn) 75%, var(--text));
+  max-width: 60ch;
+  font-size: var(--fs-12);
+  line-height: 18px;
+  color: var(--error);
 }
 .settings[role='region'] .swhy-fix {
   position: relative;
@@ -626,6 +788,10 @@
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
+}
+.settings[role='region'] .swhy-fix:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
 }
 /* Ticket 519: a 24 px hit target around the text line without moving layout (styles.css .hbtn::after); 6 px each way
    since the line is 11 px (ticket 1041). */
@@ -689,7 +855,7 @@
   background: var(--panel);
 }
 :is(.settings[role='region'], .schedv, .bep) input.stog:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: var(--focus-width) solid var(--focus-ring);
   outline-offset: 2px;
   border-radius: var(--r-10); /* the ring rounds round the switch's 24 high hit box */
 }
@@ -748,48 +914,58 @@
 :is(.settings[role='region'], .mcard, .schedv, .dgv, .mem-tidy) .sseg label:has(input:checked) .chip {
   color: inherit;
 }
-/* Radio cards (final.html .radios / .rc), side by side with .cols. */
-.settings[role='region'] .sradios {
-  /* A column, not a grid: in the app's WebKit a grid kept its old row heights when the Settings panel was dragged
-     narrower, so a caption that wrapped to a second line crossed its card's border (real-app look 2026-11-16). */
+/* Section 4.5 (S-10): plain vertical radio rows with hairline separators; no filled bands on any option. */
+.settings[role='region'] .sradios,
+.settings[role='region'] .sradios.cols {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-8);
-  padding: var(--row-py) var(--row-px);
+  gap: 0;
+  padding: var(--sp-4) 0;
 }
-.settings[role='region'] .srow .sradios {
-  padding: var(--sp-12) 0 0;
+.settings[role='region'] .srow .sradios,
+.settings[role='region'] .srow .sradios.cols {
+  padding: var(--sp-8) 0 0;
 }
-.settings[role='region'] .sradios.cols {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-}
-.settings[role='region'] .src {
+.settings[role='region'] .src,
+.settings[role='region'] .sradio {
   display: flex;
   align-items: flex-start;
   gap: var(--sp-8);
-  padding: 10px var(--sp-12);
-  border-radius: var(--r-8);
-  background: var(--control-quiet-bg); /* ticket 1041 A (N160): a tint card, no outline */
+  min-height: var(--hit);
+  padding: 10px var(--row-px);
+  border-radius: 0;
+  background: none;
+  cursor: pointer;
 }
-.settings[role='region'] .src:has(input:checked) {
-  background: var(--select-bg); /* the select step; the filled radio dot is the mark */
+.settings[role='region'] .srow :is(.src, .sradio) {
+  padding: 10px var(--sp-8);
+  border-radius: var(--r-6);
 }
-.settings[role='region'] .src:has(input:checked) small {
-  color: var(--select-text); /* muted read 4.44:1 on the select step in dark */
+.settings[role='region'] .sradios > :is(.src, .sradio) + :is(.src, .sradio) {
+  box-shadow: var(--row-rule);
 }
-/* The radio itself is the book's (styles.css plain radio). */
-.settings[role='region'] .src input {
-  margin: 1px 0 0;
+.settings[role='region'] :is(.src, .sradio):hover {
+  background: var(--tint-1);
 }
-.settings[role='region'] .src b {
+/* The radio itself is the book's (styles.css plain radio, ink when checked). */
+.settings[role='region'] :is(.src, .sradio) input {
+  margin: 2px 0 0;
+}
+.settings[role='region'] :is(.src, .sradio) input:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.settings[role='region'] :is(.src, .sradio) b {
   display: block;
   font-size: var(--fs-13);
   font-weight: 500;
+  line-height: 20px;
+  color: var(--text);
 }
-.settings[role='region'] .src small {
+.settings[role='region'] :is(.src, .sradio) small {
   display: block;
-  font-size: var(--fs-1);
+  font-size: var(--fs-12);
+  line-height: 18px;
   color: var(--muted);
 }
 /* Select (final.html .sel): the native menu in the draft's box. The Bots view's Models fold holds Settings > Team's
@@ -826,6 +1002,10 @@
   /* the book's select: a field */
   box-shadow: var(--ring-line);
   font-size: var(--fs-13);
+}
+.settings[role='region'] .font-pick > button:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .settings[role='region'] .font-pick > button svg {
   color: var(--muted);
@@ -883,7 +1063,9 @@
   margin: 0 0 var(--sp-8);
   font-size: var(--fs-13);
   font-weight: 600;
-  color: var(--muted);
+  line-height: 20px;
+  white-space: normal;
+  color: var(--text);
 }
 /* Text field in a row (final.html .inp). */
 .settings[role='region'] input.sinp {
@@ -895,12 +1077,29 @@
 .settings[role='region'] :is(input.sinp, .ext-add input)[aria-invalid='true'] {
   border-color: var(--error);
 }
+/* Section 4.7: unified empty state inside its card (16 px outline icon, 13 px muted sentence, optional quiet action). */
+.settings[role='region'] .sempty-card,
 .settings[role='region'] :is(.scard, .machines-page) > .empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--sp-8);
   margin: 0;
-  padding: 20px var(--row-px);
+  padding: 28px var(--row-px);
   color: var(--muted);
   font-size: var(--fs-13);
-  text-align: center;
+  line-height: 20px;
+}
+.settings[role='region'] .sempty-card > svg {
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  color: var(--muted);
+}
+.settings[role='region'] .sempty-card > p {
+  margin: 0;
+  max-width: 48ch;
 }
 /* Keyboard: a command's description under its name; the pause row inside the prefix block. */
 .settings[role='region'] .klist .kds {
@@ -957,6 +1156,33 @@
 .settings[role='region'] details.hk-adv > :not(summary) {
   margin-left: var(--row-px);
   margin-right: var(--row-px);
+}
+/* S-21 (Section 4.4): shared Settings table primitive for Artifact libraries, Usage, and Providers accounts. */
+.settings[role='region'] .stable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-13);
+}
+.settings[role='region'] .stable th {
+  padding: var(--sp-8) var(--row-px);
+  border: 0;
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  line-height: 20px;
+  text-align: start;
+}
+.settings[role='region'] .stable td {
+  padding: 10px var(--row-px);
+  border: 0;
+  vertical-align: middle;
+}
+.settings[role='region'] .stable tbody tr > * {
+  box-shadow: var(--row-rule);
+}
+.settings[role='region'] .stable :is(th, td).num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 /* Tables in a card (final.html table.t): a tinted header row, 16 px cell insets, one rule between rows. */
 .settings[role='region'] .sbody .acct-table {

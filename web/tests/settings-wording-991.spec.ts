@@ -18,7 +18,7 @@ test('libraries_title_once_C19: the page head names Artifact Libraries; no secon
   await openWindow(app);
   await openSettings(app);
   await goPage(app, 'libraries');
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Artifact libraries');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Artifact libraries');
   // Screen-reader only (the .sr clip): it stays for the structure and the search, drawn at 1 px.
   expect(await app.locator('#h-libs').evaluate((e) => e.getBoundingClientRect().width)).toBeLessThan(3);
 });

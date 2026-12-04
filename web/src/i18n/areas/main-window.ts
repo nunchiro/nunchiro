@@ -157,7 +157,7 @@ declare module '../index' {
 }
 
 export const en = {
-  'settings.page.inapp-browser': 'In-app browser',
+  'settings.page.inapp-browser': 'Browser',
   'settings.desc.inapp-browser': "Search, home page and what new pages open with.",
   'mw.close': 'Close',
   'mw.dismiss': 'Dismiss',
@@ -309,7 +309,7 @@ export const en = {
 };
 
 export const ko = {
-  'settings.page.inapp-browser': '앱 안 브라우저',
+  'settings.page.inapp-browser': '브라우저',
   'settings.desc.inapp-browser': "검색, 홈 페이지, 새 페이지가 열릴 때의 기본값.",
   'mw.close': '닫기',
   'mw.dismiss': '닫기',
@@ -461,7 +461,7 @@ export const ko = {
 };
 
 export const ja = {
-  'settings.page.inapp-browser': 'アプリ内ブラウザ',
+  'settings.page.inapp-browser': 'ブラウザ',
   'settings.desc.inapp-browser': "検索、ホームページ、新しいページのデフォルト値。",
   'mw.close': '閉じる',
   'mw.dismiss': '閉じる',
@@ -613,7 +613,7 @@ export const ja = {
 };
 
 export const zhHans = {
-  'settings.page.inapp-browser': '应用内浏览器',
+  'settings.page.inapp-browser': '浏览器',
   'settings.desc.inapp-browser': "搜索、主页以及新页面打开时的默认设置。",
   'mw.close': '关闭',
   'mw.dismiss': '关闭',
@@ -765,7 +765,7 @@ export const zhHans = {
 };
 
 export const zhHant = {
-  'settings.page.inapp-browser': 'App 內瀏覽器',
+  'settings.page.inapp-browser': '瀏覽器',
   'settings.desc.inapp-browser': "搜尋、首頁以及新頁面開啟時的預設值。",
   'mw.close': '關閉',
   'mw.dismiss': '關閉',
@@ -917,7 +917,7 @@ export const zhHant = {
 };
 
 export const es = {
-  'settings.page.inapp-browser': 'Navegador integrado',
+  'settings.page.inapp-browser': 'Navegador',
   'settings.desc.inapp-browser': "Búsqueda, página de inicio y cómo se abren las páginas nuevas.",
   'mw.close': 'Cerrar',
   'mw.dismiss': 'Descartar',
@@ -1069,7 +1069,7 @@ export const es = {
 };
 
 export const fr = {
-  'settings.page.inapp-browser': 'Navigateur intégré',
+  'settings.page.inapp-browser': 'Navigateur',
   'settings.desc.inapp-browser': 'Recherche, page d’accueil et ce qu’affichent les nouvelles pages.',
   'mw.close': 'Fermer',
   'mw.dismiss': 'Ignorer',
@@ -1221,7 +1221,7 @@ export const fr = {
 };
 
 export const pt = {
-  'settings.page.inapp-browser': 'Navegador integrado',
+  'settings.page.inapp-browser': 'Navegador',
   'settings.desc.inapp-browser': "Busca, página inicial e como as novas páginas abrem.",
   'mw.close': 'Fechar',
   'mw.dismiss': 'Dispensar',

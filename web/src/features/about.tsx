@@ -346,7 +346,7 @@ function Legal({ t }: { t: T }) {
 registerSettingsPage({
   id: 'about',
   title: 'About', // the nav reads `settings.page.about` (settings-about.ts) where the catalogue has it
-  group: 'advanced',
+  group: 'system',
   order: 90,
   fields: [{ key: 'buildInfo', at: '[data-setting="buildInfo"]' }],
   render: ({ t }) => (

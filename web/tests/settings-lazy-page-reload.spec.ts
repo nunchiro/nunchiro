@@ -2,9 +2,9 @@
 // saved feature settingsPage IDs without resetting to "general" or creating/overwriting nunchiro.settings.v1.bak.
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
+import { allPageIds } from './settings-nav';
 import { BUILTIN_PAGES, FEATURE_PAGES } from '../src/features/builtin';
 import { KEY, STORE_VERSION } from '../src/settings';
-import { SECTIONS, sectionOf } from '../src/settings/shell/sections';
 
 for (const savedPage of ['projects', 'extensions'] as const) {
   test(`saved_feature_page_survives_reload: ${savedPage} stays intact without touching .bak and opens on that page`, async ({ app, core }) => {
@@ -45,11 +45,8 @@ for (const savedPage of ['projects', 'extensions'] as const) {
 
     await openSettings(app);
     const rail = app.getByRole('navigation', { name: 'Settings pages' });
-    await expect(rail.locator(`button[data-section="${sectionOf(savedPage)}"]`)).toHaveAttribute('aria-current', 'page');
-    const fold = app.locator(`.settings button.sfoldhd[data-page="${savedPage}"]`);
-    await expect(fold).toHaveAttribute('aria-current', 'page');
-    await expect(fold).toHaveAttribute('aria-expanded', 'true');
-    await expect(app.locator(`#spage-${savedPage} .sbody > *`).first()).toBeAttached();
+    await expect(rail.locator(`button[data-page="${savedPage}"]`)).toHaveAttribute('aria-current', 'page');
+    await expect(app.locator(`.settings .sbody[data-page-host="${savedPage}"] > *`).first()).toBeAttached();
   });
 }
 
@@ -58,14 +55,8 @@ test('feature_pages_live_parity: every browser-registered feature page in Settin
   await openWindow(app);
   await openSettings(app);
 
-  const rail = app.getByRole('navigation', { name: 'Settings pages' });
-  const seen = new Set<string>();
-  for (const s of SECTIONS) {
-    await rail.locator(`button[data-section="${s.id}"]`).click();
-    const ids = await app.locator('.settings .sfoldhd').evaluateAll((els) => els.map((e) => e.getAttribute('data-page') ?? ''));
-    for (const id of ids) if (id) seen.add(id);
-  }
-  const liveFeatures = [...seen].filter((id) => !BUILTIN_PAGES.includes(id)).sort();
+  const seen = await allPageIds(app);
+  const liveFeatures = seen.filter((id) => !BUILTIN_PAGES.includes(id)).sort();
   // `permissions` registers only inside the Tauri shell (`'__TAURI_INTERNALS__' in globalThis`).
   const expectedBrowserFeatures = FEATURE_PAGES.filter((id) => id !== 'permissions').sort();
   expect(liveFeatures).toEqual(expectedBrowserFeatures);

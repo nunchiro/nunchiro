@@ -32,7 +32,7 @@ function setup(core: Core) {
 async function providers(app: Page) {
   await openSettings(app);
   await goPage(app, 'Providers');
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Providers');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Providers');
 }
 async function newTab(app: Page) {
   await app.keyboard.press('Meta+KeyK');
@@ -127,7 +127,7 @@ test('providers: the AGENTS event with a name opens Providers with that card ope
   core.shell(core.project('alpha'), 'main');
   await openWindow(app);
   await app.evaluate(() => window.dispatchEvent(new CustomEvent('nunchiro:agents', { detail: { name: 'codex' } })));
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Providers');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Providers');
   await expect(app.locator('#s-accounts .acct-agent[data-agent="codex"] .prv-chv')).toHaveAttribute('aria-expanded', 'true');
   await expect(app.locator('#s-accounts .acct-agent[data-agent="claude"] .prv-body')).toHaveCount(0);
 });

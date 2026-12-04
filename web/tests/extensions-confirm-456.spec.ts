@@ -13,7 +13,7 @@ async function open(app: Page, core: Core) {
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'Skills & hooks');
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Skills & hooks' })).toBeVisible();
+  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Skills & hooks' })).toBeVisible();
 }
 const row = (app: Page, id: string) => app.locator(`[data-row="ext:${id}"]`);
 const stored = (core: Core) => () => {

@@ -55,7 +55,7 @@ const inClick = (app: Page) => app.evaluate(() => (window as unknown as { __inCl
 const calls = (app: Page) => app.evaluate(() => (window as unknown as { __calls: Call[] }).__calls.map((c) => c.cmd));
 const nav = (app: Page) => app.locator('.settings > nav');
 const openSettings = (app: Page) => app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-const title = (app: Page) => app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt');
+const title = (app: Page) => app.locator('.settings .phd h1');
 async function openAbout(app: Page) {
   await openSettings(app);
   await goPage(app, 'about');
@@ -162,7 +162,7 @@ test('settings_search_finds_build_info', async ({ app }) => {
   // By class: the search box and the results list carry Korean names now.
   await nav(app).locator('input.search').fill('버전');
   await expect(nav(app).locator('ul.smatches').getByRole('button', { name: '버전과 빌드 · 정보' })).toBeVisible();
-  await expect(app.locator('.sfoldhd[data-page="about"] .sfoldtt')).toHaveText('정보');
+  await expect(nav(app).locator('button[data-page="about"] .lab')).toHaveText('정보');
 });
 
 /** THIRD_PARTY_NOTICES.md's table rows as "file — source — licence", markdown links and backticks dropped. */
@@ -265,7 +265,7 @@ test('about_has_its_own_nav_icon', async ({ app }) => {
   await shell(app);
   await openWindow(app);
   await openSettings(app);
-  const icon = (page: string) => app.locator(`.sfoldhd[data-page="${page}"] .nico svg`).evaluate((e) => e.innerHTML);
+  const icon = (page: string) => nav(app).locator(`button[data-page="${page}"] .nico svg`).evaluate((e) => e.innerHTML);
   expect(await icon('about')).not.toBe(await icon('general'));
 });
 
@@ -276,8 +276,8 @@ test('about_page_reachable_in_two_clicks', async ({ app }) => {
   await goPage(app, 'About'); // 2
   await expect(title(app)).toHaveText('About');
   await expect(app.locator('[data-row="buildInfo"]')).toBeVisible();
-  // It sits last in General.
-  await expect(app.locator('.sfoldhd[data-page]').last()).toHaveAttribute('data-page', 'about');
+  // It sits last in the rail (System group).
+  await expect(nav(app).locator('button[data-page]').last()).toHaveAttribute('data-page', 'about');
 });
 
 test('app_menu_about_opens_about_page', async ({ app }) => {

@@ -141,7 +141,7 @@ async function walkBare(app: Page) {
     await app.waitForTimeout(400); // the page's core reads settle (probes, permissions)
     bare.push(...(await bareIn(app, id)));
     // Then every closed add form, folded card and row on the page opened (Add schedule, Add machine, Add profile, …).
-    const closed = app.locator('.settings[role="region"] [aria-expanded="false"]:not(nav *, .sfoldhd)');
+    const closed = app.locator('.settings[role="region"] [aria-expanded="false"]:not(nav *)');
     for (let n = await closed.count(); n > 0; n--) {
       const next = closed.first();
       if (!(await next.isVisible()) || (await next.isDisabled())) break;

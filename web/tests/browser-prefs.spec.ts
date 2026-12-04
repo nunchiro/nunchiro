@@ -40,11 +40,11 @@ test.beforeEach(({ core }) => stripOnTop(core));
 const openPage = async (app: Page) => {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click(); // click 1
   await goPage(app, 'inapp-browser'); // click 2
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('In-app browser');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Browser');
 };
 const features = (home: string) => JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8')).features ?? {};
 
-test('inapp_browser_page_in_interface_group_with_fixed_section_ids', async ({ app, core }) => {
+test('inapp_browser_page_in_agents_group_with_fixed_section_ids', async ({ app, core }) => {
   // The section ids later tickets add to (256, 264, 274, 275) are fixed in the feature file.
   const src = fs.readFileSync(path.join(REPO, 'web/src/features/browser-prefs.tsx'), 'utf8');
   for (const id of ['inapp-browser.defaults', 'inapp-browser.links', 'inapp-browser.profiles', 'inapp-browser.recordings', 'inapp-browser.remote']) expect(src).toContain(`'${id}'`);
@@ -52,25 +52,23 @@ test('inapp_browser_page_in_interface_group_with_fixed_section_ids', async ({ ap
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openPage(app);
-  // A fold of General, after the built-in pages that precede it there.
-  const group = await app.locator('.sfoldhd').evaluateAll((els) => els.map((e) => e.getAttribute('data-page')));
-  expect(group.slice(0, 3)).toEqual(['general', 'onboarding', 'inapp-browser']);
-  await expect(app.locator('.sfoldhd[data-page="inapp-browser"]')).toHaveAttribute('aria-current', 'page');
-  // Its fold icon is the browser glyph (the Phone and web access page's), not the gear a registered page gets by default.
-  const icon = (id: string) => app.locator(`.sfoldhd[data-page="${id}"] .nico svg`).evaluate((e) => e.innerHTML);
+  // In the Agents group of the grouped rail.
+  const agents = await app.getByRole('group', { name: 'Agents' }).locator('button[data-page]').evaluateAll((els) => els.map((e) => e.getAttribute('data-page')));
+  expect(agents).toContain('inapp-browser');
+  await expect(app.locator('.settings > nav button[data-page="inapp-browser"]')).toHaveAttribute('aria-current', 'page');
+  // Its rail icon is the browser glyph (same as Sharing & access), not the gear.
+  const icon = (id: string) => app.locator(`.settings > nav button[data-page="${id}"] .nico svg`).evaluate((e) => e.innerHTML);
   const own = await icon('inapp-browser');
   expect(own).not.toBe(await icon('general'));
-  await goPage(app, 'browser');
   expect(own).toBe(await icon('browser'));
-  await goPage(app, 'inapp-browser');
   await expect(app.getByRole('region', { name: 'Browser defaults' })).toBeVisible();
   for (const name of ['Search engine', 'Home page', 'Default zoom', 'Agent page size', 'User agent', 'Show the browser when an agent opens a page']) await expect(app.locator('.spage > .sbody').getByLabel(name, { exact: true }).first()).toBeVisible();
   // Korean: the nav button and title follow the window's language.
   await goPage(app, 'general');
   await app.locator('[data-setting="language"]').selectOption('ko');
   await goPage(app, 'inapp-browser');
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('앱 안 브라우저');
-  await expect(app.locator('.sfoldhd[data-page="inapp-browser"]')).toContainText('앱 안 브라우저');
+  await expect(app.locator('.settings .phd h1')).toHaveText('브라우저');
+  await expect(app.locator('.settings > nav button[data-page="inapp-browser"]')).toContainText('브라우저');
 });
 
 test('settings_search_finds_inapp_browser_page', async ({ app, core }) => {
@@ -79,7 +77,7 @@ test('settings_search_finds_inapp_browser_page', async ({ app, core }) => {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
   await app.getByRole('searchbox', { name: 'Search settings' }).fill('search engine');
   await app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: /Search engine/ }).click();
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('In-app browser');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Browser');
   await expect(app.locator('.spage > .sbody').getByLabel('Search engine', { exact: true })).toBeFocused();
 });
 

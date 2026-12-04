@@ -33,8 +33,8 @@ test('settings_nine_pages: the nav lists the 9 pages in order and the search fin
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  // Phase 3: the rail lists five sections, in order; every built-in page is a fold in one of them.
-  await expect(nav(app).locator('button[data-section]')).toHaveText([/^General/, /^Accounts & Models/, /^Machines/, /^Safety & Trust/, /^Appearance/]);
+  // Grouped 1-click rail: six groups (General has no heading; five named headings).
+  await expect(nav(app).locator('.sgrp h3')).toHaveText(['Interface', 'Agents', 'Code', 'Connections', 'System']);
   await expect(nav(app).locator('.snav-sub')).toHaveCount(0); // needs 192 (ticket 250): no Hints nav entry; hints are the Keyboard page's last part
   await expect(app.getByText('Stored in this window')).toHaveCount(0);
   const search = nav(app).getByRole('searchbox', { name: 'Search settings' });
@@ -53,20 +53,21 @@ test('settings_nine_pages: the nav lists the 9 pages in order and the search fin
     ['Start at login', 'General', '[data-setting="startAtLogin"]'],
     ['Language', 'General', '[data-setting="language"]'],
     ['Browse themes online', 'Appearance', '[data-setting="themeBrowse"]'],
-    ['Allow phone and web access', 'Phone and web access', '[data-setting="browserAccess"]'],
+    ['Allow phone and web access', 'Sharing & access', '[data-setting="browserAccess"]'],
     ['Auto-clean merged worktrees', 'Git & worktrees', '[data-setting="autoCleanWorktrees"]'],
-    ['Keep terminal history', 'Terminal history', '[data-setting="history"]'],
+    ['Keep terminal history', 'Terminal', '[data-setting="history"]'],
   ] as const) {
     await search.fill(label);
     await results.getByRole('button').filter({ hasText: page }).first().click();
-    await expect(app.locator('.sfoldhd[aria-current="page"]').filter({ hasText: page })).toBeVisible();
+    await expect(app.locator('.settings .phd h1')).toHaveText(page);
     await expect(app.locator(at).first()).toBeFocused();
   }
 });
 
-test('an old stored page id opens its new home (theme -> Appearance, lifetime -> General)', async () => {
+test('an old stored page id opens its new home (theme -> Appearance, lifetime -> General, history -> Terminal)', async () => {
   expect(parse(JSON.stringify({ settingsPage: 'theme' })).settings.settingsPage).toBe('appearance');
   expect(parse(JSON.stringify({ settingsPage: 'lifetime' })).settings.settingsPage).toBe('general');
+  expect(parse(JSON.stringify({ settingsPage: 'history' })).settings.settingsPage).toBe('terminal');
   // Ticket 391: Advanced (the hook switch) and Orchestration are in Skills & hooks (`extensions`) now.
   expect(parse(JSON.stringify({ settingsPage: 'orchestration' })).settings.settingsPage).toBe('extensions');
   expect(parse(JSON.stringify({ settingsPage: 'advanced' })).settings.settingsPage).toBe('extensions');
@@ -88,9 +89,9 @@ for (const old of ['advanced', 'orchestration']) {
     );
     await openWindow(app);
     await openSettings(app);
-    await expect(app.locator('.sfoldhd[data-page="extensions"]')).toHaveAttribute('aria-current', 'page');
-    await expect(app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Skills & hooks' })).toBeVisible();
-    await expect(app.locator(`.sfoldhd[data-page="${old}"]`)).toHaveCount(0);
+    await expect(app.locator('.settings > nav button[data-page="extensions"]')).toHaveAttribute('aria-current', 'page');
+    await expect(app.locator('.settings .phd h1')).toHaveText('Skills & hooks');
+    await expect(app.locator(`.settings > nav button[data-page="${old}"]`)).toHaveCount(0);
     const search = app.getByRole('searchbox', { name: 'Search settings' });
     await search.fill('Hooks');
     await search.press('Enter');
@@ -155,9 +156,9 @@ test('keys_page_ten_rows: at 1440x900 each Keyboard area section is whole (no in
   );
   expect(cards.length).toBeGreaterThan(8); // the prefix section, the areas and the two mode groups (needs 166: one list, no cards)
   for (const c of cards) expect(c.cut, `${c.name} is cut by an inner scroller`).toBe(false);
-  // The body scrolls to the last row.
-  const body = app.locator('.spage > .sbody');
-  await body.evaluate((b) => b.scrollTo(0, b.scrollHeight));
+  // The page scroller scrolls to the last row.
+  const scroller = app.locator('.settings .spage');
+  await scroller.evaluate((b) => b.scrollTo(0, b.scrollHeight));
   await expect(app.locator('.keys-page > :last-child')).toBeInViewport(); // needs 192 (ticket 250): the hints part ends the page
 });
 

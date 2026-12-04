@@ -23,7 +23,7 @@ test('git_page_shared_files_rows_per_project_scope', async ({ app, core }) => {
   // project's own page holds them, with no project select.
   await app.getByRole('searchbox', { name: 'Search settings' }).fill('sparse checkout');
   await app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: /Sparse checkout/ }).click();
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Projects');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Projects');
   const openProject = async (name: string) => {
     const back = app.locator('.pj-one').getByRole('button', { name: 'Projects', exact: true });
     if (await back.count()) await back.click();

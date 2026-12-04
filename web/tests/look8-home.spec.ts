@@ -161,7 +161,7 @@ test('team_icon_without_a_session (v8 Home S3): with no session in front and the
   core.project('demo');
   mates(core, [{ id: 'mate-chief', name: 'Chief', lead: true }]);
   await openWindow(app, {}, core);
-  if (await app.locator('.ovl .ovl-x').isVisible()) await app.locator('.ovl .ovl-x').click(); // a first run opens Settings
+  if (await app.locator('.ovl .ovl-x, .ovl .sclose').first().isVisible()) await app.locator('.ovl .ovl-x, .ovl .sclose').first().click(); // a first run opens Settings
   await expect(app.locator('.tab[data-tab]')).toHaveCount(0);
   const icon = app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Team', exact: true });
   await expect(icon).toBeVisible();
@@ -178,7 +178,7 @@ test('team_icon_one_rule (v13 A NEW-S3-D, Home S3-3): a project with no lead sho
   mates(core, [{ id: 'mate-chief', name: 'Chief', lead: true }, { id: 'mate-hal', name: 'Hal', lead: true, project: harbor }]);
   const plain = core.shell(demo, 'plain');
   await openWindow(app, {}, core);
-  if (await app.locator('.ovl .ovl-x').isVisible()) await app.locator('.ovl .ovl-x').click(); // a first run opens Settings
+  if (await app.locator('.ovl .ovl-x, .ovl .sclose').first().isVisible()) await app.locator('.ovl .ovl-x, .ovl .sclose').first().click(); // a first run opens Settings
   await expect(app.locator(`.tab[data-tab="${plain.id}"]`)).toHaveAttribute('aria-selected', 'true');
   const icon = app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Team', exact: true });
   const view = app.locator('.sbar[data-widget="team"] .teamv');

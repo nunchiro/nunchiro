@@ -8,7 +8,7 @@ import { SMALL_ROWS_FIELDS } from '../src/features/small-rows-values';
 const DIFF_OPTION_KEYS = ['diffHideWhitespace', 'diffWrap', 'diffCollapse', 'diffHideList', 'diffColours']; // ticket 261, pinned by name for the same reason
 // v25-fix-settings: 9 pages; the kept ids alerts and keys show as Notifications and Keyboard.
 // needs 192 (ticket 250): the final draft's pages; ticket 391 moved Advanced and Orchestration into Skills & hooks.
-const TITLES: Record<string, string> = { general: 'General', providers: 'Providers', alerts: 'Notifications', keys: 'Keyboard', git: 'Git & worktrees', extensions: 'Skills & hooks', machines: 'SSH machines', browser: 'Phone and web access', libraries: 'Artifact libraries', history: 'Terminal history' };
+const TITLES: Record<string, string> = { general: 'General', providers: 'Providers', alerts: 'Notifications', keys: 'Keyboard', git: 'Git & worktrees', extensions: 'Skills & hooks', machines: 'Environments', browser: 'Sharing & access', libraries: 'Artifact libraries' };
 const title = (page: string) => TITLES[page] ?? page;
 
 import { expect, openWindow, test } from './fixtures';
@@ -51,7 +51,7 @@ test('settings-search-and-palette: "font" finds the Appearance fields; the palet
     const row = palette.locator(`[data-command="settings.${f.page}.${f.key}"]`);
     await expect(row, f.key).toHaveCount(1);
     await row.click();
-    await expect(app.locator('.sfoldhd[aria-current="page"]')).toHaveText(new RegExp(title(f.page), 'i'));
+    await expect(app.locator('.settings .phd h1')).toHaveText(new RegExp(title(f.page), 'i'));
     await expect.poll(() => app.evaluate((sel) => !!document.activeElement?.matches(sel), f.at), f.key).toBe(true);
   }
 });
@@ -104,10 +104,11 @@ test('settings-search-from-page: every data-setting a page renders is listed; on
   await expect(nav).toBeVisible();
   for (const page of PAGES) {
     await goPage(nav.page(), page);
-    await expect(app.locator('.sfoldhd[aria-current="page"]')).toHaveText(new RegExp(title(page), 'i'));
+    await expect(app.locator('.settings .phd h1')).toHaveText(new RegExp(title(page), 'i'));
     // The core-backed pages read the core first; every other page renders at once.
     if (page === 'general') await expect(app.locator('[data-setting="startAtLogin"]')).toBeAttached();
     if (page === 'git') await expect(app.locator('[data-setting="autoCleanWorktrees"]')).toBeAttached();
+    if (page === 'terminal') await expect(app.locator('[data-setting="history"]')).toBeAttached();
     const rendered = await app.locator('.settings .sbody [data-setting]').evaluateAll((els) => [...new Set(els.map((e) => (e as HTMLElement).dataset.setting!))]);
     const listed = [...FIELDS.filter((f) => f.page === page).map((f) => f.key), ...Object.entries(SMALL_ROWS_FIELDS).filter(([p]) => p === page).map(([, f]) => f.key), ...(page === 'appearance' ? DIFF_OPTION_KEYS : []), ...(page === 'git' ? SETUP_KEYS : []), ...(page === 'providers' ? ['envInheritShell', 'envStripSecrets', 'envKeepSecrets'] : [])]; // tickets 260, 1008 (features/user-env.tsx)
     for (const key of rendered) expect(listed, `${page}: data-setting="${key}" is not in FIELDS`).toContain(key);
@@ -194,7 +195,7 @@ test('settings_search_theme_427: "theme" lists the theme settings only; font, no
   await app.keyboard.press('Meta+Comma');
   const search = app.getByRole('searchbox', { name: 'Search settings' });
   const found = app.getByRole('list', { name: 'Matching settings' }).getByRole('button');
-  const pages = app.locator('.settings .sfoldhd .sfoldtt'); // Phase 3: the pages that keep a match are the shown section's folds
+  const pages = app.locator('.settings > nav button[data-page] .lab');
   const cases: [string, string[], string[]][] = [
     ['theme', ['Appearance'], ['Theme mode · Appearance', 'Choose a theme · Appearance', 'Browse themes online · Appearance', 'Import a theme file · Appearance']],
     // Ticket 516: label hits first, then the rows whose search words say "font" (font size, font weight).

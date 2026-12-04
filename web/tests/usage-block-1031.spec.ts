@@ -146,7 +146,7 @@ test('usage_popover: Detailed and Compact (kept across a reload), labelled bars 
   await app.keyboard.press('Escape');
   await block(app).click();
   await pop(app).getByRole('button', { name: 'Manage accounts…' }).click();
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Providers');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Providers');
 });
 
 test('usage_popover_codex_resets: off with Turn on and its note; Refresh reads; Use a reset confirms on one line', async ({ app, core }, info) => {

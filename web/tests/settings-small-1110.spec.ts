@@ -9,7 +9,7 @@ import { goPage } from './settings-nav';
 const page = async (app: Page, name: string) => {
   await openSettings(app);
   await goPage(app, name);
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText(name);
+  await expect(app.locator('.settings .phd h1')).toHaveText(name);
 };
 
 test('about_version_gap: the version value sits one gap (--sp-8) after the "Version" label, not against it', async ({ app }) => {

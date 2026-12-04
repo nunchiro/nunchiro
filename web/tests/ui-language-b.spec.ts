@@ -19,7 +19,7 @@ test.describe('window', () => {
     await palette(app).getByRole('combobox').fill('Settings: Title bar');
     await expect(palette(app).getByRole('option', { name: /Settings: Title bar/ })).toBeVisible();
     await app.keyboard.press('Enter');
-    await expect(app.locator('.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Appearance');
+    await expect(app.locator('.settings .phd h1')).toHaveText('Appearance');
     await expect.poll(() => app.evaluate(() => document.activeElement?.matches('input[name="titlebar"]'))).toBe(true);
   });
 
@@ -41,7 +41,7 @@ test.describe('window', () => {
     await goPage(app, 'Appearance');
     await app.keyboard.press('Meta+KeyK');
     await palette(app).getByRole('option', { name: /^Settings: Language/ }).click();
-    await expect(app.locator('.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('General');
+    await expect(app.locator('.settings .phd h1')).toHaveText('General');
   });
 
   test('lifetime_title_single_source (page): the old Lifetime page is now General (v25-fix-settings)', async ({ app, core }) => {

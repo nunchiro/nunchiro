@@ -43,7 +43,7 @@ test('states_words', async ({ app }) => {
   await open(app);
   const words: Record<string, string> = { macbook: 'connected since 09:12', studio: 'unreachable since 08:40', fresh: 'connecting…', flaky: 'reconnecting since 09:40', old: 'protocol versions: remote 1, this Mac 2' };
   for (const [alias, text] of Object.entries(words)) await expect(card(app, alias).locator('.machine-row .pchip')).toHaveText(text);
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .ssum')).toHaveText('Machines 5 · Connected 1 · Unreachable 2');
+  await expect(app.locator('.settings .phd .ssum')).toHaveText('Machines 5 · Connected 1 · Unreachable 2');
   // Reconnecting is amber (--warn) and is not the connecting blue.
   const tone = (alias: string) => card(app, alias).locator('.machine-row .pchip').evaluate((e) => getComputedStyle(e).borderColor);
   await expect(card(app, 'flaky').locator('.machine-row .pchip')).toHaveClass(/warn/);

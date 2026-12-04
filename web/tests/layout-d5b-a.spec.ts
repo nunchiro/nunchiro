@@ -131,7 +131,7 @@ test('layout_1020_team_and_schedules_from_settings_stay_shown', async ({ app, co
   core.project('demo');
   mates(core, [{ id: 'mate-chief', name: 'Chief', lead: true }]);
   await openWindow(app, {}, core);
-  if (await app.locator('.ovl .ovl-x').isVisible()) await app.locator('.ovl .ovl-x').click(); // a first run opens Settings
+  if (await app.locator('.ovl .ovl-x, .ovl .sclose').first().isVisible()) await app.locator('.ovl .ovl-x, .ovl .sclose').first().click(); // a first run opens Settings
   const dialog = app.getByRole('dialog', { name: 'Settings' });
   for (const [name, view] of [['Team', '.sbar[data-widget="team"] .teamv'], ['Schedules', '.sbar[data-widget="schedules"] .schedv']]) {
     const ic = app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name, exact: true });

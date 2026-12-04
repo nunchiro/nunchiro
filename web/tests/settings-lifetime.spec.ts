@@ -45,7 +45,7 @@ test('lifetime history option hidden when off', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  await goPage(app, 'Terminal history'); // needs 192 (ticket 250): history has its own page
+  await goPage(app, 'Terminal'); // D1: Terminal history lives on Terminal
   const keep = app.getByRole('switch', { name: /Keep terminal history for restarts/ });
   const mask = app.getByRole('switch', { name: /Hide known secrets when saving/ });
   await expect(keep).toBeChecked();
@@ -66,7 +66,7 @@ test('a switch flips on a click with no pointer events and on Space', async ({ a
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
-  await goPage(app, 'Terminal history');
+  await goPage(app, 'Terminal');
   const mask = app.getByRole('switch', { name: /Hide known secrets when saving/ });
   await expect(mask).not.toBeChecked();
   await mask.evaluate((el) => (el as HTMLElement).click());

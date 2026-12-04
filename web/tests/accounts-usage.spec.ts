@@ -58,17 +58,17 @@ test('accounts-usage: the account filter narrows Usage, no % and no switch sugge
   await expect(app.locator('#s-accounts')).not.toContainText('%');
   await expect(app.getByText(/switch account/i)).toHaveCount(0);
 
-  // One read per page shown: the Accounts section opens on Providers (1), Usage (2), Providers again (3).
-  await expect.poll(() => asked).toBe(3);
+  // One read per page shown: 1-click nav opens Usage directly (1), then Providers (2), then 60 s refresh (3).
+  await expect.poll(() => asked).toBe(2);
   await app.clock.fastForward(60_000);
-  await expect.poll(() => asked).toBe(4);
+  await expect.poll(() => asked).toBe(3);
   // Leaving the page unmounts it: the timer is gone.
   await app.keyboard.press('Escape'); // v25f: Settings is a modal over the tabs; Esc closes it first
   await app.locator('.tab').filter({ hasText: 'alpha' }).click();
   await expect(app.locator('#s-accounts')).toHaveCount(0);
   await app.clock.fastForward(300_000);
   await app.waitForTimeout(500);
-  expect(asked).toBe(4);
+  expect(asked).toBe(3);
 });
 
 test('usage_page_windows_are_rolling: 24 hours and 7 days count back from now, not from the local day', async ({ app, core }) => {
@@ -124,7 +124,7 @@ test('settings_split_accounts_and_usage: two pages, limit chips, View usage land
   await app.keyboard.press('Meta+Comma');
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
   await goPage(nav.page(), 'Providers');
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Providers');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Providers');
   await expect(app.locator('#s-usage')).toHaveCount(0);
   await openRow(app, 'Codex');
   await expect(app.getByRole('heading', { name: 'Limits', exact: true })).toBeVisible(); // ticket 391: inside the Codex card
@@ -133,7 +133,7 @@ test('settings_split_accounts_and_usage: two pages, limit chips, View usage land
   await expect(codex).toContainText('Weekly · 60% used');
 
   await codex.getByRole('button', { name: 'View usage for Codex · Default' }).click();
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Usage');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Usage');
   await expect(app.locator('#s-usage [data-limit="codex:own"]')).toBeFocused();
   // Ticket 324: the row's account is the filter, so its numbers are the ones shown.
   await expect(app.locator('#s-usage').getByRole('combobox', { name: 'Account' })).toHaveValue('codex:own');
@@ -143,12 +143,12 @@ test('settings_split_accounts_and_usage: two pages, limit chips, View usage land
 
   const search = app.getByRole('searchbox', { name: 'Search settings' });
   await search.fill('resets');
-  await expect(app.locator('.sfoldhd[data-page="providers"]')).toBeVisible();
-  await expect(app.locator('.sfoldhd[data-page="usage"]')).toHaveCount(0);
+  await expect(nav.locator('button[data-page="providers"]')).toBeVisible();
+  await expect(nav.locator('button[data-page="usage"]')).toHaveCount(0);
   // Ticket 391: the reset blocks sit in the closed Codex card; the match opens it (accounts-providers.spec.ts).
   await expect(app.getByRole('list', { name: 'Matching settings' })).toContainText('Show Codex resets');
   await search.fill('tokens');
-  await expect(app.locator('.sfoldhd[data-page="usage"]')).toBeVisible();
-  await expect(app.locator('.sfoldhd[data-page="providers"]')).toHaveCount(0);
+  await expect(nav.locator('button[data-page="usage"]')).toBeVisible();
+  await expect(nav.locator('button[data-page="providers"]')).toHaveCount(0);
   await expect(app.locator('#s-usage')).toBeVisible();
 });

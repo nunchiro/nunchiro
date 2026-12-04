@@ -1,5 +1,5 @@
-// Settings tab (spec Window (v1a); needs 54; V2-2a Accounts; V2-10c Artifact libraries; V2-14a Language; ticket 250: the
-// approved final draft, 17 pages in 7 groups since D2 split Accounts and Usage): the pages of features/registry.ts, one shown at a time, chosen from the left nav.
+// Settings tab (FINAL-SPEC §3-§4: 1-click grouped 248px rail, 48px top bar with breadcrumb, page actions and close,
+// centred 760px / 920px reading column, one page shown at a time).
 import { PLAIN } from './plainText';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { merge, type Command } from './keys';
@@ -22,17 +22,17 @@ import { GitPage } from './settings/git/GitPage'; // v25f F7
 import { LanguagePicker } from './settings/general/LanguagePicker';
 import { DigestSettings } from './digest/DigestSettings';
 import './settings/settings-ia.css';
-import './settings/shell/shell.css'; // ticket 250: the final draft's look, after the older rules
+import './settings/shell/shell.css'; // loaded after settings-ia.css so the shell rules win
 import { EN, makeT, type Key } from './i18n';
-import { fieldLabel, fieldMatches, fieldRank, FIELDS, PAGES, rankedMatches, resultLabel, ROW_TITLE, type Settings, type SettingsPage } from './settings';
-import { registeredPage, sectionsOf, useRegistry, type PageContext } from './features/registry';
+import { fieldLabel, fieldMatches, fieldRank, FIELDS, PAGES, rankedMatches, resultLabel, ROW_TITLE, takeMovedAnchor, type Settings, type SettingsPage } from './settings';
+import { MOVED_PAGE_ANCHORS, MOVED_PAGES } from './features/builtin';
+import { groupOf, navGroups, registeredPage, sectionsOf, useRegistry, type PageContext } from './features/registry';
 import { CoreFeatureClient, useFeatureSetting } from './settings/useFeatureSetting';
 import { ONBOARDING_MARKS } from './settings/onboarding/state';
 import { NavIcon } from './settings/shell/NavIcon';
+import { ActionsSlot, SummarySlot } from './settings/shell/PageActions';
 import { Icon } from './icons/Icon';
 import { Sec } from './settings/shell/Row';
-import { PageFold } from './settings/shell/PageFold';
-import { pagesIn, SECTIONS, sectionOf, type SectionId } from './settings/shell/sections';
 import './features'; // V2.5-33d: loads every feature file, which registers its own page
 
 interface Props {
@@ -55,8 +55,8 @@ interface Props {
 
 // An unlisted field (V1A-73) carries its DOM label; a listed one is named from the catalogue.
 type Field = (typeof FIELDS)[number] & { label?: string };
+
 /** The pages that predate the registry; a feature added later registers its own (features/registry.ts). */
-// Ticket 250: each page draws the sections final.html puts on it.
 const BUILTIN_VIEWS: Record<string, (c: PageContext) => ReactNode> = {
   general: ({ core, t, settings, update }) => (
     <>
@@ -69,41 +69,49 @@ const BUILTIN_VIEWS: Record<string, (c: PageContext) => ReactNode> = {
   ),
   appearance: ({ t, core, settings, update }) => (
     <>
-      <AppearancePage t={t} settings={settings} update={update} part="interface" />
+      <AppearancePage core={core} t={t} settings={settings} update={update} part="interface" />
       <ThemePage t={t} core={core} settings={settings} update={update} />
     </>
   ),
-  terminal: ({ t, settings, update }) => <AppearancePage t={t} settings={settings} update={update} part="terminal" />,
+  terminal: ({ core, t, settings, update }) => <AppearancePage core={core} t={t} settings={settings} update={update} part="terminal" />,
   layout: ({ t, core, settings, update }) => <LayoutPage t={t} core={core} settings={settings} update={update} />,
   alerts: ({ t, settings, update }) => <AlertsPage t={t} settings={settings} update={update} />,
   keys: ({ t, settings, commands, update }) => <KeysPage t={t} settings={settings} commands={commands} update={update} />,
   // Ticket 391: Agents and Accounts as one page; the Codex reset blocks sit in the Codex card.
   providers: ({ t, core, agent, focus, reveal, projects, sessions }) => {
     const hooks = FIELDS.find((f) => f.key === 'hooks');
-    return <AccountsPage t={t} core={core} open={agent} focus={focus} projects={projects} live={sessions} onViewUsage={(agent, id) => reveal('usage', `[data-limit="${CSS.escape(`${agent}:${id}`)}"]`)} onHooks={() => hooks && reveal(hooks.page, hooks.at)} onOpenPage={(page) => reveal(page, '')} />;
+    return (
+      <AccountsPage
+        t={t}
+        core={core}
+        open={agent}
+        focus={focus}
+        projects={projects}
+        live={sessions}
+        onViewUsage={(agent, id) => reveal('usage', `[data-limit="${CSS.escape(`${agent}:${id}`)}"]`)}
+        onHooks={() => hooks && reveal(hooks.page, hooks.at)}
+        onOpenPage={(page) => reveal(page, '')}
+      />
+    );
   },
   usage: ({ t, core }) => <UsagePage t={t} core={core} />,
   git: ({ core, t, settings }) => <GitPage core={core} t={t} bindings={settings.bindings} />,
   machines: ({ core, t, toast, closeSettings, projects, reveal }) => <MachinesPage core={core} t={t} toast={toast} closeSettings={closeSettings} projects={projects} reveal={reveal} />,
   browser: ({ core, t }) => <BrowserAccessPage core={core} t={t} />,
   libraries: ({ t, core }) => <LibsPage t={t} core={core} />,
-  history: ({ core, t }) => <LifetimeSection core={core} t={t} part="history" />,
 };
 
-
-// English keywords a page is also found by: old page names (Lifetime, Usage, Hints) and what the whole page holds. A keyword
-// matches every setting on its page, so it names the page, never one setting on it (ticket 427): "Theme" (the old page name)
-// tagged all 23 Appearance settings, "Language" all of General, "Codex resets" and "Agent reset policy" every Providers
-// setting; those settings' own labels already carry the words.
+// Search keywords a page is also found by: old page names and what the whole page holds (ticket 427; FINAL-SPEC §7.3).
 const ALIAS: Partial<Record<SettingsPage, string>> = {
   general: 'Lifetime Sessions and startup',
+  terminal: 'History Scrollback Terminal history 터미널 기록',
   providers: 'Agents Accounts Sign in',
   usage: 'Tokens Cost Limits',
   keys: 'Keys Hints Shortcuts',
-  machines: 'Machines SSH Remote',
-  browser: 'Browser access Pairing',
+  machines: 'Machines SSH SSH machines SSH 머신 Remote',
+  browser: 'Browser access Phone and web access 휴대폰과 웹 접근 Pairing',
+  'inapp-browser': 'In-app browser 앱 안 브라우저',
   libraries: 'Libraries Extensions',
-  history: 'History Scrollback',
   extensions: 'Hooks Orchestration Advanced Agent extensions',
 };
 
@@ -111,7 +119,8 @@ const ALIAS: Partial<Record<SettingsPage, string>> = {
 const linked = { focus: 0, agent: 0 };
 
 export function SettingsView({ core, settings, commands, update, focus, agent, toast, hasProject, project, projects, sessions, current, onClose }: Props) {
-  const page = settings.settingsPage;
+  const rawPage = settings.settingsPage;
+  const page = Object.hasOwn(MOVED_PAGES, rawPage) ? MOVED_PAGES[rawPage]! : rawPage;
   const t = makeT(settings.language, navigator.language); // V2-14a
   useRegistry(); // a page registered after this drew joins the nav
   // A registered page with `settings.page.<id>` / `settings.desc.<id>` in its area file shows them in the window's language
@@ -120,20 +129,14 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   const TITLES = Object.fromEntries(PAGES.map((p) => [p, own(p, 'page') ? t(`settings.page.${p}` as Key) : registeredPage(p)!.title])) as Record<SettingsPage, string>;
   // Ticket 492: a registered page's own getters read <html lang>, which changes after this render; its catalogue key wins.
   const describe = (p: SettingsPage) => (registeredPage(p) && own(p, 'desc') ? t(`settings.desc.${p}` as Key) : (registeredPage(p)?.description ?? (own(p, 'desc') ? t(`settings.desc.${p}` as Key) : '')));
+  const scroller = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const chosen = useRef<'key' | 'quiet' | null>(null);
-  // Phase 3: the rail has five sections; each hosts the pages of `sections.ts` as folds. `page` (the stored page id) is the
-  // fold last shown, so every old caller that names a page still lands on it. A fold opened here stays open while Settings
-  // is, and a page that becomes `page` opens (a deep link, a palette command, a click on a search match). The folds are an
-  // accordion, as in the approved mockup: opening one closes the one before.
-  const [opened, setOpened] = useState<Set<string>>(() => new Set([page]));
-  const openFold = (p: SettingsPage) => setOpened((s) => (s.size === 1 && s.has(p) ? s : new Set([p])));
-  useEffect(() => {
-    openFold(page);
-    document.getElementById(`snav-${page}`)?.scrollIntoView?.({ block: 'nearest' });
-  }, [page]);
-  const keyed = useRef<SectionId | null>(null); // the rail button Enter or Space went down on
+  const keyed = useRef<SettingsPage | null>(null); // the rail button Enter or Space went down on
+  // S-19: SettingsView owns the top-bar actions slot and the page header summary slot directly.
+  const [actsSlot, setActsSlot] = useState<HTMLElement | null>(null);
+  const [sumSlot, setSumSlot] = useState<HTMLElement | null>(null);
   // v1a-57 (needs 69): one search over every page's settings; a match opens its page focused on the field.
   const [query, setQuery] = useState('');
   const [want, setWant] = useState<{ key: string; n: number; at?: string } | null>(null);
@@ -141,25 +144,47 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   // A13: opening Settings focuses the search box, unless this open carries a new deep link (a field from the palette, an
   // agent's setup sheet), whose focus goes where it went before.
   const deepOpen = useRef(!!(focus && focus.n > linked.focus) || !!(agent && agent.n > linked.agent));
+  // D1: if a stored/old page id redirected into a section of its new page (e.g. history -> terminal #h-history), scroll there.
+  const initialAnchor = useRef(
+    (Object.hasOwn(MOVED_PAGE_ANCHORS, rawPage) ? MOVED_PAGE_ANCHORS[rawPage]! : null) ??
+      takeMovedAnchor(page) ??
+      '',
+  );
   useEffect(() => void (deepOpen.current || box.current?.focus()), []);
+  useEffect(() => {
+    if (deepOpen.current || !initialAnchor.current) return;
+    const anchor = initialAnchor.current;
+    let frame = 0;
+    const until = performance.now() + 3000;
+    const tick = () => {
+      const el = body.current?.querySelector<HTMLElement>(anchor);
+      if (el) {
+        initialAnchor.current = '';
+        const box = scroller.current;
+        if (box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 24;
+        else el.scrollIntoView({ block: 'center' });
+      } else if (performance.now() < until) {
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, []);
   useEffect(() => {
     if (!focus || focus.n <= linked.focus) return;
     linked.focus = focus.n;
-    const at = FIELDS.find((x) => x.key === focus.key)?.page;
-    if (at) openFold(at);
     setWant(focus);
   }, [focus]);
   useEffect(() => void (agent && (linked.agent = Math.max(linked.agent, agent.n))), [agent]);
   useEffect(() => {
     if (!want) return;
     const at = want.at ?? FIELDS.find((x) => x.key === want.key)?.at ?? `[data-setting="${CSS.escape(want.key)}"]`;
-    // The Lifetime page reads the core first, so its fields may come a little later.
+    // Core-backed pages read the core first, so their fields may arrive a frame or two later.
     let frame = 0;
     const until = performance.now() + 3000;
     const tick = () => {
       const els = [...(body.current?.querySelectorAll<HTMLInputElement>(at) ?? [])];
       const el = els.find((e) => e.checked) ?? els[0];
-      // A field inside a closed fold cannot take focus: the search hit opens the fold first.
       if (el) (el.closest('details')?.setAttribute('open', ''), el.focus(), found(el));
       else if (performance.now() < until) frame = requestAnimationFrame(tick);
     };
@@ -171,14 +196,16 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   // its own label. Read after the page commits, on each query or page change.
   const [unlisted, setUnlisted] = useState<Field[]>([]);
   useLayoutEffect(() => {
-    const found: Field[] = [];
+    const foundFields: Field[] = [];
     for (const el of body.current?.querySelectorAll<HTMLElement>('[data-setting]') ?? []) {
       const key = el.dataset.setting!;
       const label = (el.getAttribute('aria-label') ?? el.closest('label')?.textContent ?? el.textContent ?? key).trim();
-      if (![...FIELDS, ...found].some((f) => f.key === key)) found.push({ page: el.closest<HTMLElement>('[data-page-host]')?.dataset.pageHost ?? page, key, label, at: `[data-setting="${CSS.escape(key)}"]` });
+      if (![...FIELDS, ...foundFields].some((f) => f.key === key)) {
+        foundFields.push({ page: el.closest<HTMLElement>('[data-page-host]')?.dataset.pageHost ?? page, key, label, at: `[data-setting="${CSS.escape(key)}"]` });
+      }
     }
-    setUnlisted(found);
-  }, [q, page, opened]);
+    setUnlisted(foundFields);
+  }, [q, page]);
   const fields = [...FIELDS, ...unlisted];
   // Ticket 991 C14: a result reads as its row's own title; the field's longer name stays a search word.
   const labelOf = (f: Field) => f.label ?? resultLabel(t, f.key);
@@ -187,36 +214,29 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
     const k = `searchWords.${f.key}`;
     const named = ROW_TITLE[f.key] ? `, ${fieldLabel(t, f.key)}` : '';
     if (!Object.hasOwn(EN, k)) return named.slice(2);
-    const own = t(k as Key);
-    return (own === EN[k as Key] ? own : `${own}, ${EN[k as Key]}`) + named;
+    const ownWord = t(k as Key);
+    return (ownWord === EN[k as Key] ? ownWord : `${ownWord}, ${EN[k as Key]}`) + named;
   };
   // Ticket 427: a setting's own label first, then its search words, then its page's title, then the page's keywords.
   const matches = q ? rankedMatches(fields, (f) => fieldRank(q, TITLES[f.page], ALIAS[f.page] ?? '', labelOf(f), wordsOf(f))) : [];
-  // B17 (Orca's settings search, idea only): the nav keeps the pages with a match, a page whose title or alias matches shows
-  // whole, and the shown page keeps only its matching rows. The chosen page stays shown while it has a match.
+  // B17: the nav keeps the pages with a match, a page whose title or alias matches shows whole, and the shown page keeps
+  // only its matching rows. The chosen page stays shown while it has a match.
   const wholePage = (p: SettingsPage) => !!q && fieldMatches(q, TITLES[p], ALIAS[p] ?? '', '');
-  // Ticket 993: Schedules left Settings for its own widget; a search for it offers the one result that opens it. With no
-  // other match the pages stay as they are under that result.
+  // Ticket 993: Schedules left Settings for its own widget; a search for it offers the one result that opens it.
   const sched = !!q && fieldMatches(q, t('schedule.title'), 'Schedules Scheduled', '');
   const goSchedules = () => (onClose(), openSchedules());
   const hits = q ? PAGES.filter((p) => wholePage(p) || matches.some((f) => f.page === p)) : PAGES;
   const hitPages = !hits.length && sched ? PAGES : hits;
   // No match anywhere: the chosen page stays drawn (hidden), so a row only it marks (V1A-73) can still be found on it.
   const none = !hitPages.length;
-  // The sections that keep a button in the rail while a query stands, and the one shown: the stored page's own while it has a
-  // match, else the first with one.
-  const hitSections = SECTIONS.filter((s) => pagesIn(s.id, PAGES).some((p) => hitPages.includes(p)));
-  const shown: SectionId = hitSections.some((s) => s.id === sectionOf(page)) ? sectionOf(page) : (hitSections[0]?.id ?? sectionOf(page));
-  const shownDef = SECTIONS.find((s) => s.id === shown)!;
-  // Pages of the shown section that stay drawn: all of them, or while a query stands the ones with a match. A fold is open
-  // when it was opened, or while a query stands and no opened fold has a match, the first one that has (its rows are filtered).
-  // With no match anywhere the shown section stays drawn (hidden by `snone`): a row only a page marks (V1A-73) can still be found.
-  const hosted = pagesIn(shown, PAGES).filter((p) => !q || none || hitPages.includes(p));
-  const isOpen = (p: SettingsPage) => opened.has(p) || (!!q && !hosted.some((h) => opened.has(h)) && p === hosted[0]);
-  // Phase 3 focus: a section chosen moves the focus to its title. Ticket 414 L: only a section opened from the keyboard (Enter
-  // or Space on its rail button) draws the ring there. A mouse click or an accessibility press marks the heading quiet until
-  // it loses the focus: an engine may still match :focus-visible (it carries the search box's ring over a press that moved
-  // no pointer).
+  const groups = navGroups(hitPages);
+  const shown: SettingsPage = hitPages.includes(page) ? page : (groups[0]?.pages[0] ?? page);
+  const shownGroup = groupOf(shown);
+  const breadGroup = shownGroup === 'general' ? t('settings.region') : t(`settings.group.${shownGroup}` as Key);
+  useEffect(() => {
+    document.getElementById(`snav-${shown}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [shown]);
+  // Ticket 414 L: only a page opened from the keyboard (Enter or Space on its rail button) draws the ring on its title.
   const focusTitle = (by: 'key' | 'quiet') => {
     const h = title.current;
     if (!h) return;
@@ -231,27 +251,24 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
     chosen.current = null;
     if (by) focusTitle(by);
   }, [shown]);
-  // Ticket 391: onboarding counts 화면과 테마 and 권한 as done once they were shown, however they were reached.
+  // Ticket 391: onboarding counts Appearance and Permissions as done once they were shown, however they were reached.
   const [marks, setMarks] = useFeatureSetting(ONBOARDING_MARKS);
   useEffect(() => {
-    const seen = none ? null : hosted.includes('appearance') && isOpen('appearance') ? 'appearance' : hosted.includes('permissions') && isOpen('permissions') ? 'permissions' : null;
+    const seen = none ? null : shown === 'appearance' ? 'appearance' : shown === 'permissions' ? 'permissions' : null;
     if (seen && !marks.includes(seen)) setMarks([...marks, seen]);
-  }, [shown, none, opened, marks, setMarks]);
-  // The rows a query keeps, by page: a page whose title or keyword matches shows whole.
-  const rows = q && !none ? hosted.map((p) => [p, wholePage(p) ? '' : matches.filter((f) => f.page === p).map((f) => f.at).join('\n')] as const).filter(([, at]) => at) : [];
-  const rowKey = rows.map(([p, at]) => `${p}\n${at}`).join('\n\n');
+  }, [shown, none, marks, setMarks]);
+  // The rows a query keeps on the shown page: a page whose title or keyword matches shows whole.
+  const rowAt = q && !none && !wholePage(shown) ? matches.filter((f) => f.page === shown).map((f) => f.at) : [];
+  const rowKey = rowAt.join('\n');
   useLayoutEffect(() => {
     const root = body.current;
     if (!root) return;
     const apply = () => {
       for (const el of root.querySelectorAll('[data-sfilter]')) el.removeAttribute('data-sfilter');
-      for (const [p, at] of rows) {
-        const host = root.querySelector<HTMLElement>(`[data-page-host="${CSS.escape(p)}"] .sbody`);
-        if (host) filterRows(host, at.split('\n'));
-      }
+      if (rowKey) filterRows(root, rowKey.split('\n'));
     };
     apply();
-    if (!rows.length) return;
+    if (!rowKey) return;
     // Core-backed pages draw their rows a little later; a row drawn while the query stands is filtered too.
     const watch = new MutationObserver(apply);
     watch.observe(root, { childList: true, subtree: true });
@@ -262,36 +279,31 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
     box.current?.focus();
   };
   const open = (settingsPage: SettingsPage, key: string, at?: string) => {
+    const nextPage = Object.hasOwn(MOVED_PAGES, settingsPage) ? MOVED_PAGES[settingsPage]! : settingsPage;
     setQuery('');
-    openFold(settingsPage); // a page already shown but folded is not a page change
-    update({ settingsPage });
+    update({ settingsPage: nextPage });
     setWant((d) => ({ key, at, n: (d?.n ?? 0) + 1 }));
   };
   const openField = (f: Field) => open(f.page, f.key);
   // A click from Enter or Space follows the key on the same button and has no click count (detail 0).
-  const choose = (s: SectionId, detail: number) => {
-    const byKey = keyed.current === s && detail === 0;
+  const choose = (p: SettingsPage, detail: number) => {
+    const byKey = keyed.current === p && detail === 0;
     keyed.current = null;
     const by = byKey ? 'key' : 'quiet';
-    // The shown section again goes back to its top, as the sidebar of macOS System Settings returns to a pane's start.
-    if (s === shown && !q) {
-      if (body.current) body.current.scrollTop = 0;
+    // Clicking the active rail item scrolls the page back to the top (and preserves PR 444).
+    if (p === shown && !q) {
+      if (scroller.current) scroller.current.scrollTop = 0;
       return focusTitle(by);
     }
     chosen.current = by;
-    // A section opens on the page last shown inside it, else on its home page.
-    update({ settingsPage: sectionOf(page) === s ? page : SECTIONS.find((d) => d.id === s)!.home });
+    if (scroller.current) scroller.current.scrollTop = 0;
+    update({ settingsPage: p });
   };
-  const keyOn = (s: SectionId) => (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (e.key === 'Enter' || e.key === ' ') keyed.current = s;
-  };
-  const toggle = (p: SettingsPage) => {
-    if (isOpen(p)) setOpened((s) => new Set([...s].filter((x) => x !== p)));
-    else (openFold(p), update({ settingsPage: p }));
+  const keyOn = (p: SettingsPage) => (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') keyed.current = p;
   };
   const results = useRef<HTMLUListElement>(null);
-  // Search keys (ticket 202, needs 172): Enter opens the first match (not while an IME composes: keyCode 229 covers browsers
-  // that clear isComposing first), Down reaches the results, Esc clears and keeps focus here. Esc on an empty box bubbles as before.
+  // Search keys (ticket 202, needs 172): Enter opens the first match, Down reaches the results, Esc clears and keeps focus here.
   const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -329,34 +341,32 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
     const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
     if (!step) return;
     e.preventDefault();
-    const buttons = [...e.currentTarget.querySelectorAll('button')];
+    const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('.sgroups button[data-page]')];
+    if (!buttons.length) return;
     const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
     buttons[(i + step + buttons.length) % buttons.length]?.focus();
   };
   const bindings = merge(settings.bindings);
   const searchKey = bindings['settings.search']?.[0];
   const ctx: PageContext = { core, t, settings, commands, update, focus: want, agent, toast, reveal: (p, at) => open(p, at, at), hasProject, project, projects, closeSettings: onClose, sessions, current };
-  // Phase 3 keys: 1 to 5 choose a section and / goes to the search, while no field takes the typing. A key a control already
-  // took (the key recorder, a menu) arrives prevented and is left alone. Esc keeps its old work: it clears the search, else closes.
+  // `/` jumps to search while no field takes typing; Esc keeps its old work (clears search, else closes).
   const onRootKey = (e: KeyboardEvent<HTMLElement>) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return;
     if ((e.target as HTMLElement).closest('input:not([type="checkbox"], [type="radio"]), textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
     if (e.key === '/') (e.preventDefault(), box.current?.focus());
-    else if (/^[1-5]$/.test(e.key)) {
-      const s = SECTIONS[Number(e.key) - 1];
-      if (s && hitSections.includes(s)) (e.preventDefault(), choose(s.id, 0));
-    }
   };
+  const desc = describe(shown);
   return (
-    <div className="settings" role="region" aria-label={t('settings.region')} onKeyDown={onRootKey}>
+    <div className="settings" role="region" aria-label={t('settings.region')} data-page={shown} onKeyDown={onRootKey}>
       <nav aria-label={t('settings.nav')} onKeyDown={onNavKey}>
         <div className="snavsearch">
           <Icon name="search" size={14} />
-        <input {...PLAIN}
+          <input
+            {...PLAIN}
             ref={box}
             className="search"
             type="search"
-            placeholder={t('settings.searchField')} // short: the key chip beside the field cut "Search settings" at 900 pt
+            placeholder={t('settings.searchField')}
             aria-label={t('settings.search')}
             // A13: macOS autocorrect drew its chip over the page.
             spellCheck={false}
@@ -366,11 +376,8 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onSearchKey}
           />
-          {/* Ticket 516: the key that brings the focus back here (settings.search, rebindable on the Keys page). */}
-          {searchKey && <KeyChip binding={searchKey} bindings={bindings} />}
+          {searchKey ? <KeyChip binding={searchKey} bindings={bindings} /> : <span className="kbd" aria-hidden="true">/</span>}
         </div>
-        {/* B17: the matches sit in the nav, not over the page; one opens its page focused on the field. Ticket 991 C14: right
-            under the search field while a query is typed, not below every page name. */}
         {(matches.length > 0 || sched) && (
           <ul className="smatches" aria-label={t('settings.matches')} ref={results} onKeyDown={onResultKey}>
             {sched && (
@@ -390,32 +397,61 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
           </ul>
         )}
         <div className="sgroups">
-          {/* Phase 3: five sections; the digit beside each is its key while no field has the focus. */}
-          <div role="group" className="sgrp" aria-label={t('settings.nav')}>
-            {hitSections.map((s) => (
-              <button key={s.id} id={`ssec-${s.id}`} data-section={s.id} aria-current={s.id === shown ? 'page' : undefined} onKeyDown={keyOn(s.id)} onClick={(e) => choose(s.id, e.detail)}>
-                <NavIcon page={s.icon} />
-                {t(s.title)}
-                <kbd className="skey" aria-hidden="true">
-                  {SECTIONS.indexOf(s) + 1}
-                </kbd>
-              </button>
-            ))}
-          </div>
+          {groups.map(({ group, pages }) => {
+            const heading = group === 'general' ? null : t(`settings.group.${group}` as Key);
+            return (
+              <div key={group} role="group" className="sgrp" aria-label={heading ?? t('settings.region')}>
+                {heading && <h3>{heading}</h3>}
+                {pages.map((p) => (
+                  <button
+                    key={p}
+                    id={`snav-${p}`}
+                    data-page={p}
+                    aria-current={p === shown ? 'page' : undefined}
+                    title={TITLES[p]}
+                    onKeyDown={keyOn(p)}
+                    onClick={(e) => choose(p, e.detail)}
+                  >
+                    <NavIcon page={p} />
+                    <span className="lab">{TITLES[p]}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })}
         </div>
       </nav>
       <div className="smain">
-        <div className="spage">
+        <header className="stopbar">
+          <div className="sbread">
+            <span>{breadGroup}</span>
+            <span className="ssep" aria-hidden="true">
+              /
+            </span>
+            <span className="scur">{TITLES[shown]}</span>
+          </div>
+          <div key={`acts-${shown}`} className="acts" ref={setActsSlot} />
+          <button
+            type="button"
+            className="sclose"
+            aria-label={t('mw.agents.close', { name: t('settings.region') })}
+            title={t('rest.st.closeEsc')}
+            onClick={onClose}
+          >
+            <Icon name="x" size={14} />
+          </button>
+        </header>
+        <div className="spage" ref={scroller}>
           {!none && (
             <header className="phd">
-              <div className="tt">
-                <h1 ref={title} tabIndex={-1}>
-                  {t(shownDef.title)}
-                </h1>
-              </div>
+              <h1 ref={title} tabIndex={-1}>
+                {TITLES[shown]}
+              </h1>
+              <p key={`sum-${shown}`} className="ssum" ref={setSumSlot} />
+              {desc && <p className="sdesc">{desc}</p>}
             </header>
           )}
-          <div className={none ? 'sbody snone' : 'sbody'} ref={body}>
+          <div className={none ? 'sbody snone' : 'sbody'} data-page-host={shown} ref={body}>
             {none && (
               <section className="sempty" aria-label={t('settings.results')}>
                 <p role="status">{t('settings.none', { query })}</p>
@@ -425,14 +461,16 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
               </section>
             )}
             <CoreFeatureClient.Provider value={core}>
-              {hosted.map((p) => (
-                <PageFold key={p} page={p} title={TITLES[p]} description={describe(p)} open={isOpen(p)} current={p === page} onToggle={() => toggle(p)}>
-                  {(BUILTIN_VIEWS[p] ?? registeredPage(p)?.render)?.(ctx)}
-                  {sectionsOf(p).map((sec) => (
-                    <Fragment key={sec.id}>{sec.render(ctx)}</Fragment>
-                  ))}
-                </PageFold>
-              ))}
+              <ActionsSlot.Provider value={actsSlot}>
+                <SummarySlot.Provider value={sumSlot}>
+                  <Fragment key={shown}>
+                    {(BUILTIN_VIEWS[shown] ?? registeredPage(shown)?.render)?.(ctx)}
+                    {sectionsOf(shown).map((sec) => (
+                      <Fragment key={sec.id}>{sec.render(ctx)}</Fragment>
+                    ))}
+                  </Fragment>
+                </SummarySlot.Provider>
+              </ActionsSlot.Provider>
             </CoreFeatureClient.Provider>
           </div>
         </div>
@@ -441,11 +479,6 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   );
 }
 
-/**
- * B17: hides, in place, every block of the shown page that holds none of the matching rows. A block is a section's direct
- * child; a kept block keeps the headings right above it and its group heading (h3), and a section keeps its title (h2).
- * The mark is a data attribute no component renders, so React never resets it; the caller clears it first.
- */
 /** Ticket 516: the row a search hit (or a deep link) focused is scrolled into view and highlighted for about 1.5 s
  *  (shell.css `[data-found]`; with reduced motion the outline alone, no fade). */
 let foundTimer = 0;
@@ -458,6 +491,11 @@ function found(el: HTMLElement) {
   foundTimer = window.setTimeout(() => row.removeAttribute('data-found'), 1500);
 }
 
+/**
+ * B17: hides, in place, every block of the shown page that holds none of the matching rows. A block is a section's direct
+ * child; a kept block keeps the headings right above it and its group heading (h3), and a section keeps its title (h2).
+ * The mark is a data attribute no component renders, so React never resets it; the caller clears it first.
+ */
 function filterRows(root: HTMLElement, at: string[]) {
   const hits = at.flatMap((sel) => [...root.querySelectorAll(sel)]);
   for (const sec of root.querySelectorAll('section')) {
@@ -468,13 +506,13 @@ function filterRows(root: HTMLElement, at: string[]) {
       continue;
     }
     for (const k of [...keep]) {
-      const at = kids.indexOf(k);
-      for (let i = at - 1; i >= 0 && /^H[2-6]$/.test(kids[i].tagName); i--) keep.add(kids[i]);
-      const group = kids.slice(0, at).reverse().find((h) => h.tagName === 'H3');
+      const idx = kids.indexOf(k);
+      for (let i = idx - 1; i >= 0 && /^H[2-6]$/.test(kids[i].tagName); i--) keep.add(kids[i]);
+      const group = kids.slice(0, idx).reverse().find((h) => h.tagName === 'H3');
       if (group) keep.add(group);
     }
-    const title = kids.find((h) => h.tagName === 'H2');
-    if (title) keep.add(title);
+    const titleEl = kids.find((h) => h.tagName === 'H2');
+    if (titleEl) keep.add(titleEl);
     for (const k of kids) if (!keep.has(k)) k.setAttribute('data-sfilter', '');
   }
 }

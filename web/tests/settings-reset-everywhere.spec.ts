@@ -241,7 +241,7 @@ test('reset_every_row: every switch, select, stepper and choice on every Setting
     await expect(app.locator(`#snav-${id}`)).toHaveAttribute('aria-current', 'page');
     await app.waitForTimeout(500); // the page's core reads settle
     // Every closed fold and add form opened first.
-    const closed = body(app).locator('[aria-expanded="false"]:not([role="combobox"], [aria-haspopup], .sfoldhd)'); // a picker or menu is not a fold
+    const closed = body(app).locator('[aria-expanded="false"]:not([role="combobox"], [aria-haspopup])'); // a picker or menu is not a fold
     for (let n = await closed.count(); n > 0; n--) {
       const next = closed.first();
       if (!(await next.isVisible()) || (await next.isDisabled())) break;

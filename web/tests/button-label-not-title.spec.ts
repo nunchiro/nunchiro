@@ -23,14 +23,14 @@ async function walk(app: Page) {
   expect(ids).toEqual(expect.arrayContaining([...BUILTIN_PAGES, 'extensions']));
   for (const id of ids) {
     await goPage(nav.page(), id);
-    await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toBeVisible();
+    await expect(app.locator('.settings .phd h1')).toBeVisible();
     await app.waitForTimeout(400); // the page's core reads settle (machine details, probes)
     await app.evaluate(() => document.querySelectorAll('.sbody details').forEach((d) => ((d as HTMLDetailsElement).open = true)));
     // Every closed add form and fold, as settings-why.spec.ts walkBare does; a button inside a form shows only once it is open.
     // Each is clicked once, also one a click revealed: the page's own actions sit in its fold and open forms with closed
     // controls of their own, so a count taken at the start ran out before the cards below. The limit is a stop for a page
     // that draws new controls without end.
-    const closed = app.locator('.sbody [aria-expanded="false"]:not(.sfoldhd):not([data-walked])');
+    const closed = app.locator('.sbody [aria-expanded="false"]:not([data-walked])');
     for (let clicks = 0; clicks < 100 && (await closed.count()) > 0; clicks++) {
       const next = (await closed.first().elementHandle())!;
       await next.evaluate((e) => e.setAttribute('data-walked', ''));

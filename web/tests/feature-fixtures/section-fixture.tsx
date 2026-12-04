@@ -12,9 +12,9 @@ if ((window as { __NUNCHIRO_SECTION_FIXTURE__?: boolean }).__NUNCHIRO_SECTION_FI
   const NAME = defineSetting('fixture.name', 'none', (v) => (typeof v === 'string' && v.length <= 40 ? v : undefined));
 
   // Registered out of order on purpose: the nav sorts by `order` inside the group, after the built-in Git page.
-  registerSettingsPage({ id: 'fixture-late', title: 'Fixture late', group: 'git', order: 5, render: () => <p>Late page body</p> });
-  registerSettingsPage({ id: 'fixture-early', title: 'Fixture early', group: 'git', order: 2, render: () => <p>Early page body</p> });
-  registerSettingsPage({ id: 'fixture-remote', title: 'Fixture remote', group: 'remote', order: 1, render: () => <p>Remote page body</p> });
+  registerSettingsPage({ id: 'fixture-late', title: 'Fixture late', group: 'code', order: 5, render: () => <p>Late page body</p> });
+  registerSettingsPage({ id: 'fixture-early', title: 'Fixture early', group: 'code', order: 2, render: () => <p>Early page body</p> });
+  registerSettingsPage({ id: 'fixture-remote', title: 'Fixture remote', group: 'connections', order: 1, render: () => <p>Remote page body</p> });
 
   const Section = () => {
     const [count, setCount] = useFeatureSetting(COUNT);

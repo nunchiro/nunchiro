@@ -170,6 +170,7 @@ test.describe('first run', () => {
     const primary = await token(app, '--primary');
     const w = await warm(app, primary, true);
     expect(w, w.join(' | ')).toHaveLength(1);
-    expect(await app.locator(`${SETTINGS} .btn.p`).evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(primary);
+    // A retrying read: the first screen redraws its button as its checks answer, and a one-time read of a replaced element is ''.
+    await expect(app.locator(`${SETTINGS} .btn.p`)).toHaveCSS('background-color', primary);
   });
 });

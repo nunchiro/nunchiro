@@ -67,9 +67,13 @@ export function UpdateMark({ t, core, tool, path, inline }: { t: T; core: CoreCl
       setError,
     ).finally(() => setBusy(false));
   };
+  // A row at the bottom edge of the Settings scroller opens its popover out of view: the click would seem to do nothing.
+  const reveal = () => {
+    if (pop.current?.open) pop.current.querySelector('.acct-menu')?.scrollIntoView({ block: 'nearest' });
+  };
   const mark = !row?.newer || row.run ? null : row.command ? (
     // The row toggles on any click that is not a button, and a portal still bubbles to it.
-    <details ref={pop} className="acct-more upd-pop" onClick={(e) => e.stopPropagation()}>
+    <details ref={pop} className="acct-more upd-pop" onClick={(e) => e.stopPropagation()} onToggle={reveal}>
       <summary className="upd">{label}</summary>
       <div className="acct-menu">
         <button type="button" className="acct-link" disabled={busy} onClick={() => update(row.tool)}>

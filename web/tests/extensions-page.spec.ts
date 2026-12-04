@@ -43,7 +43,7 @@ async function stub(app: Page, over: Record<string, unknown> = {}, seen: { op: s
   });
 }
 
-/** The visible route: the Settings button, then the nav item (two clicks). */
+/** The visible route: the Settings button, the page's section in the rail, then its fold. */
 async function openExtensions(app: Page) {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   await goPage(app, 'Skills & hooks');
@@ -51,13 +51,14 @@ async function openExtensions(app: Page) {
 }
 const widgets = (app: Page) => app.locator('section[data-section="widgets"]');
 
-test('extensions_page_in_agents_group_within_two_clicks: the page sits in the agents group and shows skills and read-only MCP', async ({ app }) => {
+test('extensions_page_in_accounts_and_models: the page is a fold under Accounts & Models and shows skills and read-only MCP', async ({ app }) => {
   await stub(app);
   await openWindow(app);
   await openExtensions(app);
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
-  // The page's button sits in the agents group, after Providers, Usage and Schedules (scene c).
-  await expect(nav.locator('[data-group="agents"] button[data-page]')).toHaveText(['Providers', 'Usage', 'Team', 'Assistants', 'Notes', 'Skills & hooks', 'Plugins']); // Plugins: #86; Team: ticket 970; Assistants: Home assistants; Notes: ticket 990 (21ef73729); Schedules left for its widget: ticket 993
+  // The five-section rail: the page is one fold of Accounts & Models, after Providers and Usage.
+  await expect(nav.locator('button[data-section="accounts"]')).toHaveAttribute('aria-current', 'page');
+  await expect(app.locator('.settings .sfoldhd .sfoldtt')).toHaveText(['Providers', 'Usage', 'Skills & hooks', 'Team', 'Plugins']);
   // Ticket 391: the shipped skill sits in the Nunchiro defaults card, on; Skills and hooks lists custom folders only, off by default.
   const base = app.getByRole('region', { name: 'Nunchiro defaults' });
   await expect(base.getByRole('switch', { name: 'Nunchiro skill' })).toBeChecked();

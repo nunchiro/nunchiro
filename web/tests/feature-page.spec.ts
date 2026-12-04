@@ -12,7 +12,7 @@ test('new_page_one_file: Settings, then the fixture page shows its body', async 
   await app.addInitScript(() => ((window as { __NUNCHIRO_FEATURE_FIXTURE__?: boolean }).__NUNCHIRO_FEATURE_FIXTURE__ = true));
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click(); // click 1
-  await goPage(app, 'Fixture page'); // click 2
+  await goPage(app, 'fixture'); // click 2: its fold in General, the section Settings opens on
   await expect(app.getByRole('heading', { name: 'Fixture page', level: 2 })).toBeVisible();
   await expect(app.getByText('Registered from one file.')).toBeVisible();
 });
@@ -25,6 +25,7 @@ test('palette_sees_late_page: a page registered after start shows its field in t
   const palette = app.getByRole('dialog', { name: 'Command palette' });
   await expect(palette.locator('[data-command="settings.late-fixture.lateField"]')).toHaveCount(0);
   await app.keyboard.press('Escape');
+  await app.waitForFunction(() => (window as { __lateFixtureListens?: boolean }).__lateFixtureListens); // a signal sent before is lost
   await app.evaluate(() => window.dispatchEvent(new Event('nunchiro-fixture-late')));
   await app.keyboard.press('Meta+KeyK');
   await expect(palette.locator('[data-command="settings.late-fixture.lateField"]')).toHaveCount(1);

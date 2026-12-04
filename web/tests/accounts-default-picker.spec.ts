@@ -309,6 +309,9 @@ test('tree_plus_with_an_acp_or_terminal_default_starts_that_agent', async ({ app
   await expect.poll(() => starts(sent).filter((s) => s.session.kind === 'acp').length).toBe(1);
   expect(starts(sent).find((s) => s.session.kind === 'acp')!.session).toMatchObject({ project: demo, args: ['acme'], model: 'smart', effort: 'low' });
   await expect(app.locator('.newtab')).toHaveCount(0);
+  // The started session's tab closes any open modal when it arrives (the first acme session is acp()'s): wait for it, or
+  // a slow start shuts the Settings opened next.
+  await expect(app.locator('[role="tab"][aria-selected="true"]')).toHaveText('New acme session 2');
   // A terminal default starts a terminal, not a start the core refuses.
   await providers(app);
   await opt(app, 'provider', 'Plain shell').click();

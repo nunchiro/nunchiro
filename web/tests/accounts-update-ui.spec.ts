@@ -120,13 +120,16 @@ test('npm_command: the last row\'s popover is not cut off by the card, and an np
   await gemini.locator('.upd').click();
   const copy = gemini.getByRole('button', { name: 'Copy command' });
   await expect(copy).toBeVisible();
-  // Before the click: Playwright's own scroll would reach inside a clipped card, which a person cannot do.
-  expect(
-    await copy.evaluate((el) => {
-      const box = el.getBoundingClientRect();
-      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === el;
-    }),
-  ).toBe(true);
+  // Before the click: Playwright's own scroll would reach inside a clipped card, which a person cannot do. Polled: the
+  // popover scrolls into view on its toggle event, a moment after it opens.
+  await expect
+    .poll(() =>
+      copy.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === el;
+      }),
+    )
+    .toBe(true);
   await copy.click();
   expect(await clip(app)).toEqual(['npm install -g @google/gemini-cli@latest']);
 });
@@ -211,10 +214,8 @@ test('update_ui_screen: the popover and the header in Korean (REPORT capture)', 
   await expect(row(app, 'claude').locator('.upd-run')).toBeVisible({ timeout: POLLED });
   await app.evaluate(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language: 'ko' })));
   await app.reload();
-  await expect(async () => {
-    await app.keyboard.press('Meta+Comma');
-    await goPage(app, 'providers');
-  }).toPass();
+  // The reload keeps Settings open. No Meta+Comma here: the chord toggles, so it would close the window it waits for.
+  await goPage(app, 'providers');
   const header = app.locator('#s-accounts .prv-head').getByRole('button', { name: /^모두 업데이트/ }); // settings kit: on the Your agents heading
   await expect(header).toHaveText('모두 업데이트 (2)', { timeout: POLLED });
   const codex = row(app, 'codex');

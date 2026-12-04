@@ -12,3 +12,5 @@ window.addEventListener('nunchiro-fixture-late', () => {
     render: () => <input data-setting="lateField" aria-label="Late field" />,
   });
 });
+// The fixtures load on their own after the window draws: the spec waits for this before it sends the signal.
+(window as { __lateFixtureListens?: boolean }).__lateFixtureListens = true;

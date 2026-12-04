@@ -33,7 +33,7 @@ const warm = (app: Page, primary: string, inSettings: boolean) =>
       for (const e of document.querySelectorAll<HTMLElement>('button, a, [role="button"]')) {
         const r = e.getBoundingClientRect();
         if (!r.width || !r.height || getComputedStyle(e).visibility === 'hidden' || !!e.closest(sel) !== inside) continue;
-        if (getComputedStyle(e).backgroundColor === p || e.matches('.btn.p')) out.push(`${e.className}: ${(e.textContent ?? '').trim().slice(0, 40)}`);
+        if (getComputedStyle(e).backgroundColor === p || (!inside && e.matches('.btn.p'))) out.push(`${e.className}: ${(e.textContent ?? '').trim().slice(0, 40)}`);
       }
       return out;
     },
@@ -53,36 +53,47 @@ async function seedSession(app: Page, core: Core) {
   await openWindow(app);
 }
 
-test('button_kinds: primary is the warm fill, secondary the soft --tint-2 fill, 28 high (small 24), radius 7', async ({ app, core }) => {
+test('button_kinds: main window primary is warm fill, Settings primary is neutral ink, secondary is --tint-2, 28 high (small 24), radius 7', async ({ app, core }) => {
   await seedSession(app, core);
   await openSettings(app);
   await goPage(app, 'keys');
-  const [primary, onPrimary, tint2] = [await token(app, '--primary'), await token(app, '--on-primary'), await token(app, '--tint-2')];
+  const [primary, onPrimary, controlBg, controlText, tint2] = [
+    await token(app, '--primary'),
+    await token(app, '--on-primary'),
+    await token(app, '--control-bg'),
+    await token(app, '--control-text'),
+    await token(app, '--tint-2'),
+  ];
   // A secondary: the page header's Reset all to defaults.
-  const second = app.locator('.settings[role="region"] .sfoldtop .btn').first();
+  const second = app.locator('.settings[role="region"] .sfoldtop .btn, .settings[role="region"] .stopbar .btn').first();
   await expect(second).toBeVisible();
   expect(await css(second, 'height', 'border-top-left-radius', 'background-color', 'border-top-width', 'padding-left')).toEqual({ height: '28px', 'border-top-left-radius': '7px', 'background-color': tint2, 'border-top-width': '0px', 'padding-left': '12px' });
-  const p = await app.evaluate(() => {
-    const b = document.createElement('button');
-    b.className = 'btn p';
-    b.textContent = 'Go';
-    document.querySelector('.settings[role="region"]')!.append(b);
-    const s = getComputedStyle(b);
-    const q = document.createElement('button');
-    q.className = 'btn q';
-    q.textContent = 'Later';
-    b.after(q);
-    const sm = document.createElement('button');
-    sm.className = 'btn sm';
-    sm.textContent = 'Small';
-    q.after(sm);
-    const out = { bg: s.backgroundColor, fg: s.color, h: s.height, r: s.borderTopLeftRadius, qbg: getComputedStyle(q).backgroundColor, smh: getComputedStyle(sm).height };
-    b.remove();
-    q.remove();
-    sm.remove();
-    return out;
-  });
-  expect(p).toEqual({ bg: primary, fg: onPrimary, h: '28px', r: '7px', qbg: 'rgba(0, 0, 0, 0)', smh: '24px' });
+  const probeBtn = (sel: string) =>
+    app.evaluate((s) => {
+      const host = document.querySelector(s)!;
+      const b = document.createElement('button');
+      b.className = 'btn p';
+      b.textContent = 'Go';
+      host.append(b);
+      const st = getComputedStyle(b);
+      const q = document.createElement('button');
+      q.className = 'btn q';
+      q.textContent = 'Later';
+      b.after(q);
+      const sm = document.createElement('button');
+      sm.className = 'btn sm';
+      sm.textContent = 'Small';
+      q.after(sm);
+      const out = { bg: st.backgroundColor, fg: st.color, h: st.height, r: st.borderTopLeftRadius, qbg: getComputedStyle(q).backgroundColor, smh: getComputedStyle(sm).height };
+      b.remove();
+      q.remove();
+      sm.remove();
+      return out;
+    }, sel);
+  // Main window: warm primary.
+  expect(await probeBtn('body')).toEqual({ bg: primary, fg: onPrimary, h: '28px', r: '7px', qbg: 'rgba(0, 0, 0, 0)', smh: '24px' });
+  // Settings: neutral ink primary (v0.4 quiet-chrome contract).
+  expect(await probeBtn('.settings[role="region"]')).toEqual({ bg: controlBg, fg: controlText, h: '28px', r: '7px', qbg: 'rgba(0, 0, 0, 0)', smh: '24px' });
 });
 
 test('button_sizes_everywhere: every visible button on every Settings page is 24 or 28 high with radius 7', async ({ app, core }) => {
@@ -98,17 +109,19 @@ test('button_sizes_everywhere: every visible button on every Settings page is 24
   expect(bad).toEqual([]);
 });
 
-test('one_focus_ring: one token, the 2 px --accent ring, on a button and a field, in the window and in Settings', async ({ app, core }) => {
+test('one_focus_ring: 2 px --accent in the window, neutral ink --control-bg in Settings, no var(--ring-focus) reads', async ({ app, core }) => {
   await seedSession(app, core);
   await openSettings(app);
   const accent = await token(app, '--accent');
+  const controlBg = await token(app, '--control-bg');
   // The second focus token has no use left: no stylesheet reads it (its alias stays in the token files only).
   const uses = fs
     .readdirSync(SRC, { recursive: true, encoding: 'utf8' })
     .filter((f) => /\.(css|tsx?)$/.test(f) && !/tokens\.css$|derive\.ts$/.test(f))
     .filter((f) => fs.readFileSync(path.join(SRC, f), 'utf8').includes('var(--ring-focus)'));
   expect(uses).toEqual([]);
-  expect(await token(app, '--focus-ring', '.settings[role="region"]')).toBe(accent);
+  expect(await token(app, '--focus-ring', 'body')).toBe(accent);
+  expect(await token(app, '--focus-ring', '.settings[role="region"]')).toBe(controlBg);
   await goPage(app, 'keys');
   const b = app.locator('.settings[role="region"] .btn:not(:disabled)').first();
   // Keyboard focus (:focus-visible): a key press after focus, as contrast.spec's keyFocus.
@@ -120,10 +133,10 @@ test('one_focus_ring: one token, the 2 px --accent ring, on a button and a field
     await b.focus();
   }
   expect(await b.evaluate((e) => e.matches(':focus-visible'))).toBe(true);
-  expect(await css(b, 'outline-style', 'outline-width', 'outline-color', 'outline-offset')).toEqual({ 'outline-style': 'solid', 'outline-width': '2px', 'outline-color': accent, 'outline-offset': '2px' });
+  expect(await css(b, 'outline-style', 'outline-width', 'outline-color', 'outline-offset')).toEqual({ 'outline-style': 'solid', 'outline-width': '2px', 'outline-color': controlBg, 'outline-offset': '2px' });
   const f = app.locator('.settings[role="region"] > nav input').first();
   await f.focus();
-  expect(await css(f, 'outline-style', 'outline-width', 'outline-color', 'height', 'border-top-left-radius')).toEqual({ 'outline-style': 'solid', 'outline-width': '2px', 'outline-color': accent, height: '28px', 'border-top-left-radius': '7px' });
+  expect(await css(f, 'outline-style', 'outline-width', 'outline-color', 'height', 'border-top-left-radius')).toEqual({ 'outline-style': 'solid', 'outline-width': '2px', 'outline-color': controlBg, height: '28px', 'border-top-left-radius': '7px' });
 });
 
 test('checked_is_ink: a switch that is on and a checked segment are ink, not blue', async ({ app, core }) => {
@@ -144,33 +157,33 @@ test('checked_is_ink: a switch that is on and a checked segment are ink, not blu
   if (await seg.count()) expect(await css(seg, 'height', 'border-top-left-radius')).toEqual({ height: '28px', 'border-top-left-radius': '9px' });
 });
 
-test('one_warm_primary_per_view: the window and every Settings page show at most one warm button', async ({ app, core }) => {
+test('one_warm_primary_per_view: main window has at most one warm button; Settings has zero warm buttons', async ({ app, core }) => {
   await seedSession(app, core);
   const primary = await token(app, '--primary');
   const inWindow = await warm(app, primary, false);
   expect(inWindow.length, `window: ${inWindow.join(' | ')}`).toBeLessThanOrEqual(1);
   await openSettings(app);
   const pages = await allPageIds(app);
-  const many: string[] = [];
+  const bad: string[] = [];
   for (const page of pages) {
     await goPage(app, page);
     await app.waitForTimeout(150);
     const w = await warm(app, primary, true);
-    if (w.length > 1) many.push(`${page}: ${w.join(' | ')}`);
+    if (w.length > 0) bad.push(`${page}: ${w.join(' | ')}`);
   }
-  expect(many).toEqual([]);
+  expect(bad).toEqual([]);
 });
 
 test.describe('first run', () => {
   test.use({ firstRun: true });
-  test('one_warm_primary_onboarding: the first screen has one warm button', async ({ app }) => {
+  test('one_warm_primary_onboarding: Settings onboarding primary uses neutral ink, never warm ember', async ({ app }) => {
     await app.goto('/');
     await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
     await expect(app.locator('.ob-step').first()).toBeVisible();
-    const primary = await token(app, '--primary');
+    const [primary, controlBg] = [await token(app, '--primary'), await token(app, '--control-bg')];
     const w = await warm(app, primary, true);
-    expect(w, w.join(' | ')).toHaveLength(1);
+    expect(w, w.join(' | ')).toEqual([]);
     // A retrying read: the first screen redraws its button as its checks answer, and a one-time read of a replaced element is ''.
-    await expect(app.locator(`${SETTINGS} .btn.p`)).toHaveCSS('background-color', primary);
+    await expect(app.locator(`${SETTINGS} .btn.p`)).toHaveCSS('background-color', controlBg);
   });
 });

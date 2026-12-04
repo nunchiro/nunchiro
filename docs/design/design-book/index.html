@@ -518,14 +518,14 @@ body.still *, body.still *::before, body.still *::after { animation-play-state: 
   <b>Surfaces</b>
   <a href="#tabs">Tabs</a><a href="#tree">Tree rows</a><a href="#badges">Badges, counts, chips</a><a href="#cards">Cards</a><a href="#code">Diff, code, terminal</a>
   <a href="#floating">Menus, tooltips, popovers</a><a href="#dialogs">Dialogs and sheets</a><a href="#notes">Toasts and notes</a><a href="#status">Status bar and gauges</a>
-  <a href="#states">Empty, loading, errors</a><a href="#faces">Bot faces</a><a href="#scroll">Scrollbars, focus, density</a>
+  <a href="#states">Empty, loading, errors</a><a href="#faces">Bot faces</a><a href="#scroll">Scrollbars, focus, density</a><a href="#settings-chrome">Settings quiet chrome</a>
   <b>Rules</b>
   <a href="#writing">Writing</a><a href="#a11y">Accessibility</a><a href="#contrast">Contrast check</a>
 </nav>
 
 <main>
 <header class="top" id="start">
-  <span class="eyebrow">Nunchiro · design book · v0.3 draft</span>
+  <span class="eyebrow">Nunchiro · design book · v0.4 draft</span>
   <h1>The quiet room, built to measure</h1>
   <p class="lede">Every part a builder needs, drawn in four themes with its exact values. Shape, type, spacing, motion and state signals are fixed rules; colour comes from the theme. Concept 4, the recommended blend: 눈치 is the idea, the precision instrument decides how numbers are shown, Liquid Glass stays on the outer chrome.</p>
   <p class="small">Each part is drawn four times: Nunchiro light and dark (the default theme, hand-set) and Catppuccin Latte and Mocha (the two catalog themes in the bundle, coloured by the derive rule). Builders: read <a href="README.md">README.md</a> first, copy values from here, import <a href="tokens.css">tokens.css</a>; the move order is in <a href="migration.md">migration.md</a>. The hover, pressed and focus states are drawn still so you can read them.</p>
@@ -1001,6 +1001,22 @@ pnpm test -- login</div><div class="n-menu glass" style="width:200px;margin-left
       <div style="grid-column:1/4"><span class="n">8</span>Status bar</div>
     </div>
   </div>
+</section>
+
+<!-- ================= SETTINGS QUIET CHROME ================= -->
+<section class="sec" id="settings-chrome">
+  <div class="sh"><span class="eyebrow">Surfaces</span><h2>Settings quiet chrome</h2>
+  <p class="rule">Settings configures the app rather than signalling live session state. Inside <code>.settings[role='region']</code>, primary buttons and focus rings resolve to neutral ink (<code>--control-bg</code> / <code>--control-text</code>); warm ember and tide-blue stay in the main window.</p></div>
+  <div class="vals"><table>
+    <thead><tr><th>Part</th><th>Values</th></tr></thead>
+    <tbody>
+    <tr><td>Colour scope</td><td class="v">--accent, --focus-ring, --ring-focus, --primary -&gt; --control-bg (--text) · --on-primary -&gt; --control-text (--panel) · hover 90%, press 82%</td></tr>
+    <tr><td>Allowed states</td><td class="v">Neutral (--muted on --tint-1) · Off (hollow --faint) · Error (--light-bad / --error) · Running (--light-run only on [data-running]) · Warn only on Usage pace meters, low cache, Full access caution</td></tr>
+    <tr><td>Shell &amp; rail</td><td class="v">no modal head · 48 px top bar (breadcrumb + ActionsSlot + 28×28 Close) · 248 px grouped 1-click rail · 28 px rows, 26 px sentence-case group labels · RAIL_MAX = 22 (zero overflow at 1440×900)</td></tr>
+    <tr><td>Column &amp; Scope Bar</td><td class="v">760 px reading column (920 px right-expanded on Usage &amp; Providers; fixed left axis) · 40 px sticky Scope Bar on scoped pages (Providers, Team, Projects)</td></tr>
+    <tr><td>Cards &amp; tables</td><td class="v">--panel fill, var(--ring-line) edge, radius 10 (--r-10) · normal-flow flex .sec-head/.sec-act · shared .stable table primitive · unbanded vertical radio lists</td></tr>
+    <tr><td>Providers &amp; Usage</td><td class="v">Providers 264 px list + 1fr detail split card · Usage 1fr 2fr container grid, semantic &lt;table&gt; Daily/Hours grids, fixed-column breakdown tables</td></tr>
+    </tbody></table></div>
 </section>
 
 <!-- ================= WRITING ================= -->
@@ -1494,6 +1510,7 @@ function pairs(t) {
   const wash = over(t.youGlow, 0.14, t.page);
   const gc = on(t.glassChrome, t.page), gf = on(t.glassFloat, t.panel), gfr = on(t.glassFloat, t.raised);
   const hov = mix(t.primary, t.text, 0.1), prs = mix(t.primary, t.text, 0.18);
+  const sHov = mix(t.text, t.panel, 0.1), sPrs = mix(t.text, t.panel, 0.18);
   const P = [];
   const add = (label, fg, bgs, min) => bgs.forEach(([n, bg]) => P.push({ label: `${label} on ${n}`, fg, bg, min, r: cr(fg, bg) }));
   const S = [['page', t.page], ['panel', t.panel], ['raised', t.raised], ['selected row', sel]];
@@ -1505,11 +1522,13 @@ function pairs(t) {
   add('failed words', t.badText, [...S, ['chrome glass', gc], ['float glass', gf]], 4.5);
   add('near-limit figure', t.warnText, [['page', t.page], ['raised', t.raised], ['chrome glass', gc], ['float glass', gf]], 4.5);
   add('primary label', t.onPrimary, [['primary', t.primary], ['primary hover', hov], ['primary pressed', prs]], 4.5);
+  add('settings primary label', t.panel, [['settings primary', t.text], ['settings primary hover', sHov], ['settings primary pressed', sPrs]], 4.5);
   add('code text', t.code, [['panel', t.panel], ['raised', t.raised]], 4.5);
   add('keyword', t.kw, [['raised', t.raised], ['added line', t.addBg], ['removed line', t.delBg]], 4.5);
   add('string', t.str, [['raised', t.raised], ['added line', t.addBg], ['removed line', t.delBg]], 4.5);
   add('line number', t.muted, [['raised', t.raised], ['added line', t.addBg], ['removed line', t.delBg]], 4.5);
   add('focus ring', t.accent, [...S, ['chrome glass', gc]], 3);
+  add('settings focus ring', t.text, [...S], 3);
   add('working dot', t.run, [...S, ['chrome glass', gc]], 3);
   add('needs-you dot', t.you, [...B3, ['needs-you wash', wash], ['chrome glass', gc]], 3);
   add('failed dot', t.bad, [...S, ['chrome glass', gc]], 3);

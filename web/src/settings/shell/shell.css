@@ -16,6 +16,18 @@
      radio dot, primary action) is the ink control colour and every focus ring the neutral ring, so no control reads as
      blue = working or orange = your turn. Data that means working keeps --run / --light-run by name. */
   --accent: var(--control-bg);
+  /* :root resolves var(--accent) to tide blue where these are declared (tokens.css, book-tokens.css),
+     and descendants inherit that resolved value. Redeclare here so Settings focus rings stay neutral ink. */
+  --focus-ring: var(--accent);
+  --ring-focus: var(--accent);
+  --focus: var(--focus-ring);
+  --split-ring: inset 0 0 0 var(--focus-width) var(--focus-ring);
+  /* The one primary button of a Settings page is neutral ink. Ember is "needs you" and is never used
+     in Settings. Redeclare hover/press/foreground so .btn.p never flashes ember or loses contrast. */
+  --primary: var(--control-bg);
+  --primary-hover: color-mix(in srgb, var(--control-bg) 90%, var(--control-text));
+  --primary-press: color-mix(in srgb, var(--control-bg) 82%, var(--control-text));
+  --on-primary: var(--control-text);
   accent-color: var(--accent); /* the root's accent-color is resolved there (blue); native checks here take the ink */
   background: var(--page);
   color: var(--text);

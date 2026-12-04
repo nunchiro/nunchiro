@@ -599,6 +599,114 @@ impl Sessions {
         }
         h.finish()
     }
+    /// Handles a session hook event and observes any resulting state transition right away so back-to-back
+    /// UserPromptSubmit and Stop hooks between ticks still advance schedule outcomes and the event stream.
+    pub(super) fn handle_hook(
+        &mut self,
+        id: String,
+        event: String,
+        payload: serde_json::Value,
+    ) -> Response {
+        let entry = self.entry(&id)?;
+        if !entry.agent_live() {
+            return Err("hook session is not running".into());
+        }
+        // A transcript may exist now (ticket 501); a new prompt ends what an earlier Esc armed.
+        entry.observer.hooked(&event, &payload);
+        if let (Some(event_id), Some(created)) = (
+            payload["nunchiro_event_id"].as_str(),
+            payload["nunchiro_created"].as_u64(),
+        ) {
+            self.queue.replay(&queue::journal::Event {
+                version: 1,
+                event_id: event_id.into(),
+                session_id: id.clone(),
+                event: event.clone(),
+                payload: payload.clone(),
+                created,
+            })?;
+        } else {
+            self.queue
+                .observe(&id, &event, &payload, "hook", queue::now_ms())?;
+        }
+        // Look 11-17 v3 P1: hooks run only after the startup questions; the start is over.
+        // Look 11-17 v8 N1: not SessionStart. Claude 2.1.327 fires it before it draws its input box (and, on a
+        // slow start, before it reads keys at all): the window sent its held first message at that moment.
+        if event != "SessionStart" {
+            let entry = self.entry(&id)?;
+            (entry.observer.before_box, entry.observer.unlisted) = (false, false);
+            if !entry.observer.screen.started() {
+                entry.observer.screen.mark_started(); // start dialogs make no card from here
+                self.unsaved // saved by the tick, so a core restart keeps it
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        // Peer item 2 (ticket 991): an unnamed agent session takes its title from its first prompt; a name the
+        // user gave (any label) is never replaced.
+        if event == "UserPromptSubmit"
+            && payload["agent_id"].as_str().is_none_or(str::is_empty)
+            && let Some(title) = payload["prompt"].as_str().and_then(auto_title)
+        {
+            let entry = self.entry(&id)?;
+            if entry.meta.label.is_empty()
+                && !entry.meta.side_chat
+                && entry.meta.kind != AgentKind::Shell
+            {
+                entry.meta.label = title;
+                entry.meta.auto_label = true; // ticket 1017
+                self.title_names_branch(&id);
+                self.save()?;
+            }
+        }
+        if event == "SessionStart" {
+            let entry = self.entry(&id)?;
+            if !entry.agent_live() {
+                return Err("hook session is not running".into());
+            }
+            if let Some(agent_id) = payload
+                .get("session_id")
+                .or_else(|| payload.get("thread_id"))
+                .and_then(|v| v.as_str())
+            {
+                if !store::valid_id(agent_id) {
+                    return Err("invalid agent session id".into());
+                }
+                if entry.meta.kind == AgentKind::Claude
+                    && entry.meta.agent_session_id.as_deref() != Some(agent_id)
+                {
+                    return Err("Claude session id changed".into());
+                }
+                entry.meta.agent_session_id = Some(agent_id.into());
+                entry.observer.identify();
+                self.save()?;
+            }
+        }
+        if payload["agent_id"].as_str().is_none_or(str::is_empty)
+            && let Some(path) = payload["transcript_path"].as_str()
+        {
+            let entry = self.entry(&id)?;
+            entry.observer.transcript = Some(waiting::transcript::validate_path(
+                &entry.meta,
+                Path::new(path),
+            )?);
+        }
+        self.outbox_sent(&id, &event, &payload);
+        self.note_outside(&id, &event, &payload)?;
+        if !self.stopped() {
+            self.observe_events();
+        }
+        // Ticket 571: unread room messages reach a long Claude turn as one context line; a subagent's tool
+        // call (non-empty `agent_id`) neither gets it nor uses up the batch.
+        match (event == "PostToolUse" && payload["agent_id"].as_str().is_none_or(str::is_empty))
+            .then(|| self.room_context(&id))
+            .flatten()
+        {
+            Some(decision) => Ok(Reply::HookDecision {
+                decision: Some(decision),
+            }),
+            None => Ok(Reply::Ack),
+        }
+    }
 }
 /// S9: how often the board is observed while no row it reads moves and no board file changed. r3: 1 s, not 100 ms: what
 /// else moves its decisions is an integration source's read, which comes at most every 30 s (`INTERVAL_FLOOR_SECS`).

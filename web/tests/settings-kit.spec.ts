@@ -107,3 +107,48 @@ test('settings_kit_retry_after_failed_read: plain words, no endless reading line
   await expect(app.getByRole('alert')).toHaveCount(0);
   await expect(app.locator('[data-setting="orchEnabled"]')).toBeVisible();
 });
+
+test('settings_kit_card_and_normal_flow_header: .scard uses 10px radius + hairline edge and .sec-act never overlaps a long title (S-20)', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await page(app, 'Terminal');
+  const sec = app.locator('section[aria-labelledby="h-term-look"]');
+  const card = sec.locator(':scope > .scard');
+  await expect(card).toBeVisible();
+
+  // §4.4: every Settings card uses --r-10 (10px) and box-shadow: var(--ring-line) (not none).
+  const cardStyle = await card.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { radius: s.borderTopLeftRadius, shadow: s.boxShadow };
+  });
+  expect(cardStyle.radius).toBe('10px');
+  expect(cardStyle.shadow).not.toBe('none');
+
+  // Trigger SecReset inside .sec-act, then replace h2 with a long Korean title and verify S-20 normal flex flow.
+  await sec.locator('details > summary').click();
+  await app.locator('[data-row="termPadLeft"] input[type="number"]').fill('12');
+  const act = sec.locator(':scope > .sec-act');
+  await expect(act.getByRole('button', { name: 'Reset Appearance to defaults' })).toBeVisible();
+
+  const layout = await sec.evaluate((el) => {
+    const h2 = el.querySelector<HTMLElement>(':scope > h2')!;
+    const a = el.querySelector<HTMLElement>(':scope > .sec-act')!;
+    h2.textContent = '매우 긴 한국어 섹션 제목이 오른쪽 초기화 액션 버튼과 겹치지 않고 자연스럽게 줄바꿈되는지 확인하는 테스트용 제목입니다';
+    const sr = el.getBoundingClientRect();
+    const hr = h2.getBoundingClientRect();
+    const ar = a.getBoundingClientRect();
+    const overlaps = !(hr.right <= ar.left + 1 || ar.right <= hr.left + 1 || hr.bottom <= ar.top + 1 || ar.bottom <= hr.top + 1);
+    return {
+      secDisplay: getComputedStyle(el).display,
+      actPos: getComputedStyle(a).position,
+      overlaps,
+      h2Fits: hr.right <= sr.right + 1,
+      actFits: ar.right <= sr.right + 1,
+    };
+  });
+  expect(layout.secDisplay).toBe('flex');
+  expect(layout.actPos).toBe('static');
+  expect(layout.overlaps).toBe(false);
+  expect(layout.h2Fits).toBe(true);
+  expect(layout.actFits).toBe(true);
+});

@@ -14,7 +14,29 @@ import type { Key } from '../../i18n';
 type T = (key: Key, args?: Record<string, string | number>) => string;
 
 /** A titled card. `id` names the title for the section's label; a section without a title is labelled by `label`. */
-export function Sec({ id, title, lede, right, action, label, className, children }: { id?: string; title?: ReactNode; lede?: ReactNode; right?: ReactNode; action?: ReactNode; label?: string; className?: string; children: ReactNode }) {
+export function Sec({
+  id,
+  title,
+  lede,
+  help,
+  scopeTag,
+  right,
+  action,
+  label,
+  className,
+  children,
+}: {
+  id?: string;
+  title?: ReactNode;
+  lede?: ReactNode;
+  help?: ReactNode;
+  scopeTag?: string;
+  right?: ReactNode;
+  action?: ReactNode;
+  label?: string;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
     <section className={`ssec${className ? ` ${className}` : ''}`} {...(title && id ? { 'aria-labelledby': id } : label ? { 'aria-label': label } : {})}>
       {title && (
@@ -23,9 +45,13 @@ export function Sec({ id, title, lede, right, action, label, className, children
           {right && <span className="sr-right">{right}</span>}
         </h2>
       )}
+      {scopeTag && <span className="sec-scope">{scopeTag}</span>}
       {action && <div className="sec-act">{action}</div>}
       {lede && <p className="lede">{lede}</p>}
-      <div className="scard">{children}</div>
+      <div className="scard">
+        {help && <div className="scard-help">{help}</div>}
+        {children}
+      </div>
     </section>
   );
 }
@@ -176,7 +202,7 @@ export function Seg<V extends string>({ name, value, options, onChange, label, s
   );
 }
 
-/** Choices with a sentence each, as cards (final.html `radios`); `cols` lays them side by side. */
+/** Choices with a sentence each, stacked vertically as plain radio rows (Section 4.5); `cols` is retained for callers and stacks vertically too. */
 export function RadioCards<V extends string>({ name, value, options, onChange, labelledBy, cols, setting, ariaLabels }: { name: string; value: V; options: [V, string, string][]; onChange: (v: V) => void; labelledBy?: string; cols?: boolean; setting?: string; ariaLabels?: Partial<Record<V, string>> }) {
   return (
     <div className={`sradios${cols ? ' cols' : ''}`} role="radiogroup" aria-labelledby={labelledBy}>
@@ -192,6 +218,7 @@ export function RadioCards<V extends string>({ name, value, options, onChange, l
     </div>
   );
 }
+export const RadioList = RadioCards;
 
 /** A native select drawn as the draft's (final.html `sel`): the system menu, the draft's box and chevron. */
 export function Select({ value, onChange, label, setting, describedBy, disabled, autoFocus, children }: { value: string; onChange: (v: string) => void; label: string; setting?: string; describedBy?: string; disabled?: boolean; autoFocus?: boolean; children: ReactNode }) {

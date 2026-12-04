@@ -61,7 +61,8 @@
   gap: 8px;
   padding: 16px;
   border-radius: var(--r-10);
-  background: var(--panel); /* ticket 1041 A: a card's surface step, no outline */
+  background: var(--panel);
+  box-shadow: var(--ring-line);
 }
 .settings .sbody > .sempty p {
   margin: 0;

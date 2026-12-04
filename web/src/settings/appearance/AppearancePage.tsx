@@ -303,6 +303,15 @@ function FontPicker({ t, fonts, current, pick, preview }: { t: T; fonts: Family[
     const clear = sample ? edge.right - sample.left + gap : 0;
     setShift(Math.max(0, Math.min(clear, edge.right - left - wide)));
   }, [open, query, fonts]);
+  // WebKit (the app's engine) does not scroll the page to the focused search box, so low in a small window the list ran
+  // past the window's edge. The settings scroller moves only by what is cut off.
+  useLayoutEffect(() => {
+    const pop = list.current?.parentElement;
+    const body = pop?.closest('.spage > .sbody');
+    if (!open || !pop || !body) return;
+    const over = pop.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
+    if (over > 0) body.scrollTop += over;
+  }, [open]);
   useEffect(() => {
     // Only the list scrolls: scrollIntoView would also move the page, and the preview sample with it.
     const row = open && document.getElementById(`term-font-o${at}`)?.getBoundingClientRect();

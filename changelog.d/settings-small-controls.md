@@ -1,0 +1,3 @@
+- Settings: choosing the section you are already in now returns to its top.
+- Settings: in a small window, the terminal font list now scrolls into view instead of running past the window's edge.
+- Settings > Providers and the first-run steps: provider names and the links under the default picker are easier to click.

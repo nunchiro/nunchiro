@@ -772,10 +772,10 @@
   border-radius: var(--r-8);
   background: var(--control-quiet-bg); /* ticket 1041 A (N160): a tint card, no outline */
 }
-.settings[role='region'] .src.on {
+.settings[role='region'] .src:has(input:checked) {
   background: var(--select-bg); /* the select step; the filled radio dot is the mark */
 }
-.settings[role='region'] .src.on small {
+.settings[role='region'] .src:has(input:checked) small {
   color: var(--select-text); /* muted read 4.44:1 on the select step in dark */
 }
 /* The radio itself is the book's (styles.css plain radio). */

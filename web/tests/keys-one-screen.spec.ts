@@ -11,9 +11,10 @@ test('keyboard_first_screen_is_frame_a: the frame’s title, search, chips, PREF
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   await goPage(app, 'Keyboard');
   await expect(app.locator('[data-keys-list]')).toBeVisible();
-  // Top of the page, no scrolling.
-  expect(await app.evaluate(() => document.querySelector('.sbody')!.scrollTop)).toBe(0);
+  // No scrolling by hand. Keyboard is one fold of General, so opening it may scroll the folds above it away, never its own
+  // header: no item, the header first, starts above the settings scroller.
   const view = app.viewportSize()!;
+  const body = (await app.locator('.settings .spage > .sbody').boundingBox())!;
   const first = [
     app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Keyboard' }), // needs 192 (ticket 250): the page title is the h1
     app.locator('.ksearch'),
@@ -24,7 +25,7 @@ test('keyboard_first_screen_is_frame_a: the frame’s title, search, chips, PREF
   ];
   for (const [i, el] of first.entries()) {
     const box = (await el.boundingBox())!;
-    expect(box.y, `first-screen item ${i}`).toBeGreaterThanOrEqual(0);
+    expect(Math.round(box.y), `first-screen item ${i}`).toBeGreaterThanOrEqual(Math.round(body.y));
     expect(box.y + box.height, `first-screen item ${i}`).toBeLessThanOrEqual(view.height);
   }
   // The list is not clipped sideways, and .sbody is the only scroller on the page.

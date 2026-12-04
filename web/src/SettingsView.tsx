@@ -217,16 +217,19 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   // or Space on its rail button) draws the ring there. A mouse click or an accessibility press marks the heading quiet until
   // it loses the focus: an engine may still match :focus-visible (it carries the search box's ring over a press that moved
   // no pointer).
-  useEffect(() => {
-    const by = chosen.current;
+  const focusTitle = (by: 'key' | 'quiet') => {
     const h = title.current;
-    chosen.current = null;
-    if (!by || !h) return;
+    if (!h) return;
     if (by === 'quiet') {
       h.dataset.quiet = '';
       h.addEventListener('blur', () => delete h.dataset.quiet, { once: true });
     } else delete h.dataset.quiet;
     h.focus({ focusVisible: by === 'key' } as FocusOptions);
+  };
+  useEffect(() => {
+    const by = chosen.current;
+    chosen.current = null;
+    if (by) focusTitle(by);
   }, [shown]);
   // Ticket 391: onboarding counts 화면과 테마 and 권한 as done once they were shown, however they were reached.
   const [marks, setMarks] = useFeatureSetting(ONBOARDING_MARKS);
@@ -269,8 +272,13 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   const choose = (s: SectionId, detail: number) => {
     const byKey = keyed.current === s && detail === 0;
     keyed.current = null;
-    if (s === shown && !q) return; // the shown section again moves nothing
-    chosen.current = byKey ? 'key' : 'quiet';
+    const by = byKey ? 'key' : 'quiet';
+    // The shown section again goes back to its top, as the sidebar of macOS System Settings returns to a pane's start.
+    if (s === shown && !q) {
+      if (body.current) body.current.scrollTop = 0;
+      return focusTitle(by);
+    }
+    chosen.current = by;
     // A section opens on the page last shown inside it, else on its home page.
     update({ settingsPage: sectionOf(page) === s ? page : SECTIONS.find((d) => d.id === s)!.home });
   };

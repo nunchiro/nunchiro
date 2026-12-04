@@ -1,0 +1,1 @@
+- Schedules: a scheduled run whose turn finishes quickly now updates its status to finished instead of staying marked as running.

@@ -1678,6 +1678,95 @@ fn a_failed_runs_card_names_a_streak_and_survives_a_skip() {
     core.handle(Request::Stop).unwrap();
     let _ = fs::remove_dir_all(home);
 }
+/// A fast turn whose UserPromptSubmit and Stop hooks both arrive between two ticks must still transition the
+/// session through "working" and back to "waiting", so its schedule's last run records Finished instead of
+/// staying stuck as running.
+#[test]
+fn schedule_run_finishes_when_prompt_and_stop_hooks_arrive_between_ticks() {
+    use crate::schedule::{Last, Outcome, Run, When};
+    let home = scratch("sched-fast-turn");
+    let mut core = Sessions::open(&home).unwrap();
+    let mut launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Shell,
+            project: home.clone(),
+            worktree: false,
+            label: String::new(),
+            args: vec!["/bin/cat".into()],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .prepare()
+        .unwrap();
+    let session = core.start(&launch).unwrap();
+    launch.committed = true;
+    let run = Run {
+        kind: AgentKind::Claude,
+        project: home.clone(),
+        label: "nightly".into(),
+        model: None,
+        effort: None,
+        task: None,
+        teammate: None,
+        level: None,
+    };
+    let when = When {
+        at: "21:00".into(),
+        daily: true,
+        days: vec![],
+    };
+    let known = std::collections::BTreeSet::from([home.to_string_lossy().into_owned()]);
+    let entry = core
+        .schedules
+        .add_on(run, when, None, &known, 0, &|_| 0)
+        .unwrap();
+    core.schedules.record(
+        &entry,
+        Last {
+            session: Some(session.id.clone()),
+            at: 1,
+            result: None,
+            reason: None,
+        },
+    );
+    // Initial tick records the session's starting "waiting" state while its task is still on its way.
+    core.tick().unwrap();
+    assert_eq!(
+        core.schedules.list().unwrap()[0]
+            .last
+            .as_ref()
+            .unwrap()
+            .result,
+        None
+    );
+    // Both turn hooks land before the next tick runs.
+    core.handle(Request::Hook {
+        id: session.id.clone(),
+        event: "UserPromptSubmit".into(),
+        payload: serde_json::json!({}),
+    })
+    .unwrap();
+    core.handle(Request::Hook {
+        id: session.id.clone(),
+        event: "Stop".into(),
+        payload: serde_json::json!({}),
+    })
+    .unwrap();
+    core.tick().unwrap();
+    assert_eq!(
+        core.schedules.list().unwrap()[0]
+            .last
+            .as_ref()
+            .unwrap()
+            .result,
+        Some(Outcome::Finished),
+        "back-to-back UserPromptSubmit and Stop between ticks must mark the scheduled run finished"
+    );
+    core.handle(Request::Stop).unwrap();
+    let _ = fs::remove_dir_all(home);
+}
 #[test]
 fn one_wait_error_does_not_disable_snapshot_close_or_stop() {
     let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

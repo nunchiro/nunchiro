@@ -50,8 +50,8 @@ import { repo as setupRepo } from './setup-scripts-seed';
 import { board as decisionBoard, card as stripCard, cards as boardCards, flag as boardFlag } from './board-queue-seed';
 import { setup as pushScene } from './git-push-seed';
 import { added as addedBeta, palette as runCommand } from './tree-seed';
+import { groupOf } from '../src/features/registry';
 import { goPage } from './settings-nav';
-import { SECTIONS, sectionOf } from '../src/settings/shell/sections';
 
 const outDir = (browser: string) => path.join(REPO, '.scratch', `${process.env.SWEEP_OUT ?? 'sweep'}${browser === 'webkit' ? '-webkit' : ''}`);
 const SCHEMES = ['dark', 'light'] as const;
@@ -195,27 +195,16 @@ test('settings: five sections and every fold', { tag: '@shots' }, async ({ app, 
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
   await expect(nav).toBeVisible();
-  // The rail is the five sections and nothing else: no page button is left in it (the old list held 22).
-  const rail = nav.locator('button[data-section]');
-  await expect(rail).toHaveCount(SECTIONS.length);
-  await expect(nav.locator('button[data-page]')).toHaveCount(0);
-  let folds = 0;
-  for (const [i, section] of SECTIONS.entries()) {
-    await rail.nth(i).click();
-    await expect(rail.nth(i)).toHaveAttribute('aria-current', 'page');
-    await expect(app.locator('.settings button.sfoldhd[aria-expanded="true"]')).toHaveCount(1); // one fold open at a time
-    await clean(app, `settings-${section.id}`);
-    const pages = await app.locator('.settings .sfoldhd').evaluateAll((els) => els.map((e) => e.getAttribute('data-page')!));
-    expect(pages.length, `${section.id} has folds`).toBeGreaterThan(0);
-    for (const page of pages) expect(sectionOf(page), `${page} is hosted by ${section.id}`).toBe(section.id);
-    folds += pages.length;
-    for (const page of pages) {
-      await goPage(app, page);
-      await app.waitForTimeout(300);
-      await settingsParts(app, `settings-${section.id}-${page}`);
-    }
+  // The rail lists every page directly under its group heading (no folds).
+  const rail = nav.locator('button[data-page]');
+  await expect(nav.locator('button[data-section]')).toHaveCount(0);
+  const pages = await rail.evaluateAll((els) => els.map((e) => e.getAttribute('data-page')!));
+  expect(pages.length, 'every page is one click in the rail').toBeGreaterThan(18);
+  for (const page of pages) {
+    await goPage(app, page);
+    await app.waitForTimeout(300);
+    await settingsParts(app, `settings-${groupOf(page)}-${page}`);
   }
-  expect(folds, 'every old page is a fold in one section').toBeGreaterThan(18);
 });
 
 // The Permissions page exists only inside the app (web/src/features/macos-perms.tsx registers it when
@@ -232,8 +221,8 @@ test('settings: permissions (app only)', { tag: '@shots' }, async ({ app, core }
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
   await goPage(app, 'permissions');
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Permissions');
-  await settingsParts(app, 'settings-safety-permissions');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Permissions');
+  await settingsParts(app, 'settings-system-permissions');
 });
 
 // Ticket 993: Schedules is a widget, no Settings page: its form, then its list with one schedule (as schedules-993.spec.ts).

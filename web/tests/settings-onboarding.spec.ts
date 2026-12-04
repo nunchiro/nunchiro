@@ -203,7 +203,7 @@ test.describe('first run', () => {
     await orch.click();
     await expect.poll(() => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).orchestration?.enabled).toBe(false);
     await panel.locator('[data-go="extensions"]').click();
-    await expect(app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Skills & hooks' })).toBeVisible();
+    await expect(app.locator('.settings .phd h1').filter({ hasText: 'Skills & hooks' })).toBeVisible();
     await expect(app.getByRole('region', { name: 'Nunchiro defaults' }).getByRole('switch', { name: 'Orchestration skill for new sessions' })).not.toBeChecked();
   });
 

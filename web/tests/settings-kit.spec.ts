@@ -100,7 +100,7 @@ test('settings_kit_retry_after_failed_read: plain words, no endless reading line
   await openWindow(app);
   refuse = 1;
   await app.keyboard.press('Meta+Comma');
-  await expect(app.locator('.settings button.sfoldhd[data-page="extensions"]')).toHaveAttribute('aria-expanded', 'true');
+  await expect(app.locator('#snav-extensions')).toHaveAttribute('aria-current', 'page');
   await expect(app.getByRole('alert')).toContainText('Lost the connection');
   await expect(app.locator('.sbody [role="status"]')).toHaveCount(0);
   await app.getByRole('button', { name: 'Try again' }).click();

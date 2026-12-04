@@ -22,10 +22,10 @@ import type { Command } from '../keys';
 import type { Settings } from '../settings';
 import type { T } from '../i18n';
 import type { Session } from '../types';
-import { BUILTIN_FIELDS, BUILTIN_GROUP, BUILTIN_PAGES } from './builtin';
+import { BUILTIN_FIELDS, BUILTIN_GROUP, BUILTIN_PAGES, NAV } from './builtin';
 
 /** The nav groups in order; a group's heading is `settings.group.<id>` (General's group has none). */
-export const GROUPS = ['general', 'interface', 'agents', 'git', 'remote', 'privacy', 'advanced'] as const;
+export const GROUPS = ['general', 'interface', 'agents', 'code', 'connections', 'system'] as const;
 export type SettingsGroup = (typeof GROUPS)[number];
 
 /** One searchable setting: its page, its key (`data-setting`, and `field.<key>` in the catalogue) and the selector to focus. */
@@ -142,20 +142,30 @@ export const registeredPage = (id: string) => registered.get(id);
 /** A page's registered sections, by `order` (ties keep registration order). */
 export const sectionsOf = (page: string) => sections.filter((s) => s.page === page).sort((a, b) => a.order - b.order);
 
-/** A page's nav group. */
-export const groupOf = (id: string): SettingsGroup => (BUILTIN_GROUP[id] as SettingsGroup | undefined) ?? registered.get(id)?.group ?? 'advanced';
+/** A page's nav group (onboarding moves to system when complete). */
+export const groupOf = (id: string, onboardingComplete = false): SettingsGroup => {
+  if (id === 'onboarding') return onboardingComplete ? 'system' : 'general';
+  return (BUILTIN_GROUP[id] as SettingsGroup | undefined) ?? registered.get(id)?.group ?? 'system';
+};
 
-/** The nav: each group with its pages, built-in ones first in their order, then registered ones by `order`. */
-export function navGroups(pages: string[] = PAGES): { group: SettingsGroup; pages: string[] }[] {
-  const order = (id: string) => (BUILTIN_PAGES.includes(id) ? -Infinity : (registered.get(id)?.order ?? 0));
-  return GROUPS.map((group) => ({
-    group,
-    pages: pages
-      .filter((p) => groupOf(p) === group)
-      .map((p, i) => [p, i] as const)
-      .sort(([a, i], [b, j]) => order(a) - order(b) || i - j)
-      .map(([p]) => p),
-  })).filter((g) => g.pages.length);
+/** The nav: each group with its pages sorted by NAV, with any unlisted registered pages appended by `order`. */
+export function navGroups(pages: string[] = PAGES, onboardingComplete = false): { group: SettingsGroup; pages: string[] }[] {
+  return GROUPS.map((group) => {
+    const listed = NAV[group];
+    const rank = (id: string) => {
+      const idx = listed.indexOf(id);
+      if (idx !== -1) return idx;
+      return 1000 + (registered.get(id)?.order ?? 0);
+    };
+    return {
+      group,
+      pages: pages
+        .filter((p) => groupOf(p, onboardingComplete) === group)
+        .map((p, i) => [p, i] as const)
+        .sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j)
+        .map(([p]) => p),
+    };
+  }).filter((g) => g.pages.length);
 }
 
 /** Re-renders the caller when a page or section registers after it first drew (a fixture loads lazily). */

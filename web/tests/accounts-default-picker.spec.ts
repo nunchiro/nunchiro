@@ -28,7 +28,7 @@ const feature = async (app: Page, key: string) => (await features(app))[key];
 async function providers(app: Page) {
   await openSettings(app);
   await goPage(app, 'Providers');
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Providers');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Providers');
 }
 const col = (app: Page, name: 'provider' | 'model' | 'thinking') => app.locator(`[data-row="newDefaultAgent"] [data-col="${name}"]`);
 /** One radio by its own words (`.pk3-l`); a state word beside it ("Approve", "Not ready") is not part of the name. */

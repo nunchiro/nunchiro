@@ -9,7 +9,7 @@ test.beforeEach(({ core }) => stripOnTop(core));
 
 async function page(app: Page, name: string) {
   await goPage(app, name);
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText(name);
+  await expect(app.locator('.settings .phd h1')).toHaveText(name);
 }
 
 test('prefix_live: the line under the branch prefix shows the branch, one slash however it is typed, and a refused prefix is not saved', async ({ app }) => {
@@ -63,7 +63,7 @@ test('machines_refresh: the SSH machines list is read again every 10 s while the
   await app.clock.install();
   await openWindow(app);
   await openSettings(app);
-  await page(app, 'SSH machines');
+  await page(app, 'Environments');
   await expect.poll(() => reads).toBeGreaterThanOrEqual(1);
   const before = reads;
   await app.clock.fastForward(10_500);
@@ -85,9 +85,9 @@ test('machine_one_line: an SSH machine is one line (icon, name, ssh line, chip, 
   });
   await openWindow(app);
   await openSettings(app);
-  await page(app, 'SSH machines');
+  await page(app, 'Environments');
   const row = app.locator('[data-machine="macbook"] .machine-row');
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .ssum')).toHaveText('Machines 1 · Connected 1 · Unreachable 0');
+  await expect(app.locator('.settings .phd .ssum')).toHaveText('Machines 1 · Connected 1 · Unreachable 0');
   const parts = [row.locator('svg').first(), row.locator('.prv-name'), row.locator('.machine-line'), row.locator('.pchip'), row.locator('.sctl')];
   const mids = await Promise.all(parts.map(async (p) => { const b = (await p.boundingBox())!; return b.y + b.height / 2; }));
   for (const m of mids) expect(Math.abs(m - mids[0])).toBeLessThan(4);
@@ -143,7 +143,7 @@ test('where_it_applies: Providers and Connected services say the accounts are on
   await openWindow(app);
   await openSettings(app);
   await page(app, 'Providers');
-  await expect(app.locator('.settings .sfoldtop')).toContainText('for this Mac here; an SSH machine has its own accounts.'); // plain wording since d4294e012 // two-line lede (accounts-head-414)
+  await expect(app.locator('.settings .phd')).toContainText('for this Mac here; an SSH machine has its own accounts.'); // plain wording since d4294e012 // two-line lede (accounts-head-414)
   await page(app, 'Git & worktrees');
   await expect(app.locator('#h-providers').locator('..')).toContainText(line);
   // Orchestration now sits in Skills & hooks' Nunchiro defaults card (ticket 391).

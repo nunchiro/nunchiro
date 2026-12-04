@@ -94,36 +94,35 @@ test('a rejected field whose backup cannot be written keeps the rest of the stor
   }
 });
 
-test('five sections: the rail shows one section at a time, is keyboard-operable and marks the current one', async ({ app, core }) => {
+test('grouped rail: shows one page at a time, is keyboard-operable and marks the current one', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
-  await expect(nav.locator('button[data-section]')).toHaveText([/^General/, /^Accounts & Models/, /^Machines/, /^Safety & Trust/, /^Appearance/]);
-  await expect(nav.getByRole('button')).toHaveCount(5 + (await nav.locator('.smatch').count()));
+  await expect(nav.locator('button[data-section]')).toHaveCount(0);
+  await expect(nav.locator('button[data-page="general"]')).toHaveAttribute('aria-current', 'page');
   const region = app.getByRole('region', { name: 'Settings' });
-  await expect(nav.locator('button[data-section="general"]')).toHaveAttribute('aria-current', 'page');
   await expect(region.getByRole('heading', { level: 1 })).toHaveText('General');
-  await expect(region.locator('.sfoldhd[data-page="general"]')).toHaveAttribute('aria-expanded', 'true');
-  // Arrow keys move along the rail; Enter opens the section and focus lands on its heading.
-  await nav.locator('button[data-section="general"]').focus();
-  for (let i = 0; i < 4; i++) await app.keyboard.press('ArrowDown');
-  await expect(nav.locator('button[data-section="appearance"]')).toBeFocused();
+  // Arrow keys move along the rail; Enter opens the page and focus lands on its heading.
+  await nav.locator('button[data-page="general"]').focus();
+  await app.keyboard.press('ArrowDown'); // Onboarding
+  await app.keyboard.press('ArrowDown'); // Appearance
+  await expect(nav.locator('button[data-page="appearance"]')).toBeFocused();
   await app.keyboard.press('Enter');
-  await expect(nav.locator('button[data-section="appearance"]')).toHaveAttribute('aria-current', 'page');
-  await expect(nav.locator('button[data-section="general"]')).not.toHaveAttribute('aria-current', 'page');
+  await expect(nav.locator('button[data-page="appearance"]')).toHaveAttribute('aria-current', 'page');
+  await expect(nav.locator('button[data-page="general"]')).not.toHaveAttribute('aria-current', 'page');
   await expect(region.getByRole('heading', { level: 1 })).toHaveText('Appearance');
   await expect(region.getByRole('heading', { level: 1 })).toBeFocused();
   await goPage(app, 'alerts');
   await expect(region.locator('#h-alert-machines')).toHaveText('Machines');
   await goPage(app, 'Skills & hooks'); // ticket 391: Advanced is gone; its hook switch heads Skills & hooks
-  await expect(region.locator('#spage-extensions').getByRole('heading', { level: 2 }).first()).toHaveText(/^Nunchiro defaults/);
-  // The last page is remembered in this window: its section and its fold open again.
+  await expect(region.locator('.sbody[data-page-host="extensions"]').getByRole('heading', { level: 2 }).first()).toHaveText(/^Nunchiro defaults/);
+  // The last page is remembered in this window: it opens again after reload.
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await expect(app.getByRole('dialog', { name: 'Settings' })).toBeVisible(); // v25f: the reload keeps the modal open
-  await expect(app.locator('.sfoldhd[data-page="extensions"]')).toHaveAttribute('aria-current', 'page');
-  await expect(nav.locator('button[data-section="accounts"]')).toHaveAttribute('aria-current', 'page');
+  await expect(nav.locator('button[data-page="extensions"]')).toHaveAttribute('aria-current', 'page');
+  await expect(region.getByRole('heading', { level: 1 })).toHaveText('Skills & hooks');
 });
 
 test('terminal font size and family change the open terminal at once and survive a reload', async ({ app, core }) => {
@@ -248,8 +247,8 @@ for (const old of ['accounts', 'agents']) {
     await app.reload();
     await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
     await openSettings(app);
-    await expect(app.locator('.sfoldhd[data-page="providers"]')).toHaveAttribute('aria-current', 'page');
-    await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Providers');
+    await expect(app.locator('.settings > nav button[data-page="providers"]')).toHaveAttribute('aria-current', 'page');
+    await expect(app.locator('.settings .phd h1')).toHaveText('Providers');
     await expect(app.locator('#s-accounts [data-row="newDefaultAgent"]')).toBeVisible();
   });
 }

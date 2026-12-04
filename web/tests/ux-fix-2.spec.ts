@@ -168,7 +168,7 @@ test('e1: the old Lifetime / Sessions and startup words still find General (v25-
   await expect(app.locator('#s-lifetime [data-setting="startAtLogin"]')).toBeVisible();
   await goPage(nav.page(), 'Git & worktrees');
   const git = app.locator('.settings'); // needs 192 (ticket 250): the page title is the h1; its sections are Repository and Worktrees
-  await expect(git.locator('button.sfoldhd[aria-current="page"]').filter({ hasText: 'Git & worktrees' })).toBeVisible();
+  await expect(git.locator('.phd h1').filter({ hasText: 'Git & worktrees' })).toBeVisible();
   await expect(git.locator('[data-setting="autoCleanWorktrees"]')).toBeVisible();
   await axe(app, '[role="region"][aria-label="Settings"]');
 });

@@ -671,7 +671,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       <WorktreeLayer t={t} wt={wt} />
       <LeaderDialog core={core} t={t} />
       {overlay && (
-        <Overlay kind={overlay} label={overlay === 'settings' ? t('settings.region') : overlay === 'bots' ? t('bots.title') : t('board.region')} onClose={() => setOverlay(null)}>
+        <Overlay kind={overlay} label={overlay === 'settings' ? t('settings.region') : overlay === 'bots' ? t('bots.title') : t('board.region')} head={overlay !== 'settings'} onClose={() => setOverlay(null)}>
           {overlay === 'bots' ? (
             <Suspense fallback={null}>
               <BotsView key={botFirst ?? ''} core={core} t={t} sessions={sessions} first={botFirst} open={open} onNew={askNewBot} />

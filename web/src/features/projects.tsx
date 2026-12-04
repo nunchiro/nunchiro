@@ -415,7 +415,7 @@ function ProjectsPage(ctx: PageContext) {
 registerSettingsPage({
   id: 'projects',
   title: 'Projects',
-  group: 'git',
+  group: 'code',
   order: 0,
   // The moved fields (ticket 1040): found by the settings search and the palette as before; with no project open the
   // page shows the list, as a field of one project needs a project first.

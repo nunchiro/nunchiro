@@ -16,7 +16,7 @@ test('keyboard_first_screen_is_frame_a: the frame’s title, search, chips, PREF
   const view = app.viewportSize()!;
   const body = (await app.locator('.settings .spage > .sbody').boundingBox())!;
   const first = [
-    app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Keyboard' }), // needs 192 (ticket 250): the page title is the h1
+    app.locator('.settings .phd h1').filter({ hasText: 'Keyboard' }), // needs 192 (ticket 250): the page title is the h1
     app.locator('.ksearch'),
     app.getByRole('button', { name: 'Record' }),
     ...['All', 'Changed', 'Conflicts', 'No key'].map((n) => app.getByRole('group', { name: 'Filter actions' }).getByRole('button', { name: new RegExp(`^${n} \\d+$`) })),

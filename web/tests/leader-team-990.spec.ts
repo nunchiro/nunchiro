@@ -15,7 +15,7 @@ const sessions = (core: Core) => core.cli('snapshot', '--json').sessions as { id
 async function openTeam(app: Page) {
   await openSettings(app);
   await goPage(app, 'team');
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Team');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Team');
   return app.locator('.spage > .sbody');
 }
 

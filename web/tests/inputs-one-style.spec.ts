@@ -96,7 +96,7 @@ async function settingsPages(app: Page, found: string[]) {
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
   for (const id of [...BUILTIN_PAGES, 'extensions']) {
     await goPage(nav.page(), id);
-    await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toBeVisible();
+    await expect(app.locator('.settings .phd h1')).toBeVisible();
     // Closed folds hold inputs too (Terminal > Look > Advanced): open every one.
     await app.evaluate(() => document.querySelectorAll('.sbody details').forEach((d) => ((d as HTMLDetailsElement).open = true)));
     if (id === 'extensions') await expect(app.locator('form.ext-add input').first()).toBeVisible(); // the MCP form

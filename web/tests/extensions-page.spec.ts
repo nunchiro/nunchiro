@@ -47,18 +47,26 @@ async function stub(app: Page, over: Record<string, unknown> = {}, seen: { op: s
 async function openExtensions(app: Page) {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   await goPage(app, 'Skills & hooks');
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Skills & hooks' })).toBeVisible();
+  await expect(app.locator('.settings .phd h1')).toHaveText('Skills & hooks');
 }
 const widgets = (app: Page) => app.locator('section[data-section="widgets"]');
 
-test('extensions_page_in_accounts_and_models: the page is a fold under Accounts & Models and shows skills and read-only MCP', async ({ app }) => {
+test('extensions_page_in_agents_group: the page is under Agents and shows skills and read-only MCP', async ({ app }) => {
   await stub(app);
   await openWindow(app);
   await openExtensions(app);
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
-  // The five-section rail: the page is one fold of Accounts & Models, after Providers and Usage.
-  await expect(nav.locator('button[data-section="accounts"]')).toHaveAttribute('aria-current', 'page');
-  await expect(app.locator('.settings .sfoldhd .sfoldtt')).toHaveText(['Providers', 'Usage', 'Skills & hooks', 'Team', 'Plugins']);
+  await expect(nav.locator('button[data-page="extensions"]')).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('group', { name: 'Agents' }).locator('button[data-page] .lab')).toHaveText([
+    'Providers',
+    'Usage',
+    'Team',
+    'Assistants',
+    'Browser',
+    'Notes',
+    'Skills & hooks',
+    'Plugins',
+  ]);
   // Ticket 391: the shipped skill sits in the Nunchiro defaults card, on; Skills and hooks lists custom folders only, off by default.
   const base = app.getByRole('region', { name: 'Nunchiro defaults' });
   await expect(base.getByRole('switch', { name: 'Nunchiro skill' })).toBeChecked();
@@ -163,7 +171,7 @@ test('extensions_rows_reach_the_settings_search: a search result opens the page 
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   await app.getByRole('searchbox').fill('MCP servers');
   await app.getByRole('button', { name: /MCP servers/ }).first().click();
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Skills & hooks' })).toBeVisible();
+  await expect(app.locator('.settings .phd h1')).toHaveText('Skills & hooks');
   await expect(app.locator('[data-mcp="own"]').getByRole('textbox', { name: 'Command' })).toBeFocused(); // ticket 1123: the one field comes first
 });
 

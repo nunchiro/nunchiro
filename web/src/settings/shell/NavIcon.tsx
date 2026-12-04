@@ -65,34 +65,11 @@ const PAGE_ICON: Record<string, string> = {
   plugins: 'puzzle',
 };
 
-/** Ticket 1043 (mockup docs/design/settings-1122, version A): each page's tile colour, from the nav palette in tokens.css
- *  (`--nav-tone-<tone>`: no orange, red or blue, which mean your turn, broken and working). */
-const PAGE_TONE: Record<string, string> = {
-  appearance: 'indigo',
-  terminal: 'graphite',
-  layout: 'teal',
-  alerts: 'pink',
-  'inapp-browser': 'teal',
-  providers: 'purple',
-  usage: 'green',
-  team: 'purple',
-  assistants: 'pink',
-  extensions: 'indigo',
-  plugins: 'teal',
-  notes: 'green',
-  git: 'graphite',
-  projects: 'teal',
-  machines: 'graphite',
-  browser: 'green',
-  libraries: 'indigo',
-  permissions: 'green',
-};
-
 export function NavIcon({ page }: { page: string }) {
   const name = PAGE_ICON[page] ?? 'gear';
   return (
-    <span className="nico" data-tone={PAGE_TONE[page] ?? 'grey'}>
-      {STROKE[name] ? <StrokeIcon name={name} size={13} /> : <Icon name={name as IconName} size={13} />}
+    <span className="nico" aria-hidden="true">
+      {STROKE[name] ? <StrokeIcon name={name} size={16} /> : <Icon name={name as IconName} size={16} />}
     </span>
   );
 }
@@ -101,7 +78,7 @@ export function NavIcon({ page }: { page: string }) {
 export function StrokeIcon({ name, size = 16 }: { name: string; size?: number }) {
   const stroke = STROKE[name];
   return (
-    <svg className="oi si" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <svg className="oi si" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
       {stroke.map((d) => (
         <path key={d} d={d} />
       ))}

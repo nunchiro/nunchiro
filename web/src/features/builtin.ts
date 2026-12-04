@@ -37,11 +37,24 @@ export const BUILTIN_GROUP: Record<string, string> = {
   keys: 'interface',
   providers: 'agents',
   usage: 'agents',
-  git: 'git',
-  machines: 'remote',
-  browser: 'privacy',
-  libraries: 'privacy',
-  history: 'privacy',
+  git: 'code',
+  machines: 'connections',
+  browser: 'connections',
+  libraries: 'system',
+  history: 'interface',
+};
+
+/** Hard rail capacity at 1440x900 (FINAL-SPEC §3.1-3.2): 22 rows max across all groups. */
+export const RAIL_MAX = 22;
+
+/** Authoritative rail order per group; `onboarding` appears in `general` while incomplete and `system` when complete. */
+export const NAV: Record<'general' | 'interface' | 'agents' | 'code' | 'connections' | 'system', readonly string[]> = {
+  general: ['general', 'onboarding'],
+  interface: ['appearance', 'terminal', 'layout', 'alerts', 'keys'],
+  agents: ['providers', 'usage', 'team', 'assistants', 'inapp-browser', 'notes', 'extensions', 'plugins'],
+  code: ['git', 'projects'],
+  connections: ['machines', 'browser'],
+  system: ['permissions', 'libraries', 'onboarding', 'about'],
 };
 
 /** The pages folded into another one, by old id: a stored last page or an old link opens the new home. The ids

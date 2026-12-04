@@ -29,7 +29,7 @@ export const saveOverlay = (o: OverlayKind) => {
 // A fold's summary is a Tab stop too: without it a closed fold at the end of a view sat past the trap's last control.
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), details > summary, [tabindex]:not([tabindex="-1"])';
 
-export function Overlay({ kind, label, onClose, children }: { kind: Exclude<OverlayKind, null>; label: string; onClose: () => void; children: ReactNode }) {
+export function Overlay({ kind, label, head = true, onClose, children }: { kind: Exclude<OverlayKind, null>; label: string; head?: boolean; onClose: () => void; children: ReactNode }) {
   // Read while rendering, before a child's autoFocus moves focus; kept while the content switches between Settings and Board.
   const t = useHtmlLangT();
   const [from] = useState(() => document.activeElement as HTMLElement | null);
@@ -148,12 +148,14 @@ export function Overlay({ kind, label, onClose, children }: { kind: Exclude<Over
   return (
     <div className="ovl" data-overlay={kind} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={panel} className="ovl-panel" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} onKeyDown={trap} style={size ? { flex: 'none', alignSelf: 'center', width: size.w, height: size.h } : undefined}>
-        <div className="ovl-head">
-          <b>{label}</b>
-          <button className="ovl-x" aria-label={t('mw.agents.close', { name: label })} title={t('rest.st.closeEsc')} onClick={onClose}>
-            <Icon name="x" size={14} />
-          </button>
-        </div>
+        {head && (
+          <div className="ovl-head">
+            <b>{label}</b>
+            <button className="ovl-x" aria-label={t('mw.agents.close', { name: label })} title={t('rest.st.closeEsc')} onClick={onClose}>
+              <Icon name="x" size={14} />
+            </button>
+          </div>
+        )}
         {/* A section, as the layout zone it sat in before: a page's own header stays out of the banner landmarks. */}
         <section className="ovl-body">{children}</section>
         <div className="ovl-grip" aria-hidden="true" data-sized={size ? '' : undefined} onPointerDown={grip} onDoubleClick={() => keep(null)} />

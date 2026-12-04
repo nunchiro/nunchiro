@@ -29,9 +29,9 @@ test('A20 onboarding_no_blank_band: Quick setup starts right under the page intr
   await app.goto('/');
   await expect(quick(app)).toBeVisible();
   // Onboarding is a fold inside a section: its intro is the line at the top of the fold's body.
-  const gap = await app.evaluate(() => document.querySelector('.ob-quick')!.getBoundingClientRect().top - document.querySelector('[data-page-host="onboarding"] .sfoldtop p')!.getBoundingClientRect().bottom);
+  const gap = await app.evaluate(() => document.querySelector('.ob-quick')!.getBoundingClientRect().top - document.querySelector('.phd .sdesc')!.getBoundingClientRect().bottom);
   expect(gap).toBeGreaterThanOrEqual(0);
-  expect(gap).toBeLessThan(40); // was 58: the section rule's 30 px room for an outside title, over the body's own 28 px
+  expect(gap).toBeLessThan(48); // .phd bottom padding (16) + 1px hairline + .sbody top padding (24) = 41 px
 });
 
 test('A8 A19 quick_setup_words_match: names the agent it starts, says what the keys do, and Start starts it in the chosen folder (ticket 1123)', async ({ app, core }) => {

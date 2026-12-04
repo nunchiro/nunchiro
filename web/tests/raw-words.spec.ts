@@ -93,7 +93,7 @@ test('raw_words_none_on_seeded_pages: no absolute path, UUID-like id or internal
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
   for (const id of [...BUILTIN_PAGES, 'extensions']) {
     await goPage(nav.page(), id);
-    await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toBeVisible();
+    await expect(app.locator('.settings .phd h1')).toBeVisible();
     await app.evaluate(() => document.querySelectorAll('.sbody details').forEach((d) => ((d as HTMLDetailsElement).open = true)));
     await app.waitForTimeout(200);
     found.push(...(await scan(app, `settings/${id}`, ids, '[role="dialog"][aria-label="Settings"]')));

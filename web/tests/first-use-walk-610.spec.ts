@@ -65,7 +65,7 @@ test('walk5_sign_in_opens_providers_where_an_agent_signs_in', async ({ app, core
   await app.getByRole('dialog').getByRole('combobox').fill('sign in');
   await expect(app.locator('#palette-list [data-command]').first()).toHaveAttribute('data-command', 'providers.signin');
   await app.keyboard.press('Enter');
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Providers' })).toBeVisible();
+  await expect(app.locator('.settings .phd h1').filter({ hasText: 'Providers' })).toBeVisible();
 });
 
 test('walk5_queries_that_matched_keep_their_rows: the fallback runs only when nothing matched', async ({ app, core }) => {

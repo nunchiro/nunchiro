@@ -1,7 +1,4 @@
-// One head per Settings page (the scorecard's design check): the window draws exactly one title, the section's, and every
-// page inside it, built-in and registered, is one fold whose line carries the page's own name. On a built-in page the name
-// and the description are the ones its label table names. English only: the Korean lines used to be compared with a
-// mockup that is not part of this repository.
+// One head per Settings page: the window draws exactly one h1 (the page's title) and its own description.
 import { BUILTIN_PAGES } from '../src/features/builtin';
 import { en as common } from '../src/i18n/areas/common';
 import { en as settingsArea } from '../src/i18n/areas/settings';
@@ -25,17 +22,15 @@ test('settings_one_head: every Settings page has exactly one head, with its own 
   await goPage(app, 'terminal'); // so General, first in the loop, is a change
   for (const id of pages) {
     await goPage(app, id);
-    const fold = app.locator(`.sfoldhd[data-page="${id}"]`);
-    await expect(fold, id).toHaveAttribute('aria-current', 'page');
-    await expect(app.locator('.settings h1'), id).toHaveCount(1); // one title for the window: the section's
-    await expect(app.locator('.sfold[data-open]'), id).toHaveCount(1); // one page open at a time
+    await expect(app.locator(`.settings > nav button[data-page="${id}"]`), id).toHaveAttribute('aria-current', 'page');
+    await expect(app.locator('.settings h1'), id).toHaveCount(1);
     const builtin = BUILTIN_PAGES.includes(id);
     expect(!builtin || LABELS[`settings.page.${id}`], id).toBeTruthy();
     if (!builtin) {
-      await expect(fold.locator('.sfoldtt'), id).toHaveText(/\S/);
+      await expect(app.locator('.settings .phd h1'), id).toHaveText(/\S/);
       continue;
     }
-    await expect(fold.locator('.sfoldtt'), id).toHaveText(LABELS[`settings.page.${id}`]);
-    await expect(app.locator(`#spage-${id} .sfoldtop p`), id).toHaveText(LABELS[`settings.desc.${id}`]);
+    await expect(app.locator('.settings .phd h1'), id).toHaveText(LABELS[`settings.page.${id}`]);
+    await expect(app.locator('.settings .phd .sdesc'), id).toHaveText(LABELS[`settings.desc.${id}`]);
   }
 });

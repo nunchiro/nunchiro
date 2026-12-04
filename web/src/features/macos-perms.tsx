@@ -94,4 +94,4 @@ function PermissionsPage({ t }: { t: T }) {
 }
 
 // In the app only: a plain browser has no app to probe and no System Settings to open.
-if ('__TAURI_INTERNALS__' in globalThis) registerSettingsPage({ id: 'permissions', title: 'Permissions', group: 'privacy', order: 1, render: ({ t }) => <PermissionsPage t={t} /> });
+if ('__TAURI_INTERNALS__' in globalThis) registerSettingsPage({ id: 'permissions', title: 'Permissions', group: 'system', order: 1, render: ({ t }) => <PermissionsPage t={t} /> });

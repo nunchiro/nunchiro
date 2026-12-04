@@ -38,21 +38,22 @@ const row = (app: Page, id: string) => app.locator(`[data-row="${id}"]`);
 async function openPermissions(app: Page) {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click(); // click 1
   await goPage(app, 'permissions'); // click 2
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Permissions');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Permissions');
 }
 
-test('permissions_page_in_privacy_group_within_two_clicks', async ({ app, core }) => {
+test('permissions_page_in_system_group_within_two_clicks', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await fakeApp(app, [{ full_disk: true, volumes: 'granted' }]);
   await openWindow(app);
   await openPermissions(app);
-  // A fold of Safety & Trust, after the Assistants page and before the artifact libraries.
-  expect(await app.locator('.sfoldhd').evaluateAll((els) => els.map((e) => e.getAttribute('data-page')))).toEqual(['assistants', 'permissions', 'libraries']);
+  // First row of the System group, before Artifact libraries and About.
+  const sys = await app.getByRole('group', { name: 'System' }).locator('button[data-page]').evaluateAll((els) => els.map((e) => e.getAttribute('data-page')));
+  expect(sys.slice(0, 2)).toEqual(['permissions', 'libraries']);
   await expect(row(app, 'perm.fullDisk')).toBeVisible();
   await expect(row(app, 'perm.volumes')).toBeVisible();
   await expect(row(app, 'perm.network')).toBeVisible();
-  // Ticket 1043 (look v35 c S3-3): the 22nd page's summary line, the two states macOS reports.
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .ssum')).toHaveText('Full Disk Access Granted · Removable volumes Granted');
+  // Ticket 1043 (look v35 c S3-3): the summary line, the two states macOS reports.
+  await expect(app.locator('.settings .phd .ssum')).toHaveText('Full Disk Access Granted · Removable volumes Granted');
 });
 
 test('permissions_rows_show_status_from_probe_and_refresh_rereads', async ({ app, core }) => {
@@ -69,14 +70,14 @@ test('permissions_rows_show_status_from_probe_and_refresh_rereads', async ({ app
   await expect(chip('perm.fullDisk')).toHaveText('Not granted');
   await expect(chip('perm.volumes')).toHaveText('Not needed'); // the home is not on an external volume
   await expect(chip('perm.network')).toHaveText('Unknown'); // macOS does not report it
-  await app.locator('.settings .sfoldtop').getByRole('button', { name: 'Refresh' }).click();
+  await app.locator('.settings .stopbar').getByRole('button', { name: 'Refresh' }).click();
   await expect(chip('perm.fullDisk')).toHaveText('Granted');
   await expect(chip('perm.volumes')).toHaveText('Granted');
-  await app.locator('.settings .sfoldtop').getByRole('button', { name: 'Refresh' }).click();
+  await app.locator('.settings .stopbar').getByRole('button', { name: 'Refresh' }).click();
   await expect(chip('perm.fullDisk')).toHaveText('Unknown');
   await expect(chip('perm.volumes')).toHaveText('Not granted');
   // The volume probe failed (not a refusal): unknown, not "not needed".
-  await app.locator('.settings .sfoldtop').getByRole('button', { name: 'Refresh' }).click();
+  await app.locator('.settings .stopbar').getByRole('button', { name: 'Refresh' }).click();
   await expect(chip('perm.fullDisk')).toHaveText('Granted');
   await expect(chip('perm.volumes')).toHaveText('Unknown');
   expect((await calls(app)).filter(([c]) => c === 'permission_status')).toHaveLength(4);
@@ -106,8 +107,6 @@ test('permissions_page_only_in_the_app: a plain browser has no app to probe, so 
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
-  await expect(app.locator('.sfoldhd[data-page="history"]')).toBeVisible();
-  await nav(app).locator('button[data-section="safety"]').click();
-  await expect(app.locator('.sfoldhd[data-page="assistants"]')).toBeVisible();
-  await expect(app.locator('.sfoldhd[data-page="permissions"]')).toHaveCount(0);
+  await expect(nav(app).locator('button[data-page="libraries"]')).toBeVisible();
+  await expect(nav(app).locator('button[data-page="permissions"]')).toHaveCount(0);
 });

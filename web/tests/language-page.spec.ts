@@ -45,7 +45,7 @@ test('language_reachable_in_2_clicks: Settings shows Language on General; the pa
   await goPage(app, 'Appearance');
   await app.keyboard.press('Meta+KeyK');
   await app.getByRole('dialog', { name: 'Command palette' }).locator('[data-command="settings.general.language"]').click();
-  await expect(app.locator('.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('General');
+  await expect(app.locator('.settings .phd h1')).toHaveText('General');
   await expect.poll(() => app.evaluate(() => document.activeElement?.matches('select[data-setting="language"]'))).toBe(true);
 });
 

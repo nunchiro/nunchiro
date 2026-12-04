@@ -228,7 +228,7 @@ registerSettingsPage({
     const lang = document.documentElement.lang as keyof typeof TABLES;
     return TABLES[lang]?.['bprefs.desc'] ?? TABLES.en['bprefs.desc'];
   },
-  group: 'interface',
+  group: 'agents',
   order: 10,
   render: () => null,
 });

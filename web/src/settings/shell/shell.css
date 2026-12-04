@@ -3,13 +3,13 @@
    section a shadowed card under its own small title. Colours, type and radii are window tokens; the layout sizes are
    final.html's (notes.md "Tokens taken", from Orca and T3 Code). Loaded after settings-ia.css and wins over it. */
 .settings[role='region'] {
-  --set-nav-w: 260px;
-  --set-col: 800px;
-  /* Look v36 (S3-2): a wider page (Usage) grows to the right only, so its left edge stays with every other page's. */
+  --set-nav-w: 248px;
+  --set-col: 760px;
+  /* Wide pages (Usage, Providers) grow to the right only, so their left edge stays at 464 px at 1440×900. */
   --set-wide: 0px;
-  --set-left: max(24px, calc((100% - var(--set-col)) / 2 + 32px));
-  --set-right: max(24px, calc((100% - var(--set-col)) / 2 + 32px - var(--set-wide)));
-  --set-gap: 32px;
+  --set-left: max(24px, calc((100% - var(--set-col)) / 2));
+  --set-right: max(24px, calc((100% - var(--set-col)) / 2 - var(--set-wide)));
+  --set-gap: 24px;
   --row-py: 12px;
   --row-px: 16px;
   /* Ticket 1041 (A+B+C, owner 15.1 items 1 and 3, 11-22): Settings' controls are neutral. The kit's accent (switch on,
@@ -32,56 +32,59 @@
   background: var(--page);
   color: var(--text);
 }
+.settings[role='region'][data-page='usage'],
+.settings[role='region'][data-page='providers'] {
+  --set-wide: 160px;
+}
 /* Owner 15.1 item 3: every error in Settings is red (it was orange --you, the your-turn colour). */
 .settings[role='region'] .conflict:not(.warn) {
   color: var(--error);
 }
 
-/* Sidebar: the search on top, then the groups in their own scroll. */
+/* Sidebar: 48 px search cell on top, then 1-click grouped pages fitting without overflow at 1440×900. */
 .settings[role='region'] > nav {
+  box-sizing: border-box;
   width: var(--set-nav-w);
   padding: 0;
   gap: 0;
-  background: var(--tint-1); /* ticket 1041 A: the sidebar is one tint step off the page, no rule */
-  /* Ticket 1043 (mockup settings-1122 A): translucent as macOS System Settings; the Settings panel itself stays solid (owner
-     answer 6), so the blur is the side bar's only. Reduced transparency draws the same step solid. */
-  backdrop-filter: var(--glass-blur);
-  border-right: 0;
+  background: var(--page);
+  border-right: 1px solid var(--line);
   overflow: hidden;
-}
-@media (prefers-reduced-transparency: reduce) {
-  .settings[role='region'] > nav {
-    backdrop-filter: none;
-    background: color-mix(in srgb, var(--text) 4.5%, var(--page));
-  }
 }
 .settings[role='region'] > nav > .snavsearch {
   position: relative;
   flex: none;
   display: flex;
   align-items: center;
-  margin: var(--sp-12);
+  height: 48px;
+  padding: 0 var(--sp-12);
+  margin: 0;
 }
 .settings[role='region'] > nav > .snavsearch > svg {
   position: absolute;
-  left: var(--sp-8);
+  left: 20px;
   color: var(--muted);
   pointer-events: none;
 }
 .settings[role='region'] > nav > .snavsearch > input.search {
   flex: 1;
-  min-width: 0; /* ticket 516 r3: shrinks at 900 px so the ⌘F chip beside it stays inside the nav */
+  min-width: 0;
   box-sizing: border-box;
   width: auto;
   height: var(--field-h);
   margin: 0;
-  padding: 0 var(--sp-12) 0 28px; /* design book search: the 16 icon at 8, then the text */
+  padding: 0 38px 0 28px;
+  border-radius: var(--r-7);
+  background: var(--tint-1);
 }
-/* Ticket 516: the search command's key (⌘F) sits beside the box, outside it (no overlay on the text or the clear button);
- * typing hides it but keeps its space, so the box does not move on the first keystroke. */
+/* Key chip sits inside the right edge of the search field; typing hides it without resizing the field. */
 .settings[role='region'] > nav > .snavsearch > .kbd {
-  flex: none;
-  margin-left: var(--sp-8);
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+  margin: 0;
+  pointer-events: none;
 }
 .settings[role='region'] > nav > .snavsearch > input.search:not(:placeholder-shown) ~ .kbd {
   visibility: hidden;
@@ -116,71 +119,62 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--sp-8) var(--sp-8) var(--sp-16);
+  padding: var(--sp-8) var(--sp-8) var(--sp-12);
 }
 .settings[role='region'] > nav .sgrp {
   display: flex;
   flex-direction: column;
-  margin-top: var(--sp-12);
-}
-.settings[role='region'] > nav .sgrp:first-child {
-  margin-top: var(--sp-4);
+  margin: 0;
 }
 .settings[role='region'] > nav .sgrp h3 {
-  margin: 0 0 var(--sp-2);
-  padding: 0 var(--sp-12);
-  font-size: var(--fs-11);
-  font-weight: 600; /* ticket 1043: a plain caption (mockup .grp), no capitals */
-  color: var(--muted); /* final.html draws --faint, which fails AA at 11 px on the panel (axe); --muted passes */
+  margin: var(--sp-6) 0 0;
+  padding: 0 var(--sp-8);
+  height: 20px;
+  line-height: 20px;
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--muted);
 }
 .settings[role='region'] > nav .sgrp button {
   display: flex;
   align-items: center;
   gap: var(--sp-8);
+  height: 28px;
   min-height: 28px;
-  padding: 0 var(--sp-12);
+  padding: 0 var(--sp-8);
   border-radius: var(--r-6);
   font-size: var(--fs-13);
+  font-weight: 400;
+  color: var(--text);
+}
+.settings[role='region'] > nav .sgrp button .lab {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .settings[role='region'] > nav .sgrp button:hover {
   background: var(--tint-1);
 }
-/* Selected: the select step and the bold (aria-current carries it for a screen reader); no shadow, no blue icon. */
+/* Selected: the select step and medium weight (aria-current carries it for a screen reader); no shadow, no blue icon. */
 .settings[role='region'] > nav .sgrp button[aria-current='page'] {
   background: var(--select-bg);
   color: var(--select-text);
-  font-weight: 600;
+  font-weight: 500;
   box-shadow: none;
 }
-/* Ticket 1043: one small rounded tile per page, a white glyph on the nav palette (tokens.css --nav-tone-*). Phase 3: on the
-   rail's section buttons and on each fold's header. */
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico {
+/* Bare 16 px stroke icon: --muted idle, --select-text active, no tile or tone. */
+.settings[role='region'] > nav .sgrp button .nico {
   flex: none;
-  display: grid;
+  display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--r-6);
-  background: var(--nav-tone-grey);
-  color: var(--nav-glyph);
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
 }
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='purple'] {
-  background: var(--nav-tone-purple);
-}
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='indigo'] {
-  background: var(--nav-tone-indigo);
-}
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='teal'] {
-  background: var(--nav-tone-teal);
-}
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='green'] {
-  background: var(--nav-tone-green);
-}
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='pink'] {
-  background: var(--nav-tone-pink);
-}
-.settings[role='region'] :is(nav .sgrp button, .sfoldhd) .nico[data-tone='graphite'] {
-  background: var(--nav-tone-graphite);
+.settings[role='region'] > nav .sgrp button[aria-current='page'] .nico {
+  color: var(--select-text);
 }
 .settings[role='region'] > nav .smatches {
   /* Ticket 991 C14: under the search field; a long list scrolls itself and leaves the page names room. */
@@ -190,55 +184,101 @@
   margin: 0 var(--sp-8) var(--sp-8);
 }
 
-/* Content: the header and the body share one centred column; the body scrolls under the header. */
+/* Content: fixed 48 px top bar, then scrollable .spage holding the header and cards in one centred column. */
 .settings[role='region'] .smain {
   background: var(--page);
+}
+.settings[role='region'] .stopbar {
+  box-sizing: border-box;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  height: 48px;
+  padding: 0 10px 0 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--page);
+}
+.settings[role='region'] .sbread {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-13);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings[role='region'] .sbread .ssep {
+  color: var(--faint);
+}
+.settings[role='region'] .sbread .scur {
+  color: var(--text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings[role='region'] .stopbar .acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+.settings[role='region'] .stopbar .acts:empty {
+  display: none;
+}
+.settings[role='region'] .sclose {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.settings[role='region'] .sclose:hover {
+  background: var(--tint-1);
+  color: var(--text);
+}
+.settings[role='region'] .sclose:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
 }
 .settings[role='region'] .spage {
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
+  overflow-y: auto;
+  display: block;
 }
 .settings[role='region'] .phd {
   margin: 0 var(--set-right) 0 var(--set-left);
-}
-.settings[role='region'] .phd {
-  flex: none;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  column-gap: var(--sp-12);
-  padding: 32px 0 var(--sp-8); /* ticket 1041 A: no rule under the head; space parts it from the body */
-}
-/* The actions share the title's line only: the description runs under both, so English keeps to two lines beside them. */
-.settings[role='region'] .phd .tt {
-  display: contents;
-}
-.settings[role='region'] .phd h1 {
-  grid-area: 1 / 1;
-}
-.settings[role='region'] .phd :is(p, .ssum) {
-  grid-column: 1 / -1;
-}
-.settings[role='region'] .phd .acts {
-  grid-area: 1 / 2;
+  padding: 24px 0 16px;
+  border-bottom: 1px solid var(--line);
 }
 .settings[role='region'] .phd h1 {
   margin: 0;
-  font-size: var(--fs-26); /* ticket 1043 (mockup settings-1122 A .hd h2): the large title */
-  font-weight: 700;
+  font-size: var(--fs-22);
+  font-weight: 600;
   letter-spacing: -0.01em;
-  line-height: 32px;
+  line-height: 28px;
   outline-offset: 4px;
 }
 /* Ticket 1043: one line of the page's current values under the title (settings/shell/PageActions.tsx PageSummary). */
 .settings[role='region'] .phd .ssum {
-  margin: 2px 0 0;
+  margin: var(--sp-4) 0 0;
   color: var(--muted);
-  font-size: var(--fs-2);
+  font-size: var(--fs-13);
   line-height: 20px;
-  min-height: 20px; /* every page has a line: an empty one keeps its place while the page reads, so the body never moves */
+  min-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .settings[role='region'] .phd .ssum b {
   color: var(--text);
@@ -249,27 +289,17 @@
 .settings[role='region'] .phd h1[data-quiet]:focus-visible {
   outline: 0;
 }
-.settings[role='region'] .phd p {
+.settings[role='region'] .phd p.sdesc {
   margin: var(--sp-4) 0 0;
-  max-width: 640px;
+  max-width: 68ch;
   color: var(--muted);
-  font-size: var(--fs-1);
-  line-height: 18px;
-}
-.settings[role='region'] .phd .acts {
-  display: flex;
-  gap: var(--sp-8);
-  padding-top: var(--sp-4);
-}
-.settings[role='region'] .phd .acts > button {
-  min-height: 28px; /* final.html .btn: 28 px, over the 24 px hit target */
-}
-.settings[role='region'] .phd .acts:empty {
-  display: none;
+  font-size: var(--fs-13);
+  line-height: 20px;
 }
 .settings[role='region'] .spage > .sbody {
   display: block;
-  padding: 28px var(--set-right) 96px var(--set-left);
+  overflow: visible;
+  padding: 24px var(--set-right) 64px var(--set-left);
 }
 
 /* A section is a card under its own title: the title sits above the card's top edge. */
@@ -407,9 +437,9 @@
   }
 }
 
-/* The keys area headers stick to the scroller's top edge: they offset the body's 28 px top padding (keys-list.css assumes 16). */
+/* The keys area headers stick to .spage's top edge now that .spage scrolls. */
 .settings[role='region'] .sbody .khead {
-  top: -28px;
+  top: 0;
 }
 /* The final draft's 800 px column is narrower than the old full-width body: an account's name cell wraps its blocker
    button ("Resumable: …") onto a second line instead of clipping it. */

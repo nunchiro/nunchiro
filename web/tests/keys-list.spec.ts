@@ -444,7 +444,7 @@ test('keys_list_conformance_frame_a: the app page carries the frame structure in
   for (const scheme of ['light', 'dark'] as const) {
     await app.emulateMedia({ colorScheme: scheme });
     await keysPage(app);
-    await expect(app.locator('.settings button.sfoldhd[aria-current="page"]').filter({ hasText: 'Keyboard' })).toBeVisible(); // needs 192 (ticket 250): the page title is the h1
+    await expect(app.locator('.settings .phd h1').filter({ hasText: 'Keyboard' })).toBeVisible(); // needs 192 (ticket 250): the page title is the h1
     const search = app.locator('.ksearch');
     await expect(search.getByRole('searchbox', { name: 'Search actions or keys' })).toBeVisible();
     await expect(app.locator('.kbar').getByRole('button', { name: 'Record' })).toBeVisible(); // final.html: beside the field, not in it

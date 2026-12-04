@@ -714,7 +714,7 @@ test('schedule_settings_gone: Settings has no Schedules page; its search for "sc
   const nav = app.getByRole('navigation', { name: 'Settings pages' });
   await goPage(app, 'team');
   await expect(app.locator('#snav-team')).toBeVisible();
-  await expect(app.locator('.settings .sfoldhd').filter({ hasText: 'Schedules' })).toHaveCount(0);
+  await expect(app.locator('.settings > nav button[data-page]').filter({ hasText: 'Schedules' })).toHaveCount(0);
   await expect(app.locator('#snav-schedule')).toHaveCount(0);
   // The search: one result, which closes Settings and opens the widget.
   const search = nav.getByRole('searchbox', { name: 'Search settings' });

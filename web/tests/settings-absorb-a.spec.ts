@@ -10,7 +10,7 @@ import { goPage } from './settings-nav';
 
 const nav = (app: Page) => app.getByRole('navigation', { name: 'Settings pages' });
 const search = (app: Page) => app.getByRole('searchbox', { name: 'Search settings' });
-const pages = (app: Page) => app.locator('.settings .sfoldhd .sfoldtt'); // Phase 3: the pages of the shown section are its folds
+const pages = (app: Page) => app.locator('.settings > nav button[data-page] .lab');
 
 async function noThemeFetch(app: Page) {
   // The Theme gallery asks for the online index when Appearance opens: answered here, never the network.

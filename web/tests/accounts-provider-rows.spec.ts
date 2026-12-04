@@ -15,7 +15,7 @@ const feature = (app: Page, key: string) => app.evaluate((k) => JSON.parse(local
 async function providers(app: Page) {
   await openSettings(app);
   await goPage(app, 'Providers');
-  await expect(app.locator('.settings button.sfoldhd[aria-current="page"] .sfoldtt')).toHaveText('Providers');
+  await expect(app.locator('.settings .phd h1')).toHaveText('Providers');
 }
 function fakes(core: Core) {
   for (const name of ['claude', 'codex']) fs.writeFileSync(path.join(core.home, 'bin', name), '#!/bin/sh\nexit 1\n', { mode: 0o700 });

@@ -2,7 +2,7 @@
 // NewSessionsCard renders Block 1 (Default agent, conditional Model/Effort sub-rows, Permissions) using the shell Row kit.
 // ModelDefaults remains exported for per-project overrides in features/projects.tsx.
 import { PLAIN } from '../../plainText';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { effortLabel, efforts, modelLabel, models, reportedLabel } from '../../picker/catalog';
 import { Reset, Row, Sec, Seg, Select, SourceTag, Why, type Source } from '../shell/Row';
 import { useFeatureSetting } from '../useFeatureSetting';
@@ -11,7 +11,6 @@ import {
   ACP_NEW_DEFAULTS,
   AGENTS_OFF,
   isOff,
-  legacyChoice,
   MODEL_NAME,
   modelChoices,
   MODELS_OFF,
@@ -26,10 +25,19 @@ import {
 import type { AcpRow, CoreClient } from '../../api';
 import { ErrorLine } from '../../errors';
 import { Ln, PINNED_ACP, type T } from './providers';
+import type { AgentPermissions } from './sections';
 
 const CUSTOM = '__custom';
 const DEFAULT_PERMISSION: AgentChoice = 'full-access';
-type Permissions = Record<AgentCli, AgentChoice> & { claude_bypass_disabled?: boolean };
+
+function permissionLabel(t: T, agent: AgentCli, choice: AgentChoice): string {
+  const shown = agent === 'codex' && choice === 'accept-edits' ? 'ask' : choice;
+  if (shown === 'own') return t('agents.new.permOwn');
+  if (shown === 'ask') return t('agents.new.permAsk');
+  if (shown === 'accept-edits') return t('agents.new.permEdits');
+  if (shown === 'auto') return t('mode.auto');
+  return t(agent === 'codex' ? 'agents.new.permYolo' : 'mode.bypass permissions');
+}
 
 /** Label shown for the currently selected default agent in PageSummary or previews. */
 export function defaultAgentSummary(t: T, agent: string, acp: AcpRow[], off: string[]): string {
@@ -47,17 +55,23 @@ export function defaultAgentSummary(t: T, agent: string, acp: AcpRow[], off: str
   return agent;
 }
 
-/** Block 1 of Settings > Providers (§4.10): Default agent Select + conditional Model/Effort sub-rows + Permissions Select. */
+/** Block 1 of Settings > Providers (§4.10): Default agent Select + conditional Model/Effort sub-rows + Permissions. */
 export function NewSessionsCard({
   t,
   core,
   acp,
   known = [],
+  perms,
+  permLoadError,
+  onSetPermission,
 }: {
   t: T;
   core: CoreClient;
   acp: AcpRow[];
   known?: string[];
+  perms: AgentPermissions | null;
+  permLoadError?: unknown;
+  onSetPermission: (agent: AgentCli, choice: string) => Promise<void>;
 }) {
   const [agent, setAgent] = useFeatureSetting(DEFAULT_AGENT);
   const [off] = useFeatureSetting(AGENTS_OFF);
@@ -67,20 +81,7 @@ export function NewSessionsCard({
   const custom = useCustomModels(core);
   const [typed, setTyping] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-
-  // Permissions state (core per-agent `agents.permission`, synced after legacy migration finishes).
-  const [perms, setPerms] = useState<Permissions | null>(null);
   const [permError, setPermError] = useState<unknown>('');
-  const moving = !!legacyChoice(stored);
-  useEffect(() => {
-    if (moving) return;
-    let live = true;
-    (core.request({ op: 'agent_permission_get' }) as Promise<Permissions>).then(
-      (r) => live && setPerms(r),
-      (e) => live && setPermError(e),
-    );
-    return () => void (live = false);
-  }, [core, moving]);
 
   const cli = agent === 'claude' || agent === 'codex' ? (agent as AgentCli) : null;
   const acpName = agent.startsWith('acp:') ? agent.slice(4) : null;
@@ -184,27 +185,17 @@ export function NewSessionsCard({
       : agentName;
   const agentDesc = agent === '' ? t('providersPage.lastUsedDesc') : t('providersPage.startsWith', { value: previewValue });
 
-  // Permissions logic: scoped to the selected CLI agent, or applied across CLI agents when "Last used".
-  const permTarget: AgentCli = cli ?? 'claude';
+  // Permissions logic: only writes a single CLI agent when one is explicitly chosen as Default agent;
+  // when "Last used", ACP, or Plain shell is chosen, shows a read-only per-agent summary (per-agent selects live in each agent's detail pane).
   const codexOnly = cli === 'codex';
-  const bypassBlocked = !codexOnly && !!perms?.claude_bypass_disabled;
-  const permValue = perms
-    ? codexOnly && perms.codex === 'accept-edits'
-      ? 'ask'
-      : perms[permTarget]
-    : '';
+  const bypassBlocked = cli === 'claude' && !!perms?.claude_bypass_disabled;
+  const permValue = cli && perms ? (codexOnly && perms.codex === 'accept-edits' ? 'ask' : perms[cli]) : '';
   const writePerm = (choice: string) => {
+    if (!cli) return;
     setPermError('');
-    if (cli) {
-      (core.request({ op: 'agent_permission_set', agent: cli, choice }) as Promise<Permissions>).then(setPerms, setPermError);
-      return;
-    }
-    const codexChoice = choice === 'accept-edits' ? 'ask' : choice;
-    Promise.all([
-      core.request({ op: 'agent_permission_set', agent: 'claude', choice }) as Promise<Permissions>,
-      core.request({ op: 'agent_permission_set', agent: 'codex', choice: codexChoice }) as Promise<Permissions>,
-    ]).then(([, next]) => setPerms(next), setPermError);
+    void onSetPermission(cli, choice).catch(setPermError);
   };
+  const activePermError = permError || permLoadError;
 
   return (
     <Sec id="h-new-sessions" title={t('providersPage.newSessions')}>
@@ -227,13 +218,13 @@ export function NewSessionsCard({
         <Row
           setting="newDefaultModel"
           sub
-          label={t('agents.new.model')}
+          label={t('providers.modelOne')}
           desc={acpName && !acpAllModels.length && !cur.model ? t('picker3.signInModels') : undefined}
           chip={cli ? <SourceTag t={t} source={sourceOf(stored, cli, 'model', null, known)} /> : undefined}
-          reset={<Reset t={t} label={t('agents.new.model')} show={!!cur.model} run={() => pickModel('')} />}
+          reset={<Reset t={t} label={t('providers.modelOne')} show={!!cur.model} run={() => pickModel('')} />}
           control={
             cli ? (
-              <Select label={t('agents.new.model')} value={typing ? CUSTOM : (cur.model ?? '')} onChange={pickModel}>
+              <Select label={t('providers.modelOne')} value={typing ? CUSTOM : (cur.model ?? '')} onChange={pickModel}>
                 <option value="">{unset}</option>
                 {cliModels.map((o) => (
                   <option key={o.value!} value={o.value!}>
@@ -243,7 +234,7 @@ export function NewSessionsCard({
                 <option value={CUSTOM}>{t('agents.new.custom')}</option>
               </Select>
             ) : acpAllModels.length > 0 || cur.model ? (
-              <Select label={t('agents.new.model')} value={cur.model ?? ''} onChange={(v) => storeModel(v || undefined)}>
+              <Select label={t('providers.modelOne')} value={cur.model ?? ''} onChange={(v) => storeModel(v || undefined)}>
                 <option value="">{unset}</option>
                 {acpShownModels.map((m) => (
                   <option key={m.value} value={m.value}>
@@ -323,41 +314,57 @@ export function NewSessionsCard({
           }
         />
       )}
-      <Row
-        setting="newDefaultPermissions"
-        label={t('providersManage.permission')}
-        desc={t('providersManage.permissionNote')}
-        why={bypassBlocked ? <Why id="why-new-bypass" reason={t('providersManage.bypassOff')} /> : undefined}
-        reset={
-          perms ? (
-            <Reset
-              t={t}
-              label={t('providersManage.permission')}
-              show={!bypassBlocked && permValue !== DEFAULT_PERMISSION}
-              run={() => writePerm(DEFAULT_PERMISSION)}
-            />
-          ) : undefined
-        }
-        control={
-          perms ? (
-            <Select
-              label={t('providersManage.permission')}
-              describedBy={bypassBlocked ? 'why-new-bypass' : undefined}
-              value={permValue}
-              onChange={writePerm}
-            >
-              <option value="own">{t('agents.new.permOwn')}</option>
-              <option value="ask">{t('agents.new.permAsk')}</option>
-              {!codexOnly && <option value="accept-edits">{t('agents.new.permEdits')}</option>}
-              <option value="auto">{t('mode.auto')}</option>
-              <option value="full-access" disabled={bypassBlocked}>
-                {t(codexOnly ? 'agents.new.permYolo' : 'mode.bypass permissions')}
-              </option>
-            </Select>
-          ) : null
-        }
-        extra={permError ? <ErrorLine t={t} error={permError} /> : undefined}
-      />
+      {cli ? (
+        <Row
+          setting="newDefaultPermissions"
+          label={t('providersManage.permission')}
+          desc={t('providersManage.permissionNote')}
+          why={bypassBlocked ? <Why id="why-new-bypass" reason={t('providersManage.bypassOff')} /> : undefined}
+          reset={
+            perms ? (
+              <Reset
+                t={t}
+                label={t('providersManage.permission')}
+                show={!bypassBlocked && permValue !== DEFAULT_PERMISSION}
+                run={() => writePerm(DEFAULT_PERMISSION)}
+              />
+            ) : undefined
+          }
+          control={
+            perms ? (
+              <Select
+                label={t('providersManage.permission')}
+                describedBy={bypassBlocked ? 'why-new-bypass' : undefined}
+                value={permValue}
+                onChange={writePerm}
+              >
+                <option value="own">{t('agents.new.permOwn')}</option>
+                <option value="ask">{t('agents.new.permAsk')}</option>
+                {!codexOnly && <option value="accept-edits">{t('agents.new.permEdits')}</option>}
+                <option value="auto">{t('mode.auto')}</option>
+                <option value="full-access" disabled={bypassBlocked}>
+                  {t(codexOnly ? 'agents.new.permYolo' : 'mode.bypass permissions')}
+                </option>
+              </Select>
+            ) : null
+          }
+          extra={activePermError ? <ErrorLine t={t} error={activePermError} /> : undefined}
+        />
+      ) : (
+        <Row
+          setting="newDefaultPermissions"
+          label={t('providersManage.permission')}
+          desc={t('providersPage.permissionPerAgent')}
+          control={
+            perms ? (
+              <span className="psplit-perm-summary" data-field="permission-summary">
+                {`Claude: ${permissionLabel(t, 'claude', perms.claude)} · Codex: ${permissionLabel(t, 'codex', perms.codex)}`}
+              </span>
+            ) : null
+          }
+          extra={permLoadError ? <ErrorLine t={t} error={permLoadError} /> : undefined}
+        />
+      )}
     </Sec>
   );
 }

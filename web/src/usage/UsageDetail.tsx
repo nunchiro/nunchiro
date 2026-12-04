@@ -152,22 +152,22 @@ export function Daily({ t, d }: { t: T; d: Detail }) {
         <caption id="u4-cal-cap" className="sr">
           {t('usage.v4.dailyAria')}
         </caption>
-        <thead>
-          <tr>
-            <td />
+        <thead role="rowgroup">
+          <tr role="row">
+            <td role="cell" />
             {names.map((name, c) => (
-              <th key={c} scope="col" className="u4-wd">
+              <th key={c} scope="col" role="columnheader" className="u4-wd">
                 {name}
               </th>
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {Array.from({ length: 6 }, (_, w) => {
             const weekStart = start + w * 7;
             return (
-              <tr key={w}>
-                <th scope="row" className="u4-wk">
+              <tr key={w} role="row">
+                <th scope="row" role="rowheader" className="u4-wk">
                   {dayLabel(weekStart)}
                 </th>
                 {names.map((_, c) => {
@@ -175,14 +175,14 @@ export function Daily({ t, d }: { t: T; d: Detail }) {
                   const label = dayLabel(day);
                   if (day > today) {
                     return (
-                      <td key={day} className="cell fut" title={label}>
+                      <td key={day} role="cell" className="cell fut" title={label}>
                         <span className="sr">{label}</span>
                       </td>
                     );
                   }
                   const count = of(day);
                   return (
-                    <td key={day} className={`cell h${step(count, max)}${day === best && max > 0 ? ' best' : ''}`} title={`${label} · ${tokens(count)}`}>
+                    <td key={day} role="cell" className={`cell h${step(count, max)}${day === best && max > 0 ? ' best' : ''}`} title={`${label} · ${tokens(count)}`}>
                       <span className="sr">{`${label}: ${t('usage.tokens', { n: tokens(count) })}`}</span>
                     </td>
                   );
@@ -247,11 +247,11 @@ export function Hours({ t, d, range }: { t: T; d: Detail; range: string }) {
         <caption id="u4-hours-cap" className="sr">
           {t('usage.v4.hoursAria')}
         </caption>
-        <thead>
-          <tr>
-            <td />
+        <thead role="rowgroup">
+          <tr role="row">
+            <td role="cell" />
             {Array.from({ length: 24 }, (_, h) => (
-              <th key={h} scope="col" className="u4-hl">
+              <th key={h} scope="col" role="columnheader" className="u4-hl">
                 {h % 6 === 0 ? (
                   <>
                     {h}
@@ -264,14 +264,14 @@ export function Hours({ t, d, range }: { t: T; d: Detail; range: string }) {
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {days.map((name, w) => (
-            <tr key={w}>
-              <th scope="row" className="u4-wd-row">
+            <tr key={w} role="row">
+              <th scope="row" role="rowheader" className="u4-wd-row">
                 {name}
               </th>
               {d.hours.slice(w * 24, w * 24 + 24).map((v, h) => (
-                <td key={`${w}-${h}`} className={`cell h${step(v, max)}`} title={`${name} ${h}:00 · ${tokens(v)}`}>
+                <td key={`${w}-${h}`} role="cell" className={`cell h${step(v, max)}`} title={`${name} ${h}:00 · ${tokens(v)}`}>
                   <span className="sr">{`${name} ${h}:00: ${t('usage.tokens', { n: tokens(v) })}`}</span>
                 </td>
               ))}

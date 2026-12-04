@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { openRow } from './accounts-rows';
+import { more, openRow } from './accounts-rows';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
 import { stripOnTop, expect, openWindow, test, type Core, codexFake } from './fixtures';
 import { openSettings } from './settings-modal';
@@ -54,7 +54,7 @@ async function turn(core: Core, id: string) {
   }
   await expect.poll(() => listed(core, id)?.completion_seq ?? 0, { timeout: 10_000 }).toBeGreaterThan(0);
 }
-const head = (app: Page, agent: string) => app.locator(`#s-accounts [data-row="${agent}"] .prv-chips`);
+const head = (app: Page, agent: string) => app.locator(`#s-accounts .acct-agent[data-agent="${agent}"] .psplit-dpill`);
 const row = (app: Page, agent: string, id: string) => app.locator(`#s-accounts .acct-agent[data-agent="${agent}"] .acct-card[data-account="${id}"] .acct-signed`);
 /** An added Claude account's state once its list probe answered. Under load a probe can come back with no answer, and the
  *  row then rightly reads "Could not check"; the page probes again when the window gets focus back. */
@@ -77,12 +77,12 @@ test('signin states: a probe that died reads "Couldn\'t check", a running sessio
 
   // Codex's own check ran as the page opened (accounts probe 11-10) and died: the head says so and offers Check, never
   // "Signed out"; a Check that dies again says the same.
+  await openRow(app, 'Codex');
   await expect(head(app, 'codex')).toHaveText("Could not check");
   const check = app.getByRole('button', { name: 'Check Codex sign-in for Default' });
   await check.click();
   await expect(check).toBeEnabled();
   await expect(head(app, 'codex')).toHaveText("Could not check");
-  await openRow(app, 'Codex');
   await expect(row(app, 'codex', 'own')).toHaveText("Could not check");
   await expect(row(app, 'codex', 'own')).not.toHaveText(/Signed out|Unknown/);
 
@@ -147,7 +147,7 @@ test('signin states: an agent that quit, or one with no turn yet, proves nothing
   await probedAs(app, ID, 'Signed out');
   await expect(signInOn(app, 'work')).toBeVisible();
   await expect(row(app, 'claude', 'own')).toHaveText('Signed out');
-  await expect(head(app, 'claude')).toHaveText('Signed out');
+  await expect(head(app, 'claude')).toHaveText('Sign-in needed');
   // The live agent completes a turn: now it proves the sign-in.
   await turn(core, live.id);
   // q67 look (new 1): the page reads the window's live sessions, so the proof shows at once, with no focus and no poll.
@@ -163,8 +163,9 @@ test('signin states: the picked account with a live agent and a turn reads Signe
   await openWindow(app);
   await providers(app);
   await openRow(app, 'Claude');
-  await app.getByRole('combobox', { name: 'Default account · Claude' }).selectOption(ID);
   const card = app.locator(`#s-accounts .acct-agent[data-agent="claude"] .acct-card[data-account="${ID}"]`);
+  await more(card);
+  await card.getByRole('button', { name: 'Set as default' }).click();
   await expect(card).toContainText('Default');
   await expect(row(app, 'claude', ID)).toHaveText('Signed in');
   await expect(card).not.toContainText('Signed out, so new sessions start');

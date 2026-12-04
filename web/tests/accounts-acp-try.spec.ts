@@ -24,14 +24,14 @@ async function row(app: Parameters<typeof openWindow>[0]) {
 test('acp_try: a test message answers, the receipt shows, the chip reads Answered today', async ({ app, core }) => {
   approved(core);
   const r = await row(app);
-  await expect(r.locator('.prv-row')).toContainText('Not tried');
   await openRow(app, 'acme');
+  await expect(r.locator('[data-detail-section="try"] .psplit-sec-hd')).toContainText('Not tried');
   const test = r.locator('[data-field="acp-try"]');
   await expect(test).toContainText('Reply with the one word: ready.');
   await test.getByRole('button', { name: 'Send a test message' }).click();
   await expect(test).toContainText('Answered “ready” in');
   await expect(test).toContainText('Message sent · answer read · turn ended · acme 0.9.1');
-  await expect(r.locator('.prv-row')).toContainText('Answered today');
+  await expect(r.locator('[data-detail-section="try"] .psplit-sec-hd')).toContainText('Answered today');
   expect(fs.readFileSync(path.join(core.home, 'acme.log'), 'utf8')).toContain('Reply with the one word: ready.');
 });
 
@@ -43,7 +43,7 @@ test('acp_try: an error result is one failure sentence and the chip reads Test f
   await test.getByRole('button', { name: 'Send a test message' }).click();
   await expect(test).toContainText('quota exceeded');
   await expect(test.getByRole('button', { name: 'Send again' })).toBeVisible();
-  await expect(r.locator('.prv-row')).toContainText('Test failed');
+  await expect(r.locator('[data-detail-section="try"] .psplit-sec-hd')).toContainText('Test failed');
 });
 
 test('acp_try: nothing is sent without the click', async ({ app, core }) => {

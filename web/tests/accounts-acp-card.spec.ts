@@ -21,13 +21,20 @@ async function card(app: Page, name: string) {
   await openRow(app, name);
   return app.locator(`#s-accounts .acct-agent[data-agent="${name.toLowerCase()}"]`);
 }
-/** The divider lines drawn on the first shown line of a block: none is right. */
+/** The divider lines drawn on the first shown line of a section: none is right. */
 const firstLineDividers = (c: Locator) =>
-  c.locator('.prv-bb').evaluateAll((blocks) =>
+  c.locator('.psplit-sec').evaluateAll((blocks) =>
     blocks.flatMap((b) => {
       const first = [...b.querySelectorAll('.prv-ln')].find((l) => l.getBoundingClientRect().height > 0);
       if (!first) return [];
-      const shownBefore = [...b.querySelectorAll('*')].some((e) => e.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING && !e.contains(first) && e.getBoundingClientRect().height > 0 && !first.contains(e));
+      const shownBefore = [...b.querySelectorAll('*')].some(
+        (e) =>
+          !e.closest('.psplit-sec-hd') &&
+          e.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING &&
+          !e.contains(first) &&
+          e.getBoundingClientRect().height > 0 &&
+          !first.contains(e),
+      );
       return !shownBefore && parseFloat(getComputedStyle(first).borderTopWidth) > 0 ? [first.textContent ?? ''] : [];
     }),
   );
@@ -52,7 +59,7 @@ test('acp card: Connection & sign-in says what Sign in does, with no divider on 
   grant(core, cmd);
   await openWindow(app);
   const acme = await card(app, 'acme');
-  const login = acme.locator('.prv-blk').filter({ hasText: 'Connection & sign-in' });
+  const login = acme.locator('[data-detail-section="sign-in"]');
   await expect(login.getByRole('button', { name: 'Sign in' })).toBeVisible({ timeout: 15_000 });
   await expect(login.locator('[data-field="acp-login-what"]')).toHaveText("Sign in opens acme's own login in a terminal tab.");
   expect(await firstLineDividers(acme)).toEqual([]);
@@ -62,6 +69,6 @@ test('claude card: Path, the first line of Advanced, has no divider above it', a
   fs.writeFileSync(path.join(core.home, 'bin/claude'), `#!/bin/sh\ncase "$1" in --version) echo '2.1.311 (Claude Code)'; exit 0;; esac\nexit 1\n`, { mode: 0o700 });
   await openWindow(app);
   const claude = await card(app, 'Claude');
-  await expect(claude.locator('.prv-blk').filter({ hasText: 'Advanced' }).locator('.prv-ln').first()).toContainText('Path');
+  await expect(claude.locator('[data-detail-section="command"] .prv-ln').first()).toContainText('Path');
   expect(await firstLineDividers(claude)).toEqual([]);
 });

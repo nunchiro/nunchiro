@@ -1,17 +1,16 @@
-// Ticket 358, mock #failed2 and #tile: the actions under a failed row of Settings > Accounts, and a tile's links. Mounted one
+// Ticket 358, mock #failed2: the actions under a failed row of Settings > Accounts. Mounted one
 // line per place from AccountsPage. An ACP row's diagnostics text comes whole from the core (acp/mod.rs `diagnostics`); links
 // come only from the fixed tables (known.toml, UNCONFIRMED, DOCS), never from an agent or a settings file.
-import { useState, type ReactNode } from 'react';
-import type { AcpRow, CoreClient, TerminalAgent } from '../../api';
+import { useState } from 'react';
+import type { CoreClient, TerminalAgent } from '../../api';
 import { reveal } from '../../files/open';
-import { Icon } from '../../icons/Icon';
 import { openExternal } from '../../sandbox/link';
 import { copyText } from '../../terminal/clipboard';
 import { RefreshIcon } from '../git/logos';
 import { inApp } from '../lifetime/tauri';
 import { StrokeIcon } from '../shell/NavIcon';
 import { ErrorLine } from '../../errors';
-import { UNCONFIRMED, type T } from './providers';
+import { type T } from './providers';
 
 const COPIED_MS = 1500;
 /** The check where a link leaves for the browser: anything but https draws no button at all. */
@@ -84,37 +83,6 @@ export function FailedActions({ t, core, diagnostics, docs, onRecheck }: { t: T;
         </p>
       )}
       <ErrorLine t={t} error={error} className="prv-note bad" />
-    </div>
-  );
-}
-
-/** A tile and, when the table has a page for it, its info mark: a sibling of the tile, which may be a button. */
-export function TileSlot({ t, id, row, children }: { t: T; id: string; row?: AcpRow; children: ReactNode }) {
-  const known = UNCONFIRMED.find((u) => u.name === id);
-  const links: [string, string | null | undefined][] = [
-    [t('providersFailed.docs'), https(row?.docs_url ?? known?.docs)],
-    [t('providersFailed.source'), https(row?.source_url ?? known?.source)],
-  ];
-  if (!links.some(([, url]) => url)) return <>{children}</>;
-  return (
-    <div className="prv-slot">
-      {children}
-      <details className="acct-more prv-info">
-        <summary aria-label={t('providersFailed.tileLinks', { label: row?.label ?? known?.label ?? id })}>
-          <Icon name="info" size={13} />
-        </summary>
-        <div className="acct-menu">
-          {links.map(
-            ([word, url]) =>
-              url && (
-                <button key={word} type="button" className="acct-link" onClick={() => void openExternal(url)}>
-                  {word}
-                  <StrokeIcon name="ext" size={12} />
-                </button>
-              ),
-          )}
-        </div>
-      </details>
     </div>
   );
 }

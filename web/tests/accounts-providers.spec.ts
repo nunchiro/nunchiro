@@ -57,7 +57,7 @@ test('providers: the Claude detail has its sections in order, and setting a defa
   await providers(app);
   await selectAgent(app, 'claude');
   const detail = app.locator('#s-accounts [data-agent-detail="claude"]');
-  await expect(detail.locator('.psplit-sec-hd h3')).toHaveText(['Accounts', 'Models', 'Version', 'Command']);
+  await expect(detail.locator('.psplit-sec-hd h3')).toHaveText(['Accounts', 'Models', 'Permission', 'Version', 'Command']);
   await expect(detail.locator('.acct-card')).toHaveCount(2);
   const workRow = detail.locator(`.acct-card[data-account="${ID}"]`);
   await workRow.locator('.acct-more > summary').click();

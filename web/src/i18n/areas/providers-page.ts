@@ -34,6 +34,7 @@ declare module '../index' {
     'providersPage.signInNeeded': true;
     'providersPage.removeAgent': true;
     'providersPage.noMatches': true;
+    'providersPage.permissionPerAgent': true;
   }
 }
 
@@ -71,6 +72,7 @@ export const en = {
   'providersPage.signInNeeded': 'Sign-in needed',
   'providersPage.removeAgent': 'Remove agent',
   'providersPage.noMatches': 'No agents match.',
+  'providersPage.permissionPerAgent': 'Set per agent below, or pick a default agent above.',
 };
 export const ko = {
   'providersPage.forAll': '모든 에이전트 공통',
@@ -93,7 +95,7 @@ export const ko = {
   'providersPage.searchCatalogue': '에이전트 검색',
   'providersPage.customCommand': '직접 명령 입력…',
   'providersPage.lastUsedDesc': '새 세션은 마지막으로 사용한 에이전트로 시작합니다.',
-  'providersPage.startsWith': '새 세션은 {value}로 시작합니다.',
+  'providersPage.startsWith': '새 세션 시작: {value}',
   'providersPage.version': '버전',
   'providersPage.upToDate': '최신 버전',
   'providersPage.updateAvailable': '업데이트 가능 · {version}',
@@ -106,6 +108,7 @@ export const ko = {
   'providersPage.signInNeeded': '로그인 필요',
   'providersPage.removeAgent': '에이전트 제거',
   'providersPage.noMatches': '일치하는 에이전트가 없습니다.',
+  'providersPage.permissionPerAgent': '아래 각 에이전트에서 설정하거나 위에서 기본 에이전트를 선택하세요.',
 };
 export const ja = {
   'providersPage.forAll': 'すべてのエージェント共通',
@@ -141,6 +144,7 @@ export const ja = {
   'providersPage.signInNeeded': 'ログインが必要',
   'providersPage.removeAgent': 'エージェントを削除',
   'providersPage.noMatches': '一致するエージェントがありません。',
+  'providersPage.permissionPerAgent': '下の各エージェントで設定するか、上でデフォルトのエージェントを選んでください。',
 };
 export const zhHans = {
   'providersPage.forAll': '所有代理通用',
@@ -176,6 +180,7 @@ export const zhHans = {
   'providersPage.signInNeeded': '需要登录',
   'providersPage.removeAgent': '移除代理',
   'providersPage.noMatches': '没有匹配的代理。',
+  'providersPage.permissionPerAgent': '在下方各代理中分别设置，或在上方选择默认代理。',
 };
 export const zhHant = {
   'providersPage.forAll': '所有代理通用',
@@ -211,6 +216,7 @@ export const zhHant = {
   'providersPage.signInNeeded': '需要登入',
   'providersPage.removeAgent': '移除代理',
   'providersPage.noMatches': '沒有相符的代理。',
+  'providersPage.permissionPerAgent': '在下方各代理中分別設定，或在上方選擇預設代理。',
 };
 export const es = {
   'providersPage.forAll': 'Para todos los agentes',
@@ -246,6 +252,7 @@ export const es = {
   'providersPage.signInNeeded': 'Inicio de sesión necesario',
   'providersPage.removeAgent': 'Quitar agente',
   'providersPage.noMatches': 'Ningún agente coincide.',
+  'providersPage.permissionPerAgent': 'Configúralo por agente abajo o elige un agente predeterminado arriba.',
 };
 export const fr = {
   'providersPage.forAll': 'Pour tous les agents',
@@ -281,6 +288,7 @@ export const fr = {
   'providersPage.signInNeeded': 'Connexion requise',
   'providersPage.removeAgent': 'Retirer l’agent',
   'providersPage.noMatches': 'Aucun agent ne correspond.',
+  'providersPage.permissionPerAgent': 'Définir par agent ci-dessous ou choisir un agent par défaut ci-dessus.',
 };
 export const pt = {
   'providersPage.forAll': 'Para todos os agentes',
@@ -316,4 +324,5 @@ export const pt = {
   'providersPage.signInNeeded': 'Login necessário',
   'providersPage.removeAgent': 'Remover agente',
   'providersPage.noMatches': 'Nenhum agente encontrado.',
+  'providersPage.permissionPerAgent': 'Defina por agente abaixo ou escolha um agente padrão acima.',
 };

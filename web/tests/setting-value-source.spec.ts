@@ -11,6 +11,7 @@ async function openClaude(app: Page) {
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   await goPage(app, 'Providers');
   await openRow(app, 'Claude');
+  await app.locator('[data-row="newDefaultAgent"] select').selectOption('claude');
 }
 async function seedDefaults(app: Page, stored: unknown) {
   await app.evaluate((v) => {
@@ -50,7 +51,7 @@ test('setting_value_source_tags_follow_the_scope', async ({ app, core }) => {
   await expect(tag(app, 'newDefaultEffort')).toHaveCount(0);
 
   // A value set here (All projects) shows no tag.
-  await app.getByRole('combobox', { name: 'Effort · Claude', exact: true }).selectOption('high');
+  await app.getByRole('combobox', { name: 'Effort', exact: true }).selectOption('high');
   await expect(tag(app, 'newDefaultEffort')).toHaveCount(0);
 
   // The project's own page: its model is set right there; an unset effort reads "Follow All projects", with no tag.

@@ -93,10 +93,10 @@ test('every_section_of_a_detail_pane_is_present_in_order: Claude, Codex, an appr
   const heads = (agent: string) => app.locator(`#s-accounts [data-agent-detail="${agent}"] .psplit-sec-hd h3`);
 
   await selectAgent(app, 'claude');
-  await expect(heads('claude')).toHaveText(['Accounts', 'Models', 'Version', 'Command']);
+  await expect(heads('claude')).toHaveText(['Accounts', 'Models', 'Permission', 'Version', 'Command']);
 
   await selectAgent(app, 'codex');
-  await expect(heads('codex')).toHaveText(['Accounts', 'Models', 'Version', 'Limit resets', 'Command']);
+  await expect(heads('codex')).toHaveText(['Accounts', 'Models', 'Permission', 'Version', 'Limit resets', 'Command']);
 
   await selectAgent(app, 'acme');
   await expect(heads('acme')).toHaveText(['Sign in', 'Try', 'Models', 'Version', 'Command']);

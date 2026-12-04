@@ -35,10 +35,13 @@ import {
   AcpModelSection,
   CommandSection,
   ModelSection,
+  PermissionRow,
   UseSwitch,
   shownSigned,
   usageAsk,
+  type AgentPermissions,
 } from './sections';
+import type { AgentCli } from '../agents/newDefaults';
 import { AcpSteps } from './steps';
 import { AntigravityRuntimeRow, UpdateRow, poll as pollUpdates, useUpdates } from './updateRow';
 import { UpdateAll, UpdateMark } from './updates';
@@ -85,6 +88,9 @@ export type SplitProps = {
   setNarrowDetail: (v: boolean) => void;
   agentsOff: string[];
   defaultAgent: string;
+  perms: AgentPermissions | null;
+  permLoadError?: unknown;
+  onSetPermission: (agent: AgentCli, choice: string) => Promise<void>;
   checks: Partial<Record<AccountAgent, OwnCheck>>;
   checking: (agent: AccountAgent) => boolean;
   checked: (agent: AccountAgent) => boolean;
@@ -108,6 +114,7 @@ export type SplitProps = {
   onHooks: () => void;
   onViewUsage: (agent: AccountAgent, id: string) => void;
   renderSheets: (agent: AccountAgent) => ReactNode;
+  renderOtherSheets: (activeId: string) => ReactNode;
   renderSignIn: (agent: AccountAgent, name: string) => ReactNode;
   onAddBrowser: (agent: AccountAgent, name: string) => Promise<void>;
   onAddTerminal: (agent: AccountAgent, name: string) => Promise<boolean>;
@@ -118,7 +125,7 @@ export type SplitProps = {
   onAskRemove: (a: Account) => void;
   onPickDefault: (agent: AccountAgent, id: string) => Promise<void>;
   onRemoveEntry: (r: AcpRow) => Promise<void>;
-  onApproved: (label: string) => void;
+  onApproved: (label: string, name?: string) => void;
   onStepsApproved: (r: AcpRow) => void;
   onRefresh: () => Promise<void>;
   onReadAgents: () => Promise<unknown>;
@@ -147,6 +154,9 @@ export function ProviderSplit(p: SplitProps) {
     setNarrowDetail,
     agentsOff,
     defaultAgent,
+    perms,
+    permLoadError,
+    onSetPermission,
     checks,
     checking,
     checked,
@@ -170,6 +180,7 @@ export function ProviderSplit(p: SplitProps) {
     onHooks,
     onViewUsage,
     renderSheets,
+    renderOtherSheets,
     renderSignIn,
   } = p;
 
@@ -178,6 +189,7 @@ export function ProviderSplit(p: SplitProps) {
   const [updateErr, setUpdateErr] = useState<unknown>('');
   const optionRefs = useRef<(HTMLDivElement | null)[]>([]);
   const detailRef = useRef<HTMLDivElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
 
   // Reload agent versions whenever any tool finishes updating (running -> idle) or reports a new installed version.
   // Tracking here ensures updates that clear `run` on completion or finish in unselected panes still refresh headers.
@@ -327,12 +339,22 @@ export function ProviderSplit(p: SplitProps) {
     else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       choose(allItems[activeIdx].id, true);
+      requestAnimationFrame(() => {
+        const back = backRef.current;
+        if (back && back.offsetParent !== null) back.focus();
+        else detailRef.current?.focus();
+      });
       return;
     } else return;
     e.preventDefault();
     const target = allItems[next];
     choose(target.id, false);
     optionRefs.current[next]?.focus();
+  };
+
+  const onBack = () => {
+    setNarrowDetail(false);
+    requestAnimationFrame(() => optionRefs.current[activeIdx]?.focus());
   };
 
   const startUpdate = (tool: UpdateTool) => {
@@ -441,7 +463,7 @@ export function ProviderSplit(p: SplitProps) {
     const signInNode = renderSignIn(agent, name);
 
     return (
-      <div className="psplit-agent" data-agent-detail={agent}>
+      <div key={agent} className="psplit-agent acct-agent" data-agent={agent} data-agent-detail={agent}>
         <div className="psplit-dhead">
           <Mark name={agent} size="lg" />
           <div className="psplit-dtitle">
@@ -561,6 +583,20 @@ export function ProviderSplit(p: SplitProps) {
 
           <ModelSection t={t} kind={agent} />
 
+          <div className="psplit-sec" data-detail-section="permission">
+            <div className="psplit-sec-hd">
+              <h3>{t('providersManage.permission')}</h3>
+            </div>
+            <PermissionRow
+              t={t}
+              agent={agent}
+              name={name}
+              perms={perms}
+              loadError={permLoadError}
+              onSet={(choice) => onSetPermission(agent, choice)}
+            />
+          </div>
+
           {renderVersionSection(agent, version, found?.path)}
 
           {agent === 'codex' && (
@@ -618,7 +654,7 @@ export function ProviderSplit(p: SplitProps) {
     );
 
     return (
-      <div className="psplit-agent" data-agent-detail={r.name}>
+      <div key={r.name} className="psplit-agent acct-agent" data-agent={r.name} data-agent-detail={r.name}>
         <div className="psplit-dhead">
           <Mark name={r.name} service={r.source === 'service'} size="lg" />
           <div className="psplit-dtitle">
@@ -692,7 +728,7 @@ export function ProviderSplit(p: SplitProps) {
                 row={r}
                 onChange={() => setChanging(r.name)}
                 onRecheck={p.onRecheckRows}
-                onApproved={() => p.onApproved(r.label)}
+                onApproved={() => p.onApproved(r.label, r.name)}
               />
             ) : editingForm ? (
               <ProviderForm
@@ -702,7 +738,7 @@ export function ProviderSplit(p: SplitProps) {
                 row={r}
                 taken={[]}
                 onClose={() => setChanging('')}
-                onApproved={() => p.onApproved(r.label)}
+                onApproved={() => p.onApproved(r.label, r.name)}
               />
             ) : (
               <CommandSection
@@ -793,6 +829,7 @@ export function ProviderSplit(p: SplitProps) {
                       tabIndex={isSelected ? 0 : -1}
                       className={`psplit-opt psplit-opt-add${isSelected ? ' on' : ''}`}
                       data-agent={item.id}
+                      data-row={item.id}
                       onClick={() => choose(item.id, true)}
                     >
                       <span className="psplit-add-plus" aria-hidden="true">
@@ -812,6 +849,7 @@ export function ProviderSplit(p: SplitProps) {
                   tabIndex={isSelected ? 0 : -1}
                   className={`psplit-opt${isSelected ? ' on' : ''}${item.statusTone === 'off' ? ' off' : ''}`}
                   data-agent={item.id}
+                  data-row={item.id}
                   onClick={() => choose(item.id, true)}
                 >
                   <div className="psplit-row-top">
@@ -833,12 +871,13 @@ export function ProviderSplit(p: SplitProps) {
             })}
           </div>
 
-          <div className="psplit-detail" ref={detailRef}>
+          <div className="psplit-detail" ref={detailRef} tabIndex={-1}>
             <div className="psplit-backbar">
-              <button type="button" className="btn prv-ghost psplit-back" onClick={() => setNarrowDetail(false)}>
+              <button ref={backRef} type="button" className="btn prv-ghost psplit-back" onClick={onBack}>
                 <span aria-hidden="true">‹</span> {t('providersPage.agents')}
               </button>
             </div>
+            {renderOtherSheets(activeId)}
             {!accounts || !listed ? (
               <p className="psplit-loading" role="status">
                 {t('agents.page.checking')}

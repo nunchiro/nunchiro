@@ -2,13 +2,13 @@
 // adds to a section without rewriting AccountsPage. Only controls with a working core operation are here. Claude's and Codex's
 // path and arguments are `command.tsx`; an account's rename is `rename.tsx`.
 import { PLAIN } from '../../plainText';
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { accountName, type Account, type AccountAgent, type AccountUsage, type AcpRow, type CoreClient, type UsageLimit } from '../../api';
+import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { accountName, type Account, type AccountAgent, type AccountUsage, type AcpRow, type UsageLimit } from '../../api';
 import type { Key } from '../../i18n';
 import { Icon } from '../../icons/Icon';
 import { openSession } from '../../tree';
 import { agentState, type Session } from '../../types';
-import { ACP_NEW_DEFAULTS, AGENTS_OFF, cleanCustomModels, CUSTOM_MODELS, legacyChoice, MODEL_NAME, modelChoices, MODELS_OFF, NEW_DEFAULTS, validName, withoutDefaultModel, type AgentChoice, type AgentCli, type CustomModel } from '../agents/newDefaults';
+import { ACP_NEW_DEFAULTS, AGENTS_OFF, cleanCustomModels, CUSTOM_MODELS, MODEL_NAME, modelChoices, MODELS_OFF, NEW_DEFAULTS, validName, withoutDefaultModel, type AgentChoice, type AgentCli, type CustomModel } from '../agents/newDefaults';
 import { joinWords } from '../agents/words';
 import { Reset, Select, Switch, Why, WhyFix } from '../shell/Row';
 import { currentFeature, useCoreFeature, useFeatureSetting } from '../useFeatureSetting';
@@ -115,6 +115,7 @@ export function AccountsSection({
   const [addValue, setAddValue] = useState('');
   const opener = useRef<HTMLButtonElement>(null);
   const taken = accounts.filter((x) => !x.default).map((x) => x.label);
+  // "Your own" is the first account, so the first added one is "Account 2"; a taken name moves to the next number.
   const suggested = () => {
     for (let n = taken.length + 2; ; n++) {
       const s = t('accountAdd.suggested', { n });
@@ -163,6 +164,8 @@ export function AccountsSection({
           const here = runningOn(sessions, a);
           const isDefault = a.id === picked;
           const canRemove = !a.default && !a.session_default;
+          const canSetDefault = !isDefault && !!on.pickDefault;
+          const hasMenu = signed !== 'unknown' || canSetDefault || canRemove;
           const showDefaultTag = isDefault && shown.toLowerCase() !== t('providers.default').toLowerCase();
           return (
             <div key={a.id} className="psplit-row acct-card" data-account={a.id} data-agent-name={name}>
@@ -170,6 +173,17 @@ export function AccountsSection({
                 <span className="acct-name" title={a.folder}>
                   {shown}
                 </span>
+                {/* Ticket 450: Rename is on the row, next to the name it changes (owner 11-16: the agent's own account too). */}
+                <button
+                  type="button"
+                  className="acct-pencil"
+                  aria-label={t('providersManage.renameAria', { name, label: shown })}
+                  data-tip={t('providersManage.rename')}
+                  disabled={locked}
+                  onClick={() => setRenaming(a.id)}
+                >
+                  <Icon name="pencil" size={12} />
+                </button>
                 {showDefaultTag && <span className="psplit-tag">{t('providers.default')}</span>}
                 <small>{t(here === 1 ? 'providers.count.sessions.one' : 'providers.count.sessions.other', { n: here })}</small>
                 {isDefault && (a.fell_back || (!a.default && signed === 'no')) && <small>{t('providersManage.fellBack')}</small>}
@@ -214,35 +228,34 @@ export function AccountsSection({
                     {t('accountCards.checkAgain')}
                   </button>
                 )}
-                <details className="acct-more">
-                  <summary aria-label={t('providers.more', { label: shown })}>⋯</summary>
-                  <div className="acct-menu" onClick={(e) => e.currentTarget.closest('details')?.removeAttribute('open')}>
-                    <button type="button" className="acct-link" aria-label={t('providersManage.renameAria', { name, label: shown })} disabled={locked} onClick={() => setRenaming(a.id)}>
-                      {t('providersManage.rename')}
-                    </button>
-                    {!isDefault && on.pickDefault && (
-                      <button type="button" className="acct-link" disabled={locked} onClick={() => on.pickDefault!(a)}>
-                        {t('providersPage.setDefault')}
-                      </button>
-                    )}
-                    {signed === 'no' && (
-                      <button type="button" className="acct-link" aria-label={t('providersManage.signInAria', { name: `${name} · ${shown}` })} disabled={locked} onClick={() => on.signIn(a)}>
-                        {t('settings.accounts.signIn')}
-                      </button>
-                    )}
-                    {signed === 'yes' && (
-                      <button type="button" className="acct-link" aria-label={t('accountCards.signOutAria', { name: `${name} · ${shown}` })} disabled={locked} onClick={() => on.signOut(a)}>
-                        {t('accountCards.signOut')}
-                      </button>
-                    )}
-                    {canRemove && <div className="acct-menu-sep" role="separator" />}
-                    {canRemove && (
-                      <button type="button" className="acct-link acct-danger" aria-label={t('settings.accounts.removeAria', { name, label: a.label })} disabled={locked} onClick={() => on.remove(a)}>
-                        {t('settings.accounts.remove')}
-                      </button>
-                    )}
-                  </div>
-                </details>
+                {hasMenu && (
+                  <details className="acct-more">
+                    <summary aria-label={t('providers.more', { label: shown })}>⋯</summary>
+                    <div className="acct-menu" onClick={(e) => e.currentTarget.closest('details')?.removeAttribute('open')}>
+                      {canSetDefault && (
+                        <button type="button" className="acct-link" disabled={locked} onClick={() => on.pickDefault!(a)}>
+                          {t('providersPage.setDefault')}
+                        </button>
+                      )}
+                      {signed === 'no' && (
+                        <button type="button" className="acct-link" aria-label={t('providersManage.signInAria', { name: `${name} · ${shown}` })} disabled={locked} onClick={() => on.signIn(a)}>
+                          {t('settings.accounts.signIn')}
+                        </button>
+                      )}
+                      {signed === 'yes' && (
+                        <button type="button" className="acct-link" aria-label={t('accountCards.signOutAria', { name: `${name} · ${shown}` })} disabled={locked} onClick={() => on.signOut(a)}>
+                          {t('accountCards.signOut')}
+                        </button>
+                      )}
+                      {canRemove && (canSetDefault || signed !== 'unknown') && <div className="acct-menu-sep" role="separator" />}
+                      {canRemove && (
+                        <button type="button" className="acct-link acct-danger" aria-label={t('settings.accounts.removeAria', { name, label: a.label })} disabled={locked} onClick={() => on.remove(a)}>
+                          {t('settings.accounts.remove')}
+                        </button>
+                      )}
+                    </div>
+                  </details>
+                )}
               </span>
             </div>
           );
@@ -269,7 +282,8 @@ export function AccountsSection({
   );
 }
 
-/** Inline form opened by "+ Add account": Enter alone signs in through the browser; terminal login stays a quiet second way. */
+/** Ticket 450: inline form opened by "+ Add account"; the name is filled in already ("Account 2"), so Enter alone
+ *  signs in through the browser. The terminal login is the quiet second way. */
 function AddRowForm({
   t,
   agent,
@@ -296,9 +310,11 @@ function AddRowForm({
   const [sending, setSending] = useState(false);
   const duplicate = taken.includes(value.trim());
   const ok = validName(value) && !duplicate && !sending && !busy;
+  // Ticket 543: a name the core would refuse says so on the form's line; an empty name only waits for typing (data-idle).
   const refused = duplicate ? 'accountAdd.duplicate' : value.trim() !== '' && !validName(value) ? 'settingsWhy.accountName' : null;
   const whyId = `why-acct-${agent}`;
   const stop = { 'aria-describedby': refused ? whyId : undefined, 'aria-busy': sending || busy || undefined, 'data-idle': (!refused && !sending && !busy && !ok) || undefined } as const;
+  // Enter and the first button sign in through the browser; the terminal login is the link under them.
   const submit = async (go: (name: string) => Promise<unknown> = onSignIn) => {
     if (!ok) return;
     setSending(true);
@@ -307,13 +323,14 @@ function AddRowForm({
     if (done !== false) onClose();
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    // A key that belongs to an IME composition (Hangul) is the IME's: Enter then commits the syllable, never submits.
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       void submit();
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopPropagation(); // Settings must not close under it
       onClose();
     }
   };
@@ -367,53 +384,58 @@ export function UseSwitch({ t, agent, name, onOff }: { t: T; agent: AgentCli; na
   );
 }
 
-/** 기본 계정 (ticket 391): the account new sessions of this agent start on. */
-export function DefaultAccountRow({ t, name, accounts, picked, onPick }: { t: T; name: string; accounts: Account[]; picked: string; onPick: (id: string) => void }) {
-  const own = accounts.find((a) => a.default)?.id;
-  return (
-    <div data-row="newDefaultAccount">
-      <Ln k={t('providersPage.defaultAccount')} reset={<Reset t={t} label={t('providersPage.defaultAccount')} show={!!own && picked !== own} run={() => own && onPick(own)} />}>
-        <Select label={t('providersPage.defaultAccountAria', { name })} value={picked} onChange={onPick}>
-          {accounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {accountName(t, a)}
-            </option>
-          ))}
-        </Select>
-      </Ln>
-    </div>
-  );
-}
-
 /** What a new session starts with when nothing is stored (agent_permission.rs `stored_choice`). */
 const DEFAULT_PERMISSION = 'full-access';
-type Permissions = Record<AgentCli, AgentChoice> & { claude_bypass_disabled?: boolean };
+export type AgentPermissions = Record<AgentCli, AgentChoice> & { claude_bypass_disabled?: boolean };
+
 /** 권한 (ticket 358): the existing per-agent setting; it applies from the next new session. Only what the agent has is listed:
- *  Codex has no accept-edits, and its launch treats a stored one as ask (agent_permission.rs `codex_args`). */
-export function PermissionRow({ t, core, agent, name }: { t: T; core: CoreClient; agent: AgentCli; name: string }) {
-  const [now, setNow] = useState<Permissions | null>(null);
+ *  Codex has no accept-edits, and its launch treats a stored one as ask (agent_permission.rs `codex_args`).
+ *  Shared `perms` state is lifted to AccountsPage so edits here and in New sessions stay live-synced. */
+export function PermissionRow({
+  t,
+  agent,
+  name,
+  perms,
+  loadError,
+  onSet,
+}: {
+  t: T;
+  agent: AgentCli;
+  name: string;
+  perms: AgentPermissions | null;
+  loadError?: unknown;
+  onSet: (choice: string) => Promise<void>;
+}) {
   const [error, setError] = useState<unknown>('');
-  const fail = setError;
-  const [defaults] = useFeatureSetting(NEW_DEFAULTS);
-  const moving = !!legacyChoice(defaults);
-  useEffect(() => {
-    if (moving) return;
-    let live = true;
-    (core.request({ op: 'agent_permission_get' }) as Promise<Permissions>).then((r) => live && setNow(r), (e) => live && fail(e));
-    return () => void (live = false);
-  }, [core, moving]);
   const set = (choice: string) => {
     setError('');
-    (core.request({ op: 'agent_permission_set', agent, choice }) as Promise<Permissions>).then(setNow, fail);
+    void onSet(choice).catch(setError);
   };
   const codex = agent === 'codex';
-  const blocked = !codex && !!now?.claude_bypass_disabled;
-  const shown = now ? (codex && now.codex === 'accept-edits' ? 'ask' : now[agent]) : '';
+  const blocked = !codex && !!perms?.claude_bypass_disabled;
+  const shown = perms ? (codex && perms.codex === 'accept-edits' ? 'ask' : perms[agent]) : '';
   return (
     <div className="prv-rule" data-field="permission" data-agent={agent}>
-      <Ln k={t('providersManage.permission')} reset={now && <Reset t={t} label={`${t('providersManage.permission')} · ${name}`} show={!blocked && shown !== DEFAULT_PERMISSION} run={() => set(DEFAULT_PERMISSION)} />}>
-        {now && (
-          <Select label={`${t('providersManage.permission')} · ${name}`} describedBy={blocked ? `why-bypass-${agent}` : undefined} value={shown} onChange={set}>
+      <Ln
+        k={t('providersManage.permission')}
+        reset={
+          perms && (
+            <Reset
+              t={t}
+              label={`${t('providersManage.permission')} · ${name}`}
+              show={!blocked && shown !== DEFAULT_PERMISSION}
+              run={() => set(DEFAULT_PERMISSION)}
+            />
+          )
+        }
+      >
+        {perms && (
+          <Select
+            label={`${t('providersManage.permission')} · ${name}`}
+            describedBy={blocked ? `why-bypass-${agent}` : undefined}
+            value={shown}
+            onChange={set}
+          >
             <option value="own">{t('agents.new.permOwn')}</option>
             <option value="ask">{t('agents.new.permAsk')}</option>
             {!codex && <option value="accept-edits">{t('agents.new.permEdits')}</option>}
@@ -423,9 +445,10 @@ export function PermissionRow({ t, core, agent, name }: { t: T; core: CoreClient
             </option>
           </Select>
         )}
+        {/* Ticket 475: Claude's own settings turn it off, so no fix here; the reason says what happens instead. */}
         {blocked ? <Why id={`why-bypass-${agent}`} reason={t('providersManage.bypassOff')} /> : <small>{t('providersManage.permissionNote')}</small>}
       </Ln>
-      <ErrorLine t={t} error={error} />
+      <ErrorLine t={t} error={error || loadError} />
     </div>
   );
 }

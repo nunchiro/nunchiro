@@ -11,14 +11,16 @@ import { goPage } from './settings-nav';
 
 const FIXTURES = path.join(REPO, 'crates/nunchiro/tests/fixtures');
 const start = (core: Core, ...flags: string[]) => core.cli('session', 'start', '--kind', 'claude', '--project', core.project('demo'), '--label', 'claude', ...flags).session as { id: string };
-// Ticket 391: the old Accounts (model list) and Agents (default model) pages are both the Claude card on Providers.
-const page = async (app: Page, _old: 'Accounts' | 'Agents') => {
+// Ticket 391 & PR 1A Commit 6 (§4.10): Claude's model list lives in the Providers split detail pane;
+// the default model select lives in the New sessions card when Default agent = claude is chosen.
+const page = async (app: Page, old: 'Accounts' | 'Agents') => {
   await openSettings(app);
   await goPage(app, 'Providers');
   await openRow(app, 'Claude');
+  if (old === 'Agents') await app.locator('[data-row="newDefaultAgent"] select').selectOption('claude');
 };
 const models = (app: Page) => app.locator('#s-accounts [data-field="models"]');
-const defaultModel = (app: Page) => app.getByRole('combobox', { name: 'Default model and effort · Claude' });
+const defaultModel = (app: Page) => app.getByRole('combobox', { name: 'Model', exact: true });
 const labels = (app: Page) => defaultModel(app).locator('option').allTextContents();
 
 test('model_switch_reaches_new_session_choices_and_not_a_running_session', async ({ app, core }) => {
@@ -35,6 +37,7 @@ test('model_switch_reaches_new_session_choices_and_not_a_running_session', async
 
   // The defaults picker no longer offers it; Default and "Type a model" stay.
   await page(app, 'Agents');
+  await expect(defaultModel(app)).toBeVisible();
   await expect.poll(() => labels(app)).not.toContain('Haiku');
   expect(await labels(app)).toEqual(expect.arrayContaining(['Fable', 'Opus', 'Sonnet']));
   await closeSettings(app);

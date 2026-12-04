@@ -37,19 +37,22 @@ exec '${bin}.real' "$@"
   };
 }
 
-/** Opens this agent's row (Claude, Codex or an ACP entry's name) unless it is open already. */
+/** Selects this agent (Claude, Codex or an ACP entry's name) in the Providers split listbox and waits for its detail pane. */
 export async function openRow(app: Page, agent: string) {
-  const chevron = app.locator(`#s-accounts [data-row="${agent.toLowerCase()}"] .prv-chv`);
-  await chevron.waitFor();
-  // Accounts probe 11-10: the page checks "Your own" as it opens; its answer can drop the head's Check, which moves the
-  // head under a click. Wait for it first.
-  await expect(app.locator(`#s-accounts [data-row="${agent.toLowerCase()}"] .prv-chips`)).not.toHaveText('Checking…', { timeout: 25_000 });
-  // Round 3: the version line's "New version" mark lands when the core's background version read ends, and moves the head
-  // the same way; a click that missed is clicked again until the row is open.
+  const id = agent.toLowerCase();
+  const back = app.locator('#s-accounts .psplit-back');
+  if (await back.isVisible()) await back.click();
+  const opt = app.locator(`#s-accounts [role="option"][data-row="${id}"]`);
+  await opt.waitFor();
+  // Accounts probe 11-10 & Round 3: clicking while background status/version reads settle can miss; retry until selected.
   await expect(async () => {
-    if ((await chevron.getAttribute('aria-expanded')) !== 'true') await chevron.click();
-    await expect(chevron).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
+    if ((await opt.getAttribute('aria-selected')) !== 'true') await opt.click();
+    await expect(opt).toHaveAttribute('aria-selected', 'true', { timeout: 1_000 });
   }).toPass({ timeout: 15_000 });
+  const detail = app.locator(`#s-accounts .acct-agent[data-agent="${id}"]`);
+  await expect(detail).toBeVisible({ timeout: 15_000 });
+  await expect(opt.locator('.psplit-row-sub')).not.toHaveText('Checking…', { timeout: 25_000 });
+  await expect(detail.locator('.psplit-dpill')).not.toHaveText('Checking…', { timeout: 25_000 });
 }
 
 /** Opens an account card's ⋯ menu unless it is open already. */

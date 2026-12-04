@@ -25,9 +25,9 @@ import type { Session } from '../../types';
 import type { WithLog } from '../../picker/Picker';
 import { DEFAULT_AGENT } from '../onboarding/state';
 import { PINNED_ACP } from './providers';
-import { blockers, quoted, runningOn, usageAsk } from './sections';
+import { blockers, quoted, runningOn, usageAsk, type AgentPermissions } from './sections';
 import { renameAccount } from './rename';
-import { AGENTS_OFF } from '../agents/newDefaults';
+import { AGENTS_OFF, legacyChoice, NEW_DEFAULTS, type AgentCli } from '../agents/newDefaults';
 import { useFeatureSetting } from '../useFeatureSetting';
 import { checkOnOpen, checkOwn, ownLogin, sessionEnded, useOwnChecks, withOwnChecks } from './ownCheck';
 import { NewSessionsCard, defaultAgentSummary } from './defaults';
@@ -133,7 +133,7 @@ export function AccountsPage({
   const [rechecking, setRechecking] = useState(false);
   const [now, setNow] = useState(Date.now);
   // Selected option in the split listbox: 'claude', 'codex', an ACP entry's name, or ADD_ID.
-  const [selected, setSelected] = useState('claude');
+  const [selected, setSelected] = useState<string>(() => heldSignIn.s?.agent ?? 'claude');
   const [narrowDetail, setNarrowDetail] = useState(false);
   const [changing, setChanging] = useState('');
   const [removing, setRemoving] = useState('');
@@ -141,6 +141,36 @@ export function AccountsPage({
   const [, setEnded] = useState(0); // redraws when `loginEnded` changes
   const [agentsOff] = useFeatureSetting(AGENTS_OFF);
   const [defaultAgent] = useFeatureSetting(DEFAULT_AGENT);
+  const [newDefaults] = useFeatureSetting(NEW_DEFAULTS);
+
+  // Ticket 391: while an old stored permission is being moved into the core (features/new-session-defaults.tsx), the core's
+  // value is about to change: wait and read it after the move, never showing the value from before it.
+  const [perms, setPerms] = useState<AgentPermissions | null>(null);
+  const [permLoadError, setPermLoadError] = useState<unknown>('');
+  const movingPerms = !!legacyChoice(newDefaults);
+  useEffect(() => {
+    if (movingPerms) return;
+    let live = true;
+    (core.request({ op: 'agent_permission_get' }) as Promise<AgentPermissions>).then(
+      (r) => {
+        if (!live) return;
+        setPerms(r);
+        setPermLoadError('');
+      },
+      (e) => {
+        if (live) setPermLoadError(e);
+      },
+    );
+    return () => void (live = false);
+  }, [core, movingPerms]);
+  const setPermission = useCallback(
+    async (agent: AgentCli, choice: string) => {
+      const next = (await core.request({ op: 'agent_permission_set', agent, choice })) as AgentPermissions;
+      setPerms(next);
+      setPermLoadError('');
+    },
+    [core],
+  );
 
   /** Deep link from another surface: an unadded ACP entry opens its form in the catalogue; a pinned or approved one selects its detail. */
   const take = (acp: AcpRow[], name: string) => {
@@ -526,9 +556,10 @@ export function AccountsPage({
       setError(message(e));
     }
   };
-  const approved = (label: string) => {
+  const approved = (label: string, name?: string) => {
     setForm(null);
     setChanging('');
+    if (name) setSelected(name);
     setOpened(t('agents.page.approvedNote', { label }));
     void readAgents().catch((e) => setError(message(e)));
   };
@@ -561,6 +592,36 @@ export function AccountsPage({
           onConfirm={() => void runSignOut(signOut.account)}
           onCancel={() => setSignOut(null)}
         />
+      )}
+    </>
+  );
+
+  // Q9 ko-J9-1: switching to another agent in the split listbox while a confirm sheet is open must keep the sheet visible
+  // because it locks every other action until answered or cancelled.
+  const renderOtherSheets = (activeId: string) => (
+    <>
+      {removal && removal.account.agent !== activeId && (
+        <div className="psplit-diag">
+          <RemoveSheet
+            t={t}
+            removal={removal}
+            onLogout={() => void (removal.phase === 'blocked' ? closeAndRemove(removal) : logout(removal))}
+            onLeftovers={() => void confirmLeftovers(removal)}
+            onCancel={() => setRemoval(null)}
+          />
+        </div>
+      )}
+      {signOut && signOut.account.agent !== activeId && (
+        <div className="psplit-diag">
+          <SignOutSheet
+            t={t}
+            account={signOut.account}
+            running={signOut.running}
+            sessions={runningOn(sessions, signOut.account)}
+            onConfirm={() => void runSignOut(signOut.account)}
+            onCancel={() => setSignOut(null)}
+          />
+        </div>
       )}
     </>
   );
@@ -619,7 +680,15 @@ export function AccountsPage({
         )
       )}
 
-      <NewSessionsCard t={t} core={core} acp={rows} known={projects} />
+      <NewSessionsCard
+        t={t}
+        core={core}
+        acp={rows}
+        known={projects}
+        perms={perms}
+        permLoadError={permLoadError}
+        onSetPermission={setPermission}
+      />
 
       <ProviderSplit
         t={t}
@@ -642,6 +711,9 @@ export function AccountsPage({
         setNarrowDetail={setNarrowDetail}
         agentsOff={agentsOff}
         defaultAgent={defaultAgent}
+        perms={perms}
+        permLoadError={permLoadError}
+        onSetPermission={setPermission}
         checks={checks}
         checking={checking}
         checked={checked}
@@ -665,6 +737,7 @@ export function AccountsPage({
         onHooks={onHooks}
         onViewUsage={onViewUsage}
         renderSheets={renderSheets}
+        renderOtherSheets={renderOtherSheets}
         renderSignIn={renderSignIn}
         onAddBrowser={(agent, n) => signIn(agent, n)}
         onAddTerminal={(agent, n) => add(agent, n)}

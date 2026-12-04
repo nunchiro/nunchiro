@@ -79,7 +79,7 @@ export function AddAgentCatalogue({
   form: AddForm;
   setForm: (f: AddForm) => void;
   onRecheck: () => void;
-  onApproved: (label: string) => void;
+  onApproved: (label: string, name?: string) => void;
   onStepsApproved: (row: AcpRow) => void;
 }) {
   const [query, setQuery] = useState('');
@@ -143,7 +143,7 @@ export function AddAgentCatalogue({
             start={form.start}
             taken={entries.map((r) => r.name)}
             onClose={() => setForm(null)}
-            onApproved={(view) => onApproved(form.row?.label ?? form.start?.label ?? view.name)}
+            onApproved={(view) => onApproved(form.row?.label ?? form.start?.label ?? view.name, view.name)}
           />
         )}
       </div>
@@ -173,14 +173,9 @@ export function AddAgentCatalogue({
           const terminalOnly = !!r && !r.acp && !!r.found_path;
           const install = !service && (r ? !r.found_path : !!unconfirmed?.url);
           const url = r?.install_url ?? unconfirmed?.url;
+          const opensExternal = !steps && install && !!url;
           const pick = () => setForm({ row: r ?? null, start: unconfirmed && { name: unconfirmed.name, label: unconfirmed.label }, id, steps });
-          const actionLabel = steps
-            ? t('providers.install')
-            : install
-              ? t('providers.install')
-              : !service && r
-                ? t('providers.setUp')
-                : t('providers.setUp');
+          const actionLabel = steps || install ? t('providers.install') : t('providers.setUp');
           return (
             <div key={id} className={`psplit-row psplit-cat-row${added ? ' done' : ''}`} data-tile={id}>
               <Mark name={id} service={service} />
@@ -202,6 +197,7 @@ export function AddAgentCatalogue({
                   <button
                     type="button"
                     className="btn"
+                    aria-label={`${actionLabel} ${name}`}
                     onClick={() => {
                       if (steps) return pick();
                       if (install && url) void openExternal(url);
@@ -209,6 +205,7 @@ export function AddAgentCatalogue({
                     }}
                   >
                     {actionLabel}
+                    {opensExternal && <span aria-hidden="true"> ↗</span>}
                   </button>
                 )}
               </span>

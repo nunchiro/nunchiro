@@ -69,7 +69,7 @@ async function recordHeads(app: Page) {
     const seen = new Set<string>();
     (window as unknown as { __heads: Set<string> }).__heads = seen;
     new MutationObserver(() => {
-      for (const el of document.querySelectorAll('.acct-agent[data-agent="claude"] .prv-chips, .acct-agent[data-agent="codex"] .prv-chips, .acct-card[data-account="own"] .acct-signed'))
+      for (const el of document.querySelectorAll('#s-accounts [data-row="claude"] .psplit-row-sub, #s-accounts [data-row="codex"] .psplit-row-sub, .acct-agent[data-agent="claude"] .psplit-dpill, .acct-agent[data-agent="codex"] .psplit-dpill, .acct-card[data-account="own"] .acct-signed'))
         seen.add(el.textContent ?? '');
     }).observe(document, { subtree: true, childList: true, characterData: true });
   });
@@ -78,7 +78,7 @@ const heads = (app: Page) => app.evaluate(() => [...(window as unknown as { __he
 async function page(app: Page, name: string) {
   await goPage(app, name);
 }
-const head = (app: Page, agent: string) => app.locator(`#s-accounts [data-row="${agent}"] .prv-chips`);
+const head = (app: Page, agent: string) => app.locator(`#s-accounts [data-row="${agent}"] .psplit-row-sub`);
 const onboarding = (app: Page, agent: string) => app.locator(`.ob-panel[data-panel="providers"] [data-agent="${agent}"] .prv-chips`);
 
 test('check on open: a window opened straight on Providers checks each agent once, says Checking meanwhile, and asks nothing again for 10 s', async ({ app, core }) => {
@@ -95,8 +95,8 @@ test('check on open: a window opened straight on Providers checks each agent onc
   await openSettings(app);
   await page(app, 'Providers');
   await expect(head(app, 'codex')).toHaveText('Checking…');
-  await expect(head(app, 'claude')).toHaveText('Signed in');
-  await expect(head(app, 'codex')).toHaveText('Signed out');
+  await expect(head(app, 'claude')).toContainText('Signed in');
+  await expect(head(app, 'codex')).toHaveText('Sign-in needed');
   // One status run per account: each "Your own" by its check, the added account by the page's one list.
   const opened = () => [...runs(core).slice(0, 2), runs(core)[2] - before.account];
   await expect.poll(opened, { timeout: 15_000 }).toEqual([1, 1, 1]);
@@ -118,11 +118,11 @@ test('check on open: a window opened straight on Providers checks each agent onc
   expect([sent.checks('claude'), sent.checks('codex')]).toEqual([1, 1]);
   // "Check again" still forces one per agent.
   await page(app, 'Providers');
-  await expect(head(app, 'codex')).toHaveText('Signed out');
+  await expect(head(app, 'codex')).toHaveText('Sign-in needed');
   await app.getByRole('button', { name: 'Check again' }).click();
   await expect.poll(() => [sent.checks('claude'), sent.checks('codex')]).toEqual([2, 2]);
   await expect.poll(() => runs(core).slice(0, 2)).toEqual([2, 2]);
-  await expect(head(app, 'codex')).toHaveText('Signed out');
+  await expect(head(app, 'codex')).toHaveText('Sign-in needed');
 });
 
 test('check on open: Onboarding first, then Providers: the same state for the same account, one check each', async ({ app, core }) => {
@@ -138,9 +138,9 @@ test('check on open: Onboarding first, then Providers: the same state for the sa
   await expect(onboarding(app, 'codex')).toHaveText('Signed in');
   await expect(onboarding(app, 'claude')).toHaveText('Signed in');
   await page(app, 'Providers');
-  await expect(head(app, 'codex')).toHaveText('Signed in');
-  await expect(head(app, 'claude')).toHaveText('Signed in');
-  await app.locator('#s-accounts [data-row="codex"] .prv-chv').click();
+  await expect(head(app, 'codex')).toContainText('Signed in');
+  await expect(head(app, 'claude')).toContainText('Signed in');
+  await app.locator('#s-accounts [role="option"][data-row="codex"]').click();
   await expect(app.locator('#s-accounts .acct-agent[data-agent="codex"] .acct-card[data-account="own"] .acct-signed')).toHaveText('Signed in');
   expect([sent.checks('claude'), sent.checks('codex')]).toEqual([1, 1]);
   expect(runs(core).slice(0, 2)).toEqual([1, 1]);
@@ -193,8 +193,8 @@ test('check on open: Check again, then leaving Providers at once, sends no accou
   await openWindow(app);
   await openSettings(app);
   await page(app, 'Providers');
-  await expect(head(app, 'claude')).toHaveText('Signed in');
-  await expect(head(app, 'codex')).toHaveText('Signed out');
+  await expect(head(app, 'claude')).toContainText('Signed in');
+  await expect(head(app, 'codex')).toHaveText('Sign-in needed');
   const opened = [sent.checks('claude'), sent.checks('codex')];
   expect(opened).toEqual([1, 1]);
   fs.writeFileSync(path.join(core.home, 'slow-version'), '');
@@ -242,9 +242,9 @@ test('still checking: the page shows Checking and asks again until the real answ
   await openWindow(app);
   await openSettings(app);
   await page(app, 'Providers');
-  await expect(head(app, 'claude')).toHaveText('Signed in');
+  await expect(head(app, 'claude')).toContainText('Signed in');
   // Two "still checking" replies, each asked again after 5 s; the third reply is the real one.
-  await expect(head(app, 'codex')).toHaveText('Signed out', { timeout: 30_000 });
+  await expect(head(app, 'codex')).toHaveText('Sign-in needed', { timeout: 30_000 });
   expect(asks).toHaveLength(3);
   expect(asks[2] - asks[1]).toBeGreaterThanOrEqual(5_000);
   expect(await heads(app)).toContain('Checking…');

@@ -74,32 +74,40 @@ async function setup(app: Page, core: Core, answers: Record<string, string>, env
 }
 // Ticket 391: the whole card (head, update strip, open blocks), not only its head.
 const row = (app: Page, name: string) => app.locator(`#s-accounts .acct-agent[data-agent="${name}"]`);
+async function select(app: Page, name: string) {
+  await app.locator(`#s-accounts [role="listbox"] [role="option"][data-agent="${name}"]`).click();
+  await expect(row(app, name)).toBeVisible();
+  return row(app, name);
+}
 const mode = (core: Core, m: string) => fs.writeFileSync(path.join(core.env.HOME!, 'fake-mode'), m);
 const start = (core: Core, tool: string) => ownerOk(core, { op: 'agent_update_start', tool });
 const log = (core: Core) => fs.readFileSync(path.join(core.env.HOME!, 'update.log'), 'utf8');
 
 test('update_mark: an older install shows the new version; a tool with no confirmed source shows none', async ({ app, core }) => {
   await setup(app, core, GOOD);
-  const codex = row(app, 'codex');
+  const codex = await select(app, 'codex');
   await expect(codex.locator('.upd')).toHaveText('New version 0.170.0');
   await expect(codex.locator('.prv-ver')).toHaveText('0.161.0');
-  await expect(row(app, 'gemini').locator('.upd')).toHaveText('New version 0.10.0');
-  await expect(row(app, 'goose').locator('.prv-ver')).toHaveText('1.2.0');
-  await expect(row(app, 'goose').locator('.upd')).toHaveCount(0);
+  const gemini = await select(app, 'gemini');
+  await expect(gemini.locator('.upd')).toHaveText('New version 0.10.0');
+  const goose = await select(app, 'goose');
+  await expect(goose.locator('.prv-ver')).toHaveText('1.2.0');
+  await expect(goose.locator('.upd')).toHaveCount(0);
 });
 
 test('threat_update_args: a registry answer holding shell text gives no mark and the update runs the same arguments', async ({ app, core }) => {
   const text = '9.9.9; touch $HOME/PWNED_358';
   await setup(app, core, { ...GOOD, '/@anthropic-ai/claude-code/latest': version(text) });
-  await expect(row(app, 'codex').locator('.upd')).toBeVisible();
-  await expect(row(app, 'claude').locator('.upd')).toHaveCount(0);
-  await expect(row(app, 'claude')).not.toContainText('9.9.9');
+  await expect((await select(app, 'codex')).locator('.upd')).toBeVisible();
+  const claude = await select(app, 'claude');
+  await expect(claude.locator('.upd')).toHaveCount(0);
+  await expect(claude).not.toContainText('9.9.9');
   mode(core, 'same');
   start(core, 'claude');
-  await expect(row(app, 'claude').locator('.upd-meta')).toBeVisible({ timeout: POLLED });
-  await expect(row(app, 'claude').locator('.upd-line')).toHaveText('Update finished, but the version did not change · already up to date');
-  await expect(row(app, 'claude').locator('.upd-st .pchip')).toHaveText('No change');
-  await expect(row(app, 'claude').locator('.upd-st .pchip.bad')).toHaveCount(0);
+  await expect(claude.locator('.upd-meta')).toBeVisible({ timeout: POLLED });
+  await expect(claude.locator('.upd-line')).toHaveText('Update finished, but the version did not change · already up to date');
+  await expect(claude.locator('.upd-st .pchip')).toHaveText('No change');
+  await expect(claude.locator('.upd-st .pchip.bad')).toHaveCount(0);
   expect(log(core)).toBe('claude update\n');
   expect(fs.existsSync(path.join(core.env.HOME!, 'PWNED_358'))).toBe(false);
 });
@@ -167,22 +175,23 @@ test('update_screen: the three states of the mock, in Korean (REPORT capture)', 
   await setup(app, core, GOOD);
   mode(core, 'fail');
   start(core, 'gemini');
-  await expect(row(app, 'gemini').locator('.upd-st .pchip.bad')).toBeVisible({ timeout: POLLED });
+  await expect((await select(app, 'gemini')).locator('.upd-st .pchip.bad')).toBeVisible({ timeout: POLLED });
   mode(core, 'hang');
   start(core, 'claude');
-  await expect(row(app, 'claude').locator('.upd-run')).toBeVisible({ timeout: POLLED });
+  await expect((await select(app, 'claude')).locator('.upd-run')).toBeVisible({ timeout: POLLED });
   await app.evaluate(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language: 'ko' })));
   await app.reload();
   // A reload keeps Settings open, so ⌘, here would close it once the window listens again.
   await expect(app.getByRole('status').filter({ hasText: /^연결됨$/ })).toBeVisible();
   await expect(app.locator('.settings')).toBeVisible();
   await goPage(app, 'providers');
-  const claude = row(app, 'claude');
+  const claude = await select(app, 'claude');
   await expect(claude.locator('.upd-run')).toHaveText('업데이트 중');
   await expect(claude.getByRole('button', { name: '취소' })).toBeVisible();
-  await expect(row(app, 'codex').locator('.upd')).toHaveText('새 버전 0.170.0');
-  await expect(row(app, 'gemini').locator('.upd-line')).toHaveText('0.10.0 업데이트 실패 · could not reach the update server');
-  await expect(row(app, 'gemini').getByRole('button', { name: '다시 시도' })).toBeVisible();
+  await expect((await select(app, 'codex')).locator('.upd')).toHaveText('새 버전 0.170.0');
+  const gemini = await select(app, 'gemini');
+  await expect(gemini.locator('.upd-line')).toHaveText('0.10.0 업데이트 실패 · could not reach the update server');
+  await expect(gemini.getByRole('button', { name: '다시 시도' })).toBeVisible();
   await app.screenshot({ path: path.join(REPO, `.scratch/shots/update-${info.project.name}.png`) });
   ownerOk(core, { op: 'agent_update_cancel', tool: 'claude' });
 });

@@ -31,34 +31,64 @@ const dayLabel = (day: number) => new Date(day * 86_400_000).toLocaleDateString(
 const step = (v: number, max: number) => (v <= 0 || max <= 0 ? 0 : v <= max * 0.25 ? 1 : v <= max * 0.5 ? 2 : v <= max * 0.75 ? 3 : 4);
 const base = (p: string) => p.split('/').filter(Boolean).pop() ?? p;
 
-export function Tiles({ t, d }: { t: T; d: Detail }) {
-  if (d.total.tokens === 0)
+/** U-18: unpriced usage renders `—` (never `$0`); partially priced aggregates render `≥$x` with a missing-rates title. */
+export function formatCost(sum: { tokens: number; cost_micro: number; unpriced: number }, t: T): { text: string; title?: string } {
+  if (sum.tokens <= 0 || sum.unpriced >= sum.tokens) {
+    return { text: '—', title: sum.tokens > 0 ? t('usage.v4.costSome') : undefined };
+  }
+  if (sum.unpriced > 0) {
+    return { text: `≥${dollars(sum.cost_micro)}`, title: t('usage.v4.costSome') };
+  }
+  return { text: dollars(sum.cost_micro) };
+}
+
+export function Tiles({ t, d, loading = false }: { t: T; d: Detail | null; loading?: boolean }) {
+  const tile = (k: string, v: string, s?: string, vTitle?: string) => (
+    <div className="tile">
+      <span className="k">{k}</span>
+      <span className="v" title={vTitle}>
+        {v}
+      </span>
+      {s ? <span className="s">{s}</span> : null}
+    </div>
+  );
+  if (!d || d.total.tokens === 0) {
     return (
-      <div className="tiles" role="group" aria-label={t('usage.v4.summary')}>
-        <p className="dim" role="status">
-          {t('usage.v4.noRange')}
-        </p>
+      <div className="u4-card u4-summary" role="group" aria-label={t('usage.v4.summary')}>
+        <div className="tiles">
+          {tile(t('usage.v4.total'), '—')}
+          {tile(t('usage.v4.cost'), '—')}
+          {tile(t('usage.v4.active'), '—')}
+          {tile(t('usage.v4.cache'), '—')}
+        </div>
+        {!d && loading && (
+          <p className="dim u4-empty-note" role="status">
+            {t('usage.v4.loading')}
+          </p>
+        )}
+        {d && d.total.tokens === 0 && (
+          <p className="dim u4-empty-note" role="status">
+            {t('usage.v4.noRange')}
+          </p>
+        )}
       </div>
     );
+  }
   const of = (agent: string) => d.agents.find((g) => g.key === agent)?.tokens ?? 0;
   // The grid is always the last 42 days; only its last `days` are inside the range, so the best day cannot outweigh the total.
   const inRange = d.daily.slice(-d.days);
   const peak = Math.max(0, ...inRange);
   const best = d.first_day + d.daily.length - inRange.length + inRange.indexOf(peak);
   const cache = pct(d.total.parts[3], d.total.parts[0] + d.total.parts[3]);
-  const tile = (k: string, v: string, s: string) => (
-    <div className="tile">
-      <span className="k">{k}</span>
-      <span className="v">{v}</span>
-      <span className="s">{s}</span>
-    </div>
-  );
+  const cost = formatCost(d.total, t);
   return (
-    <div className="tiles" role="group" aria-label={t('usage.v4.summary')}>
-      {tile(t('usage.v4.total'), tokens(d.total.tokens), t('usage.v4.totalSub', { claude: tokens(of('claude')), codex: tokens(of('codex')) }))}
-      {tile(t('usage.v4.cost'), dollars(d.total.cost_micro), t(d.total.unpriced > 0 ? 'usage.v4.costSome' : 'usage.v4.costAll'))}
-      {tile(t('usage.v4.active'), t('usage.v4.activeVal', { n: d.active_days, days: d.days }), peak > 0 ? t('usage.v4.bestDay', { day: dayLabel(best), tokens: tokens(peak) }) : '')}
-      {tile(t('usage.v4.cache'), `${cache}%`, t('usage.v4.cacheSub'))}
+    <div className="u4-card u4-summary" role="group" aria-label={t('usage.v4.summary')}>
+      <div className="tiles">
+        {tile(t('usage.v4.total'), tokens(d.total.tokens), t('usage.v4.totalSub', { claude: tokens(of('claude')), codex: tokens(of('codex')) }))}
+        {tile(t('usage.v4.cost'), cost.text, t(d.total.unpriced > 0 ? 'usage.v4.costSome' : 'usage.v4.costAll'), cost.title)}
+        {tile(t('usage.v4.active'), t('usage.v4.activeVal', { n: d.active_days, days: d.days }), peak > 0 ? t('usage.v4.bestDay', { day: dayLabel(best), tokens: tokens(peak) }) : '')}
+        {tile(t('usage.v4.cache'), `${cache}%`, t('usage.v4.cacheSub'))}
+      </div>
     </div>
   );
 }
@@ -103,51 +133,70 @@ export function Meter({ t, label, limit, span, now, seen }: { t: T; label: strin
 
 export function Daily({ t, d }: { t: T; d: Detail }) {
   const today = d.first_day + d.daily.length - 1;
-  // Six Monday-first weeks ending with this one (usage.html); 1970-01-01 was a Thursday. The core's 42 days always cover them.
+  // Six Monday-first weeks ending with this one; 1970-01-01 was a Thursday. The core's 42 days always cover them.
   const start = today - ((today + 3) % 7) - 35;
   const of = (day: number) => d.daily[day - d.first_day] ?? 0;
   const shown = Array.from({ length: today - start + 1 }, (_, i) => of(start + i));
   const max = Math.max(0, ...shown);
   const best = start + shown.indexOf(max);
   const names = t('usage.v4.weekdays').split(' ');
-  const short = (day: number) => {
-    const at = new Date(day * 86_400_000);
-    return `${at.getUTCMonth() + 1}/${at.getUTCDate()}`;
-  };
   return (
-    <div className="u4-card">
+    <div className="u4-card u4-daily">
       <div className="hm-head">
         <div>
           <h4>{t('usage.v4.daily')}</h4>
           <p>{t('usage.v4.dailySub')}</p>
         </div>
-        {max > 0 && <span className="acct-badge">{t('usage.v4.best', { day: dayLabel(best) })}</span>}
       </div>
-      <div className="cal" role="img" aria-label={t('usage.v4.dailyAria')}>
-        <span />
-        {/* Every other week: the mockup's six labels run into each other at this cell size. */}
-        {Array.from({ length: 6 }, (_, w) => (
-          <span key={`w${w}`} className="wk">
-            {w % 2 === 0 ? short(start + w * 7) : ''}
-          </span>
-        ))}
-        {names.map((name, r) => [
-          <span key={`l${r}`} className="dl">
-            {name}
-          </span>,
-          ...Array.from({ length: 6 }, (_, w) => {
-            const day = start + w * 7 + r;
-            if (day > today) return <i key={day} className="cell fut" title={dayLabel(day)} />;
-            return <i key={day} className={`cell h${step(of(day), max)}${day === best && max > 0 ? ' best' : ''}`} title={`${dayLabel(day)} · ${tokens(of(day))}`} />;
-          }),
-        ])}
-      </div>
+      <table className="u4-cal" role="table" aria-labelledby="u4-cal-cap">
+        <caption id="u4-cal-cap" className="sr">
+          {t('usage.v4.dailyAria')}
+        </caption>
+        <thead role="rowgroup">
+          <tr role="row">
+            <td />
+            {names.map((name, c) => (
+              <th key={c} scope="col" role="columnheader" className="u4-wd">
+                {name}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {Array.from({ length: 6 }, (_, w) => {
+            const weekStart = start + w * 7;
+            return (
+              <tr key={w} role="row">
+                <th scope="row" role="rowheader" className="u4-wk">
+                  {dayLabel(weekStart)}
+                </th>
+                {names.map((_, c) => {
+                  const day = weekStart + c;
+                  const label = dayLabel(day);
+                  if (day > today) {
+                    return (
+                      <td key={day} role="cell" className="cell fut" title={label}>
+                        <span className="sr">{label}</span>
+                      </td>
+                    );
+                  }
+                  const count = of(day);
+                  return (
+                    <td key={day} role="cell" className={`cell h${step(count, max)}${day === best && max > 0 ? ' best' : ''}`} title={`${label} · ${tokens(count)}`}>
+                      <span className="sr">{`${label}: ${t('usage.tokens', { n: tokens(count) })}`}</span>
+                    </td>
+                  );
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
       <div className="hm-foot">
-        <span>{dayLabel(start)}</span>
         <span className="steps" aria-hidden>
           {t('usage.v4.less')} {[0, 1, 2, 3, 4].map((h) => <i key={h} className={`cell h${h}`} />)} {t('usage.v4.more')}
         </span>
-        <span>{dayLabel(today)}</span>
+        {max > 0 && <span className="acct-badge">{t('usage.v4.best', { day: dayLabel(best) })}</span>}
       </div>
     </div>
   );
@@ -158,13 +207,12 @@ export function Mix({ t, d, range }: { t: T; d: Sum; range: string }) {
   const share = d.parts.map((p) => pct(p, all));
   const names: Key[] = ['usage.v4.in', 'usage.v4.out', 'usage.v4.cw', 'usage.v4.cr'];
   const cls = ['m-in', 'm-out', 'm-cw', 'm-cr'];
+  const sub = t('usage.v4.mixSub', { range });
   return (
-    <div className="u4-card">
-      <div className="hm-head">
-        <div>
-          <h4>{t('usage.v4.mix')}</h4>
-          <p>{t('usage.v4.mixSub', { range })}</p>
-        </div>
+    <div className="u4-card u4-mix">
+      <div className="hm-head u4-inline">
+        <h4>{t('usage.v4.mix')}</h4>
+        <p title={sub}>{sub}</p>
       </div>
       <div className="mix" role="img" aria-label={t('usage.v4.mixAria', { a: share[0], b: share[1], c: share[2], d: share[3] })}>
         {d.parts.map((p, i) => (
@@ -188,27 +236,49 @@ export function Hours({ t, d, range }: { t: T; d: Detail; range: string }) {
   const max = Math.max(0, ...d.hours);
   const days = t('usage.v4.weekdays').split(' ');
   return (
-    <div className="u4-card">
+    <div className="u4-card u4-hours-card">
       <div className="hm-head">
         <div>
           <h4>{t('usage.v4.hours')}</h4>
           <p>{t('usage.v4.hoursSub', { range })}</p>
         </div>
       </div>
-      <div className="hours" role="img" aria-label={t('usage.v4.hoursAria')}>
-        <span />
-        {Array.from({ length: 24 }, (_, h) => (
-          <span key={`h${h}`} className="hl">
-            {h % 6 === 0 ? h : ''}
-          </span>
-        ))}
-        {days.map((name, w) => [
-          <span key={`l${w}`} className="dl">
-            {name}
-          </span>,
-          ...d.hours.slice(w * 24, w * 24 + 24).map((v, h) => <i key={`${w}-${h}`} className={`cell h${step(v, max)}`} title={`${name} ${h}:00 · ${tokens(v)}`} />),
-        ])}
-      </div>
+      <table className="u4-hours" role="table" aria-labelledby="u4-hours-cap">
+        <caption id="u4-hours-cap" className="sr">
+          {t('usage.v4.hoursAria')}
+        </caption>
+        <thead role="rowgroup">
+          <tr role="row">
+            <td />
+            {Array.from({ length: 24 }, (_, h) => (
+              <th key={h} scope="col" role="columnheader" className="u4-hl">
+                {h % 6 === 0 ? (
+                  <>
+                    {h}
+                    <span className="sr">:00</span>
+                  </>
+                ) : (
+                  <span className="sr">{`${h}:00`}</span>
+                )}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {days.map((name, w) => (
+            <tr key={w} role="row">
+              <th scope="row" role="rowheader" className="u4-wd-row">
+                {name}
+              </th>
+              {d.hours.slice(w * 24, w * 24 + 24).map((v, h) => (
+                <td key={`${w}-${h}`} role="cell" className={`cell h${step(v, max)}`} title={`${name} ${h}:00 · ${tokens(v)}`}>
+                  <span className="sr">{`${name} ${h}:00: ${t('usage.tokens', { n: tokens(v) })}`}</span>
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -228,14 +298,15 @@ function worktreeOf(folder: string, project: string) {
 
 export function byProject(folders: Group[], sessions: Session[]) {
   const homes = homesOf(sessions);
-  const out = new Map<string | null, { tokens: number; cost: number; sessions: number; top?: string; topTokens: number; trees: Set<string> }>();
+  const out = new Map<string | null, { tokens: number; cost: number; unpriced: number; sessions: number; top?: string; topTokens: number; trees: Set<string> }>();
   for (const g of folders) {
     const key = g.key ? projectOf(g.key, homes) : null;
-    const row = out.get(key) ?? { tokens: 0, cost: 0, sessions: 0, topTokens: 0, trees: new Set<string>() };
+    const row = out.get(key) ?? { tokens: 0, cost: 0, unpriced: 0, sessions: 0, topTokens: 0, trees: new Set<string>() };
     const tree = key === null ? null : worktreeOf(g.key, key);
     if (tree) row.trees.add(tree);
     row.tokens += g.tokens;
     row.cost += g.cost_micro;
+    row.unpriced += g.unpriced;
     row.sessions += g.sessions;
     if (g.tokens > row.topTokens) Object.assign(row, { top: g.top_model, topTokens: g.tokens });
     out.set(key, row);
@@ -246,7 +317,7 @@ export function byProject(folders: Group[], sessions: Session[]) {
 function Share({ n, of }: { n: number; of: number }) {
   const p = pct(n, of);
   return (
-    <td>
+    <td className="share">
       <span className="bar-in" aria-hidden>
         <span style={{ width: `${p}%` }} />
       </span>
@@ -264,7 +335,7 @@ export function Providers({ t, d, sessions, counts, only, filtered }: { t: T; d:
         const g = d.agents.find((x) => x.key === agent);
         // ponytail: the agent's biggest folder, named by its project; sum per project in the core if a split project misleads.
         const main = g ? [g.top_model, g.cwd && base(projectOf(g.cwd, homes) ?? g.cwd)].filter(Boolean) : [];
-        const cost = !g || g.unpriced === g.tokens ? '—' : `${g.unpriced > 0 ? '≥' : ''}${dollars(g.cost_micro)}`;
+        const cost = g ? formatCost(g, t) : { text: '—' };
         return (
           <div key={agent} className={`prov${g ? '' : ' none'}`} data-agent-name={title}>
             <div className="h">
@@ -288,7 +359,7 @@ export function Providers({ t, d, sessions, counts, only, filtered }: { t: T; d:
                   </span>
                   <span>
                     {t('usage.v4.colCost')}
-                    <b>{cost}</b>
+                    <b title={cost.title}>{cost.text}</b>
                   </span>
                 </div>
                 <div className="share" aria-hidden>
@@ -324,112 +395,190 @@ export function Tabs({ t, tab, onTab, d, sessions, ownName, agentPanel }: { t: T
     document.getElementById(`u4-t-${next}`)?.focus();
   };
   const total = d?.total.tokens ?? 0;
-  const th = (k: Key, n = false) => <th className={n ? 'n' : undefined}>{t(k)}</th>;
+  const th = (k: Key, cls?: string) => <th className={cls}>{t(k)}</th>;
   let panel: ReactNode = agentPanel;
-  if (!d) panel = <p className="dim">{t('usage.v4.loading')}</p>;
-  else if (tab === 'model' && d)
+  if (!d) panel = <p className="dim u4-tab-loading">{t('usage.v4.loading')}</p>;
+  else if (tab === 'model') {
+    const models = [...d.models].sort((a, b) => Number(a.unpriced >= a.tokens) - Number(b.unpriced >= b.tokens));
     panel = (
-      <table className="u4-t">
+      <table className="u4-t u4-t-model">
+        <colgroup>
+          <col />
+          <col style={{ width: 96 }} />
+          <col style={{ width: 80 }} />
+          <col style={{ width: 96 }} />
+          <col style={{ width: 160 }} />
+        </colgroup>
         <thead>
           <tr>
             {th('usage.v4.colModel')}
-            {th('usage.v4.colTokens', true)}
-            {th('usage.v4.colTurns', true)}
-            {th('usage.v4.colCost', true)}
-            {th('usage.v4.colShare')}
+            {th('usage.v4.colTokens', 'n')}
+            {th('usage.v4.colTurns', 'n')}
+            {th('usage.v4.colCost', 'n')}
+            {th('usage.v4.colShare', 'share')}
           </tr>
         </thead>
         <tbody>
-          {[...d.models].sort((a, b) => Number(a.unpriced === a.tokens) - Number(b.unpriced === b.tokens)).map((g) => (
-            <tr key={g.key}>
-              <td className="mono">{!g.key ? t('usage.v4.noModel') : g.unpriced === g.tokens ? t('usage.costUnknown', { models: g.key }) : g.key}</td>
-              <td className="n">{tokens(g.tokens)}</td>
-              <td className="n">{g.turns}</td>
-              <td className="n">{g.unpriced === g.tokens ? '—' : dollars(g.cost_micro)}</td>
-              <Share n={g.tokens} of={total} />
+          {models.length === 0 ? (
+            <tr>
+              <td colSpan={5} className="u4-empty">
+                {t('usage.v4.noRange')}
+              </td>
             </tr>
-          ))}
+          ) : (
+            models.map((g) => {
+              const label = !g.key ? t('usage.v4.noModel') : g.unpriced >= g.tokens ? t('usage.costUnknown', { models: g.key }) : g.key;
+              const cost = formatCost(g, t);
+              return (
+                <tr key={g.key}>
+                  <td className="mono" title={label}>
+                    {label}
+                  </td>
+                  <td className="n">{tokens(g.tokens)}</td>
+                  <td className="n">{g.turns}</td>
+                  <td className="n" title={cost.title}>
+                    {cost.text}
+                  </td>
+                  <Share n={g.tokens} of={total} />
+                </tr>
+              );
+            })
+          )}
         </tbody>
       </table>
     );
-  else if (tab === 'project' && d)
+  } else if (tab === 'project') {
+    const projects = byProject(d.folders, sessions);
     panel = (
-      <table className="u4-t">
+      <table className="u4-t u4-t-project">
+        <colgroup>
+          <col />
+          <col style={{ width: 80 }} />
+          <col style={{ width: 80 }} />
+          <col style={{ width: 80 }} />
+          <col style={{ width: 120 }} />
+          <col style={{ width: 170 }} />
+        </colgroup>
         <thead>
           <tr>
             {th('usage.v4.colProject')}
-            {th('usage.v4.colSessions', true)}
-            {th('usage.v4.colTokens', true)}
-            {th('usage.v4.colCost', true)}
-            {th('usage.v4.colShare')}
+            {th('usage.v4.colSessions', 'n')}
+            {th('usage.v4.colTokens', 'n')}
+            {th('usage.v4.colCost', 'n')}
+            {th('usage.v4.colShare', 'share')}
             {th('usage.v4.colTopModel')}
           </tr>
         </thead>
         <tbody>
-          {byProject(d.folders, sessions).map((r) => (
-            <tr key={r.project ?? ''}>
-              <td title={r.project ?? undefined}>{r.project === null ? <span className="dim">{t('usage.v4.other')}</span> : <b>{base(r.project)}</b>}{r.trees.size > 0 && <span className="dim"> {t('usage.v4.worktrees', { n: r.trees.size })}</span>}</td>
-              <td className="n">{r.sessions}</td>
-              <td className="n">{tokens(r.tokens)}</td>
-              <td className="n">{dollars(r.cost)}</td>
-              <Share n={r.tokens} of={total} />
-              <td className="mono">{r.top ?? '—'}</td>
+          {projects.length === 0 ? (
+            <tr>
+              <td colSpan={6} className="u4-empty">
+                {t('usage.v4.noRange')}
+              </td>
             </tr>
-          ))}
+          ) : (
+            projects.map((r) => {
+              const cost = formatCost({ tokens: r.tokens, cost_micro: r.cost, unpriced: r.unpriced }, t);
+              const projectTitle = r.project ?? t('usage.v4.other');
+              return (
+                <tr key={r.project ?? ''}>
+                  <td title={projectTitle}>
+                    {r.project === null ? <span className="dim">{t('usage.v4.other')}</span> : <b>{base(r.project)}</b>}
+                    {r.trees.size > 0 && <span className="dim"> {t('usage.v4.worktrees', { n: r.trees.size })}</span>}
+                  </td>
+                  <td className="n">{r.sessions}</td>
+                  <td className="n">{tokens(r.tokens)}</td>
+                  <td className="n" title={cost.title}>
+                    {cost.text}
+                  </td>
+                  <Share n={r.tokens} of={total} />
+                  <td className="mono" title={r.top ?? undefined}>
+                    {r.top ?? '—'}
+                  </td>
+                </tr>
+              );
+            })
+          )}
         </tbody>
       </table>
     );
-  else if (tab === 'session' && d)
+  } else if (tab === 'session') {
     panel = (
-      <table className="u4-t">
+      <table className="u4-t u4-t-session">
+        <colgroup>
+          <col />
+          <col style={{ width: 120 }} />
+          <col style={{ width: 96 }} />
+          <col style={{ width: 150 }} />
+          <col style={{ width: 56 }} />
+          <col style={{ width: 72 }} />
+          <col style={{ width: 72 }} />
+          <col style={{ width: 92 }} />
+          <col style={{ width: 64 }} />
+        </colgroup>
         <thead>
           <tr>
             {th('usage.v4.colSession')}
             {th('usage.v4.colProject')}
             {th('usage.v4.colAccount')}
             {th('usage.v4.colModel')}
-            {th('usage.v4.colTurns', true)}
-            {th('usage.v4.colTokens', true)}
-            {th('usage.v4.colCost', true)}
-            {th('usage.v4.colCache', true)}
-            <th>
+            {th('usage.v4.colTurns', 'n')}
+            {th('usage.v4.colTokens', 'n')}
+            {th('usage.v4.colCost', 'n')}
+            {th('usage.v4.colCache', 'n')}
+            <th className="u4-act">
               <span className="sr">{t('usage.v4.open')}</span>
             </th>
           </tr>
         </thead>
         <tbody>
-          {d.sessions.map((g) => {
-            const id = g.key.slice(g.key.indexOf(':') + 1);
-            const s = sessions.find((x) => x.agent_session_id === id);
-            const cache = pct(g.parts[3], g.parts[0] + g.parts[3]);
-            const agent = g.agent === 'codex' ? 'Codex' : 'Claude';
-            return (
-              <tr key={g.key}>
-                <td title={id}>{s?.label || id.slice(0, 8)}</td>
-                <td>{s ? base(s.project) : g.cwd ? base(g.cwd) : '—'}</td>
-                <td>
-                  {agent} · {g.account === 'own' || !g.account ? ownName(g.agent ?? 'claude') : g.account.slice(0, 8)}
-                </td>
-                <td className="mono">{g.top_model ?? '—'}</td>
-                <td className="n">{g.turns}</td>
-                <td className="n">{tokens(g.tokens)}</td>
-                <td className="n">{dollars(g.cost_micro)}</td>
-                <td className="n">
-                  {cache}%{g.parts[0] + g.parts[3] > 0 && cache < 30 && <span className="low"> {t('usage.v4.lowCache')}</span>}
-                </td>
-                <td>
-                  {s && (
-                    <button type="button" className="btn" onClick={() => openSession(s.id)}>
-                      {t('usage.v4.open')}
-                    </button>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
+          {d.sessions.length === 0 ? (
+            <tr>
+              <td colSpan={9} className="u4-empty">
+                {t('usage.v4.noRange')}
+              </td>
+            </tr>
+          ) : (
+            d.sessions.map((g) => {
+              const id = g.key.slice(g.key.indexOf(':') + 1);
+              const s = sessions.find((x) => x.agent_session_id === id);
+              const cache = pct(g.parts[3], g.parts[0] + g.parts[3]);
+              const agent = g.agent === 'codex' ? 'Codex' : 'Claude';
+              const projName = s ? base(s.project) : g.cwd ? base(g.cwd) : '—';
+              const projTitle = s?.project ?? g.cwd ?? undefined;
+              const acctText = `${agent} · ${g.account === 'own' || !g.account ? ownName(g.agent ?? 'claude') : g.account.slice(0, 8)}`;
+              const cost = formatCost(g, t);
+              return (
+                <tr key={g.key}>
+                  <td title={s?.label ? `${s.label} (${id})` : id}>{s?.label || id.slice(0, 8)}</td>
+                  <td title={projTitle}>{projName}</td>
+                  <td title={acctText}>{acctText}</td>
+                  <td className="mono" title={g.top_model ?? undefined}>
+                    {g.top_model ?? '—'}
+                  </td>
+                  <td className="n">{g.turns}</td>
+                  <td className="n">{tokens(g.tokens)}</td>
+                  <td className="n" title={cost.title}>
+                    {cost.text}
+                  </td>
+                  <td className="n">
+                    {cache}%{g.parts[0] + g.parts[3] > 0 && cache < 30 && <span className="low"> {t('usage.v4.lowCache')}</span>}
+                  </td>
+                  <td className="u4-act">
+                    {s && (
+                      <button type="button" className="btn sm" onClick={() => openSession(s.id)}>
+                        {t('usage.v4.open')}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })
+          )}
         </tbody>
       </table>
     );
+  }
   return (
     <div className="scard u4-tabs">
       <div className="u4-tabbar" role="tablist" aria-label={t('usage.v4.by')} onKeyDown={onKey}>

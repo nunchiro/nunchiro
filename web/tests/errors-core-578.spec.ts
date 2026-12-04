@@ -137,7 +137,7 @@ for (const lang of LANGS) {
     await goPage(app, 'providers');
     await openRow(app, 'Claude');
     const card = app.locator('[data-agent="claude"]');
-    await card.locator('.acct-add button.btn').click();
+    await card.locator('[data-detail-section="accounts"] .psplit-sec-act').click();
     arm((r) => r.op === 'account_sign_in', 'at most 4 sign-ins at once');
     await card.locator('.acct-add.open button.btn.p').click();
     const panel = app.locator('.acct-add.acct-remove [role="alert"]');

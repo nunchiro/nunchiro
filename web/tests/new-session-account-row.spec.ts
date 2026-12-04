@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { restartStart } from '../src/PermissionNeeded';
 import type { Session } from '../src/types';
-import { openRow } from './accounts-rows';
+import { more, openRow } from './accounts-rows';
 import { expect, openWindow, test, type Core, stripOnTop, codexFake } from './fixtures';
 import { closeSettings, openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
@@ -105,8 +105,8 @@ async function makeDefault(app: Page) {
   await goPage(app, 'Providers');
   await openRow(app, 'Claude');
   const card = app.locator(`#s-accounts .acct-card[data-account="${ID}"]`);
-  // Ticket 391: the card's 새 세션 기본값 block picks the account (it was a button on the account card).
-  await app.getByRole('combobox', { name: 'Default account · Claude' }).selectOption(ID);
+  await more(card);
+  await card.getByRole('button', { name: 'Set as default' }).click();
   await expect(card).toContainText('Default');
   return card;
 }

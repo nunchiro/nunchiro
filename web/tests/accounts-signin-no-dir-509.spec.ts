@@ -29,10 +29,9 @@ test('signin_without_config_folder: Sign in for the Default account starts the l
   await openSettings(app);
   await goPage(app, 'Providers');
   const set = app.getByRole('dialog', { name: 'Settings' });
-  await expect(set.getByText('Signed out').first()).toBeVisible({ timeout: 20_000 });
-  // As in the first-use walk: the row's account and Sign in are behind its expand control.
-  await set.getByRole('button', { name: /Claude/, expanded: false }).first().click();
-  const signIn = set.getByRole('button', { name: /Sign in/ }).first();
+  const own = set.locator('#s-accounts .acct-agent[data-agent="claude"] .acct-card[data-account="own"]');
+  await expect(own.getByText('Signed out')).toBeVisible({ timeout: 20_000 });
+  const signIn = own.getByRole('button', { name: /Sign in/ });
   await expect(signIn).toBeVisible();
   expect(fs.existsSync(folder)).toBe(false); // a check never makes it; only the Sign in press does
   await signIn.click();

@@ -24,7 +24,7 @@ const DENY: [RegExp, string][] = [
 ];
 // Rows whose whole job is a file's location, beside its Copy and Show buttons (the brief's "copy actions" rule). The
 // window has no home folder to shorten them with (the core sends absolute paths).
-const PATH_ROWS = '.prv-file, .ext-dir';
+const PATH_ROWS = '.prv-file, .ext-dir, [data-field="command"] .mono';
 // The command a provider row runs, exactly as typed (`agy acp`): its arguments are not the window's words. Only the
 // `acp` word is let through, and only for a line that is such a command; a path or id in it still fails.
 const COMMANDS = '.prv-cmd';

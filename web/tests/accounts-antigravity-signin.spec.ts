@@ -43,11 +43,12 @@ const card = (app: Page, name: string) => app.locator(`#s-accounts .acct-agent[d
 
 test('antigravity card: pinned after Codex before it is added, and it has no tile', async ({ app }) => {
   await providers(app);
-  const agy = card(app, 'antigravity');
+  const agy = app.locator('#s-accounts [role="listbox"] [role="option"][data-agent="antigravity"]');
   await expect(agy).toBeVisible({ timeout: 15_000 });
-  await expect(agy.locator('.prv-row')).toContainText('Antigravity');
+  await expect(agy).toContainText('Antigravity');
   const before = await agy.evaluate((el) => el.previousElementSibling?.getAttribute('data-agent') ?? el.previousElementSibling?.getAttribute('data-row'));
   expect(before).toBe('codex');
+  await app.locator('#s-accounts [role="listbox"] [role="option"][data-agent="__add__"]').click();
   await expect(app.locator('#s-accounts [data-tile="opencode"]')).toBeVisible();
   await expect(app.locator('#s-accounts [data-tile="antigravity"]')).toHaveCount(0);
 });
@@ -83,7 +84,7 @@ test('antigravity sign-in: the Google link opens once, a refused paste is an err
 
   await field.fill(`  http://127.0.0.1:${port}/?state=st4te&code=c1 `);
   await send.click();
-  await expect(row.locator('.prv-row')).toContainText('Signed in', { timeout: 15_000 });
+  await expect(row.locator('[data-detail-section="sign-in"] .psplit-sec-hd')).toContainText('Signed in', { timeout: 15_000 });
   expect(fs.readFileSync(`${state}.get`, 'utf8')).toBe('GET /?state=st4te&code=c1 HTTP/1.1\n');
   await expect(field).toHaveCount(0);
   await expect(row.getByRole('button', { name: 'Sign out' })).toBeVisible();

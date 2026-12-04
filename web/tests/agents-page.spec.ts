@@ -103,8 +103,9 @@ async function seedDefaults(app: Page, stored: unknown, backup?: unknown) {
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
 }
-const claudeModel = (app: Page) => app.getByRole('combobox', { name: 'Default model and effort · Claude' });
-const claudeEffort = (app: Page) => app.getByRole('combobox', { name: 'Effort · Claude', exact: true });
+const selectDefaultAgent = (app: Page, value: string) => app.locator('[data-row="newDefaultAgent"] select').selectOption(value);
+const claudeModel = (app: Page) => app.getByRole('combobox', { name: 'Model', exact: true });
+const claudeEffort = (app: Page) => app.getByRole('combobox', { name: 'Effort', exact: true });
 
 test('agents_default_model_effort_applies_to_new_session', async ({ app, core }) => {
   const frames = sent(app);
@@ -112,6 +113,7 @@ test('agents_default_model_effort_applies_to_new_session', async ({ app, core })
   core.shell(demo, 'alpha');
   await openWindow(app);
   await openAgents(app);
+  await selectDefaultAgent(app, 'claude');
   await claudeModel(app).selectOption('opus');
   await claudeEffort(app).selectOption('high');
   await startClaude(app, demo);
@@ -234,6 +236,7 @@ test('agents_project_override_wins', async ({ app, core }) => {
   core.shell(demo, 'alpha');
   await openWindow(app);
   await openAgents(app);
+  await selectDefaultAgent(app, 'claude');
   await claudeModel(app).selectOption('opus');
   await claudeEffort(app).selectOption('high');
   // Ticket 1040: the project's own value is set on its page in Settings > Projects.
@@ -286,6 +289,7 @@ test('type_a_model_clears_the_stored_one_so_the_screen_and_the_launch_agree', as
   core.shell(demo, 'alpha');
   await openWindow(app);
   await openAgents(app);
+  await selectDefaultAgent(app, 'claude');
   await claudeModel(app).selectOption('opus');
   await claudeModel(app).selectOption('__custom');
   await startClaude(app, demo);
@@ -298,6 +302,7 @@ test('default_model_accepts_a_typed_name_and_refuses_a_flag', async ({ app, core
   core.shell(demo, 'alpha');
   await openWindow(app);
   await openAgents(app);
+  await selectDefaultAgent(app, 'claude');
   await claudeModel(app).selectOption('__custom');
   const name = app.getByRole('textbox', { name: 'Claude model name' });
   await name.fill('--dangerously-skip-permissions');

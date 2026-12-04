@@ -71,10 +71,10 @@ test('usage_v4_rows_follow_the_mockup', async ({ app, core }) => {
   await expect(codex).toContainText('Session (5 hours)');
   await expect(codex).toContainText('26% used');
   await expect(codex).toContainText('82% used');
-  // Row 3: the daily grid (6 weeks), the token mix and busy hours, each drawn as one labelled image.
-  await expect(page.getByRole('img', { name: 'Tokens per day over the last 6 weeks' })).toBeVisible();
+  // Row 3: the daily grid (6 weeks) and busy hours as semantic tables, and token mix as a labelled image.
+  await expect(page.getByRole('table', { name: 'Tokens per day over the last 6 weeks' })).toBeVisible();
   await expect(page.getByRole('img', { name: /^New input \d+%, output \d+%, cache write \d+%, cache read \d+%$/ })).toBeVisible();
-  await expect(page.getByRole('img', { name: 'Tokens by weekday and hour' })).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Tokens by weekday and hour' })).toBeVisible();
   // Row 4: one card, four tabs; Project opens first, Agent shows a card per provider.
   const tabs = page.getByRole('tablist', { name: 'Break down by' });
   await expect(tabs.getByRole('tab', { name: 'Project' })).toHaveAttribute('aria-selected', 'true');
@@ -240,9 +240,9 @@ test('usage_v4_scope_counts_nunchiro_sessions_only', async ({ app, core }) => {
   await expect(tiles).toContainText('Claude 500 · Codex 0');
   await page.getByRole('radiogroup', { name: 'Scope' }).getByRole('radio', { name: 'All of this Mac' }).click();
   await expect(tiles).toContainText('14k');
-  // The calendar: six week columns under Monday-first rows, days after today left open.
-  const cal = page.getByRole('img', { name: 'Tokens per day over the last 6 weeks' });
-  await expect(cal.locator('.dl')).toHaveCount(7);
-  await expect(cal.locator('.wk')).toHaveCount(6);
+  // The calendar: six Monday-first week rows under weekday column headers, days after today left open.
+  const cal = page.getByRole('table', { name: 'Tokens per day over the last 6 weeks' });
+  await expect(cal.locator('th[scope="col"]')).toHaveCount(7);
+  await expect(cal.locator('th[scope="row"]')).toHaveCount(6);
   await expect(cal.locator('.cell')).toHaveCount(42);
 });

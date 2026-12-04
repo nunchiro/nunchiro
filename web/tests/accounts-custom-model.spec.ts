@@ -164,8 +164,9 @@ test('358-custom-models: a stored id is offered as the default model, not as a t
   await seed(app, { claude: [{ id: 'claude-x-preview', name: '내 모델' }] });
   await openSettings(app);
   await goPage(app, 'Providers');
-  await openRow(app, 'Claude'); // ticket 391: the default model is in the Claude card
-  const pick = app.getByRole('combobox', { name: 'Default model and effort · Claude' });
+  await app.getByRole('combobox', { name: 'Default agent', exact: true }).selectOption('claude');
+  const pick = app.getByRole('combobox', { name: 'Model', exact: true });
+  await expect(pick).toBeVisible();
   await expect.poll(() => pick.locator('option').allTextContents()).toContain('내 모델');
   await pick.selectOption('claude-x-preview');
   await expect(pick).toHaveValue('claude-x-preview');

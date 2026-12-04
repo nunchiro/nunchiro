@@ -45,7 +45,7 @@ test('acp sign-in line: signed out it says what Sign in does; while signing in, 
 test('acp sign-in line: signed in there is nothing to do, and with Sign out it says what that runs', async ({ app, core }) => {
   fs.writeFileSync(agent(core, ['methods:agent']), '');
   const row = await open(app);
-  await expect(row.locator('.prv-row')).toContainText('Signed in', { timeout: 15_000 });
+  await expect(row.locator('[data-detail-section="sign-in"] .psplit-sec-hd')).toContainText('Signed in', { timeout: 15_000 });
   await expect(what(row)).toHaveText('Nothing to do: acme is already signed in with its own login; Nunchiro keeps no password or key.');
 });
 

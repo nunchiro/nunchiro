@@ -45,18 +45,18 @@ test('account default: the pick is stored in the core, moves the chip and Remove
   const folder = core.project('alpha');
   await openWindow(app);
   await openAccounts(app);
-  // The agent's own account is the pick until the owner picks another. Its name already reads "Default", so no chip repeats the word.
+  // The agent's own account is the pick until the owner picks another. Its name already reads "Default", so no tag repeats the word.
   await expect(card(app, 'own').locator('.acct-name')).toHaveText('Default');
-  await expect(card(app, 'own').locator('.pchip.plain')).toHaveCount(0);
+  await expect(card(app, 'own').locator('.psplit-tag')).toHaveCount(0);
   await expect(card(app, ID)).toContainText("Plan Max", { timeout: 15_000 });
   await expect(card(app, "own")).toContainText("Plan Max"); // accounts probe 11-10: checked as the page opened
   await more(card(app, ID));
   await expect(card(app, ID).getByRole('button', { name: /Remove/ })).toBeVisible();
 
-  // Ticket 391: the card's 새 세션 기본값 block picks the default account (it was a button on the account card).
-  await app.getByRole('combobox', { name: 'Default account · Claude' }).selectOption(ID);
-  await expect(card(app, ID).locator('.pchip.plain')).toHaveText('Default');
-  await expect(card(app, 'own').locator('.pchip.plain')).toHaveCount(0);
+  // PR 1A Commit 6 (§4.10): setting the default account lives in the account row's ⋯ menu ("Set as default").
+  await card(app, ID).getByRole('button', { name: 'Set as default' }).click();
+  await expect(card(app, ID).locator('.psplit-tag')).toHaveText('Default');
+  await expect(card(app, 'own').locator('.psplit-tag')).toHaveCount(0);
   await expect(card(app, ID).getByRole('button', { name: /Remove/ })).toHaveCount(0); // the default is not removable
   await expect.poll(() => JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features['accounts.default.claude']).toBe(ID);
 

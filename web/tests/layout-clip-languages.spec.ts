@@ -77,21 +77,30 @@ for (const language of ['ko', 'ja', 'es'])
       await fx(app.locator('.tab[data-tab]')).toHaveCount(1);
       await app.keyboard.press('Meta+Comma');
       await goPage(app, 'providers');
-      await fx(app.locator('#s-accounts .prv-hd').first()).toBeVisible();
-      // The look's Antigravity tile (this core finds none): its long status is drawn into the first tile, as text-fit-languages does.
+      const listbox = app.locator('#s-accounts [role="listbox"]');
+      await fx(listbox.locator('[role="option"]').first()).toBeVisible();
+      const root = app.locator('#s-accounts');
+      fx(await root.evaluate(eval(CUT) as never)).toEqual([]);
+      fx(await root.evaluate(eval(SPLIT) as never)).toEqual([]);
+      // Open Claude detail pane (drills down on narrow containers <= 700px).
+      await listbox.locator('[role="option"][data-agent="claude"]').click();
+      await fx(app.locator('#s-accounts .psplit-dhead').first()).toBeVisible();
+      fx(await root.evaluate(eval(CUT) as never)).toEqual([]);
+      fx(await root.evaluate(eval(SPLIT) as never)).toEqual([]);
+      // Return to listbox on narrow viewports, then open Agent catalogue and check a row with a long localized status.
+      const back = app.locator('#s-accounts .psplit-back');
+      if (await back.isVisible()) await back.click();
+      await listbox.locator('[role="option"][data-agent="__add__"]').click();
+      await fx(app.locator('#s-accounts .psplit-cat-row').first()).toBeVisible();
       const status = { ko: '설치됨', ja: 'インストール済み', es: 'Instalado' }[language]!;
       await app.evaluate((t) => {
-        const tile = document.querySelector('#s-accounts .prv-slot > .prv-tile.go');
-        if (!tile?.querySelector('.prv-st')) throw new Error('no tile with a status');
-        tile.querySelector('.prv-tname')!.textContent = 'Antigravity';
-        tile.querySelector('.prv-st')!.textContent = t;
-        (tile.parentElement as HTMLElement).style.width = '215px'; // the look's font drew wider than this one: the tile at its narrowest
+        const tile = document.querySelector('#s-accounts .psplit-cat-row');
+        if (!tile?.querySelector('.psplit-cat-sub')) throw new Error('no catalogue row with a status');
+        tile.querySelector('.psplit-cat-title')!.textContent = 'Antigravity';
+        tile.querySelector('.psplit-cat-sub')!.textContent = t;
       }, status);
-      const root = app.locator('#s-accounts');
-      const cut = await root.evaluate(eval(CUT) as never);
-      const split = await root.evaluate(eval(SPLIT) as never);
-      fx(cut).toEqual([]);
-      fx(split).toEqual([]);
+      fx(await root.evaluate(eval(CUT) as never)).toEqual([]);
+      fx(await root.evaluate(eval(SPLIT) as never)).toEqual([]);
     });
 
 // Look v22 d (Q5 round 2): Settings > Onboarding keeps an agent's name and version whole (the Login button goes to a second
@@ -145,8 +154,8 @@ for (const language of ['ko', 'ja', 'es'])
       await fx(app.locator('.tab[data-tab]')).toHaveCount(1);
       await app.keyboard.press('Meta+Comma');
       await goPage(app, 'usage');
-      const cards = app.locator('#s-usage .u4-r3 > .u4-card');
-      await fx(cards).toHaveCount(3);
+      const cards = app.locator('#s-usage .u4-card');
+      await fx(cards).toHaveCount(4);
       const widths = await cards.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
       if (process.env.SHOTS_TAG) await app.screenshot({ path: `../.scratch/shots/${process.env.SHOTS_TAG}-usage-${language}-${size.width}.png` });
       fx(Math.min(...widths)).toBeGreaterThanOrEqual(200);

@@ -149,12 +149,12 @@ test('accounts_page: a row whose signed-in state changes moves no element; axe 0
   // The opening checks of "Your own" answered before the boxes are measured and the logins change below: a head's Check
   // leaves when its answer lands (round 2: under load Claude's could land after the measure).
   await expect(rows(app, 'Codex').first()).toContainText('Signed out');
-  for (const agent of ['claude', 'codex']) await expect(app.locator(`#s-accounts [data-row="${agent}"] .prv-chips`)).not.toHaveText('Checking…');
+  for (const agent of ['claude', 'codex']) await expect(app.locator(`#s-accounts [data-row="${agent}"] .psplit-row-sub`)).not.toHaveText('Checking…');
   await expect.poll(() => versionsRead, { timeout: 30_000 }).toBe(true);
   await app.waitForTimeout(300);
   const boxes = () =>
-    app.locator('#s-accounts').evaluate((s) => [...s.querySelectorAll('.prv-row .prv-name, .prv-row .prv-ver, .prv-row .prv-meta')].map((e) => { const r = e.getBoundingClientRect(); return `${r.x},${r.y}`; }));
-  await expect(app.locator('#s-accounts .prv-row .prv-ver').first()).not.toBeEmpty();
+    app.locator('#s-accounts').evaluate((s) => [...s.querySelectorAll('.psplit-opt .psplit-row-name, .psplit-dhead .psplit-dname, .psplit-dhead .prv-ver, .psplit-dhead .psplit-dacts')].map((e) => { const r = e.getBoundingClientRect(); return `${r.x},${r.y}`; }));
+  await expect(app.locator('#s-accounts .psplit-dhead .prv-ver').first()).not.toBeEmpty();
   const before = await boxes();
   fs.writeFileSync(path.join(folder, '.logged-in'), '');
   fs.mkdirSync(path.join(core.home, 'codex-home'), { recursive: true });
@@ -164,7 +164,7 @@ test('accounts_page: a row whose signed-in state changes moves no element; axe 0
   await expect(team).toContainText('Signed in');
   // "Your own" was checked as the page opened; within the minute it changes only on the owner's Check.
   await expect(rows(app, 'Codex').first()).toContainText('Signed out');
-  await app.locator('#s-accounts .acct-agent[data-agent="codex"]').getByRole('button', { name: /Check/ }).click();
+  await app.locator('#s-accounts .acct-agent[data-agent="codex"]').getByRole('button', { name: 'Check Codex sign-in for Default' }).click();
   await expect(rows(app, 'Codex').first()).toContainText('Signed in');
   expect(await boxes()).toEqual(before);
   const r = await new AxeBuilder({ page: app }).include('#s-accounts').analyze();
@@ -258,14 +258,14 @@ test('accounts_page: the ⋯ menu shows Sign out or Sign in by state, never both
   await expect(card.locator('.acct-signed')).toHaveAttribute('data-signed', 'yes', { timeout: 15_000 });
   await more(card);
   const menu = card.locator('.acct-menu');
-  await expect(menu.getByRole('button')).toHaveText(['Sign out', 'Remove…']);
+  await expect(menu.getByRole('button')).toHaveText(['Set as default', 'Sign out', 'Remove…']);
   await app.screenshot({ path: `../.scratch/shots/manage-${test.info().project.name}.png` });
 
   fs.rmSync(path.join(folder, '.logged-in'));
   await app.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(card.locator('.acct-signed')).toHaveAttribute('data-signed', 'no', { timeout: 15_000 });
   await more(card);
-  await expect(menu.getByRole('button')).toHaveText(['Sign in', 'Remove…']);
+  await expect(menu.getByRole('button')).toHaveText(['Set as default', 'Sign in', 'Remove…']);
   await menu.getByRole('button', { name: 'Sign in to Claude · 회사' }).click();
   await expect(card.locator('details.acct-more')).not.toHaveAttribute('open');
 });

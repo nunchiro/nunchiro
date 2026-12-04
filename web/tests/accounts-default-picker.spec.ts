@@ -1,12 +1,11 @@
-// Phase 3 PR 2: the one default picker (Provider, Model, Thinking) at the top of Settings > Accounts & Models > Providers.
-// Real core, fake ACP agents on its PATH (a started one lists its models and levels); the settings are read where the
-// window keeps them (localStorage `nunchiro.settings.v1`). Nothing here signs in anywhere.
+// Phase 3 PR 2 & PR 1A Commit 6 (§4.10): the New sessions card (Default agent, conditional Model/Effort sub-rows,
+// Permissions) at the top of Settings > Providers. Real core, fake ACP agents on its PATH; nothing here signs in anywhere.
 import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { STORE_VERSION } from '../src/settings';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
-import { REPO, expect, openWindow, test, type Core } from './fixtures';
+import { expect, openWindow, test, type Core } from './fixtures';
 import { closeSettings, openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 import { startOf } from './start-op';
@@ -30,12 +29,38 @@ async function providers(app: Page) {
   await goPage(app, 'Providers');
   await expect(app.locator('.settings .phd h1')).toHaveText('Providers');
 }
-const col = (app: Page, name: 'provider' | 'model' | 'thinking') => app.locator(`[data-row="newDefaultAgent"] [data-col="${name}"]`);
-/** One radio by its own words (`.pk3-l`); a state word beside it ("Approve", "Not ready") is not part of the name. */
-const opt = (app: Page, name: 'provider' | 'model' | 'thinking', label: string) => col(app, name).locator('[role="radio"]').filter({ has: app.locator('.pk3-l', { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) });
-const labels = (app: Page, name: 'provider' | 'model' | 'thinking') => col(app, name).locator('[role="radio"] .pk3-l').allTextContents();
-const checked = (app: Page, name: 'provider' | 'model' | 'thinking') => col(app, name).locator('[role="radio"][aria-checked="true"] .pk3-l');
-const preview = (app: Page) => app.locator('[data-pk3="preview"]');
+
+const agentRow = (app: Page) => app.locator('[data-row="newDefaultAgent"]');
+const agentSelect = (app: Page) => agentRow(app).locator('select');
+const modelRow = (app: Page) => app.locator('[data-row="newDefaultModel"]');
+const modelSelect = (app: Page) => modelRow(app).locator('select');
+const effortRow = (app: Page) => app.locator('[data-row="newDefaultEffort"]');
+const preview = (app: Page) => agentRow(app).locator('.sds');
+const optionLabels = (sel: ReturnType<Page['locator']>) => sel.locator('option').allTextContents();
+
+async function pickEffort(app: Page, value: string) {
+  const row = effortRow(app);
+  const sel = row.locator('select');
+  if ((await sel.count()) > 0) {
+    await sel.selectOption(value);
+  } else {
+    await row.locator(`input[type="radio"][value="${value}"]`).check();
+  }
+}
+
+async function effortValue(app: Page) {
+  const row = effortRow(app);
+  const sel = row.locator('select');
+  if ((await sel.count()) > 0) return sel.inputValue();
+  return row.locator('input[type="radio"]:checked').inputValue();
+}
+
+async function effortLabels(app: Page) {
+  const row = effortRow(app);
+  const sel = row.locator('select');
+  if ((await sel.count()) > 0) return sel.locator('option').allTextContents();
+  return row.locator('.sseg label span').allTextContents();
+}
 
 /** An approved fake ACP agent that has listed its models (Fast, Smart) and levels (Low, High): it was started once. */
 function acp(core: Core, name = 'acme') {
@@ -43,9 +68,9 @@ function acp(core: Core, name = 'acme') {
   ownerOk(core, { op: 'acp_agent_grant', name, hash: ownerOk(core, { op: 'acp_agent_status', name }).view.hash });
   ownerOk(core, { op: 'start', session: { kind: 'acp', project: core.project('demo'), args: [name], model: null, effort: null, resume: null } });
 }
-/** A found, not approved Antigravity: the picker offers it, disabled, with "Approve". */
+/** A found, not approved Antigravity: not offered in the Default agent select until approved. */
 const unapprovedAgy = (core: Core) => fakeAcp(core, 'agy', 'agy 1.0');
-/** Codex's own list (the core serves it): Sol with six levels, Lite with two. */
+/** Codex's own list (the core serves it): Sol with four levels, Lite with two. */
 function codexList(core: Core) {
   const level = (effort: string) => ({ effort, description: 'd' });
   const models = [
@@ -56,59 +81,17 @@ function codexList(core: Core) {
   fs.writeFileSync(path.join(core.home, 'codex-home/models_cache.json'), JSON.stringify({ fetched_at: new Date().toISOString(), client_version: '0.161.0', models }));
 }
 
-test('lists_last_used_claude_codex_approved_acp_and_terminal_without_off_agents', async ({ app, core }) => {
+test('lists_last_used_claude_codex_approved_acp_and_terminal_without_off_or_unapproved_agents', async ({ app, core }) => {
   unapprovedAgy(core);
   acp(core);
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await providers(app);
-  await expect.poll(() => labels(app, 'provider')).toEqual(['Last used', 'Claude', 'Codex', 'Antigravity', 'acme', 'Plain shell']);
-  // Antigravity is found but not approved: disabled, with the word the provider row uses.
-  await expect(opt(app, 'provider', 'Antigravity')).toHaveAttribute('aria-disabled', 'true');
-  await expect(opt(app, 'provider', 'Antigravity')).toContainText('Approve');
-  // Turning Codex off takes it out of the list.
-  await app.locator('#s-accounts [data-row="codex"]').getByRole('switch', { name: 'Use Codex' }).click();
-  await expect.poll(() => labels(app, 'provider')).toEqual(['Last used', 'Claude', 'Antigravity', 'acme', 'Plain shell']);
-});
-
-test('arrow_keys_move_inside_and_across_columns_and_skip_disabled_options', async ({ app, core }) => {
-  unapprovedAgy(core);
-  acp(core);
-  core.shell(core.project('demo'), 'alpha');
-  await openWindow(app);
-  await providers(app);
-  await expect(opt(app, 'provider', 'acme')).toBeVisible();
-  await opt(app, 'provider', 'Claude').click();
-  await expect(checked(app, 'provider')).toHaveText('Claude');
-  // One tab stop per column: only the checked option is tabbable.
-  await expect(col(app, 'provider').locator('[role="radio"][tabindex="0"]')).toHaveCount(1);
-  await opt(app, 'provider', 'Claude').focus();
-  await app.keyboard.press('ArrowDown');
-  await expect(checked(app, 'provider')).toHaveText('Codex');
-  await app.keyboard.press('ArrowDown'); // the disabled Antigravity is skipped
-  await expect(checked(app, 'provider')).toHaveText('acme');
-  await app.keyboard.press('ArrowUp');
-  await expect(checked(app, 'provider')).toHaveText('Codex');
-  await app.keyboard.press('End');
-  await expect(checked(app, 'provider')).toHaveText('Plain shell');
-  await app.keyboard.press('Home');
-  await expect(checked(app, 'provider')).toHaveText('Last used');
-  // Left and Right only move focus to the neighbouring column's checked option; nothing is written by them.
-  await opt(app, 'provider', 'Claude').click();
-  const before = await features(app);
-  await opt(app, 'provider', 'Claude').focus();
-  await app.keyboard.press('ArrowRight');
-  await expect(col(app, 'model').locator('[role="radio"][aria-checked="true"]')).toBeFocused();
-  await app.keyboard.press('ArrowRight');
-  await expect(col(app, 'thinking').locator('[role="radio"][aria-checked="true"]')).toBeFocused();
-  await app.keyboard.press('ArrowLeft');
-  await app.keyboard.press('ArrowLeft');
-  await expect(opt(app, 'provider', 'Claude')).toBeFocused();
-  expect(await features(app)).toEqual(before);
-  // Down and Up inside the model column pick, as native radios do.
-  await app.keyboard.press('ArrowRight');
-  await app.keyboard.press('ArrowDown');
-  await expect(checked(app, 'model')).toHaveText('Fable');
+  await expect.poll(() => optionLabels(agentSelect(app))).toEqual(['Last used', 'Claude', 'Codex', 'acme', 'Plain shell']);
+  // Turning Codex off in its detail header removes it from the Default agent select.
+  await app.locator('#s-accounts [role="listbox"] [role="option"][data-agent="codex"]').click();
+  await app.locator('#s-accounts [data-agent-detail="codex"]').getByRole('switch', { name: 'Use Codex' }).click();
+  await expect.poll(() => optionLabels(agentSelect(app))).toEqual(['Last used', 'Claude', 'acme', 'Plain shell']);
 });
 
 test('a_pick_writes_default_agent_and_all_projects_model_and_effort', async ({ app, core }) => {
@@ -116,20 +99,22 @@ test('a_pick_writes_default_agent_and_all_projects_model_and_effort', async ({ a
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await providers(app);
-  await opt(app, 'provider', 'Claude').click();
-  await opt(app, 'model', 'Opus').click();
-  await opt(app, 'thinking', 'high').click();
+  await agentSelect(app).selectOption('claude');
+  await modelSelect(app).selectOption('opus');
+  await pickEffort(app, 'high');
   expect(await feature(app, 'onboarding.default_agent')).toBe('claude');
   expect(((await feature(app, 'agents.new_session_defaults')) as { all: { claude: Record<string, string> } }).all.claude).toMatchObject({ model: 'opus', effort: 'high' });
+
   // An ACP agent keeps its own values, in its own key.
-  await opt(app, 'provider', 'acme').click();
-  await expect.poll(() => labels(app, 'model')).toEqual(['Agent default', 'Fast', 'Smart']);
-  await opt(app, 'model', 'Smart').click();
-  await opt(app, 'thinking', 'Low').click();
+  await agentSelect(app).selectOption('acp:acme');
+  await expect.poll(() => optionLabels(modelSelect(app))).toEqual(['Agent default', 'Fast', 'Smart']);
+  await modelSelect(app).selectOption('smart');
+  await pickEffort(app, 'low');
   expect(await feature(app, 'onboarding.default_agent')).toBe('acp:acme');
   expect(await feature(app, 'agents.acp_new_defaults')).toEqual({ acme: { model: 'smart', effort: 'low' } });
-  // Each column has its Reset while it differs from the default.
-  await col(app, 'thinking').getByRole('button', { name: /Reset/ }).click();
+
+  // Reset clears the effort row back to agent default.
+  await effortRow(app).getByRole('button', { name: /Reset/ }).click();
   expect(await feature(app, 'agents.acp_new_defaults')).toEqual({ acme: { model: 'smart' } });
 });
 
@@ -138,31 +123,35 @@ test('a_model_change_drops_an_effort_the_new_model_lacks', async ({ app, core })
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await providers(app);
-  await opt(app, 'provider', 'Codex').click();
-  await opt(app, 'model', 'GPT-6.2 Sol').click();
-  await opt(app, 'thinking', 'ultra').click();
-  await expect(checked(app, 'thinking')).toHaveText('ultra');
-  await opt(app, 'model', 'GPT-6.0 Lite').click();
-  await expect(checked(app, 'thinking')).toHaveText('Agent default');
+  await agentSelect(app).selectOption('codex');
+  await modelSelect(app).selectOption('gpt-6.2-sol');
+  await pickEffort(app, 'ultra');
+  expect(await effortValue(app)).toBe('ultra');
+  await modelSelect(app).selectOption('gpt-6.0-lite');
+  expect(await effortValue(app)).toBe('');
   const all = ((await feature(app, 'agents.new_session_defaults')) as { all: { codex: Record<string, string | undefined> } }).all.codex;
   expect(all.model).toBe('gpt-6.0-lite');
   expect(all.effort).toBeUndefined();
 });
 
-test('the_preview_uses_the_composer_chip_words', async ({ app, core }) => {
+test('the_preview_help_text_updates_with_agent_model_and_effort', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await providers(app);
-  await expect(preview(app)).toHaveAttribute('aria-live', 'polite');
-  await expect(preview(app)).toHaveText('Last used');
-  await opt(app, 'provider', 'Claude').click();
-  await expect(preview(app)).toHaveText('Claude › Agent default › Agent default');
-  await opt(app, 'model', 'Opus').click();
-  await opt(app, 'thinking', 'xHigh').click(); // the composer names the level "xHigh"
-  await expect(preview(app)).toHaveText('Claude › Opus › xHigh');
-  await opt(app, 'provider', 'Plain shell').click();
-  await expect(preview(app)).toHaveText('Plain shell');
-  await expect(col(app, 'model')).toContainText('A terminal has no model');
+  await expect(preview(app)).toHaveText('A new session starts with the agent you used last.');
+  await expect(modelRow(app)).toHaveCount(0);
+  await expect(effortRow(app)).toHaveCount(0);
+
+  await agentSelect(app).selectOption('claude');
+  await expect(preview(app)).toHaveText('A new session starts with Claude · Agent default.');
+  await modelSelect(app).selectOption('opus');
+  await pickEffort(app, 'xhigh');
+  await expect(preview(app)).toHaveText('A new session starts with Claude · Opus · xHigh.');
+
+  await agentSelect(app).selectOption('terminal');
+  await expect(preview(app)).toHaveText('A new session starts with Plain shell.');
+  await expect(modelRow(app)).toHaveCount(0);
+  await expect(effortRow(app)).toHaveCount(0);
 });
 
 test('opening_the_page_writes_nothing_and_an_unknown_or_not_ready_default_is_shown_as_stored', async ({ app, core }) => {
@@ -171,9 +160,8 @@ test('opening_the_page_writes_nothing_and_an_unknown_or_not_ready_default_is_sho
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await providers(app);
-  await expect(checked(app, 'provider')).toHaveText('acp:gone');
-  await expect(opt(app, 'provider', 'acp:gone')).toContainText('Not ready');
-  await expect(app.locator('[data-row="newDefaultAgent"]')).toContainText('New sessions start with the first agent in the list until this one is ready.');
+  await expect(agentSelect(app)).toHaveValue('acp:gone');
+  await expect(agentSelect(app).locator('option:checked')).toHaveText('acp:gone (Not ready)');
   await app.waitForTimeout(500);
   expect(await features(app)).toEqual(stored);
 });
@@ -183,13 +171,12 @@ test('antigravity_is_offered_after_sign_in_with_its_reported_models_and_levels',
   acp(core, 'antigravity');
   await openWindow(app);
   await providers(app);
-  // Approved: the option is live, first among the ACP agents, and its models and levels are the ones the agent reported.
-  await expect.poll(() => labels(app, 'provider')).toEqual(['Last used', 'Claude', 'Codex', 'Antigravity', 'Plain shell']);
-  await expect(opt(app, 'provider', 'Antigravity')).not.toHaveAttribute('aria-disabled', 'true');
-  await opt(app, 'provider', 'Antigravity').click();
-  await expect.poll(() => labels(app, 'model')).toEqual(['Agent default', 'Fast', 'Smart']);
-  await expect.poll(() => labels(app, 'thinking')).toEqual(['Agent default', 'Low', 'High']);
-  await expect(preview(app)).toHaveText('Antigravity › Agent default › Agent default');
+  // Approved: offered first among ACP agents, with its reported models and levels.
+  await expect.poll(() => optionLabels(agentSelect(app))).toEqual(['Last used', 'Claude', 'Codex', 'Antigravity', 'Plain shell']);
+  await agentSelect(app).selectOption('acp:antigravity');
+  await expect.poll(() => optionLabels(modelSelect(app))).toEqual(['Agent default', 'Fast', 'Smart']);
+  await expect.poll(() => effortLabels(app)).toEqual(['Agent default', 'Low', 'High']);
+  await expect(preview(app)).toHaveText('A new session starts with Antigravity · Agent default.');
 });
 
 test('a_model_turned_off_is_left_out_except_the_stored_one_marked_off', async ({ app, core }) => {
@@ -197,10 +184,10 @@ test('a_model_turned_off_is_left_out_except_the_stored_one_marked_off', async ({
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await providers(app);
-  await expect.poll(() => labels(app, 'model')).toEqual(['Agent default', 'Fable', 'Opus', 'Sonnet (off)', 'Type a model…']);
-  await expect(checked(app, 'model')).toHaveText('Sonnet (off)');
-  await opt(app, 'model', 'Opus').click();
-  await expect.poll(() => labels(app, 'model')).toEqual(['Agent default', 'Fable', 'Opus', 'Type a model…']); // the stored one is gone from the list once changed
+  await expect.poll(() => optionLabels(modelSelect(app))).toEqual(['Agent default', 'Fable', 'Opus', 'Sonnet (off)', 'Type a model…']);
+  await expect(modelSelect(app)).toHaveValue('sonnet');
+  await modelSelect(app).selectOption('opus');
+  await expect.poll(() => optionLabels(modelSelect(app))).toEqual(['Agent default', 'Fable', 'Opus', 'Type a model…']);
 });
 
 test('a_typed_model_name_is_checked_and_stored_like_today', async ({ app, core }) => {
@@ -208,15 +195,15 @@ test('a_typed_model_name_is_checked_and_stored_like_today', async ({ app, core }
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await providers(app);
-  await opt(app, 'model', 'Type a model…').click();
+  await modelSelect(app).selectOption('__custom');
   const field = app.getByRole('textbox', { name: 'Claude model name' });
   await field.fill('bad name!');
-  await expect(col(app, 'model').getByRole('alert')).toContainText('Nothing was saved');
+  await expect(modelRow(app).getByRole('alert')).toContainText('Nothing was saved');
   expect(((await feature(app, 'agents.new_session_defaults')) as { all: { claude?: { model?: string } } } | undefined)?.all.claude?.model).toBeUndefined();
   await field.fill('claude-opus-5-5');
-  await expect(col(app, 'model').getByRole('alert')).toHaveCount(0);
+  await expect(modelRow(app).getByRole('alert')).toHaveCount(0);
   await expect.poll(async () => ((await feature(app, 'agents.new_session_defaults')) as { all: { claude: { model: string } } }).all.claude.model).toBe('claude-opus-5-5');
-  await expect(preview(app)).toHaveText('Claude › Opus 5.5 › Agent default'); // the composer names a full id the same way;
+  await expect(preview(app)).toHaveText('A new session starts with Claude · Opus 5.5.');
 });
 
 test('per_project_values_keep_their_source_tag', async ({ app, core }) => {
@@ -225,18 +212,18 @@ test('per_project_values_keep_their_source_tag', async ({ app, core }) => {
   core.shell(demo, 'alpha');
   await openWindow(app);
   await providers(app);
-  await expect(col(app, 'model').locator('.ssrc')).toContainText('Changed in demo');
-  await expect(col(app, 'thinking').locator('.ssrc')).toContainText('Changed in demo');
+  await expect(modelRow(app).locator('.ssrc')).toContainText('Changed in demo');
+  await expect(effortRow(app).locator('.ssrc')).toContainText('Changed in demo');
 });
 
-test('settings_search_for_default_agent_focuses_the_provider_column', async ({ app, core }) => {
+test('settings_search_for_default_agent_focuses_the_default_agent_select', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await openSettings(app);
   const search = app.getByRole('searchbox', { name: 'Search settings' });
   await search.fill('Default agent');
   await search.press('Enter');
-  await expect(col(app, 'provider').locator('[role="radio"][aria-checked="true"]')).toBeFocused();
+  await expect(agentSelect(app)).toBeFocused();
 });
 
 /** The start requests the window sends (the socket passed through; a remote start is wrapped). */
@@ -265,7 +252,6 @@ test('a_new_acp_session_sends_the_stored_acp_model_and_level', async ({ app, cor
   await app.getByRole('dialog', { name: 'New tab' }).getByRole('option', { name: /acme/ }).click();
   await expect.poll(() => starts(sent).filter((s) => s.session.kind === 'acp').length).toBe(1);
   expect(starts(sent).find((s) => s.session.kind === 'acp')!.session).toMatchObject({ kind: 'acp', args: ['acme'], model: 'smart', effort: 'low' });
-  // The core applied them once the agent listed its options.
   await expect.poll(() => (core.cli('snapshot', '--json').sessions as { acp_agent?: string; model?: string }[]).filter((s) => s.acp_agent === 'acme' && s.model === 'smart').length).toBeGreaterThan(0);
 });
 
@@ -309,43 +295,14 @@ test('tree_plus_with_an_acp_or_terminal_default_starts_that_agent', async ({ app
   await expect.poll(() => starts(sent).filter((s) => s.session.kind === 'acp').length).toBe(1);
   expect(starts(sent).find((s) => s.session.kind === 'acp')!.session).toMatchObject({ project: demo, args: ['acme'], model: 'smart', effort: 'low' });
   await expect(app.locator('.newtab')).toHaveCount(0);
-  // The started session's tab closes any open modal when it arrives (the first acme session is acp()'s): wait for it, or
-  // a slow start shuts the Settings opened next.
   await expect(app.locator('[role="tab"][aria-selected="true"]')).toHaveText('New acme session 2');
   // A terminal default starts a terminal, not a start the core refuses.
   await providers(app);
-  await opt(app, 'provider', 'Plain shell').click();
+  await agentSelect(app).selectOption('terminal');
   await closeSettings(app);
   const shells = () => (core.cli('snapshot', '--json').sessions as { kind: string }[]).filter((s) => s.kind === 'shell').length;
   const before = shells();
   await head.hover();
   await head.getByRole('button', { name: 'New session in demo' }).click();
   await expect.poll(shells).toBe(before + 1);
-});
-
-test('an_unready_stored_default_says_so_and_the_arrow_keys_enter_the_live_options', async ({ app, core }) => {
-  await seed(app, { 'onboarding.default_agent': 'acp:gone' });
-  core.shell(core.project('demo'), 'alpha');
-  await openWindow(app);
-  await providers(app);
-  await expect(opt(app, 'provider', 'acp:gone')).toHaveAttribute('aria-disabled', 'true');
-  await expect(app.locator('[data-row="newDefaultAgent"]')).toContainText('until this one is ready');
-  await opt(app, 'provider', 'acp:gone').focus();
-  await app.keyboard.press('ArrowDown');
-  await expect(checked(app, 'provider')).toHaveText('Last used');
-  await expect(app.locator('[data-row="newDefaultAgent"]')).not.toContainText('until this one is ready');
-});
-
-test('antigravity_signed_out_shows_sign_in_before_its_row_is_opened_and_a_click_opens_the_row', async ({ app, core }) => {
-  const cmd = path.join(core.home, 'bin/antigravity-fake');
-  fs.writeFileSync(cmd, `#!/bin/sh\n[ "$1" = --version ] && { echo 'antigravity 1.5.21'; exit 0; }\nexec /usr/bin/python3 ${path.join(REPO, 'crates/nunchiro-core/tests/fixtures/acp/signin_agent.py')} ${path.join(core.home, 'agy.state')} methods:google "$@"\n`, { mode: 0o700 });
-  fs.writeFileSync(agentsToml(core), tomlEntry('antigravity', cmd));
-  ownerOk(core, { op: 'acp_agent_grant', name: 'antigravity', hash: ownerOk(core, { op: 'acp_agent_status', name: 'antigravity' }).view.hash });
-  core.shell(core.project('demo'), 'alpha');
-  await openWindow(app);
-  await providers(app);
-  await expect(opt(app, 'provider', 'Antigravity')).toContainText('Sign in', { timeout: 20_000 });
-  await expect(opt(app, 'provider', 'Antigravity')).toHaveAttribute('aria-disabled', 'true');
-  await opt(app, 'provider', 'Antigravity').click({ force: true }); // aria-disabled: Playwright would wait for it
-  await expect(app.locator('#s-accounts [data-row="antigravity"] .prv-chv')).toHaveAttribute('aria-expanded', 'true');
 });

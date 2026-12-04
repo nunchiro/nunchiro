@@ -1,0 +1,573 @@
+/* PR 1A Commit 6 (§4.10): Providers fixed-height split card, detail sections, searchable Agent catalogue,
+   slim agents.toml footer, and unified Environment and cache block. */
+
+.ns-custom {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin-top: var(--sp-6);
+}
+.ns-custom input {
+  max-width: 280px;
+}
+
+.psplit-wrap {
+  container: psplit / inline-size;
+  overflow: hidden;
+}
+
+.psplit {
+  display: grid;
+  grid-template-columns: 264px minmax(0, 1fr);
+  /* 52vh ≈ 60% of .spage (780px at 1440×900), matching §4.10's 60cqh of the page scroll area. */
+  height: clamp(420px, 52vh, 560px);
+  min-height: 0;
+}
+
+.psplit-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  padding: var(--sp-4) 0;
+}
+
+.psplit-opt {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: 56px;
+  padding: var(--sp-8) var(--sp-12);
+  cursor: pointer;
+  user-select: none;
+  color: var(--text);
+}
+.psplit-opt:hover {
+  background: var(--tint-1);
+}
+.psplit-opt.on {
+  background: var(--select-bg);
+  color: var(--select-text);
+}
+.psplit-opt:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.psplit-opt.off .prv-mark,
+.psplit-opt.off .psplit-row-name,
+.psplit-opt.off .psplit-row-sub {
+  opacity: 0.6;
+}
+
+.psplit-row-top {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+.psplit-row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 20px;
+  color: inherit;
+}
+.psplit-row-right {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+}
+.psplit-tag {
+  font-size: var(--fs-11);
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.psplit-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.psplit-dot.bad {
+  background: var(--light-bad);
+}
+.psplit-dot.off {
+  background: transparent;
+  box-shadow: var(--ring-faint);
+}
+.psplit-row-sub {
+  padding-left: 32px;
+  font-size: var(--fs-12);
+  line-height: 18px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.psplit-row-sub.bad {
+  color: var(--error);
+}
+
+.psplit-add-wrap {
+  margin-top: auto;
+}
+.psplit-sep {
+  height: 1px;
+  margin: var(--sp-4) var(--sp-12);
+  background: var(--line);
+}
+.psplit-opt-add {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--sp-8);
+  min-height: 44px;
+  color: var(--muted);
+}
+.psplit-opt-add:hover,
+.psplit-opt-add.on {
+  color: var(--text);
+}
+.psplit-add-plus {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  font-size: var(--fs-14);
+  line-height: 1;
+}
+
+.psplit-perm-summary {
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+
+.psplit-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+.psplit-detail:focus:not(:focus-visible) {
+  outline: none;
+}
+.psplit-backbar {
+  display: none;
+  align-items: center;
+  padding: var(--sp-6) var(--sp-12);
+  border-bottom: 1px solid var(--line);
+}
+.psplit-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.psplit-loading {
+  margin: 0;
+  padding: var(--sp-16);
+  color: var(--muted);
+  font-size: var(--fs-13);
+}
+.psplit-agent {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.psplit-dhead {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  min-height: 56px;
+  padding: var(--sp-8) var(--sp-16);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.psplit-dtitle {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.psplit-dname {
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.psplit-dsub {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  font-size: var(--fs-11);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.psplit-dsub .upd {
+  margin-left: 0;
+  padding-block: 0;
+}
+.psplit-dpill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+.psplit-dacts {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.psplit-diag {
+  padding: var(--sp-8) var(--sp-16);
+  border-bottom: 1px solid var(--line);
+  background: var(--tint-1);
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.psplit-diag.bad {
+  color: var(--error);
+}
+.psplit-diag .prv-fx {
+  font-size: var(--fs-12);
+  flex-wrap: wrap;
+}
+.psplit-diag .prv-exp {
+  padding: var(--sp-6) 0 0;
+  background: transparent;
+}
+.psplit-diag .prv-note,
+.psplit-diag .acts2 {
+  padding-left: 0;
+}
+
+.psplit-dbody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--sp-8) var(--sp-16) var(--sp-16);
+}
+.psplit-sec {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--sp-12) 0;
+}
+.psplit-sec + .psplit-sec {
+  border-top: 1px solid var(--line);
+}
+.psplit-sec-hd {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: 24px;
+  margin-bottom: var(--sp-6);
+}
+.settings[role='region'] .sbody section.accounts.ssec .psplit-sec-hd h3 {
+  margin: 0;
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--muted);
+}
+.psplit-sec-meta {
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+.psplit-sec-act {
+  margin-left: auto;
+}
+
+.psplit-rows {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.psplit-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  min-height: 36px;
+  padding: var(--sp-6) 0;
+  font-size: var(--fs-13);
+}
+.psplit-row + .psplit-row {
+  box-shadow: var(--row-rule);
+}
+.psplit-row.acct-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-8);
+  padding: var(--sp-6) 0;
+}
+.psplit-row.prv-mr {
+  display: grid;
+  grid-template-columns: minmax(110px, 2fr) minmax(0, 3fr) auto;
+  gap: var(--sp-12);
+  padding: var(--sp-4) 0;
+}
+.psplit-ver-row {
+  justify-content: space-between;
+}
+.psplit-ver-info {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.psplit-ver-info .mono {
+  color: var(--text);
+  font-size: var(--fs-12);
+}
+.psplit-ver-sep {
+  color: var(--faint);
+}
+.psplit-upd {
+  flex-wrap: wrap;
+}
+.psplit-model-add {
+  margin-top: var(--sp-8);
+}
+.psplit-add-acct {
+  margin-top: var(--sp-8);
+  padding: var(--sp-8);
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+}
+.psplit-note {
+  margin: var(--sp-6) 0 0;
+  font-size: var(--fs-12);
+  line-height: 18px;
+  color: var(--muted);
+}
+.psplit-note.bad {
+  color: var(--error);
+}
+
+/* Detail pane nested Ln/CodexResets adjustments: keep flat, never a nested card. */
+.psplit-detail .prv-ln {
+  grid-template-columns: 96px minmax(0, 1fr);
+}
+.psplit-detail .psplit-cmd {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.psplit-sec-hd + .prv-ln.sp,
+.psplit-sec-hd + [data-field='command'] > .prv-ln.sp:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.psplit-detail .prv-note,
+.psplit-detail .acts2 {
+  padding-left: 0;
+}
+.psplit-detail #s-codex-resets {
+  margin: 0;
+}
+.psplit-detail #s-codex-resets .scard {
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  overflow: visible;
+}
+.psplit-detail #s-codex-resets .srow {
+  padding-inline: 0;
+}
+
+/* Searchable single-column Agent catalogue inside the detail pane. */
+.psplit-cat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  padding-top: var(--sp-8);
+}
+.psplit-cat-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.psplit-cat-search > svg {
+  position: absolute;
+  left: var(--sp-8);
+  color: var(--muted);
+  pointer-events: none;
+}
+.psplit-cat-search > input.search {
+  width: 100%;
+  height: var(--field-h);
+  padding: 0 var(--sp-8) 0 28px;
+  border-radius: var(--r-7);
+  background: var(--tint-1);
+}
+.psplit-cat-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-12);
+  min-height: 44px;
+  padding: var(--sp-6) 0;
+}
+.psplit-cat-row.done {
+  color: var(--muted);
+}
+.psplit-cat-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.psplit-cat-title {
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 20px;
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.psplit-cat-sub {
+  font-size: var(--fs-12);
+  line-height: 18px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.psplit-cat-act {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+.psplit-cat-act .prv-info {
+  position: relative;
+  top: auto;
+  right: auto;
+}
+.psplit-cat-done {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  font-size: var(--fs-11);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.psplit-cat-foot {
+  padding-top: var(--sp-8);
+  border-top: 1px solid var(--line);
+}
+.psplit-cat-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  padding-top: var(--sp-8);
+}
+.psplit-cat-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding-bottom: var(--sp-6);
+  border-bottom: 1px solid var(--line);
+}
+.psplit-cat-name {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--text);
+}
+.psplit-empty {
+  margin: var(--sp-12) 0;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+
+/* Slim agents.toml footer inside the Agents split card. */
+.psplit-filebar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  min-height: 38px;
+  padding: var(--sp-6) var(--sp-16);
+  border-top: 1px solid var(--line);
+  background: var(--tint-1);
+  font-size: var(--fs-12);
+}
+.psplit-filelabel {
+  flex: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+.psplit-filepath {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.psplit-fileacts {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+/* Narrow container (<= 700px): full-width list, toggling to detail + back button on selection. */
+@container psplit (max-width: 700px) {
+  .psplit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .psplit-list {
+    border-right: 0;
+  }
+  .psplit:not([data-narrow-detail]) .psplit-detail {
+    display: none;
+  }
+  .psplit[data-narrow-detail] .psplit-list {
+    display: none;
+  }
+  .psplit[data-narrow-detail] .psplit-backbar {
+    display: flex;
+  }
+}
+
+/* Block 3: Environment and cache (cache-timer + user-env merged visually into one card). */
+.settings[role='region'] .sbody section.ssec.env-cache-top:has(+ section.ssec.env-cache-bottom) {
+  margin-bottom: 0;
+}
+.settings[role='region'] .sbody section.ssec.env-cache-top:has(+ section.ssec.env-cache-bottom) > .scard {
+  margin-bottom: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.settings[role='region'] .sbody section.ssec.env-cache-top + section.ssec.env-cache-bottom {
+  margin-top: -1px;
+}
+.settings[role='region'] .sbody section.ssec.env-cache-top + section.ssec.env-cache-bottom > .scard {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.settings[role='region'] .sbody section.ssec.env-cache-top + section.ssec.env-cache-bottom > .scard > .srow:first-child {
+  box-shadow: var(--row-rule);
+}

@@ -126,7 +126,7 @@ test('acp_models: an agent that reports none has no section and no chip', async 
   startAgent(core);
   await openWindow(app);
   const row = await toRow(app);
-  await expect(row.getByText('Command')).toBeVisible();
+  await expect(row.getByRole('heading', { name: 'Command' })).toBeVisible();
   await expect(row.locator('[data-field="models"]')).toHaveCount(0);
   await closeSettings(app);
   await openTab(app);

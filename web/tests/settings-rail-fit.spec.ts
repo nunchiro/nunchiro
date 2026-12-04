@@ -189,10 +189,11 @@ test('T-15 shell details and S-19 top-bar actions and summary slot survival', as
   });
   expect(searchFit).toEqual({ leftOk: true, rightOk: true, topOk: true, bottomOk: true });
 
-  // Breadcrumb reads "Agents / Providers", and top-bar actions + live summary render and clear across switches (S-19).
+  // Breadcrumb reads "Agents / Providers"; per §4.10 Providers keeps .stopbar .acts empty (Check again sits in #h-agents), while Machines and Keyboard keep top-bar actions (S-19).
   await goPage(app, 'providers');
   await expect(app.locator('.settings .sbread')).toHaveText('Agents/Providers');
-  await expect(app.locator('.settings .stopbar .acts button').first()).toBeVisible();
+  await expect(app.locator('.settings .stopbar .acts > *')).toHaveCount(0);
+  await expect(app.locator('#h-agents').getByRole('button', { name: 'Check again' })).toBeVisible();
   await expect(app.locator('.settings .phd .ssum')).not.toHaveText('');
 
   await goPage(app, 'machines');

@@ -1,7 +1,7 @@
-// Ticket 358, mock #failed2 and #tile: the actions under a failed row of Settings > Accounts, and a tile's links. Mounted one
+// Ticket 358, mock #failed2: the actions under a failed row of Settings > Accounts. Mounted one
 // line per place from AccountsPage. An ACP row's diagnostics text comes whole from the core (acp/mod.rs `diagnostics`); links
 // come only from the fixed tables (known.toml, UNCONFIRMED, DOCS), never from an agent or a settings file.
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import type { AcpRow, CoreClient, TerminalAgent } from '../../api';
 import { reveal } from '../../files/open';
 import { Icon } from '../../icons/Icon';
@@ -88,33 +88,30 @@ export function FailedActions({ t, core, diagnostics, docs, onRecheck }: { t: T;
   );
 }
 
-/** A tile and, when the table has a page for it, its info mark: a sibling of the tile, which may be a button. */
-export function TileSlot({ t, id, row, children }: { t: T; id: string; row?: AcpRow; children: ReactNode }) {
+/** Info popover with https-only Docs and Source links for a catalogue entry. */
+export function TileLinks({ t, id, row }: { t: T; id: string; row?: AcpRow }) {
   const known = UNCONFIRMED.find((u) => u.name === id);
   const links: [string, string | null | undefined][] = [
     [t('providersFailed.docs'), https(row?.docs_url ?? known?.docs)],
     [t('providersFailed.source'), https(row?.source_url ?? known?.source)],
   ];
-  if (!links.some(([, url]) => url)) return <>{children}</>;
+  if (!links.some(([, url]) => url)) return null;
   return (
-    <div className="prv-slot">
-      {children}
-      <details className="acct-more prv-info">
-        <summary aria-label={t('providersFailed.tileLinks', { label: row?.label ?? known?.label ?? id })}>
-          <Icon name="info" size={13} />
-        </summary>
-        <div className="acct-menu">
-          {links.map(
-            ([word, url]) =>
-              url && (
-                <button key={word} type="button" className="acct-link" onClick={() => void openExternal(url)}>
-                  {word}
-                  <StrokeIcon name="ext" size={12} />
-                </button>
-              ),
-          )}
-        </div>
-      </details>
-    </div>
+    <details className="acct-more prv-info">
+      <summary aria-label={t('providersFailed.tileLinks', { label: row?.label ?? known?.label ?? id })}>
+        <Icon name="info" size={13} />
+      </summary>
+      <div className="acct-menu">
+        {links.map(
+          ([word, url]) =>
+            url && (
+              <button key={word} type="button" className="acct-link" onClick={() => void openExternal(url)}>
+                {word}
+                <StrokeIcon name="ext" size={12} />
+              </button>
+            ),
+        )}
+      </div>
+    </details>
   );
 }

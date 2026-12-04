@@ -14,23 +14,25 @@ async function page(app: Page, name: string) {
 }
 const left = (app: Page, sel: string) => app.locator(sel).first().evaluate((e) => Math.round(e.getBoundingClientRect().left));
 
-test('kit_head: Providers has one action in the top bar, Check again on Connected, and the agent list file as its last row', async ({ app }) => {
+test('kit_head: Providers has one Add agent option in the split listbox, Check again on Agents, and agents.toml in the card footer', async ({ app }) => {
   await app.setViewportSize({ width: 1440, height: 1000 });
   await openWindow(app);
   await openSettings(app);
   await page(app, 'Providers');
-  // One action in the top bar.
-  await expect(app.locator('.settings .stopbar .acts').getByRole('button')).toHaveText(['Add an agent']);
-  // Check again and its "Checked" time belong to the Connected section, named Your agents since d4294e012.
-  const connected = app.locator('#s-accounts .prv-head').filter({ hasText: 'Your agents' });
+  // §4.10 & T-10: no top-bar Add an agent button; "+ Add agent" lives as the sole Add agent option in the split listbox.
+  await expect(app.locator('.settings .stopbar .acts').getByRole('button')).toHaveCount(0);
+  await expect(app.locator('#s-accounts [role="listbox"]').getByRole('option', { name: 'Add agent', exact: true })).toHaveCount(1);
+  // Check again and its "Checked" time belong to the Agents section heading.
+  const connected = app.locator('#s-accounts .prv-head').filter({ hasText: 'Agents' });
   await expect(connected.getByRole('button', { name: 'Check again' })).toBeVisible();
   await expect(connected.locator('[data-field="agents-checked"]')).toHaveText(/Checked/);
-  // The agent list file is the last block of the page, a row with the path and its two actions; nothing sits between the
-  // lede and the first section any more.
-  const blocks = app.locator('#s-accounts > .prv-sec');
-  await expect(blocks.last().locator('[data-row="agentsFile"]')).toBeVisible();
-  await expect(blocks.last().getByRole('button')).toHaveText(['Copy', 'Show in Finder']);
-  await expect(app.locator('#s-accounts > :not(h2)').first()).toHaveClass(/prv-sec/);
+  // The agent list file sits as the slim footer of the Agents split card with Copy and Show in Finder.
+  const fileBar = app.locator('#s-accounts [data-row="agentsFile"]');
+  await expect(fileBar).toBeVisible();
+  await expect(fileBar.getByRole('button')).toHaveText(['Copy', 'Show in Finder']);
+  // Block 1 is New sessions (section.ssec), followed by the Agents split (.prv-sec).
+  await expect(app.locator('#s-accounts > :not(h2)').first()).toHaveClass(/ssec/);
+  await expect(app.locator('#s-accounts > .prv-sec')).toHaveCount(1);
 });
 
 test('kit_head: the title starts at the same place on every page of rows', async ({ app }) => {
@@ -75,10 +77,11 @@ test('kit_head: the default agent row shows a reset only while it differs from L
   await openSettings(app);
   await page(app, 'Providers');
   const row = app.locator('[data-row="newDefaultAgent"]');
+  const select = row.getByRole('combobox');
   const reset = row.getByRole('button', { name: /Reset/ });
   await expect(reset).toHaveCount(0);
-  await row.getByRole('radio', { name: 'Claude', exact: true }).click();
+  await select.selectOption('claude');
   await reset.click();
-  await expect(row.getByRole('radio', { checked: true }).first()).toHaveText('Last used');
+  await expect(select).toHaveValue('');
   await expect(reset).toHaveCount(0);
 });

@@ -30,7 +30,11 @@ async function accounts(app: Page) {
   await openWindow(app);
   await openSettings(app);
   await goPage(app, 'Providers');
-  await expect(app.locator('#s-accounts .prv-tile').first()).toBeVisible();
+  await expect(app.locator('#s-accounts [role="listbox"] [role="option"][data-agent="__add__"]')).toBeVisible({ timeout: 15_000 });
+}
+async function openCatalogue(app: Page) {
+  await app.locator('#s-accounts [role="listbox"] [role="option"][data-agent="__add__"]').click();
+  await expect(app.locator('#s-accounts .psplit-cat')).toBeVisible();
 }
 const row = (app: Page, name: string) => app.locator(`#s-accounts .acct-agent[data-agent="${name}"]`);
 const tile = (app: Page, name: string) => app.locator(`#s-accounts [data-tile="${name}"]`);
@@ -44,8 +48,9 @@ test('failed_row_actions: diagnostics name the failure and carry no value; logs 
   fs.writeFileSync(agentsToml(core), tomlEntry('gemini', cmd, ['--experimental-acp', `--key=${PLANTED}`], ['ACCOUNTS_PLANTED', 'GEMINI_API_KEY']));
   approve(core, 'gemini');
   await accounts(app);
+  await openRow(app, 'gemini');
   const r = row(app, 'gemini');
-  await expect(r.locator('.prv-row')).toContainText('Failed');
+  await expect(r.locator('.psplit-dhead')).toContainText('Failed');
   await expect(r.locator('[data-field="env-missing"]')).toContainText('GEMINI_API_KEY missing');
   await r.getByRole('button', { name: 'Copy diagnostics' }).click();
   await expect(r.getByRole('button', { name: 'Copied' })).toBeVisible();
@@ -69,13 +74,14 @@ test('failed_row_recheck: the cause fixed outside the app, Check again returns t
   approve(core, 'tool');
   fs.rmSync(cmd);
   await accounts(app);
+  await openRow(app, 'tool');
   const r = row(app, 'tool');
-  await expect(r.locator('.prv-row')).toContainText('Not installed'); // ticket 391: a missing program's chip reads 설치 안 됨
+  await expect(r.locator('.psplit-dhead')).toContainText('Not installed'); // ticket 391: a missing program's chip reads 설치 안 됨
   // A custom entry has no confirmed page, so no button.
   await expect(r.getByRole('button', { name: 'Open docs' })).toHaveCount(0);
   fs.writeFileSync(cmd, script, { mode: 0o700 });
   await r.getByRole('button', { name: 'Check again' }).click();
-  await expect(r.locator('.prv-row')).toContainText('Approved');
+  await expect(r.locator('.psplit-dhead')).toContainText('Ready');
   await expect(r.getByRole('button', { name: 'Copy diagnostics' })).toHaveCount(0);
 });
 
@@ -100,15 +106,15 @@ test('failed_login_row: Codex after a login tab ended unsigned has the same acti
   fs.writeFileSync(path.join(core.home, 'accounts/codex', folder, '.in'), '');
   await r.getByRole('button', { name: 'Check again' }).click();
   await expect(r.getByRole('button', { name: 'Copy diagnostics' })).toHaveCount(0);
-  await expect(r.locator('.prv-row')).toContainText('Signed in');
+  await expect(r.locator('.psplit-dhead')).toContainText('Signed in');
 });
 
 test('tile_info: the mark sits beside the tile button and opens Docs and Source, every link https', async ({ app }) => {
   await accounts(app);
-  const pi = app.locator('#s-accounts .prv-slot:has([data-tile="pi"])');
-  // A sibling: a button cannot hold another control.
-  await expect(tile(app, 'pi').locator('summary, button')).toHaveCount(0);
-  // Pi's mark is drawn before the core's rows arrive; their tiles then move it, and a click in that moment left it shut.
+  await openCatalogue(app);
+  const pi = tile(app, 'pi');
+  // A sibling: the action button cannot hold another control.
+  await expect(pi.locator('> .psplit-cat-act > button').locator('summary, button')).toHaveCount(0);
   const marks = app.locator('#s-accounts .prv-info');
   await expect.poll(() => marks.count()).toBeGreaterThan(8);
   await pi.getByLabel('Links for Pi').click();
@@ -116,7 +122,7 @@ test('tile_info: the mark sits beside the tile button and opens Docs and Source,
   await pi.getByRole('button', { name: 'Source' }).click();
   await expect.poll(() => opened(app)).toEqual(['https://pi.dev/docs/latest', 'https://github.com/earendil-works/pi']);
   // The press opened the links only: no install page and no form.
-  await expect(app.locator('#s-accounts .prv-exp.f')).toHaveCount(0);
+  await expect(app.locator('#s-accounts .psplit-cat-form')).toHaveCount(0);
   await pi.getByLabel('Links for Pi').click();
   // Every link on the page.
   for (const mark of await marks.all()) {
@@ -144,8 +150,8 @@ test('display_name: the row and New session show it, the entry stays approved wi
   // A name change needs no check and no approval.
   await expect(r.getByRole('button', { name: 'Approve and add' })).toHaveCount(0);
   await r.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(r.locator('.prv-name')).toHaveText('내 제미니');
-  await expect(r.locator('.prv-row')).toContainText('Approved');
+  await expect(r.locator('.psplit-dname')).toHaveText('내 제미니');
+  await expect(r.locator('.psplit-dhead')).toContainText('Ready');
   expect(ownerOk(core, { op: 'acp_agent_status', name: 'gemini' }).view).toMatchObject({ state: 'approved', hash });
   expect(fs.readFileSync(agentsToml(core), 'utf8')).toContain('display = "내 제미니"');
   await app.keyboard.press('Escape');
@@ -168,10 +174,12 @@ test('links_checked_at_the_button: an http link that reaches the window draws no
     });
   });
   await accounts(app);
+  await openRow(app, 'gemini');
   const r = row(app, 'gemini');
   await expect(r.getByRole('button', { name: 'Copy diagnostics' })).toBeVisible();
   await expect(r.getByRole('button', { name: 'Open docs' })).toHaveCount(0);
+  await openCatalogue(app);
   await expect(tile(app, 'gemini')).toBeVisible();
-  await expect(app.locator('#s-accounts .prv-slot:has([data-tile="opencode"]) .prv-info')).toBeVisible();
-  await expect(app.locator('#s-accounts .prv-slot:has([data-tile="gemini"])')).toHaveCount(0);
+  await expect(tile(app, 'opencode').locator('.prv-info')).toBeVisible();
+  await expect(tile(app, 'gemini').locator('.prv-info')).toHaveCount(0);
 });

@@ -1,6 +1,7 @@
-/* The v4 Usage page (docs/design/usage-1106/usage.html v4): toolbar, row 1 (summary | limits), row 3 (three compact
-   cards), row 4 (one card, four tabs) and the retention note. Values from the mockup, on the window's tokens. */
+/* Usage page (§4.11): container-queried 1fr/2fr grid, unified card surfaces (--r-10, --ring-line),
+   semantic Daily & Busy hours tables with aligned heights, fixed-column breakdown tables and neutral retention note. */
 .usage4 {
+  container: usage / inline-size;
   /* Ticket 1041 (N089, owner 11-22): usage and heat are a neutral ramp of the text colour (blue means working); only a
      near-limit bar glows, yellow then red. */
   --heat-0: color-mix(in srgb, var(--text) 7%, var(--panel));
@@ -9,10 +10,15 @@
   --heat-3: color-mix(in srgb, var(--text) 58%, var(--panel));
   --heat-4: color-mix(in srgb, var(--text) 82%, var(--panel));
 }
+.usage4 .sr {
+  left: 0;
+  top: 0;
+}
 .usage4 h3 {
-  margin: 0 0 6px;
+  margin: 0;
   font-size: var(--fs-13);
   font-weight: 600;
+  line-height: 20px;
 }
 .usage4 .u4-toolbar {
   display: flex;
@@ -22,33 +28,60 @@
   margin: 0 0 var(--sp-12);
   font-size: var(--fs-12);
 }
-.usage4 .u4-gap {
-  flex: 1;
+.usage4 .u4-refresh {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+  flex-wrap: nowrap;
 }
-.usage4 .u4-r1 {
+.usage4 .u4-r1,
+.usage4 .u4-r3 {
   display: grid;
-  gap: 14px 16px;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--sp-12);
   align-items: start;
   margin-bottom: var(--sp-16);
 }
 .usage4 .u4-col {
   display: grid;
+  gap: var(--sp-12);
+  min-width: 0;
+}
+.usage4 .u4-group {
+  display: grid;
   gap: var(--sp-8);
   min-width: 0;
 }
+.usage4 .u4-card {
+  position: relative;
+  border-radius: var(--r-10);
+  background: var(--panel);
+  box-shadow: var(--ring-line);
+  padding: 12px 14px;
+  min-width: 0;
+}
+.usage4 .u4-summary {
+  padding: 0;
+  overflow: hidden;
+}
 .usage4 .tiles {
   display: grid;
-  gap: var(--sp-8);
+  gap: 0;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .usage4 .tile {
-  border-radius: var(--r-8);
-  background: var(--panel); /* ticket 1041 A: a card's surface step, no outline */
   padding: 10px 12px;
   display: grid;
   gap: 2px;
   min-width: 0;
+  align-content: start;
+}
+.usage4 .tile:nth-child(even) {
+  border-left: 1px solid var(--tint-1);
+}
+.usage4 .tile:nth-child(n + 3) {
+  box-shadow: var(--row-rule);
 }
 .usage4 .tile .k {
   font-size: var(--fs-12);
@@ -63,15 +96,27 @@
   font-size: var(--fs-11);
   color: var(--muted);
 }
+.usage4 .u4-empty-note {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: var(--fs-12);
+  box-shadow: var(--row-rule);
+}
 .usage4 .u4-lims {
-  padding: 0;
+  position: relative;
+  padding: 12px 14px;
 }
 .usage4 .lim {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--sp-6) var(--sp-16);
   align-items: center;
-  padding: 10px 14px;
+  padding: 0;
+}
+.usage4 .lim + .lim {
+  box-shadow: var(--row-rule);
+  padding-top: 10px;
+  margin-top: 10px;
 }
 .usage4 .lim .who {
   grid-column: 1 / -1;
@@ -151,10 +196,18 @@
 .usage4 .u4-note {
   margin: 0;
   font-size: var(--fs-11);
+  line-height: 16px;
+}
+.usage4 .u4-note.has-rows {
+  margin-top: 10px;
+  padding-top: 8px;
+  box-shadow: var(--row-rule);
 }
 .usage4 .cxr-logcard {
-  border-radius: var(--r-8);
+  position: relative;
+  border-radius: var(--r-10);
   background: var(--panel);
+  box-shadow: var(--ring-line);
   padding: 10px 12px;
 }
 .usage4 .cxr-log {
@@ -173,22 +226,6 @@
 .usage4 .cxr-log li > :last-child {
   grid-column: 2;
 }
-.usage4 .u4-r3 {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-12);
-  margin-bottom: var(--sp-16);
-}
-/* Look v22 d: at ~1000 px the middle card was ~40 px wide; every card has a floor and the cards wrap instead. */
-.usage4 .u4-r3 > * {
-  flex: 1 1 240px;
-}
-.usage4 .u4-card {
-  border-radius: var(--r-8);
-  background: var(--panel);
-  padding: 12px 14px;
-  min-width: 0;
-}
 .usage4 .hm-head {
   display: flex;
   justify-content: space-between;
@@ -197,46 +234,84 @@
   flex-wrap: wrap;
   margin-bottom: var(--sp-12);
 }
+.usage4 .hm-head > div {
+  min-width: 0;
+}
 .usage4 .hm-head h4 {
   margin: 0;
   font-size: var(--fs-2);
   font-weight: 600;
+  line-height: 18px;
 }
 .usage4 .hm-head p {
   margin: 2px 0 0;
   font-size: var(--fs-12);
+  line-height: 16px;
   color: var(--muted);
 }
-.usage4 .cal {
+.usage4 .hm-head.u4-inline {
+  align-items: baseline;
+  flex-wrap: nowrap;
+}
+.usage4 .hm-head.u4-inline h4 {
+  flex: none;
+}
+.usage4 .hm-head.u4-inline p {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage4 .u4-cal {
+  position: relative;
   display: grid;
-  /* Ticket 1045: a cell grows from 14 px to 22 px with the card and stays square; past that the grid keeps its size. */
-  grid-template-columns: max-content repeat(6, minmax(14px, 22px));
+  grid-template-columns: minmax(44px, max-content) repeat(7, minmax(0, 1fr));
   gap: 3px;
-  justify-content: start;
+  align-items: center;
+  width: 100%;
+  border-collapse: collapse;
 }
-.usage4 .cal .cell {
-  height: auto;
-  aspect-ratio: 1;
+.usage4 .u4-cal thead,
+.usage4 .u4-cal tbody,
+.usage4 .u4-cal tr,
+.usage4 .u4-hours thead,
+.usage4 .u4-hours tbody,
+.usage4 .u4-hours tr {
+  display: contents;
 }
-.usage4 .cal .wk {
+.usage4 .u4-cal th,
+.usage4 .u4-cal td,
+.usage4 .u4-hours th,
+.usage4 .u4-hours td {
+  padding: 0;
+  min-width: 0;
+}
+.usage4 .u4-cal .u4-wd {
   font-size: var(--fs-11);
-  line-height: 14px;
+  font-weight: 400;
+  line-height: 16px;
+  height: 16px;
   color: var(--muted);
+  text-align: center;
+  white-space: nowrap;
+}
+.usage4 .u4-cal .u4-wk {
+  font-size: var(--fs-11);
+  font-weight: 400;
+  line-height: 22px;
+  height: 22px;
+  color: var(--muted);
+  text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.usage4 .cal .dl {
-  font-size: var(--fs-11);
-  line-height: 14px;
-  color: var(--muted);
-  /* chat.css's global .dl (diff lines) pads and scrolls; a day label does neither. */
-  padding: 0 2px 0 0;
-  overflow: visible;
-}
 .usage4 .cell {
-  display: inline-block;
+  position: relative;
+  box-sizing: border-box;
+  display: block;
   width: 100%;
-  height: 100%;
+  height: 22px;
   border-radius: var(--r-4);
 }
 .usage4 .cell.h0 {
@@ -259,16 +334,18 @@
   border: 1px dashed var(--line); /* a day still to come: the dashed edge is its mark, not a box */
 }
 .usage4 .cell.best {
-  outline: 2px solid var(--text);
+  outline: 1px solid var(--text);
   outline-offset: -1px;
 }
 .usage4 .hm-foot {
-  margin-top: var(--sp-12);
+  margin-top: 10px;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: var(--sp-8);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-height: 15px;
+  line-height: 15px;
   font-size: var(--fs-11);
   color: var(--muted);
 }
@@ -276,30 +353,51 @@
   display: inline-flex;
   gap: 3px;
   align-items: center;
+  white-space: nowrap;
 }
 .usage4 .hm-foot .steps .cell {
-  width: 10px;
+  display: inline-block;
+  width: 14px;
   height: 10px;
+  border-radius: var(--r-4);
 }
-.usage4 .hours {
+.usage4 .hm-foot .acct-badge {
+  margin-left: 0;
+  line-height: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.usage4 .u4-hours {
+  position: relative;
   display: grid;
-  /* Ticket 483 (owner 11-12): the 24 hour columns share the card's width, so none is cut and nothing scrolls. */
   grid-template-columns: max-content repeat(24, minmax(0, 1fr));
-  /* Rows fit an 11px label (no text under 11px); the cells are 10px high. */
-  grid-auto-rows: 13px;
-  gap: 2px;
+  column-gap: 2px;
+  row-gap: 3px;
+  align-items: center;
+  width: 100%;
+  border-collapse: collapse;
 }
-.usage4 .hours .dl {
+.usage4 .u4-hours .u4-hl {
+  position: relative;
   font-size: var(--fs-11);
+  font-weight: 400;
+  line-height: 16px;
+  height: 16px;
   color: var(--muted);
-  line-height: 13px;
-  /* chat.css's global .dl (diff lines) pads and scrolls; a day label does neither. */
-  padding: 0 2px 0 0;
-  overflow: visible;
+  text-align: left;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.usage4 .hours .cell {
-  height: 10px;
-  align-self: center;
+.usage4 .u4-hours .u4-wd-row {
+  font-size: var(--fs-11);
+  font-weight: 400;
+  line-height: 22px;
+  height: 22px;
+  color: var(--muted);
+  text-align: left;
+  padding-right: 4px;
+  white-space: nowrap;
 }
 .usage4 .mix {
   display: flex;
@@ -352,6 +450,7 @@
   background: var(--heat-1);
 }
 .usage4 .u4-tabs {
+  position: relative;
   margin-bottom: var(--sp-12);
 }
 .usage4 .u4-tabbar {
@@ -377,25 +476,47 @@
 .usage4 .u4-panel {
   overflow-x: auto;
 }
+.usage4 .u4-tab-loading {
+  margin: 0;
+  padding: 12px 14px;
+  font-size: var(--fs-12);
+}
 .usage4 .u4-t {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: var(--fs-13);
 }
 .usage4 .u4-t th,
 .usage4 .u4-t td {
   text-align: left;
-  padding: 7px 12px;
-  white-space: nowrap; /* ticket 1041 A: rows parted by space, no rules */
+  padding: 7px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .usage4 .u4-t th {
-  font-size: var(--fs-12);
+  font-size: var(--fs-11);
   color: var(--muted);
   font-weight: 500;
 }
-.usage4 .u4-t .n {
+.usage4 .u4-t tbody tr {
+  box-shadow: var(--row-rule);
+}
+.usage4 .u4-t .n,
+.usage4 .u4-t .share {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+.usage4 .u4-t .u4-act {
+  padding: 4px 6px;
+  text-align: right;
+  overflow: visible;
+}
+.usage4 .u4-t td.u4-empty {
+  text-align: left;
+  color: var(--muted);
+  padding: 12px 14px;
 }
 .usage4 .u4-t .low {
   color: var(--warn);
@@ -404,7 +525,7 @@
 .usage4 .bar-in {
   display: inline-block;
   vertical-align: middle;
-  width: 64px;
+  width: 52px;
   height: 6px;
   border-radius: var(--r-4);
   background: var(--heat-0);
@@ -417,23 +538,26 @@
   background: var(--muted);
 }
 .usage4 .retain {
+  position: relative;
   display: flex;
   gap: var(--sp-12);
   align-items: flex-start;
   padding: 12px 16px;
   font-size: var(--fs-13);
-  border-radius: var(--r-8);
+  border-radius: var(--r-10);
   background: var(--panel);
+  box-shadow: var(--ring-line);
 }
+/* U-15: informational retention note uses a neutral icon tile (never amber or blue). */
 .usage4 .retain .ic {
   width: 22px;
   height: 22px;
   border-radius: var(--r-16);
   display: grid;
   place-items: center;
-  background: color-mix(in srgb, var(--warn) 14%, transparent);
-  color: var(--warn);
-  font-weight: 700;
+  background: var(--tint-1);
+  color: var(--muted);
+  font-weight: 600;
   flex: none;
   font-size: var(--fs-12);
 }
@@ -444,11 +568,6 @@
   margin-top: 2px;
   color: var(--muted);
   font-size: var(--fs-12);
-}
-@media (max-width: 760px) {
-  .usage4 .u4-r1 {
-    grid-template-columns: 1fr;
-  }
 }
 /* The Agent tab's provider cards and each meter's pace line (usage.html `provs`, `.src`). */
 .usage4 .meter .u4-pace {
@@ -509,16 +628,16 @@
   color: var(--muted);
 }
 .usage4 .prov .chip.ok {
-  color: color-mix(in srgb, var(--ok) 75%, var(--text));
-  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  color: var(--muted);
+  background: var(--tint-2);
 }
-.usage4 .share {
+.usage4 .prov .share {
   height: 6px;
   overflow: hidden;
   border-radius: var(--r-pill);
   background: var(--heat-0);
 }
-.usage4 .share span {
+.usage4 .prov .share span {
   display: block;
   height: 100%;
   background: var(--muted);
@@ -528,15 +647,44 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
-/* D2: Usage is a dashboard and uses the mockup's frame, wider than the shared settings column (the hours grid needs it).
-   Settings kit: Providers left this rule; every page of rows has the one column, so a title never moves between pages.
-   q67 look Q6-11 (896 px against 736 px): kept, for the reason above. Look v36 (S3-2): the 160 px more go to the right,
-   so the left edge is every page's. */
+/* D2: Usage is a dashboard and uses the wide frame (160 px more to the right, keeping every page's left edge). */
 .settings:has(#s-usage) {
   --set-wide: 160px;
 }
-.usage4 .hours .hl {
-  font-size: var(--fs-11);
-  color: var(--muted);
-  text-align: center;
+@container usage (max-width: 700px) {
+  .usage4 .u4-r1,
+  .usage4 .u4-r3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .usage4 .u4-cal .cell {
+    height: auto;
+    aspect-ratio: 1.6;
+  }
+  .usage4 .u4-cal .u4-wk {
+    height: auto;
+    line-height: 16px;
+  }
+  .usage4 .u4-hours .cell {
+    height: 14px;
+  }
+  .usage4 .u4-hours .u4-wd-row {
+    height: 14px;
+    line-height: 14px;
+  }
+  .usage4 .u4-t-session {
+    min-width: 882px;
+  }
+  .usage4 .u4-t-project {
+    min-width: 680px;
+  }
+  .usage4 .u4-t-model {
+    min-width: 580px;
+  }
+  .usage4 .u4-t th:first-child,
+  .usage4 .u4-t td:first-child:not(.u4-empty) {
+    position: sticky;
+    left: 0;
+    background: var(--panel);
+    z-index: 1;
+  }
 }

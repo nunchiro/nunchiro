@@ -19,7 +19,7 @@ printf 'fake agent ready\\r\\n'
 exec /bin/cat
 `;
 const setup = (core: Core) => fs.writeFileSync(path.join(core.home, 'bin/claude'), CLAUDE, { mode: 0o700 });
-const head = (app: Page) => app.locator('#s-accounts [data-row="claude"]');
+const detail = (app: Page) => app.locator('#s-accounts .acct-agent[data-agent="claude"]');
 const note = (app: Page) => app.locator('#s-accounts .acct-agent[data-agent="claude"] .prv-checkfail');
 const shot = (name: string) => path.join(REPO, '.scratch/shots', `494-${name}-${test.info().project.name}.png`);
 type Listed = { label: string; state: string };
@@ -30,18 +30,18 @@ test('check_failed_offers_next_step: a failed status check says so and why, offe
   await openWindow(app);
   await openSettings(app);
   await goPage(app, 'Providers');
-  await expect(head(app).locator('.prv-chips')).toHaveText("Could not check", { timeout: 20_000 });
+  await expect(detail(app).locator('.psplit-dpill')).toHaveText('Could not check', { timeout: 20_000 });
   // Why, in plain words, and what to try next.
   await expect(note(app)).toContainText('gave no answer');
   await expect(note(app)).toContainText('run Claude once in a terminal');
   await expect(note(app)).toContainText(/Checked at \d/);
   // Sign in beside Check.
-  const check = head(app).getByRole('button', { name: 'Check Claude sign-in for Default' });
-  const signIn = head(app).getByRole('button', { name: 'Sign in to Claude · Default' });
+  const check = detail(app).getByRole('button', { name: 'Check Claude' });
+  const signIn = note(app).getByRole('button', { name: 'Sign in to Claude · Default' });
   await expect(check).toBeVisible();
   await expect(signIn).toBeVisible();
   fs.mkdirSync(path.join(REPO, '.scratch/shots'), { recursive: true });
-  await app.locator('#s-accounts .acct-agent[data-agent="claude"]').screenshot({ path: shot('failed') });
+  await detail(app).screenshot({ path: shot('failed') });
   // Check again: busy while it runs, then a new time though the answer is the same.
   const before = await note(app).innerText();
   await check.click();
@@ -49,7 +49,7 @@ test('check_failed_offers_next_step: a failed status check says so and why, offe
   await expect(check).toHaveAttribute('aria-busy', 'true');
   await expect(check).toHaveText('Check', { timeout: 20_000 });
   await expect(note(app)).not.toHaveText(before);
-  await expect(head(app).locator('.prv-chips')).toHaveText("Could not check");
+  await expect(detail(app).locator('.psplit-dpill')).toHaveText('Could not check');
   // Sign in starts the same terminal login as a signed-out "Your own".
   await signIn.click();
   await expect.poll(() => snap(core).some((s) => s.label === 'Login: Default')).toBe(true);

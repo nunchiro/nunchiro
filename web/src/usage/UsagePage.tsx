@@ -167,7 +167,7 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
   };
   // Ticket 324 (usage.html toolbar): what the range's sums count; "" is every account.
   const [scope, setScope] = useState<Scope>('mac');
-  const [account, setAccount] = useState('');
+  const [account, setAccount] = useState(() => usageAsk.account || '');
   useEffect(() => {
     if (!usageAsk.account) return;
     setAccount(usageAsk.account);
@@ -177,51 +177,84 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
   useEffect(() => {
     if (rows && account && !rows.some((r) => `${r.agent}:${r.id}` === account)) setAccount('');
   }, [rows, account]);
-  const [detail, setDetail] = useState<Detail | null>(null);
-  const [detailError, setDetailError] = useState('');
-  const [updated, setUpdated] = useState<number | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [tab, setTab] = useState<Tab>('project');
   const [now, setNow] = useState(() => Date.now());
   const [resetsOn] = useResetsOn(core);
   const resets = useResets(core);
-  // Only the newest question's answer is drawn: a slow 90-day read must not replace the filter picked after it.
-  const asked = useRef('');
-  const loadDetail = useCallback(
-    async (q: string) => {
-      asked.current = q;
-      try {
-        const reply = (await core.request({ op: 'usage_detail', ...JSON.parse(q) })) as { detail: Detail };
-        if (asked.current !== q) return;
-        const at = Date.now();
-        setDetail(reply.detail);
-        setDetailError('');
-        setUpdated(at);
-        // The newest few ranges and filters only.
-        keep({ details: [[q, { detail: reply.detail, updated: at }] as [string, { detail: Detail; updated: number }], ...(lastKept().details ?? []).filter(([k]) => k !== q)].slice(0, 4) });
-      } catch (e) {
-        if (asked.current === q) setDetailError(rawError(e));
-      }
-    },
-    [core],
-  );
   const query = JSON.stringify({
     days: Number(days),
     account: account || undefined,
     sessions: scope === 'nunchiro' ? sessions.flatMap((s) => (s.agent_session_id ? [s.agent_session_id] : [])) : undefined,
   });
+  // U-17: tag detail state with its exact queryKey so a cache miss never leaves the previous filter's
+  // numbers or Updated timestamp on screen, and any out-of-order reply for an older queryKey is discarded.
+  type DetailRecord = {
+    queryKey: string;
+    state: 'idle' | 'loading' | 'ready' | 'error';
+    data: Detail | null;
+    updatedAt: number | null;
+    error: string;
+  };
+  const initialRecord = (q: string): DetailRecord => {
+    const k = keptDetail(q);
+    return k
+      ? { queryKey: q, state: 'ready', data: k.detail, updatedAt: k.updated, error: '' }
+      : { queryKey: q, state: 'loading', data: null, updatedAt: null, error: '' };
+  };
+  const [detailState, setDetailState] = useState<DetailRecord>(() => initialRecord(query));
+  const activeQuery = useRef(query);
+  const reqSeq = useRef(0);
+  const loadDetail = useCallback(
+    async (q: string) => {
+      activeQuery.current = q;
+      const seq = ++reqSeq.current;
+      setDetailState((cur) => {
+        if (cur.queryKey === q) {
+          return cur.data ? cur : { ...cur, state: 'loading', error: '' };
+        }
+        const k = keptDetail(q);
+        return k
+          ? { queryKey: q, state: 'ready', data: k.detail, updatedAt: k.updated, error: '' }
+          : { queryKey: q, state: 'loading', data: null, updatedAt: null, error: '' };
+      });
+      try {
+        const reply = (await core.request({ op: 'usage_detail', ...JSON.parse(q) })) as { detail: Detail };
+        if (activeQuery.current !== q || reqSeq.current !== seq) return;
+        const at = Date.now();
+        setDetailState({ queryKey: q, state: 'ready', data: reply.detail, updatedAt: at, error: '' });
+        // The newest few ranges and filters only.
+        keep({ details: [[q, { detail: reply.detail, updated: at }] as [string, { detail: Detail; updated: number }], ...(lastKept().details ?? []).filter(([k]) => k !== q)].slice(0, 4) });
+      } catch (e) {
+        if (activeQuery.current !== q || reqSeq.current !== seq) return;
+        const msg = rawError(e);
+        setDetailState((cur) => ({
+          queryKey: q,
+          state: 'error',
+          data: cur.queryKey === q ? cur.data : null,
+          updatedAt: cur.queryKey === q ? cur.updatedAt : null,
+          error: msg,
+        }));
+      }
+    },
+    [core],
+  );
   // After the first usage read: the window runs at most 4 jobs at once, and opening the page already takes 2 (usage, and
   // the account list with its sign-in probes); a click must still find one. W10 core 14: not after the account list too,
   // whose probes take seconds per account; the names fill in when it comes.
   const first = read || error;
-  // The kept sums of this question show before its read is back (before the first paint, so no empty page flashes).
+  // Sync queryKey immediately before paint: cache hit shows cached sums without flash; cache miss clears stale filter data.
   useLayoutEffect(() => {
-    const k = keptDetail(query);
-    if (k) (setDetail(k.detail), setUpdated(k.updated));
+    activeQuery.current = query;
+    setDetailState((cur) => (cur.queryKey === query ? cur : initialRecord(query)));
   }, [query]);
   useEffect(() => {
     if (first) void loadDetail(query);
   }, [first, query, loadDetail]);
+  const activeDetail: DetailRecord = detailState.queryKey === query ? detailState : initialRecord(query);
+  const detail = activeDetail.data;
+  const detailError = activeDetail.error;
+  const updated = activeDetail.updatedAt;
   const loadSessions = useCallback(() => core.request({ op: 'snapshot' }).then((r) => setSessions((r as { sessions: Session[] }).sessions), () => {}), [core]);
   useEffect(() => void loadSessions(), [loadSessions]);
   // Refresh: usage, the session list (a new session changes `query`, which reads the sums again), the range's sums and,
@@ -237,6 +270,7 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
   const name = (r: AccountUsage) => (r.id === 'own' ? ownName(r.agent) : labels.find((a) => a.agent === r.agent && a.id === r.id)?.label ?? r.id.slice(0, 8));
 
   const accounts = AGENTS.flatMap(([agent, title]) => (rows ?? []).filter((r) => r.agent === agent).map((r) => ({ r, agent, title, key: `${agent}:${r.id}` })));
+  const visibleAccounts = accounts.filter((a) => !account || a.key === account);
   const counts = Object.fromEntries(AGENTS.map(([agent]) => [agent, accounts.filter((a) => a.agent === agent).length]));
   const ranges: [Days, string][] = [
     ['1', t('usage.col.day')],
@@ -251,7 +285,7 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
   return (
     <section id="s-usage" aria-label={t('usage.title')} className="accounts ssec usage4">
       <PageSummary parts={[[t('summary.range'), rangeName], [t('summary.accounts'), rows && accounts.length]]} />
-      <div className="u4-toolbar">
+      <div className="u4-toolbar u4-bar">
         <Seg<Days> name="u4-range" label={t('usage.v4.range')} value={days} options={ranges} onChange={setDays} />
         <Seg<Scope>
           name="u4-scope"
@@ -271,11 +305,12 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
             </option>
           ))}
         </Select>
-        <span className="u4-gap" />
-        {updated && <span className="dim">{t('usage.v4.updated', { time: new Date(updated).toLocaleTimeString(document.documentElement.lang || undefined, { hour: 'numeric', minute: '2-digit' }) })}</span>}
-        <button type="button" className="btn" aria-label={t('usage.v4.refreshAria')} disabled={resets.busy} aria-busy={resets.busy || undefined} onClick={refresh}>
-          {t('usage.v4.refresh')}
-        </button>
+        <div className="u4-refresh">
+          {updated && <span className="dim">{t('usage.v4.updated', { time: new Date(updated).toLocaleTimeString(document.documentElement.lang || undefined, { hour: 'numeric', minute: '2-digit' }) })}</span>}
+          <button type="button" className="btn" aria-label={t('usage.v4.refreshAria')} disabled={resets.busy} aria-busy={resets.busy || undefined} onClick={refresh}>
+            {t('usage.v4.refresh')}
+          </button>
+        </div>
       </div>
       {rows === null && !error && (
         <p className="dim" role="status">
@@ -297,16 +332,18 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
       {detail?.partial && <p className="dim">{t('usage.v4.partial')}</p>}
       <div className="u4-r1">
         <div className="u4-col">
-          <h3>{t('usage.v4.summary')}</h3>
-          {detail ? <Tiles t={t} d={detail} /> : <p className="dim">{t('usage.v4.loading')}</p>}
+          <div className="u4-group">
+            <h3>{t('usage.v4.summary')}</h3>
+            <Tiles t={t} d={detail} loading={activeDetail.state === 'loading'} />
+          </div>
+          {detail && <Mix t={t} d={detail.total} range={rangeName} />}
           {resetsOn && <ResetLog t={t} log={resets.log} problem={resets.logProblem} />}
         </div>
         <div className="u4-col">
-          <h3>{t('usage.v4.limits')}</h3>
-          <div className="scard u4-lims" role="group" aria-label={t('usage.v4.limits')}>
-            {accounts
-              .filter((a) => !account || a.key === account)
-              .map(({ r, agent, title, key }) => (
+          <div className="u4-group">
+            <h3>{t('usage.v4.limits')}</h3>
+            <div className="scard u4-lims" role="group" aria-label={t('usage.v4.limits')}>
+              {visibleAccounts.map(({ r, agent, title, key }) => (
                 <div key={key} className="lim" data-limit={key} tabIndex={-1}>
                   <div className="who">
                     {title} · {name(r)}
@@ -326,21 +363,21 @@ export function UsagePage({ t, core }: { t: T; core: CoreClient }) {
                   )}
                 </div>
               ))}
+              <p className={`dim u4-note${visibleAccounts.length > 0 ? ' has-rows' : ''}`}>{t('usage.v4.paceNote')}</p>
+            </div>
           </div>
-          <p className="dim u4-note">{t('usage.v4.paceNote')}</p>
         </div>
       </div>
       {detail && (
         <div className="u4-r3">
           <Daily t={t} d={detail} />
-          <Mix t={t} d={detail.total} range={rangeName} />
           <Hours t={t} d={detail} range={rangeName} />
         </div>
       )}
       <Tabs t={t} tab={tab} onTab={setTab} d={detail} sessions={sessions} ownName={ownName} agentPanel={detail && <Providers t={t} d={detail} sessions={sessions} counts={counts} only={account} filtered={days !== '90' || scope !== 'mac' || !!account} />} />
       <div className="retain">
         <span className="ic" aria-hidden>
-          !
+          i
         </span>
         <div>
           <p>{t('usage.v4.retain')}</p>

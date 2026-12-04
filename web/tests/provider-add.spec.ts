@@ -13,7 +13,16 @@ async function accounts(app: Page) {
   await openWindow(app);
   await openSettings(app);
   await goPage(app, 'Providers');
-  await expect(app.locator('#s-accounts .prv-tile').first()).toBeVisible();
+  await expect(app.locator('#s-accounts [role="option"][data-agent="__add__"]')).toBeVisible({ timeout: 15_000 });
+  await expect(app.locator('#s-accounts .psplit-loading')).toHaveCount(0);
+}
+async function openCatalogue(app: Page) {
+  const add = app.locator('#s-accounts [role="option"][data-agent="__add__"]');
+  await add.click();
+  await expect(app.locator('#s-accounts [data-agent-detail="__add__"]')).toBeVisible();
+  const back = app.locator('#s-accounts .psplit-back-inline');
+  if (await back.isVisible()) await back.click();
+  await expect(app.locator('#s-accounts .psplit-cat-row').first()).toBeVisible();
 }
 const tile = (app: Page, name: string) => app.locator(`#s-accounts [data-tile="${name}"]`);
 const form = (app: Page, name: string | RegExp) => app.locator('#s-accounts').getByRole('group', { name });
@@ -38,7 +47,8 @@ test('check_before_approve: an API key tile fills the form, approve appears only
   const cmd = fakeAcp(core, 'opencode', 'opencode 1.2.4', [], 1.5);
   const frames = sent(app);
   await accounts(app);
-  await tile(app, 'openrouter').click();
+  await openCatalogue(app);
+  await tile(app, 'openrouter').getByRole('button').click();
   const f = form(app, 'OpenRouter');
   await expect(f.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('openrouter');
   await expect(f.getByRole('textbox', { name: 'Command' })).toHaveValue(`${cmd} acp`);
@@ -60,12 +70,13 @@ test('check_before_approve: an API key tile fills the form, approve appears only
   expect(frames.find((x) => x.op === 'acp_agent_add').entry).toEqual(shown);
   await expect.poll(() => frames.find((x) => x.op === 'acp_agent_grant')?.hash).toBe(entryHash(shown));
   const row = app.locator('#s-accounts .acct-agent[data-agent="openrouter"]');
-  await expect(row.locator('.prv-name')).toHaveText('OpenRouter');
-  await expect(row.locator('.prv-meta')).toHaveText('OpenCode');
+  await expect(row.locator('.psplit-dname')).toHaveText('OpenRouter');
+  await expect(row.locator('.psplit-dsub')).toContainText('openrouter · ACP');
   await expect(row).toContainText('Failed');
   await expect(row.locator('[data-field="env-missing"]')).toContainText('OPENROUTER_API_KEY missing');
   await row.getByRole('button', { name: 'How to set it' }).click();
   await expect(row.locator('[data-field="env-howto"]')).toContainText('launchctl setenv OPENROUTER_API_KEY');
+  await openCatalogue(app);
   await expect(tile(app, 'openrouter').locator('.tl-check')).toBeVisible();
 });
 
@@ -73,7 +84,8 @@ test('variable_field_refuses_a_value: a pasted key is cleared, never shown again
   const cmd = fakeAcp(core, 'tool', 'tool 1.0');
   const secret = 'sk-or-v1-abcdef0123456789';
   await accounts(app);
-  await app.getByRole('button', { name: 'Enter manually' }).click();
+  await openCatalogue(app);
+  await app.getByRole('button', { name: 'Custom command…' }).click();
   const f = form(app, 'Enter manually');
   await f.getByRole('textbox', { name: 'Name', exact: true }).fill('tool');
   await f.getByRole('textbox', { name: 'Command' }).fill(cmd);
@@ -121,17 +133,18 @@ test('approved_entries_are_read_only: a change is checked and approved again; re
   await f.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(approveOf(f)).toBeVisible({ timeout: 20_000 });
   await approveOf(f).click();
-  // The chip said Approved for the old entry all along; the form closing and the new command shown read-only are the grant's answer.
+  // The form closing and the new command shown read-only with Ready status are the grant's answer.
   await expect(row.getByRole('textbox')).toHaveCount(0);
   await expect(row).toContainText(`${cmd} --b`);
-  await expect(row).toContainText('Approved');
+  await expect(row.locator('.psplit-dpill')).toHaveText('Ready');
   const view = ownerOk(core, { op: 'acp_agent_status', name: 'tool' }).view;
   expect(view).toMatchObject({ state: 'approved', hash: entryHash({ name: 'tool', command: cmd, args: ['--b'], env: [] }) });
   await openRow(app, 'tool');
-  await row.getByRole('button', { name: 'Remove' }).click();
+  await row.getByRole('button', { name: 'Remove agent' }).click();
   expect(fs.readFileSync(agentsToml(core), 'utf8')).toContain('tool');
   await row.getByRole('button', { name: 'Remove permanently?' }).click();
   await expect(row).toHaveCount(0);
+  await expect(app.locator('#s-accounts [role="option"][data-agent="tool"]')).toHaveCount(0);
   expect(fs.readFileSync(agentsToml(core), 'utf8')).not.toContain('--b');
 });
 
@@ -178,31 +191,36 @@ test('tiles_route_by_what_each_tool_can_do', async ({ app, core }) => {
   fakeAcp(core, 'gemini', 'gemini 0.11.2');
   await app.addInitScript(() => ((window as any).open = (u: string) => (((window as any).__opened = u), null)));
   await accounts(app);
+  await openCatalogue(app);
   // Terminal only: no ACP form for Aider.
   await expect(tile(app, 'aider')).toContainText('Terminal only');
-  await expect(tile(app, 'aider').and(app.locator('button'))).toHaveCount(0);
+  await expect(tile(app, 'aider').getByRole('button')).toHaveCount(0);
   // A listed agent: its four steps with the install command, no page opened and no bare form.
-  await tile(app, 'cursor').click();
+  await tile(app, 'cursor').getByRole('button').click();
   expect(await app.evaluate(() => (window as any).__opened)).toBeUndefined();
   await expect(app.locator('[data-field="acp-steps"]')).toContainText('curl https://cursor.com/install -fsS | bash');
   await expect(form(app, 'Cursor').getByRole('textbox', { name: 'Command' })).toHaveCount(0);
   // No confirmed ACP switch: the install page and the blank form.
-  await tile(app, 'pi').click();
+  await openCatalogue(app);
+  await tile(app, 'pi').getByRole('button').click();
   expect(await app.evaluate(() => (window as any).__opened)).toBe('https://pi.dev');
   await expect(form(app, 'Pi').getByRole('textbox', { name: 'Command' })).toHaveValue('');
   // GLM names no variable in its own docs: prefilled blank.
-  await tile(app, 'glm').click();
+  await openCatalogue(app);
+  await tile(app, 'glm').getByRole('button').click();
   await expect(form(app, 'GLM').locator('.prv-tag')).toHaveCount(0);
-  await tile(app, 'kimi').click();
+  await openCatalogue(app);
+  await tile(app, 'kimi').getByRole('button').click();
   await expect(form(app, 'Kimi').locator('.prv-tag')).toHaveText(['MOONSHOT_API_KEY×']);
   // No "new" chips from the mock, and every group is complete.
+  await openCatalogue(app);
   await expect(app.locator('#s-accounts')).not.toContainText('새로 필요');
-  await expect(app.locator('#s-accounts .prv-tile')).toHaveCount(20); // 17 agent tiles + 3 key tiles; Antigravity is the pinned row, not a tile (#398)
-  // A listed agent's tile says what it costs.
+  await expect(app.locator('#s-accounts .psplit-cat-row')).toHaveCount(20); // 17 agent tiles + 3 key tiles; Antigravity is the pinned row, not a tile (#398)
+  // A listed agent's row says what it costs.
   await expect(tile(app, 'gemini')).toContainText('Paid key');
-  // vc-4 (look 1117): every tile says its state; Muse Code (no install page known) is set up by hand.
-  await expect(tile(app, 'muse').locator('.prv-st')).toHaveText('Set up');
-  for (const st of await app.locator('#s-accounts .prv-tile .prv-st').allTextContents()) expect(st.trim()).not.toBe('');
+  // vc-4 (look 1117): every catalogue row says its state/action; Muse Code (no install page known) is set up by hand.
+  await expect(tile(app, 'muse').getByRole('button')).toHaveText('Set up');
+  for (const st of await app.locator('#s-accounts .psplit-cat-row .psplit-cat-act').allTextContents()) expect(st.trim()).not.toBe('');
 });
 
 test('terminal_login_that_ends_unsigned_says_so_on_its_row', async ({ app, core }) => {
@@ -215,6 +233,7 @@ test('terminal_login_that_ends_unsigned_says_so_on_its_row', async ({ app, core 
   await app.getByRole('button', { name: 'Sign in using a terminal instead' }).click();
   const row = app.locator('#s-accounts .acct-agent[data-agent="codex"]');
   await expect(row).toContainText('The sign-in tab ended without signing in.', { timeout: 20_000 });
-  await expect(row.locator('.prv-row')).toContainText('team failed');
+  await expect(row.locator('.psplit-dpill')).toContainText('team failed');
+  await expect(app.locator('#s-accounts [role="option"][data-agent="codex"] .psplit-row-sub')).toContainText('team failed');
   await expect(row.getByRole('button', { name: 'Sign in again' })).toBeVisible();
 });

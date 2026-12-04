@@ -97,8 +97,7 @@ test('accounts_command: approve only after the check; a change waits for approva
   await check(app, 'claude');
   await expect(first.locator('[data-field="check-result"]')).toHaveText('Passed');
   // Left without pressing approve: the row says so and new sessions keep the approved command.
-  await openRow(app, 'Claude');
-  await app.locator('#s-accounts [data-row="claude"] .prv-chv').click();
+  await openRow(app, 'Codex');
   await openRow(app, 'Claude');
   const again = row(app, 'claude');
   await expect(again.locator('[data-field="command-pending"]')).toContainText('--debug');

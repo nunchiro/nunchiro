@@ -302,9 +302,8 @@ impl Sessions {
                 } else if entry.observer.quiet_since.is_none() {
                     entry.observer.quiet_since = Some(at);
                 }
-                if entry.observer.interrupted.is_some_and(|until| at >= until) {
-                    entry.observer.interrupted = None;
-                }
+                let finished = self.queue.attention(id).completion_seq;
+                entry.observer.expire_interrupt(at, finished); // never ends a later turn
                 if entry.observer.interrupted.is_none()
                     || entry.observer.behind
                     || !interrupted_at_prompt(&text)
@@ -473,6 +472,7 @@ impl Sessions {
                     .entries
                     .get_mut(&job.session.id)
                     .ok_or("session not found")?;
+                entry.observer.read_prompts(entry.meta.kind, &batch.records);
                 self.queue
                     .transcript_batch(&entry.meta.id, batch, queue::now_ms())?;
                 self.queue.observer_error(&entry.meta.id, None)?;

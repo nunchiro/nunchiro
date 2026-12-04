@@ -18,6 +18,9 @@ async function scene(app: Page, core: Core) {
   fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { test: 'vitest' } }));
   fs.writeFileSync(path.join(project, 'pnpm-lock.yaml'), '');
   fs.writeFileSync(path.join(project, 'Cargo.toml'), '[workspace]\n');
+  // The judge comes from the manifests committed on the default branch, never from the working tree.
+  execFileSync('git', ['-C', project, 'add', '.']);
+  execFileSync('git', ['-C', project, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'manifests']);
   const a = core.agent(project, 'Settings search', 'never');
   const b = core.agent(project, 'Search index', 'never');
   const c = core.agent(project, 'Keyboard map', 'never');

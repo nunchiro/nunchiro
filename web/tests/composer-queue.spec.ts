@@ -140,6 +140,8 @@ test('queue_flow_codex: two rows, edit gives the text back, remove drops it, sen
   await expect(rows(app)).toHaveCount(0);
   hook(core, s.id, 'Stop');
   await expect.poll(() => landed(core, s.id, 'third'), { timeout: 15_000 }).toBe(1);
+  // The window must show that turn as ended: a row queued against its older "working" goes in when the end arrives.
+  await expect(app.locator('.composer .send')).toHaveAccessibleName('Send');
   await working(app, core, s.id);
   await queue(app, 'left alone');
   await app.reload();

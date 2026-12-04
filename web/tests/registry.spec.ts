@@ -91,11 +91,13 @@ test('registry_pins_every_existing_widget', async ({ app, core }) => {
   await expect(app.locator('.wg')).toHaveCount(KINDS.length); // every kind but the tree, plus the user widget
   // The tree renders the same element, in the left sidebar.
   expect(await app.locator('.sbar.l .sbb').evaluate((e) => `${e.firstElementChild!.tagName.toLowerCase()}.${e.firstElementChild!.className}`)).toBe(RENDERED.tree);
-  const rendered = await app.$$eval('.wg', (els) =>
-    Object.fromEntries(els.map((e) => [(e as HTMLElement).dataset.widget!, e.firstElementChild ? `${e.firstElementChild.tagName.toLowerCase()}.${e.firstElementChild.className}` : '']))
-  );
+  const rendered = () =>
+    app.$$eval('.wg', (els) =>
+      Object.fromEntries(els.map((e) => [(e as HTMLElement).dataset.widget!, e.firstElementChild ? `${e.firstElementChild.tagName.toLowerCase()}.${e.firstElementChild.className}` : '']))
+    );
   const { tree: _tree, ...zoned } = RENDERED;
-  expect(rendered).toEqual(zoned);
+  // Some views load on first use, so their zone is empty for a moment.
+  await expect.poll(rendered).toEqual(zoned);
 
   // Library: one card per kind, in the registry's order (the user widget's card needs its folder, the lane A specs cover it).
   await app.locator('nav[data-bar="right"] .lay').click();

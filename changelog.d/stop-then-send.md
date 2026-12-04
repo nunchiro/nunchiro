@@ -1,0 +1,1 @@
+- A message you send right after you stop Claude now keeps running: the earlier Stop no longer ends the new turn.

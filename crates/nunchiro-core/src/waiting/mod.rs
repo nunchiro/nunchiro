@@ -39,10 +39,10 @@ pub struct Observer {
     pub unredrawn: Option<(screen::Screen, Instant)>,
     /// Look 11-17 v5 item 1: when the tick last looked for a question on an unchanged screen with no card for it.
     pub reread: Option<Instant>,
-    /// Until when the screen may end the turn: set when the core writes an interrupt key (Esc, Ctrl+C) to a working
-    /// Claude. Claude 2.1.326 fires no hook and may write no record when a turn is interrupted, so its input box back
-    /// with no "esc to interrupt" footer is the only sign the turn ended (look 11-17 N0).
-    pub interrupted: Option<Instant>,
+    /// Set when the core writes an interrupt key (Esc, Ctrl+C) to a Claude. Claude 2.1.326 fires no hook and may write
+    /// no record when a turn is interrupted, so its input box back with no "esc to interrupt" footer is the only sign
+    /// the turn ended (look 11-17 N0).
+    pub interrupted: Option<Interrupt>,
     /// When the user last sent keys or text to the session (`Sessions::user_input`): an agent end soon after is his.
     pub user_input: Option<Instant>,
     /// Look 1117 v12 N12-S2-3: since when the screen has shown that box with no working footer, frame after frame. Only
@@ -78,6 +78,23 @@ pub struct Observer {
     pub fast_notice: Option<String>,
     /// Idle CPU: set once the agent's session id is known, which ends the Codex identity watch (`identity::watch`).
     pub identified: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+/// An interrupt key the core wrote: the screen may end the turn it stopped, and no other.
+pub struct Interrupt {
+    until: Instant,
+    /// When the key was written (epoch ms): a prompt submitted from then on is another turn.
+    at: u64,
+    /// The session's finished turns then: one more, and the stopped turn is over.
+    finished: u64,
+}
+impl Interrupt {
+    pub(crate) fn new(finished: u64) -> Self {
+        Self {
+            until: Instant::now() + Duration::from_secs(30),
+            at: crate::queue::now_ms(),
+            finished,
+        }
+    }
 }
 /// Ticket 501: a Codex search walks the whole sessions folder. The first waits are short (a new session writes its
 /// transcript within a turn); each search doubles the wait, up to `SEARCH_MAX`. A found transcript is not searched for
@@ -171,6 +188,52 @@ impl Observer {
         self.searched_at = Some(now);
         self.search_wait = (self.search_wait * 2).min(SEARCH_MAX);
         true
+    }
+    /// A hook of this session: its agent is working, and a main prompt may be a new turn.
+    pub(crate) fn hooked(&mut self, event: &str, payload: &serde_json::Value) {
+        // Ticket 501: the agent is working, so a transcript not found yet may exist now.
+        self.search_soon(Instant::now());
+        if event == "UserPromptSubmit" && payload["agent_id"].as_str().is_none_or(str::is_empty) {
+            let created = payload["nunchiro_created"].as_u64();
+            self.prompted(created.unwrap_or_else(crate::queue::now_ms));
+        }
+    }
+    /// The prompts among new transcript records, each at the time its record was written.
+    pub(crate) fn read_prompts(
+        &mut self,
+        kind: crate::api::AgentKind,
+        records: &[serde_json::Value],
+    ) {
+        if self.interrupted.is_none() {
+            return;
+        }
+        for (event, payload) in records.iter().flat_map(|r| transcript::events(kind, r)) {
+            if event == "UserPromptSubmit"
+                && let Some(at) = payload["at"].as_u64()
+            {
+                self.prompted(at);
+            }
+        }
+    }
+    /// A main prompt submitted at `at` (epoch ms). From the key on it is a new turn, also when the stopped one ended
+    /// with no hook and no record; one from before the key (its hook came late) is the turn the key stops.
+    fn prompted(&mut self, at: u64) {
+        if self.interrupted.as_ref().is_some_and(|i| at >= i.at) {
+            self.drop_interrupt();
+        }
+    }
+    /// The mark goes when its time is over or its turn has ended (`finished`: the session's count now).
+    pub(crate) fn expire_interrupt(&mut self, now: Instant, finished: u64) {
+        if self
+            .interrupted
+            .as_ref()
+            .is_some_and(|i| now >= i.until || finished != i.finished)
+        {
+            self.drop_interrupt();
+        }
+    }
+    fn drop_interrupt(&mut self) {
+        (self.interrupted, self.at_box) = (None, None);
     }
     /// The agent did something (a hook): its transcript may exist now, so search at the next tick, but never sooner
     /// than `SEARCH_FIRST` after the last search (security r1: a hook flood would otherwise walk at the tick rate).

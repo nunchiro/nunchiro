@@ -173,11 +173,10 @@ test('update_screen: the three states of the mock, in Korean (REPORT capture)', 
   await expect(row(app, 'claude').locator('.upd-run')).toBeVisible({ timeout: POLLED });
   await app.evaluate(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language: 'ko' })));
   await app.reload();
-  // The shortcut does nothing until the reloaded window is up.
-  await expect(async () => {
-    await app.keyboard.press('Meta+Comma');
-    await goPage(app, 'providers');
-  }).toPass();
+  // A reload keeps Settings open, so ⌘, here would close it once the window listens again.
+  await expect(app.getByRole('status').filter({ hasText: /^연결됨$/ })).toBeVisible();
+  await expect(app.locator('.settings')).toBeVisible();
+  await goPage(app, 'providers');
   const claude = row(app, 'claude');
   await expect(claude.locator('.upd-run')).toHaveText('업데이트 중');
   await expect(claude.getByRole('button', { name: '취소' })).toBeVisible();

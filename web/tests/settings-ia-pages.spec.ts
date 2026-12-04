@@ -55,7 +55,7 @@ test('settings_nine_pages: the nav lists the 9 pages in order and the search fin
     ['Browse themes online', 'Appearance', '[data-setting="themeBrowse"]'],
     ['Allow phone and web access', 'Sharing & access', '[data-setting="browserAccess"]'],
     ['Auto-clean merged worktrees', 'Git & worktrees', '[data-setting="autoCleanWorktrees"]'],
-    ['Keep terminal history', 'Terminal history', '[data-setting="history"]'],
+    ['Keep terminal history', 'Terminal', '[data-setting="history"]'],
   ] as const) {
     await search.fill(label);
     await results.getByRole('button').filter({ hasText: page }).first().click();
@@ -64,9 +64,10 @@ test('settings_nine_pages: the nav lists the 9 pages in order and the search fin
   }
 });
 
-test('an old stored page id opens its new home (theme -> Appearance, lifetime -> General)', async () => {
+test('an old stored page id opens its new home (theme -> Appearance, lifetime -> General, history -> Terminal)', async () => {
   expect(parse(JSON.stringify({ settingsPage: 'theme' })).settings.settingsPage).toBe('appearance');
   expect(parse(JSON.stringify({ settingsPage: 'lifetime' })).settings.settingsPage).toBe('general');
+  expect(parse(JSON.stringify({ settingsPage: 'history' })).settings.settingsPage).toBe('terminal');
   // Ticket 391: Advanced (the hook switch) and Orchestration are in Skills & hooks (`extensions`) now.
   expect(parse(JSON.stringify({ settingsPage: 'orchestration' })).settings.settingsPage).toBe('extensions');
   expect(parse(JSON.stringify({ settingsPage: 'advanced' })).settings.settingsPage).toBe('extensions');

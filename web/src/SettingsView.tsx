@@ -24,7 +24,8 @@ import { DigestSettings } from './digest/DigestSettings';
 import './settings/settings-ia.css';
 import './settings/shell/shell.css'; // loaded after settings-ia.css so the shell rules win
 import { EN, makeT, type Key } from './i18n';
-import { fieldLabel, fieldMatches, fieldRank, FIELDS, PAGES, rankedMatches, resultLabel, ROW_TITLE, type Settings, type SettingsPage } from './settings';
+import { fieldLabel, fieldMatches, fieldRank, FIELDS, PAGES, rankedMatches, resultLabel, ROW_TITLE, takeMovedAnchor, type Settings, type SettingsPage } from './settings';
+import { MOVED_PAGE_ANCHORS, MOVED_PAGES } from './features/builtin';
 import { groupOf, navGroups, registeredPage, sectionsOf, useRegistry, type PageContext } from './features/registry';
 import { CoreFeatureClient, useFeatureSetting } from './settings/useFeatureSetting';
 import { ONBOARDING_MARKS } from './settings/onboarding/state';
@@ -68,11 +69,11 @@ const BUILTIN_VIEWS: Record<string, (c: PageContext) => ReactNode> = {
   ),
   appearance: ({ t, core, settings, update }) => (
     <>
-      <AppearancePage t={t} settings={settings} update={update} part="interface" />
+      <AppearancePage core={core} t={t} settings={settings} update={update} part="interface" />
       <ThemePage t={t} core={core} settings={settings} update={update} />
     </>
   ),
-  terminal: ({ t, settings, update }) => <AppearancePage t={t} settings={settings} update={update} part="terminal" />,
+  terminal: ({ core, t, settings, update }) => <AppearancePage core={core} t={t} settings={settings} update={update} part="terminal" />,
   layout: ({ t, core, settings, update }) => <LayoutPage t={t} core={core} settings={settings} update={update} />,
   alerts: ({ t, settings, update }) => <AlertsPage t={t} settings={settings} update={update} />,
   keys: ({ t, settings, commands, update }) => <KeysPage t={t} settings={settings} commands={commands} update={update} />,
@@ -98,12 +99,12 @@ const BUILTIN_VIEWS: Record<string, (c: PageContext) => ReactNode> = {
   machines: ({ core, t, toast, closeSettings, projects, reveal }) => <MachinesPage core={core} t={t} toast={toast} closeSettings={closeSettings} projects={projects} reveal={reveal} />,
   browser: ({ core, t }) => <BrowserAccessPage core={core} t={t} />,
   libraries: ({ t, core }) => <LibsPage t={t} core={core} />,
-  history: ({ core, t }) => <LifetimeSection core={core} t={t} part="history" />,
 };
 
 // Search keywords a page is also found by: old page names and what the whole page holds (ticket 427; FINAL-SPEC §7.3).
 const ALIAS: Partial<Record<SettingsPage, string>> = {
   general: 'Lifetime Sessions and startup',
+  terminal: 'History Scrollback Terminal history 터미널 기록',
   providers: 'Agents Accounts Sign in',
   usage: 'Tokens Cost Limits',
   keys: 'Keys Hints Shortcuts',
@@ -111,7 +112,6 @@ const ALIAS: Partial<Record<SettingsPage, string>> = {
   browser: 'Browser access Phone and web access 휴대폰과 웹 접근 Pairing',
   'inapp-browser': 'In-app browser 앱 안 브라우저',
   libraries: 'Libraries Extensions',
-  history: 'History Scrollback Terminal history 터미널 기록',
   extensions: 'Hooks Orchestration Advanced Agent extensions',
 };
 
@@ -119,7 +119,8 @@ const ALIAS: Partial<Record<SettingsPage, string>> = {
 const linked = { focus: 0, agent: 0 };
 
 export function SettingsView({ core, settings, commands, update, focus, agent, toast, hasProject, project, projects, sessions, current, onClose }: Props) {
-  const page = settings.settingsPage;
+  const rawPage = settings.settingsPage;
+  const page = Object.hasOwn(MOVED_PAGES, rawPage) ? MOVED_PAGES[rawPage]! : rawPage;
   const t = makeT(settings.language, navigator.language); // V2-14a
   useRegistry(); // a page registered after this drew joins the nav
   // A registered page with `settings.page.<id>` / `settings.desc.<id>` in its area file shows them in the window's language
@@ -143,7 +144,32 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   // A13: opening Settings focuses the search box, unless this open carries a new deep link (a field from the palette, an
   // agent's setup sheet), whose focus goes where it went before.
   const deepOpen = useRef(!!(focus && focus.n > linked.focus) || !!(agent && agent.n > linked.agent));
+  // D1: if a stored/old page id redirected into a section of its new page (e.g. history -> terminal #h-history), scroll there.
+  const initialAnchor = useRef<string | null>(null);
+  if (initialAnchor.current === null) {
+    initialAnchor.current =
+      (Object.hasOwn(MOVED_PAGE_ANCHORS, rawPage) ? MOVED_PAGE_ANCHORS[rawPage]! : null) ??
+      takeMovedAnchor(page) ??
+      '';
+  }
   useEffect(() => void (deepOpen.current || box.current?.focus()), []);
+  useEffect(() => {
+    if (deepOpen.current || !initialAnchor.current) return;
+    const anchor = initialAnchor.current;
+    let frame = 0;
+    const until = performance.now() + 3000;
+    const tick = () => {
+      const el = body.current?.querySelector<HTMLElement>(anchor);
+      if (el) {
+        initialAnchor.current = '';
+        el.scrollIntoView({ block: 'center' });
+      } else if (performance.now() < until) {
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, []);
   useEffect(() => {
     if (!focus || focus.n <= linked.focus) return;
     linked.focus = focus.n;
@@ -253,8 +279,9 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
     box.current?.focus();
   };
   const open = (settingsPage: SettingsPage, key: string, at?: string) => {
+    const nextPage = Object.hasOwn(MOVED_PAGES, settingsPage) ? MOVED_PAGES[settingsPage]! : settingsPage;
     setQuery('');
-    update({ settingsPage });
+    update({ settingsPage: nextPage });
     setWant((d) => ({ key, at, n: (d?.n ?? 0) + 1 }));
   };
   const openField = (f: Field) => open(f.page, f.key);

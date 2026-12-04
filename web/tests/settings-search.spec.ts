@@ -8,7 +8,7 @@ import { SMALL_ROWS_FIELDS } from '../src/features/small-rows-values';
 const DIFF_OPTION_KEYS = ['diffHideWhitespace', 'diffWrap', 'diffCollapse', 'diffHideList', 'diffColours']; // ticket 261, pinned by name for the same reason
 // v25-fix-settings: 9 pages; the kept ids alerts and keys show as Notifications and Keyboard.
 // needs 192 (ticket 250): the final draft's pages; ticket 391 moved Advanced and Orchestration into Skills & hooks.
-const TITLES: Record<string, string> = { general: 'General', providers: 'Providers', alerts: 'Notifications', keys: 'Keyboard', git: 'Git & worktrees', extensions: 'Skills & hooks', machines: 'Environments', browser: 'Sharing & access', libraries: 'Artifact libraries', history: 'Terminal history' };
+const TITLES: Record<string, string> = { general: 'General', providers: 'Providers', alerts: 'Notifications', keys: 'Keyboard', git: 'Git & worktrees', extensions: 'Skills & hooks', machines: 'Environments', browser: 'Sharing & access', libraries: 'Artifact libraries' };
 const title = (page: string) => TITLES[page] ?? page;
 
 import { expect, openWindow, test } from './fixtures';
@@ -108,6 +108,7 @@ test('settings-search-from-page: every data-setting a page renders is listed; on
     // The core-backed pages read the core first; every other page renders at once.
     if (page === 'general') await expect(app.locator('[data-setting="startAtLogin"]')).toBeAttached();
     if (page === 'git') await expect(app.locator('[data-setting="autoCleanWorktrees"]')).toBeAttached();
+    if (page === 'terminal') await expect(app.locator('[data-setting="history"]')).toBeAttached();
     const rendered = await app.locator('.settings .sbody [data-setting]').evaluateAll((els) => [...new Set(els.map((e) => (e as HTMLElement).dataset.setting!))]);
     const listed = [...FIELDS.filter((f) => f.page === page).map((f) => f.key), ...Object.entries(SMALL_ROWS_FIELDS).filter(([p]) => p === page).map(([, f]) => f.key), ...(page === 'appearance' ? DIFF_OPTION_KEYS : []), ...(page === 'git' ? SETUP_KEYS : []), ...(page === 'providers' ? ['envInheritShell', 'envStripSecrets', 'envKeepSecrets'] : [])]; // tickets 260, 1008 (features/user-env.tsx)
     for (const key of rendered) expect(listed, `${page}: data-setting="${key}" is not in FIELDS`).toContain(key);

@@ -54,7 +54,7 @@ const PARITY: [page: string, at: string][] = [
   ['keys', '.ksearch input[type="search"]'],
   ['git', '[data-setting="autoPull"]'],
   ['git', '[data-setting="branchPrefix"]'],
-  ['history', '[data-setting="history"]'],
+  ['terminal', '[data-setting="history"]'],
   ['providers', '#s-accounts'],
   ['usage', '#s-usage'],
   ['extensions', '[data-setting="hooks"]'],
@@ -89,7 +89,7 @@ test('shell_parity: every other page opens in one click and draws its component'
     await expect(navBtn(app, page)).toHaveAttribute('aria-current', 'page');
     await expect(app.locator(`.settings .sbody[data-page-host="${page}"] > *`).first(), page).toBeAttached();
   }
-  const listed = new Set([...Object.values(NAV).flat(), 'history']);
+  const listed = new Set(Object.values(NAV).flat());
   expect(FIELDS.filter((f) => !listed.has(f.page)).map((f) => f.key)).toEqual([]);
 });
 
@@ -104,7 +104,7 @@ test('shell_search: a match opens its page directly, focused on the setting', as
     ['Browse themes online', 'appearance', '[data-setting="themeBrowse"]'],
     ['Auto-clean merged worktrees', 'git', '[data-setting="autoCleanWorktrees"]'],
     ['Allow phone and web access', 'browser', '[data-setting="browserAccess"]'],
-    ['Keep terminal history', 'history', '[data-setting="history"]'],
+    ['Keep terminal history', 'terminal', '[data-setting="history"]'],
     ['Terminal font size', 'terminal', '[data-setting="termFontSize"]'],
   ] as const) {
     await search.fill(label);

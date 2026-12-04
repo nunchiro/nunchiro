@@ -7,7 +7,7 @@ import type { Field } from './registry';
 // and Advanced into 스킬·훅 (the registered `extensions`), so 14; ticket 993 moved Schedules to its own widget
 // (schedule/SchedulesView.tsx), so 13. Ids are stored as
 // the window's last page, so they never change once shipped (alerts = Notifications, keys = Keyboard).
-export const BUILTIN_PAGES = ['general', 'appearance', 'terminal', 'layout', 'alerts', 'keys', 'providers', 'usage', 'git', 'machines', 'browser', 'libraries', 'history'];
+export const BUILTIN_PAGES = ['general', 'appearance', 'terminal', 'layout', 'alerts', 'keys', 'providers', 'usage', 'git', 'machines', 'browser', 'libraries'];
 
 /**
  * Feature pages registered lazily by `features/*.tsx` (loaded with SettingsView): `settings.ts` `parse()` accepts
@@ -41,7 +41,6 @@ export const BUILTIN_GROUP: Record<string, string> = {
   machines: 'connections',
   browser: 'connections',
   libraries: 'system',
-  history: 'interface',
 };
 
 /** Hard rail capacity at 1440x900 (FINAL-SPEC §3.1-3.2): 22 rows max across all groups. */
@@ -66,6 +65,12 @@ export const MOVED_PAGES: Record<string, string> = {
   accounts: 'providers',
   advanced: 'extensions', // ticket 391 part 2: the hook switch and the orchestration card are in Nunchiro 기본
   orchestration: 'extensions',
+  history: 'terminal', // D1: Terminal history card lives on Terminal
+};
+
+/** Section anchor to scroll into view when an old page id redirects into its new home. */
+export const MOVED_PAGE_ANCHORS: Record<string, string> = {
+  history: '#h-history',
 };
 
 /** Every built-in setting by page: the Settings search lists these, the palette has `settings.<page>.<key>` for each, and
@@ -106,8 +111,8 @@ export const BUILTIN_FIELDS: Field[] = [
   { page: 'general', key: 'lifetime', at: 'input[name="lifetime"]' },
   { page: 'general', key: 'startAtLogin', at: '[data-setting="startAtLogin"]' },
   { page: 'extensions', key: 'hooks', at: '[data-setting="hooks"]' },
-  { page: 'history', key: 'history', at: '[data-setting="history"]' },
-  { page: 'history', key: 'maskHistory', at: '[data-setting="maskHistory"]' },
+  { page: 'terminal', key: 'history', at: '[data-setting="history"]' },
+  { page: 'terminal', key: 'maskHistory', at: '[data-setting="maskHistory"]' },
   { page: 'git', key: 'livePrStatus', at: '[data-setting="livePrStatus"]' },
   { page: 'git', key: 'autoPull', at: '[data-setting="autoPull"]' }, // ticket 335
   { page: 'git', key: 'autoCleanWorktrees', at: '[data-setting="autoCleanWorktrees"]' }, // V2-8a

@@ -80,7 +80,7 @@ test("frame_1043: the body does not move when a page's summary arrives", async (
   await openSettings(app);
   const sum = app.locator('.settings .phd .ssum');
   await go(app, 'general');
-  for (const id of ['team', 'notes', 'extensions', 'git', 'machines', 'browser', 'libraries', 'history', 'providers']) {
+  for (const id of ['team', 'notes', 'extensions', 'git', 'machines', 'browser', 'libraries', 'providers']) {
     await go(app, 'general');
     await expect(sum).toHaveText(/\S/);
     await app.evaluate(() => {

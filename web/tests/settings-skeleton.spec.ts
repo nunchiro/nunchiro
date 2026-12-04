@@ -8,7 +8,7 @@ import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
 // Ticket 391: Providers and Usage draw their own mockups' cards (providers-391, usage-1106), so they are not on this list.
-const PAGES = ['general', 'appearance', 'terminal', 'layout', 'alerts', 'keys', 'extensions', 'git', 'machines', 'browser', 'libraries', 'history', 'about']; // ticket 262: About too
+const PAGES = ['general', 'appearance', 'terminal', 'layout', 'alerts', 'keys', 'extensions', 'git', 'machines', 'browser', 'libraries', 'about']; // ticket 262: About too
 
 async function open(app: Page, id: string) {
   // Phase 3: Settings opens if closed, then the page's section and fold.

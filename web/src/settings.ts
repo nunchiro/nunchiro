@@ -11,7 +11,7 @@ import { cleanBars, defaultBars, type Bars } from './layout/bars';
 import { cleanPresets, type Preset } from './layout/presets';
 import { LANGUAGES, type Language } from './i18n';
 import { PAGES } from './features/registry';
-import { FEATURE_PAGES, MOVED_PAGES } from './features/builtin';
+import { FEATURE_PAGES, MOVED_PAGES, MOVED_PAGE_ANCHORS } from './features/builtin';
 import type { Level } from './queue/notify';
 
 export type Density = 'compact' | 'comfortable' | 'spacious';
@@ -289,11 +289,39 @@ const FAMILY = String.raw` *(?:[\p{L}\p{N}._-]+(?: [\p{L}\p{N}._-]+)*|"[\p{L}\p{
 const OLD_TERM_FONT = '"SF Mono", Menlo, "D2Coding", monospace';
 export const FONT = new RegExp(`^(?=.{1,200}$)${FAMILY}(?:,${FAMILY})*$`, 'u');
 
+/** Settings commands moved to another page; stored key bindings on the old id migrate cleanly on load. */
+export const MOVED_BINDINGS: Record<string, string> = {
+  'settings.history.history': 'settings.terminal.history',
+  'settings.history.maskHistory': 'settings.terminal.maskHistory',
+};
+
+const migrateBindings = (bindings: Bindings): Bindings => {
+  let changed = false;
+  const out: Bindings = {};
+  for (const [id, keys] of Object.entries(bindings)) {
+    if (Object.hasOwn(MOVED_BINDINGS, id)) {
+      changed = true;
+      const next = MOVED_BINDINGS[id]!;
+      // Keep an explicit binding already saved under the new id.
+      if (!Object.hasOwn(bindings, next)) out[next] = keys;
+    } else {
+      out[id] = keys;
+    }
+  }
+  return changed ? out : bindings;
+};
+
+export type MovedAnchor = { page: SettingsPage; selector: string };
+
 /**
  * Parses the store; `clean` is false when anything was rejected and defaults replaced it. `undo` holds the stored values a
- * version migration replaced (needs 150), for the one Undo toast; null when nothing moved.
+ * version migration replaced (needs 150), for the one Undo toast; null when nothing moved. `movedAnchor` records the
+ * in-page anchor when a stored `settingsPage` was redirected through `MOVED_PAGES`.
  */
-export function parse(raw: string | null, lastGood?: string | null): { settings: Settings; clean: boolean; undo: Partial<Settings> | null } {
+export function parse(
+  raw: string | null,
+  lastGood?: string | null,
+): { settings: Settings; clean: boolean; undo: Partial<Settings> | null; movedAnchor: MovedAnchor | null } {
   let v: Record<string, unknown> = {};
   let clean = true;
   try {
@@ -323,6 +351,10 @@ export function parse(raw: string | null, lastGood?: string | null): { settings:
       return DEFAULTS.bindings;
     }
   };
+  const rawPage = typeof v.settingsPage === 'string' ? v.settingsPage : '';
+  const movedPage = Object.hasOwn(MOVED_PAGES, rawPage) ? MOVED_PAGES[rawPage]! : null;
+  const movedAnchor: MovedAnchor | null =
+    movedPage && Object.hasOwn(MOVED_PAGE_ANCHORS, rawPage) ? { page: movedPage, selector: MOVED_PAGE_ANCHORS[rawPage]! } : null;
   const settings: Settings = {
     version: STORE_VERSION,
     density: pick(['compact', 'comfortable', 'spacious'].includes(v.density as string), v.density, DEFAULTS.density),
@@ -350,10 +382,10 @@ export function parse(raw: string | null, lastGood?: string | null): { settings:
     uiZoom: pick(typeof v.uiZoom === 'number' && v.uiZoom >= 0.5 && v.uiZoom <= 2, v.uiZoom, DEFAULTS.uiZoom),
     // An old page id (folded into another page) opens its new home; ticket 250 made the others pages again.
     // FEATURE_PAGES covers pages registered lazily when SettingsView loads, so a saved feature page stays intact on restart.
-    settingsPage: Object.hasOwn(MOVED_PAGES, v.settingsPage as string)
-      ? MOVED_PAGES[v.settingsPage as string]!
-      : pick(PAGES.includes(v.settingsPage as SettingsPage) || FEATURE_PAGES.includes(v.settingsPage as string), v.settingsPage, DEFAULTS.settingsPage),
-    bindings: pick(bindingsOk, bindings, DEFAULTS.bindings),
+    settingsPage:
+      movedPage ??
+      pick(PAGES.includes(v.settingsPage as SettingsPage) || FEATURE_PAGES.includes(v.settingsPage as string), v.settingsPage, DEFAULTS.settingsPage),
+    bindings: migrateBindings(pick(bindingsOk, bindings, DEFAULTS.bindings)),
     prefixHelpDelay: pick(isHelpDelay(v.prefixHelpDelay), v.prefixHelpDelay, DEFAULTS.prefixHelpDelay),
     hintKeys: rebuilt(v.hintKeys, cleanHintKeys, DEFAULTS.hintKeys),
     inputSourceChecked: pick(typeof v.inputSourceChecked === 'boolean', v.inputSourceChecked, false),
@@ -421,8 +453,8 @@ export function parse(raw: string | null, lastGood?: string | null): { settings:
   // that old default (a Blue picked by hand cannot be told apart and moves too); any other picked swatch is kept.
   if (from < 4 && settings.chatAccent === 4) settings.chatAccent = DEFAULTS.chatAccent;
   // A keymap that is missing or fails the check (also a store that did not parse at all) keeps the last good one.
-  if (!bindingsOk) settings.bindings = goodBindings();
-  return { settings, clean, undo: Object.keys(undo).length ? undo : null };
+  if (!bindingsOk) settings.bindings = migrateBindings(goodBindings());
+  return { settings, clean, undo: Object.keys(undo).length ? undo : null, movedAnchor };
 }
 
 let migrated: Partial<Settings> | null = null;
@@ -433,11 +465,21 @@ export const takeMigration = () => {
   return m;
 };
 
+let pendingAnchor: MovedAnchor | null = null;
+/** The in-page anchor for a stored Settings page that moved (once: consumed when Settings opens on that page). */
+export const takeMovedAnchor = (page: SettingsPage): string | null => {
+  if (!pendingAnchor || pendingAnchor.page !== page) return null;
+  const selector = pendingAnchor.selector;
+  pendingAnchor = null;
+  return selector;
+};
+
 export function load(): Settings {
   try {
     const raw = localStorage.getItem(KEY);
-    const { settings, clean, undo } = parse(raw);
+    const { settings, clean, undo, movedAnchor } = parse(raw);
     migrated = undo;
+    pendingAnchor = movedAnchor;
     notifyNow = settings.notifyDefault;
     focusedNow = settings.notifyFocused;
     // The keymap is a stand-in when the store holds none that passes the check: the save that follows must not write it
@@ -462,6 +504,7 @@ export function load(): Settings {
       }
     return settings;
   } catch {
+    pendingAnchor = null;
     standIn = DEFAULTS.bindings;
     return { ...DEFAULTS };
   }

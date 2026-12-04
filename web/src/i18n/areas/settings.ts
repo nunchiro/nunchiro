@@ -1172,6 +1172,8 @@ declare module '../index' {
     'settings.section.whenWaiting': true;
     'settings.section.session': true;
     'settings.section.termHistory': true;
+    'settings.section.history': true;
+    'settings.history.localOnly': true;
     'settings.section.repo': true;
     'settings.section.worktrees': true;
   }
@@ -1186,7 +1188,7 @@ function shellEn() {
     "settings.page.history": "Terminal history",
     "settings.desc.general": "Language, what happens to agents when the window closes, and what runs when your Mac starts.",
     "settings.desc.appearance": "Row spacing, text size, chat width, title bar and colour theme.",
-    "settings.desc.terminal": "Terminal font, scrollback and clipboard. Saving output for restarts is under Privacy & permissions › Terminal history.",
+    "settings.desc.terminal": "Terminal font, scrollback, clipboard and history.",
     "settings.desc.layout": "What a new split opens. Move and resize panes in layout editing (⌃. › l).",
     "settings.desc.alerts": "How Nunchiro tells you an agent is waiting for an answer or has finished.",
     "settings.desc.keys": "The key each action has now. Click a key to change it. Hints are one shortcut’s options, so they sit at the end of this page.",
@@ -1218,6 +1220,8 @@ function shellEn() {
     "settings.section.whenWaiting": "When an answer is needed",
     "settings.section.session": "Sessions",
     "settings.section.termHistory": "Terminal history",
+    "settings.section.history": "History",
+    "settings.history.localOnly": "Saved on this Mac only.",
     "settings.section.repo": "Repository",
     "settings.section.worktrees": "Worktrees",
   };
@@ -1232,7 +1236,7 @@ function shellKo() {
     "settings.page.history": "터미널 기록",
     "settings.desc.general": "언어, 창을 닫을 때 에이전트가 어떻게 되는지, Mac이 켜질 때의 동작.",
     "settings.desc.appearance": "행 간격, 글자 크기, 채팅 너비, 제목 표시줄, 색 테마.",
-    "settings.desc.terminal": "터미널 글꼴, 스크롤백, 클립보드. 재시작용 출력 저장은 개인정보 · 권한 › 터미널 기록에 있습니다.",
+    "settings.desc.terminal": "터미널 글꼴, 스크롤백, 클립보드, 기록.",
     "settings.desc.layout": '새 분할 창에서 열 항목. 패널의 위치와 크기는 배치 편집(⌃. › l)에서 바꿉니다.',
     "settings.desc.alerts": "에이전트가 답을 기다리거나 일을 마쳤을 때 알려 주는 방법.",
     "settings.desc.keys": "동작마다 지금 걸린 키. 키를 누르면 바꿀 수 있습니다. 힌트는 단축키 하나의 옵션이라 이 페이지 끝에 있습니다.",
@@ -1264,6 +1268,8 @@ function shellKo() {
     "settings.section.whenWaiting": "답이 필요할 때",
     "settings.section.session": "세션",
     "settings.section.termHistory": "터미널 기록",
+    "settings.section.history": "기록",
+    "settings.history.localOnly": "이 Mac에만 저장됩니다.",
     "settings.section.repo": "저장소",
     "settings.section.worktrees": "워크트리",
   };
@@ -1278,7 +1284,7 @@ function shellJa() {
     "settings.page.history": "ターミナル履歴",
     "settings.desc.general": "言語、ウィンドウを閉じたときのエージェントの扱い、Mac の起動時の動作。",
     "settings.desc.appearance": "行の間隔、文字サイズ、チャットの幅、タイトルバー、配色テーマ。",
-    "settings.desc.terminal": "ターミナルのフォント、スクロールバック、クリップボード。再起動用の出力保存はプライバシーと権限 › ターミナル履歴にあります。",
+    "settings.desc.terminal": "ターミナルのフォント、スクロールバック、クリップボード、履歴。",
     "settings.desc.layout": "新しく分割したペインに何を開くか。ペインの位置と大きさはレイアウト編集（⌃. › l）で変えます。",
     "settings.desc.alerts": "エージェントが回答を待っているときや作業を終えたときの知らせ方。",
     "settings.desc.keys": '各操作に今割り当てられているキー。キーをクリックすると変更できます。ヒントは 1 つのショートカットのオプションなので、このページの最後にあります。',
@@ -1310,6 +1316,8 @@ function shellJa() {
     "settings.section.whenWaiting": "回答が必要なとき",
     "settings.section.session": "セッション",
     "settings.section.termHistory": "ターミナル履歴",
+    "settings.section.history": "履歴",
+    "settings.history.localOnly": "この Mac にのみ保存されます。",
     "settings.section.repo": "リポジトリ",
     "settings.section.worktrees": "ワークツリー",
   };
@@ -1324,7 +1332,7 @@ function shellZhHans() {
     "settings.page.history": "终端历史",
     "settings.desc.general": "语言、关闭窗口时代理如何处理，以及 Mac 启动时的行为。",
     "settings.desc.appearance": "行距、文字大小、聊天宽度、标题栏和配色主题。",
-    "settings.desc.terminal": "终端字体、回滚缓冲区和剪贴板。为重启保存输出的设置在“隐私与权限 › 终端历史”中。",
+    "settings.desc.terminal": "终端字体、回滚缓冲区、剪贴板和历史记录。",
     "settings.desc.layout": '新拆分中打开的内容。在布局编辑 (⌃. › l) 中移动面板并调整大小。',
     "settings.desc.alerts": "代理等待回答或完成工作时如何通知你。",
     "settings.desc.keys": "每个操作当前的按键。点按按键即可更改。提示是一个快捷键的选项，所以位于本页末尾。",
@@ -1356,6 +1364,8 @@ function shellZhHans() {
     "settings.section.whenWaiting": "需要回答时",
     "settings.section.session": "会话",
     "settings.section.termHistory": "终端历史",
+    "settings.section.history": "历史记录",
+    "settings.history.localOnly": "仅保存在此 Mac 上。",
     "settings.section.repo": "仓库",
     "settings.section.worktrees": "工作树",
   };
@@ -1370,7 +1380,7 @@ function shellZhHant() {
     "settings.page.history": "終端記錄",
     "settings.desc.general": "語言、關閉視窗時代理如何處理，以及 Mac 啟動時的行為。",
     "settings.desc.appearance": "列距、文字大小、聊天寬度、標題列與配色主題。",
-    "settings.desc.terminal": '終端字型、回捲與剪貼簿。重新啟動後保留輸出的設定位於「隱私與權限 › 終端記錄」。',
+    "settings.desc.terminal": "終端字型、回捲、剪貼簿與記錄。",
     "settings.desc.layout": "新分割的面板要開啟什麼。在配置編輯（⌃. › l）中移動面板並調整大小。",
     "settings.desc.alerts": "代理等待回答或完成工作時如何通知你。",
     "settings.desc.keys": "每個動作目前的按鍵。按一下按鍵即可變更。提示是一個快速鍵的選項，所以位於本頁最後。",
@@ -1402,6 +1412,8 @@ function shellZhHant() {
     "settings.section.whenWaiting": "需要回答時",
     "settings.section.session": "工作階段",
     "settings.section.termHistory": "終端記錄",
+    "settings.section.history": "記錄",
+    "settings.history.localOnly": "僅儲存在此 Mac 上。",
     "settings.section.repo": "儲存庫",
     "settings.section.worktrees": "工作樹",
   };
@@ -1416,7 +1428,7 @@ function shellEs() {
     "settings.page.history": "Historial del terminal",
     "settings.desc.general": "Idioma, qué pasa con los agentes al cerrar la ventana y qué se ejecuta al iniciar el Mac.",
     "settings.desc.appearance": "Espaciado de filas, tamaño del texto, ancho del chat, barra de título y tema de color.",
-    "settings.desc.terminal": "Fuente del terminal, historial de desplazamiento y portapapeles. Guardar la salida para reinicios está en Privacidad y permisos › Historial del terminal.",
+    "settings.desc.terminal": "Fuente del terminal, desplazamiento, portapapeles e historial.",
     "settings.desc.layout": "Qué abre una división nueva. Mueve y redimensiona paneles en la edición de disposición (⌃. › l).",
     "settings.desc.alerts": "Cómo te avisa Nunchiro de que un agente espera una respuesta o ha terminado.",
     "settings.desc.keys": "La tecla que tiene ahora cada acción. Haz clic en una tecla para cambiarla. Las pistas son opciones de un atajo, por eso están al final de esta página.",
@@ -1448,6 +1460,8 @@ function shellEs() {
     "settings.section.whenWaiting": "Cuando hace falta una respuesta",
     "settings.section.session": "Sesiones",
     "settings.section.termHistory": "Historial del terminal",
+    "settings.section.history": "Historial",
+    "settings.history.localOnly": "Se guarda solo en este Mac.",
     "settings.section.repo": "Repositorio",
     "settings.section.worktrees": "Árboles de trabajo",
   };
@@ -1462,7 +1476,7 @@ function shellFr() {
     "settings.page.history": "Historique du terminal",
     "settings.desc.general": "Langue, ce que deviennent les agents à la fermeture de la fenêtre et ce qui se lance au démarrage du Mac.",
     "settings.desc.appearance": "Espacement des lignes, taille du texte, largeur de la conversation, barre de titre et thème de couleurs.",
-    "settings.desc.terminal": "Police du terminal, historique de défilement et presse-papiers. L’enregistrement de la sortie pour les redémarrages est dans Confidentialité et autorisations › Historique du terminal.",
+    "settings.desc.terminal": "Police du terminal, défilement, presse-papiers et historique.",
     "settings.desc.layout": "Ce qu’ouvre une nouvelle division. Déplacez et redimensionnez les volets dans l’édition de la disposition (⌃. › l).",
     "settings.desc.alerts": "Comment Nunchiro vous prévient qu’un agent attend une réponse ou a terminé.",
     "settings.desc.keys": "La touche de chaque action. Cliquez sur une touche pour la changer. Les indices sont les options d’un raccourci, ils sont donc à la fin de cette page.",
@@ -1494,6 +1508,8 @@ function shellFr() {
     "settings.section.whenWaiting": "Quand une réponse est attendue",
     "settings.section.session": "Sessions",
     "settings.section.termHistory": "Historique du terminal",
+    "settings.section.history": "Historique",
+    "settings.history.localOnly": "Enregistré uniquement sur ce Mac.",
     "settings.section.repo": "Dépôt",
     "settings.section.worktrees": "Arbres de travail",
   };
@@ -1508,7 +1524,7 @@ function shellPt() {
     "settings.page.history": "Histórico do terminal",
     "settings.desc.general": "Idioma, o que acontece com os agentes ao fechar a janela e o que roda quando o Mac inicia.",
     "settings.desc.appearance": "Espaçamento das linhas, tamanho do texto, largura da conversa, barra de título e tema de cores.",
-    "settings.desc.terminal": 'Fonte do terminal, histórico de rolagem e área de transferência. Salvar a saída para reinícios fica em Privacidade e permissões › Histórico do terminal.',
+    "settings.desc.terminal": "Fonte do terminal, rolagem, área de transferência e histórico.",
     "settings.desc.layout": "O que uma nova divisão abre. Mova e redimensione painéis na edição da disposição (⌃. › l).",
     "settings.desc.alerts": "Como o Nunchiro avisa que um agente espera uma resposta ou terminou.",
     "settings.desc.keys": "A tecla que cada ação tem agora. Clique numa tecla para mudá-la. As dicas são opções de um atalho, por isso ficam no fim desta página.",
@@ -1540,6 +1556,8 @@ function shellPt() {
     "settings.section.whenWaiting": "Quando uma resposta é necessária",
     "settings.section.session": "Sessões",
     "settings.section.termHistory": "Histórico do terminal",
+    "settings.section.history": "Histórico",
+    "settings.history.localOnly": "Salvo apenas neste Mac.",
     "settings.section.repo": "Repositório",
     "settings.section.worktrees": "Árvores de trabalho",
   };

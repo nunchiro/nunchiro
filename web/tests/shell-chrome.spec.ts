@@ -339,14 +339,26 @@ test('terminal_widget_has_no_top_strip: the side pane opens on its terminal with
   const a = core.agent(core.project('a'), 'x', 'alpha');
   await openWindow(app);
   await app.locator(`.tab[data-tab="${a.id}"]`).click();
-  await icon(app, 'right', 'Terminal').click();
   const pane = app.locator('[data-side-pane]');
+  const bare = async () => {
+    for (const name of ['+ Shell', 'Browser', 'Preview']) await expect(pane.getByRole('button', { name, exact: true })).toHaveCount(0);
+    await expect(pane.getByRole('button', { name: /Maximize the pane|Restore the pane|Close the side pane/ })).toHaveCount(0);
+    await expect(pane).not.toContainText('side by side');
+    await expect(pane.locator('.term:visible')).toHaveCount(1); // the terminal itself is there
+  };
+  // ⌘J opens the pane and starts nothing: with no shell there is no strip at all.
+  await app.keyboard.press('Meta+KeyJ');
   await expect(pane).toBeVisible();
+  await bare();
   await expect(pane.locator('.tdh')).toHaveCount(0);
-  for (const name of ['+ Shell', 'Browser', 'Preview']) await expect(pane.getByRole('button', { name, exact: true })).toHaveCount(0);
-  await expect(pane.getByRole('button', { name: /Maximize the pane|Restore the pane|Close the side pane/ })).toHaveCount(0);
-  await expect(pane).not.toContainText('side by side');
-  await expect(pane.locator('.term')).toBeVisible(); // the terminal itself is there
+  await app.keyboard.press('Meta+KeyJ');
+  await expect(pane).toHaveCount(0);
+  // The Terminal icon starts a shell beside the agent: only then a slim row of terminal tabs, still with none of the buttons.
+  await icon(app, 'right', 'Terminal').click();
+  const tabs = pane.getByRole('tablist', { name: 'Terminals' }).getByRole('tab');
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await bare();
 });
 
 test('new_shell_and_split_from_palette: a shell and a split are still one palette command away', async ({ app, core }) => {

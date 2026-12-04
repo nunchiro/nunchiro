@@ -95,6 +95,35 @@ test('diff_stack_all_files_coloured_and_collapsible', async ({ page, chatCore })
   await expect(bar.getByRole('button', { name: 'Expand all' })).toBeDisabled();
 });
 
+// Patches are read one at a time (Stack.tsx). The file the reader looks at must not wait behind the reads of files off
+// screen: after a scroll to the end of the stack, the last file once waited for six other reads.
+test('diff_stack_reads_the_file_on_screen_first: a chosen file is the next read, ahead of the files mounted above it', async ({ page, chatCore }) => {
+  const s = session(chatCore, Object.fromEntries(names.map((n) => [n, 'export const a = 1;\n'])), Object.fromEntries(names.map((n, i) => [n, ts(i)])));
+  const asked: string[] = [];
+  const held: (() => void)[] = [];
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const request = typeof m === 'string' ? JSON.parse(m).request : undefined;
+      if (request?.op !== 'diff_file') return server.send(m);
+      asked.push(request.path);
+      held.push(() => server.send(m));
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  await openChat(page, s.id);
+  await openDiff(page);
+  await expect.poll(() => asked).toEqual([names[0]]);
+  // While the first read is on its way, the reader chooses a file in the middle of the list.
+  await list(page).filter({ hasText: names[10] }).click();
+  await expect(file(page, names[10]).locator('.fhead')).toBeInViewport();
+  held[0]();
+  await expect.poll(() => asked.slice(1)).toEqual([names[10]]);
+  held[1]();
+  await expect(file(page, names[10]).locator('tr.add')).toHaveCount(4);
+  await expect.poll(() => asked.slice(2)).toEqual([names[11]]);
+});
+
 test('diff_line_note_goes_to_composer_unsent', async ({ page, chatCore }) => {
   const s = session(chatCore, { 'src/login.ts': "export function login() {\n  const url = '/old';\n}\n" }, { 'src/login.ts': "export function login() {\n  const url = '/session';\n  await save(name);\n}\n" });
   await openChat(page, s.id);

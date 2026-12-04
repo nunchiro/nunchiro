@@ -248,7 +248,7 @@ test('strip_grey_words_split_idle_and_finished_A7', async () => {
     expect(word(t, 'g', [s('a')])).toBe(lang === 'en' ? '1 idle' : '쉬는 중 1');
   }
   // Eighth look (C): Spanish read "1 inactivas"; one session takes the word's form for one, in es, fr and pt.
-  for (const [lang, one, two] of [['es', '1 inactiva, 1 terminada', '2 inactivas, 2 terminadas'], ['fr', '1 inactive, 1 terminée', 'inactives : 2, terminées : 2'], ['pt', '1 inativa, 1 encerrada', 'inativas: 2, encerradas: 2']] as const) {
+  for (const [lang, one, two] of [['es', '1 inactiva, 1 terminada', '2 inactivas, 2 terminadas'], ['fr', '1 inactive, 1 terminée', '2 inactives, 2 terminées'], ['pt', '1 inativa, 1 encerrada', 'inativas: 2, encerradas: 2']] as const) {
     const t = makeT(lang, lang) as Parameters<typeof word>[0];
     expect(word(t, 'g', [s('a'), s('c', true)])).toBe(one);
     expect(word(t, 'g', [s('a'), s('b'), s('c', true), s('d', true)])).toBe(two);

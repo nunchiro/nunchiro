@@ -106,7 +106,7 @@ import './pane/browser/view/browser-view.css'; // ticket 379: the startup failur
 import { useCacheTrack } from './tree/CacheTimer'; // ticket 257
 import './palette.css'; // the palette's scope chips and session row
 import './pr/pr.css'; // V2.5-8: the PR view dialog (PrChip.tsx is loaded by node tests, so the sheet loads here)
-import { BotsView, PairSheetHost, Palette, QuickOpen, scheduleIdlePrefetch, Search, SettingsView, useFixtureSettingsPrefetch } from './chrome/lazyOverlays';
+import { BotsView, PairSheetHost, PaletteHost, QuickOpen, scheduleIdlePrefetch, Search, SettingsView, useFixtureSettingsPrefetch } from './chrome/lazyOverlays';
 
 export function App({ core, boot }: { core: CoreClient; boot: Boot }) {
   const first = standIn(boot);
@@ -688,11 +688,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       )}
       <NewBot core={core} t={t} projects={projectList.map((g) => g.project)} front={current?.project ?? null} open={open} />
       <HandBot core={core} t={t} list={wt.list} sessions={sessions} team={wt.team} open={open} />
-      {palette && (
-        <Suspense fallback={null}>
-          <Palette commands={[...commands, ...pluginCommands]} recent={recent.current.filter((id) => id !== active)} bindings={bindings} onClose={() => setPalette(false)} t={t} />
-        </Suspense>
-      )}
+      {palette && <PaletteHost commands={[...commands, ...pluginCommands]} recent={recent.current.filter((id) => id !== active)} bindings={bindings} onClose={() => setPalette(false)} t={t} />}
       {quickOpen && (
         <Suspense fallback={null}>
           <QuickOpen core={core} root={filesSession?.id ?? null} machine={filesSession?.machine} bindings={bindings} onClose={() => setQuickOpen(false)} t={t} />

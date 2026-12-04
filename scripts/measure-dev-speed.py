@@ -66,7 +66,8 @@ it enters the queue, by `git merge-tree --write-tree <base> <head>` in this clon
 3. A pair conflict: of two heads that each merge cleanly with the base, the second no longer merges with the base once
    the first is merged on it.
 Nothing is fetched, so a commit this clone lacks is skipped and named; the merged objects go to a throwaway object
-folder, so the repository is not written. What cannot be checked is unavailable or skipped, never counted as clean.
+folder, so the repository is not written. Each git call of the check is stopped after PREQUEUE_TIMEOUT_S seconds.
+What cannot be checked is unavailable or skipped, never counted as clean.
 """
 import argparse, datetime, json, os, re, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -186,6 +187,7 @@ def collisions(prs, start):
                 shared_files_open_lanes=None if shared is None else len(shared), shared=shared, limits=limits)
 
 
+PREQUEUE_TIMEOUT_S = 30  # one git call; a merge here takes well under a second, so this only ends a stalled one
 PREQUEUE_LIMITS = [
     "this clone only, nothing is fetched: a head commit it lacks is skipped, and an old base ref is an old base",
     "text and tree conflicts only: two heads that merge cleanly may still break the build together"]
@@ -199,6 +201,7 @@ def prequeue(prs, base="origin/main", refs=(), repo=ROOT):
                heads=None, checked=None, conflicts=None, conflicting=[], pairs=None, pair_conflicts=None,
                conflicting_pairs=[], skipped=[], limits=PREQUEUE_LIMITS + ([] if refs else [COLLISION_LIMITS[-1]]))
     off = lambda why: dict(out, unavailable=why)  # noqa: E731
+    late = f"timed out after {PREQUEUE_TIMEOUT_S} s"
     if refs:
         heads = [(r, r) for r in dict.fromkeys(refs)]
     elif prs is None:
@@ -210,11 +213,14 @@ def prequeue(prs, base="origin/main", refs=(), repo=ROOT):
                  for p in sorted((p for p in prs if p["state"] == "OPEN"), key=lambda p: p.get("number") or 0)]
     with tempfile.TemporaryDirectory(prefix="prequeue-") as scratch:
         env = dict(os.environ)
-        run = lambda *args: subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env)  # noqa: E731
+        run = lambda *args: subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env,  # noqa: E731
+                                           timeout=PREQUEUE_TIMEOUT_S)
         try:
             objects = run("rev-parse", "--git-path", "objects")
         except OSError:
             return off("git could not be run")
+        except subprocess.TimeoutExpired:
+            return off(f"git {late}")
         if objects.returncode:
             return off("not a git repository")
         # merge-tree and commit-tree write objects: they go to the throwaway folder, which reads the repository's own
@@ -235,21 +241,28 @@ def prequeue(prs, base="origin/main", refs=(), repo=ROOT):
             answered = r.returncode in (0, 1) and re.fullmatch(r"[0-9a-f]{40,64}", tree)
             return (r.returncode == 0 if answered else None), tree, r.returncode
 
-        base_sha = commit(base)
-        if not base_sha:
-            return off(f"base {base} not found in this clone")
-        ok, _, code = merge(base_sha, base_sha)
+        try:
+            base_sha = commit(base)
+            if not base_sha:
+                return off(f"base {base} not found in this clone")
+            ok, _, code = merge(base_sha, base_sha)
+        except subprocess.TimeoutExpired:
+            return off(f"git on the base {late}")
         if ok is None:
             return off(f"git merge-tree --write-tree failed on the base (exit {code}): git 2.38 or later is needed")
         clean, conflicting, skipped = [], [], []
         for name, ref in heads:
-            head = ref and commit(ref)
-            if not head:
-                why = ("ref not found in this clone" if refs else "head commit not in this clone" if ref
-                       else "no head commit in the pull-request data")
-                skipped.append(dict(ref=name, reason=why))
+            try:
+                head = ref and commit(ref)
+                if not head:
+                    why = ("ref not found in this clone" if refs else "head commit not in this clone" if ref
+                           else "no head commit in the pull-request data")
+                    skipped.append(dict(ref=name, reason=why))
+                    continue
+                ok, tree, code = merge(base_sha, head)
+            except subprocess.TimeoutExpired:
+                skipped.append(dict(ref=name, reason=f"git {late}"))
                 continue
-            ok, tree, code = merge(base_sha, head)
             if ok is None:
                 skipped.append(dict(ref=name, reason=f"git merge-tree failed (exit {code})"))
             elif ok:
@@ -258,11 +271,21 @@ def prequeue(prs, base="origin/main", refs=(), repo=ROOT):
                 conflicting.append(name)
         pairs, pair_conflicts = 0, []
         for i, (first, head, tree) in enumerate(clean[:-1]):
-            landed = run("commit-tree", tree, "-p", base_sha, "-p", head, "-m", "prequeue")
+            try:
+                landed = run("commit-tree", tree, "-p", base_sha, "-p", head, "-m", "prequeue")
+                unmade = f"exit {landed.returncode}" if landed.returncode else None
+            except subprocess.TimeoutExpired:
+                unmade = late
             for second, other, _ in clean[i + 1:]:
-                ok, _, code = (None, "", landed.returncode) if landed.returncode else merge(landed.stdout.strip(), other)
+                ok, why = None, unmade
+                if not why:
+                    try:
+                        ok, _, code = merge(landed.stdout.strip(), other)
+                        why = f"exit {code}"
+                    except subprocess.TimeoutExpired:
+                        why = late
                 if ok is None:
-                    skipped.append(dict(ref=f"{first} + {second}", reason=f"pair not merged (git exit {code})"))
+                    skipped.append(dict(ref=f"{first} + {second}", reason=f"pair not merged (git {why})"))
                     continue
                 pairs += 1
                 if not ok:

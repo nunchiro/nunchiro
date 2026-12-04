@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("devspeed_prequeue", ROOT / "scripts/measure-dev-speed.py")
@@ -129,15 +130,44 @@ class Prequeue(Repo):
             self.assertIn(why, q["unavailable"] or "", q)
             self.assertIsNone(q["conflicts"], q)
 
-    def test_a_git_without_write_tree_is_unavailable(self):
+    def shim(self, arms):
+        """Puts a `git` first on PATH that does what the shell case 'arms' say for the calls they match."""
         shim = self.tmp / "bin"
-        shim.mkdir()
-        (shim / "git").write_text('#!/bin/sh\ncase " $* " in *" merge-tree "*) echo "fatal: unknown rev --write-tree" >&2; '
-                                  f'exit 128;; esac\nexec {shutil.which("git")} "$@"\n')
+        shim.mkdir(exist_ok=True)
+        real = shutil.which("git", path=os.environ["PATH"].replace(f"{shim}{os.pathsep}", ""))
+        (shim / "git").write_text(f'#!/bin/sh\ncase " $* " in {arms} esac\nexec {real} "$@"\n')
         (shim / "git").chmod(0o700)
-        old = os.environ["PATH"]
-        self.addCleanup(os.environ.__setitem__, "PATH", old)
-        os.environ["PATH"] = f"{shim}{os.pathsep}{old}"
+        patch = mock.patch.dict(os.environ, PATH=f"{shim}{os.pathsep}{os.environ['PATH']}")
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def stalled(self, arms, refs):
+        """The check with a `git` that hangs on the calls 'arms' send to sleep, each call bounded at 2 s."""
+        self.shim(arms)
+        with mock.patch.object(speed, "PREQUEUE_TIMEOUT_S", 2, create=True):
+            return speed.prequeue(None, base="main", refs=refs, repo=self.repo)
+
+    def test_a_stalled_git_on_the_base_is_unavailable(self):
+        for call in ("rev-parse --git-path", "rev-parse --verify", "merge-tree"):
+            q = self.stalled(f'*" {call} "*) exec sleep 20;;', ["clean"])
+            self.assertIn("timed out after 2 s", q["unavailable"] or "", (call, q))
+            self.assertIsNone(q["conflicts"])
+
+    def test_a_stalled_head_is_skipped_and_the_rest_checked(self):
+        q = self.stalled(f'*" --write-tree {self.sha("main")} {self.sha("stale")} "*) exec sleep 20;;', ["stale", "clean"])
+        self.assertEqual(q["skipped"], [dict(ref="stale", reason="git timed out after 2 s")], q)
+        self.assertEqual((q["unavailable"], q["checked"], q["conflicts"]), (None, 1, 0))
+
+    def test_a_stalled_pair_is_skipped(self):
+        base = self.sha("main")
+        for arms in ('*" commit-tree "*) exec sleep 20;;',
+                     f'*" --write-tree {base} "*) ;; *" merge-tree "*) exec sleep 20;;'):
+            q = self.stalled(arms, ["clean", "left"])
+            self.assertEqual(q["skipped"], [dict(ref="clean + left", reason="pair not merged (git timed out after 2 s)")], q)
+            self.assertEqual((q["checked"], q["conflicts"], q["pairs"], q["pair_conflicts"]), (2, 0, 0, 0))
+
+    def test_a_git_without_write_tree_is_unavailable(self):
+        self.shim('*" merge-tree "*) echo "fatal: unknown rev --write-tree" >&2; exit 128;;')
         q = speed.prequeue(None, base="main", refs=["clean"], repo=self.repo)
         self.assertIn("git 2.38 or later", q["unavailable"] or "", q)
         self.assertIsNone(q["conflicts"])

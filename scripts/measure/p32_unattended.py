@@ -28,16 +28,17 @@ team's journal from a fake one, so the caller answers for that.
   UO1  yes: at least one quiet nudge and at least one review-cycle act (a Reviewer started, changes forwarded or a
        Reviewer closed: the journal keeps no words, so these are one act); partial: only some of the core's moves; no:
        none (a card to the person or an act that failed is no move). The woken lead is not in the journal.
-  UO2  no: any `send_dropped`, or with --record (the core's record.json) a resend or a prompt that needed the person on
-       the journal's days; yes: the record counts delivered prompts on those days and no drop; partial: no send seen
-       (the journal alone records none).
+  UO2  no: a `send_dropped` the core did not requeue, or with --record (the core's record.json) a prompt that needed
+       the person on the journal's days; partial: drops the core resent by itself, or no send seen (the journal alone
+       records none); yes: the record counts delivered prompts on those days and no drop.
   UO3  no: a permission wait over 10 min, also across a restart, or still open and that long at the journal's last
        event; partial: no session state, or a wait still open; else yes.
   UO4  judged on the last `core_started` that found running seats: no: a seat did not come back live; yes: all did and
        one of them started a new turn with no permission prompt, question or `owner_prompt` of its own before it;
        partial: no such restart or no such turn.
-A journal with a `journal_full` line or an unreadable row is incomplete: no check says yes. The yes rules ask for no
-shortest sample; the hours the journal spans are printed, since the rubric's UO2 and UO3 speak of a measured day."""
+UO2 and UO3 are the rubric's measured day: on a journal that spans under 24 h from its first event to its last, a yes
+is partial and a no stays no. A journal with a `journal_full` line or an unreadable row is incomplete: no check says
+yes."""
 import argparse, base64, collections, datetime, json, os, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
@@ -56,6 +57,7 @@ exec '{agents}/claude' "$@" --fixture-paste-detect
 """
 FULL_ACCESS = "--dangerously-skip-permissions"  # agent_permission.rs START_IN_SKIP
 WAIT_BOUND_MS = 10 * 60_000  # UO3's bound (rubric p32)
+DAY_MS = 24 * 3_600_000  # the shortest journal that is a measured day (rubric p32 UO2, UO3)
 
 
 def line(check, verdict, evidence):
@@ -499,17 +501,31 @@ def day_counts(path, events):
     return {key: sum(int(v.get(key, 0)) for v in mine) for key in ("delivered", "resent", "person")}
 
 
+def measured_day(events, seen, evidence):
+    """A yes on a journal shorter than a day is partial: the rubric passes UO2 and UO3 on a measured day only. A
+    failure shows on a sample of any length."""
+    span = events[-1]["at"] - events[0]["at"] if events else 0
+    if seen == "yes" and span < DAY_MS:
+        return "partial", f"{evidence}; a shorter sample: {span // 60_000} min, under the {DAY_MS // 3_600_000} h of a measured day"
+    return seen, evidence
+
+
 def journal_uo2(events, counts):
     drops = [e for e in events if e["type"] == "send_dropped"]
     again = sum(1 for e in drops if (e.get("data") or {}).get("requeued"))
     seen = f"{len(drops)} send_dropped in the journal ({again} requeued by the core)"
+    # A drop the core sent again itself is the rubric's partial; one it did not, or a prompt the record gives to the
+    # person, is a person's step.
+    stepped = again < len(drops)
     if counts is None:
-        return ("no" if drops else "partial"), f"{seen}; the journal records no delivered send: give --record to see them"
+        return ("no" if stepped else "partial"), f"{seen}; the journal records no delivered send: give --record to see them"
     seen += (f"; delivery record on the journal's days: {counts['delivered']} delivered, {counts['resent']} resent "
              f"after a drop, {counts['person']} needed the person")
-    if drops or counts["resent"] or counts["person"]:
+    if stepped or counts["person"]:
         return "no", seen
-    return ("yes" if counts["delivered"] else "partial"), seen
+    if drops or counts["resent"] or not counts["delivered"]:
+        return "partial", seen
+    return measured_day(events, "yes", seen)
 
 
 def journal_uo3(events):
@@ -527,9 +543,9 @@ def journal_uo3(events):
     longest = max(waits.values(), default=0)
     over = sum(1 for v in waits.values() if v > WAIT_BOUND_MS)
     still = sum(1 for v in last.values() if v == "permission")
-    return ("no" if over else "partial" if still else "yes"), (
+    return measured_day(events, "no" if over else "partial" if still else "yes", (
         f"{len(active)} session(s), {len(waits)} with a permission wait, longest {longest // 1000} s, {over} over "
-        f"{WAIT_BOUND_MS // 1000} s; {still} still waiting at the journal's last event")
+        f"{WAIT_BOUND_MS // 1000} s; {still} still waiting at the journal's last event"))
 
 
 def journal_uo4(events):

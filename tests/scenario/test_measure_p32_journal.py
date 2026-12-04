@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/measure/p32_unattended.py"
 T0 = int(datetime.datetime(2026, 11, 27, 12, 0).timestamp() * 1000)  # local noon: the record's days are local
 MIN = 60_000
+DAY = 24 * 60  # minutes
 
 
 def at(minutes):
@@ -46,10 +47,15 @@ def owner(minutes, session):
     return dict(id=1, at=at(minutes), type="owner_prompt", project="/p", session=session)
 
 
+def over_a_day(events):
+    """The same events on a journal that began a day before them."""
+    return [core(-DAY, 0)] + events
+
+
 def good():
-    """A team that moved on alone: a nudge, a review cycle, a short permission wait, a restart with both seats kept and
-    one of them taking a new turn."""
-    return [core(0, 0), listed(1, "lead"), listed(1, "b"), advance(25, "nudge", quiet=21), advance(26, "moved"),
+    """A team that moved on alone over a measured day: a nudge, a review cycle, a short permission wait, a restart with
+    both seats kept and one of them taking a new turn."""
+    return [core(-DAY, 0), listed(1, "lead"), listed(1, "b"), advance(25, "nudge", quiet=21), advance(26, "moved"),
             advance(30, "other", "r"), state(31, "b", "permission"), state(35, "b", "working"), state(40, "b", "waiting"),
             core(50, 2), listed(50.1, "lead", "waiting"), listed(50.1, "b", "waiting"), state(55, "b", "working")]
 
@@ -128,13 +134,44 @@ class Journal(unittest.TestCase):
         self.assertEqual(out[0], "partial", out)
         self.assertIn("--record", out[1])
 
-    def test_uo2_any_drop_is_no(self):
-        self.assertEqual(self.verdicts(good() + [dropped(56, "b", True)], record(delivered=12))["UO2"], "no")
-        self.assertEqual(self.verdicts(good(), record(delivered=12, resent=1))["UO2"], "no")
-        self.assertEqual(self.verdicts(good(), record(delivered=12, person=1))["UO2"], "no")
+    def test_uo2_drops_the_core_resent_alone_are_partial(self):
+        for events, rec in ((good() + [dropped(56, "b", True)], record(delivered=12)),
+                            (good(), record(delivered=12, resent=1)),
+                            (good() + [dropped(56, "b", True)], record(delivered=12, resent=1)),
+                            (good() + [dropped(56, "b", True)], None)):
+            out = self.judge(events, rec)["UO2"]
+            self.assertEqual(out[0], "partial", out)
+
+    def test_uo2_a_step_for_the_person_is_no(self):
+        for events, rec in ((good() + [dropped(56, "b", False)], record(delivered=12)),
+                            (good() + [dropped(56, "b", False)], None),
+                            (good() + [dropped(56, "b", True), dropped(57, "b", False)], None),
+                            (good(), record(delivered=12, person=1)),
+                            (good() + [dropped(56, "b", True)], record(delivered=12, resent=1, person=1))):
+            out = self.judge(events, rec)["UO2"]
+            self.assertEqual(out[0], "no", out)
+
+    def test_uo2_and_uo3_pass_only_on_a_measured_day(self):
+        events = [listed(0, "b"), state(1, "b", "permission"), state(2, "b", "working"), listed(DAY, "c")]
+        out = self.judge(events, record(delivered=3))
+        self.assertEqual((out["UO2"][0], out["UO3"][0]), ("yes", "yes"), out)
+        events[-1]["at"] -= 1  # one millisecond short of 24 h
+        out = self.judge(events, record(delivered=3))
+        self.assertEqual((out["UO2"][0], out["UO3"][0]), ("partial", "partial"), out)
+        for check in ("UO2", "UO3"):
+            self.assertIn("a shorter sample: 1439 min", out[check][1])
+        # a single event spans nothing
+        out = self.judge([listed(0, "b")], record(delivered=3))
+        self.assertEqual((out["UO2"][0], out["UO3"][0]), ("partial", "partial"), out)
+
+    def test_uo2_and_uo3_failures_show_on_a_short_sample(self):
+        events = [listed(0, "b"), state(1, "b", "permission"), state(12, "b", "working"), dropped(13, "b", False)]
+        out = self.judge(events)
+        self.assertEqual((out["UO2"][0], out["UO3"][0]), ("no", "no"), out)
+        self.assertEqual(self.verdicts(events[:-1], record(delivered=3, person=1))["UO2"], "no")
 
     def test_uo2_counts_only_the_journals_days_of_the_record(self):
-        old = record(delivered=9, resent=4, day="2026-11-20")
+        old = record(delivered=9, person=4, day="2026-11-20")
         self.assertEqual(self.verdicts(good(), old)["UO2"], "partial")
         old["days"]["2026-11-27"] = dict(delivered=1, resent=0, person=0)
         self.assertEqual(self.verdicts(good(), old)["UO2"], "yes")
@@ -147,15 +184,15 @@ class Journal(unittest.TestCase):
 
     def test_uo3_a_wait_over_ten_minutes_is_no_and_ten_is_yes(self):
         waited = lambda m: [listed(0, "b"), state(1, "b", "permission"), state(1 + m, "b", "working")]  # noqa: E731
-        self.assertEqual(self.verdicts(waited(10))["UO3"], "yes")
-        self.assertEqual(self.verdicts(waited(10.1))["UO3"], "no")
+        self.assertEqual(self.verdicts(over_a_day(waited(10)))["UO3"], "yes")
+        self.assertEqual(self.verdicts(over_a_day(waited(10.1)))["UO3"], "no")
 
     def test_uo3_a_wait_still_open_at_the_journals_end(self):
         held = [listed(0, "b"), state(1, "b", "permission"), listed(12, "c")]
         out = self.judge(held)["UO3"]
         self.assertEqual(out[0], "no", out)
         # open for 5 minutes when the journal ends: the bound is neither broken nor shown to hold
-        out = self.judge(held[:2] + [listed(6, "c")])["UO3"]
+        out = self.judge(over_a_day(held[:2] + [listed(6, "c")]))["UO3"]
         self.assertEqual(out[0], "partial", out)
         self.assertIn("still waiting", out[1])
 

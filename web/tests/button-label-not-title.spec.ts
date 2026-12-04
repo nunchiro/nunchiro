@@ -36,8 +36,8 @@ async function walk(app: Page) {
       await next.evaluate((e) => e.setAttribute('data-walked', ''));
       if ((await next.isVisible()) && !(await next.isDisabled())) await next.click();
     }
-    found.push(
-      ...(await app.evaluate((id) => {
+    const scanPage = () =>
+      app.evaluate((id) => {
         // Ticket 471: "added" is the same word as "add" here ("Add for Nunchiro sessions" under "Added for Nunchiro sessions").
         const norm = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/\badded\b/g, 'add');
         const out: string[] = [];
@@ -62,8 +62,18 @@ async function walk(app: Page) {
           for (const title of titles) if (title.length > 2 && text.includes(title)) out.push(`${id}: "${b.innerText.trim()}" repeats "${title}"`);
         }
         return out;
-      }, id)),
-    );
+      }, id);
+    found.push(...(await scanPage()));
+    if (id === 'providers') {
+      const opts = app.locator('#s-accounts [role="listbox"] [role="option"][data-agent]:not([data-agent="__add__"])');
+      for (let i = 0; i < (await opts.count()); i++) {
+        const opt = opts.nth(i);
+        if ((await opt.getAttribute('aria-selected')) === 'true') continue;
+        await opt.click();
+        await app.waitForTimeout(150);
+        found.push(...(await scanPage()));
+      }
+    }
   }
   // `seen` proves each state put its buttons on screen; a seed that stops rendering must fail here, not pass by looking at nothing.
   const seen = found.filter((f) => f.startsWith('seen ')).map((f) => f.slice(5));

@@ -70,7 +70,7 @@ test('add_agent_opens_catalogue_with_steps_custom_form_and_agents_toml_footer', 
   const detail = app.locator('#s-accounts .psplit-detail');
   await expect(detail.locator('.psplit-dname')).toHaveText('Agent catalogue');
   // A listed agent opens its four steps; Enter manually opens the form.
-  await detail.locator('[data-tile="copilot"] button').click();
+  await detail.locator('[data-tile="copilot"] > .psplit-cat-act > button.btn').click();
   for (const step of ['Install', 'Approve', 'Sign in', 'Test']) await expect(detail.locator('[data-field="acp-steps"]')).toContainText(step);
   await detail.getByRole('button', { name: 'Enter manually' }).click();
   await expect(detail.locator('[data-field="acp-steps"]')).toHaveCount(0);

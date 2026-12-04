@@ -79,7 +79,7 @@ test('signin states: a probe that died reads "Couldn\'t check", a running sessio
   // "Signed out"; a Check that dies again says the same.
   await openRow(app, 'Codex');
   await expect(head(app, 'codex')).toHaveText("Could not check");
-  const check = app.getByRole('button', { name: 'Check Codex sign-in for Default' });
+  const check = app.getByRole('button', { name: 'Check Codex' });
   await check.click();
   await expect(check).toBeEnabled();
   await expect(head(app, 'codex')).toHaveText("Could not check");

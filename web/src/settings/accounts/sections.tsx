@@ -455,10 +455,13 @@ export function PermissionRow({
 
 /** 명령: an approved ACP entry, read-only; 변경 opens the form, and 제거 asks a second time. */
 export function CommandSection({ t, row, removing, onRemove, onChange }: { t: T; row: AcpRow; removing: boolean; onRemove: () => void; onChange: () => void }) {
+  const full = joinWords([row.found_path ?? row.command, ...row.args]);
   return (
     <>
       <Ln k={t('providers.command')}>
-        <span className="mono">{joinWords([row.found_path ?? row.command, ...row.args])}</span>
+        <code className="mono psplit-cmd" title={full}>
+          {full}
+        </code>
         <span className="prv-end">
           <button type="button" className="btn prv-ghost danger" onClick={onRemove}>
             {t(removing ? 'providers.removeSure' : 'providersPage.removeAgent')}

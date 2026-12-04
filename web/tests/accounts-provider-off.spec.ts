@@ -47,8 +47,8 @@ test('accounts-provider-off: Codex off leaves every new-session surface and a ru
   await openRow(app, 'Codex');
   const codex = app.locator('#s-accounts .acct-agent[data-agent="codex"]');
   await codex.getByRole('switch', { name: 'Use Codex' }).click();
-  await expect(codex.locator('.prv-exp')).toHaveCount(0); // the row closes
-  await expect(codex.locator('[data-row="codex"]')).toContainText('Off');
+  await expect(codex.locator('.psplit-dpill')).toHaveText('Off');
+  await expect(app.locator('#s-accounts [role="option"][data-row="codex"]')).toContainText('Off');
   await app.screenshot({ path: `../.scratch/shots/onoff-${test.info().project.name}.png` });
   await closeSettings(app);
 
@@ -91,7 +91,8 @@ test('accounts-provider-off: Codex off leaves every new-session surface and a ru
   await expect.poll(() => core.read(running.id)).toContain('still here');
 
   await openAccounts(app);
-  await codex.getByRole('switch', { name: 'Use Codex' }).check(); // ticket 391: the switch is in the head
+  await openRow(app, 'Codex');
+  await codex.getByRole('switch', { name: 'Use Codex' }).check();
   await closeSettings(app);
   dlg = await newTab(app);
   await expect(dlg.getByRole('option', { name: /^Codex/ })).toHaveCount(1);
@@ -113,8 +114,8 @@ test('accounts-provider-off: with every agent off the New tab and the worktree d
   openQuiet(core);
   await show(app, 'light');
   await turnOff(app, 'Claude', 'Codex');
-  // Ticket 391: the default agent is a select at the top of Providers; with both off it offers only Last used and the shell (Phase 3: the Provider column's radios).
-  await expect(app.getByRole('radiogroup', { name: 'Default agent' }).getByRole('radio').locator('.pk3-l')).toHaveText(['Last used', 'Plain shell']);
+  // Section 4.10: Default agent is a select in New sessions; with both off it offers only Last used and Plain shell.
+  await expect(app.locator('[data-row="newDefaultAgent"] select option')).toHaveText(['Last used', 'Plain shell']);
   await closeSettings(app);
 
   const dlg = await newTab(app);

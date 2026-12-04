@@ -154,7 +154,7 @@ export function Daily({ t, d }: { t: T; d: Detail }) {
         </caption>
         <thead role="rowgroup">
           <tr role="row">
-            <td role="cell" />
+            <td />
             {names.map((name, c) => (
               <th key={c} scope="col" role="columnheader" className="u4-wd">
                 {name}
@@ -249,7 +249,7 @@ export function Hours({ t, d, range }: { t: T; d: Detail; range: string }) {
         </caption>
         <thead role="rowgroup">
           <tr role="row">
-            <td role="cell" />
+            <td />
             {Array.from({ length: 24 }, (_, h) => (
               <th key={h} scope="col" role="columnheader" className="u4-hl">
                 {h % 6 === 0 ? (

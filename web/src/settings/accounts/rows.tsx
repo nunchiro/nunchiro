@@ -9,6 +9,7 @@ import { openExternal } from '../../sandbox/link';
 import { DEFAULT_AGENT } from '../onboarding/state';
 import { useFeatureSetting } from '../useFeatureSetting';
 import { AcpSteps, costWord } from './steps';
+import { TileLinks } from './failed';
 import { AGENT_TILES, KEY_TILES, Mark, ProviderForm, UNCONFIRMED } from './providers';
 import { limitUsed, pillTone, usedBar } from './sections';
 import { Block } from './head';
@@ -186,6 +187,7 @@ export function AddAgentCatalogue({
                 <span className="psplit-cat-sub">{subtitle}</span>
               </div>
               <span className="psplit-cat-act">
+                <TileLinks t={t} id={id} row={r} />
                 {added ? (
                   <span className="psplit-cat-done">
                     {CHECK_MARK}

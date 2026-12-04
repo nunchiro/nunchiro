@@ -85,13 +85,14 @@ test('provider_tile_keeps_the_name_ja', async ({ app, core }) => {
   await open(app, 'ja', { width: 1440, height: 900 });
   await app.keyboard.press('Meta+Comma');
   await goPage(app, 'providers');
-  const tile = app.locator('#s-accounts .prv-slot > .prv-tile.go').filter({ has: app.locator('.prv-st') }).first();
+  await app.locator('#s-accounts [role="listbox"] [role="option"][data-agent="__add__"]').click();
+  const tile = app.locator('#s-accounts .psplit-cat-row').first();
   await expect(tile).toBeVisible();
   const got = await tile.evaluate((t) => {
-    t.querySelector('.prv-tname')!.textContent = 'Antigravity AI'; // this font draws narrower than the app's: a longer name makes the look's squeeze
-    t.querySelector('.prv-st')!.textContent = 'インストール済み';
-    const name = t.querySelector<HTMLElement>('.prv-tname')!;
-    const st = t.querySelector<HTMLElement>('.prv-st')!.getBoundingClientRect();
+    t.querySelector('.psplit-cat-title')!.textContent = 'Antigravity AI'; // this font draws narrower than the app's: a longer name makes the look's squeeze
+    t.querySelector('.psplit-cat-sub')!.textContent = 'インストール済み';
+    const name = t.querySelector<HTMLElement>('.psplit-cat-title')!;
+    const st = t.querySelector<HTMLElement>('.psplit-cat-sub')!.getBoundingClientRect();
     const box = t.getBoundingClientRect();
     return { cut: name.scrollWidth > name.clientWidth + 0.5, inside: st.top >= box.top && st.bottom <= box.bottom };
   });

@@ -367,6 +367,13 @@
 .psplit-detail .prv-ln {
   grid-template-columns: 96px minmax(0, 1fr);
 }
+.psplit-detail .psplit-cmd {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .psplit-sec-hd + .prv-ln.sp,
 .psplit-sec-hd + [data-field='command'] > .prv-ln.sp:first-child {
   margin-top: 0;
@@ -452,6 +459,12 @@
   flex: none;
   display: inline-flex;
   align-items: center;
+  gap: var(--sp-6);
+}
+.psplit-cat-act .prv-info {
+  position: relative;
+  top: auto;
+  right: auto;
 }
 .psplit-cat-done {
   display: inline-flex;

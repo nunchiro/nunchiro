@@ -149,6 +149,15 @@ test('providers_split_core_invariants: T-10 assertions at 1440x900 with 4 agents
   await expect(app.locator('#h-cache-timer')).toHaveText('Environment and cache');
   await expect(app.locator('#h-shell-env')).toHaveCount(0);
   await expect(app.locator('section.env-cache-bottom')).toBeVisible();
+
+  // Read-only permissions summary under New sessions omits disabled CLI agents.
+  const permSummary = app.locator('[data-row="newDefaultPermissions"] .psplit-perm-summary');
+  await expect(permSummary).toContainText('Claude');
+  await expect(permSummary).toContainText('Codex');
+  await detail.getByRole('switch', { name: 'Use Codex' }).click();
+  await expect(permSummary).toContainText('Claude');
+  await expect(permSummary).not.toContainText('Codex');
+  await detail.getByRole('switch', { name: 'Use Codex' }).click();
 });
 
 test('providers_split_keyboard_and_narrow_back_button', async ({ app, core }) => {
@@ -175,6 +184,10 @@ test('providers_split_keyboard_and_narrow_back_button', async ({ app, core }) =>
   await app.keyboard.press('Home');
   await expect(claudeOpt).toHaveAttribute('aria-selected', 'true');
   await expect(app.locator('#s-accounts .psplit-detail [data-agent-detail="claude"]')).toBeVisible();
+
+  // Wide layout (> 700px): pressing Enter keeps focus in the listbox rather than jumping to the detail pane.
+  await app.keyboard.press('Enter');
+  await expect(claudeOpt).toBeFocused();
 
   // Narrow viewport (container <= 700px): Enter opens detail and focuses "‹ Agents" back button; activating back restores focus to the selected option.
   await app.setViewportSize({ width: 820, height: 900 });

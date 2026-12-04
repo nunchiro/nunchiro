@@ -54,6 +54,10 @@
 }
 /* Ticket 178: a blocker on the row opens its session; the badge look, as a control. */
 .acct-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0;
   border: 0;
   background: none;
   color: var(--link-text);

@@ -196,6 +196,12 @@ export function NewSessionsCard({
     void onSetPermission(cli, choice).catch(setPermError);
   };
   const activePermError = permError || permLoadError;
+  const permSummary = perms
+    ? (['claude', 'codex'] as const)
+        .filter((v) => !off.includes(v))
+        .map((v) => `${v === 'claude' ? 'Claude' : 'Codex'}: ${permissionLabel(t, v, perms[v])}`)
+        .join(' · ')
+    : '';
 
   return (
     <Sec id="h-new-sessions" title={t('providersPage.newSessions')}>
@@ -356,9 +362,9 @@ export function NewSessionsCard({
           label={t('providersManage.permission')}
           desc={t('providersPage.permissionPerAgent')}
           control={
-            perms ? (
+            permSummary ? (
               <span className="psplit-perm-summary" data-field="permission-summary">
-                {`Claude: ${permissionLabel(t, 'claude', perms.claude)} · Codex: ${permissionLabel(t, 'codex', perms.codex)}`}
+                {permSummary}
               </span>
             ) : null
           }

@@ -134,13 +134,13 @@ test('install runtime: shows version and size, installs, and opens the approval 
   await rt.getByRole('button', { name: 'Install runtime' }).click();
 
   // After success, the entry is written unapproved and the existing approval form appears in place.
-  await expect(agy.locator('.prv-row')).toContainText('Needs approval', { timeout: 20_000 });
+  await expect(agy.locator('.psplit-dhead')).toContainText('Needs approval', { timeout: 20_000 });
   await expect(agy.locator('#pv-command')).toHaveValue(/agy_acp_server\.par$/);
   await expect(agy.locator('#pv-command')).toHaveAttribute('readonly', '');
   await agy.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(agy.getByRole('button', { name: 'Approve and add' })).toBeEnabled({ timeout: 15_000 });
   await agy.getByRole('button', { name: 'Approve and add' }).click();
-  await expect(agy.locator('.prv-row')).toContainText('Approved', { timeout: 15_000 });
+  await expect(agy.locator('.psplit-dhead')).toContainText('Ready', { timeout: 15_000 });
 });
 
 test('install runtime: progress bar, cancel, failure text, and retry', async ({ app, core }) => {
@@ -188,7 +188,7 @@ test('install runtime: progress bar, cancel, failure text, and retry', async ({ 
 
   // 3. Retry -> succeeds and opens the approval step.
   await retry.click();
-  await expect(agy.locator('.prv-row')).toContainText('Needs approval', { timeout: 20_000 });
+  await expect(agy.locator('.psplit-dhead')).toContainText('Needs approval', { timeout: 20_000 });
 });
 
 test('install runtime with existing approved CLI: warns before clicking about replacing command, approval, and sign-in', async ({ app, core }) => {
@@ -236,7 +236,7 @@ test('sign-in model discovery: models and thinking levels appear on the card imm
   const row = card(app, 'acme');
   await expect(row).not.toContainText('Gemini 2.5 Pro');
   await row.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(row.locator('.prv-row')).toContainText('Signed in', { timeout: 15_000 });
+  await expect(row.locator('[data-detail-section="sign-in"] .psplit-sec-hd')).toContainText('Signed in', { timeout: 15_000 });
   await expect(row).toContainText('Gemini 2.5 Pro', { timeout: 15_000 });
   await expect(row).toContainText('Gemini 2.5 Flash');
 });

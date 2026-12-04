@@ -43,7 +43,8 @@ test('missing_chip_grey: a CLI that is not installed has a grey chip, not the am
   await openWindow(app);
   await openSettings(app);
   await page(app, 'Providers');
-  const chip = app.locator('#s-accounts [data-row="codex"] .pchip', { hasText: 'Not installed' });
+  await app.locator('#s-accounts [role="listbox"] [role="option"][data-row="codex"]').click();
+  const chip = app.locator('#s-accounts .acct-agent[data-agent="codex"] .psplit-dpill .pchip', { hasText: 'Not installed' });
   await expect(chip).toBeVisible();
   await expect(chip).not.toHaveClass(/warn/);
 });

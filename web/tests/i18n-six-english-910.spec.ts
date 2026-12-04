@@ -138,7 +138,7 @@ for (const lang of LANGS) {
     expect(ids.length).toBeGreaterThanOrEqual(14);
     for (const id of ids) {
       await goPage(nav.page(), id);
-      if (id === 'providers') await expect(app.locator('.settings .sbody .prv-row').first()).toBeVisible();
+      if (id === 'providers') await expect(app.locator('.settings .sbody .psplit-dhead').first()).toBeVisible();
       if (id === 'usage') await expect(app.locator('#s-usage .lim').first()).toBeVisible();
       if (id === 'git') await expect(app.locator('.settings .sbody .prov[data-provider="git"] .chip')).toBeVisible();
       await expect(app.locator('.settings .sbody [aria-busy="true"]')).toHaveCount(0);

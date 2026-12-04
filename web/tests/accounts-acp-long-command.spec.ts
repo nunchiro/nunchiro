@@ -3,6 +3,7 @@
 // Real core, fake agent only.
 import fs from 'node:fs';
 import { agentsToml, fakeAcp, ownerOk, tomlEntry } from './acp-fakes';
+import { openRow } from './accounts-rows';
 import { expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
@@ -18,18 +19,21 @@ for (const width of [1000, 1440]) {
     await openWindow(app);
     await openSettings(app);
     await goPage(app, 'Providers');
-    const head = app.locator('#s-accounts .acct-agent[data-agent="acme"] .prv-hd');
-    await expect(head.locator('.prv-chips')).toContainText('Approved', { timeout: 15_000 });
-    const line = head.locator('.prv-meta code');
+    await openRow(app, 'acme');
+    const detail = app.locator('#s-accounts .acct-agent[data-agent="acme"]');
+    await expect(detail.locator('.psplit-dpill')).toContainText('Ready', { timeout: 15_000 });
+    const line = detail.locator('[data-detail-section="command"] .psplit-cmd');
     const text = await line.evaluate((e) => {
-      // The drawn text, not the box: a text overflowing visibly is what covered the chips.
+      // The drawn text, not the box: a text overflowing visibly is what covered sibling controls.
       const r = e.getBoundingClientRect();
       const drawn = getComputedStyle(e).overflowX === 'visible' ? r.left + e.scrollWidth : r.right;
       return { left: r.left, right: drawn, top: r.top, bottom: r.bottom };
     });
-    const chips = await head.locator('.prv-chips .pchip').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })));
-    expect(chips.length).toBeGreaterThan(0);
-    for (const c of chips) expect(text.right <= c.left || text.bottom <= c.top || text.top >= c.bottom, `command ${JSON.stringify(text)} vs chip ${JSON.stringify(c)}`).toBe(true);
+    const siblings = await detail
+      .locator('.psplit-dpill .pchip, [data-detail-section="command"] .prv-end button')
+      .evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom })));
+    expect(siblings.length).toBeGreaterThan(0);
+    for (const c of siblings) expect(text.right <= c.left || text.bottom <= c.top || text.top >= c.bottom, `command ${JSON.stringify(text)} vs sibling ${JSON.stringify(c)}`).toBe(true);
     expect(await line.evaluate((e) => getComputedStyle(e).textOverflow)).toBe('ellipsis');
     // The whole command stays readable in the title.
     await expect(line).toHaveAttribute('title', (await line.textContent())!);

@@ -188,6 +188,7 @@ export function ProviderSplit(p: SplitProps) {
   const [updatingTool, setUpdatingTool] = useState('');
   const [updateErr, setUpdateErr] = useState<unknown>('');
   const optionRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const splitRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
 
@@ -235,9 +236,9 @@ export function ProviderSplit(p: SplitProps) {
   const cliItems: ListItem[] = AGENTS.map(([agent, name]) => {
     const mine = (drawn ?? []).filter((a) => a.agent === agent);
     const found = terminal?.find((x) => x.agent === agent);
-    const states = mine.map((a) => shownSigned(sessions, a));
+    const own = mine.find((a) => a.default) ?? checks[agent]?.account ?? undefined;
+    const states = mine.length ? mine.map((a) => shownSigned(sessions, a)) : own ? [shownSigned(sessions, own)] : [];
     const ended = mine.find((a) => loginEnded.has(accountKey(a)) && shownSigned(sessions, a) !== 'yes');
-    const own = mine.find((a) => a.default);
     const missing = !!found && !found.found;
     const isOff = agentsOff.includes(agent);
     const unknown = !missing && !ended && own?.signed_in === 'unknown' && !states.includes('yes');
@@ -264,9 +265,11 @@ export function ProviderSplit(p: SplitProps) {
       statusText = countText ? `${t('settings.accounts.signedIn')} · ${countText}` : t('settings.accounts.signedIn');
     } else if (states.length && states.every((s) => s === 'no')) {
       statusText = t('providersPage.signInNeeded');
-    } else if (own?.signed_in === 'unknown' && checking(agent)) {
+    } else if ((!own || own.signed_in === 'unknown') && checking(agent)) {
       statusText = t('agents.page.checking');
-    } else if (own?.signed_in === 'unknown' && !checked(agent)) {
+    } else if (!own) {
+      statusText = '';
+    } else if (own.signed_in === 'unknown' && !checked(agent)) {
       statusText = t('providers.unchecked');
     } else {
       statusText = t('providers.couldNotCheck');
@@ -338,12 +341,14 @@ export function ProviderSplit(p: SplitProps) {
     else if (e.key === 'End') next = n - 1;
     else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      choose(allItems[activeIdx].id, true);
-      requestAnimationFrame(() => {
-        const back = backRef.current;
-        if (back && back.offsetParent !== null) back.focus();
-        else detailRef.current?.focus();
-      });
+      if ((splitRef.current?.clientWidth ?? Infinity) <= 700) {
+        choose(allItems[activeIdx].id, true);
+        requestAnimationFrame(() => {
+          const back = backRef.current;
+          if (back && back.offsetParent !== null) back.focus();
+          else detailRef.current?.focus();
+        });
+      }
       return;
     } else return;
     e.preventDefault();
@@ -415,9 +420,9 @@ export function ProviderSplit(p: SplitProps) {
   const renderCliDetail = (agent: AccountAgent, name: string) => {
     const mine = (drawn ?? []).filter((a) => a.agent === agent);
     const found = terminal?.find((x) => x.agent === agent);
-    const states = mine.map((a) => shownSigned(sessions, a));
+    const own = mine.find((a) => a.default) ?? checks[agent]?.account ?? undefined;
+    const states = mine.length ? mine.map((a) => shownSigned(sessions, a)) : own ? [shownSigned(sessions, own)] : [];
     const ended = mine.find((a) => loginEnded.has(accountKey(a)) && shownSigned(sessions, a) !== 'yes');
-    const own = mine.find((a) => a.default);
     const missing = !!found && !found.found;
     const isOff = agentsOff.includes(agent);
     const unknown = !missing && !ended && own?.signed_in === 'unknown' && !states.includes('yes');
@@ -444,10 +449,10 @@ export function ProviderSplit(p: SplitProps) {
       <Chip word={t('providersManage.off')} tone="off" />
     ) : isUpdating ? (
       <Chip word={t('providerUpdate.updating')} tone="run" />
-    ) : checking(agent) && own?.signed_in === 'unknown' ? (
-      <Chip word={t('agents.page.checking')} tone="run" />
     ) : missing ? (
       <Chip word={t('agents.page.stMissing')} />
+    ) : checking(agent) && (!own || own.signed_in === 'unknown') ? (
+      <Chip word={t('agents.page.checking')} tone="run" />
     ) : ended ? (
       <Chip word={t('providers.accountFailed', { label: accountName(t, ended) })} tone="bad" />
     ) : failedCheck ? (
@@ -456,8 +461,8 @@ export function ProviderSplit(p: SplitProps) {
       <Chip word={t('settings.accounts.signedIn')} />
     ) : states.length && states.every((s) => s === 'no') ? (
       <Chip word={t('providersPage.signInNeeded')} />
-    ) : (
-      <Chip word={t(own?.signed_in === 'unknown' && !checked(agent) ? 'providers.unchecked' : 'providers.couldNotCheck')} />
+    ) : !own ? null : (
+      <Chip word={t(own.signed_in === 'unknown' && !checked(agent) ? 'providers.unchecked' : 'providers.couldNotCheck')} />
     );
 
     const signInNode = renderSignIn(agent, name);
@@ -483,7 +488,7 @@ export function ProviderSplit(p: SplitProps) {
             <button
               type="button"
               className="btn prv-ghost"
-              aria-label={t('settings.accounts.checkOwn', { name, label: own ? accountName(t, own) : t('usage.own') })}
+              aria-label={`${t('providers.check')} ${name}`}
               disabled={checking(agent)}
               aria-busy={checking(agent)}
               onClick={() => void check(agent)}
@@ -672,7 +677,13 @@ export function ProviderSplit(p: SplitProps) {
                 {t('providers.install')}
               </button>
             )}
-            <button type="button" className="btn prv-ghost" disabled={rechecking} onClick={() => void p.onRecheckRows()}>
+            <button
+              type="button"
+              className="btn prv-ghost"
+              aria-label={`${t('providers.check')} ${r.label}`}
+              disabled={rechecking}
+              onClick={() => void p.onRecheckRows()}
+            >
               {t('providers.check')}
             </button>
           </span>
@@ -811,10 +822,17 @@ export function ProviderSplit(p: SplitProps) {
         </span>
       </div>
 
-      <div className="scard prv-card psplit-wrap">
+      <div className="scard prv-card psplit-wrap" ref={splitRef}>
         <div className="psplit" data-narrow-detail={narrowDetail ? '' : undefined}>
-          <div className="psplit-list" role="listbox" aria-label={t('providersPage.agents')} onKeyDown={onListKeyDown}>
-            {allItems.map((item, i) => {
+          {!accounts || !listed ? (
+            <div className="psplit-list">
+              <p className="psplit-loading" role="status">
+                {t('agents.page.checking')}
+              </p>
+            </div>
+          ) : (
+            <div className="psplit-list" role="listbox" aria-label={t('providersPage.agents')} onKeyDown={onListKeyDown}>
+              {allItems.map((item, i) => {
               const isSelected = item.id === activeId;
               const isDefault = !!item.defaultKey && defaultAgent === item.defaultKey;
               if (item.isAdd) {
@@ -869,7 +887,8 @@ export function ProviderSplit(p: SplitProps) {
                 </div>
               );
             })}
-          </div>
+            </div>
+          )}
 
           <div className="psplit-detail" ref={detailRef} tabIndex={-1}>
             <div className="psplit-backbar">

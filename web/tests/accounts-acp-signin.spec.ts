@@ -71,15 +71,16 @@ test('acp_signin_methods: one reported method shows no choice', async ({ app, co
 test('acp_signin_actions: copy the link, then cancel returns the row to signed out', async ({ app, core }) => {
   const state = agent(core, ['methods:agent', 'link:https://acme.example/login?x=1', 'hold']);
   const row = await open(app);
+  const signInHead = row.locator('[data-detail-section="sign-in"] .psplit-sec-hd');
   await row.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(row.locator('.prv-row')).toContainText('Signing in');
+  await expect(signInHead).toContainText('Signing in');
   await expect(row.locator('[data-field="acp-note"]')).toBeVisible();
   await row.getByRole('button', { name: 'Copy link' }).click();
   await expect.poll(() => clip(app)).toEqual(['https://acme.example/login?x=1']);
   await row.getByRole('button', { name: 'Cancel' }).click();
   await expect(row.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await expect(row.getByRole('button', { name: 'Copy link' })).toHaveCount(0);
-  await expect(row.locator('.prv-row')).toContainText('Needs sign-in');
+  await expect(signInHead).toContainText('Needs sign-in');
   expect(fs.existsSync(state)).toBe(false);
 });
 
@@ -95,7 +96,7 @@ test('acp_signin_actions: sign-out only where the agent advertises it', async ({
   const state = agent(core, ['methods:agent', 'logout']);
   fs.writeFileSync(state, '');
   const row = await open(app);
-  await expect(row.locator('.prv-row')).toContainText('Signed in');
+  await expect(row.locator('[data-detail-section="sign-in"] .psplit-sec-hd')).toContainText('Signed in');
   await row.getByRole('button', { name: 'Sign out' }).click();
   await expect(row.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   expect(fs.existsSync(state)).toBe(false);
@@ -104,7 +105,7 @@ test('acp_signin_actions: sign-out only where the agent advertises it', async ({
 test('acp_signin_actions: no sign-out for an agent that does not advertise it', async ({ app, core }) => {
   fs.writeFileSync(agent(core, ['methods:agent']), '');
   const row = await open(app);
-  await expect(row.locator('.prv-row')).toContainText('Signed in');
+  await expect(row.locator('[data-detail-section="sign-in"] .psplit-sec-hd')).toContainText('Signed in');
   await expect(row.locator('[data-field="acp-login"]')).toBeVisible();
   await expect(row.getByRole('button', { name: 'Sign out' })).toHaveCount(0);
 });
@@ -113,14 +114,15 @@ test('acp_signin_methods: an agent that reports no method shows no sign-in', asy
   const state = agent(core, []);
   fs.writeFileSync(state, '');
   const row = await open(app);
-  await expect(row.locator('.prv-row')).toContainText('Signed in');
+  const signInHead = row.locator('[data-detail-section="sign-in"] .psplit-sec-hd');
+  await expect(signInHead).toContainText('Signed in');
   await expect(row.locator('[data-field="acp-login"]')).toHaveCount(0);
-  // Signed out, and the row reads it again on opening: the chip going back to Approved is that read arriving.
+  // Signed out, and the pane reads it again on reopening: the chip going back to Ready without Signed in is that read arriving.
   fs.rmSync(state);
-  await row.locator('.prv-row .prv-chv').click();
+  await openRow(app, 'Claude');
   await openRow(app, 'acme');
-  await expect(row.locator('.prv-row')).not.toContainText('Signed in');
-  await expect(row.locator('.prv-row')).toContainText('Approved');
+  await expect(signInHead).not.toContainText('Signed in');
+  await expect(row.locator('.psplit-dhead')).toContainText('Ready');
   await expect(row.locator('[data-field="acp-login"]')).toHaveCount(0);
   await expect(row.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
 });
@@ -142,7 +144,7 @@ test('acp_signin_methods: the row refreshes by itself when the terminal login ta
   await row.getByText('Terminal', { exact: true }).click();
   await row.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect.poll(() => fs.existsSync(state), { timeout: 15_000 }).toBe(true);
-  await expect(row.locator('.prv-row')).toContainText('Signed in', { timeout: 15_000 });
+  await expect(row.locator('[data-detail-section="sign-in"] .psplit-sec-hd')).toContainText('Signed in', { timeout: 15_000 });
   await expect(row.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
 });
 
@@ -155,7 +157,7 @@ test('acp_signin_actions: a reloaded window finds the running sign-in and can ca
   row = await toRow(app);
   await expect(row.getByRole('button', { name: 'Copy link' })).toBeVisible();
   await expect(row.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
-  await expect(row.locator('.prv-row')).toContainText('Signing in');
+  await expect(row.locator('[data-detail-section="sign-in"] .psplit-sec-hd')).toContainText('Signing in');
   await row.getByRole('button', { name: 'Cancel' }).click();
   await expect(row.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
 });
@@ -166,5 +168,5 @@ test('acp_signin_actions: a check that fails after the sign-in keeps the row and
   await row.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(row.getByRole('alert')).toContainText('Could not read', { timeout: 15_000 });
   await expect(row.locator('[data-field="acp-login"]')).toBeVisible();
-  await expect(row.locator('.prv-row')).toContainText('Signed in');
+  await expect(row.locator('[data-detail-section="sign-in"] .psplit-sec-hd')).toContainText('Signed in');
 });

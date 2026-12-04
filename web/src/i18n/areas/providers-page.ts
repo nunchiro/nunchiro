@@ -1,4 +1,4 @@
-// Ticket 391: the strings the Providers page (Settings > Providers, final.html scene a) added over the Accounts page's.
+// Ticket 391 & PR 1A Commit 6: strings for Settings > Providers (New sessions + Agents split card).
 declare module '../index' {
   interface AreaKeys {
     'providersPage.forAll': true;
@@ -14,6 +14,26 @@ declare module '../index' {
     'providersPage.argsChip': true;
     'providersPage.argsChipAria': true;
     'providersPage.n': true;
+    'providersPage.newSessions': true;
+    'providersPage.agents': true;
+    'providersPage.addAgent': true;
+    'providersPage.catalogue': true;
+    'providersPage.searchCatalogue': true;
+    'providersPage.customCommand': true;
+    'providersPage.lastUsedDesc': true;
+    'providersPage.startsWith': true;
+    'providersPage.version': true;
+    'providersPage.upToDate': true;
+    'providersPage.updateAvailable': true;
+    'providersPage.update': true;
+    'providersPage.limitResets': true;
+    'providersPage.signIn': true;
+    'providersPage.try': true;
+    'providersPage.setDefault': true;
+    'providersPage.ready': true;
+    'providersPage.signInNeeded': true;
+    'providersPage.removeAgent': true;
+    'providersPage.noMatches': true;
   }
 }
 
@@ -31,6 +51,26 @@ export const en = {
   'providersPage.argsChip': 'Arguments set: hooks off',
   'providersPage.argsChipAria': '{name} runs with arguments, so Nunchiro’s hooks are off. Open the hook switch',
   'providersPage.n': '{n}',
+  'providersPage.newSessions': 'New sessions',
+  'providersPage.agents': 'Agents',
+  'providersPage.addAgent': 'Add agent',
+  'providersPage.catalogue': 'Agent catalogue',
+  'providersPage.searchCatalogue': 'Search agents',
+  'providersPage.customCommand': 'Custom command…',
+  'providersPage.lastUsedDesc': 'A new session starts with the agent you used last.',
+  'providersPage.startsWith': 'A new session starts with {value}.',
+  'providersPage.version': 'Version',
+  'providersPage.upToDate': 'Up to date',
+  'providersPage.updateAvailable': 'Update available · {version}',
+  'providersPage.update': 'Update',
+  'providersPage.limitResets': 'Limit resets',
+  'providersPage.signIn': 'Sign in',
+  'providersPage.try': 'Try',
+  'providersPage.setDefault': 'Set as default',
+  'providersPage.ready': 'Ready',
+  'providersPage.signInNeeded': 'Sign-in needed',
+  'providersPage.removeAgent': 'Remove agent',
+  'providersPage.noMatches': 'No agents match.',
 };
 export const ko = {
   'providersPage.forAll': '모든 에이전트 공통',
@@ -46,6 +86,26 @@ export const ko = {
   'providersPage.argsChip': '인수 있음: 훅 꺼짐',
   'providersPage.argsChipAria': '{name}에 인수가 있어 Nunchiro 훅이 꺼져 있습니다. 훅 스위치 열기',
   'providersPage.n': '{n}개',
+  'providersPage.newSessions': '새 세션',
+  'providersPage.agents': '에이전트',
+  'providersPage.addAgent': '에이전트 추가',
+  'providersPage.catalogue': '에이전트 목록',
+  'providersPage.searchCatalogue': '에이전트 검색',
+  'providersPage.customCommand': '직접 명령 입력…',
+  'providersPage.lastUsedDesc': '새 세션은 마지막으로 사용한 에이전트로 시작합니다.',
+  'providersPage.startsWith': '새 세션은 {value}로 시작합니다.',
+  'providersPage.version': '버전',
+  'providersPage.upToDate': '최신 버전',
+  'providersPage.updateAvailable': '업데이트 가능 · {version}',
+  'providersPage.update': '업데이트',
+  'providersPage.limitResets': '한도 초기화',
+  'providersPage.signIn': '로그인',
+  'providersPage.try': '시험 실행',
+  'providersPage.setDefault': '기본값으로 설정',
+  'providersPage.ready': '준비됨',
+  'providersPage.signInNeeded': '로그인 필요',
+  'providersPage.removeAgent': '에이전트 제거',
+  'providersPage.noMatches': '일치하는 에이전트가 없습니다.',
 };
 export const ja = {
   'providersPage.forAll': 'すべてのエージェント共通',
@@ -61,6 +121,26 @@ export const ja = {
   'providersPage.argsChip': '引数あり：フックはオフ',
   'providersPage.argsChipAria': '{name} は引数付きで実行されるため Nunchiro のフックはオフです。フックのスイッチを開く',
   'providersPage.n': '{n} 件',
+  'providersPage.newSessions': '新規セッション',
+  'providersPage.agents': 'エージェント',
+  'providersPage.addAgent': 'エージェントを追加',
+  'providersPage.catalogue': 'エージェント一覧',
+  'providersPage.searchCatalogue': 'エージェントを検索',
+  'providersPage.customCommand': 'カスタムコマンド…',
+  'providersPage.lastUsedDesc': '新規セッションは最後に使ったエージェントで始まります。',
+  'providersPage.startsWith': '新規セッションは {value} で始まります。',
+  'providersPage.version': 'バージョン',
+  'providersPage.upToDate': '最新',
+  'providersPage.updateAvailable': '更新あり · {version}',
+  'providersPage.update': '更新',
+  'providersPage.limitResets': '上限リセット',
+  'providersPage.signIn': 'ログイン',
+  'providersPage.try': '試す',
+  'providersPage.setDefault': 'デフォルトに設定',
+  'providersPage.ready': '準備完了',
+  'providersPage.signInNeeded': 'ログインが必要',
+  'providersPage.removeAgent': 'エージェントを削除',
+  'providersPage.noMatches': '一致するエージェントがありません。',
 };
 export const zhHans = {
   'providersPage.forAll': '所有代理通用',
@@ -76,6 +156,26 @@ export const zhHans = {
   'providersPage.argsChip': '有参数：钩子已关闭',
   'providersPage.argsChipAria': '{name} 带参数运行，因此 Nunchiro 钩子已关闭。打开钩子开关',
   'providersPage.n': '{n} 个',
+  'providersPage.newSessions': '新会话',
+  'providersPage.agents': '代理',
+  'providersPage.addAgent': '添加代理',
+  'providersPage.catalogue': '代理目录',
+  'providersPage.searchCatalogue': '搜索代理',
+  'providersPage.customCommand': '自定义命令…',
+  'providersPage.lastUsedDesc': '新会话将使用上次的代理启动。',
+  'providersPage.startsWith': '新会话将使用 {value} 启动。',
+  'providersPage.version': '版本',
+  'providersPage.upToDate': '已是最新',
+  'providersPage.updateAvailable': '有可用更新 · {version}',
+  'providersPage.update': '更新',
+  'providersPage.limitResets': '限额重置',
+  'providersPage.signIn': '登录',
+  'providersPage.try': '试用',
+  'providersPage.setDefault': '设为默认',
+  'providersPage.ready': '就绪',
+  'providersPage.signInNeeded': '需要登录',
+  'providersPage.removeAgent': '移除代理',
+  'providersPage.noMatches': '没有匹配的代理。',
 };
 export const zhHant = {
   'providersPage.forAll': '所有代理通用',
@@ -91,6 +191,26 @@ export const zhHant = {
   'providersPage.argsChip': '有引數：掛鉤已關閉',
   'providersPage.argsChipAria': '{name} 帶引數執行，因此 Nunchiro 掛鉤已關閉。前往掛鉤開關',
   'providersPage.n': '{n} 個',
+  'providersPage.newSessions': '新增工作階段',
+  'providersPage.agents': '代理',
+  'providersPage.addAgent': '新增代理',
+  'providersPage.catalogue': '代理目錄',
+  'providersPage.searchCatalogue': '搜尋代理',
+  'providersPage.customCommand': '自訂指令…',
+  'providersPage.lastUsedDesc': '新工作階段會使用上次的代理啟動。',
+  'providersPage.startsWith': '新工作階段會使用 {value} 啟動。',
+  'providersPage.version': '版本',
+  'providersPage.upToDate': '已是最新',
+  'providersPage.updateAvailable': '有可用更新 · {version}',
+  'providersPage.update': '更新',
+  'providersPage.limitResets': '限額重設',
+  'providersPage.signIn': '登入',
+  'providersPage.try': '試用',
+  'providersPage.setDefault': '設為預設',
+  'providersPage.ready': '就緒',
+  'providersPage.signInNeeded': '需要登入',
+  'providersPage.removeAgent': '移除代理',
+  'providersPage.noMatches': '沒有相符的代理。',
 };
 export const es = {
   'providersPage.forAll': 'Para todos los agentes',
@@ -106,6 +226,26 @@ export const es = {
   'providersPage.argsChip': 'Con argumentos: hooks desactivados',
   'providersPage.argsChipAria': '{name} se ejecuta con argumentos, así que los hooks de Nunchiro están desactivados. Abrir el interruptor de hooks',
   'providersPage.n': '{n}',
+  'providersPage.newSessions': 'Nuevas sesiones',
+  'providersPage.agents': 'Agentes',
+  'providersPage.addAgent': 'Añadir agente',
+  'providersPage.catalogue': 'Catálogo de agentes',
+  'providersPage.searchCatalogue': 'Buscar agentes',
+  'providersPage.customCommand': 'Comando personalizado…',
+  'providersPage.lastUsedDesc': 'Una nueva sesión empieza con el último agente que usaste.',
+  'providersPage.startsWith': 'Una nueva sesión empieza con {value}.',
+  'providersPage.version': 'Versión',
+  'providersPage.upToDate': 'Al día',
+  'providersPage.updateAvailable': 'Actualización disponible · {version}',
+  'providersPage.update': 'Actualizar',
+  'providersPage.limitResets': 'Reinicio de límites',
+  'providersPage.signIn': 'Iniciar sesión',
+  'providersPage.try': 'Probar',
+  'providersPage.setDefault': 'Usar como predeterminado',
+  'providersPage.ready': 'Listo',
+  'providersPage.signInNeeded': 'Inicio de sesión necesario',
+  'providersPage.removeAgent': 'Quitar agente',
+  'providersPage.noMatches': 'Ningún agente coincide.',
 };
 export const fr = {
   'providersPage.forAll': 'Pour tous les agents',
@@ -121,6 +261,26 @@ export const fr = {
   'providersPage.argsChip': 'Arguments définis : hooks désactivés',
   'providersPage.argsChipAria': '{name} s’exécute avec des arguments, donc les hooks de Nunchiro sont désactivés. Ouvrir l’interrupteur des hooks',
   'providersPage.n': '{n}',
+  'providersPage.newSessions': 'Nouvelles sessions',
+  'providersPage.agents': 'Agents',
+  'providersPage.addAgent': 'Ajouter un agent',
+  'providersPage.catalogue': 'Catalogue d’agents',
+  'providersPage.searchCatalogue': 'Rechercher des agents',
+  'providersPage.customCommand': 'Commande personnalisée…',
+  'providersPage.lastUsedDesc': 'Une nouvelle session démarre avec le dernier agent utilisé.',
+  'providersPage.startsWith': 'Une nouvelle session démarre avec {value}.',
+  'providersPage.version': 'Version',
+  'providersPage.upToDate': 'À jour',
+  'providersPage.updateAvailable': 'Mise à jour disponible · {version}',
+  'providersPage.update': 'Mettre à jour',
+  'providersPage.limitResets': 'Réinitialisation des limites',
+  'providersPage.signIn': 'Connexion',
+  'providersPage.try': 'Essayer',
+  'providersPage.setDefault': 'Définir par défaut',
+  'providersPage.ready': 'Prêt',
+  'providersPage.signInNeeded': 'Connexion requise',
+  'providersPage.removeAgent': 'Retirer l’agent',
+  'providersPage.noMatches': 'Aucun agent ne correspond.',
 };
 export const pt = {
   'providersPage.forAll': 'Para todos os agentes',
@@ -136,4 +296,24 @@ export const pt = {
   'providersPage.argsChip': 'Com argumentos: hooks desativados',
   'providersPage.argsChipAria': '{name} roda com argumentos, então os hooks do Nunchiro estão desativados. Abrir o interruptor de hooks',
   'providersPage.n': '{n}',
+  'providersPage.newSessions': 'Novas sessões',
+  'providersPage.agents': 'Agentes',
+  'providersPage.addAgent': 'Adicionar agente',
+  'providersPage.catalogue': 'Catálogo de agentes',
+  'providersPage.searchCatalogue': 'Buscar agentes',
+  'providersPage.customCommand': 'Comando personalizado…',
+  'providersPage.lastUsedDesc': 'Uma nova sessão começa com o último agente usado.',
+  'providersPage.startsWith': 'Uma nova sessão começa com {value}.',
+  'providersPage.version': 'Versão',
+  'providersPage.upToDate': 'Atualizado',
+  'providersPage.updateAvailable': 'Atualização disponível · {version}',
+  'providersPage.update': 'Atualizar',
+  'providersPage.limitResets': 'Reinício de limites',
+  'providersPage.signIn': 'Entrar',
+  'providersPage.try': 'Testar',
+  'providersPage.setDefault': 'Definir como padrão',
+  'providersPage.ready': 'Pronto',
+  'providersPage.signInNeeded': 'Login necessário',
+  'providersPage.removeAgent': 'Remover agente',
+  'providersPage.noMatches': 'Nenhum agente encontrado.',
 };

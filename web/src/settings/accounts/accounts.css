@@ -102,8 +102,8 @@
   background: currentColor;
 }
 .acct-signed[data-signed='yes'] {
-  background: color-mix(in srgb, var(--ok) 10%, transparent);
-  color: color-mix(in srgb, var(--ok) 75%, var(--text));
+  background: var(--tint-1);
+  color: var(--muted);
 }
 /* Ticket 1041 (N085, N089): a limit chip is a tint with a thin used-share line along its foot, grey as the status bar's
    block draws it (blue meant working); near a limit the line is the limited light with its glow, then red at 100 %, and
@@ -266,6 +266,11 @@
   font-size: var(--fs-11);
   font-weight: 600;
 }
+.prv-card .prv-mark.lg {
+  width: 28px;
+  height: 28px;
+  font-size: var(--fs-12);
+}
 .mg-key {
   width: 13px;
   height: 13px;
@@ -354,18 +359,29 @@
 .pchip.plain::before {
   display: none;
 }
-/* The chip's tint follows its tone; the words reach 4.5:1 on it (the kit chip's mix, shell.css). */
-.pchip.ok {
-  background: color-mix(in srgb, var(--ok) 10%, transparent);
-  color: color-mix(in srgb, var(--ok) 75%, var(--text));
-}
+/* Section 4.6: four status tones (Neutral, Off, Error, Running); .ok and .warn map to Neutral. */
+.pchip.ok,
 .pchip.warn {
-  background: color-mix(in srgb, var(--warn) 10%, transparent);
-  color: color-mix(in srgb, var(--warn) 75%, var(--text));
+  background: var(--tint-1);
+  color: var(--muted);
+}
+.pchip.off::before {
+  background: transparent;
+  box-shadow: var(--ring-faint);
 }
 .pchip.bad {
-  background: color-mix(in srgb, var(--bad) 10%, transparent);
-  color: color-mix(in srgb, var(--bad) 75%, var(--text)); /* the plain red read 4.2:1 on its own tint */
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  color: var(--error);
+}
+.pchip.bad::before {
+  background: var(--light-bad);
+}
+.pchip.run {
+  background: var(--tint-1);
+  color: var(--muted);
+}
+.pchip.run::before {
+  background: var(--light-run);
 }
 .prv-exp {
   padding: 10px 14px 12px 50px;
@@ -737,8 +753,8 @@
   justify-content: flex-end;
 }
 .pchip.upd-run {
-  background: color-mix(in srgb, var(--light-run) 10%, transparent);
-  color: var(--text); /* the dot is the working light; the word stays ink */
+  background: var(--tint-1);
+  color: var(--muted);
 }
 .pchip.upd-run::before {
   background: var(--light-run);

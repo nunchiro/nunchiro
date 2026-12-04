@@ -1,6 +1,7 @@
-// Phase 3 PR 2: the provider rows' new parts, moved out of AccountsPage.tsx: the add-an-agent row (open by default, closable,
-// with its tile groups, the Custom form and the add steps unchanged), the head's usage line and the "Use as default" button.
-import type { RefObject } from 'react';
+// Phase 3 PR 2 & PR 1A Commit 6 (§4.10): provider row helpers and the single-column searchable Agent catalogue
+// displayed in the Providers split detail pane when "+ Add agent" is selected.
+import { useState } from 'react';
+import { PLAIN } from '../../plainText';
 import { type Account, type AccountUsage, type AcpRow, type CoreClient } from '../../api';
 import type { Key } from '../../i18n';
 import { Icon } from '../../icons/Icon';
@@ -8,8 +9,7 @@ import { openExternal } from '../../sandbox/link';
 import { DEFAULT_AGENT } from '../onboarding/state';
 import { useFeatureSetting } from '../useFeatureSetting';
 import { AcpSteps, costWord } from './steps';
-import { TileSlot } from './failed';
-import { AGENT_TILES, Chevron, KEY_TILES, Mark, ProviderForm, UNCONFIRMED } from './providers';
+import { AGENT_TILES, KEY_TILES, Mark, ProviderForm, UNCONFIRMED } from './providers';
 import { limitUsed, pillTone, usedBar } from './sections';
 import { Block } from './head';
 
@@ -20,12 +20,6 @@ const CHECK_MARK = (
     <path d="M3 8.5l3.2 3.2L13 4.8" />
   </svg>
 );
-const EXT_MARK = (
-  <svg className="tl-ext" viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M9.5 2.5h4v4M13.5 2.5L8 8M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3" />
-  </svg>
-);
-
 
 /** The tile whose form is showing: a known row, a name from UNCONFIRMED, or 'custom' for the Custom form. `steps`: a listed
  *  agent's four add steps (steps.tsx); its Change, and every other tile, is the form. */
@@ -38,8 +32,16 @@ export function UsageLine({ t, account, usage }: { t: T; account?: Account; usag
   if (!row?.session && !row?.weekly) return null;
   return (
     <div className="pk3-usage" data-usage={account!.agent}>
-      {row.session && <span className="acct-chip lim" data-tone={pillTone(row.session)} style={usedBar(row.session)}>{t('usage.v4.session')} · {limitUsed(t, row.session)}</span>}
-      {row.weekly && <span className="acct-chip lim" data-tone={pillTone(row.weekly)} style={usedBar(row.weekly)}>{t('usage.v4.weekly')} · {limitUsed(t, row.weekly)}</span>}
+      {row.session && (
+        <span className="acct-chip lim" data-tone={pillTone(row.session)} style={usedBar(row.session)}>
+          {t('usage.v4.session')} · {limitUsed(t, row.session)}
+        </span>
+      )}
+      {row.weekly && (
+        <span className="acct-chip lim" data-tone={pillTone(row.weekly)} style={usedBar(row.weekly)}>
+          {t('usage.v4.weekly')} · {limitUsed(t, row.weekly)}
+        </span>
+      )}
     </div>
   );
 }
@@ -55,113 +57,171 @@ export function UseAsDefault({ t, id, block }: { t: T; id: string; block?: boole
       </button>
     </div>
   );
-  return block ? <Block title={t('agents.new.title')}>{button}</Block> : button; // an ACP row has no other defaults here: the picker holds them
+  return block ? <Block title={t('agents.new.title')}>{button}</Block> : button;
 }
 
-export function AddAgentRow({ t, core, rows, entries, form, setForm, open, setOpen, at, onRecheck, onApproved, onStepsApproved }: {
+/** Single-column searchable Agent catalogue shown in the detail pane when "+ Add agent" is selected (§4.10). */
+export function AddAgentCatalogue({
+  t,
+  core,
+  rows,
+  entries,
+  form,
+  setForm,
+  onRecheck,
+  onApproved,
+  onStepsApproved,
+}: {
   t: T;
   core: CoreClient;
   rows: AcpRow[];
   entries: AcpRow[];
   form: AddForm;
   setForm: (f: AddForm) => void;
-  open: boolean;
-  setOpen: (open: boolean) => void;
-  at: RefObject<HTMLDivElement | null>;
   onRecheck: () => void;
   onApproved: (label: string) => void;
   onStepsApproved: (row: AcpRow) => void;
 }) {
-  const tile = (id: string) => {
-    const unconfirmed = UNCONFIRMED.find((u) => u.name === id);
-    const r = rows.find((x) => x.name === id);
-    const name = r?.label ?? unconfirmed?.label ?? id;
-    const label = <span className="prv-tname" title={name}>{name}</span>;
-    const service = KEY_TILES.includes(id);
-    const on = form?.id === id;
-    const steps = !!r?.setup && r.acp && !service;
-    const pick = () => setForm(on ? null : { row: r ?? null, start: unconfirmed && { name: unconfirmed.name, label: unconfirmed.label }, id, steps });
-    if (r?.state != null)
-      return (
-        <div key={id} className="prv-tile done" data-tile={id}>
-          <Mark name={id} service={service} />
-          {label}
-          <span className="prv-st">{CHECK_MARK}</span>
-        </div>
-      );
-    // Aider and the like run in a terminal: there is no ACP form for them.
-    if (r && !r.acp && r.found_path)
-      return (
-        <div key={id} className="prv-tile" data-tile={id} title={t('providersSteps.terminalOnly')}>
-          <Mark name={id} />
-          {label}
-          <span className="prv-st">{t('providers.terminalOnly')}</span>
-        </div>
-      );
-    const install = !service && (r ? !r.found_path : unconfirmed?.url);
-    const url = r?.install_url ?? unconfirmed?.url;
-    return (
-      <button key={id} type="button" className={`prv-tile go${on ? ' on' : ''}`} data-tile={id} aria-pressed={on} onClick={() => {
-        // A listed agent's steps show its install command; only a tool with no steps sends you to its page.
-        if (steps) return pick();
-        if (install && url) void openExternal(url);
-        if (!r || r.found_path || service) pick();
-      }}>
-        <Mark name={id} service={service} />
-        {label}
-        <span className="prv-st">
-          {steps && r?.setup ? (
-            t(costWord(r.setup.cost))
-          ) : install ? (
-            <>
-              {t('providers.install')}
-              {EXT_MARK}
-            </>
-          ) : !service && r ? (
-            t('providers.installed')
-          ) : (
-            t('providers.setUp') // vc-4 (look 1117): a tile set up by hand (an API key, a tool with no install page) says so
-          )}
-        </span>
-      </button>
-    );
-  };
-  // Look 1117 v10 C-N3: at a 900 pt window three columns cut the names ("Gemini…", "OpenC…") and wrapped "Set up"; a tile
-  // keeps about 200 px, so a narrow page takes fewer columns (at most `n`, the gap is the grid's 8 px).
-  const tiles = (ids: string[], n = ids.length === 4 ? 4 : 3) => (
-    <div className="prv-grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(max(200px, calc((100% - ${n - 1} * var(--sp-8)) / ${n})), 1fr))` }}>
-      {ids.map((id) => <TileSlot key={id} t={t} id={id} row={rows.find((r) => r.name === id)}>{tile(id)}</TileSlot>)}
-    </div>
-  );
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
 
-  return (
-    <div className="prv-sec" ref={at}>
-      <div className="prv-head">
-        <h3>{t('providers.addAgent')}</h3>
-        <span className="prv-pr">
-          {open && (
-            <button type="button" className="btn prv-ghost flush" aria-pressed={form?.id === 'custom'} onClick={() => setForm(form?.id === 'custom' ? null : { row: null, id: 'custom' })}>
-              <Icon name="plus" size={14} />
+  const agentIds = AGENT_TILES.filter((id) => rows.some((r) => r.name === id) || UNCONFIRMED.some((u) => u.name === id));
+  const keyIds = KEY_TILES.filter((id) => rows.some((r) => r.name === id));
+  const allIds = [...agentIds, ...keyIds];
+
+  const items = allIds
+    .map((id) => {
+      const unconfirmed = UNCONFIRMED.find((u) => u.name === id);
+      const r = rows.find((x) => x.name === id);
+      const name = r?.label ?? unconfirmed?.label ?? id;
+      const service = KEY_TILES.includes(id);
+      const steps = !!r?.setup && r.acp && !service;
+      const subtitle = service
+        ? t('providers.groupKeys')
+        : r && !r.acp && r.found_path
+          ? t('providers.terminalOnly')
+          : steps && r?.setup
+            ? t(costWord(r.setup.cost))
+            : r?.found_path
+              ? t('providers.installed')
+              : id;
+      return { id, unconfirmed, r, name, service, steps, subtitle };
+    })
+    .filter((item) => !needle || item.name.toLowerCase().includes(needle) || item.id.toLowerCase().includes(needle) || item.subtitle.toLowerCase().includes(needle));
+
+  if (form) {
+    const formTitle = form.row?.label ?? form.start?.label ?? t('providersPage.customCommand');
+    return (
+      <div className="psplit-cat-form" data-add-body="">
+        <div className="psplit-cat-bar">
+          <button type="button" className="btn prv-ghost psplit-back-inline" onClick={() => setForm(null)}>
+            <span aria-hidden="true">‹</span> {t('providersPage.catalogue')}
+          </button>
+          <span className="psplit-cat-name">{formTitle}</span>
+          {form.steps && form.row && (
+            <button type="button" className="btn prv-ghost psplit-sec-act" onClick={() => setForm({ ...form, steps: false })}>
               {t('providers.custom')}
             </button>
           )}
-          <Chevron open={open} label={t('picker3.addToggle')} onClick={() => setOpen(!open)} />
-        </span>
-      </div>
-      {open && (
-        <div className="scard prv-card" data-add-body="">
-          <div className="prv-pick">
-            <h6>{t('providers.groupAgents')}</h6>
-            {tiles(AGENT_TILES.filter((id) => rows.some((r) => r.name === id) || UNCONFIRMED.some((u) => u.name === id)))}
-          </div>
-          <div className="prv-pick">
-            <h6>{t('providers.groupKeys')}</h6>
-            {tiles(KEY_TILES.filter((id) => rows.some((r) => r.name === id)))}
-          </div>
-          {form?.steps && form.row && <AcpSteps key={form.id} t={t} core={core} row={rows.find((x) => x.name === form.row!.name) ?? form.row} onChange={() => setForm({ ...form, steps: false })} onRecheck={onRecheck} onApproved={() => onStepsApproved(form.row!)} />}
-          {form && !form.steps && <ProviderForm key={form.id} t={t} core={core} row={form.row} start={form.start} taken={entries.map((r) => r.name)} onClose={() => setForm(null)} onApproved={(view) => onApproved(form.row?.label ?? form.start?.label ?? view.name)} />}
         </div>
-      )}
+        {form.steps && form.row ? (
+          <AcpSteps
+            key={form.id}
+            t={t}
+            core={core}
+            row={rows.find((x) => x.name === form.row!.name) ?? form.row}
+            onChange={() => setForm({ ...form, steps: false })}
+            onRecheck={onRecheck}
+            onApproved={() => onStepsApproved(form.row!)}
+          />
+        ) : (
+          <ProviderForm
+            key={form.id}
+            t={t}
+            core={core}
+            row={form.row}
+            start={form.start}
+            taken={entries.map((r) => r.name)}
+            onClose={() => setForm(null)}
+            onApproved={(view) => onApproved(form.row?.label ?? form.start?.label ?? view.name)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="psplit-cat" data-add-body="">
+      <div className="psplit-cat-search">
+        <Icon name="search" size={14} />
+        <input
+          {...PLAIN}
+          className="search"
+          type="search"
+          aria-label={t('providersPage.searchCatalogue')}
+          placeholder={t('providersPage.searchCatalogue')}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </div>
+      <div className="psplit-rows">
+        {items.length === 0 && <p className="psplit-empty">{t('providersPage.noMatches')}</p>}
+        {items.map(({ id, unconfirmed, r, name, service, steps, subtitle }) => {
+          const added = r?.state != null;
+          const terminalOnly = !!r && !r.acp && !!r.found_path;
+          const install = !service && (r ? !r.found_path : !!unconfirmed?.url);
+          const url = r?.install_url ?? unconfirmed?.url;
+          const pick = () => setForm({ row: r ?? null, start: unconfirmed && { name: unconfirmed.name, label: unconfirmed.label }, id, steps });
+          const actionLabel = steps
+            ? t('providers.install')
+            : install
+              ? t('providers.install')
+              : !service && r
+                ? t('providers.setUp')
+                : t('providers.setUp');
+          return (
+            <div key={id} className={`psplit-row psplit-cat-row${added ? ' done' : ''}`} data-tile={id}>
+              <Mark name={id} service={service} />
+              <div className="psplit-cat-meta">
+                <span className="psplit-cat-title" title={name}>
+                  {name}
+                </span>
+                <span className="psplit-cat-sub">{subtitle}</span>
+              </div>
+              <span className="psplit-cat-act">
+                {added ? (
+                  <span className="psplit-cat-done">
+                    {CHECK_MARK}
+                    {t(r.state === 'approved' ? 'providers.approved' : 'providers.needsApproval')}
+                  </span>
+                ) : terminalOnly ? (
+                  <span className="psplit-cat-done">{t('providers.terminalOnly')}</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      if (steps) return pick();
+                      if (install && url) void openExternal(url);
+                      if (!r || r.found_path || service) pick();
+                    }}
+                  >
+                    {actionLabel}
+                  </button>
+                )}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="psplit-cat-foot">
+        <button type="button" className="btn prv-ghost withicon" onClick={() => setForm({ row: null, id: 'custom' })}>
+          <Icon name="plus" size={14} />
+          {t('providersPage.customCommand')}
+        </button>
+      </div>
     </div>
   );
 }

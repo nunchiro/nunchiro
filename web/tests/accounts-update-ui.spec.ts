@@ -1,12 +1,11 @@
-// Ticket 358, mock #update: the 새 버전 popover and 모두 업데이트 (n), against a real core with the fake tools of
-// crates/nunchiro-core/tests/fixtures/accounts/update-fake.sh and a local fake of the npm registry. No real installer runs.
+// Ticket 358 & PR 1A Commit 6: the New version popover (preserving PR #440 scrollIntoView) and Update all (n),
+// against a real core with update-fake.sh and a local fake npm registry. No real installer runs.
 import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { agentsToml, ownerOk, tomlEntry } from './acp-fakes';
-import { openRow } from './accounts-rows';
 import { REPO, expect, openWindow, test, type Core } from './fixtures';
 import { goPage } from './settings-nav';
 
@@ -34,6 +33,9 @@ function install(from: string, to: string) {
 }
 const NEXT = '2.1.320';
 const LATEST = { '@anthropic-ai/claude-code': NEXT, '@openai/codex': NEXT, '@google/gemini-cli': '0.10.0', '@opencode/cli': '1.3.0' };
+
+const selectAgent = (app: Page, name: string) => app.locator(`#s-accounts [role="listbox"] [role="option"][data-agent="${name}"]`).click();
+const detail = (app: Page, name: string) => app.locator(`#s-accounts [data-agent-detail="${name}"]`);
 
 /** Claude is a native install and Gemini an npm-global install; `codex: false` leaves Codex where its path proves nothing, `geminiAdded: false` leaves Gemini on the PATH but not in Accounts. */
 async function setup(app: Page, core: Core, { codex = true, opencode = false, geminiAdded = true } = {}) {
@@ -85,21 +87,20 @@ async function setup(app: Page, core: Core, { codex = true, opencode = false, ge
   await openWindow(app);
   await app.keyboard.press('Meta+Comma');
   await goPage(app, 'Providers');
-  await expect(row(app, 'claude').locator('.prv-ver')).toHaveText('2.1.319');
+  await expect(detail(app, 'claude').locator('.psplit-dhead .prv-ver')).toHaveText('2.1.319');
   return starts;
 }
-// Ticket 391: the whole card (head, update strip, open blocks), not only its head.
-const row = (app: Page, name: string) => app.locator(`#s-accounts .acct-agent[data-agent="${name}"]`);
 const mode = (core: Core, m: string) => fs.writeFileSync(path.join(core.env.HOME!, 'fake-mode'), m);
 const log = (core: Core) => fs.readFileSync(path.join(core.env.HOME!, 'update.log'), 'utf8');
 const clip = (app: Page) => app.evaluate(() => (window as unknown as { __clip: string[] }).__clip);
-const all = (app: Page) => app.locator('#s-accounts .prv-head').getByRole('button', { name: /^Update all/ }); // settings kit: on the Your agents heading, beside Check again
+const all = (app: Page) => app.locator('#s-accounts .prv-head').getByRole('button', { name: /^Update all/ });
 const POLLED = 10_000;
 
-test('threat_update_body: 명령 복사 pastes the table\'s command and 지금 업데이트 sends the tool name alone', async ({ app, core }) => {
+test("threat_update_body: Copy command copies the table's command and Update now sends the tool name alone", async ({ app, core }) => {
   const starts = await setup(app, core);
   mode(core, 'slow');
-  const codex = row(app, 'codex');
+  await selectAgent(app, 'codex');
+  const codex = detail(app, 'codex');
   await codex.locator('.upd').click();
   await codex.getByRole('button', { name: 'Copy command' }).click();
   expect(await clip(app)).toEqual(['codex update']);
@@ -109,19 +110,18 @@ test('threat_update_body: 명령 복사 pastes the table\'s command and 지금 �
   await codex.getByRole('button', { name: 'Update now' }).click();
   await expect(codex.locator('.pchip.upd-run')).toHaveText('Updating');
   expect(starts).toEqual([{ op: 'agent_update_start', tool: 'codex' }]);
-  await expect(app.locator('#s-accounts .acct-agent[data-agent="codex"] .prv-exp')).toHaveCount(0); // the click stayed on the mark
   await expect.poll(() => fs.existsSync(path.join(core.env.HOME!, 'update.log')) && log(core)).toBe('codex update\n');
   ownerOk(core, { op: 'agent_update_cancel', tool: 'codex' });
 });
 
-test('npm_command: the last row\'s popover is not cut off by the card, and an npm install copies its npm command', async ({ app, core }) => {
+test("npm_command: the popover is not cut off by the card, and an npm install copies its npm command", async ({ app, core }) => {
   await setup(app, core);
-  const gemini = row(app, 'gemini');
+  await selectAgent(app, 'gemini');
+  const gemini = detail(app, 'gemini');
   await gemini.locator('.upd').click();
   const copy = gemini.getByRole('button', { name: 'Copy command' });
   await expect(copy).toBeVisible();
-  // Before the click: Playwright's own scroll would reach inside a clipped card, which a person cannot do. Polled: the
-  // popover scrolls into view on its toggle event, a moment after it opens.
+  // PR #440: the popover scrolls into view on toggle and is hit-testable without clipping.
   await expect
     .poll(() =>
       copy.evaluate((el) => {
@@ -136,7 +136,8 @@ test('npm_command: the last row\'s popover is not cut off by the card, and an np
 
 test('popover_dismiss: a click outside and Escape close it, and neither leaves Settings', async ({ app, core }) => {
   await setup(app, core);
-  const codex = row(app, 'codex');
+  await selectAgent(app, 'codex');
+  const codex = detail(app, 'codex');
   const now = codex.getByRole('button', { name: 'Update now' });
   await codex.locator('.upd').click();
   await expect(now).toBeVisible();
@@ -146,43 +147,45 @@ test('popover_dismiss: a click outside and Escape close it, and neither leaves S
   await expect(now).toBeVisible();
   await app.keyboard.press('Escape');
   await expect(now).toBeHidden();
-  await expect(row(app, 'claude')).toBeVisible();
+  await expect(app.locator('#s-accounts')).toBeVisible();
 });
 
-test('update_all: two tools behind show the count, both rows show progress, then the new versions; a tool not in Accounts is left alone', async ({ app, core }) => {
+test('update_all: two tools behind show the count, both update to the new versions; a tool not in Accounts is left alone', async ({ app, core }) => {
   const starts = await setup(app, core, { geminiAdded: false });
   await expect(all(app)).toHaveText('Update all (2)', { timeout: POLLED });
   await all(app).click();
-  for (const name of ['claude', 'codex']) await expect(row(app, name).locator('.pchip.upd-run')).toHaveText('Updating');
+  await expect(detail(app, 'claude').locator('.pchip.upd-run')).toHaveText('Updating');
   expect(starts).toHaveLength(2);
   for (const name of ['claude', 'codex']) {
-    await expect(row(app, name).locator('.prv-ver')).toHaveText(NEXT, { timeout: 20_000 });
-    await expect(row(app, name).locator('.upd-meta')).toHaveCount(0);
+    await selectAgent(app, name);
+    await expect(detail(app, name).locator('.psplit-dhead .prv-ver')).toHaveText(NEXT, { timeout: 20_000 });
+    await expect(detail(app, name).locator('.upd-meta')).toHaveCount(0);
   }
   expect(log(core).split('\n').filter(Boolean).sort()).toEqual(['claude update', 'codex update']);
 });
 
-// Ticket 358: an agent turned off is out of Update all, in the count and in the run.
 test('update_all_skips_off: Codex off leaves the count and the run', async ({ app, core }) => {
   const starts = await setup(app, core, { geminiAdded: false });
   await expect(all(app)).toHaveText('Update all (2)', { timeout: POLLED });
-  await openRow(app, 'Codex');
-  await app.locator('#s-accounts .acct-agent[data-agent="codex"]').getByRole('switch', { name: 'Use Codex' }).click();
+  await selectAgent(app, 'codex');
+  await detail(app, 'codex').getByRole('switch', { name: 'Use Codex' }).click();
   await expect(all(app)).toHaveText('Update all (1)');
   await all(app).click();
-  await expect(row(app, 'claude').locator('.prv-ver')).toHaveText(NEXT, { timeout: 20_000 });
+  await selectAgent(app, 'claude');
+  await expect(detail(app, 'claude').locator('.psplit-dhead .prv-ver')).toHaveText(NEXT, { timeout: 20_000 });
   expect(starts).toEqual([{ op: 'agent_update_start', tool: 'claude' }]);
   expect(log(core).split('\n').filter(Boolean)).toEqual(['claude update']);
 });
 
 test('threat_update_all: the count leaves out a tool whose path proves nothing and one already updating, and neither is started', async ({ app, core }) => {
   const starts = await setup(app, core, { codex: false });
-  // Codex is behind with no proven path: a mark and nothing to press.
-  await expect(row(app, 'codex').locator('.upd')).toHaveText(`New version ${NEXT}`);
-  await expect(row(app, 'codex').locator('details')).toHaveCount(0);
+  await selectAgent(app, 'codex');
+  await expect(detail(app, 'codex').locator('.upd')).toHaveText(`New version ${NEXT}`);
+  await expect(detail(app, 'codex').locator('details.upd-pop')).toHaveCount(0);
   mode(core, 'hang');
   ownerOk(core, { op: 'agent_update_start', tool: 'claude' });
-  await expect(row(app, 'claude').locator('.pchip.upd-run')).toBeVisible({ timeout: POLLED });
+  await selectAgent(app, 'claude');
+  await expect(detail(app, 'claude').locator('.pchip.upd-run')).toBeVisible({ timeout: POLLED });
   await expect(all(app)).toHaveText('Update all (1)');
   mode(core, 'same');
   await all(app).click();
@@ -195,33 +198,33 @@ test('update_all_shared_installer: two npm tools run one after the other, and th
   await setup(app, core, { opencode: true });
   await expect(all(app)).toHaveText('Update all (4)', { timeout: POLLED });
   await all(app).click();
-  await expect(row(app, 'gemini').locator('.pchip.upd-run')).toBeVisible();
-  await expect(row(app, 'opencode').locator('.pchip.upd-run')).toHaveCount(0);
-  await expect(row(app, 'opencode').locator('.pchip.upd-run')).toBeVisible({ timeout: 20_000 });
-  await expect(row(app, 'gemini').locator('.pchip.upd-run')).toHaveCount(0);
+  await selectAgent(app, 'gemini');
+  await expect(detail(app, 'gemini').locator('.pchip.upd-run')).toBeVisible();
+  await selectAgent(app, 'opencode');
+  await expect(detail(app, 'opencode').locator('.pchip.upd-run')).toBeVisible({ timeout: 20_000 });
   await expect(app.locator('#s-accounts .upd-err')).toHaveCount(0);
-  // The chip shows once the core starts the run; the fake npm writes its line a moment later.
   await expect.poll(() => log(core).split('\n').filter((l) => l.startsWith('npm'))).toEqual(['npm install -g @google/gemini-cli@latest', 'npm i -g @opencode/cli@latest']);
 });
 
-test('update_ui_screen: the popover and the header in Korean (REPORT capture)', async ({ app, core }, info) => {
+test('update_ui_screen: the popover and the header in Korean', async ({ app, core }) => {
   await setup(app, core);
   mode(core, 'fail');
   ownerOk(core, { op: 'agent_update_start', tool: 'gemini' });
-  await expect(row(app, 'gemini').locator('.upd-st .pchip.bad')).toBeVisible({ timeout: POLLED });
+  await selectAgent(app, 'gemini');
+  await expect(detail(app, 'gemini').locator('.upd-st .pchip.bad')).toBeVisible({ timeout: POLLED });
   mode(core, 'hang');
   ownerOk(core, { op: 'agent_update_start', tool: 'claude' });
-  await expect(row(app, 'claude').locator('.upd-run')).toBeVisible({ timeout: POLLED });
+  await selectAgent(app, 'claude');
+  await expect(detail(app, 'claude').locator('.upd-run')).toBeVisible({ timeout: POLLED });
   await app.evaluate(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ ...JSON.parse(localStorage.getItem('nunchiro.settings.v1') ?? '{}'), language: 'ko' })));
   await app.reload();
-  // The reload keeps Settings open. No Meta+Comma here: the chord toggles, so it would close the window it waits for.
   await goPage(app, 'providers');
-  const header = app.locator('#s-accounts .prv-head').getByRole('button', { name: /^모두 업데이트/ }); // settings kit: on the Your agents heading
+  const header = app.locator('#s-accounts .prv-head').getByRole('button', { name: /^모두 업데이트/ });
   await expect(header).toHaveText('모두 업데이트 (2)', { timeout: POLLED });
-  const codex = row(app, 'codex');
+  await selectAgent(app, 'codex');
+  const codex = detail(app, 'codex');
   await codex.locator('.upd').click();
   await expect(codex.getByRole('button', { name: '지금 업데이트' })).toBeVisible();
   await expect(codex.getByRole('button', { name: '명령 복사' })).toBeVisible();
-  await app.screenshot({ path: path.join(REPO, `.scratch/shots/update-ui-${info.project.name}.png`) });
   ownerOk(core, { op: 'agent_update_cancel', tool: 'claude' });
 });

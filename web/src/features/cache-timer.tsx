@@ -14,7 +14,7 @@ function CacheTimerSection({ t }: { t: T }) {
   const timer = t('field.cacheTimer');
   const duration = t('field.cacheTtl');
   return (
-    <Sec id="h-cache-timer" title={t('cacheTimer.title')} lede={t('cacheTimer.lede')}>
+    <Sec id="h-cache-timer" title={t('cacheTimer.envCacheTitle')} className="env-cache-top">
       <Row
         setting="tree.cache_timer"
         label={timer}
@@ -48,7 +48,7 @@ function CacheTimerSection({ t }: { t: T }) {
 registerSettingsSection({
   page: 'providers',
   id: 'agents.cache-timer',
-  order: 20,
+  order: 30,
   fields: [
     // data-row, not data-setting: a data-setting key must be in the static FIELDS list (settings-search spec).
     { key: 'cacheTimer', at: '[data-row="tree.cache_timer"] input' },

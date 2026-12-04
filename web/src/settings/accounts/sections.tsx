@@ -2,19 +2,18 @@
 // adds to a section without rewriting AccountsPage. Only controls with a working core operation are here. Claude's and Codex's
 // path and arguments are `command.tsx`; an account's rename is `rename.tsx`.
 import { PLAIN } from '../../plainText';
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { accountName, type Account, type AccountAgent, type AccountUsage, type AcpRow, type CoreClient, type UsageLimit } from '../../api';
 import type { Key } from '../../i18n';
 import { Icon } from '../../icons/Icon';
 import { openSession } from '../../tree';
 import { agentState, type Session } from '../../types';
-import { AGENTS_OFF, cleanCustomModels, CUSTOM_MODELS, legacyChoice, MODEL_NAME, modelChoices, MODELS_OFF, NEW_DEFAULTS, validName, withoutDefaultModel, type AgentChoice, type AgentCli, type CustomModel } from '../agents/newDefaults';
+import { ACP_NEW_DEFAULTS, AGENTS_OFF, cleanCustomModels, CUSTOM_MODELS, legacyChoice, MODEL_NAME, modelChoices, MODELS_OFF, NEW_DEFAULTS, validName, withoutDefaultModel, type AgentChoice, type AgentCli, type CustomModel } from '../agents/newDefaults';
 import { joinWords } from '../agents/words';
 import { Reset, Select, Switch, Why, WhyFix } from '../shell/Row';
 import { currentFeature, useCoreFeature, useFeatureSetting } from '../useFeatureSetting';
-import { Chip, Ln, type T } from './providers';
+import { Ln, type T } from './providers';
 import { RenameRow } from './rename';
-import { Block } from './head';
 import { ErrorLine } from '../../errors';
 
 const SIGNED: Record<Account['signed_in'], Key> = {
@@ -72,48 +71,122 @@ export type AccountActions = {
   /** Ticket 358: refuses (throws) with the core's reason; the row stays open to say it. */
   rename: (a: Account, label: string) => Promise<void>;
   remove: (a: Account) => void;
+  pickDefault?: (a: Account) => void;
   viewUsage: (a: Account) => void;
   addBrowser: (name: string) => Promise<void>;
   /** false: refused; the form stays open with the typed name (Q9 pin-J20-1). A browser sign-in's failure shows in its panel. */
   addTerminal: (name: string) => Promise<boolean>;
 };
 
-/** 계정: the agent's accounts and the new-account row. `picked` is the default for new sessions (ticket 391: chosen in the card's
- *  새 세션 기본값, `DefaultAccountRow`). */
-export function AccountsSection({ t, agent, name, accounts, sessions, usage, picked, checked, checking, rowChecks, signingIn, locked, on }: { t: T; agent: AccountAgent; name: string; accounts: Account[]; sessions: Session[]; usage: AccountUsage[] | null; picked: string; checked: boolean; checking: boolean; rowChecks: boolean; signingIn: boolean; locked: boolean; on: AccountActions }) {
+/** 계정: the agent's accounts and the new-account form inside the Providers split detail pane (§4.10). */
+export function AccountsSection({
+  t,
+  agent,
+  name,
+  accounts,
+  sessions,
+  usage,
+  picked,
+  checked,
+  checking,
+  rowChecks,
+  signingIn,
+  locked,
+  sheets,
+  on,
+}: {
+  t: T;
+  agent: AccountAgent;
+  name: string;
+  accounts: Account[];
+  sessions: Session[];
+  usage: AccountUsage[] | null;
+  picked: string;
+  checked: boolean;
+  checking: boolean;
+  rowChecks: boolean;
+  signingIn: boolean;
+  locked: boolean;
+  sheets?: ReactNode;
+  on: AccountActions;
+}) {
   const [renaming, setRenaming] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [addValue, setAddValue] = useState('');
+  const opener = useRef<HTMLButtonElement>(null);
+  const taken = accounts.filter((x) => !x.default).map((x) => x.label);
+  const suggested = () => {
+    for (let n = taken.length + 2; ; n++) {
+      const s = t('accountAdd.suggested', { n });
+      if (!taken.includes(s)) return s;
+    }
+  };
   return (
-    <>
-      <span className="accts">
+    <div className="psplit-sec" data-detail-section="accounts">
+      <div className="psplit-sec-hd">
+        <h3>{t('providers.accounts')}</h3>
+        {!adding && (
+          <button
+            ref={opener}
+            type="button"
+            className="btn prv-ghost withicon psplit-sec-act"
+            disabled={signingIn}
+            aria-busy={signingIn || undefined}
+            onClick={() => {
+              setAddValue(suggested());
+              setAdding(true);
+            }}
+          >
+            <Icon name="plus" size={14} />
+            {t('accountAdd.open')}
+          </button>
+        )}
+      </div>
+      {sheets}
+      <div className="psplit-rows">
         {accounts.map((a) => {
-          if (a.id === renaming) return <RenameRow key={a.id} t={t} account={a} taken={accounts.filter((x) => !x.default && x.id !== a.id).map((x) => x.label)} onSave={on.rename} onClose={() => setRenaming('')} />;
+          if (a.id === renaming)
+            return (
+              <div key={a.id} className="psplit-row">
+                <RenameRow
+                  t={t}
+                  account={a}
+                  taken={accounts.filter((x) => !x.default && x.id !== a.id).map((x) => x.label)}
+                  onSave={on.rename}
+                  onClose={() => setRenaming('')}
+                />
+              </div>
+            );
           const signed = shownSigned(sessions, a);
           const row = signed === 'no' || (!a.default && signed === 'unknown') ? undefined : usage?.find((u) => u.agent === a.agent && u.id === a.id);
           const shown = accountName(t, a);
           const here = runningOn(sessions, a);
+          const isDefault = a.id === picked;
           const canRemove = !a.default && !a.session_default;
+          const showDefaultTag = isDefault && shown.toLowerCase() !== t('providers.default').toLowerCase();
           return (
-            <div key={a.id} className="acct-card" data-account={a.id} data-agent-name={name}>
+            <div key={a.id} className="psplit-row acct-card" data-account={a.id} data-agent-name={name}>
               <span className="acct-main">
                 <span className="acct-name" title={a.folder}>
                   {shown}
                 </span>
-                {/* Ticket 450: Rename is on the row, next to the name it changes (owner 11-16: the agent's own account too). */}
-                <button type="button" className="acct-pencil" aria-label={t('providersManage.renameAria', { name, label: shown })} data-tip={t('providersManage.rename')} disabled={locked} onClick={() => setRenaming(a.id)}>
-                  <Icon name="pencil" size={12} />
-                </button>
-                {/* Real-app look 2026-11-16: an account whose name is already "Default" needs no chip that says the same word beside it. */}
-                {a.id === picked && shown.toLowerCase() !== t('providers.default').toLowerCase() && <Chip word={t('providers.default')} tone="plain" />}
-                {a.id === picked && (a.fell_back || (!a.default && signed === 'no')) &&<small>{t('providersManage.fellBack')}</small>}
-                {/* The row's chip says it for the agent; per account it is drawn only when it is not signed in. */}
+                {showDefaultTag && <span className="psplit-tag">{t('providers.default')}</span>}
+                <small>{t(here === 1 ? 'providers.count.sessions.one' : 'providers.count.sessions.other', { n: here })}</small>
+                {isDefault && (a.fell_back || (!a.default && signed === 'no')) && <small>{t('providersManage.fellBack')}</small>}
                 <span className={`pchip acct-signed${signed === 'yes' ? ' sr' : ''}`} data-signed={signed}>
                   {t(signedWord(signed, a.default && !checked, a.default && checking))}
                 </span>
-                {here > 0 && <small>{t(here === 1 ? 'providers.count.sessions.one' : 'providers.count.sessions.other', { n: here })}</small>}
                 {signed === 'yes' && a.plan && <small>{t('accountCards.plan', { name: a.plan[0].toUpperCase() + a.plan.slice(1) })}</small>}
-                {row?.session && <span className="acct-chip lim" data-tone={pillTone(row.session)} style={usedBar(row.session)}>{t('usage.v4.session')} · {limitUsed(t, row.session)}</span>}
-                {row?.weekly && <span className="acct-chip lim" data-tone={pillTone(row.weekly)} style={usedBar(row.weekly)}>{t('usage.v4.weekly')} · {limitUsed(t, row.weekly)}</span>}
-                {/* V2-2c: the agent's own limit line, read from a session's screen; never a switch suggestion. */}
+                {row?.session && (
+                  <span className="acct-chip lim" data-tone={pillTone(row.session)} style={usedBar(row.session)}>
+                    {t('usage.v4.session')} · {limitUsed(t, row.session)}
+                  </span>
+                )}
+                {row?.weekly && (
+                  <span className="acct-chip lim" data-tone={pillTone(row.weekly)} style={usedBar(row.weekly)}>
+                    {t('usage.v4.weekly')} · {limitUsed(t, row.weekly)}
+                  </span>
+                )}
                 {row?.limit_resets && <span className="acct-chip">{t('settings.accounts.limit', { when: row.limit_resets })}</span>}
                 {!a.default &&
                   blockers(sessions, a).map((s) => (
@@ -126,7 +199,6 @@ export function AccountsSection({ t, agent, name, accounts, sessions, usage, pic
                 <button type="button" className="acct-link" aria-label={t('settings.accounts.viewUsageAria', { name: `${name} · ${shown}` })} onClick={() => on.viewUsage(a)}>
                   {t('settings.accounts.viewUsage')}
                 </button>
-                {/* The row carries Check while its status is unknown; here only when the row's chip says otherwise. */}
                 {a.default && signed !== 'yes' && !rowChecks && (
                   <button className="btn acct-slot" aria-label={t('settings.accounts.checkOwn', { name, label: shown })} disabled={checking} aria-busy={checking} onClick={on.check}>
                     {t('settings.accounts.check')}
@@ -142,102 +214,132 @@ export function AccountsSection({ t, agent, name, accounts, sessions, usage, pic
                     {t('accountCards.checkAgain')}
                   </button>
                 )}
-                {/* Only what works today; drawn only when it holds something. Sign in or Sign out by state, never both (owner 11-09). */}
-                {(signed !== 'unknown' || canRemove) && (
-                  <details className="acct-more">
-                    <summary aria-label={t('providers.more', { label: shown })}>⋯</summary>
-                    <div className="acct-menu" onClick={(e) => e.currentTarget.closest('details')?.removeAttribute('open')}>
-                      {signed === 'no' && (
-                        <button className="acct-link" aria-label={t('providersManage.signInAria', { name: `${name} · ${shown}` })} disabled={locked} onClick={() => on.signIn(a)}>
-                          {t('settings.accounts.signIn')}
-                        </button>
-                      )}
-                      {signed === 'yes' && (
-                        <button className="acct-link" aria-label={t('accountCards.signOutAria', { name: `${name} · ${shown}` })} disabled={locked} onClick={() => on.signOut(a)}>
-                          {t('accountCards.signOut')}
-                        </button>
-                      )}
-                      {canRemove && signed !== 'unknown' && <div className="acct-menu-sep" role="separator" />}
-                      {canRemove && (
-                        <button className="acct-link acct-danger" aria-label={t('settings.accounts.removeAria', { name, label: a.label })} disabled={locked} onClick={() => on.remove(a)}>
-                          {t('settings.accounts.remove')}
-                        </button>
-                      )}
-                    </div>
-                  </details>
-                )}
+                <details className="acct-more">
+                  <summary aria-label={t('providers.more', { label: shown })}>⋯</summary>
+                  <div className="acct-menu" onClick={(e) => e.currentTarget.closest('details')?.removeAttribute('open')}>
+                    <button type="button" className="acct-link" aria-label={t('providersManage.renameAria', { name, label: shown })} disabled={locked} onClick={() => setRenaming(a.id)}>
+                      {t('providersManage.rename')}
+                    </button>
+                    {!isDefault && on.pickDefault && (
+                      <button type="button" className="acct-link" disabled={locked} onClick={() => on.pickDefault!(a)}>
+                        {t('providersPage.setDefault')}
+                      </button>
+                    )}
+                    {signed === 'no' && (
+                      <button type="button" className="acct-link" aria-label={t('providersManage.signInAria', { name: `${name} · ${shown}` })} disabled={locked} onClick={() => on.signIn(a)}>
+                        {t('settings.accounts.signIn')}
+                      </button>
+                    )}
+                    {signed === 'yes' && (
+                      <button type="button" className="acct-link" aria-label={t('accountCards.signOutAria', { name: `${name} · ${shown}` })} disabled={locked} onClick={() => on.signOut(a)}>
+                        {t('accountCards.signOut')}
+                      </button>
+                    )}
+                    {canRemove && <div className="acct-menu-sep" role="separator" />}
+                    {canRemove && (
+                      <button type="button" className="acct-link acct-danger" aria-label={t('settings.accounts.removeAria', { name, label: a.label })} disabled={locked} onClick={() => on.remove(a)}>
+                        {t('settings.accounts.remove')}
+                      </button>
+                    )}
+                  </div>
+                </details>
               </span>
             </div>
           );
         })}
-        <AddRow t={t} agent={agent} name={name} taken={accounts.filter((x) => !x.default).map((x) => x.label)} busy={signingIn} onSignIn={on.addBrowser} onAdd={on.addTerminal} />
-      </span>
-    </>
+      </div>
+      {adding && (
+        <AddRowForm
+          t={t}
+          agent={agent}
+          name={name}
+          taken={taken}
+          value={addValue}
+          setValue={setAddValue}
+          busy={signingIn}
+          onClose={() => {
+            setAdding(false);
+            requestAnimationFrame(() => opener.current?.focus());
+          }}
+          onSignIn={on.addBrowser}
+          onAdd={on.addTerminal}
+        />
+      )}
+    </div>
   );
 }
 
-/** Ticket 450: one "Add account" button; the form it opens has the name filled in already ("Account 2"), so Enter alone
- *  signs in through the browser. The terminal login is the quiet second way. */
-function AddRow({ t, agent, name, taken, busy, onSignIn, onAdd }: { t: T; agent: AccountAgent; name: string; taken: string[]; busy: boolean; onSignIn: (name: string) => Promise<void>; onAdd: (name: string) => Promise<boolean> }) {
-  const [open, setOpen] = useState(false);
-  const [value, setValue] = useState('');
+/** Inline form opened by "+ Add account": Enter alone signs in through the browser; terminal login stays a quiet second way. */
+function AddRowForm({
+  t,
+  agent,
+  name,
+  taken,
+  value,
+  setValue,
+  busy,
+  onClose,
+  onSignIn,
+  onAdd,
+}: {
+  t: T;
+  agent: AccountAgent;
+  name: string;
+  taken: string[];
+  value: string;
+  setValue: (v: string) => void;
+  busy: boolean;
+  onClose: () => void;
+  onSignIn: (name: string) => Promise<void>;
+  onAdd: (name: string) => Promise<boolean>;
+}) {
   const [sending, setSending] = useState(false);
-  const opener = useRef<HTMLButtonElement>(null);
   const duplicate = taken.includes(value.trim());
   const ok = validName(value) && !duplicate && !sending && !busy;
-  // Ticket 543: a name the core would refuse says so on the form's line; an empty name only waits for typing (data-idle).
   const refused = duplicate ? 'accountAdd.duplicate' : value.trim() !== '' && !validName(value) ? 'settingsWhy.accountName' : null;
   const whyId = `why-acct-${agent}`;
   const stop = { 'aria-describedby': refused ? whyId : undefined, 'aria-busy': sending || busy || undefined, 'data-idle': (!refused && !sending && !busy && !ok) || undefined } as const;
-  // "Your own" is the first account, so the first added one is "Account 2"; a taken name moves to the next number.
-  const suggested = () => {
-    for (let n = taken.length + 2; ; n++) {
-      const s = t('accountAdd.suggested', { n });
-      if (!taken.includes(s)) return s;
-    }
-  };
-  const close = () => {
-    setOpen(false);
-    requestAnimationFrame(() => opener.current?.focus());
-  };
-  // Enter and the first button sign in through the browser; the terminal login is the link under them.
   const submit = async (go: (name: string) => Promise<unknown> = onSignIn) => {
     if (!ok) return;
     setSending(true);
     const done = await go(value);
     setSending(false);
-    if (done !== false) close();
+    if (done !== false) onClose();
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    // A key that belongs to an IME composition (Hangul) is the IME's: Enter then commits the syllable, never submits.
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       void submit();
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      e.stopPropagation(); // Settings must not close under it
-      close();
+      e.stopPropagation();
+      onClose();
     }
   };
-  if (!open)
-    return (
-      <div className="acct-add">
-        <button ref={opener} type="button" className="btn withicon" disabled={busy} aria-busy={busy || undefined} onClick={() => (setValue(suggested()), setOpen(true))}>
-          <Icon name="plus" size={14} />
-          {t('accountAdd.open')}
-        </button>
-      </div>
-    );
   return (
-    <div className="acct-add open" role="group" aria-label={t('settings.accounts.addGroup', { name })}>
+    <div className="acct-add open psplit-add-acct" role="group" aria-label={t('settings.accounts.addGroup', { name })}>
       <div className="acct-add-row">
         <label htmlFor={`acct-name-${agent}`}>{t('settings.accounts.name')}</label>
-        <input {...PLAIN} id={`acct-name-${agent}`} className="prv-inp" aria-label={t('settings.accounts.name')} placeholder={t('providers.newAccount')} title={t(agent === 'codex' ? 'settings.accounts.cleanCodex' : 'settings.accounts.cleanClaude', { page: t('settings.page.extensions') })} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={onKey} onFocus={(e) => e.currentTarget.select()} autoFocus autoComplete="off" spellCheck={false} />
+        <input
+          {...PLAIN}
+          id={`acct-name-${agent}`}
+          className="prv-inp"
+          aria-label={t('settings.accounts.name')}
+          placeholder={t('providers.newAccount')}
+          title={t(agent === 'codex' ? 'settings.accounts.cleanCodex' : 'settings.accounts.cleanClaude', { page: t('settings.page.extensions') })}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={onKey}
+          onFocus={(e) => e.currentTarget.select()}
+          autoFocus
+          autoComplete="off"
+          spellCheck={false}
+        />
         <button type="button" className="btn p" disabled={!ok} {...stop} onClick={() => void submit()}>
           {t('accountAdd.browser')}
         </button>
-        <button type="button" className="btn" onClick={close}>
+        <button type="button" className="btn" onClick={onClose}>
           {t('settings.accounts.cancel')}
         </button>
       </div>
@@ -251,13 +353,12 @@ function AddRow({ t, agent, name, taken, busy, onSignIn, onAdd }: { t: T; agent:
   );
 }
 
-/** 사용 (ticket 358): off hides the agent from every new-session surface (newDefaults `AGENTS_OFF`); running sessions go on.
- *  Ticket 391: the switch sits in the card head. */
+/** 사용 (ticket 358): off hides the agent from every new-session surface (newDefaults `AGENTS_OFF`); running sessions go on. */
 export function UseSwitch({ t, agent, name, onOff }: { t: T; agent: AgentCli; name: string; onOff: () => void }) {
   const [off, setOff] = useFeatureSetting(AGENTS_OFF);
   const change = (on: boolean) => {
     setOff(on ? off.filter((a) => a !== agent) : [...off, agent]);
-    if (!on) onOff(); // the card closes showing 꺼짐
+    if (!on) onOff();
   };
   return (
     <span data-field="use" data-agent={agent} title={t('providersManage.useNote')}>
@@ -266,9 +367,9 @@ export function UseSwitch({ t, agent, name, onOff }: { t: T; agent: AgentCli; na
   );
 }
 
-/** 기본 계정 (ticket 391): the account new sessions of this agent start on, the old "기본으로" button as one select. */
+/** 기본 계정 (ticket 391): the account new sessions of this agent start on. */
 export function DefaultAccountRow({ t, name, accounts, picked, onPick }: { t: T; name: string; accounts: Account[]; picked: string; onPick: (id: string) => void }) {
-  const own = accounts.find((a) => a.default)?.id; // the agent's own account is what a new session starts on until one is picked
+  const own = accounts.find((a) => a.default)?.id;
   return (
     <div data-row="newDefaultAccount">
       <Ln k={t('providersPage.defaultAccount')} reset={<Reset t={t} label={t('providersPage.defaultAccount')} show={!!own && picked !== own} run={() => own && onPick(own)} />}>
@@ -293,8 +394,6 @@ export function PermissionRow({ t, core, agent, name }: { t: T; core: CoreClient
   const [now, setNow] = useState<Permissions | null>(null);
   const [error, setError] = useState<unknown>('');
   const fail = setError;
-  // Ticket 391: while an old stored permission is being moved into the core (features/new-session-defaults.tsx), the core's
-  // value is about to change: the select waits and reads it after the move, never showing the value from before it.
   const [defaults] = useFeatureSetting(NEW_DEFAULTS);
   const moving = !!legacyChoice(defaults);
   useEffect(() => {
@@ -324,7 +423,6 @@ export function PermissionRow({ t, core, agent, name }: { t: T; core: CoreClient
             </option>
           </Select>
         )}
-        {/* Ticket 475: Claude's own settings turn it off, so no fix here; the reason says what happens instead. */}
         {blocked ? <Why id={`why-bypass-${agent}`} reason={t('providersManage.bypassOff')} /> : <small>{t('providersManage.permissionNote')}</small>}
       </Ln>
       <ErrorLine t={t} error={error} />
@@ -340,55 +438,63 @@ export function CommandSection({ t, row, removing, onRemove, onChange }: { t: T;
         <span className="mono">{joinWords([row.found_path ?? row.command, ...row.args])}</span>
         <span className="prv-end">
           <button type="button" className="btn prv-ghost danger" onClick={onRemove}>
-            {t(removing ? 'providers.removeSure' : 'providers.remove')}
+            {t(removing ? 'providers.removeSure' : 'providersPage.removeAgent')}
           </button>
           <button type="button" className="btn" onClick={onChange}>
             {t('providers.change')}
           </button>
         </span>
       </Ln>
-      <Ln k={t('providers.envNames')}>
-        {row.env.map((n) => (
-          <span key={n} className="prv-tag">
-            {n}
-          </span>
-        ))}
-      </Ln>
+      {row.env.length > 0 && (
+        <Ln k={t('providers.envNames')}>
+          {row.env.map((n) => (
+            <span key={n} className="prv-tag">
+              {n}
+            </span>
+          ))}
+        </Ln>
+      )}
     </>
   );
 }
 
-/** 모델 of an ACP agent (ticket 358 #acpmodels): the list it last reported, with `ModelSection`'s rows; it reported none, no section.
- *  The agent owns the list, so there is no filter, add, change or remove. */
+/** 모델 of an ACP agent (ticket 358 #acpmodels): the list it last reported; it reported none, no section. */
 export function AcpModelSection({ t, row }: { t: T; row: AcpRow }) {
   const [off, setOff] = useFeatureSetting(MODELS_OFF);
+  const [acpDefaults] = useFeatureSetting(ACP_NEW_DEFAULTS);
   const list = row.models ?? [];
   if (!list.length) return null;
   const here = off.acp?.[row.name] ?? [];
   const on = list.filter((m) => !here.includes(m.value)).length;
+  const defaultModel = acpDefaults[row.name]?.model;
   const write = (next: string[]) => setOff({ ...off, acp: { ...off.acp, [row.name]: next } });
   return (
-    <div data-field="models" data-agent={row.name}>
-      <Block title={t('providers.models')} note={t('providers.modelsOn', { on, all: list.length })}>
-        <div className="prv-mds">
-          <div className="prv-mds-top">
-            <button type="button" className="btn prv-ghost" onClick={() => write(on ? list.map((m) => m.value) : [])}>
-              {t(on ? 'providers.allOff' : 'providers.allOn')}
-            </button>
-          </div>
+    <div className="psplit-sec" data-detail-section="models" data-field="models" data-agent={row.name}>
+      <div className="psplit-sec-hd">
+        <h3>{t('providers.models')}</h3>
+        <span className="psplit-sec-meta">{t('providers.modelsOn', { on, all: list.length })}</span>
+        <button type="button" className="btn prv-ghost psplit-sec-act" onClick={() => write(on ? list.map((m) => m.value) : [])}>
+          {t(on ? 'providers.allOff' : 'providers.allOn')}
+        </button>
+      </div>
+      <div className="psplit-rows">
         {list.map((m) => {
           const isOn = !here.includes(m.value);
           return (
-            <div key={m.value} className={`prv-mr${isOn ? '' : ' off'}`}>
+            <div key={m.value} className={`psplit-row prv-mr${isOn ? '' : ' off'}`}>
               <span title={m.label}>{m.label}</span>
-              <span className="mono" title={m.value}>{m.value}</span>
-              <Switch label={m.label} checked={isOn} onChange={(v) => write(v ? here.filter((x) => x !== m.value) : [...here, m.value])} />
+              <span className="mono" title={m.value}>
+                {m.value}
+              </span>
+              <span className="prv-mr-ac">
+                {defaultModel === m.value && <span className="psplit-tag">{t('providers.default')}</span>}
+                <Switch label={m.label} checked={isOn} onChange={(v) => write(v ? here.filter((x) => x !== m.value) : [...here, m.value])} />
+              </span>
             </div>
           );
         })}
       </div>
-      <div className="prv-note">{t('providers.modelsNote')}</div>
-      </Block>
+      <div className="psplit-note">{t('providers.modelsNote')}</div>
     </div>
   );
 }
@@ -402,8 +508,7 @@ const named = (id: string, name: string): CustomModel => (name.trim() && name.tr
  *  and customModelEditor.logic.ts (`draftFromDefinition`), MIT License, Copyright (c) 2026 T3 Tools Inc. Capability editing, favourites and order are left out. */
 export function ModelSection({ t, kind }: { t: T; kind: AgentCli }) {
   const [off, setOff] = useFeatureSetting(MODELS_OFF);
-  const [, setDefaults] = useFeatureSetting(NEW_DEFAULTS);
-  // `unread` is set while the first read failed: writing then would replace a list this window never saw.
+  const [defaults, setDefaults] = useFeatureSetting(NEW_DEFAULTS);
   const [stored, setStored, coreError, unread] = useCoreFeature<Record<string, unknown>>(CUSTOM_MODELS, {});
   const [filter, setFilter] = useState('');
   const [id, setId] = useState('');
@@ -416,10 +521,10 @@ export function ModelSection({ t, kind }: { t: T; kind: AgentCli }) {
   const list = modelChoices(kind, custom).filter((m): m is { value: string; label: string } => m.value !== null);
   const here = off[kind] ?? [];
   const on = list.filter((m) => !here.includes(m.value)).length;
+  const defaultModel = defaults.all[kind]?.model;
   const write = (next: string[]) => setOff({ ...off, [kind]: next });
   const needle = filter.trim().toLowerCase();
   const shown = list.filter((m) => m.label.toLowerCase().includes(needle) || m.value.toLowerCase().includes(needle));
-  // Saves work on the list as stored, not as cleaned for showing: an entry this version cannot read, of any agent, stays.
   const raw: unknown[] = Array.isArray(stored[kind]) ? stored[kind] : [];
   const isModel = (entry: unknown, slug: string) => (entry as { id?: unknown } | null)?.id === slug;
   const save = async (next: unknown[]) => {
@@ -446,45 +551,66 @@ export function ModelSection({ t, kind }: { t: T; kind: AgentCli }) {
     if (await save(raw.map((m) => (isModel(m, slug) ? named(slug, draft) : m)))) setEditing('');
   };
   const remove = async (slug: string) => {
-    if (!(await save(raw.filter((m) => !isModel(m, slug))))) return; // refused: it keeps its off state and any default
+    if (!(await save(raw.filter((m) => !isModel(m, slug))))) return;
     if (editing === slug) setEditing('');
-    // Read now, not at the press: the write took a round trip. Added again later, it starts on.
     const nowOff = currentFeature(MODELS_OFF);
     setOff({ ...nowOff, [kind]: (nowOff[kind] ?? []).filter((x) => x !== slug) });
     setDefaults(withoutDefaultModel(currentFeature(NEW_DEFAULTS), kind, slug));
   };
   const keys = (enter: () => void, escape: () => void) => (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return; // the IME's Enter commits a syllable
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       enter();
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      e.stopPropagation(); // Settings must not close under it
+      e.stopPropagation();
       escape();
     }
   };
   const failed = problem || coreError;
   return (
-    <div data-field="models" data-agent={kind}>
-      <Block title={t('providers.models')} note={t('providers.modelsOn', { on, all: list.length })}>
-      <div className="prv-mds">
-        <div className="prv-mds-top">
-        <input {...PLAIN} className={`prv-inp w${filter ? ' mono' : ''}`} aria-label={t('providerModels.filter')} placeholder={t('providerModels.filter')} value={filter} onChange={(e) => setFilter(e.target.value)} autoComplete="off" spellCheck={false} />
+    <div className="psplit-sec" data-detail-section="models" data-field="models" data-agent={kind}>
+      <div className="psplit-sec-hd">
+        <h3>{t('providers.models')}</h3>
+        <span className="psplit-sec-meta">{t('providers.modelsOn', { on, all: list.length })}</span>
         {shown.length > 0 && (
-          <button type="button" className="btn prv-ghost" onClick={() => write(on ? list.map((m) => m.value) : [])}>
+          <button type="button" className="btn prv-ghost psplit-sec-act" onClick={() => write(on ? list.map((m) => m.value) : [])}>
             {t(on ? 'providers.allOff' : 'providers.allOn')}
           </button>
         )}
-        </div>
-        {shown.length === 0 && <div className="prv-mds-none">{t('providerModels.none')}</div>}
+      </div>
+      <div className="prv-mds-top">
+        <input
+          {...PLAIN}
+          className={`prv-inp w${filter ? ' mono' : ''}`}
+          aria-label={t('providerModels.filter')}
+          placeholder={t('providerModels.filter')}
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </div>
+      {shown.length === 0 && <div className="prv-mds-none">{t('providerModels.none')}</div>}
+      <div className="psplit-rows">
         {shown.map((m) => {
           const isOn = !here.includes(m.value);
           const own = mine.find((x) => x.id === m.value);
           if (own && editing === m.value)
             return (
-              <div key={m.value} className="prv-mr">
-                <input {...PLAIN} className="prv-inp" aria-label={t('providerModels.nameOf', { id: m.value })} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={keys(() => saveEdit(m.value), () => setEditing(''))} autoFocus autoComplete="off" spellCheck={false} />
+              <div key={m.value} className="psplit-row prv-mr">
+                <input
+                  {...PLAIN}
+                  className="prv-inp"
+                  aria-label={t('providerModels.nameOf', { id: m.value })}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={keys(() => saveEdit(m.value), () => setEditing(''))}
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                />
                 <span className="mono">{m.value}</span>
                 <span className="prv-mr-ac">
                   <button type="button" className="btn prv-ghost" onClick={() => saveEdit(m.value)}>
@@ -498,48 +624,51 @@ export function ModelSection({ t, kind }: { t: T; kind: AgentCli }) {
             );
           const toggle = <Switch label={m.label} checked={isOn} onChange={(v) => write(v ? here.filter((x) => x !== m.value) : [...here, m.value])} />;
           return (
-            <div key={m.value} className={`prv-mr${isOn ? '' : ' off'}`}>
-              <span>{m.label}</span>
-              <span className="mono">{m.value}</span>
-              {own ? (
-                <span className="prv-mr-ac">
-                  <button type="button" className="btn prv-ghost" aria-label={t('providerModels.changeAria', { id: m.value })} onClick={() => (setDraft(own.name ?? ''), setEditing(m.value))}>
-                    {t('providers.change')}
-                  </button>
-                  <button type="button" className="btn prv-ghost danger" aria-label={t('providerModels.removeAria', { id: m.value })} onClick={() => remove(m.value)}>
-                    {t('providers.remove')}
-                  </button>
-                  {toggle}
-                </span>
-              ) : (
-                toggle
-              )}
+            <div key={m.value} className={`psplit-row prv-mr${isOn ? '' : ' off'}`}>
+              <span title={m.label}>{m.label}</span>
+              <span className="mono" title={m.value}>
+                {m.value}
+              </span>
+              <span className="prv-mr-ac">
+                {defaultModel === m.value && <span className="psplit-tag">{t('providers.default')}</span>}
+                {own && (
+                  <>
+                    <button type="button" className="btn prv-ghost" aria-label={t('providerModels.changeAria', { id: m.value })} onClick={() => (setDraft(own.name ?? ''), setEditing(m.value))}>
+                      {t('providers.change')}
+                    </button>
+                    <button type="button" className="btn prv-ghost danger" aria-label={t('providerModels.removeAria', { id: m.value })} onClick={() => remove(m.value)}>
+                      {t('providers.remove')}
+                    </button>
+                  </>
+                )}
+                {toggle}
+              </span>
             </div>
           );
         })}
       </div>
-      <Ln k={t('providerModels.add')}>
-        <input {...PLAIN} className="prv-inp mono prv-grow" aria-label={t('providerModels.id')} placeholder={t('providerModels.id')} value={id} onChange={(e) => setId(e.target.value)} onKeyDown={keys(add, () => setId(''))} autoComplete="off" spellCheck={false} />
-        <input {...PLAIN} className="prv-inp prv-grow" aria-label={t('providerModels.name')} placeholder={t('providerModels.name')} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={keys(add, () => setName(''))} autoComplete="off" spellCheck={false} />
-        <button type="button" className="btn withicon" disabled={!!unread} aria-describedby={unread ? `why-models-${kind}` : undefined} onClick={add}>
-          <Icon name="plus" size={14} />
-          {t('providers.add')}
-        </button>
-      </Ln>
-      {/* Ticket 543: while the stored list was never read, adding would replace a list this window never saw. */}
+      <div className="psplit-model-add">
+        <Ln k={t('providerModels.add')}>
+          <input {...PLAIN} className="prv-inp mono prv-grow" aria-label={t('providerModels.id')} placeholder={t('providerModels.id')} value={id} onChange={(e) => setId(e.target.value)} onKeyDown={keys(add, () => setId(''))} autoComplete="off" spellCheck={false} />
+          <input {...PLAIN} className="prv-inp prv-grow" aria-label={t('providerModels.name')} placeholder={t('providerModels.name')} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={keys(add, () => setName(''))} autoComplete="off" spellCheck={false} />
+          <button type="button" className="btn withicon" disabled={!!unread} aria-describedby={unread ? `why-models-${kind}` : undefined} onClick={add}>
+            <Icon name="plus" size={14} />
+            {t('providers.add')}
+          </button>
+        </Ln>
+      </div>
       {unread && (
-        <p className="prv-note bad">
+        <p className="psplit-note bad">
           <Why id={`why-models-${kind}`} reason={t('settingsWhy.modelsUnread')} fix={<WhyFix label={t('settings.kit.retry')} run={unread} />} />
         </p>
       )}
-      <div className="prv-note">{t('providers.modelsNote')}</div>
-      {kind === 'claude' && <div className="prv-note">{t('providerModels.claudeSwitch')}</div>}
+      <div className="psplit-note">{t('providers.modelsNote')}</div>
+      {kind === 'claude' && <div className="psplit-note">{t('providerModels.claudeSwitch')}</div>}
       {failed && (
-        <p role="alert" className="prv-note bad">
+        <p role="alert" className="psplit-note bad">
           {failed}
         </p>
       )}
-      </Block>
     </div>
   );
 }

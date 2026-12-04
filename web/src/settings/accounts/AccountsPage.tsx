@@ -1,60 +1,43 @@
-// Settings · Accounts (V2-2a, screen 01 A; tickets 321 and 322, usage.html): one card list per agent. "Your own" is the agent's own config, always first and
-// never removable; each added account has its own config folder, signed in through the agent's own login in a
-// visible terminal tab. Today and 7 days are tokens counted from the agents' local transcripts (V2-2c); Sessions stays
-// "—" until sessions carry their account (V2-2b). Remove (V2-2d) confirms what goes, runs the agent's own logout in a
-// visible tab, then moves the folder to the trash for 7 days; the core refuses it while a session uses the account.
-// Ticket 178: an account's own Login or Logout tab is listed on its row (never as a tree project), and when it is the
-// only thing in the way, the refusal names it with "Close and remove".
-// Ticket 178 finding 20: "Sign in" runs the agent's own login headless and opens its link in the browser (like Orca);
-// the panel offers Copy link and, for Claude, Paste code. The terminal login stays as "Sign in in a terminal instead".
+// Settings · Providers (PR 1A Commit 6, §4.10): New sessions card + fixed-height Agents split card
+// (left listbox of agents + "+ Add agent", right detail pane with Accounts, Models, Version, Limit resets / ACP sections,
+// and searchable Agent catalogue) + slim agents.toml footer.
+// "Your own" is the agent's own config, always first and never removable; each added account has its own config folder,
+// signed in through the agent's own login in a headless browser flow or a visible terminal tab.
 import { PLAIN } from '../../plainText';
 import { ErrorLine, rawError } from '../../errors';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-// Ticket 355, mockup C: one page: Connected rows with fixed columns that open in place, one at a time, then the add tiles.
-// Claude's and Codex's accounts live in their open row; the sign-in flows above are unchanged.
-// Ticket 391 (final.html scene a): this is Settings > Providers, the old Agents and Accounts pages in one. Each provider is a
-// one-line card head (head.tsx); an open Claude or Codex card has 연결·로그인, 계정, 모델, 새 세션 기본값 and 고급, an ACP card
-// 연결·로그인, 모델 and 고급. The default agent (defaults.tsx) and agents.toml moved here from the Agents page.
-import { accountName, type Account, type AccountAgent, type AccountUsage, type AcpRow, type AcpTurn, type CommandView, type CoreClient, type SignInState, type TerminalAgent } from '../../api';
-import { AcpTry, TryChip } from './acpTry';
-import { AcpSteps } from './steps';
-import { AcpLogin, AcpLoginChip } from './acpSignIn';
+import {
+  accountName,
+  type Account,
+  type AccountAgent,
+  type AccountUsage,
+  type AcpRow,
+  type AcpTurn,
+  type CommandView,
+  type CoreClient,
+  type SignInState,
+  type TerminalAgent,
+} from '../../api';
 import type { Key } from '../../i18n';
-import { ageText } from '../../chat/PrChip';
-import { openExternal } from '../../sandbox/link';
 import { copyText } from '../../terminal/clipboard';
 import { ACCOUNTS_CHANGED, isAccountTab } from '../../tree';
 import type { Session } from '../../types';
 import type { WithLog } from '../../picker/Picker';
-import { RefreshIcon } from '../git/logos';
-import { INSTALL } from '../onboarding/state';
-import { Icon } from '../../icons/Icon';
-import { Chip, Mark, MissingVars, PINNED_ACP, ProviderForm, missingOf } from './providers';
-import { DOCS } from '../onboarding/state';
-import { FailedActions, loginDiagnostics } from './failed';
-import { AccountsSection, CommandSection, DefaultAccountRow, ModelSection, PermissionRow, UseSwitch, blockers, quoted, runningOn, shownSigned, usageAsk } from './sections';
-import { AcpModelSection } from './sections';
+import { DEFAULT_AGENT } from '../onboarding/state';
+import { PINNED_ACP } from './providers';
+import { blockers, quoted, runningOn, usageAsk } from './sections';
 import { renameAccount } from './rename';
 import { AGENTS_OFF } from '../agents/newDefaults';
 import { useFeatureSetting } from '../useFeatureSetting';
-import { AgentCommandRow } from './command';
-import { AntigravityRuntimeRow, UpdateRow } from './updateRow';
-import { UpdateAll, UpdateMark } from './updates';
-import { joinWords } from '../agents/words';
 import { checkOnOpen, checkOwn, ownLogin, sessionEnded, useOwnChecks, withOwnChecks } from './ownCheck';
-import { Block, ProviderHead } from './head';
-import { ModelDefaults } from './defaults';
-import { DefaultPicker, type PickerPage } from './DefaultPicker';
-import { AddAgentRow, UsageLine, UseAsDefault, type AddForm } from './rows';
-import { CodexResetSettings } from '../../usage/CodexResets';
-import { PageActions, PageSummary } from '../shell/PageActions';
-import { StrokeIcon } from '../shell/NavIcon';
-import { Row } from '../shell/Row';
+import { NewSessionsCard, defaultAgentSummary } from './defaults';
+import type { AddForm } from './rows';
+import { ADD_ID, ProviderSplit } from './ProviderSplit';
+import { PageSummary } from '../shell/PageActions';
 import { reveal } from '../../files/open';
 import { inApp } from '../lifetime/tauri';
 import '../agents/agents.css';
 import './accounts.css';
-import './picker3.css';
 
 const AGENTS: [AccountAgent, string][] = [
   ['claude', 'Claude'],
@@ -65,7 +48,6 @@ type T = (key: Key, args?: Record<string, string | number>) => string;
 // the polling once sessions carry their account (V2-2b).
 const REFRESH_MS = 60_000;
 
-const OWN = 'own'; // accounts.rs `OWN`
 /** 1234 reads `1.2k`, 3400000 `3.4M`: three significant figures at most, never a percentage. */
 export function tokens(n: number) {
   const short = (v: number, unit: string) => `${v < 10 ? v.toFixed(1).replace(/\.0$/, '') : Math.round(v)}${unit}`;
@@ -109,29 +91,37 @@ export { usageAsk };
 /** `agent:id` of accounts whose terminal login tab ended without a sign-in. */
 const loginEnded = new Set<string>();
 const accountKey = (a: Account) => `${a.agent}:${a.id}`;
-/** `--version` prints its own wording; the column shows the number. */
-const versionOf = (v: string | null | undefined) => v?.match(/\d+(\.\d+)+/)?.[0] ?? '';
-/** Which card a search hit or palette jump opens, by field key (FIELDS): the control is inside that card. */
-const CARD_OF: Record<string, string> = { 'usage.codex_resets': 'codex', 'usage.codex_reset_agent': 'codex', newDefaultModel: 'claude', newDefaultPermissions: 'claude' };
+/** Which agent detail a search hit or palette jump selects, by field key (FIELDS). */
+const CARD_OF: Record<string, string> = { 'usage.codex_resets': 'codex', 'usage.codex_reset_agent': 'codex' };
 const jumped: { last: object | null } = { last: null };
 const dirOf = (p: string) => p.replace(/\/[^/]*$/, '') || '/';
 
-export function AccountsPage({ t, core, onViewUsage, open: asked, focus, projects, onHooks, onOpenPage, live }: {
+export function AccountsPage({
+  t,
+  core,
+  onViewUsage,
+  open: asked,
+  focus,
+  projects,
+  onHooks,
+  onOpenPage: _onOpenPage,
+  live,
+}: {
   t: T;
   core: CoreClient;
   /** The window's live sessions (PageContext.sessions): what proves a sign-in, read at once and not at the page's next poll. */
   live?: Session[];
   onViewUsage: (agent: AccountAgent, id: string) => void;
-  /** An agent's card to open (the AGENTS event, `openAgents(name)`); `n` repeats it. */
+  /** An agent's detail to select (the AGENTS event, `openAgents(name)`); `n` repeats it. */
   open?: { name: string; n: number } | null;
-  /** A search hit or palette jump on this page: a field inside a closed card opens that card. */
+  /** A search hit or palette jump on this page: a field inside a detail pane selects that agent first. */
   focus?: { key: string; n: number } | null;
   /** Ticket 518: the window's project list; a stored override for any other path is a leftover and gets no tag. */
   projects?: string[];
-  /** The "인수 있음: 훅 꺼짐" chip: opens the hook switch wherever FIELDS holds it. */
+  /** The custom-args hook chip: opens the hook switch wherever FIELDS holds it. */
   onHooks: () => void;
-  /** The picker's links (Team, Assistants, Usage) open that Settings page. */
-  onOpenPage: (page: PickerPage) => void;
+  /** Retained for SettingsView compatibility (unused since DefaultPicker removal). */
+  onOpenPage?: (page: 'team' | 'assistants' | 'usage') => void;
 }) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [error, setError] = useState('');
@@ -142,31 +132,32 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
   const [rechecking, setRechecking] = useState(false);
   const [now, setNow] = useState(Date.now);
-  // One row open at a time: 'claude', 'codex' or an ACP entry's name.
-  const [openRow, setOpenRow] = useState('');
+  // Selected option in the split listbox: 'claude', 'codex', an ACP entry's name, or ADD_ID.
+  const [selected, setSelected] = useState('claude');
+  const [narrowDetail, setNarrowDetail] = useState(false);
   const [changing, setChanging] = useState('');
   const [removing, setRemoving] = useState('');
-  // The tile whose form is showing: a known row, a name from UNCONFIRMED, or 'custom' for 직접 입력.
-  // `steps`: a listed agent's four add steps (steps.tsx); its Change, and every other tile, is the form.
   const [form, setForm] = useState<AddForm>(null);
-  const [addOpen, setAddOpen] = useState(true); // the add-an-agent row: open by default, closable
   const [, setEnded] = useState(0); // redraws when `loginEnded` changes
-  const [agentsOff] = useFeatureSetting(AGENTS_OFF); // ticket 358
-  /** The card another surface asked for: an unapproved ACP entry opens its form under 추가; an approved one goes straight to its command form. */
+  const [agentsOff] = useFeatureSetting(AGENTS_OFF);
+  const [defaultAgent] = useFeatureSetting(DEFAULT_AGENT);
+
+  /** Deep link from another surface: an unadded ACP entry opens its form in the catalogue; a pinned or approved one selects its detail. */
   const take = (acp: AcpRow[], name: string) => {
     read.current = true;
+    if (!name) return;
     const row = acp.find((x) => x.name === name);
-    if (row?.state == null && row?.acp) (setAddOpen(true), setForm({ row, id: row.name }));
-    else if (name) {
-      setOpenRow(name);
+    if (row?.state == null && row?.acp && row.name !== PINNED_ACP) {
+      setSelected(ADD_ID);
+      setNarrowDetail(true);
+      setForm({ row, id: row.name });
+    } else {
+      setSelected(name);
+      setNarrowDetail(true);
       if (row?.state === 'approved') setChanging(name); // "Fix command": straight to its form
     }
   };
-  const toggle = (id: string) => {
-    setChanging('');
-    setRemoving('');
-    setOpenRow((o) => (o === id ? '' : id));
-  };
+
   const [file, setFile] = useState('');
   const [pathNote, setPathNote] = useState('');
   const [commands, setCommands] = useState<Partial<Record<AccountAgent, CommandView>>>({});
@@ -181,6 +172,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
     return r;
   }, [core]);
   const recheckRows = useCallback(() => void readAgents().catch(() => {}), [readAgents]);
+
   // After the account list: the window runs at most 4 off-loop requests, and the listing runs every agent's --version, so
   // starting both at once starves the sign-in probes (an account then reads "unknown").
   const accountsRead = accounts !== null || error !== '';
@@ -193,9 +185,9 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
         // Accounts probe 11-10: opening the page checks each found agent's "Your own" not known yet or older than a minute.
         if (!cancelled) checkOnOpen(core, r.terminal.filter((a) => a.found).map((a) => a.agent));
         setOpening(false);
-        const asked = accountsAsk.row;
+        const queued = accountsAsk.row;
         accountsAsk.row = '';
-        take(r.acp, asked);
+        take(r.acp, queued);
       },
       (e) => (setOpening(false), setError(message(e))),
     );
@@ -205,7 +197,8 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
       clearInterval(age);
     };
   }, [accountsRead, readAgents]);
-  // Ticket 391: a later ask (the AGENTS event while the page is open) opens its card the same way; before the first read it waits there.
+
+  // Ticket 391: a later ask (the AGENTS event while the page is open) selects its agent; before the first read it waits.
   const read = useRef(false);
   useEffect(() => {
     if (!asked?.name) return;
@@ -213,22 +206,29 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
     else accountsAsk.row = asked.name;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new ask only
   }, [asked]);
+
   useEffect(() => {
     // Each jump once: Settings keeps its last one while the owner moves between pages.
     if (!focus || focus === jumped.last) return;
     jumped.last = focus;
     const card = CARD_OF[focus.key];
-    if (card) (setChanging(''), setRemoving(''), setOpenRow(card));
+    if (card) {
+      setChanging('');
+      setRemoving('');
+      setSelected(card);
+      setNarrowDetail(true);
+    }
   }, [focus]);
-  // The heads show whether Claude's or Codex's command has arguments (the "인수 있음: 훅 꺼짐" chip).
+
+  // Check whether Claude's or Codex's command has arguments (shows the hooks-off chip inside the detail pane).
   useEffect(() => {
     for (const agent of ['claude', 'codex'] as const) core.commandStatus(agent).then((view) => setCommands((c) => ({ ...c, [agent]: view })), () => {});
   }, [core]);
+
   const [usage, setUsage] = useState<AccountUsage[] | null>(null);
   const [polled, setSessions] = useState<Session[]>([]);
   const sessions = live ?? polled;
-  // Ticket 358: a just-started ACP agent reports its models (the session's `model`) after the page read the list; read it
-  // again then, or the 모델 section stayed missing until the page was opened again (a WebKit flake of accounts-acp-models).
+  // Ticket 358: a just-started ACP agent reports its models after the page read the list; re-read when that happens.
   const acpReported = sessions.filter((s) => s.kind === 'acp' && (s as WithLog).model).map((s) => s.id).join();
   const reportedRead = useRef(acpReported);
   useEffect(() => {
@@ -236,6 +236,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
     reportedRead.current = acpReported;
     readAgents().catch(() => {});
   }, [accountsRead, acpReported, readAgents]);
+
   const busy = useRef(false);
   const snapshot = useCallback(async () => {
     const { sessions } = (await core.request({ op: 'snapshot' })) as { sessions: Session[] };
@@ -255,22 +256,25 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
       busy.current = false;
     }
   }, [core, snapshot]);
+
   // The totals read transcript files, so they have their own request: a slow count never holds the sign-in list.
   const counting = useRef(false);
   const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const count = useCallback(async (tries = RETRIES) => {
-    if (counting.current) return;
-    counting.current = true;
-    clearTimeout(retry.current);
-    try {
-      setUsage((await core.accountUsage()).rows);
-    } catch {
-      // The cells keep their last numbers; the account list above reports a lost core.
-      if (tries > 0) retry.current = setTimeout(() => void count(tries - 1), RETRY_MS);
-    } finally {
-      counting.current = false;
-    }
-  }, [core]);
+  const count = useCallback(
+    async (tries = RETRIES) => {
+      if (counting.current) return;
+      counting.current = true;
+      clearTimeout(retry.current);
+      try {
+        setUsage((await core.accountUsage()).rows);
+      } catch {
+        if (tries > 0) retry.current = setTimeout(() => void count(tries - 1), RETRY_MS);
+      } finally {
+        counting.current = false;
+      }
+    },
+    [core],
+  );
   useEffect(() => () => clearTimeout(retry.current), []);
   useEffect(() => {
     void refresh();
@@ -283,17 +287,12 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
       window.removeEventListener('focus', tick);
     };
   }, [refresh, count]);
-  // V2-2a r2: the status command writes into the owner's live config, so "Your own" is probed on the page's opening only
-  // when its last check is older than a minute (ownCheck.ts), and on the owner's Check; the core throttles to the same minute.
+
   const checks = useOwnChecks();
-  // Until the opening check starts (it waits for the agents' listing), a state no check answered yet reads "Checking…" too.
   const [opening, setOpening] = useState(true);
   const checking = (agent: AccountAgent) => !!checks[agent]?.running || (opening && !checks[agent]?.done);
   const checked = (agent: AccountAgent) => !!checks[agent]?.done;
-  // Every answer the window gets, whichever page asked, is drawn on the "Your own" row here. Merged as it renders (ticket
-  // 423 round 2): an effect after the render showed the answer's done state on the old row for a frame ("Couldn't check").
   const drawn = accounts && withOwnChecks(accounts, checks);
-  // 506 r3: the check's own error, per agent, for its failed-check note (the page's `error` is any action's).
   const [checkError, setCheckError] = useState<Partial<Record<AccountAgent, string>>>({});
   const check = async (agent: AccountAgent) => {
     setError('');
@@ -306,7 +305,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
       setCheckError((m) => ({ ...m, [agent]: why }));
     }
   };
-  // Ticket 422 and the logout poll below: work that lands after the page was left stops there.
+
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -314,13 +313,12 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
       mounted.current = false;
     };
   }, []);
-  // The header's recheck: the owner's press; it checks "Your own" again even within the minute.
+
   const recheck = async () => {
     setRechecking(true);
     setError('');
     try {
       const r = await readAgents();
-      // Ticket 422: a listing that lands after the page was left starts no check (as the opening check's cancelled flag).
       if (!mounted.current) return;
       await Promise.all(r.terminal.filter((a) => a.found).map((a) => check(a.agent)));
       void refresh();
@@ -330,6 +328,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
       setRechecking(false);
     }
   };
+
   const add = async (agent: AccountAgent, name: string) => {
     setError('');
     try {
@@ -344,18 +343,16 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
       return false;
     }
   };
-  // Ticket 355: a terminal login that ends unsigned says so on its row. Keeps running after the page closes.
+
   const watchLogin = async (tab: string, account: Account) => {
     await tabEnded(tab).catch(() => {});
-    const now = (await core.accounts().catch(() => null))?.accounts.find((a) => a.agent === account.agent && a.id === account.id);
-    if (now?.signed_in === 'yes' || !now) loginEnded.delete(accountKey(account));
+    const nowAcc = (await core.accounts().catch(() => null))?.accounts.find((a) => a.agent === account.agent && a.id === account.id);
+    if (nowAcc?.signed_in === 'yes' || !nowAcc) loginEnded.delete(accountKey(account));
     else loginEnded.add(accountKey(account));
     setEnded((n) => n + 1);
     void refresh();
   };
 
-  // Ticket 178 finding 20: one sign-in at a time on this page; a newer start (Retry) ends the older poll.
-  // Ticket 378: a live attempt outlives the page (`heldSignIn`); coming back shows the panel again and polls on.
   const [signin, setSigninState] = useState<SignIn | null>(() => heldSignIn.s);
   const setSignin = (s: SignIn | null) => {
     heldSignIn.s = s?.attempt && !s.error && s.state?.phase !== 'failed' ? { agent: s.agent, label: s.label, id: s.id, attempt: s.attempt } : null;
@@ -388,7 +385,7 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
     const held = heldSignIn.s;
     if (held?.attempt) void poll({ ...held, attempt: held.attempt });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  // `id` is the signed-out account the sign-in is for: the core then reuses its folder and creates no account.
+
   const signIn = async (agent: AccountAgent, label: string, id?: string) => {
     setError('');
     setOpened('');
@@ -420,7 +417,6 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
       setRemoval({ account, sessions, phase: 'confirm' });
     } catch (e) {
       setRemoval(null);
-      // Offered only when every blocker is the account's own Login or Logout tab: an agent session is never closed here.
       const blocking = blockers(await snapshot().catch(() => []), account);
       if (blocking.length && blocking.every((s) => ownTab(s, account))) setRemoval({ account, sessions: 0, phase: 'blocked', tabs: blocking });
       else setError(message(e));
@@ -437,15 +433,13 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
     void refresh();
     void count();
   };
-  // shortcut: polls the snapshot every 500 ms until the logout tab exits; the session push the window already gets
-  // would end the polling if this page subscribed to it. Leaving the page stops the poll (the account stays).
   const logout = async (r: Removal) => {
     setError('');
     try {
       const { session } = (await step(r.account, 'logout')) as { session: Session };
       setRemoval({ ...r, phase: 'logout' });
       setOpened(t('settings.accounts.logoutOpened', { label: r.account.label, tab: session.label }));
-      void snapshot().catch(() => {}); // the row lists the logout tab
+      void snapshot().catch(() => {});
       for (;;) {
         await new Promise((done) => setTimeout(done, 500));
         if (!mounted.current) return;
@@ -458,8 +452,6 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
       setError(message(e));
     }
   };
-  // Ticket 178: closes the account's own tabs through the plain Close, then runs the remove again from its first step,
-  // which refuses (naming it) any session that started on the account meanwhile.
   const closeAndRemove = async (r: Removal) => {
     setError('');
     try {
@@ -482,8 +474,6 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
     }
   };
 
-  // Ticket 322: the owner's pick for new sessions, in the core's `features`; every new-session path reads it through
-  // the account list (NewSession `lastAccount`).
   const pickDefault = async (agent: AccountAgent, id: string) => {
     setError('');
     try {
@@ -495,8 +485,6 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
     }
   };
 
-  // Ticket 322: sign out without removing, through the agent's own logout. Runs on after the page closes: an exited
-  // logout tab left listed would keep agents off the folder, and no row offers a way to close it.
   const [signOut, setSignOut] = useState<{ account: Account; running: boolean } | null>(null);
   const tabEnded = (id: string) => sessionEnded(core, id);
   const runSignOut = async (account: Account) => {
@@ -515,7 +503,6 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
       setSignOut(null);
     }
   };
-  // "Your own" signs in only in a terminal (account_signin.rs): its own login in a visible tab, no folder override.
   const ownSignIn = async (account: Account) => {
     setError('');
     try {
@@ -531,9 +518,8 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
   const removeEntry = async (r: AcpRow) => {
     setError('');
     try {
-      // An empty command removes the name (acp/mod.rs `setup`).
       await core.request({ op: 'acp_agent_add', entry: { name: r.name, command: '', args: [], env: [] } });
-      setOpenRow('');
+      setSelected('claude');
       setRemoving('');
       await readAgents();
     } catch (e) {
@@ -547,382 +533,79 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
     void readAgents().catch((e) => setError(message(e)));
   };
 
-  const agentRow = ([agent, name]: [AccountAgent, string]) => {
-    const mine = (drawn ?? []).filter((a) => a.agent === agent);
-    const found = terminal?.find((x) => x.agent === agent);
-    const open = openRow === agent;
-    const states = mine.map((a) => shownSigned(sessions, a));
-    const ended = mine.find((a) => loginEnded.has(accountKey(a)) && shownSigned(sessions, a) !== 'yes');
-    const own = mine.find((a) => a.default);
-    const running = mine.reduce((n, a) => n + runningOn(sessions, a), 0);
-    const missing = found && !found.found;
-    const chip = missing ? (
-      <Chip word={t('agents.page.stMissing')} /> // ticket 378: grey, as the mockups; amber stays for signed out and needs approval
-    ) : ended ? (
-      <Chip word={t('providers.accountFailed', { label: accountName(t, ended) })} tone="bad" />
-    ) : states.includes('yes') ? (
-      <Chip word={t('settings.accounts.signedIn')} tone="ok" />
-    ) : states.length && states.every((s) => s === 'no') ? (
-      <Chip word={t('settings.accounts.signedOut')} tone="warn" />
-    ) : (
-      // Ticket 391 follow-up A: no answer is never "Signed out". Checking while "Your own" is checked, Not checked before.
-      <Chip word={t(own?.signed_in === 'unknown' && checking(agent) ? 'agents.page.checking' : own?.signed_in === 'unknown' && !checked(agent) ? 'providers.unchecked' : 'providers.couldNotCheck')} />
-    );
-    const unknown = !missing && !ended && own?.signed_in === 'unknown' && !states.includes('yes');
-    // Ticket 494: a check came back and still knows nothing: say so, why when the request said, and the way on.
-    const last = checks[agent];
-    const failedCheck = unknown && checked(agent) && !!own && !!last && !agentsOff.includes(agent); // an agent turned off shows nothing more
-    const failedWhy = failedCheck && !last.account && checkError[agent] ? t('providers.checkFail.error', { error: checkError[agent] }) : t('providers.checkFail.noAnswer', { name });
-    const checkedTime = last ? new Date(last.at).toLocaleTimeString(document.documentElement.lang || undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }) : '';
-    const locked = !!removal || !!signin || !!signOut;
-    // With no pick stored, new sessions use "Your own" (NewSession `lastAccount`).
-    const picked = mine.find((a) => a.session_default)?.id ?? OWN;
-    const pick = mine.find((a) => a.id === picked);
-    // Ticket 414 (final.html scene a): "n accounts · n sessions", the session count also at none.
-    const counts =
-      mine.length > 0
-        ? [t(mine.length === 1 ? 'providers.count.accounts.one' : 'providers.count.accounts.other', { n: mine.length }), t(running === 1 ? 'providers.count.sessions.one' : 'providers.count.sessions.other', { n: running })].join(' · ')
-        : '';
-    const args = (commands[agent]?.approved?.args.length ?? 0) > 0;
-    // Q9 ko-J9-1: an open confirm keeps every button `locked`, so it stays on screen when the card folds.
-    const sheets = (
-      <>
-        {removal?.account.agent === agent && <RemoveSheet t={t} removal={removal} onLogout={() => void (removal.phase === 'blocked' ? closeAndRemove(removal) : logout(removal))} onLeftovers={() => void confirmLeftovers(removal)} onCancel={() => setRemoval(null)} />}
-        {signOut?.account.agent === agent && <SignOutSheet t={t} account={signOut.account} running={signOut.running} sessions={runningOn(sessions, signOut.account)} onConfirm={() => void runSignOut(signOut.account)} onCancel={() => setSignOut(null)} />}
-      </>
-    );
-    // 연결·로그인: drawn in the open card's first block, or under the head while the card is closed.
-    const login = (
-      <>
-        {failedCheck && !checking(agent) && (
-          <div className="prv-exp">
-            <div className="prv-fx prv-checkfail" role="note">
-              <span className="prv-tx">
-                {failedWhy} {t('providers.checkFail.next', { name })}
-              </span>
-              <small>{t('providers.checkFail.at', { time: checkedTime })}</small>
-            </div>
-          </div>
-        )}
-        <div className="prv-upd">
-          <UpdateRow t={t} core={core} tool={agent} path={found?.path} onChanged={readAgents} />
-        </div>
-        {ended && (
-          <div className="prv-exp">
-            <div className="prv-fx">
-              <span className="prv-tx">{t('providers.loginEnded')}</span>
-              <button type="button" className="btn p" disabled={locked} onClick={() => void (ended.default ? ownSignIn(ended) : signIn(agent, ended.label, ended.id))}>
-                {t(ended.default ? 'providers.loginAgain' : 'providers.signInAgain')}
-              </button>
-            </div>
-          </div>
-        )}
-        {ended && <FailedActions t={t} core={core} diagnostics={loginDiagnostics(agent, found)} docs={DOCS[agent]} onRecheck={async () => void (ended.default ? await check(agent) : await refresh())} />}
-        {signin?.agent === agent && (
-          <div className="prv-exp">
-            <SignInPanel
-              t={t}
-              name={name}
-              signin={signin}
-              onCode={(code) => core.signInCode(signin.attempt!, code).then(() => {}, (e) => setSignin({ ...signin, error: message(e) }))}
-              onCancel={() => cancelSignIn(signin)}
-              onRetry={() => void signIn(agent, signin.label, signin.id)}
-              // The terminal login adds an account by name: for an existing account it would make a second one.
-              onTerminal={signin.id ? undefined : () => {
-                setSignin(null);
-                void add(agent, signin.label);
-              }}
-            />
-          </div>
-        )}
-      </>
-    );
-    return (
-      <div key={agent} className="acct-agent" data-agent={agent}>
-        <ProviderHead
-          id={agent}
-          label={name}
-          mark={<Mark name={agent} />}
-          name={name}
-          sub={
-            <>
-              <span className="prv-ver">{versionOf(found?.version)}</span>
-              <UpdateMark t={t} core={core} tool={agent} path={found?.path} inline />
-            </>
-          }
-          mid={
-            <>
-              {pick && <span className="prv-acc">{accountName(t, pick)}</span>}
-              {pick?.signed_in === 'yes' && pick.plan && <span>{pick.plan[0].toUpperCase() + pick.plan.slice(1)}</span>}
-              {counts && <span>{counts}</span>}
-              {args && (
-                <button type="button" className="pchip warn prv-args" title={t('providersPage.argsChipAria', { name })} onClick={onHooks}>
-                  {t('providersPage.argsChip')}
-                </button>
-              )}
-              <span className="prv-act">
-                {missing && (
-                  <button type="button" className="btn" onClick={() => void openExternal(INSTALL[agent])}>
-                    {t('providers.install')}
-                  </button>
-                )}
-                {unknown && (
-                  <button className="btn" aria-label={t('settings.accounts.checkOwn', { name, label: own ? accountName(t, own) : t('usage.own') })} disabled={checking(agent)} aria-busy={checking(agent)} onClick={() => void check(agent)}>
-                    {t(checking(agent) ? 'agents.page.checking' : 'providers.check')}
-                  </button>
-                )}
-                {/* Ticket 494: the signed-out row's own Sign in (a terminal login), beside Check once a check failed. */}
-                {failedCheck && own && (
-                  <button className="btn" aria-label={t('providersManage.signInAria', { name: `${name} · ${accountName(t, own)}` })} disabled={locked} onClick={() => void ownSignIn(own)}>
-                    {t('settings.accounts.signIn')}
-                  </button>
-                )}
-              </span>
-            </>
-          }
-          chips={
-            agentsOff.includes(agent) ? (
-              <span className="prv-off">
-                <Chip word={t('providersManage.off')} />
-              </span>
-            ) : (
-              chip
-            )
-          }
-          toggle={<UseSwitch t={t} agent={agent} name={name} onOff={() => open && toggle(agent)} />}
-          open={open}
-          onToggle={() => toggle(agent)}
-        />
-        <UsageLine t={t} account={pick && ((st) => !(st === 'no' || (!pick.default && st === 'unknown')))(shownSigned(sessions, pick)) ? pick : undefined} usage={usage} />
-        {!open && (
-          <div className="prv-closed">
-            {login}
-            {sheets}
-          </div>
-        )}
-        {open && accounts && (
-          <div className="prv-exp prv-body">
-            <Block title={t('providersPage.login')}>
-              {login}
-              <span className="prv-calm">{t('providersPage.calm')}</span>
-            </Block>
-            <Block title={t('providers.accounts')} note={t('providersPage.n', { n: mine.length })}>
-              {sheets}
-              <AccountsSection
-                t={t}
-                agent={agent}
-                name={name}
-                accounts={mine}
-                sessions={sessions}
-                usage={usage}
-                picked={picked}
-                checked={checked(agent)}
-                checking={checking(agent)}
-                rowChecks={unknown}
-                signingIn={!!signin}
-                locked={locked}
-                on={{
-                  check: () => void check(agent),
-                  reread: () => void refresh(),
-                  signIn: (a) => void (a.default ? ownSignIn(a) : signIn(agent, a.label, a.id)),
-                  signOut: (a) => setSignOut({ account: a, running: false }),
-                  rename: (a, label) => renameAccount(core, a, label).then(() => (setAccounts((list) => list && list.map((x) => (x.agent === a.agent && x.id === a.id ? { ...x, label } : x))), void snapshot().catch(() => {}))),
-                  remove: (a) => void askRemove(a),
-                  viewUsage: (a) => {
-                    usageAsk.account = `${agent}:${a.id}`;
-                    onViewUsage(agent, a.id);
-                  },
-                  addBrowser: (n) => signIn(agent, n),
-                  addTerminal: (n) => add(agent, n),
-                }}
-              />
-              {agent === 'codex' && <CodexResetSettings t={t} core={core} />}
-            </Block>
-            <ModelSection t={t} kind={agent} />
-            <Block title={t('agents.new.title')} note={t('providersPage.emptyIsDefault')}>
-              <UseAsDefault t={t} id={agent} />
-              <DefaultAccountRow t={t} name={name} accounts={mine} picked={picked} onPick={(id) => void pickDefault(agent, id)} />
-              <PermissionRow t={t} core={core} agent={agent} name={name} />
-              <ModelDefaults t={t} core={core} kind={agent} name={name} known={projects} />
-            </Block>
-            <Block title={t('providersPage.advanced')}>{found && <AgentCommandRow t={t} core={core} agent={agent} found={found.path ?? null} onView={(view) => setCommands((c) => ({ ...c, [agent]: view }))} />}</Block>
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  const entryRow = (r: AcpRow) => {
-    const open = openRow === r.name;
-    const review = r.state !== 'approved';
-    const missing = review ? [] : missingOf(r.env, r.env_set);
-    const absent = !review && !r.found_path;
-    const bad = !!r.refused || absent || missing.length > 0;
-    // A test message needs an approved ACP entry that is installed and whole; a terminal-only CLI has none.
-    const tryable = r.acp && !review && !bad;
-    const runner = r.source === 'service' ? rows.find((x) => x.name === r.command.split('/').pop())?.label : undefined;
-    const version = versionOf(r.version);
-    const login = (
-      <>
-        <div className="prv-upd">
-          <UpdateRow t={t} core={core} tool={r.name} path={r.found_path} onChanged={readAgents} />
-        </div>
-        {r.refused && (
-          <div className="prv-exp">
-            <div className="prv-fx">
-              <span className="prv-tx">{r.refused}</span>
-            </div>
-          </div>
-        )}
-        {missing.length > 0 && (
-          <div className="prv-exp">
-            <MissingVars t={t} names={missing} primary />
-          </div>
-        )}
-        {bad && <FailedActions t={t} core={core} diagnostics={r.diagnostics ?? ''} docs={r.docs_url} onRecheck={readAgents} />}
-      </>
-    );
-    // Before approval, while changing, and after a refusal the 고급 block is the form; there is no sign-in or model list then.
-    const form = review || changing === r.name || !!r.refused;
-    return (
-      <div key={r.name} className="acct-agent" data-agent={r.name}>
-        <ProviderHead
-          id={r.name}
-          label={r.label}
-          mark={<Mark name={r.name} service={r.source === 'service'} />}
-          name={r.label}
-          sub={
-            <>
-              <span className="prv-sx">
-                {r.name} · ACP{version && ' · '}
-              </span>
-              <span className="prv-ver">{version}</span>
-              <UpdateMark t={t} core={core} tool={r.name} path={r.found_path} inline />
-            </>
-          }
-          mid={
-            absent ? (
-              <>
-                <span>
-                  <code className="mono">{r.command}</code> {t('providers.missing')}
-                </span>
-                {r.install_url && (
-                  <button type="button" className="btn" onClick={() => void openExternal(r.install_url!)}>
-                    {t('providers.install')}
-                  </button>
-                )}
-                <button type="button" className="btn prv-ghost" onClick={() => (setOpenRow(r.name), setChanging(r.name))}>
-                  {t('providers.change')}
-                </button>
-              </>
-            ) : (
-              (runner ?? (
-                <>
-                  <code className="mono prv-cmd" title={joinWords([r.command, ...r.args])}>{joinWords([r.command, ...r.args])}</code>
-                  {r.env.length > 0 && <span className="mono">{r.env.join(', ')}</span>}
-                </>
-              ))
-            )
-          }
-          chips={
-            <>
-              {r.state == null ? <Chip word={t(r.found_path ? 'providers.installed' : 'providers.install')} /> : absent ? <Chip word={t('agents.page.stMissing')} tone="bad" /> : bad ? <Chip word={t('providers.failed')} tone="bad" /> : review ? <Chip word={t('providers.needsApproval')} tone="warn" /> : <Chip word={t('providers.approved')} />}
-              <AcpLoginChip t={t} name={r.name} bad={bad} />
-              {tryable && <TryChip t={t} turn={turns[r.name]} version={r.version} />}
-            </>
-          }
-          open={open}
-          onToggle={() => toggle(r.name)}
-        />
-        {!open && <div className="prv-closed">{login}</div>}
-        {open && (
-          <div className="prv-exp prv-body">
-            <Block title={t('providersPage.login')}>
-              {login}
-              {r.name === PINNED_ACP && <AntigravityRuntimeRow t={t} core={core} acpRow={r} onChanged={readAgents} />}
-              {!form && <AcpLogin t={t} core={core} row={r} onSignedIn={recheckRows} />}
-              {!form && tryable && <AcpTry t={t} core={core} name={r.name} label={r.label} turn={turns[r.name]} onDone={() => void readAgents().catch(() => {})} />}
-              <span className="prv-calm">{t('providersPage.calm')}</span>
-            </Block>
-            {!form && <AcpModelSection t={t} row={r} />}
-            {!form && r.acp && r.state === 'approved' && <UseAsDefault t={t} id={`acp:${r.name}`} block />}
-            <Block title={t('providersPage.advanced')}>
-              {r.state == null && r.setup && changing !== r.name ? (
-                // The pinned card before it is added: the same add steps its tile opened.
-                <AcpSteps key={r.name} t={t} core={core} row={r} onChange={() => setChanging(r.name)} onRecheck={recheckRows} onApproved={() => approved(r.label)} />
-              ) : form ? (
-                <ProviderForm key={`${r.name}:${r.hash}`} t={t} core={core} row={r} taken={[]} onClose={() => (setChanging(''), review && setOpenRow(''))} onApproved={() => approved(r.label)} />
-              ) : (
-                <CommandSection t={t} row={r} removing={removing === r.name} onRemove={() => (removing === r.name ? void removeEntry(r) : setRemoving(r.name))} onChange={() => setChanging(r.name)} />
-              )}
-            </Block>
-          </div>
-        )}
-      </div>
-    );
-  };
-
   const entries = rows.filter((r) => r.state != null);
-  const cards = [...rows.filter((r) => r.name === PINNED_ACP), ...entries.filter((r) => r.name !== PINNED_ACP)];
-  // Accounts probe 11-10: a "Your own" signed out by the page's opening check changes its word, not the page: "Nothing
-  // connected" still follows only the owner's Check and the added accounts, as before that check existed.
-  const counted = (a: Account) => !a.default || !!checks[a.agent]?.forced;
-  // Ticket 991 C10: the agents' card shows its rows together, once the listing (which knows every row) is in; before it,
-  // Claude and Codex alone, then 7 more popping in a second later, read as a list that was still being built.
   const listed = !opening;
-  const empty = !!accounts && listed && !entries.length && AGENTS.every(([agent]) => {
-    if (agentsOff.includes(agent)) return false; // the empty rows have no switch to turn it back on
-    const mine = (drawn ?? []).filter((a) => a.agent === agent);
-    return !mine.length || mine.every((a) => counted(a) && shownSigned(sessions, a) === 'no');
-  });
-  // No one connected: a login is the one thing to do, so each agent gets only that (or its install).
-  const emptyRow = ([agent, name]: [AccountAgent, string]) => {
-    const found = terminal?.find((x) => x.agent === agent);
-    const own = drawn?.find((a) => a.agent === agent && a.default);
-    const missing = found && !found.found;
-    return (
-      <div key={agent} className="prv-row nost" data-row={agent}>
-        <Mark name={agent} />
-        <span className="prv-name">{name}</span>
-        <span className="prv-ver">{versionOf(found?.version)}</span>
-        <span className="prv-meta" />
-        <span className="prv-act">
-          {missing ? (
-            <button type="button" className="btn" onClick={() => void openExternal(INSTALL[agent])}>
-              {t('providers.install')}
-            </button>
-          ) : (
-            own && (
-              <button type="button" className="btn" disabled={!!signin} onClick={() => void ownSignIn(own)}>
-                {t('providers.loginTerminal')}
-              </button>
-            )
-          )}
-        </span>
-      </div>
-    );
-  };
+  const locked = !!removal || !!signin || !!signOut;
 
-  // agents.toml (from the Agents page): Finder shows it in the app; the path line under the lede is always there to copy.
   const openFile = () => {
-    // Ticket 354: before the first agent is added the file is not written, and the click showed nothing.
     if (inApp() && file) void reveal(dirOf(file), file.split('/').pop()!).catch(() => setPathNote(t('settingsRef.noFile')));
   };
-  const addAt = useRef<HTMLDivElement>(null);
+
+  const renderSheets = (agent: AccountAgent) => (
+    <>
+      {removal?.account.agent === agent && (
+        <RemoveSheet
+          t={t}
+          removal={removal}
+          onLogout={() => void (removal.phase === 'blocked' ? closeAndRemove(removal) : logout(removal))}
+          onLeftovers={() => void confirmLeftovers(removal)}
+          onCancel={() => setRemoval(null)}
+        />
+      )}
+      {signOut?.account.agent === agent && (
+        <SignOutSheet
+          t={t}
+          account={signOut.account}
+          running={signOut.running}
+          sessions={runningOn(sessions, signOut.account)}
+          onConfirm={() => void runSignOut(signOut.account)}
+          onCancel={() => setSignOut(null)}
+        />
+      )}
+    </>
+  );
+
+  const renderSignIn = (agent: AccountAgent, name: string) =>
+    signin?.agent === agent ? (
+      <SignInPanel
+        t={t}
+        name={name}
+        signin={signin}
+        onCode={(code) =>
+          core.signInCode(signin.attempt!, code).then(
+            () => {},
+            (e) => setSignin({ ...signin, error: message(e) }),
+          )
+        }
+        onCancel={() => cancelSignIn(signin)}
+        onRetry={() => void signIn(agent, signin.label, signin.id)}
+        onTerminal={
+          signin.id
+            ? undefined
+            : () => {
+                setSignin(null);
+                void add(agent, signin.label);
+              }
+        }
+      />
+    ) : null;
+
   return (
     <section id="s-accounts" aria-labelledby="h-accounts" className="accounts ssec">
       <h2 id="h-accounts" className="sr">
         {t('settings.page.providers')}
       </h2>
-      {/* Settings kit head: the title line holds the page's one action. What belongs to a section sits on that section's
-          heading (Check again on Connected), and the agent list file is the page's last row. */}
-      <PageSummary parts={accounts && listed ? [[t('summary.agents'), AGENTS.filter(([agent]) => !agentsOff.includes(agent)).length + entries.length], [t('summary.accounts'), accounts.length]] : []} />
-      <PageActions>
-        <button className="btn withicon" onClick={() => (setAddOpen(true), addAt.current?.scrollIntoView({ block: 'start' }))}>
-          <Icon name="plus" size={14} />
-          {t('providers.addAgent')}
-        </button>
-      </PageActions>
+      <PageSummary
+        parts={
+          accounts && listed
+            ? [
+                [t('summary.agents'), AGENTS.filter(([agent]) => !agentsOff.includes(agent)).length + entries.length],
+                [t('summary.accounts'), accounts.length],
+                [t('providers.default'), defaultAgentSummary(t, defaultAgent, rows, agentsOff)],
+              ]
+            : []
+        }
+      />
       <ErrorLine t={t} error={error} />
       {!accounts && !error ? (
         <p className="lede" role="status">
@@ -935,68 +618,77 @@ export function AccountsPage({ t, core, onViewUsage, open: asked, focus, project
           </p>
         )
       )}
-      <div className="prv-sec">
-        <div className="prv-head">
-          <h3>
-            {t('agents.new.title')} <span className="prv-dim">{t('providersPage.forAll')}</span>
-          </h3>
-        </div>
-        <div className="scard prv-top">
-          <DefaultPicker t={t} core={core} acp={rows} known={projects} onOpenPage={onOpenPage} onOpenRow={(name) => (setOpenRow(name), document.querySelector(`[data-row="${name}"]`)?.scrollIntoView({ block: 'nearest' }))} />
-        </div>
-      </div>
-      <div className="prv-sec">
-        <div className="prv-head">
-          <h3>{t(empty ? 'providers.none' : 'providers.connected')}</h3>
-          <span className="prv-pr">
-            <UpdateAll t={t} core={core} shown={[...(terminal ?? []).map((x): [string, string | null | undefined] => [x.agent, x.path]), ...entries.map((r): [string, string | null] => [r.name, r.found_path])]} />
-            <span role="status" data-field="agents-checked">
-              {checkedAt ? t('providers.checked', { age: ageText(checkedAt, now, t) }) : ''}
-            </span>
-            <button type="button" className="btn withicon prv-ghost flush" aria-label={t('agents.page.recheck')} disabled={rechecking} aria-busy={rechecking} onClick={() => void recheck()}>
-              <RefreshIcon />
-              {t('agents.page.recheck')}
-            </button>
-          </span>
-        </div>
-        <div className="scard prv-card">
-          {accounts && listed ? AGENTS.map(empty ? emptyRow : agentRow) : <p className="prv-closed" role="status">{t('agents.page.checking')}</p>}
-          {listed && cards.map(entryRow)}
-        </div>
-      </div>
-      <AddAgentRow t={t} core={core} rows={rows} entries={entries} form={form} setForm={setForm} open={addOpen} setOpen={setAddOpen} at={addAt} onRecheck={recheckRows} onApproved={approved} onStepsApproved={(row) => (approved(row.label), setOpenRow(row.name))} />
-      {file && (
-        <div className="prv-sec">
-          <div className="prv-head">
-            <h3>{t('settingsRef.files')}</h3>
-          </div>
-          <div className="scard">
-            <Row
-              setting="agentsFile"
-              label={t('settingsRef.agentsFile')}
-              desc={
-                <span data-field="agents-toml-path">
-                  <code className="mono prv-file" title={file}>
-                    <bdi>{file}</bdi>
-                  </code>
-                  {pathNote && <span role="status"> · {pathNote}</span>}
-                </span>
-              }
-              control={
-                <>
-                  <button className="btn" aria-label={t('settingsRef.copyPath')} onClick={() => void copyText(file).then((ok) => setPathNote(t(ok ? 'agents.page.copied' : 'about.copyFailed')))}>
-                    {t('agents.page.copy')}
-                  </button>
-                  <button className="btn withicon" aria-label={t('agents.page.openFile')} onClick={openFile}>
-                    <StrokeIcon name="ext" size={14} />
-                    {t('settingsRef.open')}
-                  </button>
-                </>
-              }
-            />
-          </div>
-        </div>
-      )}
+
+      <NewSessionsCard t={t} core={core} acp={rows} known={projects} />
+
+      <ProviderSplit
+        t={t}
+        core={core}
+        accounts={accounts}
+        drawn={drawn}
+        terminal={terminal}
+        rows={rows}
+        turns={turns}
+        sessions={sessions}
+        usage={usage}
+        listed={listed}
+        checkedAt={checkedAt}
+        now={now}
+        rechecking={rechecking}
+        recheck={recheck}
+        selected={selected}
+        setSelected={setSelected}
+        narrowDetail={narrowDetail}
+        setNarrowDetail={setNarrowDetail}
+        agentsOff={agentsOff}
+        defaultAgent={defaultAgent}
+        checks={checks}
+        checking={checking}
+        checked={checked}
+        checkError={checkError}
+        check={check}
+        loginEnded={loginEnded}
+        locked={locked}
+        signingIn={!!signin}
+        commands={commands}
+        setCommands={setCommands}
+        changing={changing}
+        setChanging={setChanging}
+        removing={removing}
+        setRemoving={setRemoving}
+        form={form}
+        setForm={setForm}
+        file={file}
+        pathNote={pathNote}
+        setPathNote={setPathNote}
+        openFile={openFile}
+        onHooks={onHooks}
+        onViewUsage={onViewUsage}
+        renderSheets={renderSheets}
+        renderSignIn={renderSignIn}
+        onAddBrowser={(agent, n) => signIn(agent, n)}
+        onAddTerminal={(agent, n) => add(agent, n)}
+        onOwnSignIn={ownSignIn}
+        onSignIn={signIn}
+        onAskSignOut={(a) => setSignOut({ account: a, running: false })}
+        onRename={(a, label) =>
+          renameAccount(core, a, label).then(() => {
+            setAccounts((list) => list && list.map((x) => (x.agent === a.agent && x.id === a.id ? { ...x, label } : x)));
+            void snapshot().catch(() => {});
+          })
+        }
+        onAskRemove={(a) => void askRemove(a)}
+        onPickDefault={pickDefault}
+        onRemoveEntry={removeEntry}
+        onApproved={approved}
+        onStepsApproved={(row) => {
+          approved(row.label);
+          setSelected(row.name);
+        }}
+        onRefresh={refresh}
+        onReadAgents={readAgents}
+        onRecheckRows={recheckRows}
+      />
     </section>
   );
 }
@@ -1042,9 +734,7 @@ function RemoveSheet({ t, removal, onLogout, onLeftovers, onCancel }: { t: T; re
         </>
       ) : (
         <>
-          <p>
-            {t('settings.accounts.confirm', { label: account.label, loss: lossLine(t, sessions) })}
-          </p>
+          <p>{t('settings.accounts.confirm', { label: account.label, loss: lossLine(t, sessions) })}</p>
           {phase === 'logout' && (
             <p ref={wait} tabIndex={-1} className="cap">
               {t('settings.accounts.loggingOut')}
@@ -1151,7 +841,8 @@ function SignInPanel({ t, name, signin, onCode, onCancel, onRetry, onTerminal }:
             <>
               <label>
                 {t('settings.accounts.pasteCode')}{' '}
-                <input {...PLAIN}
+                <input
+                  {...PLAIN}
                   value={code}
                   disabled={!link}
                   onChange={(e) => setCode(e.target.value)}

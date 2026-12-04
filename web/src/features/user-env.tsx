@@ -43,7 +43,7 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
   const keptShown = keep.join(' ');
   const left = secrets.filter((n) => !keep.includes(n));
   return (
-    <Sec id="h-shell-env" title={t('userEnv.title')}>
+    <Sec id="h-shell-env" label={t('userEnv.title')} className="env-cache-bottom">
       <Row
         label={t('field.envInheritShell')}
         desc={error ? <span role="alert" title={error}>{plainError(t, error)}</span> : t('userEnv.inheritDesc')}
@@ -136,7 +136,7 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
 registerSettingsSection({
   page: 'providers',
   id: 'agents.shell-env',
-  order: 20,
+  order: 31,
   // The name list shows only while the switch is off, so the switch is the one searchable field.
   fields: [
     { key: 'envInheritShell', at: '[data-setting="envInheritShell"]' },

@@ -1,16 +1,366 @@
-// Ticket 391: what a new session starts with, on the Providers page. The page's top block holds the default picker (DefaultPicker.tsx); each
-// Claude or Codex card's 새 세션 기본값 block holds its model and effort. ModelPick moved here from
-// features/new-session-defaults.tsx (ticket 223), split into its two lines; its logic is unchanged.
+// Ticket 391 & PR 1A Commit 6 (§4.10): what a new session starts with on the Providers page.
+// NewSessionsCard renders Block 1 (Default agent, conditional Model/Effort sub-rows, Permissions) using the shell Row kit.
+// ModelDefaults remains exported for per-project overrides in features/projects.tsx.
 import { PLAIN } from '../../plainText';
-import { useState } from 'react';
-import { efforts, models } from '../../picker/catalog';
-import { Reset, Select, SourceTag, type Source } from '../shell/Row';
+import { useEffect, useState } from 'react';
+import { effortLabel, efforts, modelLabel, models, reportedLabel } from '../../picker/catalog';
+import { Reset, Row, Sec, Seg, Select, SourceTag, Why, type Source } from '../shell/Row';
 import { useFeatureSetting } from '../useFeatureSetting';
-import { isOff, MODEL_NAME, modelChoices, MODELS_OFF, NEW_DEFAULTS, useCustomModels, type AgentCli, type Defaults, type ModelDefault, type Stored } from '../agents/newDefaults';
-import type { CoreClient } from '../../api';
-import { Ln, type T } from './providers';
+import { DEFAULT_AGENT } from '../onboarding/state';
+import {
+  ACP_NEW_DEFAULTS,
+  AGENTS_OFF,
+  isOff,
+  legacyChoice,
+  MODEL_NAME,
+  modelChoices,
+  MODELS_OFF,
+  NEW_DEFAULTS,
+  useCustomModels,
+  type AgentChoice,
+  type AgentCli,
+  type Defaults,
+  type ModelDefault,
+  type Stored,
+} from '../agents/newDefaults';
+import type { AcpRow, CoreClient } from '../../api';
+import { ErrorLine } from '../../errors';
+import { Ln, PINNED_ACP, type T } from './providers';
 
 const CUSTOM = '__custom';
+const DEFAULT_PERMISSION: AgentChoice = 'full-access';
+type Permissions = Record<AgentCli, AgentChoice> & { claude_bypass_disabled?: boolean };
+
+/** Label shown for the currently selected default agent in PageSummary or previews. */
+export function defaultAgentSummary(t: T, agent: string, acp: AcpRow[], off: string[]): string {
+  if (!agent) return t('agents.new.lastUsed');
+  if (agent === 'terminal') return t('providersPage.shell');
+  if (agent === 'claude' || agent === 'codex') {
+    const label = agent === 'claude' ? 'Claude' : 'Codex';
+    return off.includes(agent) ? `${label} (${t('providersManage.off')})` : label;
+  }
+  if (agent.startsWith('acp:')) {
+    const name = agent.slice(4);
+    const row = acp.find((r) => r.name === name);
+    return row?.label ?? name;
+  }
+  return agent;
+}
+
+/** Block 1 of Settings > Providers (§4.10): Default agent Select + conditional Model/Effort sub-rows + Permissions Select. */
+export function NewSessionsCard({
+  t,
+  core,
+  acp,
+  known = [],
+}: {
+  t: T;
+  core: CoreClient;
+  acp: AcpRow[];
+  known?: string[];
+}) {
+  const [agent, setAgent] = useFeatureSetting(DEFAULT_AGENT);
+  const [off] = useFeatureSetting(AGENTS_OFF);
+  const [stored, setStored] = useFeatureSetting(NEW_DEFAULTS);
+  const [acpStored, setAcpStored] = useFeatureSetting(ACP_NEW_DEFAULTS);
+  const [modelsOff] = useFeatureSetting(MODELS_OFF);
+  const custom = useCustomModels(core);
+  const [typed, setTyping] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+
+  // Permissions state (core per-agent `agents.permission`, synced after legacy migration finishes).
+  const [perms, setPerms] = useState<Permissions | null>(null);
+  const [permError, setPermError] = useState<unknown>('');
+  const moving = !!legacyChoice(stored);
+  useEffect(() => {
+    if (moving) return;
+    let live = true;
+    (core.request({ op: 'agent_permission_get' }) as Promise<Permissions>).then(
+      (r) => live && setPerms(r),
+      (e) => live && setPermError(e),
+    );
+    return () => void (live = false);
+  }, [core, moving]);
+
+  const cli = agent === 'claude' || agent === 'codex' ? (agent as AgentCli) : null;
+  const acpName = agent.startsWith('acp:') ? agent.slice(4) : null;
+  const row = acpName ? acp.find((r) => r.name === acpName) : undefined;
+  const cur: ModelDefault = (cli ? stored.all[cli] : acpName ? acpStored[acpName] : null) ?? {};
+  const write = (v: ModelDefault) => {
+    if (cli) setStored({ ...stored, all: { ...stored.all, [cli]: v } });
+    else if (acpName) setAcpStored({ ...acpStored, [acpName]: v });
+  };
+
+  // Agent select options: "Last used", enabled Claude/Codex, approved ACP (pinned first, then by label), Plain shell.
+  const approvedAcp = [...acp.filter((r) => r.acp && r.state === 'approved')].sort(
+    (a, b) => Number(b.name === PINNED_ACP) - Number(a.name === PINNED_ACP) || a.label.localeCompare(b.label),
+  );
+  const agentOptions: { value: string; label: string }[] = [
+    { value: '', label: t('agents.new.lastUsed') },
+    ...(['claude', 'codex'] as const)
+      .filter((v) => !off.includes(v))
+      .map((v) => ({ value: v, label: v === 'claude' ? 'Claude' : 'Codex' })),
+    ...approvedAcp.map((r) => ({ value: `acp:${r.name}`, label: r.label })),
+    { value: 'terminal', label: t('providersPage.shell') },
+  ];
+  // Preserve a stored value that is currently turned off or unapproved without rewriting localStorage.
+  const storedMissing = agent !== '' && !agentOptions.some((o) => o.value === agent);
+  if (storedMissing) {
+    const label = cli
+      ? `${cli === 'claude' ? 'Claude' : 'Codex'} (${t('providersManage.off')})`
+      : acpName
+        ? `${row?.label ?? agent} (${t('picker3.notReady')})`
+        : agent;
+    agentOptions.splice(1, 0, { value: agent, label });
+  }
+
+  // Model & effort options for a specific agent (hidden when "Last used" or "Plain shell").
+  const unset = t('agents.new.agentDefault');
+  const listedModel = (m?: string) => !!cli && models(cli).some((o) => o.value === m);
+  const typing =
+    !!cli &&
+    (typed === agent
+      ? !custom[cli]?.some((m) => m.id === cur.model)
+      : !!cur.model && !listedModel(cur.model) && !custom[cli]?.some((m) => m.id === cur.model));
+  const badCustom = typing && draft !== '' && !MODEL_NAME.test(draft);
+
+  const storeModel = (model?: string) =>
+    write({
+      model,
+      effort: cli
+        ? efforts(cli, model ?? null).some((e) => e.value === cur.effort)
+          ? cur.effort
+          : undefined
+        : cur.effort,
+    });
+  const pickModel = (v: string) => {
+    setTyping(v === CUSTOM ? agent : null);
+    setDraft('');
+    storeModel(v === CUSTOM ? undefined : v || undefined);
+  };
+
+  const cliModels = cli
+    ? modelChoices(cli, custom).filter((o) => o.value !== null && (!isOff(modelsOff, cli, o.value) || o.value === cur.model))
+    : [];
+  const acpAllModels = row?.models ?? [];
+  const acpShownModels = acpName
+    ? acpAllModels.filter((m) => !modelsOff.acp?.[acpName]?.includes(m.value) || m.value === cur.model)
+    : [];
+  const showModelRow = !!cli || !!acpName;
+
+  const rawEfforts = cli
+    ? efforts(cli, cur.model ?? null)
+        .filter((o) => o.value !== null)
+        .map((o) => ({ value: o.value!, label: o.label }))
+    : acpName
+      ? (row?.efforts ?? [])
+      : [];
+  const effortChoices: [string, string][] = rawEfforts.length
+    ? [
+        ['', unset],
+        ...rawEfforts.map((e): [string, string] => [e.value, e.label]),
+        ...(acpName && cur.effort && !rawEfforts.some((e) => e.value === cur.effort)
+          ? [[cur.effort, cur.effort] as [string, string]]
+          : []),
+      ]
+    : [];
+  const showEffortRow = showModelRow && effortChoices.length > 0;
+
+  // Preview sentence under Default agent when a specific agent is chosen (§4.10).
+  const agentName = cli === 'claude' ? 'Claude' : cli === 'codex' ? 'Codex' : (row?.label ?? agentOptions.find((o) => o.value === agent)?.label ?? agent);
+  const modelWord = !cur.model
+    ? unset
+    : cli
+      ? modelLabel(cli, cur.model, modelChoices(cli, custom)) || reportedLabel(cli, cur.model) || cur.model
+      : (row?.models?.find((m) => m.value === cur.model)?.label ?? cur.model);
+  const effortWord = !cur.effort
+    ? ''
+    : cli
+      ? effortLabel(cli, cur.model ?? null, cur.effort)
+      : (row?.efforts?.find((e) => e.value === cur.effort)?.label ?? cur.effort);
+  const previewValue =
+    cli || acpName
+      ? [agentName, modelWord, effortWord].filter(Boolean).join(' · ')
+      : agentName;
+  const agentDesc = agent === '' ? t('providersPage.lastUsedDesc') : t('providersPage.startsWith', { value: previewValue });
+
+  // Permissions logic: scoped to the selected CLI agent, or applied across CLI agents when "Last used".
+  const permTarget: AgentCli = cli ?? 'claude';
+  const codexOnly = cli === 'codex';
+  const bypassBlocked = !codexOnly && !!perms?.claude_bypass_disabled;
+  const permValue = perms
+    ? codexOnly && perms.codex === 'accept-edits'
+      ? 'ask'
+      : perms[permTarget]
+    : '';
+  const writePerm = (choice: string) => {
+    setPermError('');
+    if (cli) {
+      (core.request({ op: 'agent_permission_set', agent: cli, choice }) as Promise<Permissions>).then(setPerms, setPermError);
+      return;
+    }
+    const codexChoice = choice === 'accept-edits' ? 'ask' : choice;
+    Promise.all([
+      core.request({ op: 'agent_permission_set', agent: 'claude', choice }) as Promise<Permissions>,
+      core.request({ op: 'agent_permission_set', agent: 'codex', choice: codexChoice }) as Promise<Permissions>,
+    ]).then(([, next]) => setPerms(next), setPermError);
+  };
+
+  return (
+    <Sec id="h-new-sessions" title={t('providersPage.newSessions')}>
+      <Row
+        setting="newDefaultAgent"
+        label={t('agents.new.agent')}
+        desc={agentDesc}
+        reset={<Reset t={t} label={t('agents.new.agent')} show={agent !== ''} run={() => setAgent('')} />}
+        control={
+          <Select label={t('agents.new.agent')} value={agent} onChange={setAgent}>
+            {agentOptions.map((o) => (
+              <option key={o.value || '__last'} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
+        }
+      />
+      {showModelRow && (
+        <Row
+          setting="newDefaultModel"
+          sub
+          label={t('agents.new.model')}
+          desc={acpName && !acpAllModels.length && !cur.model ? t('picker3.signInModels') : undefined}
+          chip={cli ? <SourceTag t={t} source={sourceOf(stored, cli, 'model', null, known)} /> : undefined}
+          reset={<Reset t={t} label={t('agents.new.model')} show={!!cur.model} run={() => pickModel('')} />}
+          control={
+            cli ? (
+              <Select label={t('agents.new.model')} value={typing ? CUSTOM : (cur.model ?? '')} onChange={pickModel}>
+                <option value="">{unset}</option>
+                {cliModels.map((o) => (
+                  <option key={o.value!} value={o.value!}>
+                    {isOff(modelsOff, cli, o.value) ? t('providers.offTag', { label: o.label }) : o.label}
+                  </option>
+                ))}
+                <option value={CUSTOM}>{t('agents.new.custom')}</option>
+              </Select>
+            ) : acpAllModels.length > 0 || cur.model ? (
+              <Select label={t('agents.new.model')} value={cur.model ?? ''} onChange={(v) => storeModel(v || undefined)}>
+                <option value="">{unset}</option>
+                {acpShownModels.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {modelsOff.acp?.[acpName!]?.includes(m.value) ? t('providers.offTag', { label: m.label }) : m.label}
+                  </option>
+                ))}
+                {cur.model && !acpShownModels.some((m) => m.value === cur.model) && (
+                  <option value={cur.model}>{cur.model}</option>
+                )}
+              </Select>
+            ) : null
+          }
+          extra={
+            typing ? (
+              <div className="ns-custom">
+                <input
+                  {...PLAIN}
+                  className="search mono"
+                  aria-label={t('agents.new.customName', { agent: cli === 'codex' ? 'Codex' : 'Claude' })}
+                  aria-invalid={badCustom}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={typed === agent ? draft : (cur.model ?? '')}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setTyping(agent);
+                    setDraft(v);
+                    storeModel(MODEL_NAME.test(v) ? v : undefined);
+                  }}
+                />
+                {badCustom && (
+                  <p className="conflict" role="alert">
+                    {t('agents.new.customBad')}
+                  </p>
+                )}
+              </div>
+            ) : undefined
+          }
+        />
+      )}
+      {showEffortRow && (
+        <Row
+          setting="newDefaultEffort"
+          sub
+          label={t('agents.new.effort')}
+          chip={cli ? <SourceTag t={t} source={sourceOf(stored, cli, 'effort', null, known)} /> : undefined}
+          reset={
+            <Reset
+              t={t}
+              label={t('agents.new.effort')}
+              show={!!cur.effort}
+              run={() => write({ ...cur, effort: undefined })}
+            />
+          }
+          control={
+            effortChoices.length <= 4 ? (
+              <Seg
+                name="new-default-effort"
+                label={t('agents.new.effort')}
+                value={cur.effort ?? ''}
+                options={effortChoices}
+                onChange={(v) => write({ ...cur, effort: v || undefined })}
+              />
+            ) : (
+              <Select
+                label={t('agents.new.effort')}
+                value={cur.effort ?? ''}
+                onChange={(v) => write({ ...cur, effort: v || undefined })}
+              >
+                {effortChoices.map(([v, lbl]) => (
+                  <option key={v || '__default'} value={v}>
+                    {lbl}
+                  </option>
+                ))}
+              </Select>
+            )
+          }
+        />
+      )}
+      <Row
+        setting="newDefaultPermissions"
+        label={t('providersManage.permission')}
+        desc={t('providersManage.permissionNote')}
+        why={bypassBlocked ? <Why id="why-new-bypass" reason={t('providersManage.bypassOff')} /> : undefined}
+        reset={
+          perms ? (
+            <Reset
+              t={t}
+              label={t('providersManage.permission')}
+              show={!bypassBlocked && permValue !== DEFAULT_PERMISSION}
+              run={() => writePerm(DEFAULT_PERMISSION)}
+            />
+          ) : undefined
+        }
+        control={
+          perms ? (
+            <Select
+              label={t('providersManage.permission')}
+              describedBy={bypassBlocked ? 'why-new-bypass' : undefined}
+              value={permValue}
+              onChange={writePerm}
+            >
+              <option value="own">{t('agents.new.permOwn')}</option>
+              <option value="ask">{t('agents.new.permAsk')}</option>
+              {!codexOnly && <option value="accept-edits">{t('agents.new.permEdits')}</option>}
+              <option value="auto">{t('mode.auto')}</option>
+              <option value="full-access" disabled={bypassBlocked}>
+                {t(codexOnly ? 'agents.new.permYolo' : 'mode.bypass permissions')}
+              </option>
+            </Select>
+          ) : null
+        }
+        extra={permError ? <ErrorLine t={t} error={permError} /> : undefined}
+      />
+    </Sec>
+  );
+}
 
 /** 모델 and 생각 수준 of one agent's 새 세션 기본값: for all projects (Providers), or for `project` (ticket 1040: its page on
  *  Settings > Projects, which draws one reset for the pair and no source tags). */

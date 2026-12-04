@@ -160,7 +160,9 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
       const el = body.current?.querySelector<HTMLElement>(anchor);
       if (el) {
         initialAnchor.current = '';
-        el.scrollIntoView({ block: 'center' });
+        const box = scroller.current;
+        if (box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 24;
+        else el.scrollIntoView({ block: 'center' });
       } else if (performance.now() < until) {
         frame = requestAnimationFrame(tick);
       }

@@ -28,8 +28,8 @@ const JUMP_EVENT = 'nunchiro:keys.jump';
 const HINTS_ID = 'keys-hints';
 const toHints = () => {
   const h = document.getElementById(HINTS_ID);
-  // Only the settings body scrolls: scrollIntoView also moved the window's own panels when the part sat near the end.
-  const body = h?.closest<HTMLElement>('.sbody');
+  // Only the settings pane scrolls: scrollIntoView also moved the window's own panels when the part sat near the end.
+  const body = h?.closest<HTMLElement>('.spage') ?? h?.closest<HTMLElement>('.sbody');
   if (h && body) body.scrollTop += h.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
   h?.focus({ preventScroll: true });
 };

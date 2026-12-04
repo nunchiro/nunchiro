@@ -12,7 +12,7 @@ const openSettings = async (app: Page) => {
 const offsets = (app: Page) =>
   app.evaluate(() => {
     const out: string[] = [];
-    for (let e: Element | null = document.querySelector('.sbody')!.parentElement; e; e = e.parentElement)
+    for (let e: Element | null = document.querySelector('.spage')!.parentElement; e; e = e.parentElement)
       out.push(`${e.tagName}.${e.className} top=${Math.round(e.getBoundingClientRect().top)} scroll=${e.scrollTop},${e.scrollLeft}`);
     return out;
   });
@@ -23,10 +23,10 @@ test('settings-no-window-shift: scrolling Settings to the bottom shifts no eleme
   await openWindow(app);
   await openSettings(app);
   const before = await offsets(app);
-  const pane = (await app.locator('.spage > .sbody').boundingBox())!;
+  const pane = (await app.locator('.spage').boundingBox())!;
   await app.mouse.move(pane.x + pane.width / 2, pane.y + pane.height / 2);
   for (let i = 0; i < 12; i++) await app.mouse.wheel(0, 600);
-  await expect.poll(() => app.locator('.spage > .sbody').evaluate((e) => Math.round(e.scrollTop + e.clientHeight) >= e.scrollHeight - 1)).toBe(true);
+  await expect.poll(() => app.locator('.spage').evaluate((e) => Math.round(e.scrollTop + e.clientHeight) >= e.scrollHeight - 1)).toBe(true);
   // Tab through to the last control too: focus moving to the end must not scroll an ancestor either.
   await app.locator('.spage > .sbody').evaluate((e) => [...e.querySelectorAll<HTMLElement>('input, button, select')].at(-1)?.focus());
   expect(await offsets(app)).toEqual(before);

@@ -310,7 +310,7 @@ function FontPicker({ t, fonts, current, pick, preview }: { t: T; fonts: Family[
   // past the window's edge. The settings scroller moves only by what is cut off.
   useLayoutEffect(() => {
     const pop = list.current?.parentElement;
-    const body = pop?.closest('.spage > .sbody');
+    const body = pop?.closest<HTMLElement>('.spage') ?? pop?.closest<HTMLElement>('.sbody');
     if (!open || !pop || !body) return;
     const over = pop.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
     if (over > 0) body.scrollTop += over;

@@ -1170,7 +1170,7 @@
   font-size: var(--fs-11);
   font-weight: 500;
   line-height: 20px;
-  text-align: left;
+  text-align: start;
 }
 .settings[role='region'] .stable td {
   padding: 10px var(--row-px);

@@ -285,26 +285,20 @@ export function ThemePage({ t, core, settings, update }: { t: T; core: CoreClien
     if (p) preview(p);
   };
 
-  // final.html F.theme themeLight/themeDark: a slot lists the installed themes (the ⋯ menu also reaches online ones); a slot's
-  // pick outside that list (hidden, or a migrated one) stays selectable.
+  // final.html F.theme themeLight/themeDark: plain slot rows (no filled radio bands); a slot lists installed themes
+  // (the ⋯ menu also reaches online ones); a slot's pick outside that list (hidden, or a migrated one) stays selectable.
   const slotRow = (slot: 'light' | 'dark') => {
     const cur = slot === 'light' ? settings.themeLight : settings.themeDark;
     const list = [...builtIns.filter((p) => !hidden.has(p.id)), ...settings.themesImported];
     if (!list.some((p) => p.id === cur.id)) list.push(cur);
     const label = t(slot === 'light' ? 'settings.theme.whenLight' : 'settings.theme.whenDark');
-    const on = !fixed && target === slot;
     return (
       <Row
         sub
-        className={on ? 'tslot on' : 'tslot'}
         reset={<Reset t={t} label={label} show={cur.id !== (slot === 'light' ? DEFAULTS.themeLight : DEFAULTS.themeDark).id} run={() => apply(slot === 'light' ? DEFAULTS.themeLight : DEFAULTS.themeDark, slot)} />}
-        label={
-          <button type="button" className="tslotbtn" aria-pressed={on} onClick={() => setPicked(slot)}>
-            {label}
-          </button>
-        }
+        label={label}
         control={
-          // Opening a dropdown selects its row. Never on focus: tabbing past it must not move the selection.
+          // Opening a dropdown targets its slot. Never on focus: tabbing past it must not move the selection.
           <span onPointerDown={() => setPicked(slot)} onKeyDown={(e) => [' ', 'Enter', 'ArrowUp', 'ArrowDown'].includes(e.key) && setPicked(slot)}>
             <Select label={label} value={cur.id} onChange={(id) => apply(list.find((p) => p.id === id)!, slot)}>
               {list.map((p) => (
@@ -351,13 +345,25 @@ export function ThemePage({ t, core, settings, update }: { t: T; core: CoreClien
       />
       <div className="stgallery">
       <div className="tfilter">
-        <div className="tchips" role="group" aria-label={t('settings.theme.show')}>
-          {CHIPS.map((c) => (
-            <button key={c} className="chip" aria-pressed={chip === c} onClick={() => setChip(c)}>
-              {t(CHIP_NAME[c])}
-            </button>
-          ))}
-        </div>
+        <Seg
+          name="theme-filter"
+          label={t('settings.theme.show')}
+          value={chip}
+          onChange={setChip}
+          options={CHIPS.map((c) => [c, t(CHIP_NAME[c])])}
+        />
+        {!fixed && (
+          <div className="tfill">
+            <span className="tfill-lab">{t('settingsA.themeFills')}</span>
+            <Seg
+              name="theme-target"
+              label={t('settingsA.themeFills')}
+              value={target}
+              onChange={(v) => setPicked(v)}
+              options={[['light', t('settings.theme.chipLight')], ['dark', t('settings.theme.chipDark')]]}
+            />
+          </div>
+        )}
       </div>
       {note && (
         <p className="lede" role="status">
@@ -429,7 +435,7 @@ export function ThemePage({ t, core, settings, update }: { t: T; core: CoreClien
           // (ticket 1088, the default) is the theme's own colour, which follows a theme change. With seven choices the six
           // swatches show as dots (name read aloud and on hover) so the row keeps its control right of its label.
           <fieldset disabled={settings.chatColours === 'plain'} style={{ border: 0, margin: 0, padding: 0, minWidth: 0, opacity: settings.chatColours === 'plain' ? 0.5 : 1 }}>
-            <Seg name="chat-accent" label={t('chatAccent.title')} value={String(settings.chatAccent)} onChange={(v) => update({ chatAccent: Number(v) })} options={([0, 1, 2, 3, 4, 5, 6] as const).map((n) => [String(n), <span data-tip={n ? t(`chatAccent.s${n}` as Key) : undefined}><i aria-hidden style={{ display: 'inline-block', width: '0.8em', height: '0.8em', marginRight: n ? 0 : '0.4em', borderRadius: 'var(--r-pill)', background: n ? current.colors.palette[n] : current.id === LIGHT_PICK.id || current.id === DARK_PICK.id ? current.colors.palette[4] : themeColour(current.colors) }} /><span className={n ? 'sr' : undefined}>{t(`chatAccent.s${n}` as Key)}</span></span>])} />
+            <Seg name="chat-accent" label={t('chatAccent.title')} value={String(settings.chatAccent)} onChange={(v) => update({ chatAccent: Number(v) })} options={([0, 1, 2, 3, 4, 5, 6] as const).map((n) => [String(n), <span data-tip={n ? t(`chatAccent.s${n}` as Key) : undefined}><i data-swatch="" aria-hidden style={{ display: 'inline-block', width: '0.8em', height: '0.8em', marginRight: n ? 0 : '0.4em', borderRadius: 'var(--r-pill)', background: n ? current.colors.palette[n] : current.id === LIGHT_PICK.id || current.id === DARK_PICK.id ? current.colors.palette[4] : themeColour(current.colors) }} /><span className={n ? 'sr' : undefined}>{t(`chatAccent.s${n}` as Key)}</span></span>])} />
           </fieldset>
         }
       />

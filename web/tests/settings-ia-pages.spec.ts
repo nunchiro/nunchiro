@@ -12,10 +12,11 @@ import { en as boardWords } from '../src/i18n/areas/board-words'; // ticket 872'
 import { en as settingsBase } from '../src/i18n/areas/settings-base'; // ticket 991 C14: the rows' own titles
 import { en as settingsRows } from '../src/i18n/areas/settings-rows';
 import { en as shellChrome } from '../src/i18n/areas/shell-chrome'; // ticket 1047's field
+import { en as digestArea } from '../src/i18n/areas/digest'; // D3: Reporting (Card vs Digest) fields on Team
 
 // The node runner loads no area files by glob: the field labels come from the areas that hold them (autoPull: settings-git,
 // confirmCloseRunning: close-ask).
-const LABELS: Record<string, string> = { ...settingsBase, ...settingsRows, ...common, ...settingsArea, ...gitArea, ...closeAsk, ...boardWords, ...shellChrome };
+const LABELS: Record<string, string> = { ...settingsBase, ...settingsRows, ...common, ...settingsArea, ...gitArea, ...closeAsk, ...boardWords, ...shellChrome, ...digestArea };
 import { expect, openWindow, test, stripOnTop } from './fixtures';
 import { goPage } from './settings-nav';
 

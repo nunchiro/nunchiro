@@ -33,7 +33,7 @@ async function office(app: Page, core: Core) {
 async function newBot(app: Page) {
   await openSettings(app);
   await goPage(app, 'team');
-  await app.locator('.sbody [data-open-bots]').click();
+  await app.locator('.settings [data-open-bots]').click();
   await app.locator('[data-bots] [data-bots-new]').click();
   const dlg = app.getByRole('dialog', { name: 'New bot' });
   await expect(dlg).toBeVisible();

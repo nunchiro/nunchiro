@@ -51,7 +51,7 @@ test('bots_track_record (m5 F2): rows and the page say since when and how the wo
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'team');
-  await app.locator('.sbody [data-open-bots]').click();
+  await app.locator('.settings [data-open-bots]').click();
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   await expect(view).toBeVisible();
   // The rows: since when and how much, never the job sentence.

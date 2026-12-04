@@ -27,13 +27,13 @@ export function AlertsPage({ t, settings, update }: { t: T; settings: Settings; 
   return (
     <>
       <PageSummary parts={[[t('summary.answer'), mode && t(mode[1])], [t('summary.level'), level && t(level[1])]]} />
-      <Sec id="h-alerts" title={t('settings.section.whenWaiting')}>
+      <Sec id="h-alerts" title={t('settings.section.whenWaiting')} help={t('settingsA.reportingInTeam')}>
         <Row
           top
           id="h-strip"
           label={t('settingsReset.strip')}
           reset={<Reset t={t} label={t('settingsReset.strip')} show={settings.strip !== DEFAULTS.strip} run={() => update({ strip: DEFAULTS.strip })} />}
-          extra={<RadioCards name="strip" cols labelledBy="h-strip" value={settings.strip} onChange={(v) => update({ strip: v })} options={MODES.map(([v, title, cap]): [Strip, string, string] => [v, t(title), t(cap)])} />}
+          extra={<RadioCards name="strip" labelledBy="h-strip" value={settings.strip} onChange={(v) => update({ strip: v })} options={MODES.map(([v, title, cap]): [Strip, string, string] => [v, t(title), t(cap)])} />}
         />
         <Row
           id="h-notify-default"
@@ -78,7 +78,7 @@ const LEVELS: [Level, Key][] = [
 
 const CHIP: Partial<Record<Permission, [Key, string]>> = {
   granted: ['settingsA.allowed', 'ok'],
-  denied: ['settingsA.blocked', 'warn'],
+  denied: ['settingsA.blocked', 'err'],
   default: ['settingsA.notAsked', ''],
 };
 
@@ -149,7 +149,7 @@ function SoundRow({ t, event, label, value, dflt, volume, onChange }: { t: T; ev
               </option>
             ))}
           </Select>
-          <button type="button" className="btn icon" aria-label={t(event === 'done' ? 'settings.alerts.previewDone' : 'settings.alerts.previewWaiting')} disabled={value === 'off'} data-idle={value === 'off' || undefined} onClick={() => play(value, volume)}>
+          <button type="button" className="btn icon" style={{ width: 28, height: 28 }} aria-label={t(event === 'done' ? 'settings.alerts.previewDone' : 'settings.alerts.previewWaiting')} disabled={value === 'off'} data-idle={value === 'off' || undefined} onClick={() => play(value, volume)}>
             <Icon name="triangle-right" size={14} />
           </button>
         </>

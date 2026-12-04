@@ -13,7 +13,7 @@ export type T = (key: Key, args?: Record<string, string | number>) => string;
 export type Channel = { state: string; since_ms: number; remote_version?: string; remote_protocol?: number; local_protocol: number; error?: string; latency_ms?: number };
 // Only a live connection has current remote facts; after a drop the version is what was last seen.
 export const remoteText = (c: Channel | null, t: T, unknown: string) => c?.remote_version ? c.state === 'up' ? t('machines.v25.remoteValue', { version: c.remote_version, protocol: c.remote_protocol ?? unknown }) : t('machines.v25.lastSeen', { version: c.remote_version }) : unknown;
-export const TONE: Record<string, 'ok' | 'warn' | 'bad'> = { up: 'ok', reconnecting: 'warn', down: 'bad', version_mismatch: 'bad' };
+export const TONE: Record<string, 'ok' | 'warn' | 'bad' | 'run'> = { up: 'ok', connecting: 'run', reconnecting: 'warn', down: 'bad', version_mismatch: 'bad' };
 // `saved`: what settings.json holds, without what `ssh -G` adds; the Edit form and Open terminal start from it.
 // Ticket 1068: `host` and `user` are what the alias's Host block in ~/.ssh/config names.
 export type Alias = { name: string; host?: string; user?: string };

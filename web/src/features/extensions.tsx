@@ -675,7 +675,7 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
 
 // The id stays `extensions` (stored as a window's last page); the nav reads `settings.page.extensions` (스킬·훅).
 registerSettingsPage({ id: 'extensions', title: 'Skills & hooks', group: 'agents', order: 10, fields: [
-  { key: 'extSkills', at: 'section[aria-labelledby="h-ext-skills"] input[role="switch"]' },
-  { key: 'extMcp', at: '[data-mcp="own"] input' },
-  { key: 'extWidgets', at: 'section[data-section="widgets"] button' },
+  { key: 'extSkills', at: 'section[aria-labelledby="h-ext-skills"] input[role="switch"], section[aria-labelledby="h-ext-skills"] button' },
+  { key: 'extMcp', at: '[data-mcp="own"] input, [data-mcp="own"] button, [data-mcp="own"]' },
+  { key: 'extWidgets', at: 'section[data-section="widgets"] button, section[data-section="widgets"] #h-ext-widgets' },
 ], render: (ctx) => <ExtensionsPage {...ctx} /> });

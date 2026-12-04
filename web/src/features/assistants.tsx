@@ -2,7 +2,7 @@
 // staff's mode and reach. The limits are the core's launch flags and hook (crates/nunchiro-core/src/home_lock.rs), not
 // words in the brief; this page only picks the mode (`home.chief_mode`, absent = Ask) and says what is fixed. Owner
 // decision B (2026-11-20): a fourth mode lets shell commands run without asking, with its warning line.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { TABLES } from '../i18n';
 import type { CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
@@ -55,7 +55,17 @@ function AssistantsPage({ core, t, reveal, closeSettings }: Pick<PageContext, 'c
   // Off (`home.connectors_off`): the seat starts with no MCP server, so the claude.ai connectors never load.
   const [off, setOff, offError] = useCoreFeature<boolean>('home.connectors_off', false);
   const [team, setTeam] = useState<Team | null>(null);
-  useEffect(() => void core.request({ op: 'team_list' }).then((r) => setTeam(r as Team), () => setTeam({ teammates: [], home: '' })), [core]);
+  const [teamError, setTeamError] = useState('');
+  const loadTeam = useCallback(() => {
+    setTeamError('');
+    let live = true;
+    void core.request({ op: 'team_list' }).then(
+      (r) => live && (setTeam(r as Team), setTeamError('')),
+      (e) => live && (setTeam(null), setTeamError(rawError(e))),
+    );
+    return () => void (live = false);
+  }, [core]);
+  useEffect(() => loadTeam(), [loadTeam]);
   const lead = team && leadOf(team, '');
   // The lock is keyed on Claude seats in v1 (check SHOULD): a Codex or ACP lead gets no lock, so the rows say so.
   const claude = !lead || lead.kind === 'claude';
@@ -73,6 +83,7 @@ function AssistantsPage({ core, t, reveal, closeSettings }: Pick<PageContext, 'c
       <PageSummary parts={[[t('summary.assistant'), lead ? lead.name : team && t('summary.noAssistant')], [t('summary.mode'), modeRead && names[value]]]} />
       <BotsMoved t={t} />
       <Sec label={t('assistants.title')}>
+        <ErrorLine t={t} error={teamError} retry={loadTeam} className="err" />
         {/* Ticket 1034 (mockup bot-statusbar-1121 3-5): the main assistant's name and job; with none yet, its set-up. */}
         {lead ? (
           <>
@@ -87,7 +98,7 @@ function AssistantsPage({ core, t, reveal, closeSettings }: Pick<PageContext, 'c
               }
             />
           </>
-        ) : (
+        ) : !teamError ? (
           <Row
             label={t('assistants.noLead')}
             control={
@@ -96,7 +107,7 @@ function AssistantsPage({ core, t, reveal, closeSettings }: Pick<PageContext, 'c
               </button>
             }
           />
-        )}
+        ) : null}
         {!claude && <Row label={t('assistants.claudeOnly')} />}
         <Row
           label={t('assistants.mode')}

@@ -57,7 +57,7 @@ test('memory_search_settings: the Memory group shows the index, and turning sear
   await expect(page.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await openSettings(page);
   await goPage(page, 'team');
-  await page.locator('.sbody [data-open-bots]').click();
+  await page.locator('.settings [data-open-bots]').click();
   const group = page.getByRole('dialog', { name: 'Bots' }).locator('[data-bots-memory]');
   await group.locator('summary').click();
   const stats = group.locator('[data-memory-search-stats]');

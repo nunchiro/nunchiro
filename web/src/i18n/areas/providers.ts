@@ -62,6 +62,7 @@ declare module '../index' {
     'providers.offTag': true;
     'providers.agentsNote': true;
     'providers.openAccounts': true;
+    'providers.checkName': true;
   }
 }
 
@@ -127,6 +128,7 @@ export const en = {
   'providers.offTag': '{label} (off)',
   'providers.agentsNote': 'Defaults for new sessions and agents.toml are here. To connect, approve or sign in an agent, use Accounts.',
   'providers.openAccounts': 'Open Accounts',
+  'providers.checkName': 'Check {name}',
 };
 
 export const ko = {
@@ -191,6 +193,7 @@ export const ko = {
   'providers.offTag': '{label} (꺼짐)',
   'providers.agentsNote': '새 세션 기본값과 agents.toml은 여기에 있습니다. 에이전트를 연결, 승인, 로그인하려면 계정을 여세요.',
   'providers.openAccounts': '계정 열기',
+  'providers.checkName': '{name} 확인',
 };
 
 export const ja = {
@@ -255,6 +258,7 @@ export const ja = {
   'providers.offTag': '{label}（オフ）',
   'providers.agentsNote': '新しいセッションのデフォルト値と agents.toml はここにあります。エージェントの接続、承認、ログインは「アカウント」で行います。',
   'providers.openAccounts': 'アカウントを開く',
+  'providers.checkName': '{name} を確認',
 };
 
 export const zhHans = {
@@ -319,6 +323,7 @@ export const zhHans = {
   'providers.offTag': '{label}（已关闭）',
   'providers.agentsNote': '新会话的默认值和 agents.toml 在这里。要连接、批准或登录代理，请使用“账户”。',
   'providers.openAccounts': '打开账户',
+  'providers.checkName': '检查 {name}',
 };
 
 export const zhHant = {
@@ -383,6 +388,7 @@ export const zhHant = {
   'providers.offTag': '{label}（已關閉）',
   'providers.agentsNote': '新工作階段的預設值和 agents.toml 在這裡。要連接、核准或登入代理，請使用「帳戶」。',
   'providers.openAccounts': '開啟帳戶',
+  'providers.checkName': '檢查 {name}',
 };
 
 export const es = {
@@ -447,6 +453,7 @@ export const es = {
   'providers.offTag': '{label} (desactivado)',
   'providers.agentsNote': 'Aquí están los valores predeterminados para sesiones nuevas y agents.toml. Para conectar, aprobar o iniciar sesión en un agente, usa Cuentas.',
   'providers.openAccounts': 'Abrir Cuentas',
+  'providers.checkName': 'Comprobar {name}',
 };
 
 export const fr = {
@@ -511,6 +518,7 @@ export const fr = {
   'providers.offTag': '{label} (désactivé)',
   'providers.agentsNote': "Les valeurs par défaut des nouvelles sessions et agents.toml restent ici. L’ajout, l’approbation et la connexion des agents se font désormais dans Comptes.",
   'providers.openAccounts': 'Ouvrir Comptes',
+  'providers.checkName': 'Vérifier {name}',
 };
 
 export const pt = {
@@ -575,4 +583,5 @@ export const pt = {
   'providers.offTag': '{label} (desativado)',
   'providers.agentsNote': "Os padrões de novas sessões e o agents.toml ficam aqui. Conectar, aprovar e entrar nos agentes agora fica em Contas.",
   'providers.openAccounts': 'Abrir Contas',
+  'providers.checkName': 'Verificar {name}',
 };

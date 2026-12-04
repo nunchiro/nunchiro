@@ -731,7 +731,7 @@ test('552 crash screen', { tag: '@shots' }, async ({ app }) => {
 async function openBots(app: Page) {
   await openSettings(app);
   await goPage(app, 'team');
-  await app.locator('.sbody [data-open-bots]').click();
+  await app.locator('.settings [data-open-bots]').click();
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   await expect(view).toBeVisible();
   return view;
@@ -975,7 +975,7 @@ test('agent kinds and Accounts steps: an ACP card signing in, a Claude account, 
   await acme.scrollIntoViewIfNeeded();
   await both(app, 'accounts-acp-signin');
   await acme.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(acme.locator('.prv-row')).toContainText('Signing in');
+  await expect(acme.locator('[data-detail-section="sign-in"] .pchip')).toContainText('Signing in');
   await both(app, 'accounts-acp-signing-in');
   await acme.getByRole('button', { name: 'Cancel' }).click();
   await openRow(app, 'claude');
@@ -1003,14 +1003,19 @@ function startedAcp(core: Core, name: string) {
   ownerOk(core, { op: 'acp_agent_grant', name, hash: ownerOk(core, { op: 'acp_agent_status', name }).view.hash });
   ownerOk(core, { op: 'start', session: { kind: 'acp', project: core.project('demo'), args: [name], model: null, effort: null, resume: null } });
 }
-const pickerCol = (app: Page, col: 'provider' | 'model' | 'thinking') => app.locator(`[data-row="newDefaultAgent"] [data-col="${col}"]`);
-/** One radio of the picker by its own words (`.pk3-l`). */
-const pickerOpt = (app: Page, col: 'provider' | 'model' | 'thinking', label: string) =>
-  pickerCol(app, col).locator('[role="radio"]').filter({ has: app.locator('.pk3-l', { hasText: new RegExp(`^${label}$`) }) });
+const defaultAgentSelect = (app: Page) => app.locator('[data-row="newDefaultAgent"] select');
+const defaultModelSelect = (app: Page) => app.locator('[data-row="newDefaultModel"] select');
+const defaultEffortRow = (app: Page) => app.locator('[data-row="newDefaultEffort"]');
+async function pickDefaultEffort(app: Page, value: string) {
+  const row = defaultEffortRow(app);
+  const sel = row.locator('select');
+  if ((await sel.count()) > 0) await sel.selectOption(value);
+  else await row.locator(`input[type="radio"][value="${value}"]`).check();
+}
 
 test('accounts & models: the one default picker, Antigravity not yet approved', { tag: '@shots' }, async ({ app, core }) => {
   test.setTimeout(180_000);
-  // Antigravity is found on the PATH and not approved: its pinned row says so and the picker offers it disabled, "Approve".
+  // Antigravity is found on the PATH and not approved: its split row says so and the Default agent select omits it until approved.
   fakeAcp(core, 'agy', 'agy 1.0');
   startedAcp(core, 'acme');
   core.shell(core.project('demo'), 'alpha');
@@ -1018,26 +1023,28 @@ test('accounts & models: the one default picker, Antigravity not yet approved', 
   await openSettings(app);
   await goPage(app, 'Providers');
   const picker = app.locator('[data-row="newDefaultAgent"]');
-  await expect(pickerOpt(app, 'provider', 'Antigravity')).toContainText('Approve');
+  await expect(app.locator('#s-accounts [role="option"][data-agent="antigravity"]')).toBeVisible();
+  await expect.poll(() => defaultAgentSelect(app).locator('option').allTextContents()).not.toContain('Antigravity');
   await picker.scrollIntoViewIfNeeded();
   await clean(app, 'accounts-picker');
-  await pickerOpt(app, 'provider', 'Claude').click();
-  await pickerOpt(app, 'model', 'Opus').click();
-  await pickerOpt(app, 'thinking', 'high').click();
-  await expect(app.locator('[data-pk3="preview"]')).toHaveText('Claude › Opus › high');
+  await defaultAgentSelect(app).selectOption('claude');
+  await defaultModelSelect(app).selectOption('opus');
+  await pickDefaultEffort(app, 'high');
+  await expect(picker.locator('.sds')).toHaveText('A new session starts with Claude · Opus · high.');
   await clean(app, 'accounts-picker-claude');
-  await pickerOpt(app, 'provider', 'acme').click();
-  await expect(pickerOpt(app, 'model', 'Smart')).toBeVisible();
-  await pickerOpt(app, 'model', 'Smart').click();
-  await pickerOpt(app, 'thinking', 'Low').click();
+  await defaultAgentSelect(app).selectOption('acp:acme');
+  await expect.poll(() => defaultModelSelect(app).locator('option').allTextContents()).toContain('Smart');
+  await defaultModelSelect(app).selectOption('smart');
+  await pickDefaultEffort(app, 'low');
   await clean(app, 'accounts-picker-acp');
-  await pickerOpt(app, 'provider', 'Plain shell').click();
-  await expect(pickerCol(app, 'model')).toContainText('A terminal has no model');
+  await defaultAgentSelect(app).selectOption('terminal');
+  await expect(app.locator('[data-row="newDefaultModel"]')).toHaveCount(0);
+  await expect(picker.locator('.sds')).toContainText('Plain shell');
   await clean(app, 'accounts-picker-shell');
-  // The pinned Antigravity row, opened: its sign-in block and Advanced.
+  // The pinned Antigravity row, opened: its split detail pane with sign-in block and Advanced.
   await openRow(app, 'antigravity');
   const agy = app.locator('#s-accounts .acct-agent[data-agent="antigravity"]');
-  await expect(agy.locator('.prv-body')).toBeVisible();
+  await expect(agy.locator('.psplit-dbody')).toBeVisible();
   await agy.scrollIntoViewIfNeeded();
   await clean(app, 'accounts-antigravity-pinned');
 });
@@ -1049,10 +1056,11 @@ test('accounts & models: Antigravity approved, its own models and levels in the 
   await openWindow(app);
   await openSettings(app);
   await goPage(app, 'Providers');
-  await expect(pickerOpt(app, 'provider', 'Antigravity')).not.toHaveAttribute('aria-disabled', 'true');
-  await pickerOpt(app, 'provider', 'Antigravity').click();
-  await expect(pickerOpt(app, 'model', 'Smart')).toBeVisible();
-  await expect(pickerOpt(app, 'thinking', 'High')).toBeVisible();
+  await expect.poll(() => defaultAgentSelect(app).locator('option').allTextContents()).toContain('Antigravity');
+  await defaultAgentSelect(app).selectOption('acp:antigravity');
+  await expect.poll(() => defaultModelSelect(app).locator('option').allTextContents()).toContain('Smart');
+  await defaultModelSelect(app).selectOption('smart');
+  await expect(defaultEffortRow(app)).toContainText('High');
   await app.locator('[data-row="newDefaultAgent"]').scrollIntoViewIfNeeded();
   await clean(app, 'accounts-picker-antigravity');
   await openRow(app, 'antigravity');
@@ -1118,8 +1126,8 @@ test('machines: access ceiling, project folders, the four-step pair flow, Safety
   await clean(app, 'machines-pair-4-folders');
   await app.keyboard.press('Escape');
   await expect(form).toHaveCount(0);
-  // Safety & Trust lists each paired machine's level beside the rule that holds at every level.
-  await goPage(app, 'Assistants');
+  // Sharing & access lists each paired machine's level beside the rule that holds at every level.
+  await goPage(app, 'browser');
   await app.locator('#sec-paired-machines').scrollIntoViewIfNeeded();
   await expect(app.locator('.settings [data-paired="macbook"] .machine-access')).toHaveText('Auto');
   await clean(app, 'safety-paired-machines');

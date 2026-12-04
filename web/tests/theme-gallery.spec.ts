@@ -61,16 +61,16 @@ test('gallery-filter-chips: Dark, Light and Installed show the right cards by ba
   await harness(app, INDEX, (n) => FILES[n]);
   await openWindow(app);
   await openTheme(app);
-  const chip = (name: string) => app.getByRole('group', { name: 'Show' }).getByRole('button', { name, exact: true });
+  const chip = (name: string) => app.getByRole('radiogroup', { name: 'Show' }).getByRole('radio', { name, exact: true });
   await expect(card(app, 'Mid Above')).toBeVisible();
-  await chip('Dark').click();
-  await expect(chip('Dark')).toHaveAttribute('aria-pressed', 'true');
+  await chip('Dark').check();
+  await expect(chip('Dark')).toBeChecked();
   await expect.poll(() => names(app)).toEqual(['Nunchiro Dark', 'Catppuccin Mocha', 'Fake Dusk', 'Mid Below', XSS]);
-  await chip('Light').click();
+  await chip('Light').check();
   await expect.poll(() => names(app)).toEqual(['Nunchiro Light', 'Catppuccin Latte', 'Fake Dawn', 'Mid Above']);
-  await chip('Installed').click();
+  await chip('Installed').check();
   await expect.poll(() => names(app)).toEqual(['Nunchiro Light', 'Nunchiro Dark', 'Catppuccin Mocha', 'Catppuccin Latte']);
-  await chip('All').click();
+  await chip('All').check();
   await expect(cards(app)).toHaveCount(4 + 5);
 });
 
@@ -263,40 +263,39 @@ test('gallery-slots: Use for light and Use for dark set the slots; the OS appear
   expect(h.files()).not.toContain('Catppuccin Mocha');
 });
 
-test('gallery-slot-target: a card goes to the selected slot row, Undo stays with that slot, single-theme ignores a leftover selection (ticket 364)', async ({ app, core }) => {
+test('gallery-slot-target: a card goes to the selected Fills target, Undo stays with that slot, single-theme ignores a leftover selection (ticket 364, FINAL-SPEC §4.12)', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await app.emulateMedia({ colorScheme: 'light' });
   await harness(app, INDEX, (n) => FILES[n]);
   await openWindow(app);
   await openTheme(app);
-  const button = (name: string) => app.getByRole('button', { name, exact: true });
+  const fills = app.getByRole('radiogroup', { name: 'Fills' });
+  const lightOpt = fills.getByRole('radio', { name: 'Light', exact: true });
+  const darkOpt = fills.getByRole('radio', { name: 'Dark', exact: true });
   const select = (name: string) => app.getByRole('combobox', { name });
-  const lightBtn = button('When light');
-  const darkBtn = button('When dark');
-  const darkRow = app.locator('.srow', { has: darkBtn });
-  const lightRow = app.locator('.srow', { has: lightBtn });
-  const offLabel = { position: { x: 300, y: 10 } }; // the row, away from its label and its dropdown
   const marks = async (light: boolean, dark: boolean) => {
-    await expect(lightBtn).toHaveAttribute('aria-pressed', String(light));
-    await expect(darkBtn).toHaveAttribute('aria-pressed', String(dark));
+    if (light) await expect(lightOpt).toBeChecked();
+    else await expect(lightOpt).not.toBeChecked();
+    if (dark) await expect(darkOpt).toBeChecked();
+    else await expect(darkOpt).not.toBeChecked();
   };
   const saved = async () => JSON.parse((await stored(app)) ?? '{}');
   const pick = (name: string) => card(app, name).locator('.tpick').press('Enter'); // ticket 162: Enter keeps
 
-  // 1. The default tracks macOS until the user chooses; then one row is marked at a time, by mouse and by keyboard.
+  // 1. Plain slot rows (no .tslotbtn radio bands); default tracks macOS until the user chooses via Fills Seg.
+  await expect(app.locator('.tslotbtn')).toHaveCount(0);
   await marks(true, false);
   await app.emulateMedia({ colorScheme: 'dark' });
   await marks(false, true);
   await app.emulateMedia({ colorScheme: 'light' });
   await marks(true, false);
-  await darkBtn.click();
+  await darkOpt.check();
   await marks(false, true);
-  await lightBtn.focus();
-  await app.keyboard.press('Space');
+  await lightOpt.check();
   await marks(true, false);
 
   // 2. The slot that is not showing takes the card; the window keeps its look.
-  await darkBtn.click();
+  await darkOpt.check();
   await pick('Catppuccin Mocha');
   await expect(select('When dark')).toHaveValue('catalog:Catppuccin Mocha');
   await expect.poll(async () => (await saved()).themeDark?.id).toBe('catalog:Catppuccin Mocha');
@@ -304,16 +303,16 @@ test('gallery-slot-target: a card goes to the selected slot row, Undo stays with
   await app.mouse.move(1, 1);
   expect(await token(app, '--bg')).toBe('#fafaf9');
 
-  // 3. In use follows the selected row.
+  // 3. In use follows the selected Fills target.
   await expect(card(app, 'Catppuccin Mocha')).toContainText('In use');
   await expect(card(app, 'Nunchiro Light')).not.toContainText('In use');
-  await lightRow.click(offLabel);
+  await lightOpt.check();
   await marks(true, false);
   await expect(card(app, 'Nunchiro Light')).toContainText('In use');
   await expect(card(app, 'Catppuccin Mocha')).not.toContainText('In use');
 
   // 4. An online theme installs into the selected slot; Undo takes back that slot and the install.
-  await darkRow.click(offLabel);
+  await darkOpt.check();
   await marks(false, true);
   await pick('Fake Dawn');
   await expect(select('When dark')).toHaveValue('imported:Fake Dawn');
@@ -324,10 +323,10 @@ test('gallery-slot-target: a card goes to the selected slot row, Undo stays with
   expect((await saved()).themeDark.id).toBe('catalog:Catppuccin Mocha');
   expect((await saved()).themeLight.id).toBe(LIGHT_PICK.id);
 
-  // 5. One theme: the leftover selection is ignored.
+  // 5. One theme: the leftover selection is ignored and Fills Seg is hidden.
   const before = await saved();
   await app.getByRole('radio', { name: 'One theme' }).check();
-  await expect(darkBtn).toHaveCount(0);
+  await expect(fills).toHaveCount(0);
   await pick('Catppuccin Latte');
   await expect.poll(async () => (await saved()).themeFixed?.id).toBe('catalog:Catppuccin Latte');
   expect((await saved()).themeDark.id).toBe(before.themeDark.id);
@@ -336,12 +335,12 @@ test('gallery-slot-target: a card goes to the selected slot row, Undo stays with
   await app.getByRole('radio', { name: 'Follow the system' }).check();
   await marks(false, true);
 
-  // 6. Focus alone never moves the selection, or the next card lands in the wrong slot; opening a dropdown does.
+  // 6. Focus alone never moves the selection; opening a dropdown does.
   await select('When light').focus();
   await marks(false, true);
-  await lightBtn.click();
+  await lightOpt.check();
   await marks(true, false);
-  await select('When dark').click(); // a real click: selectOption fires no pointerdown, and an overlay would fail it
+  await select('When dark').click();
   await marks(false, true);
   await app.keyboard.press('Escape');
 });
@@ -515,10 +514,10 @@ test('gallery-request-budget-layout: chip changes and window resizes fetch no ne
   const h = await harness(app, index, (n) => (Number(n.slice(6)) % 20 ? colors('#101010', '#e0e0e0') : colors('#fafafa', '#202020')));
   await openWindow(app);
   await openTheme(app);
-  const chip = (name: string) => app.getByRole('group', { name: 'Show' }).getByRole('button', { name, exact: true });
+  const chip = (name: string) => app.getByRole('radiogroup', { name: 'Show' }).getByRole('radio', { name, exact: true });
   await expect(cards(app).locator('.tpick[data-state="ok"]')).toHaveCount(4 + 24);
   for (const c of ['Light', 'Dark', 'Light', 'All', 'Light']) {
-    await chip(c).click();
+    await chip(c).check();
     await app.waitForTimeout(400);
     expect(h.files(), `after ${c}`).toHaveLength(24);
   }

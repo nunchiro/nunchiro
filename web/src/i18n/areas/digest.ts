@@ -87,6 +87,21 @@ declare module '../index' {
     'digest.set.fixed': true;
     'digest.set.fixedText': true;
     'digest.set.failed': true;
+    'digest.set.reportingTitle': true;
+    'digest.set.coreNote': true;
+    'digest.set.alwaysDisclosure': true;
+    'digest.set.byRulesDisclosure': true;
+    'digest.set.leadOff': true;
+    'digest.set.show': true;
+    'digest.set.readFailed': true;
+    'digest.set.retry': true;
+    'field.digest.merged': true;
+    'field.digest.reviews': true;
+    'field.digest.schedules': true;
+    'field.digest.notes': true;
+    'field.digest.stalls': true;
+    'field.digest.suggestions': true;
+    'field.digest.shows': true;
   }
 }
 
@@ -176,6 +191,21 @@ export const en = {
   'digest.set.fixed': 'Always on.',
   'digest.set.fixedText': 'An agent cannot move a kind from Card to Digest, and cannot answer a card for you.',
   'digest.set.failed': 'That did not change. Try again.',
+  'digest.set.reportingTitle': 'Reporting (Card vs Digest)',
+  'digest.set.coreNote': 'Enforced by Nunchiro: agents cannot move items from Card to Digest or answer a card for you.',
+  'digest.set.alwaysDisclosure': 'Always a card ({n})',
+  'digest.set.byRulesDisclosure': 'Decided by lead rules ({n})',
+  'digest.set.leadOff': 'The lead is off for this project. Your choices are kept and apply when a lead runs.',
+  'digest.set.show': 'Show',
+  'digest.set.readFailed': 'Could not load reporting settings.',
+  'digest.set.retry': 'Retry',
+  'field.digest.merged': 'Task merged by your rules',
+  'field.digest.reviews': 'Reviews',
+  'field.digest.schedules': 'Schedules',
+  'field.digest.notes': 'Notes and memory',
+  'field.digest.stalls': 'Stalls',
+  'field.digest.suggestions': 'Suggestions',
+  'field.digest.shows': 'Digest shows',
 };
 export const ko = {
   'digest.title': '요약',
@@ -263,6 +293,21 @@ export const ko = {
   'digest.set.fixedText': '에이전트는 종류를 카드에서 요약으로 옮길 수 없고, 나 대신 카드에 답할 수도 없습니다.',
   'digest.set.failed': '바뀌지 않았습니다. 다시 시도하세요.',
   'digest.lines.one': '{n}줄',
+  'digest.set.reportingTitle': '보고 방식 (카드 vs 요약)',
+  'digest.set.coreNote': 'Nunchiro가 강제합니다: 에이전트는 항목을 카드에서 요약으로 옮기거나 나 대신 카드에 답할 수 없습니다.',
+  'digest.set.alwaysDisclosure': '항상 카드 ({n})',
+  'digest.set.byRulesDisclosure': '리더 규칙으로 결정 ({n})',
+  'digest.set.leadOff': '이 프로젝트에서는 리더가 꺼져 있습니다. 선택한 값은 유지되며 리더가 실행될 때 적용됩니다.',
+  'digest.set.show': '보기',
+  'digest.set.readFailed': '보고 설정을 불러오지 못했습니다.',
+  'digest.set.retry': '다시 시도',
+  'field.digest.merged': '내 규칙으로 병합된 작업',
+  'field.digest.reviews': '검토',
+  'field.digest.schedules': '예약',
+  'field.digest.notes': '메모와 메모리',
+  'field.digest.stalls': '멈춤',
+  'field.digest.suggestions': '제안',
+  'field.digest.shows': '요약 표시',
 };
 export const ja = {
   'digest.title': 'ダイジェスト',
@@ -350,6 +395,21 @@ export const ja = {
   'digest.set.fixedText': 'エージェントは種類をカードからダイジェストへ移せず、あなたの代わりにカードに回答することもできません。',
   'digest.set.failed': '変更されませんでした。もう一度お試しください。',
   'digest.lines.one': '{n} 行',
+  'digest.set.reportingTitle': '報告方式（カードとダイジェスト）',
+  'digest.set.coreNote': 'Nunchiro が強制します：エージェントは項目をカードからダイジェストへ移せず、あなたの代わりにカードへ回答することもできません。',
+  'digest.set.alwaysDisclosure': '常にカード（{n}）',
+  'digest.set.byRulesDisclosure': 'リーダールールで決定（{n}）',
+  'digest.set.leadOff': 'このプロジェクトではリーダーがオフです。設定は保持され、リーダーが動くときに適用されます。',
+  'digest.set.show': '表示',
+  'digest.set.readFailed': '報告設定を読み込めませんでした。',
+  'digest.set.retry': '再試行',
+  'field.digest.merged': 'ルールに従ってマージされたタスク',
+  'field.digest.reviews': 'レビュー',
+  'field.digest.schedules': 'スケジュール',
+  'field.digest.notes': 'メモとメモリ',
+  'field.digest.stalls': '停滞',
+  'field.digest.suggestions': '提案',
+  'field.digest.shows': 'ダイジェストの表示',
 };
 export const zhHans = {
   'digest.title': '摘要',
@@ -437,6 +497,21 @@ export const zhHans = {
   'digest.set.fixedText': '代理不能把某一类从“卡片”改到“摘要”，也不能替你回答卡片。',
   'digest.set.failed': '未更改。请重试。',
   'digest.lines.one': '{n} 行',
+  'digest.set.reportingTitle': '汇报方式（卡片 vs 摘要）',
+  'digest.set.coreNote': '由 Nunchiro 强制执行：代理无法将项目从卡片移到摘要，也无法替你回答卡片。',
+  'digest.set.alwaysDisclosure': '始终为卡片（{n}）',
+  'digest.set.byRulesDisclosure': '由负责人规则决定（{n}）',
+  'digest.set.leadOff': '此项目的负责人已关闭。你的选择会被保留，并在负责人运行时生效。',
+  'digest.set.show': '显示',
+  'digest.set.readFailed': '无法加载汇报设置。',
+  'digest.set.retry': '重试',
+  'field.digest.merged': '按你的规则合并的任务',
+  'field.digest.reviews': '审查',
+  'field.digest.schedules': '定时任务',
+  'field.digest.notes': '笔记与记忆',
+  'field.digest.stalls': '停滞',
+  'field.digest.suggestions': '建议',
+  'field.digest.shows': '摘要显示时机',
 };
 export const zhHant = {
   'digest.title': '摘要',
@@ -524,6 +599,21 @@ export const zhHant = {
   'digest.set.fixedText': '代理無法把某一類從「卡片」移到「摘要」，也無法替你回答卡片。',
   'digest.set.failed': '未變更。請重試。',
   'digest.lines.one': '{n} 行',
+  'digest.set.reportingTitle': '回報方式（卡片 vs 摘要）',
+  'digest.set.coreNote': '由 Nunchiro 強制執行：代理無法將項目從卡片移到摘要，也無法替你回答卡片。',
+  'digest.set.alwaysDisclosure': '一律為卡片（{n}）',
+  'digest.set.byRulesDisclosure': '由負責人規則決定（{n}）',
+  'digest.set.leadOff': '此專案的負責人已關閉。你的選擇會被保留，並在負責人執行時套用。',
+  'digest.set.show': '顯示',
+  'digest.set.readFailed': '無法載入回報設定。',
+  'digest.set.retry': '重試',
+  'field.digest.merged': '依你的規則合併的任務',
+  'field.digest.reviews': '審查',
+  'field.digest.schedules': '排程',
+  'field.digest.notes': '筆記與記憶',
+  'field.digest.stalls': '停滯',
+  'field.digest.suggestions': '建議',
+  'field.digest.shows': '摘要顯示時機',
 };
 export const es = {
   'digest.title': 'Resumen',
@@ -611,6 +701,21 @@ export const es = {
   'digest.set.fixedText': 'Un agente no puede pasar un tipo de Tarjeta a Resumen ni responder una tarjeta por ti.',
   'digest.set.failed': 'No cambió. Inténtalo de nuevo.',
   'digest.lines.one': '{n} línea',
+  'digest.set.reportingTitle': 'Informes (Tarjeta o Resumen)',
+  'digest.set.coreNote': 'Impuesto por Nunchiro: los agentes no pueden pasar elementos de Tarjeta a Resumen ni responder una tarjeta por ti.',
+  'digest.set.alwaysDisclosure': 'Siempre una tarjeta ({n})',
+  'digest.set.byRulesDisclosure': 'Decidido por las reglas del líder ({n})',
+  'digest.set.leadOff': 'El líder está desactivado en este proyecto. Tus elecciones se conservan y se aplican cuando corre un líder.',
+  'digest.set.show': 'Mostrar',
+  'digest.set.readFailed': 'No se pudieron cargar los ajustes de informes.',
+  'digest.set.retry': 'Reintentar',
+  'field.digest.merged': 'Tarea fusionada según tus reglas',
+  'field.digest.reviews': 'Revisiones',
+  'field.digest.schedules': 'Programaciones',
+  'field.digest.notes': 'Notas y memoria',
+  'field.digest.stalls': 'Estancamientos',
+  'field.digest.suggestions': 'Sugerencias',
+  'field.digest.shows': 'Cuándo se muestra el resumen',
 };
 export const fr = {
   'digest.title': 'Résumé',
@@ -698,6 +803,21 @@ export const fr = {
   'digest.set.fixedText': 'Un agent ne peut pas faire passer un type de Carte à Résumé, ni répondre à une carte à votre place.',
   'digest.set.failed': 'Rien n’a changé. Réessayez.',
   'digest.lines.one': '{n} ligne',
+  'digest.set.reportingTitle': 'Rapports (Carte ou Résumé)',
+  'digest.set.coreNote': 'Imposé par Nunchiro : les agents ne peuvent pas passer un élément de Carte à Résumé ni répondre à une carte à votre place.',
+  'digest.set.alwaysDisclosure': 'Toujours une carte ({n})',
+  'digest.set.byRulesDisclosure': 'Décidé par les règles du responsable ({n})',
+  'digest.set.leadOff': 'Le responsable est désactivé pour ce projet. Vos choix sont conservés et s’appliquent lorsqu’un responsable tourne.',
+  'digest.set.show': 'Afficher',
+  'digest.set.readFailed': 'Impossible de charger les réglages de rapport.',
+  'digest.set.retry': 'Réessayer',
+  'field.digest.merged': 'Tâche fusionnée selon vos règles',
+  'field.digest.reviews': 'Relectures',
+  'field.digest.schedules': 'Planifications',
+  'field.digest.notes': 'Notes et mémoire',
+  'field.digest.stalls': 'Blocages',
+  'field.digest.suggestions': 'Propositions',
+  'field.digest.shows': 'Affichage du résumé',
 };
 export const pt = {
   'digest.title': 'Resumo',
@@ -785,4 +905,19 @@ export const pt = {
   'digest.set.fixedText': 'Um agente não pode mover um tipo de Cartão para Resumo nem responder a um cartão por você.',
   'digest.set.failed': 'Não mudou. Tente de novo.',
   'digest.lines.one': '{n} linha',
+  'digest.set.reportingTitle': 'Relatórios (Cartão vs Resumo)',
+  'digest.set.coreNote': 'Imposto pelo Nunchiro: agentes não podem mover itens de Cartão para Resumo nem responder a um cartão por você.',
+  'digest.set.alwaysDisclosure': 'Sempre um cartão ({n})',
+  'digest.set.byRulesDisclosure': 'Decidido pelas regras do líder ({n})',
+  'digest.set.leadOff': 'O líder está desligado neste projeto. Suas escolhas ficam guardadas e valem quando um líder rodar.',
+  'digest.set.show': 'Mostrar',
+  'digest.set.readFailed': 'Não foi possível carregar os ajustes de relatório.',
+  'digest.set.retry': 'Tentar novamente',
+  'field.digest.merged': 'Tarefa mesclada pelas suas regras',
+  'field.digest.reviews': 'Revisões',
+  'field.digest.schedules': 'Agendamentos',
+  'field.digest.notes': 'Notas e memória',
+  'field.digest.stalls': 'Travamentos',
+  'field.digest.suggestions': 'Sugestões',
+  'field.digest.shows': 'Exibição do resumo',
 };

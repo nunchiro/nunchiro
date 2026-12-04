@@ -37,6 +37,12 @@ declare module '../index' {
     'about.licences.view': true;
     'about.licences.filesDesc': true;
     'about.licences.reveal': true;
+    'about.licences.failed': true;
+    'about.licences.retry': true;
+    'about.diag.row': true;
+    'about.diag.desc': true;
+    'about.diag.copy': true;
+    'about.diag.copyLabel': true;
   }
 }
 
@@ -78,6 +84,12 @@ export const en = {
   'about.licences.view': 'View licences',
   'about.licences.filesDesc': 'Rust and npm licence files bundled in the app.',
   'about.licences.reveal': 'Show in Finder',
+  'about.licences.failed': 'Could not load open-source licences.',
+  'about.licences.retry': 'Retry',
+  'about.diag.row': 'Diagnostic command',
+  'about.diag.desc': 'Copy the local {cmd} command to run in a terminal. Nothing is uploaded.',
+  'about.diag.copy': 'Copy command',
+  'about.diag.copyLabel': 'Copy diagnostic command',
 };
 
 export const ko = {
@@ -116,6 +128,12 @@ export const ko = {
   'about.licences.view': '라이선스 보기',
   'about.licences.filesDesc': '앱에 든 Rust와 npm 라이선스 파일.',
   'about.licences.reveal': 'Finder에서 보기',
+  'about.licences.failed': '오픈소스 라이선스를 불러오지 못했습니다.',
+  'about.licences.retry': '다시 시도',
+  'about.diag.row': '진단 명령',
+  'about.diag.desc': '터미널에서 실행할 로컬 {cmd} 명령을 복사합니다. 외부로 전송되지 않습니다.',
+  'about.diag.copy': '명령 복사',
+  'about.diag.copyLabel': '진단 명령 복사',
   'about.updates.off': '이 빌드는 스스로 업데이트하지 않습니다: 설치된 Nunchiro.app만 업데이트합니다. 테스트 빌드는 자체 홈을 쓰며 업데이트하지 않습니다.',
 };
 
@@ -155,6 +173,12 @@ export const ja = {
   'about.licences.view': 'ライセンスを表示',
   'about.licences.filesDesc': 'アプリに同梱の Rust と npm のライセンスファイル。',
   'about.licences.reveal': 'Finder で表示',
+  'about.licences.failed': 'オープンソースライセンスを読み込めませんでした。',
+  'about.licences.retry': '再試行',
+  'about.diag.row': '診断コマンド',
+  'about.diag.desc': 'ターミナルで実行するローカルの {cmd} コマンドをコピーします。外部に送信されません。',
+  'about.diag.copy': 'コマンドをコピー',
+  'about.diag.copyLabel': '診断コマンドをコピー',
   'about.updates.off': 'このビルドは自身をアップデートしません：アップデートするのはインストール済みの Nunchiro.app だけです。テストビルドは独自のホームを持ち、アップデートしません。',
 };
 
@@ -194,6 +218,12 @@ export const zhHans = {
   'about.licences.view': '查看许可证',
   'about.licences.filesDesc': '应用内附带的 Rust 和 npm 许可证文件。',
   'about.licences.reveal': '在访达中显示',
+  'about.licences.failed': '无法加载开源许可证。',
+  'about.licences.retry': '重试',
+  'about.diag.row': '诊断命令',
+  'about.diag.desc': '复制可在终端中运行的本地 {cmd} 命令。不会上传任何数据。',
+  'about.diag.copy': '复制命令',
+  'about.diag.copyLabel': '复制诊断命令',
   'about.updates.off': '此版本不会自行更新：只有已安装的 Nunchiro.app 会。测试版本使用自己的数据文件夹，从不更新。',
 };
 
@@ -233,6 +263,12 @@ export const zhHant = {
   'about.licences.view': '檢視授權',
   'about.licences.filesDesc': 'App 內附的 Rust 與 npm 授權檔案。',
   'about.licences.reveal': '在 Finder 中顯示',
+  'about.licences.failed': '無法載入開源授權。',
+  'about.licences.retry': '重試',
+  'about.diag.row': '診斷指令',
+  'about.diag.desc': '複製可在終端中執行的本機 {cmd} 指令。不會上傳任何資料。',
+  'about.diag.copy': '複製指令',
+  'about.diag.copyLabel': '複製診斷指令',
   'about.updates.off': '此版本不會自行更新：只有已安裝的 Nunchiro.app 會。測試版本使用自己的主資料夾，且從不更新。',
 };
 
@@ -272,6 +308,12 @@ export const es = {
   'about.licences.view': 'Ver licencias',
   'about.licences.filesDesc': 'Archivos de licencias de Rust y npm incluidos en la app.',
   'about.licences.reveal': 'Mostrar en Finder',
+  'about.licences.failed': 'No se pudieron cargar las licencias de código abierto.',
+  'about.licences.retry': 'Reintentar',
+  'about.diag.row': 'Comando de diagnóstico',
+  'about.diag.desc': 'Copia el comando local {cmd} para ejecutarlo en un terminal. No se sube nada.',
+  'about.diag.copy': 'Copiar comando',
+  'about.diag.copyLabel': 'Copiar comando de diagnóstico',
   'about.updates.off': 'Esta compilación no se actualiza sola: solo lo hace el Nunchiro.app instalado. Una compilación de prueba conserva su propia carpeta de inicio y nunca se actualiza.',
 };
 
@@ -311,6 +353,12 @@ export const fr = {
   'about.licences.view': 'Voir les licences',
   'about.licences.filesDesc': 'Fichiers de licences Rust et npm fournis dans l’app.',
   'about.licences.reveal': 'Afficher dans le Finder',
+  'about.licences.failed': 'Impossible de charger les licences open source.',
+  'about.licences.retry': 'Réessayer',
+  'about.diag.row': 'Commande de diagnostic',
+  'about.diag.desc': 'Copiez la commande locale {cmd} à exécuter dans un terminal. Rien n’est envoyé.',
+  'about.diag.copy': 'Copier la commande',
+  'about.diag.copyLabel': 'Copier la commande de diagnostic',
   'about.updates.off': 'Ce build ne se met pas à jour tout seul : seule l’app Nunchiro.app installée le fait. Un build de test garde son propre dossier et ne se met jamais à jour.',
 };
 
@@ -350,5 +398,11 @@ export const pt = {
   'about.licences.view': 'Ver licenças',
   'about.licences.filesDesc': 'Arquivos de licenças Rust e npm incluídos no app.',
   'about.licences.reveal': 'Mostrar no Finder',
+  'about.licences.failed': 'Não foi possível carregar as licenças de código aberto.',
+  'about.licences.retry': 'Tentar novamente',
+  'about.diag.row': 'Comando de diagnóstico',
+  'about.diag.desc': 'Copie o comando local {cmd} para executar em um terminal. Nada é enviado.',
+  'about.diag.copy': 'Copiar comando',
+  'about.diag.copyLabel': 'Copiar comando de diagnóstico',
   'about.updates.off': 'Esta build não se atualiza sozinha: só o Nunchiro.app instalado se atualiza. Uma build de teste mantém a própria pasta de dados e nunca se atualiza.',
 };

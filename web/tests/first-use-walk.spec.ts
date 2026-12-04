@@ -130,8 +130,8 @@ test('first_use_walk_579: onboarding to a first session, the Room tab, settings 
   }
   await ask('notifications');
   await palette.locator('[data-command^="settings.alerts."]').first().click();
-  // A page is a fold inside a Settings section: the row opens that fold and brings it into view.
-  const notifications = settings.getByRole('button', { name: /^Notifications/, expanded: true });
+  // Selecting a settings command opens its page and marks the nav item current.
+  const notifications = settings.locator('nav button[data-page="alerts"]');
   await expect(notifications).toHaveAttribute('aria-current', 'page');
   await expect(notifications).toBeInViewport();
   await see('notifications-page');

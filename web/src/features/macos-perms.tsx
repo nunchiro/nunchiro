@@ -34,12 +34,18 @@ export const probe = async () => {
 const openPane = (url: string) => void import('@tauri-apps/plugin-opener').then((o) => o.openUrl(url)).catch(() => {});
 
 /** undefined: still checking; 'error': the probe failed, so every row is unknown. */
-const stateOf = (value: boolean | null | undefined, none: Key): [Key, string] =>
-  value === undefined ? ['perms.checking', 'checking'] : value === true ? ['perms.granted', 'ok'] : value === false ? ['perms.notGranted', 'warn'] : [none, none === 'perms.notNeeded' ? 'plain' : 'unknown'];
+const stateOf = (value: boolean | null | undefined, none: Key): [Key, string, string] =>
+  value === undefined
+    ? ['perms.checking', 'checking', 'run']
+    : value === true
+      ? ['perms.granted', 'ok', 'ok']
+      : value === false
+        ? ['perms.notGranted', 'err', 'err']
+        : [none, none === 'perms.notNeeded' ? 'plain' : 'unknown', ''];
 function chip(t: T, value: boolean | null | undefined, none: Key) {
-  const [key, state] = stateOf(value, none);
+  const [key, state, tone] = stateOf(value, none);
   return (
-    <span className="chip" data-state={state}>
+    <span className={tone ? `chip ${tone}` : 'chip'} data-state={state} data-running={tone === 'run' ? '' : undefined}>
       {t(key)}
     </span>
   );

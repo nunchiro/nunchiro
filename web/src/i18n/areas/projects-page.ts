@@ -52,6 +52,8 @@ declare module '../index' {
     'projectsPage.moved': true;
     'projectsPage.noCleanup': true;
     'projectsPage.open': true;
+    'projectsPage.empty': true;
+    'projectsPage.addProject': true;
   }
 }
 
@@ -105,6 +107,8 @@ export const en = {
   'projectsPage.noCleanup': 'No cleanup script',
   'projectsPage.moved': 'Setup scripts and shared files are set per project.',
   'projectsPage.open': 'Open Projects',
+  'projectsPage.empty': 'No projects yet. Add a folder from the sidebar tree to configure project settings.',
+  'projectsPage.addProject': 'Add project',
 };
 
 export const ko = {
@@ -157,6 +161,8 @@ export const ko = {
   'projectsPage.noCleanup': '정리 스크립트 없음',
   'projectsPage.moved': '준비 스크립트와 공유 파일은 프로젝트마다 정합니다.',
   'projectsPage.open': '프로젝트 열기',
+  'projectsPage.empty': '아직 프로젝트가 없습니다. 사이드바 트리에서 폴더를 추가해 프로젝트 설정을 구성하세요.',
+  'projectsPage.addProject': '프로젝트 추가',
 };
 
 export const ja = {
@@ -209,6 +215,8 @@ export const ja = {
   'projectsPage.noCleanup': 'クリーンアップスクリプトなし',
   'projectsPage.moved': 'セットアップスクリプトと共有ファイルはプロジェクトごとに設定します。',
   'projectsPage.open': 'プロジェクトを開く',
+  'projectsPage.empty': 'まだプロジェクトがありません。サイドバーのツリーからフォルダーを追加してプロジェクト設定を行ってください。',
+  'projectsPage.addProject': 'プロジェクトを追加',
 };
 
 export const zhHans = {
@@ -261,6 +269,8 @@ export const zhHans = {
   'projectsPage.noCleanup': '无清理脚本',
   'projectsPage.moved': '初始化脚本和共享文件按项目设置。',
   'projectsPage.open': '打开项目',
+  'projectsPage.empty': '还没有项目。从侧边栏树中添加文件夹以配置项目设置。',
+  'projectsPage.addProject': '添加项目',
 };
 
 export const zhHant = {
@@ -313,6 +323,8 @@ export const zhHant = {
   'projectsPage.noCleanup': '沒有清理指令碼',
   'projectsPage.moved': '設定指令碼和共用檔案依專案設定。',
   'projectsPage.open': '開啟專案',
+  'projectsPage.empty': '還沒有專案。請從側邊欄樹狀清單中新增資料夾以設定專案。',
+  'projectsPage.addProject': '新增專案',
 };
 
 export const es = {
@@ -365,6 +377,8 @@ export const es = {
   'projectsPage.noCleanup': 'Sin script de limpieza',
   'projectsPage.moved': 'Los scripts de configuración y los archivos compartidos se definen por proyecto.',
   'projectsPage.open': 'Abrir Proyectos',
+  'projectsPage.empty': 'Aún no hay proyectos. Añade una carpeta desde el árbol lateral para configurar los ajustes del proyecto.',
+  'projectsPage.addProject': 'Añadir proyecto',
 };
 
 export const fr = {
@@ -417,6 +431,8 @@ export const fr = {
   'projectsPage.noCleanup': 'Pas de script de nettoyage',
   'projectsPage.moved': 'Les scripts de configuration et les fichiers partagés se règlent par projet.',
   'projectsPage.open': 'Ouvrir Projets',
+  'projectsPage.empty': 'Aucun projet pour le moment. Ajoutez un dossier depuis l’arborescence latérale pour configurer les réglages du projet.',
+  'projectsPage.addProject': 'Ajouter un projet',
 };
 
 export const pt = {
@@ -469,4 +485,6 @@ export const pt = {
   'projectsPage.noCleanup': 'Sem script de limpeza',
   'projectsPage.moved': 'Scripts de configuração e arquivos compartilhados são definidos por projeto.',
   'projectsPage.open': 'Abrir Projetos',
+  'projectsPage.empty': 'Nenhum projeto ainda. Adicione uma pasta pela árvore lateral para configurar os ajustes do projeto.',
+  'projectsPage.addProject': 'Adicionar projeto',
 };

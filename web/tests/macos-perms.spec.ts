@@ -68,14 +68,20 @@ test('permissions_rows_show_status_from_probe_and_refresh_rereads', async ({ app
   await openPermissions(app);
   const chip = (id: string) => row(app, id).locator('.chip');
   await expect(chip('perm.fullDisk')).toHaveText('Not granted');
+  await expect(chip('perm.fullDisk')).toHaveClass(/\berr\b/);
   await expect(chip('perm.volumes')).toHaveText('Not needed'); // the home is not on an external volume
+  await expect(chip('perm.volumes')).not.toHaveClass(/\b(err|warn)\b/);
   await expect(chip('perm.network')).toHaveText('Unknown'); // macOS does not report it
+  await expect(chip('perm.network')).not.toHaveClass(/\b(err|warn)\b/);
   await app.locator('.settings .stopbar').getByRole('button', { name: 'Refresh' }).click();
   await expect(chip('perm.fullDisk')).toHaveText('Granted');
+  await expect(chip('perm.fullDisk')).toHaveClass(/\bok\b/);
   await expect(chip('perm.volumes')).toHaveText('Granted');
+  await expect(chip('perm.volumes')).toHaveClass(/\bok\b/);
   await app.locator('.settings .stopbar').getByRole('button', { name: 'Refresh' }).click();
   await expect(chip('perm.fullDisk')).toHaveText('Unknown');
   await expect(chip('perm.volumes')).toHaveText('Not granted');
+  await expect(chip('perm.volumes')).toHaveClass(/\berr\b/);
   // The volume probe failed (not a refusal): unknown, not "not needed".
   await app.locator('.settings .stopbar').getByRole('button', { name: 'Refresh' }).click();
   await expect(chip('perm.fullDisk')).toHaveText('Granted');
@@ -90,9 +96,10 @@ test('permissions_open_settings_opens_privacy_pane_url_only', async ({ app, core
   await openPermissions(app);
   for (const id of ['fullDisk', 'volumes', 'network'] as const) await row(app, `perm.${id}`).getByRole('button', { name: 'Open System Settings' }).click();
   await expect.poll(async () => (await calls(app)).filter(([c]) => c === 'plugin:opener|open_url').map(([, a]) => a?.url)).toEqual([PANES.fullDisk, PANES.volumes, PANES.network]);
-  // Status display only: the page reads `permission_status` and opens URLs; nothing asks macOS for a grant.
+  // Status display only: Settings reads `permission_status` (and read-only `notification_permission` for onboarding progress)
+  // and opens URLs; nothing asks macOS for a grant (`ask_notification_permission` / request / prompt).
   const used = new Set((await calls(app)).map(([c]) => c));
-  expect([...used].filter((c) => /permission|request|grant|prompt|access/i.test(c))).toEqual(['permission_status']);
+  expect([...used].filter((c) => /permission|request|grant|prompt|access/i.test(c)).sort()).toEqual(['notification_permission', 'permission_status']);
 });
 
 test('permissions_full_disk_row_says_it_reaches_agents', async ({ app, core }) => {

@@ -23,7 +23,22 @@ declare module '../index' {
     'settings.theme.backTo': true;
     'field.notifyFocused': true; // ticket 372's Alerts row, searchable
     'field.notifyDefault': true; // ticket 608: the Notifications level row, searchable
-    'field.onboarding': true; // ticket 608: the Onboarding page, from the palette
+    'field.onboarding': true;
+    'settings.onboarding.navLabel': true;
+    'settings.scope.label': true;
+    'settings.scope.project': true;
+    'settings.scope.applying': true;
+    'settings.scope.onThisMac': true;
+    'settings.scope.announced': true;
+    'settings.scope.override.one': true;
+    'settings.scope.override.other': true;
+    'settings.scope.resetAll': true;
+    'settings.scope.setFor': true;
+    'settings.scope.setForTip': true;
+    'settings.scope.resetAnnounced': true;
+    'settings.scope.ownValue.one': true;
+    'settings.scope.ownValue.other': true;
+    'settings.team.workersBots': true; // ticket 608: the Onboarding page, from the palette
   }
 }
 
@@ -55,6 +70,21 @@ export const en = {
   'field.notifyFocused': "Do not alert for the session you are viewing",
   'field.notifyDefault': 'Notification level for new sessions',
   'field.onboarding': 'Onboarding steps',
+  'settings.onboarding.navLabel': 'Onboarding, {done} of {all} steps done',
+  'settings.scope.label': 'Scope',
+  'settings.scope.project': 'Project',
+  'settings.scope.applying': 'Applying settings for',
+  'settings.scope.onThisMac': 'on this Mac',
+  'settings.scope.announced': 'Scope: {scope}',
+  'settings.scope.override.one': '{n} override',
+  'settings.scope.override.other': '{n} overrides',
+  'settings.scope.resetAll': 'Reset all',
+  'settings.scope.setFor': 'Set for {name}',
+  'settings.scope.setForTip': 'Overrides the All projects value for {name}.',
+  'settings.scope.resetAnnounced': '{label} reset to All projects',
+  'settings.scope.ownValue.one': '{n} project uses its own value',
+  'settings.scope.ownValue.other': '{n} projects use their own value',
+  'settings.team.workersBots': 'Workers & Bots',
 };
 export const ko = {
   'field.chatWidth': '채팅 너비',
@@ -86,6 +116,21 @@ export const ko = {
   'field.onboarding': '온보딩 단계',
   'settings.kbd.cmd.knock.open': '대기 중인 메시지 열기',
   'settings.kbd.cmd.terminal.direct': '터미널에 입력 또는 완료',
+  'settings.onboarding.navLabel': '시작하기, {all}단계 중 {done}단계 완료',
+  'settings.scope.label': '범위',
+  'settings.scope.project': '프로젝트',
+  'settings.scope.applying': '설정 적용 대상:',
+  'settings.scope.onThisMac': '이 Mac에서',
+  'settings.scope.announced': '범위: {scope}',
+  'settings.scope.override.one': '재정의 {n}개',
+  'settings.scope.override.other': '재정의 {n}개',
+  'settings.scope.resetAll': '모두 초기화',
+  'settings.scope.setFor': '{name}에 설정됨',
+  'settings.scope.setForTip': '{name}에서 모든 프로젝트 기본값을 재정의합니다.',
+  'settings.scope.resetAnnounced': '{label}을(를) 모든 프로젝트 기본값으로 초기화했습니다',
+  'settings.scope.ownValue.one': '프로젝트 {n}개가 자체 값을 사용합니다',
+  'settings.scope.ownValue.other': '프로젝트 {n}개가 자체 값을 사용합니다',
+  'settings.team.workersBots': '워커와 봇',
 };
 export const ja = {
   'field.chatWidth': 'チャットの幅',
@@ -117,6 +162,21 @@ export const ja = {
   'field.onboarding': 'オンボーディングの手順',
   'settings.kbd.cmd.knock.open': '待機中のメッセージを開く',
   'settings.kbd.cmd.terminal.direct': 'ターミナルで入力、または完了',
+  'settings.onboarding.navLabel': 'オンボーディング、{all} ステップ中 {done} 完了',
+  'settings.scope.label': 'スコープ',
+  'settings.scope.project': 'プロジェクト',
+  'settings.scope.applying': '設定の適用先:',
+  'settings.scope.onThisMac': 'この Mac 上',
+  'settings.scope.announced': 'スコープ: {scope}',
+  'settings.scope.override.one': '上書き {n} 件',
+  'settings.scope.override.other': '上書き {n} 件',
+  'settings.scope.resetAll': 'すべてリセット',
+  'settings.scope.setFor': '{name} で設定済み',
+  'settings.scope.setForTip': '{name} で「すべてのプロジェクト」の値を上書きしています。',
+  'settings.scope.resetAnnounced': '{label} を「すべてのプロジェクト」にリセットしました',
+  'settings.scope.ownValue.one': '{n} 件のプロジェクトが独自の値を使用しています',
+  'settings.scope.ownValue.other': '{n} 件のプロジェクトが独自の値を使用しています',
+  'settings.team.workersBots': 'ワーカーとボット',
 };
 export const zhHans = {
   'field.chatWidth': '聊天宽度',
@@ -148,6 +208,21 @@ export const zhHans = {
   'field.onboarding': '新手引导步骤',
   'settings.kbd.cmd.knock.open': '打开等待中的消息',
   'settings.kbd.cmd.terminal.direct': '在终端中输入，或完成',
+  'settings.onboarding.navLabel': '新手引导，已完成 {done}/{all} 步',
+  'settings.scope.label': '范围',
+  'settings.scope.project': '项目',
+  'settings.scope.applying': '设置应用于',
+  'settings.scope.onThisMac': '在此 Mac 上',
+  'settings.scope.announced': '范围：{scope}',
+  'settings.scope.override.one': '{n} 项覆盖',
+  'settings.scope.override.other': '{n} 项覆盖',
+  'settings.scope.resetAll': '全部重置',
+  'settings.scope.setFor': '已为 {name} 设置',
+  'settings.scope.setForTip': '在 {name} 中覆盖“所有项目”的值。',
+  'settings.scope.resetAnnounced': '已将 {label} 重置为“所有项目”',
+  'settings.scope.ownValue.one': '{n} 个项目使用各自的值',
+  'settings.scope.ownValue.other': '{n} 个项目使用各自的值',
+  'settings.team.workersBots': '工作会话与机器人',
 };
 export const zhHant = {
   'field.chatWidth': '聊天寬度',
@@ -179,6 +254,21 @@ export const zhHant = {
   'field.onboarding': '新手引導步驟',
   'settings.kbd.cmd.knock.open': '開啟等待中的訊息',
   'settings.kbd.cmd.terminal.direct': '在終端中輸入，或完成',
+  'settings.onboarding.navLabel': '新手引導，已完成 {done}/{all} 步',
+  'settings.scope.label': '範圍',
+  'settings.scope.project': '專案',
+  'settings.scope.applying': '設定套用於',
+  'settings.scope.onThisMac': '在此 Mac 上',
+  'settings.scope.announced': '範圍：{scope}',
+  'settings.scope.override.one': '{n} 項覆寫',
+  'settings.scope.override.other': '{n} 項覆寫',
+  'settings.scope.resetAll': '全部重設',
+  'settings.scope.setFor': '已為 {name} 設定',
+  'settings.scope.setForTip': '在 {name} 中覆寫「所有專案」的值。',
+  'settings.scope.resetAnnounced': '已將 {label} 重設為「所有專案」',
+  'settings.scope.ownValue.one': '{n} 個專案使用各自的值',
+  'settings.scope.ownValue.other': '{n} 個專案使用各自的值',
+  'settings.team.workersBots': '工作階段與機器人',
 };
 export const es = {
   'field.chatWidth': 'Ancho del chat',
@@ -210,6 +300,21 @@ export const es = {
   'field.onboarding': 'Pasos iniciales',
   'settings.kbd.cmd.knock.open': 'Abrir el mensaje en espera',
   'settings.kbd.cmd.terminal.direct': 'Escribir en el terminal, o Listo',
+  'settings.onboarding.navLabel': 'Primeros pasos, {done} de {all} pasos listos',
+  'settings.scope.label': 'Alcance',
+  'settings.scope.project': 'Proyecto',
+  'settings.scope.applying': 'Aplicando ajustes a',
+  'settings.scope.onThisMac': 'en este Mac',
+  'settings.scope.announced': 'Alcance: {scope}',
+  'settings.scope.override.one': '{n} ajuste propio',
+  'settings.scope.override.other': '{n} ajustes propios',
+  'settings.scope.resetAll': 'Restablecer todo',
+  'settings.scope.setFor': 'Definido para {name}',
+  'settings.scope.setForTip': 'Reemplaza el valor de Todos los proyectos para {name}.',
+  'settings.scope.resetAnnounced': '{label} restablecido a Todos los proyectos',
+  'settings.scope.ownValue.one': '{n} proyecto usa su propio valor',
+  'settings.scope.ownValue.other': '{n} proyectos usan su propio valor',
+  'settings.team.workersBots': 'Trabajadores y Bots',
 };
 export const fr = {
   'field.chatWidth': "Largeur de la conversation",
@@ -241,6 +346,21 @@ export const fr = {
   'field.onboarding': 'Étapes de la prise en main',
   'settings.kbd.cmd.knock.open': 'Ouvrir le message en attente',
   'settings.kbd.cmd.terminal.direct': 'Taper dans le terminal, ou Terminé',
+  'settings.onboarding.navLabel': 'Prise en main, {done} étapes sur {all} terminées',
+  'settings.scope.label': 'Portée',
+  'settings.scope.project': 'Projet',
+  'settings.scope.applying': 'Réglages appliqués à',
+  'settings.scope.onThisMac': 'sur ce Mac',
+  'settings.scope.announced': 'Portée : {scope}',
+  'settings.scope.override.one': '{n} remplacement',
+  'settings.scope.override.other': '{n} remplacements',
+  'settings.scope.resetAll': 'Tout réinitialiser',
+  'settings.scope.setFor': 'Défini pour {name}',
+  'settings.scope.setForTip': 'Remplace la valeur de Tous les projets pour {name}.',
+  'settings.scope.resetAnnounced': '{label} réinitialisé sur Tous les projets',
+  'settings.scope.ownValue.one': '{n} projet utilise sa propre valeur',
+  'settings.scope.ownValue.other': '{n} projets utilisent leur propre valeur',
+  'settings.team.workersBots': 'Exécutants et Bots',
 };
 export const pt = {
   'field.chatWidth': "Largura da conversa",
@@ -272,6 +392,21 @@ export const pt = {
   'field.onboarding': 'Etapas de Primeiros passos',
   'settings.kbd.cmd.knock.open': 'Abrir a mensagem em espera',
   'settings.kbd.cmd.terminal.direct': 'Digitar no terminal, ou Concluído',
+  'settings.onboarding.navLabel': 'Primeiros passos, {done} de {all} etapas concluídas',
+  'settings.scope.label': 'Escopo',
+  'settings.scope.project': 'Projeto',
+  'settings.scope.applying': 'Aplicando ajustes para',
+  'settings.scope.onThisMac': 'neste Mac',
+  'settings.scope.announced': 'Escopo: {scope}',
+  'settings.scope.override.one': '{n} substituição',
+  'settings.scope.override.other': '{n} substituições',
+  'settings.scope.resetAll': 'Redefinir tudo',
+  'settings.scope.setFor': 'Definido para {name}',
+  'settings.scope.setForTip': 'Substitui o valor de Todos os projetos para {name}.',
+  'settings.scope.resetAnnounced': '{label} redefinido para Todos os projetos',
+  'settings.scope.ownValue.one': '{n} projeto usa valor próprio',
+  'settings.scope.ownValue.other': '{n} projetos usam valor próprio',
+  'settings.team.workersBots': 'Trabalhadores e Bots',
 };
 
 // V2.5-31 (needs 145): Settings > Orchestration. Functions, so the exports above can spread them before this line runs.

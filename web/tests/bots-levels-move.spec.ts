@@ -17,10 +17,10 @@ test('levels_moved_to_bots: Settings > Team has a Levels line that opens Models 
   await openSettings(app);
   await goPage(app, 'team');
   const body = app.locator('.spage > .sbody');
-  // The page has the line, not the table or the Worker models rows.
+  // The page has the Levels link line and merged Workers & Bots card (FINAL-SPEC §3.4), not the full Levels table.
   await expect(body.locator('[data-row="levels"]')).toContainText('Levels');
   await expect(body.getByRole('region', { name: 'Levels', exact: true })).toHaveCount(0);
-  await expect(body.getByRole('combobox', { name: 'Workers open on' })).toHaveCount(0);
+  await expect(body.getByRole('combobox', { name: 'Workers open on' })).toBeVisible();
   await expect(body.locator('[data-open-levels]')).toHaveAccessibleName('Levels and worker models are in Bots, under Models and limits.');
 
   // The line's button opens the Bots view with the fold open.
@@ -38,7 +38,7 @@ test('levels_moved_to_bots: Settings > Team has a Levels line that opens Models 
   await closeModal(app);
   await openSettings(app);
   await goPage(app, 'team');
-  await app.locator('.sbody [data-open-bots]').click();
+  await app.locator('.settings [data-open-bots]').click();
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   await expect(view.locator('[data-bots-levels]')).not.toHaveAttribute('open', '');
   await expect(view.locator('[data-bots-levels] summary')).toBeVisible();

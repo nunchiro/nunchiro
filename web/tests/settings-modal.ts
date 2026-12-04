@@ -22,15 +22,23 @@ export async function openSettings(app: Page) {
 
 /** Closes Settings when it is open, before a click on what sits behind it. */
 export async function closeSettings(app: Page) {
-  if (await dialog(app).isVisible()) await app.getByRole('button', { name: 'Close Settings' }).click();
+  if (await dialog(app).isVisible()) {
+    await expect(dialog(app).locator('.settings[role="region"]')).toBeVisible();
+    await app.getByRole('button', { name: 'Close Settings' }).click();
+  }
   await expect(dialog(app)).toBeHidden();
 }
 
 /** Closes whichever modal is open (Settings or the Board), before a click on what sits behind it. */
 export async function closeModal(app: Page) {
-  const x = app.locator('.ovl .ovl-x, .ovl .sclose');
-  if (await x.count()) await x.first().click();
-  await expect(app.locator('.ovl')).toHaveCount(0);
+  const ovl = app.locator('.ovl');
+  if (await ovl.count()) {
+    // PR #445 moved Settings' close button (.sclose) inside lazy-loaded SettingsView; wait for it to mount.
+    const x = app.locator('.ovl .ovl-x, .ovl .sclose');
+    await expect(x.first()).toBeVisible();
+    await x.first().click();
+  }
+  await expect(ovl).toHaveCount(0);
 }
 
 /** The level table and Worker models: Settings > Team's Levels line opens the Bots view with Models and limits open.

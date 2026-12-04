@@ -13,6 +13,8 @@ import { Icon } from '../icons/Icon';
 import { openSetting } from '../settings/agents/open';
 import { Reset, Row, Sec, Seg, Select, Switch } from '../settings/shell/Row';
 import { StrokeIcon } from '../settings/shell/NavIcon';
+import { SCOPE_PROJECT, useScope } from '../settings/shell/scope';
+import { writeFeature } from '../settings/useFeatureSetting';
 import { basename } from '../tree';
 import type { Session } from '../types';
 import { setPlace, useTasks, type Place, type PlaceOp } from './tasks';
@@ -27,14 +29,10 @@ const RUN_SHARES = ['10', '25', '50', '0'] as const; // ledger/budget.rs RUN_BUD
 const DAY_SHARES = ['20', '40', '0'] as const; // ledger/budget.rs DAY_BUDGETS
 /** The section's field key: the palette's settings.team.place and the deep link's target. */
 export const PLACE_FIELD = 'place';
-const PLACE_EVENT = 'nunchiro:place';
-// The project the last gear or Change asked for: the section starts on it when Settings draws it after the event.
-let asked: string | null = null;
 
-/** Opens Settings > Team > How this place works on `project`. */
+/** Opens Settings > Team > How this place works scoped to `project`. */
 export function openPlace(project: string) {
-  asked = project;
-  window.dispatchEvent(new CustomEvent(PLACE_EVENT, { detail: project }));
+  writeFeature(SCOPE_PROJECT, project);
   openSetting('team', PLACE_FIELD);
 }
 
@@ -51,16 +49,10 @@ export function PlaceGear({ t, project }: { t: T; project: string }) {
   );
 }
 
-/** Settings > Team's first section (mockup panel 1). */
+/** Settings > Team's first section (mockup panel 1). Reads active project from the shared Settings Scope bar. */
 export function PlaceSection({ core, t, projects, sessions, onSummary }: { core: CoreClient; t: T; projects: string[]; sessions: Session[]; onSummary?: (s: { project: string; place: Place } | null) => void }) {
-  const [project, setProject] = useState<string>(() => (asked && projects.includes(asked) ? asked : (projects[0] ?? '')));
-  useEffect(() => {
-    const on = (e: Event) => setProject((e as CustomEvent<string>).detail);
-    window.addEventListener(PLACE_EVENT, on);
-    return () => window.removeEventListener(PLACE_EVENT, on);
-  }, []);
-  // A project the list no longer has (removed from the tree) falls back to the first.
-  const shown = projects.includes(project) ? project : (projects[0] ?? '');
+  const { project: scopeProject, setProject } = useScope();
+  const shown = scopeProject && projects.includes(scopeProject) ? scopeProject : '';
   const { place } = useTasks(core, shown || null, true, sessions);
   const [err, setErr] = useState<false | 'account' | 'other'>(false); // the row whose change failed
   const [typing, setTyping] = useState(false); // Judge's Custom…: a one-line field in place of the list
@@ -75,7 +67,36 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
   }, [core]);
   // The page summary (mockup panel 1: "nunchiro Build + review") says the shown project's way.
   useEffect(() => onSummary?.(shown && place ? { project: shown, place } : null), [shown, place, onSummary]);
-  if (!shown) return null;
+  if (projects.length === 0) {
+    return (
+      <Sec id="h-place" className="place-sec" title={t('lead.place.title')}>
+        <div className="sempty-card">
+          <Icon name="file-directory" size={16} />
+          <p>{t('lead.place.noProjects')}</p>
+          <button type="button" className="btn" data-setting={PLACE_FIELD} onClick={() => openSetting('projects', '')}>
+            {t('projectsPage.open')}
+          </button>
+        </div>
+      </Sec>
+    );
+  }
+  if (!shown) {
+    return (
+      <Sec id="h-place" className="place-sec" title={t('lead.place.title')}>
+        <div className="sempty-card">
+          <Icon name="file-directory" size={16} />
+          <p>{t('lead.place.chooseProject')}</p>
+          <div className="place-pick">
+            {projects.map((p, i) => (
+              <button key={p} type="button" className="btn" data-setting={i === 0 ? PLACE_FIELD : undefined} onClick={() => setProject(p)}>
+                {basename(p)}
+              </button>
+            ))}
+          </div>
+        </div>
+      </Sec>
+    );
+  }
   const set = (operation: PlaceOp, text: string) => (setErr(false), void setPlace(core, shown, operation, text).catch(() => setErr(operation === 'account' ? 'account' : 'other')));
   // Ticket 1122 (ticket 543's rule): each row shows a reset while it differs from the core's default (ledger.rs Place).
   const reset = (label: string, changed: boolean, operation: PlaceOp, text: string) => <Reset t={t} label={label} show={!!place && changed} run={() => set(operation, text)} />;
@@ -93,20 +114,12 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
       id="h-place"
       className="place-sec"
       title={t('lead.place.title')}
+      scopeTag={basename(shown)}
       right={
-        <>
-          <Select value={shown} onChange={(p) => ((asked = p), setProject(p))} label={t('lead.place.project')} setting={PLACE_FIELD}>
-            {projects.map((p) => (
-              <option key={p} value={p}>
-                {basename(p)}
-              </option>
-            ))}
-          </Select>
-          <button type="button" className="hbtn place-file" onClick={openFile}>
-            <StrokeIcon name="ext" size={13} />
-            {t('lead.rules.openFile')}
-          </button>
-        </>
+        <button type="button" className="hbtn place-file" onClick={openFile}>
+          <StrokeIcon name="ext" size={13} />
+          {t('lead.rules.openFile')}
+        </button>
       }
     >
       <Grp>{t('lead.rules.merging')}</Grp>
@@ -117,7 +130,7 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         label={t('lead.way.group')}
         desc={place && t(`lead.way.${place.way}Note`)}
         reset={reset(t('lead.way.group'), place?.way !== 'team', 'way', 'team')}
-        control={<Seg name="place-way" value={place?.way ?? null} label={t('lead.way.group')} onChange={(v) => set('way', v)} options={WAYS.map((w) => [w, t(`lead.way.${w}`)])} />}
+        control={<Seg name="place-way" setting={PLACE_FIELD} value={place?.way ?? null} label={t('lead.way.group')} onChange={(v) => set('way', v)} options={WAYS.map((w) => [w, t(`lead.way.${w}`)])} />}
       />
       <Row
         label={t('lead.rules.judge')}

@@ -69,7 +69,7 @@ function DiffOptions({ t }: { t: T }) {
 registerSettingsSection({
   page: 'appearance',
   id: 'diff.options',
-  order: 10,
+  order: 20,
   fields: [...SWITCHES.map(([, key]) => ({ key, at: `[data-setting="${key}"]` })), { key: 'diffColours', at: 'input[name="diff-colours"]:checked' }],
   render: ({ t }) => <DiffOptions t={t} />,
 });

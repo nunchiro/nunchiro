@@ -9,8 +9,6 @@ import { ErrorLine, rawError } from '../../errors';
 import type { Key } from '../../i18n';
 import type { CoreClient, LibEntry, LibsList, LibsOp } from '../../api';
 import { CDNJS, UNVERIFIED_HOVER, cleanList } from '../../sandbox/libs';
-import '../accounts/accounts.css';
-import '../git/providers.css'; // the status chip and the borderless button
 import './libs.css';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
@@ -107,8 +105,8 @@ export function LibsPage({ t, core }: { t: T; core: CoreClient }) {
             </p>
           )}
           {entries.length > 0 && (
-            <div className="acct-scroll">
-              <table className="acct-table libs-table" aria-labelledby="h-libs">
+            <div className="libs-scroll">
+              <table className="stable libs-table" aria-labelledby="h-libs">
                 <thead>
                   <tr>
                     <th scope="col">{t('settings.libraries.colLibrary')}</th>

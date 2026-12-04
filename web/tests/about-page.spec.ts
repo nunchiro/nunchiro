@@ -343,3 +343,30 @@ test('about_install_old_copy_note_is_a_hint_line', async ({ app }) => {
   const type = (el: Element) => ({ size: getComputedStyle(el).fontSize, color: getComputedStyle(el).color });
   expect(await note.evaluate(type)).toEqual(await row.locator('.sds').first().evaluate(type));
 });
+
+test('about_copies_local_diagnostic_command_without_uploading', async ({ app }) => {
+  await shell(app);
+  await openWindow(app);
+  await openAbout(app);
+  const row = app.locator('[data-row="diagnostics"]');
+  await expect(row).toContainText('nunchiro diagnose');
+  await row.getByRole('button', { name: 'Copy diagnostic command' }).click();
+  await expect.poll(() => copied(app)).toEqual(['nunchiro diagnose']);
+  expect(await inClick(app)).toEqual([true]);
+  await expect(row.getByRole('status')).toHaveText('Copied');
+});
+
+test('about_licences_load_failure_shows_error_and_retry', async ({ app }) => {
+  await shell(app);
+  await app.route(/THIRD_PARTY_NOTICES[^/]*\.js$/, (r) => r.abort());
+  await openWindow(app);
+  await openAbout(app);
+  const row = app.locator('[data-row="licences"]');
+  await expect(row.getByRole('alert')).toContainText('Could not load open-source licences.');
+  await expect(row.getByRole('button', { name: 'View licences' })).toBeDisabled();
+  await app.unroute(/THIRD_PARTY_NOTICES[^/]*\.js$/);
+  await row.getByRole('button', { name: 'Retry' }).click();
+  await expect(row.getByRole('alert')).toHaveCount(0);
+  await expect(row.getByRole('button', { name: 'View licences' })).toBeEnabled();
+  await expect(row.locator('.sds')).toContainText('notices for code and data adapted into Nunchiro.');
+});

@@ -152,7 +152,9 @@ function Sites({ t }: { t: T }) {
       extra={
         <div className="bprefs-sites">
           {sites.length === 0 ? (
-            <p className="sds">{t('bprefs.noSites')}</p>
+            <div className="swell">
+              <p className="sds">{t('bprefs.noSites')}</p>
+            </div>
           ) : (
             <ul aria-label={t('bprefs.sites')} style={LIST}>
               {hosts.map((h) => (
@@ -194,30 +196,38 @@ function Defaults({ t }: { t: T }) {
   const [appearance, setAppearance] = useCoreFeature('browser.appearance', 'app');
   const [ua, setUa] = useCoreFeature('browser.user_agent', 'default');
   const [showPane, setShowPane] = useFeatureSetting(SHOW_ON_AGENT_NAV);
-  const differs = engine !== 'google' || zoom !== 100 || viewport !== '1280x800' || appearance !== 'app' || ua !== 'default' || showPane !== true;
+  const agentDiffers = showPane !== true || viewport !== '1280x800';
+  const browsingDiffers = engine !== 'google' || zoom !== 100 || appearance !== 'app' || ua !== 'default';
   return (
-    <Sec
-      id="h-bprefs-defaults"
-      title={t('bprefs.defaults')}
-      action={<SecReset t={t} section={t('bprefs.defaults')} show={differs} run={() => (void setEngine(null), void setZoom(null), void setViewport(null), void setAppearance(null), void setUa(null), setShowPane(true))} undo={() => (void setEngine(engine), void setZoom(zoom), void setViewport(viewport), void setAppearance(appearance), void setUa(ua), setShowPane(showPane))} />}
-    >
+    <>
       <PageSummary parts={[[t('summary.search'), engineRead && (ENGINES.find(([v]) => v === engine)?.[1] ?? engine)], [t('summary.zoom'), zoomRead && `${zoom} %`], [t('summary.viewport'), viewportRead && viewport.replace('x', ' × ')]]} />
-      <Row label={t('bprefs.engine')} desc={t('bprefs.engineDesc')} setting="browserEngine" reset={<Reset t={t} label={t('bprefs.engine')} show={engine !== 'google'} run={() => void setEngine(null)} />} control={<Select value={engine} label={t('bprefs.engine')} setting="browserEngine" onChange={(v) => void setEngine(v)}>{ENGINES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}</Select>} />
-      <Home t={t} />
-      <Row label={t('bprefs.zoom')} setting="browserZoom" reset={<Reset t={t} label={t('bprefs.zoom')} show={zoom !== 100} run={() => void setZoom(null)} />} control={<Stepper t={t} label={t('bprefs.zoom')} setting="browserZoom" min={50} max={300} step={10} unit="%" value={zoom} onChange={(v) => void setZoom(v)} />} />
-      <Row label={t('bprefs.viewport')} desc={t('bprefs.viewportDesc')} setting="browserViewport" reset={<Reset t={t} label={t('bprefs.viewport')} show={viewport !== '1280x800'} run={() => void setViewport(null)} />} control={<Select value={viewport} label={t('bprefs.viewport')} setting="browserViewport" onChange={(v) => void setViewport(v)}>{VIEWPORTS.map((v) => <option key={v} value={v}>{v.replace('x', ' × ')}</option>)}</Select>} />
-      <Row label={t('bprefs.appearance')} setting="browserAppearance" reset={<Reset t={t} label={t('bprefs.appearance')} show={appearance !== 'app'} run={() => void setAppearance(null)} />} control={<Seg name="bprefs-appearance" label={t('bprefs.appearance')} setting="browserAppearance" value={appearance} onChange={(v) => void setAppearance(v)} options={[['app', t('bprefs.appApp')], ['light', t('bprefs.appLight')], ['dark', t('bprefs.appDark')]]} />} />
-      <Row label={t('bprefs.ua')} desc={t('bprefs.uaDesc')} setting="browserUserAgent" reset={<Reset t={t} label={t('bprefs.ua')} show={ua !== 'default'} run={() => void setUa(null)} />} control={<Select value={ua} label={t('bprefs.ua')} setting="browserUserAgent" onChange={(v) => void setUa(v)}><option value="default">{t('bprefs.uaDefault')}</option><option value="safari">Safari</option><option value="chrome">Chrome</option></Select>} />
-      <Sites t={t} />
-      <Row label={t('bprefs.showPane')} desc={t('bprefs.showPaneDesc')} setting="browserShowPane" reset={<Reset t={t} label={t('bprefs.showPane')} show={showPane !== true} run={() => setShowPane(true)} />} control={<Switch checked={showPane} onChange={setShowPane} label={t('bprefs.showPane')} setting="browserShowPane" />} />
-    </Sec>
+      <Sec
+        id="h-bprefs-agent"
+        title={t('bprefs.agentAccess')}
+        action={<SecReset t={t} section={t('bprefs.agentAccess')} show={agentDiffers} run={() => (setShowPane(true), void setViewport(null))} undo={() => (setShowPane(showPane), void setViewport(viewport))} />}
+      >
+        <Row label={t('bprefs.showPane')} desc={t('bprefs.showPaneDesc')} setting="browserShowPane" reset={<Reset t={t} label={t('bprefs.showPane')} show={showPane !== true} run={() => setShowPane(true)} />} control={<Switch checked={showPane} onChange={setShowPane} label={t('bprefs.showPane')} setting="browserShowPane" />} />
+        <Row label={t('bprefs.viewport')} desc={t('bprefs.viewportDesc')} setting="browserViewport" reset={<Reset t={t} label={t('bprefs.viewport')} show={viewport !== '1280x800'} run={() => void setViewport(null)} />} control={<Select value={viewport} label={t('bprefs.viewport')} setting="browserViewport" onChange={(v) => void setViewport(v)}>{VIEWPORTS.map((v) => <option key={v} value={v}>{v.replace('x', ' × ')}</option>)}</Select>} />
+      </Sec>
+      <Sec
+        id="h-bprefs-defaults"
+        title={t('bprefs.defaults')}
+        action={<SecReset t={t} section={t('bprefs.defaults')} show={browsingDiffers} run={() => (void setEngine(null), void setZoom(null), void setAppearance(null), void setUa(null))} undo={() => (void setEngine(engine), void setZoom(zoom), void setAppearance(appearance), void setUa(ua))} />}
+      >
+        <Row label={t('bprefs.engine')} desc={t('bprefs.engineDesc')} setting="browserEngine" reset={<Reset t={t} label={t('bprefs.engine')} show={engine !== 'google'} run={() => void setEngine(null)} />} control={<Select value={engine} label={t('bprefs.engine')} setting="browserEngine" onChange={(v) => void setEngine(v)}>{ENGINES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}</Select>} />
+        <Home t={t} />
+        <Row label={t('bprefs.zoom')} setting="browserZoom" reset={<Reset t={t} label={t('bprefs.zoom')} show={zoom !== 100} run={() => void setZoom(null)} />} control={<Stepper t={t} label={t('bprefs.zoom')} setting="browserZoom" min={50} max={300} step={10} unit="%" value={zoom} onChange={(v) => void setZoom(v)} />} />
+        <Row label={t('bprefs.appearance')} setting="browserAppearance" reset={<Reset t={t} label={t('bprefs.appearance')} show={appearance !== 'app'} run={() => void setAppearance(null)} />} control={<Seg name="bprefs-appearance" label={t('bprefs.appearance')} setting="browserAppearance" value={appearance} onChange={(v) => void setAppearance(v)} options={[['app', t('bprefs.appApp')], ['light', t('bprefs.appLight')], ['dark', t('bprefs.appDark')]]} />} />
+        <Row label={t('bprefs.ua')} desc={t('bprefs.uaDesc')} setting="browserUserAgent" reset={<Reset t={t} label={t('bprefs.ua')} show={ua !== 'default'} run={() => void setUa(null)} />} control={<Select value={ua} label={t('bprefs.ua')} setting="browserUserAgent" onChange={(v) => void setUa(v)}><option value="default">{t('bprefs.uaDefault')}</option><option value="safari">Safari</option><option value="chrome">Chrome</option></Select>} />
+      </Sec>
+    </>
   );
 }
 
 // The nav shows a registered page's `title`; read it in the window's language (`<html lang>`), English otherwise.
 const title = () => {
   const lang = document.documentElement.lang as keyof typeof TABLES;
-  return TABLES[lang]?.['bprefs.title'] ?? TABLES.en['bprefs.title'] ?? 'In-app browser';
+  return TABLES[lang]?.['bprefs.title'] ?? TABLES.en['bprefs.title'] ?? 'Browser';
 };
 registerSettingsPage({
   id: PAGE,
@@ -247,4 +257,14 @@ registerSettingsSection({
     { key: 'browserShowPane', at: '[data-setting="browserShowPane"]' },
   ],
   render: ({ t }) => <Defaults t={t} />,
+});
+registerSettingsSection({
+  page: PAGE,
+  id: 'inapp-browser.sites',
+  order: 40,
+  render: ({ t }) => (
+    <Sec id="h-bprefs-sites" title={t('bprefs.sites')}>
+      <Sites t={t} />
+    </Sec>
+  ),
 });

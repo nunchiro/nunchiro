@@ -1,0 +1,4 @@
+- Settings adds a project scope bar across Providers, Team, and Projects with per-project override tags and one-click reset.
+- Reporting (Card vs Digest) now lives under Agents > Team with collapsible always-a-card and lead-rule groups, searchable fields, and read-error retry.
+- Onboarding shows a live step progress pill in the Settings rail without marking unvisited pages as seen, and moves to System once complete.
+- Keyboard search toolbar stays pinned while scrolling with live match counts, About adds a local "Copy diagnostic command" button and licence retry, and macOS Permissions, Sharing & access, Artifact libraries, Environments, Browser, and Appearance gain cleaner layout and error handling.

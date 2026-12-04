@@ -71,6 +71,13 @@ const BEFORE: Record<string, string> = {
   'usage.codex_reset_agent': "When an agent wants to use a Codex reset",
   notifyFocused: "Do not alert for the session you are viewing", // ticket 372
   notifyDefault: 'Notification level for new sessions', // ticket 608 (b430fbddd)
+  'digest.merged': 'Task merged by your rules', // D3: Reporting (Card vs Digest) on Team
+  'digest.reviews': 'Reviews',
+  'digest.schedules': 'Schedules',
+  'digest.notes': 'Notes and memory',
+  'digest.stalls': 'Stalls',
+  'digest.suggestions': 'Suggestions',
+  'digest.shows': 'Digest shows',
 };
 
 // Fields features register at runtime (registerSettingsPage / Section `fields`). Node cannot load the feature modules (about.tsx imports

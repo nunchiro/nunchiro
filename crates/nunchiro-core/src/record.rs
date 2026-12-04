@@ -27,7 +27,23 @@ const EDGES: [u64; 12] = [
 ];
 const BUCKETS: usize = EDGES.len() + 1;
 /// Drop reasons besides the saved settle marks (`delivery::SETTLE_MARKS`); any other is not counted or kept.
-const OTHER_REASONS: [&str; 4] = ["enter_dropped_behind", "gave_up", "failed", "canceled"];
+const OTHER_REASONS: [&str; 7] = [
+    "enter_dropped_behind",
+    "gave_up",
+    "failed",
+    "canceled",
+    "uncertain_crash",
+    "uncertain_timeout",
+    "uncertain_incarnation",
+];
+/// Fixed lists of delivery safety contract states and uncertain reasons kept on `Sent`.
+const STATES: [&str; 3] = ["retry", "submitted", "uncertain"];
+const REASONS: [&str; 3] = ["crash", "timeout", "incarnation"];
+const UNCERTAIN_DROPS: [&str; 3] = [
+    "uncertain_crash",
+    "uncertain_timeout",
+    "uncertain_incarnation",
+];
 /// Longest id a kept send may carry; a longer one is a damaged file, not a send.
 const ID_MAX: usize = 128;
 static CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -60,6 +76,10 @@ pub struct Sent {
     pub outcome: String,
     /// Queued to delivered; a delivery only.
     pub latency_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// `serve status --json`'s `delivery`: per day the delivered prompts' latency (`p50_ms`, `p95_ms`: the upper edge of
@@ -76,6 +96,7 @@ pub struct DaySummary {
     pub p50_ms: Option<u64>,
     pub p95_ms: Option<u64>,
     pub drops: BTreeMap<String, u64>,
+    pub uncertain: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,11 +148,15 @@ impl Record {
     pub fn delivery(&self) -> Delivery {
         let days = self.detail.iter().map(|(day, d)| {
             let count = d.latency.iter().fold(0u64, |a, n| a.saturating_add(*n));
+            let uncertain = UNCERTAIN_DROPS.iter().fold(0u64, |a, k| {
+                a.saturating_add(d.drops.get(*k).copied().unwrap_or(0))
+            });
             let summary = DaySummary {
                 count,
                 p50_ms: rank(&d.latency, count, 50),
                 p95_ms: rank(&d.latency, count, 95),
                 drops: d.drops.clone(),
+                uncertain,
             };
             (day.clone(), summary)
         });
@@ -202,6 +227,14 @@ fn trim(record: &mut Record, now: u64) {
             && [&s.send_id, &s.session].iter().all(|id| id.len() <= ID_MAX)
             && s.incarnation.as_ref().is_none_or(|i| i.len() <= ID_MAX)
     });
+    for s in &mut record.sends {
+        if !s.state.as_deref().is_some_and(|v| STATES.contains(&v)) {
+            s.state = None;
+        }
+        if !s.reason.as_deref().is_some_and(|v| REASONS.contains(&v)) {
+            s.reason = None;
+        }
+    }
     let over = record.sends.len().saturating_sub(RECENT);
     record.sends.drain(..over);
     record.restarts.retain(|r| r.at_ms >= since);
@@ -264,18 +297,73 @@ fn load(home: &Path) -> Option<Record> {
 }
 
 fn change(home: &Path, f: impl FnOnce(&mut Record)) {
+    change_if(home, |r| {
+        f(r);
+        true
+    });
+}
+
+fn change_if(home: &Path, f: impl FnOnce(&mut Record) -> bool) {
     let _one = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut record) = load(home) else {
         return;
     };
     trim(&mut record, crate::queue::now_ms());
-    f(&mut record);
+    if !f(&mut record) {
+        return;
+    }
     let written = serde_json::to_vec(&record)
         .map_err(|e| e.to_string())
         .and_then(|bytes| crate::store::atomic_write(&home.join(FILE), &bytes));
     if let Err(e) = written {
         eprintln!("delivery record not kept: {e}");
     }
+}
+
+/// Flips the newest row for `(send_id, incarnation)` from `retry` to `submitted` or `uncertain` (with `reason`),
+/// adding one to today's `drops["uncertain_<reason>"]` when `uncertain`. Any other row is left alone (idempotent).
+pub(crate) fn resolve(
+    home: &Path,
+    send_id: &str,
+    incarnation: Option<&str>,
+    state: &str,
+    reason: Option<&str>,
+) {
+    let ok = match state {
+        "submitted" => true,
+        "uncertain" => reason.is_some_and(|r| REASONS.contains(&r)),
+        _ => false,
+    };
+    if !ok {
+        return;
+    }
+    change_if(home, |r| {
+        let Some(row) = r
+            .sends
+            .iter_mut()
+            .rev()
+            .find(|s| s.send_id == send_id && s.incarnation.as_deref() == incarnation)
+        else {
+            return false;
+        };
+        if row.state.as_deref() != Some("retry") {
+            return false;
+        }
+        row.state = Some(state.into());
+        row.reason = (state == "uncertain").then(|| reason.unwrap().into());
+        if state == "uncertain"
+            && let Some(why) = reason
+        {
+            let key = format!("uncertain_{why}");
+            if known(&key) {
+                let today = crate::loops::today(crate::queue::now_ms());
+                let detail = r.detail.entry(today).or_default();
+                let n = detail.drops.entry(key).or_default();
+                *n = n.saturating_add(1);
+            }
+        }
+        true
+    });
 }
 
 /// Today's counts go up: a prompt delivered (`resent` when the core sent it again after a dropped Enter), or one that
@@ -349,7 +437,8 @@ pub(crate) fn restart(home: &Path, running: &[(String, bool)]) {
     });
 }
 
-/// Removes the record's temporary files a killed core left (`store::atomic_write` names them `record.<id>.tmp`).
+/// Removes the record's temporary files a killed core left (`store::atomic_write` names them `record.<id>.tmp`),
+/// and marks any leftover `retry` sends as `uncertain`/`crash`. Writes nothing when no `retry` row exists.
 pub(crate) fn sweep(home: &Path) {
     let Ok(dir) = std::fs::read_dir(home) else {
         return;
@@ -360,6 +449,27 @@ pub(crate) fn sweep(home: &Path) {
             let _ = std::fs::remove_file(e.path());
         }
     }
+    if !home.join(FILE).is_file() {
+        return;
+    }
+    change_if(home, |r| {
+        let mut crashed = 0u64;
+        for s in &mut r.sends {
+            if s.state.as_deref() == Some("retry") {
+                s.state = Some("uncertain".into());
+                s.reason = Some("crash".into());
+                crashed = crashed.saturating_add(1);
+            }
+        }
+        if crashed == 0 {
+            return false;
+        }
+        let today = crate::loops::today(crate::queue::now_ms());
+        let detail = r.detail.entry(today).or_default();
+        let n = detail.drops.entry("uncertain_crash".into()).or_default();
+        *n = n.saturating_add(crashed);
+        true
+    });
 }
 
 /// `YYYY-MM-DD HH:MM` local time, for the CLI.
@@ -492,6 +602,8 @@ mod tests {
             at_ms: crate::queue::now_ms(),
             outcome: outcome.into(),
             latency_ms,
+            state: None,
+            reason: None,
         }
     }
 
@@ -793,5 +905,118 @@ mod tests {
         assert!(!record.days.contains_key(&crate::loops::today(old)));
         assert_eq!(record.restarts.len(), RESTARTS);
         assert!(record.restarts.iter().all(|r| r.at_ms == now));
+    }
+
+    fn retry_row(send: &str, incarnation: &str) -> Sent {
+        Sent {
+            incarnation: Some(incarnation.into()),
+            state: Some("retry".into()),
+            ..one(send, "delivered", Some(500))
+        }
+    }
+
+    #[test]
+    fn a_retry_row_resolves_once_by_send_and_incarnation() {
+        let home = home("resolve-once");
+        sent(&home, retry_row("q1", "41:7"), &[], false, false);
+        sent(&home, retry_row("q1", "42:8"), &[], false, false);
+        // Only the matching (send_id, incarnation) row flips.
+        resolve(&home, "q1", Some("41:7"), "submitted", None);
+        let rec = read(&home);
+        assert_eq!(rec.sends[0].state.as_deref(), Some("submitted"));
+        assert_eq!(rec.sends[0].reason, None);
+        assert_eq!(rec.sends[1].state.as_deref(), Some("retry"));
+        // Calling resolve again on an already-resolved row is a no-op (idempotent).
+        resolve(&home, "q1", Some("41:7"), "uncertain", Some("timeout"));
+        let rec2 = read(&home);
+        assert_eq!(rec2.sends[0].state.as_deref(), Some("submitted"));
+        assert_eq!(rec2.sends[0].reason, None);
+        assert!(
+            rec2.detail
+                .values()
+                .all(|d| !d.drops.contains_key("uncertain_timeout"))
+        );
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn an_uncertain_send_counts_by_reason_and_leaves_the_day_counts() {
+        let home = home("uncertain-counts");
+        sent(&home, retry_row("q1", "41:7"), &[], false, false);
+        sent(&home, retry_row("q2", "41:7"), &[], false, false);
+        sent(&home, retry_row("q3", "41:7"), &[], false, false);
+        resolve(&home, "q1", Some("41:7"), "uncertain", Some("timeout"));
+        resolve(&home, "q2", Some("41:7"), "uncertain", Some("incarnation"));
+        resolve(&home, "q3", Some("41:7"), "uncertain", Some("crash"));
+        let rec = read(&home);
+        let today = crate::loops::today(crate::queue::now_ms());
+        let day = &rec.days[&today];
+        assert_eq!((day.delivered, day.resent, day.person), (3, 0, 0));
+        let summary = rec.delivery();
+        let d = &summary.days[&today];
+        assert_eq!(d.drops["uncertain_timeout"], 1);
+        assert_eq!(d.drops["uncertain_incarnation"], 1);
+        assert_eq!(d.drops["uncertain_crash"], 1);
+        assert_eq!(d.uncertain, 3);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_start_turns_left_retry_rows_uncertain_and_writes_nothing_without_one() {
+        use std::os::unix::fs::MetadataExt;
+        let home = home("sweep-retry");
+        // Without a record file, sweep creates nothing.
+        sweep(&home);
+        assert!(!home.join(FILE).exists());
+        // With only resolved/stateless rows, sweep writes nothing (inode unchanged).
+        sent(&home, one("q0", "delivered", Some(100)), &[], false, false);
+        let ino_before = std::fs::metadata(home.join(FILE)).unwrap().ino();
+        sweep(&home);
+        assert_eq!(
+            std::fs::metadata(home.join(FILE)).unwrap().ino(),
+            ino_before,
+            "no retry row: sweep must not rewrite record.json"
+        );
+        // Leftover retry rows flip to uncertain/crash and count once each.
+        sent(&home, retry_row("q1", "41:7"), &[], false, false);
+        sent(&home, retry_row("q2", "41:7"), &[], false, false);
+        sweep(&home);
+        let rec = read(&home);
+        assert_eq!(rec.sends[0].state, None);
+        assert_eq!(rec.sends[1].state.as_deref(), Some("uncertain"));
+        assert_eq!(rec.sends[1].reason.as_deref(), Some("crash"));
+        assert_eq!(rec.sends[2].state.as_deref(), Some("uncertain"));
+        assert_eq!(rec.sends[2].reason.as_deref(), Some("crash"));
+        let today = crate::loops::today(crate::queue::now_ms());
+        let d = &rec.delivery().days[&today];
+        assert_eq!(d.drops["uncertain_crash"], 2);
+        assert_eq!(d.uncertain, 2);
+        // Second sweep writes nothing and does not double-count.
+        let ino_after = std::fs::metadata(home.join(FILE)).unwrap().ino();
+        sweep(&home);
+        assert_eq!(std::fs::metadata(home.join(FILE)).unwrap().ino(), ino_after);
+        assert_eq!(read(&home).delivery().days[&today].uncertain, 2);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn rows_without_a_state_write_no_new_keys_and_a_damaged_state_is_cleared() {
+        let row = one("q1", "delivered", Some(100));
+        let json = serde_json::to_value(&row).unwrap();
+        assert!(json.get("state").is_none());
+        assert!(json.get("reason").is_none());
+        let back: Sent = serde_json::from_value(json).unwrap();
+        assert_eq!(back, row);
+        let now = crate::queue::now_ms();
+        let mut record = Record::default();
+        record.sends.push(Sent {
+            state: Some("bogus_state".into()),
+            reason: Some("bogus_reason".into()),
+            ..one("q2", "delivered", Some(100))
+        });
+        trim(&mut record, now);
+        assert_eq!(record.sends.len(), 1, "damaged state keeps the row");
+        assert_eq!(record.sends[0].state, None);
+        assert_eq!(record.sends[0].reason, None);
     }
 }

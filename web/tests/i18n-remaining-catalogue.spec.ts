@@ -92,6 +92,7 @@ const LATER_KEYS = new Set([
   'settings.accounts.fail.startFailed', 'settings.accounts.fail.unknown', 'settings.accounts.fail.notSaved',
 
   'settings.accounts.cleanClaude', 'settings.accounts.cleanCodex', // a380f8d0 (ticket 391): a new account starts clean, per agent
+  'settings.history.localOnly', // Settings PR 1A-1 (D1): History section folded into Terminal
 ]);
 // rc2b-fb 58084cbc (V2.5-41): the Keyboard page's command names, under this slice's settings.keys. prefix.
 const later = (k: string) => LATER_KEYS.has(k) || /^settings\.(keys\.cmd|err|kit|shell)\./.test(k) || /^agents\.new\./.test(k); // err, kit: tickets 311, 312; shell: the five-section Settings rail; agents.new: ticket 223

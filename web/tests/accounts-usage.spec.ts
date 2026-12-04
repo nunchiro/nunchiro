@@ -58,17 +58,17 @@ test('accounts-usage: the account filter narrows Usage, no % and no switch sugge
   await expect(app.locator('#s-accounts')).not.toContainText('%');
   await expect(app.getByText(/switch account/i)).toHaveCount(0);
 
-  // One read per page shown: the Accounts section opens on Providers (1), Usage (2), Providers again (3).
-  await expect.poll(() => asked).toBe(3);
+  // One read per page shown: 1-click nav opens Usage directly (1), then Providers (2), then 60 s refresh (3).
+  await expect.poll(() => asked).toBe(2);
   await app.clock.fastForward(60_000);
-  await expect.poll(() => asked).toBe(4);
+  await expect.poll(() => asked).toBe(3);
   // Leaving the page unmounts it: the timer is gone.
   await app.keyboard.press('Escape'); // v25f: Settings is a modal over the tabs; Esc closes it first
   await app.locator('.tab').filter({ hasText: 'alpha' }).click();
   await expect(app.locator('#s-accounts')).toHaveCount(0);
   await app.clock.fastForward(300_000);
   await app.waitForTimeout(500);
-  expect(asked).toBe(4);
+  expect(asked).toBe(3);
 });
 
 test('usage_page_windows_are_rolling: 24 hours and 7 days count back from now, not from the local day', async ({ app, core }) => {

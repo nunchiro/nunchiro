@@ -28,8 +28,8 @@ export async function closeSettings(app: Page) {
 
 /** Closes whichever modal is open (Settings or the Board), before a click on what sits behind it. */
 export async function closeModal(app: Page) {
-  const x = app.locator('.ovl .ovl-x');
-  if (await x.count()) await x.click();
+  const x = app.locator('.ovl .ovl-x, .ovl .sclose');
+  if (await x.count()) await x.first().click();
   await expect(app.locator('.ovl')).toHaveCount(0);
 }
 

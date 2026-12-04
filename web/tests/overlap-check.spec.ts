@@ -27,6 +27,7 @@ const scan = (page: Page, state: string, width: number) =>
         '.toast', // a toast floats over the screen
         'svg', // icon glyphs sit inside their button (a badge on an icon)
         '.sr, .sr-only', // text for screen readers only: clipped to a pixel, drawn over the control it labels
+        '.snavsearch > .kbd', // decorative search-focus keycap sits inside input.search's right padding (pointer-events: none, hides when typing)
       ].join(', ');
       // A floating layer (menu, dialog, listbox) lies over the page by design: a pair with one side in a layer and the other
       // outside it is no clash. Two items inside the same layer are still compared.

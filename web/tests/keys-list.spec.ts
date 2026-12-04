@@ -38,14 +38,14 @@ test('keys_one_scrollable_list: one [data-keys-list], no cards or key map, stick
   for (const h of await heads.all()) expect(await h.evaluate((e) => getComputedStyle(e).position)).toBe('sticky');
   // Scrolled into Sessions and tabs, its header sits at the scroller's top.
   const at = await app.evaluate(() => {
-    const sbody = document.querySelector('.sbody')!;
+    const spage = document.querySelector('.settings .spage')!;
     const area = document.querySelector('[data-keys-list] > section[data-area="sessions-and-tabs"]')!;
-    sbody.scrollTop = area.getBoundingClientRect().top - sbody.getBoundingClientRect().top + sbody.scrollTop + 120;
+    spage.scrollTop = area.getBoundingClientRect().top - spage.getBoundingClientRect().top + spage.scrollTop + 120;
     const head = area.querySelector('h3')!.getBoundingClientRect();
-    return { head: head.top, top: sbody.getBoundingClientRect().top };
+    return { head: head.top, top: spage.getBoundingClientRect().top };
   });
   expect(Math.abs(at.head - at.top)).toBeLessThanOrEqual(2);
-  // Between a row and the window only .sbody scrolls vertically.
+  // Between a row and the window only .spage scrolls vertically.
   const scrollers = await row(app, 'session.new').evaluate((el) => {
     const out: string[] = [];
     for (let e = el.parentElement; e; e = e.parentElement) {
@@ -54,7 +54,7 @@ test('keys_one_scrollable_list: one [data-keys-list], no cards or key map, stick
     }
     return out;
   });
-  expect(scrollers).toEqual(['sbody']);
+  expect(scrollers).toEqual(['spage']);
 });
 
 test('keys_change_fits_screen: recording on the last visible row and on a conflict row leaves the layout in place at three sizes', async ({ app, core }) => {

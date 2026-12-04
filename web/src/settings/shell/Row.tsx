@@ -4,7 +4,7 @@
 // (a checkbox with role switch, radio inputs, a select, a number field) so keyboard, focus and the settings search work
 // as before; CSS in shell.css gives them the draft's look.
 import { PLAIN } from '../../plainText';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Icon } from '../../icons/Icon';
 import { StrokeIcon } from './NavIcon';
 import { basename } from '../../tree';
@@ -204,17 +204,21 @@ export function Seg<V extends string>({ name, value, options, onChange, label, s
 
 /** Choices with a sentence each, stacked vertically as plain radio rows (Section 4.5); `cols` is retained for callers and stacks vertically too. */
 export function RadioCards<V extends string>({ name, value, options, onChange, labelledBy, cols, setting, ariaLabels }: { name: string; value: V; options: [V, string, string][]; onChange: (v: V) => void; labelledBy?: string; cols?: boolean; setting?: string; ariaLabels?: Partial<Record<V, string>> }) {
+  const rid = useId();
   return (
     <div className={`sradios${cols ? ' cols' : ''}`} role="radiogroup" aria-labelledby={labelledBy}>
-      {options.map(([v, title, cap]) => (
-        <label key={v} className="src">
-          <input type="radio" name={name} value={v} data-setting={setting} aria-label={ariaLabels?.[v]} checked={value === v} onChange={() => onChange(v)} />
-          <span>
-            <b>{title}</b>
-            <small>{cap}</small>
-          </span>
-        </label>
-      ))}
+      {options.map(([v, title, cap]) => {
+        const id = `${rid}-${v}`;
+        return (
+          <label key={v} htmlFor={id} className="src">
+            <input id={id} type="radio" name={name} value={v} data-setting={setting} aria-label={ariaLabels?.[v]} checked={value === v} onChange={() => onChange(v)} />
+            <span>
+              <b>{title}</b>
+              <small>{cap}</small>
+            </span>
+          </label>
+        );
+      })}
     </div>
   );
 }

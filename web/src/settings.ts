@@ -321,7 +321,7 @@ export type MovedAnchor = { page: SettingsPage; selector: string };
 export function parse(
   raw: string | null,
   lastGood?: string | null,
-): { settings: Settings; clean: boolean; undo: Partial<Settings> | null; movedAnchor: MovedAnchor | null } {
+): { settings: Settings; clean: boolean; undo: Partial<Settings> | null; movedAnchor?: MovedAnchor } {
   let v: Record<string, unknown> = {};
   let clean = true;
   try {
@@ -454,7 +454,7 @@ export function parse(
   if (from < 4 && settings.chatAccent === 4) settings.chatAccent = DEFAULTS.chatAccent;
   // A keymap that is missing or fails the check (also a store that did not parse at all) keeps the last good one.
   if (!bindingsOk) settings.bindings = migrateBindings(goodBindings());
-  return { settings, clean, undo: Object.keys(undo).length ? undo : null, movedAnchor };
+  return { settings, clean, undo: Object.keys(undo).length ? undo : null, ...(movedAnchor ? { movedAnchor } : {}) };
 }
 
 let migrated: Partial<Settings> | null = null;
@@ -479,7 +479,7 @@ export function load(): Settings {
     const raw = localStorage.getItem(KEY);
     const { settings, clean, undo, movedAnchor } = parse(raw);
     migrated = undo;
-    pendingAnchor = movedAnchor;
+    pendingAnchor = movedAnchor ?? null;
     notifyNow = settings.notifyDefault;
     focusedNow = settings.notifyFocused;
     // The keymap is a stand-in when the store holds none that passes the check: the save that follows must not write it

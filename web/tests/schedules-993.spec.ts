@@ -653,7 +653,7 @@ for (const lang of ['en', 'ko', 'ja', 'es', 'fr', 'pt', 'zh-Hans', 'zh-Hant'])
       await openSettings(app);
       await goPage(app, 'general');
       await app.locator('[data-setting="language"]').selectOption(lang);
-      await app.locator('.ovl .ovl-x').click();
+      await app.locator('.ovl .ovl-x, .ovl .sclose').first().click();
       await expect(app.locator('.ovl')).toHaveCount(0);
     }
     const widget = await openWidget(app);

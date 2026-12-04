@@ -145,13 +145,11 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   // agent's setup sheet), whose focus goes where it went before.
   const deepOpen = useRef(!!(focus && focus.n > linked.focus) || !!(agent && agent.n > linked.agent));
   // D1: if a stored/old page id redirected into a section of its new page (e.g. history -> terminal #h-history), scroll there.
-  const initialAnchor = useRef<string | null>(null);
-  if (initialAnchor.current === null) {
-    initialAnchor.current =
-      (Object.hasOwn(MOVED_PAGE_ANCHORS, rawPage) ? MOVED_PAGE_ANCHORS[rawPage]! : null) ??
+  const initialAnchor = useRef(
+    (Object.hasOwn(MOVED_PAGE_ANCHORS, rawPage) ? MOVED_PAGE_ANCHORS[rawPage]! : null) ??
       takeMovedAnchor(page) ??
-      '';
-  }
+      '',
+  );
   useEffect(() => void (deepOpen.current || box.current?.focus()), []);
   useEffect(() => {
     if (deepOpen.current || !initialAnchor.current) return;

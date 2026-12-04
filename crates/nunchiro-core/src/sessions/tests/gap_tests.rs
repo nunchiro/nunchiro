@@ -106,6 +106,43 @@ fn a_line_that_waited_for_a_gap_counts_once_as_delivered() {
     );
 }
 
+/// The delivery record keeps each delivered prompt's send id, the agent process it went to, and the time from queued
+/// to delivered; the day's summary reads the latency and the Enter written unseen at its deadline.
+#[test]
+fn a_delivered_line_records_its_send_id_incarnation_and_latency() {
+    let mut f = seat("gap-sent", AgentKind::Claude, &claude_box(""));
+    let line = agent_line(&mut f, "agent line");
+    f.core.flush_delivery().unwrap();
+    enter_1085(&mut f);
+    assert_eq!(status(&f, &line.id), "delivered");
+    let record = crate::record::read(&f.home);
+    let last = record.sends.last().expect("the delivery is recorded");
+    assert_eq!(
+        (
+            last.send_id.as_str(),
+            last.session.as_str(),
+            last.outcome.as_str()
+        ),
+        (line.id.as_str(), f.id.as_str(), "delivered")
+    );
+    let pty = f.core.entries[&f.id].pty.as_ref().unwrap();
+    let incarnation = format!("{}:{}", pty.pid(), pty.agent_started().unwrap_or(0));
+    assert_eq!(last.incarnation.as_deref(), Some(incarnation.as_str()));
+    assert!(last.latency_ms.is_some());
+    let summary = record.delivery();
+    let count: u64 = summary.days.values().map(|d| d.count).sum();
+    assert_eq!(count, 1);
+    // The fixture's agent draws no echo, so its Enter went at the settle deadline unseen.
+    assert_eq!(
+        send_row(&f, &line.id).settle.as_deref(),
+        Some("settle_timeout")
+    );
+    let unseen: u64 = (summary.days.values())
+        .filter_map(|d| d.drops.get("settle_timeout"))
+        .sum();
+    assert_eq!(unseen, 1);
+}
+
 /// The delivery record counts prompts only: keys, text without Enter, and a card answer are no prompt.
 #[test]
 fn keys_and_text_without_enter_are_no_prompt_delivered() {

@@ -1539,7 +1539,7 @@ impl Sessions {
             let row = meta.send_queue.remove(index);
             let agent = row.sender != "user";
             let owner_sent = !agent && row.submit && status == "delivered";
-            let prompt = row.submit; // keys, text without Enter, answers and model switches are no prompt
+            let ended = deliver::Ended::of(&row); // what the delivery record keeps of it (`record_end`)
             retire_send(meta, &mut self.widget_hashes, row, status);
             // Ticket 1089: the room shows when a seat's line reached this seat. The time goes to the room's
             // cursors.json, never onto the send row: an older core refuses a store with a key it does not know.
@@ -1565,14 +1565,7 @@ impl Sessions {
             if owner_sent {
                 self.owner_submitted(id); // gap rule: a Later goes after the turn this prompt starts
             }
-            match status {
-                "delivered" if prompt => crate::record::count(&self.home, true, dropped, false),
-                // A row it once dropped failed: a person must see to it.
-                "failed" if dropped && !spent => {
-                    crate::record::count(&self.home, false, false, true)
-                }
-                _ => {}
-            }
+            self.record_end(id, &ended, status, dropped, spent);
             return Ok(());
         }
         let row = &mut meta.send_queue[index];

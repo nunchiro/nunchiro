@@ -1220,6 +1220,12 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             .map(|c| c.len())
             .unwrap_or_default()
     };
+    // The checked-out branch is a working branch only beside a default branch the user named.
+    let named = task(
+        owner,
+        json!({"operation":"default-branch","text":"main","project":proj}),
+    );
+    assert!(named["Ok"].is_object(), "{named}");
     let before = cards(&home);
     let merged = task(&lead, json!({"operation":"merge","id":"t1"}));
     let line = merged["Ok"]["text"].as_str().unwrap_or_default();

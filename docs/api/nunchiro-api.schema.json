@@ -4838,9 +4838,26 @@
           ]
         },
         "granted": {
-          "description": "Every commit a yes let merge, kept after the yes went: a goal run ends only on merges of these (`goal::reviewed`).",
+          "description": "Every commit the user's yes on a card let merge (and, in a ledger written before `granted_into`, a yes of the\nrules too), kept after the yes went: a goal run ends only on merges of these (`goal::reviewed`). Such a yes\nnames no branch.",
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "granted_into": {
+          "description": "Every commit a no-card yes of the user's rules let merge, with the branch that yes named (`MergeOk.into`), kept\nlike `granted`. It is reviewed work on that branch only (`ops::granted_of`): a yes for the working branch has\nno judge behind it and lets nothing into main.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
           },
           "type": "array"
         },
@@ -7408,6 +7425,13 @@
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "default_branch": {
+          "description": "The project's default branch as the user named it (`task default-branch <name>`), the user's alone: nothing git\nsays sets or replaces it. Absent: every branch counts as the default one (`checkout::checkout_branch`).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "direction": {
           "anyOf": [

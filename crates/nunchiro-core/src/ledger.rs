@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
 pub mod budget;
+mod checkout; // which branch a project's checkout is on, and whether it is the default one
 mod coordinate;
 pub mod goal;
 mod ops;
@@ -82,9 +83,16 @@ pub struct Task {
     /// Slice h: the user's yes to the merge, for the files at this revision only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge: Option<MergeOk>,
-    /// Every commit a yes let merge, kept after the yes went: a goal run ends only on merges of these (`goal::reviewed`).
+    /// Every commit the user's yes on a card let merge (and, in a ledger written before `granted_into`, a yes of the
+    /// rules too), kept after the yes went: a goal run ends only on merges of these (`goal::reviewed`). Such a yes
+    /// names no branch.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub granted: Vec<String>,
+    /// Every commit a no-card yes of the user's rules let merge, with the branch that yes named (`MergeOk.into`), kept
+    /// like `granted`. It is reviewed work on that branch only (`ops::granted_of`): a yes for the working branch has
+    /// no judge behind it and lets nothing into main.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub granted_into: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
     /// Ticket 1004: what its seats' check-ins found; absent until the first one.
@@ -462,6 +470,10 @@ pub struct Place {
     /// it has none or only a folder on this Mac (`ops::route_here`).
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub ask_main: bool,
+    /// The project's default branch as the user named it (`task default-branch <name>`), the user's alone: nothing git
+    /// says sets or replaces it. Absent: every branch counts as the default one (`checkout::checkout_branch`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_branch: Option<String>,
     /// The session that coordinates this place (`task coordinator <session>`), the user's choice alone. Absent: the
     /// place's lead bot, when it has one, coordinates (places from before the setting read so).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -835,6 +847,7 @@ impl Ledger {
                 learned: vec![],
                 merge: None,
                 granted: vec![],
+                granted_into: vec![],
                 closed: None,
                 stall: None,
                 advance: Advance::default(),

@@ -1023,11 +1023,20 @@ its room. With it set, a session of that place may start sessions on that accoun
 ### `nunchiro task merge-ask on|off`
 `nunchiro task merge-ask on|off --project DIR` (off by default) is the owner's "Task work: ask me": a merge card before
 task work merges into the coordinator's working branch. Off, `nunchiro task ask-merge <id>` on approved, committed work
-raises no card while the project's checkout is on a named branch that is not the default one (origin's, `main` or
-`master`): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
-refused; the coordinator hears the change in its room. Changing this rule, "Into main: ask me" or the judge clears every no-card
+raises no card while the project's checkout is on a named branch that is not the default one (`task default-branch`,
+below): it tells the coordinator to merge exactly the reviewed commit there. A detached HEAD always asks. A session is
+refused; the coordinator hears the change in its room. Changing this rule, "Into main: ask me", the judge or the default
+branch clears every no-card
 yes the old rules gave on the place's open tasks (a yes on a card stays), and a stored no-card yes is said again only
 while the rules in force still give that route (the checkout may be on another branch since).
+
+### `nunchiro task default-branch <name>|""`
+`nunchiro task default-branch <name> --project DIR` names the project's default branch. It is the owner's alone: a session
+asking it is refused. The name must be a local branch; `""` names none. The core keeps it in its own home. Until it is
+named, and while no local branch has that name, every checked-out branch counts as the default one, so "Into main: ask
+me" decides. Named, another branch is a working branch ("Task work: ask me") unless it is `main`, `master`, origin's
+default (`origin/HEAD`) or a value of git's `init.defaultBranch`: what git says can only add a branch that counts as
+the default one, never take the named one's place. A tag never counts as a branch.
 
 ### `nunchiro task main-ask on|off | coordinator <session id>|""`
 ### The place's rules (Settings > Team > How this place works)
@@ -1109,7 +1118,9 @@ run at its Start.
 
 Every commit on the checkout's first-parent line must be reviewed work, whenever it was made: its tree is a plain
 merge of its first parent with a task commit a yes let merge (a `--no-ff` merge, a squash merge or a fast-forward to
-it). The coordinator's own small fixes go on a branch and merge like task work. The place keeps the commit the owner
+it). The owner's yes on a merge card counts on any branch; a yes the rules gave with no card counts only on the branch
+it named, so work the rules let into a working branch is not reviewed work on main (and with a detached HEAD no such
+yes counts). The coordinator's own small fixes go on a branch and merge like task work. The place keeps the commit the owner
 last accepted: naming the coordinator accepts the checkout as it is, and so does a goal run's Start. The card lists the
 commits since then that are not reviewed work ("N commits since you last looked were not reviewed"); Start accepts
 them, and is refused once the checkout moved after the card was drafted ("draft again"). `nunchiro task goal-done`

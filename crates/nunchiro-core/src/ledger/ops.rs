@@ -548,13 +548,14 @@ pub(crate) fn serve(
             let head = head_of(&place);
             // The commits since the user last accepted the checkout that are not exactly reviewed merges: the card
             // lists them (its Start accepts them); under act, then report, the run's end refuses them.
-            let granted = granted_of(&ledger, &place)?;
             let trusted = ledger.place(&place).trusted;
             // Listed up to the HEAD the card shows, read once above.
             let bad = match (&trusted, &head) {
                 // A history the listing cannot read is said on the card, never shown as nothing to accept.
-                (Some(t), Some(h)) => goal::unreviewed(&place, t, h, &granted)
-                    .unwrap_or_else(|e| vec![(String::new(), e)]),
+                (Some(t), Some(h)) => {
+                    goal::unreviewed(&place, t, h, &granted_of(&ledger, &place, h)?)
+                        .unwrap_or_else(|e| vec![(String::new(), e)])
+                }
                 _ => vec![],
             };
             let now_is = ledger.set_rule(&place, |p| {
@@ -788,7 +789,7 @@ pub(crate) fn serve(
                 std::time::Duration::from_secs(10),
             )?;
             let commit = String::from_utf8_lossy(&head).trim().to_string();
-            let granted = granted_of(&ledger, &place)?;
+            let granted = granted_of(&ledger, &place, &commit)?;
             goal::reviewed(
                 &place,
                 d.base.as_deref(),
@@ -827,9 +828,9 @@ pub(crate) fn serve(
         }
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
-        op @ ("main-ask" | "coordinator" | "judge" | "review-paths" | "unattended" | "heavy"
-        | "small-fixes" | "reviewer-family" | "turn-budget" | "context-handover"
-        | "run-budget" | "day-budget" | "playbook-file") => {
+        op @ ("main-ask" | "default-branch" | "coordinator" | "judge" | "review-paths"
+        | "unattended" | "heavy" | "small-fixes" | "reviewer-family" | "turn-budget"
+        | "context-handover" | "run-budget" | "day-budget" | "playbook-file") => {
             if who.session.is_some() {
                 return Err(RULES_USER_ONLY.into());
             }
@@ -848,6 +849,9 @@ pub(crate) fn serve(
                 });
             }
             let text = ask.text.trim();
+            if op == "default-branch" && !text.is_empty() && branch_tip(place, text).is_none() {
+                return Err(format!("there is no branch {text} in this project"));
+            }
             // The coordinator: a session of this place, or none. The live seat of the place's lead bot is no stored
             // session: the lead bot coordinates when none is named, so its seat clears the choice.
             let coordinator = if op == "coordinator" {
@@ -1405,13 +1409,22 @@ fn start_head(
     Err(super::budget::DAY_OUT_START.into())
 }
 
-/// Every commit a yes let merge in `place` (each task keeps its own).
-fn granted_of(ledger: &Ledger, place: &Path) -> Result<Vec<String>, String> {
+/// Every commit a yes let merge into the branch `place`'s checkout is on, whose `tip` the caller read (each task keeps
+/// its own): the user's yes on a card counts on any branch, a no-card yes of the rules only on the branch it named. A
+/// yes for the working branch ("Task work: ask me" is off by default) has no judge behind it, so its commit merged
+/// into main is no reviewed work there. With a checkout that is not on a branch at `tip` (detached, or moved since
+/// `tip` was read) no rules' yes counts.
+pub(super) fn granted_of(ledger: &Ledger, place: &Path, tip: &str) -> Result<Vec<String>, String> {
+    let here = super::checkout::branch_at(place, tip);
     Ok(ledger
         .list()?
         .into_iter()
         .filter(|t| t.place == place)
-        .flat_map(|t| t.granted)
+        .flat_map(|t| {
+            let ruled = t.granted_into.into_iter();
+            let ruled = ruled.filter(|(_, into)| here.as_ref() == Some(into));
+            t.granted.into_iter().chain(ruled.map(|(c, _)| c))
+        })
         .collect())
 }
 
@@ -1427,30 +1440,10 @@ fn head_of(project: &Path) -> Option<String> {
     .filter(|c| !c.is_empty())
 }
 
-/// The project checkout's branch, and whether it is the default one (origin's, or `main`/`master`). None for a
-/// detached HEAD or an unreadable checkout.
-pub(super) fn checkout_branch(project: &Path) -> Option<(String, bool)> {
-    let read = |args: &[&str]| {
-        crate::process::git_read(project, args, std::time::Duration::from_secs(10))
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o).trim().to_string())
-    };
-    let head = read(&["symbolic-ref", "--quiet", "HEAD"])?;
-    let branch = head.strip_prefix("refs/heads/")?.to_string();
-    let default = crate::auto_pull::origin_default(project).ok();
-    let main = ["main", "master"].contains(&branch.as_str())
-        || default.as_deref() == Some(branch.as_str());
-    Some((branch, main))
-}
-
-/// The project checkout's branch a coordinator may merge reviewed task work into: a named branch that is not the
-/// default one.
+pub(super) use super::checkout::checkout_branch;
 #[cfg(test)]
-pub(super) fn working_branch(project: &Path) -> Option<String> {
-    checkout_branch(project)
-        .filter(|(_, main)| !main)
-        .map(|(b, _)| b)
-}
+pub(super) use super::checkout::working_branch;
+use super::checkout::{branch_tip, current_branch, default_by_name};
 
 pub(super) use super::remotes::{Remotes, remotes};
 
@@ -1477,7 +1470,7 @@ pub(crate) fn seen_remotes(ledger: &Ledger, place: &Path) -> Remotes {
 /// the same decision: a checkout that moves between two reads would give a route into main with the flag of a
 /// working branch, and the judge would be skipped.
 fn route_here(ledger: &Ledger, rules: &Place, place: &Path) -> (Route, bool, Option<&'static str>) {
-    let branch = checkout_branch(place);
+    let branch = checkout_branch(place, rules.default_branch.as_deref());
     let main = branch.as_ref().is_some_and(|(_, main)| *main);
     let hosted = seen_remotes(ledger, place).host();
     match merge_route(rules, branch, hosted) {
@@ -1765,6 +1758,8 @@ pub(crate) fn rule(
     };
     match op {
         "main-ask" => p.ask_main = on_off("asking before merging into main")?,
+        // Empty: none named again. That the branch exists is the caller's check (it has the project).
+        "default-branch" => p.default_branch = Some(text.to_string()).filter(|t| !t.is_empty()),
         "small-fixes" => p.small_fixes = on_off("small fixes")?,
         "heavy" => {
             p.one_heavy = match text {
@@ -1867,13 +1862,19 @@ fn judge_on(p: &Place, project: &Path, branch: &str) -> Option<String> {
 }
 
 /// The project's test command as the rule sentences and Settings' Judge row name it: read from the checked-out branch
-/// when that is the default one (what a merge ask would use, `judge_on`), else from the default branch found by name
-/// (`default_head`).
+/// when its name makes it the default one (what a merge ask would use, `judge_on`), else from the default branch found
+/// by name (`default_head`), else, when no branch has such a name, from the checked-out one (in doubt it is the
+/// default branch, as for the route).
+// ponytail: words only, so the named branch (`Place.default_branch`) is not asked: a place whose default branch
+// has another name reads the checked-out branch here also while that is a working branch. Pass the name down
+// (`judge_of`, `rule_sentences`) if these words must follow it; no merge is judged by this (`judge_on`).
 pub(crate) fn judge_default(project: &Path) -> Option<String> {
-    match checkout_branch(project) {
-        Some((branch, true)) => manifests_at(project, &format!("refs/heads/{branch}")),
-        _ => manifests_at(project, &default_head(project)?),
-    }
+    let head = |branch: String| format!("refs/heads/{branch}");
+    let at = match current_branch(project) {
+        Some(branch) if default_by_name(project, &branch) => head(branch),
+        here => default_head(project).or(here.map(head))?,
+    };
+    manifests_at(project, &at)
 }
 
 /// The test command the manifests committed at `at` (a branch or a commit) name: Cargo, then a `test` script of
@@ -1913,21 +1914,7 @@ fn default_head(project: &Path) -> Option<String> {
         .iter()
         .map(String::as_str)
         .chain(["main", "master"])
-        .find_map(|name| {
-            crate::process::git_read(
-                project,
-                &[
-                    "rev-parse",
-                    "--verify",
-                    "--quiet",
-                    &format!("refs/heads/{name}^{{commit}}"),
-                ],
-                std::time::Duration::from_secs(10),
-            )
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o).trim().to_string())
-            .filter(|c| !c.is_empty())
-        })
+        .find_map(|name| branch_tip(project, name))
 }
 
 /// The rule sentences a coordinator is told: the switchboard's values in words (its brief and its room line when the
@@ -1943,6 +1930,8 @@ pub(crate) fn rule_sentences(p: &Place, project: &Path) -> String {
     }];
     out.push(if p.ask_merge {
         "Merging task work into your working branch asks the user.".into()
+    } else if p.default_branch.is_none() {
+        "Every branch counts as the default one, under the rule for main, until the user names the default branch (`nunchiro task default-branch <name> --project DIR` in the user's shell).".into()
     } else {
         "Reviewed task work merges into your working branch without a card.".into()
     });

@@ -771,6 +771,10 @@ struct Gaps {
 }
 impl Gaps {
     fn new(name: &str, committed: &[(&str, &str)], work: &[(&str, &str)]) -> Self {
+        Self::new_on(name, "main", committed, work)
+    }
+    /// `new`, with the project's one branch named `branch`.
+    fn new_on(name: &str, branch: &str, committed: &[(&str, &str)], work: &[(&str, &str)]) -> Self {
         let home = home::short(name);
         fs::create_dir_all(home.join("bin")).unwrap();
         let claude = home.join("bin/claude");
@@ -799,7 +803,7 @@ impl Gaps {
         )
         .unwrap();
         fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
-        git(&proj, &["init", "-q", "-b", "main"]);
+        git(&proj, &["init", "-q", "-b", branch]);
         fs::write(proj.join("tax.py"), "x = 1\n").unwrap();
         for (file, text) in committed {
             fs::write(proj.join(file), text).unwrap();
@@ -1141,6 +1145,110 @@ fn a_project_that_had_a_hosted_remote_keeps_the_card_once_the_host_is_gone() {
     let yes = raw(&g.home, &g.owner, answer);
     assert!(yes["Ok"].is_string() || yes["Ok"].is_object(), "{yes}");
     assert!(g.stored()["revision"].is_string() && g.stored()["into"].is_null());
+    g.end();
+}
+
+/// A session that checked out its own branch before the user's first rule does not get that branch taken for the
+/// default one: the real default branch, of another name than main, still waits for the user's card.
+#[test]
+fn a_branch_a_session_checked_out_before_the_first_rule_is_not_remembered() {
+    let g = Gaps::new_on("coord-poison", "agent-branch", &[], &[]);
+    git(&g.proj, &["branch", "trunk"]);
+    git(&g.proj, &["checkout", "-q", "trunk"]);
+    g.user("main-ask", "on");
+    let carded = g.merge();
+    assert!(carded["Ok"]["tasks"].is_array(), "{carded}");
+    assert!(g.stored().is_null(), "no no-card yes into trunk");
+    g.end();
+}
+
+/// The default branch of a project is the user's to name (`task default-branch`), never a session's. Until then every
+/// branch counts as it and follows "Into main: ask me". Named, a coordinator's own branch is a working branch, and
+/// no `origin/HEAD` a session writes takes the card from the named one.
+#[test]
+fn only_the_user_names_the_default_branch() {
+    let g = Gaps::new_on("coord-trunk", "trunk", &[], &[]);
+    let line = |r: &Value| r["Ok"]["text"].as_str().unwrap_or_default().to_string();
+    let name = |token: &str, text: &str| {
+        g.task(
+            token,
+            json!({"operation":"default-branch","project":g.proj,"text":text}),
+        )
+    };
+    g.user("main-ask", "on");
+    git(&g.proj, &["checkout", "-q", "-b", "lead-work"]);
+    assert!(
+        g.merge()["Ok"]["tasks"].is_array(),
+        "nothing names the default"
+    );
+    for token in [&g.coord_token, &g.review_token] {
+        let no = name(token, "lead-work");
+        assert!(
+            no["Err"].as_str().is_some_and(|e| e.contains(USER_ONLY)),
+            "{no}"
+        );
+    }
+    let no = name(&g.owner, "absent");
+    assert!(
+        no["Err"].as_str().is_some_and(|e| e.contains("no branch")),
+        "{no}"
+    );
+    // The command itself: refused with a session's token, taken from the user's own shell.
+    let cli = |token: Option<&str>| {
+        let mut c = std::process::Command::new(home::cli::path());
+        c.args(["task", "default-branch", "trunk", "--project"])
+            .arg(&g.proj)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &g.home)
+            .env("NUNCHIRO_HOME", &g.home);
+        if let Some(token) = token {
+            c.env("NUNCHIRO_TOKEN", token);
+        }
+        c.output().unwrap()
+    };
+    let no = cli(Some(&g.coord_token));
+    assert!(
+        !no.status.success() && String::from_utf8_lossy(&no.stderr).contains(USER_ONLY),
+        "{no:?}"
+    );
+    let yes = cli(None);
+    assert!(yes.status.success(), "{yes:?}");
+    let work = line(&g.merge());
+    assert!(
+        work.contains("No card needed") && work.contains("into lead-work"),
+        "{work}"
+    );
+    // Naming another default drops the yes given while this branch was a working one.
+    g.user("default-branch", "lead-work");
+    assert!(g.stored().is_null());
+    assert!(g.merge()["Ok"]["tasks"].is_array());
+    g.user("default-branch", "trunk");
+    // The named branch keeps its card whatever origin/HEAD is made to say, and follows the judge once main-ask is off.
+    git(&g.proj, &["checkout", "-q", "trunk"]);
+    git(
+        &g.proj,
+        &["update-ref", "refs/remotes/origin/other", "HEAD"],
+    );
+    git(
+        &g.proj,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/other",
+        ],
+    );
+    assert!(g.merge()["Ok"]["tasks"].is_array());
+    assert!(g.stored().is_null(), "no no-card yes into trunk");
+    g.user("main-ask", "off");
+    assert!(g.merge()["Ok"]["tasks"].is_array());
+    assert_eq!(g.card().expect("no card")["owner"]["reason"], "no_judge");
+    g.user("judge", "test -f tax.py");
+    let yes = line(&g.merge());
+    assert!(
+        yes.contains("No card needed") && yes.contains("into trunk"),
+        "{yes}"
+    );
     g.end();
 }
 

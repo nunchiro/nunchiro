@@ -219,12 +219,26 @@ jobs:
           cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}
       - name: Packages and web/dist (the core embeds it)
         run: scripts/setup-worktree.sh
+      # .cargo/config.toml sets jobs=2 and rustc-slot.py (2 slots) to protect a 16 GB Mac mini running many worktrees at
+      # once. Each hosted runner is a dedicated single-job VM (3 arm64 / 4 Intel CPUs), and the 10-core MacBook safely
+      # runs 4 slots while keeping rustc-slot.py active against any concurrent local build.
       - run: cargo clippy --workspace --all-targets -- -D warnings
+        env:
+          CARGO_BUILD_JOBS: ${{ (runner.environment == 'self-hosted' || runner.arch == 'X64') && '4' || '3' }}
+          NUNCHIRO_RUSTC_SLOTS: ${{ runner.environment == 'self-hosted' && '4' || '0' }}
       - run: cargo nextest archive --workspace --config-file scripts/nextest.toml --archive-file nextest-archive.tar.zst
+        env:
+          CARGO_BUILD_JOBS: ${{ (runner.environment == 'self-hosted' || runner.arch == 'X64') && '4' || '3' }}
+          NUNCHIRO_RUSTC_SLOTS: ${{ runner.environment == 'self-hosted' && '4' || '0' }}
       - run: cargo test --workspace --doc
-      # The stamped core that holder.rs core_swap_keeps_sessions_and_the_window installs over the running one: here every
-      # dependency is built, so only the nunchiro crate compiles; on a test runner it was a build from nothing (~4 min).
-      - run: NUNCHIRO_BUILD=2 cargo build --locked -p nunchiro && mkdir -p core-swap-stamped && cp target/debug/nunchiro core-swap-stamped/
+      # The stamped core that holder.rs core_swap_keeps_sessions_and_the_window installs over the running one: `--workspace`
+      # plus one tiny test target (`version`) keeps cargo's resolver=2 feature unification identical to `nextest archive`
+      # (`schemars` dev-dep enables `serde/alloc` and `serde_json/alloc`), so `nunchiro-core` stays fresh and only `nunchiro`
+      # compiles (~5 s instead of recompiling `nunchiro-core` for 1–3 min).
+      - run: NUNCHIRO_BUILD=2 cargo build --locked --workspace --bin nunchiro --test version && mkdir -p core-swap-stamped && cp target/debug/nunchiro core-swap-stamped/
+        env:
+          CARGO_BUILD_JOBS: ${{ (runner.environment == 'self-hosted' || runner.arch == 'X64') && '4' || '3' }}
+          NUNCHIRO_RUSTC_SLOTS: ${{ runner.environment == 'self-hosted' && '4' || '0' }}
       # Hosted builds only: an archive runs only where it was built (see the top), so the MacBook's stays on the
       # MacBook. An Intel build's archive (`-x64`) does not run on arm64, nor an arm64 one on Intel.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -472,6 +486,9 @@ jobs:
       # gen-notices reads `cargo metadata --offline`, which needs every locked crate, other platforms' included, on disk.
       - run: cargo fetch --locked && cargo fetch --locked --manifest-path app/src-tauri/Cargo.toml
       - run: scripts/check-app.sh
+        env:
+          CARGO_BUILD_JOBS: ${{ runner.arch == 'X64' && '4' || '3' }}
+          NUNCHIRO_RUSTC_SLOTS: '0'
 
   # cli docs, the Python scenario suite and the Playwright core set: all three need the core binary, so macOS. A pull
   # request without the `ready-ci` label runs it only when `changes` said `web` (step `webtests`); the page-free specs
@@ -539,12 +556,15 @@ jobs:
       - run: pnpm exec playwright install chromium
         working-directory: web
       - run: .github/scripts/web-core.sh
+        env:
+          CARGO_BUILD_JOBS: ${{ (runner.environment == 'self-hosted' || runner.arch == 'X64') && '4' || '3' }}
+          NUNCHIRO_RUSTC_SLOTS: ${{ runner.environment == 'self-hosted' && '4' || '0' }}
       - run: scripts/check-cli-docs.sh
         env:
           NUNCHIRO_BIN: target/debug/nunchiro
       - run: scripts/scenario-tests.sh
         env:
-          SCENARIO_JOBS: 2
+          SCENARIO_JOBS: ${{ runner.environment == 'self-hosted' && '4' || '3' }}
       - name: mac-done # the watcher (.github/scripts/mac-watch.sh) reads this step's name: do not rename
         if: runner.environment == 'self-hosted'
         run: 'true'

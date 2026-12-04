@@ -2,6 +2,7 @@
 """Development speed for the scorecard (part p30): the DORA four keys, adapted to this repo.
 
   python3 -B scripts/measure-dev-speed.py [--days 7] [--out FILE] [--prs FILE] [--runs FILE] [--main-log FILE]
+      [--prequeue-base REF] [--prequeue-refs REF [REF ...]]
   python3 -B scripts/measure-dev-speed.py --record KIND (--pr N | --branch NAME) [--sha SHA] [--verdict accept|reject] [--by WHO] [--at ISO] [--note TEXT]
   python3 -B scripts/measure-dev-speed.py --record coverage_start [--at ISO] [--note TEXT]
   python3 -B scripts/measure-dev-speed.py --selftest
@@ -56,8 +57,19 @@ Collisions (scorecard check MD4, parallel lanes rarely collide), for pull reques
 3. Merges of main into branches: merge commits on a pull request's branch in the window whose subject is a default
    merge of main. Shown beside the share, not in it.
 4. Shared files now: paths in the diff of two or more open pull requests into main (scorecard.shared_files).
+
+Pre-queue conflicts, shown beside the collisions and in none of their figures: whether a head would merge, told before
+it enters the queue, by `git merge-tree --write-tree <base> <head>` in this clone (git 2.38 or later).
+1. Heads: the head commit of each open pull request, or the refs of --prequeue-refs. The base: --prequeue-base
+   (default origin/main).
+2. A conflict with the base: a head that does not merge cleanly with it.
+3. A pair conflict: of two heads that each merge cleanly with the base, the second no longer merges with the base once
+   the first is merged on it.
+Nothing is fetched, so a commit this clone lacks is skipped and named; the merged objects go to a throwaway object
+folder, so the repository is not written. Each git call of the check is stopped after PREQUEUE_TIMEOUT_S seconds.
+What cannot be checked is unavailable or skipped, never counted as clean.
 """
-import argparse, datetime, json, os, re, statistics, subprocess, sys, time
+import argparse, datetime, json, os, re, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -173,6 +185,128 @@ def collisions(prs, start):
                 removal_reasons=reasons, main_merges=merges, prs_with_main_merge=per_pr,
                 open_prs=len(open_prs) if shared is not None else None,
                 shared_files_open_lanes=None if shared is None else len(shared), shared=shared, limits=limits)
+
+
+PREQUEUE_TIMEOUT_S = 30  # one git call; a merge here takes well under a second, so this only ends a stalled one
+PREQUEUE_LIMITS = [
+    "this clone only, nothing is fetched: a head commit it lacks is skipped, and an old base ref is an old base",
+    "text and tree conflicts only: two heads that merge cleanly may still break the build together"]
+
+
+def prequeue(prs, base="origin/main", refs=(), repo=ROOT):
+    """Beside check MD4: which heads would not merge, told before they enter the queue (the rules at the top of this
+    file). 'refs' replaces the open pull requests of 'prs'. A figure that could not be had is None, with the reason in
+    'unavailable' or 'skipped'. Names are pull-request numbers or the supplied refs."""
+    out = dict(source="supplied refs" if refs else "open pull requests", base=base, base_sha=None, unavailable=None,
+               heads=None, checked=None, conflicts=None, conflicting=[], pairs=None, pair_conflicts=None,
+               conflicting_pairs=[], skipped=[], limits=PREQUEUE_LIMITS + ([] if refs else [COLLISION_LIMITS[-1]]))
+    off = lambda why: dict(out, unavailable=why)  # noqa: E731
+    late = f"timed out after {PREQUEUE_TIMEOUT_S} s"
+    if refs:
+        heads = [(r, r) for r in dict.fromkeys(refs)]
+    elif prs is None:
+        return off("pull requests not read")
+    elif not all("state" in p for p in prs):
+        return off("state missing from the pull-request data")
+    else:  # the head commit, never the branch name: a local branch of that name may be older than the pull request
+        heads = [(f"#{p.get('number')}", p.get("headRefOid"))
+                 for p in sorted((p for p in prs if p["state"] == "OPEN"), key=lambda p: p.get("number") or 0)]
+    with tempfile.TemporaryDirectory(prefix="prequeue-") as scratch:
+        env = dict(os.environ)
+        run = lambda *args: subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env,  # noqa: E731
+                                           timeout=PREQUEUE_TIMEOUT_S)
+        try:
+            objects = run("rev-parse", "--git-path", "objects")
+        except OSError:
+            return off("git could not be run")
+        except subprocess.TimeoutExpired:
+            return off(f"git {late}")
+        if objects.returncode:
+            return off("not a git repository")
+        # merge-tree and commit-tree write objects: they go to the throwaway folder, which reads the repository's own
+        env.update(GIT_OBJECT_DIRECTORY=scratch,
+                   GIT_ALTERNATE_OBJECT_DIRECTORIES=str((Path(repo) / objects.stdout.strip()).resolve()),
+                   GIT_AUTHOR_NAME="prequeue", GIT_AUTHOR_EMAIL="prequeue@example.invalid",
+                   GIT_COMMITTER_NAME="prequeue", GIT_COMMITTER_EMAIL="prequeue@example.invalid")
+
+        def commit(ref):
+            r = run("rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}")
+            return None if r.returncode else r.stdout.strip()
+
+        def merge(ours, theirs):
+            """(True clean, False conflict or None not answered; the merged tree; git's exit code). Exit 1 alone is no
+            conflict: git also leaves 1 for some errors, so a merged tree must be printed."""
+            r = run("merge-tree", "--write-tree", ours, theirs)
+            tree = r.stdout.split("\n", 1)[0]
+            answered = r.returncode in (0, 1) and re.fullmatch(r"[0-9a-f]{40,64}", tree)
+            return (r.returncode == 0 if answered else None), tree, r.returncode
+
+        try:
+            base_sha = commit(base)
+            if not base_sha:
+                return off(f"base {base} not found in this clone")
+            ok, _, code = merge(base_sha, base_sha)
+        except subprocess.TimeoutExpired:
+            return off(f"git on the base {late}")
+        if ok is None:
+            return off(f"git merge-tree --write-tree failed on the base (exit {code}): git 2.38 or later is needed")
+        clean, conflicting, skipped = [], [], []
+        for name, ref in heads:
+            try:
+                head = ref and commit(ref)
+                if not head:
+                    why = ("ref not found in this clone" if refs else "head commit not in this clone" if ref
+                           else "no head commit in the pull-request data")
+                    skipped.append(dict(ref=name, reason=why))
+                    continue
+                ok, tree, code = merge(base_sha, head)
+            except subprocess.TimeoutExpired:
+                skipped.append(dict(ref=name, reason=f"git {late}"))
+                continue
+            if ok is None:
+                skipped.append(dict(ref=name, reason=f"git merge-tree failed (exit {code})"))
+            elif ok:
+                clean.append((name, head, tree))
+            else:
+                conflicting.append(name)
+        pairs, pair_conflicts = 0, []
+        for i, (first, head, tree) in enumerate(clean[:-1]):
+            try:
+                landed = run("commit-tree", tree, "-p", base_sha, "-p", head, "-m", "prequeue")
+                unmade = f"exit {landed.returncode}" if landed.returncode else None
+            except subprocess.TimeoutExpired:
+                unmade = late
+            for second, other, _ in clean[i + 1:]:
+                ok, why = None, unmade
+                if not why:
+                    try:
+                        ok, _, code = merge(landed.stdout.strip(), other)
+                        why = f"exit {code}"
+                    except subprocess.TimeoutExpired:
+                        why = late
+                if ok is None:
+                    skipped.append(dict(ref=f"{first} + {second}", reason=f"pair not merged (git {why})"))
+                    continue
+                pairs += 1
+                if not ok:
+                    pair_conflicts.append([first, second])
+    checked = len(clean) + len(conflicting)
+    known = checked or not heads  # heads of which none could be checked are not "0 conflicts"
+    return dict(out, base_sha=base_sha, heads=len(heads), checked=checked, conflicts=len(conflicting) if known else None,
+                conflicting=conflicting, pairs=pairs if known else None,
+                pair_conflicts=len(pair_conflicts) if known else None, conflicting_pairs=pair_conflicts, skipped=skipped)
+
+
+def prequeue_line(q):
+    if q["unavailable"]:
+        return f"Pre-queue merge check (git merge-tree): unavailable: {q['unavailable']}"
+    pairs = ", ".join(" + ".join(p) for p in q["conflicting_pairs"])
+    return (f"Pre-queue merge check (git merge-tree, base {q['base']} {q['base_sha'][:9]}): {q['conflicts']} of "
+            f"{q['checked']} {q['source']} conflict with the base ({', '.join(q['conflicting']) or 'none'}); "
+            f"{q['pair_conflicts']} of {q['pairs']} pairs of the others conflict with each other ({pairs or 'none'}); "
+            f"not checked {len(q['skipped'])}"
+            + "".join(f"\n  skipped: {x['ref']} ({x['reason']})" for x in q["skipped"])
+            + "".join(f"\n  limit: {x}" for x in q["limits"]))
 
 
 # One page is 50 pull requests with their first commit, the checks of their last one and their last 5 auto-merge enables
@@ -663,7 +797,8 @@ def seat_time(events, now):
 
 
 def measure(days, record_path=None, log_path=scorecard.CI_LOG, now=None, project=None,
-            claude_dirs=(), codex_dir=None, core=None, prs_file=None, prs=None, runs_file=None, runs=None):
+            claude_dirs=(), codex_dir=None, core=None, prs_file=None, prs=None, runs_file=None, runs=None,
+            prequeue_base="origin/main", prequeue_refs=(), prequeue_repo=ROOT):
     now = now or time.time()
     start = now - days * DAY
     prs, prs_src = (prs, "given") if prs is not None else read_prs(prs_file, start)
@@ -887,10 +1022,13 @@ def measure(days, record_path=None, log_path=scorecard.CI_LOG, now=None, project
                 review_to_enqueue=minutes(gap(r, "review_pass", "first_enqueue") for r in rows),
                 gate_queue=minutes(r.get("gate_queue_s") for r in rows), gate_run=minutes(r.get("gate_run_s") for r in rows),
                 lanes_with_gate_events=sum(1 for r in rows if "gate_run_s" in r))
+    known_prs = None if prs_src.startswith("not read") else prs
     return dict(date=time.strftime("%Y-%m-%d %H:%M", time.localtime(now)), commit=git("rev-parse", "--short", "origin/main").strip(),
                 days=days, since=cut, coverage=coverage, deployment_frequency=freq, cost=cost, owner=owner,
                 rework=rework, seat_use=seats, lead_time=lead, change_failure=cfr, time_to_restore=restore,
-                flow=flow, collisions=collisions(None if prs_src.startswith("not read") else prs, start), lanes=[dict(r, landed=datetime.datetime.fromtimestamp(r["landed"]).strftime("%m-%d %H:%M"),
+                flow=flow, collisions=collisions(known_prs, start),
+                prequeue=prequeue(known_prs, prequeue_base, prequeue_refs, prequeue_repo),
+                lanes=[dict(r, landed=datetime.datetime.fromtimestamp(r["landed"]).strftime("%m-%d %H:%M"),
                                        commit_lead_h=r["commit_lead_s"] and round(r["commit_lead_s"] / 3600, 1),
                                        task_lead_h=r["task_lead_s"] and round(r["task_lead_s"] / 3600, 1))
                                   for r in rows])
@@ -932,6 +1070,7 @@ def report(d):
         f"(in {d['collisions']['prs_with_main_merge']} pull requests); files changed by two or more open pull requests "
         f"{d['collisions']['shared_files_open_lanes']} (of {d['collisions']['open_prs']} open)"
         + "".join(f"\n  limit: {x}" for x in d["collisions"]["limits"]),
+        prequeue_line(d["prequeue"]),
     ])
 
 
@@ -1008,6 +1147,9 @@ def main():
     ap.add_argument("--main-log", default=str(scorecard.CI_LOG), help="the main CI log (scripts/measure/ci-log.py)")
     ap.add_argument("--project", default=str(Path(scorecard._COMMON).parent) if scorecard._COMMON else None,
                     help="the place whose core events are read (default: the main checkout)")
+    ap.add_argument("--prequeue-base", default="origin/main", help="the base of the pre-queue merge check")
+    ap.add_argument("--prequeue-refs", nargs="+", default=(), metavar="REF",
+                    help="check these refs instead of the open pull requests' head commits")
     ap.add_argument("--selftest", action="store_true")
     w = ap.add_argument_group("--record: add one line to the private review record (MEASURE_LANE_RECORD, outside git) and stop")
     w.add_argument("--record", choices=KINDS + (COVERAGE,), metavar="KIND", help="one of " + ", ".join(KINDS + (COVERAGE,)))
@@ -1027,7 +1169,8 @@ def main():
     claude = list(dict.fromkeys([str(Path.home() / ".claude")] + [p for p in (os.environ.get("MEASURE_CLAUDE_DIRS") or "").split(os.pathsep) if p]))
     codex = os.environ.get("MEASURE_CODEX_SESSIONS") or str(Path.home() / ".codex/sessions")
     d = measure(a.days, None, Path(a.main_log), project=a.project, claude_dirs=claude,
-                codex_dir=codex if Path(codex).is_dir() else None, prs_file=a.prs, runs_file=a.runs)
+                codex_dir=codex if Path(codex).is_dir() else None, prs_file=a.prs, runs_file=a.runs,
+                prequeue_base=a.prequeue_base, prequeue_refs=a.prequeue_refs)
     out = Path(a.out) if a.out else ROOT / f"docs/measure/devspeed-{time.strftime('%Y-%m-%d')}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(d, indent=1) + "\n")

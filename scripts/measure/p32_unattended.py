@@ -1,5 +1,5 @@
 """Scorecard p32 (Unattended operation): UO1-UO4 shown on a core of this run, read from the core's own event journal.
-Usage: p32_unattended.py [--nunchiro BIN] | --self-test
+Usage: p32_unattended.py [--nunchiro BIN] | --journal FILE [--record FILE] | --self-test
 
 Starts `nunchiro serve` on a new home under /tmp (never ~/.nunchiro) with no network and no real account: `claude` is
 the fake of crates/nunchiro/tests/fixtures/agent-cli, behind a shim that logs each start's session, token and argv, so
@@ -20,8 +20,26 @@ what the seats themselves do (commit, write REPORT.md, record a verdict). Eviden
 Fake agents are an easier condition than the rubric's real team, so a check seen working here is `partial`, never
 `yes`. UO5 (nights) is a field figure and not measured here.
 Prints `UO<n> yes|partial|no <evidence>` per check; exits 1 when a check could not run. Stops only the cores it
-started."""
-import argparse, base64, json, os, socket, subprocess, sys, tempfile, time
+started.
+
+With --journal FILE nothing is started and nothing is written: the checks are judged from a real team's journal, the
+output of `nunchiro events --history` (JSON lines, or one JSON array of the events). The script cannot tell a real
+team's journal from a fake one, so the caller answers for that.
+  UO1  yes: at least one quiet nudge and at least one review-cycle act (a Reviewer started, changes forwarded or a
+       Reviewer closed: the journal keeps no words, so these are one act); partial: only some of the core's moves; no:
+       none (a card to the person or an act that failed is no move). The woken lead is not in the journal.
+  UO2  no: a `send_dropped` the core did not requeue, or with --record (the core's record.json) a prompt that needed
+       the person on the journal's days; partial: drops the core resent by itself, or no send seen (the journal alone
+       records none); yes: the record counts delivered prompts on those days and no drop.
+  UO3  no: a permission wait over 10 min, also across a restart, or still open and that long at the journal's last
+       event; partial: no session state, or a wait still open; else yes.
+  UO4  judged on the last `core_started` that found running seats: no: a seat did not come back live; yes: all did and
+       one of them started a new turn with no permission prompt, question or `owner_prompt` of its own before it;
+       partial: no such restart or no such turn.
+UO2 and UO3 are the rubric's measured day: on a journal that spans under 24 h from its first event to its last, a yes
+is partial and a no stays no. A journal with a `journal_full` line or an unreadable row is incomplete: no check says
+yes."""
+import argparse, base64, collections, datetime, json, os, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -38,6 +56,8 @@ printf '%s\\t%s\\t%s\\n' "$NUNCHIRO_SESSION" "$NUNCHIRO_TOKEN" "$*" >> '{d}/clau
 exec '{agents}/claude' "$@" --fixture-paste-detect
 """
 FULL_ACCESS = "--dangerously-skip-permissions"  # agent_permission.rs START_IN_SKIP
+WAIT_BOUND_MS = 10 * 60_000  # UO3's bound (rubric p32)
+DAY_MS = 24 * 3_600_000  # the shortest journal that is a measured day (rubric p32 UO2, UO3)
 
 
 def line(check, verdict, evidence):
@@ -70,15 +90,20 @@ def advance_acts(events):
 
 
 def permission_waits(events, now_ms):
-    """Per session, the longest stretch in the `permission` state (ms), from the journal's state events."""
-    since, longest = {}, {}
+    """Per session, the longest stretch in the `permission` state (ms), from the journal's state events. A new core
+    lists its sessions again: one still on a prompt then carries on its wait, so a restart never cuts it in two."""
+    since, longest, held = {}, {}, {}
     for e in sorted((e for e in events if e.get("at") is not None), key=lambda e: e["at"]):
         s = e.get("session")
-        if e.get("type") == "core_started":
+        if e.get("type") in ("core_started", "journal_full"):  # journal_full: nothing more is seen that day
             for k, t in since.items():
                 longest[k] = max(longest.get(k, 0), e["at"] - t)
-            since = {}
+            held, since = since if e["type"] == "core_started" else {}, {}
         elif e.get("type") in ("session_started", "state") and s:
+            before = held.pop(s, None)
+            if before is not None and e["type"] == "session_started" and e.get("state") == "permission":
+                since[s] = before
+                continue
             if s in since:
                 longest[s] = max(longest.get(s, 0), e["at"] - since.pop(s))
             if e.get("state") == "permission":
@@ -436,6 +461,152 @@ def verdict(seen):
     return "partial" if seen else "no"
 
 
+def journal_events(text):
+    """(events oldest first, rows that are no event) of `nunchiro events --history` (JSON lines) or a JSON array. A
+    broken array raises ValueError; a broken line is counted, as it may have held anything."""
+    if text.lstrip().startswith("["):
+        rows = json.loads(text)
+    else:
+        rows = []
+        for x in filter(str.strip, text.splitlines()):
+            try:
+                rows.append(json.loads(x))
+            except ValueError:
+                rows.append(None)
+    good = [e for e in rows if isinstance(e, dict) and isinstance(e.get("type"), str) and isinstance(e.get("at"), int)
+            and isinstance(e.get("data") or {}, dict)]
+    return sorted(good, key=lambda e: e["at"]), len(rows) - len(good)
+
+
+def journal_uo1(events):
+    acts = collections.Counter(act for act, _ in advance_acts(events))
+    nudges, review = acts["nudge"], acts["other"]  # events.rs advance_line: start, forward and close are "other"
+    quiet = max((e["data"].get("quiet_min", 0) for e in events
+                 if e["type"] == "room_message" and (e.get("data") or {}).get("act") == "nudge"), default=0)
+    some = nudges or review or acts["resend"] or acts["moved"]
+    return ("yes" if nudges and review else "partial" if some else "no"), (
+        f"{sum(acts.values())} core auto-advance line(s): {nudges} quiet nudge(s) (longest quiet {quiet} min), "
+        f"{review} review-cycle act(s), {acts['resend']} resend(s), {acts['moved']} seat(s) moving again, "
+        f"{acts['card']} card(s) to the person, {acts['failed']} failed")
+
+
+def day_counts(path, events):
+    """{delivered, resent, person} of the delivery record (record.rs) over the local days the journal spans; None
+    without a record. A file of another shape raises."""
+    if path is None:
+        return None
+    days = json.loads(Path(path).read_text())["days"]
+    day = lambda e: datetime.date.fromtimestamp(e["at"] / 1000).isoformat()  # noqa: E731
+    mine = [v for k, v in days.items() if events and day(events[0]) <= k <= day(events[-1])]
+    return {key: sum(int(v.get(key, 0)) for v in mine) for key in ("delivered", "resent", "person")}
+
+
+def measured_day(events, seen, evidence):
+    """A yes on a journal shorter than a day is partial: the rubric passes UO2 and UO3 on a measured day only. A
+    failure shows on a sample of any length."""
+    span = events[-1]["at"] - events[0]["at"] if events else 0
+    if seen == "yes" and span < DAY_MS:
+        return "partial", f"{evidence}; a shorter sample: {span // 60_000} min, under the {DAY_MS // 3_600_000} h of a measured day"
+    return seen, evidence
+
+
+def journal_uo2(events, counts):
+    drops = [e for e in events if e["type"] == "send_dropped"]
+    again = sum(1 for e in drops if (e.get("data") or {}).get("requeued"))
+    seen = f"{len(drops)} send_dropped in the journal ({again} requeued by the core)"
+    # A drop the core sent again itself is the rubric's partial; one it did not, or a prompt the record gives to the
+    # person, is a person's step.
+    stepped = again < len(drops)
+    if counts is None:
+        return ("no" if stepped else "partial"), f"{seen}; the journal records no delivered send: give --record to see them"
+    seen += (f"; delivery record on the journal's days: {counts['delivered']} delivered, {counts['resent']} resent "
+             f"after a drop, {counts['person']} needed the person")
+    if stepped or counts["person"]:
+        return "no", seen
+    if drops or counts["resent"] or not counts["delivered"]:
+        return "partial", seen
+    return measured_day(events, "yes", seen)
+
+
+def journal_uo3(events):
+    last = {}  # each session's newest state; a restart alone ends no wait
+    for e in events:
+        s = e.get("session")
+        if e["type"] in ("session_started", "state") and s:
+            last[s] = e.get("state")
+        elif e["type"] == "session_ended":
+            last.pop(s, None)
+    active = {e["session"] for e in events if e["type"] in ("session_started", "state") and e.get("session")}
+    if not active:
+        return "partial", "no session activity in the journal: no wait to measure"
+    waits = permission_waits(events, events[-1]["at"])  # an open wait is known only up to the journal's last event
+    longest = max(waits.values(), default=0)
+    over = sum(1 for v in waits.values() if v > WAIT_BOUND_MS)
+    still = sum(1 for v in last.values() if v == "permission")
+    return measured_day(events, "no" if over else "partial" if still else "yes", (
+        f"{len(active)} session(s), {len(waits)} with a permission wait, longest {longest // 1000} s, {over} over "
+        f"{WAIT_BOUND_MS // 1000} s; {still} still waiting at the journal's last event"))
+
+
+def journal_uo4(events):
+    at = [i for i, e in enumerate(events) if e["type"] == "core_started"]
+    count = lambda i, k: (events[i].get("data") or {}).get(k, 0)  # noqa: E731
+    ran = [i for i in at if any(count(i, k) for k in ("kept", "lost", "exited"))]
+    if not ran:
+        return "partial", f"{len(at)} core_started in the journal, none that found a running seat: no recovery seen"
+    i = ran[-1]
+    kept, lost, exited = (count(i, k) for k in ("kept", "lost", "exited"))
+    gone = ("exited", "failed", "lost")
+    before = {}
+    for e in events[:i]:
+        if e["type"] in ("session_started", "state") and e.get("session"):
+            before[e["session"]] = e.get("state")
+        elif e["type"] == "session_ended":
+            before.pop(e.get("session"), None)
+    before = {s for s, st in before.items() if st not in gone}
+    after = events[i + 1:next((j for j in at if j > i), len(events))]
+    back = {e.get("session") for e in after if e["type"] == "session_started" and e.get("state") not in gone} & before
+    turned, helped = set(), set()
+    for e in after:
+        s = e.get("session")
+        if s not in back or s in turned or s in helped:
+            continue
+        if e["type"] == "owner_prompt" or e.get("state") in ("permission", "question"):
+            helped.add(s)
+        elif e["type"] == "state" and e.get("state") == "working":  # listed as working is the old turn, not a new one
+            turned.add(s)
+    verdict = "no" if lost or exited else "yes" if kept and turned else "partial"
+    return verdict, (
+        f"{len(at)} core_started, {len(ran)} with running seats; the last of those: kept {kept}, lost {lost}, exited "
+        f"{exited}; {len(back)} seat(s) known before it listed again, {len(turned)} then started a new turn alone, "
+        f"{len(helped)} needed a person first (the journal shows no composer message and no task link)")
+
+
+def judge_journal(journal, record):
+    """--journal: the four checks from files that are only read. Returns the exit code."""
+    try:
+        events, bad = journal_events(Path(journal).read_text(errors="replace"))
+    except (OSError, ValueError) as e:
+        for check in ("UO1", "UO2", "UO3", "UO4"):
+            print(line(check, "no", f"could not run: the journal was not read: {e}"))
+        return 1
+    full = sum(1 for e in events if e["type"] == "journal_full")
+    could_not = False
+    for check, fn in (("UO1", lambda: journal_uo1(events)), ("UO2", lambda: journal_uo2(events, day_counts(record, events))),
+                      ("UO3", lambda: journal_uo3(events)), ("UO4", lambda: journal_uo4(events))):
+        try:
+            seen, evidence = fn()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:  # a file not read, or of another shape
+            seen, evidence, could_not = "no", f"could not run: a file of another shape or not read: {e!r}", True
+        if seen == "yes" and (bad or full):
+            seen, evidence = "partial", f"{evidence}; not yes: the journal is incomplete ({bad} unreadable row(s), {full} journal_full)"
+        print(line(check, seen, f"{evidence}; real journal"))
+    print("UO5 not measured here: nights of landings are a field figure (rubric p32)")
+    hours = (events[-1]["at"] - events[0]["at"]) / 3_600_000 if events else 0
+    print(f"journal {Path(journal).name}: {len(events)} events over {hours:.1f} h, {bad} unreadable row(s), {full} journal_full")
+    return 1 if could_not else 0
+
+
 def self_test():
     log = "s1\ttok1\t--session-id a\ns2\ttok2\t--dangerously-skip-permissions x\nbad row\n\tnone\tx\n"
     assert starts(log) == {"s1": ("tok1", "--session-id a"), "s2": ("tok2", "--dangerously-skip-permissions x")}
@@ -466,10 +637,17 @@ def self_test():
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--nunchiro", default=str(ROOT / "target/debug/nunchiro"))
+    ap.add_argument("--journal", metavar="FILE",
+                    help="judge a real team's `nunchiro events --history` output (JSON lines or an array); starts nothing")
+    ap.add_argument("--record", metavar="FILE", help="with --journal: the core's delivery record (record.json), for UO2")
     ap.add_argument("--self-test", action="store_true", help="the parsing only; no core")
     a = ap.parse_args()
     if a.self_test:
         return self_test()
+    if a.record and not a.journal:
+        ap.error("--record goes with --journal")
+    if a.journal:
+        return judge_journal(a.journal, a.record)
     if not Path(a.nunchiro).is_file():
         subprocess.run(["cargo", "build", "-j", "2", "-p", "nunchiro"], cwd=ROOT, check=True)
     c = Core(str(Path(a.nunchiro).resolve()))

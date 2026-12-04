@@ -220,7 +220,7 @@ impl Sessions {
                 .insert(id.clone(), attention.completion_seq);
             self.inflight_at
                 .insert(id.clone(), std::time::Instant::now());
-            self.submitted(&id, paste, echoed);
+            self.entered(&id, &enter.send, paste, echoed);
             self.finish_send(&id, &enter.send, "delivered")?;
         }
         Ok(delivered)
@@ -359,6 +359,38 @@ impl Sessions {
                         composer(&e.observer.screen.text(), e.meta.kind).is_some()
                     }))
     }
+    /// L6-2: records an in-memory delivery safety contract for a PTY Claude/Codex prompt whose Enter was written,
+    /// then starts the Enter-again check (`submitted`).
+    pub(super) fn entered(&mut self, id: &str, send: &str, text: &str, echoed: bool) {
+        let Some(entry) = self.entries.get(id).filter(|e| {
+            e.acp.is_none() && matches!(e.meta.kind, AgentKind::Claude | AgentKind::Codex)
+        }) else {
+            return;
+        };
+        if text.trim().is_empty() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let contract = Contract {
+            session: id.into(),
+            incarnation: incarnation_of(entry),
+            seq: self.queue.attention(id).completion_seq,
+            enter_ms: queue::now_ms(),
+            first: now,
+            last: now,
+        };
+        CONTRACTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert((self.home.clone(), send.into()), contract);
+        self.submitted(id, text, echoed);
+        if let Some(s) = self.submitted.get_mut(id) {
+            s.send = Some(send.into());
+            s.first = now;
+            s.at = now;
+            s.quiet = now;
+        }
+    }
     /// N1: the core wrote `text` and its Enter into session `id`'s input box (`echoed`: the box showed it first);
     /// `verify_submits` looks once more. A new agent version's delivery check (VC1) watches it too.
     pub(super) fn submitted(&mut self, id: &str, text: &str, echoed: bool) {
@@ -375,11 +407,15 @@ impl Sessions {
             crate::agent_canary::sent(&self.home, e.meta.kind, version, id, echoed, seq);
         }
         let now = std::time::Instant::now();
+        let incarnation = self.entries.get(id).and_then(incarnation_of);
         self.submitted.insert(
             id.into(),
             Submitted {
                 text: text.into(),
+                send: None,
+                incarnation,
                 seq: self.queue.attention(id).completion_seq,
+                first: now,
                 at: now,
                 tries: 0,
                 last: 0,
@@ -387,12 +423,74 @@ impl Sessions {
             },
         );
     }
-    /// Look 11-17 v8 N1: a submit is checked, not assumed. `SUBMIT_CHECK` after its Enter, with no turn begun (no hook,
-    /// no finished turn) and the input box on a still, current screen holding exactly the words the core sent, Enter
-    /// goes once more; `SUBMIT_TRIES` times at most. The words are never typed again. Anything else ends the check: a
-    /// turn, a question, an empty box or one with other words (the user's own), a key or text from the user or an agent
-    /// (`write_send`, `SendText`, `SendKeys` drop it), a model switch or mode walk.
+    /// L6-2: removes a contract from memory and writes its final state (`submitted` or `uncertain`) to the record.
+    /// Every contract leaves memory only through this method; `CONTRACTS` is never held across a record write.
+    fn resolve_contract(&mut self, send_id: &str, state: &str, reason: Option<&str>) {
+        let Some(contract) = CONTRACTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&(self.home.clone(), send_id.to_string()))
+        else {
+            return;
+        };
+        if self
+            .submitted
+            .get(&contract.session)
+            .and_then(|s| s.send.as_deref())
+            == Some(send_id)
+        {
+            self.submitted.remove(&contract.session);
+        }
+        if state == "uncertain" {
+            eprintln!(
+                "session {} send {send_id}: delivery uncertain ({})",
+                contract.session,
+                reason.unwrap_or("unknown")
+            );
+        }
+        crate::record::resolve(
+            &self.home,
+            send_id,
+            contract.incarnation.as_deref(),
+            state,
+            reason,
+        );
+    }
+    /// L6-2: resolves every open contract for this home in order: incarnation, submitted, timeout.
+    fn settle_contracts(&mut self) {
+        let pending: Vec<(String, Contract)> = CONTRACTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|((h, _), _)| h == &self.home)
+            .map(|((_, send), c)| (send.clone(), c.clone()))
+            .collect();
+        for (send_id, c) in pending {
+            let same = self
+                .entries
+                .get(&c.session)
+                .is_some_and(|e| e.agent_live() && incarnation_of(e) == c.incarnation);
+            if !same {
+                self.resolve_contract(&send_id, "uncertain", Some("incarnation"));
+                continue;
+            }
+            let a = self.queue.attention(&c.session);
+            let receipt = crate::board::nudge::receipt(&self.home, &c.session)
+                .is_some_and(|at| at >= c.first);
+            let turn = a.completion_seq > c.seq || a.working && a.working_since >= c.enter_ms;
+            if receipt || turn {
+                self.resolve_contract(&send_id, "submitted", None);
+            } else if !a.working && c.last.elapsed() >= INFLIGHT_IDLE {
+                self.resolve_contract(&send_id, "uncertain", Some("timeout"));
+            }
+        }
+    }
+    /// Look 11-17 v8 N1 & L6-2: a submit is checked, not assumed. `SUBMIT_CHECK` after its Enter, with no turn begun
+    /// (no hook receipt, no finished turn) and the input box on a still, current screen holding exactly the words the
+    /// core sent, Enter goes once more; `SUBMIT_TRIES` times at most. The words are never typed again. Any failed gate
+    /// ends the check immediately (same incarnation, no receipt, no dialog/picker/settling/pending card/switch/walk).
     fn verify_submits(&mut self) {
+        self.settle_contracts();
         self.delivery_check();
         for id in self.submitted.keys().cloned().collect::<Vec<_>>() {
             let a = self.queue.attention(&id);
@@ -403,13 +501,19 @@ impl Sessions {
                 self.submitted.remove(&id);
                 continue;
             };
+            let receipt =
+                crate::board::nudge::receipt(&self.home, &id).is_some_and(|at| at >= check.first);
+            let screen = entry.observer.screen.text();
             if !entry.agent_live()
+                || incarnation_of(entry) != check.incarnation
+                || receipt
                 || a.working
                 || a.completion_seq != check.seq
                 || blocked
                 || hold
                 || entry.switch.is_some()
                 || self.pending_enter.contains_key(&id)
+                || submit_screen_blocked(entry, &screen)
             {
                 self.submitted.remove(&id);
                 continue;
@@ -425,19 +529,19 @@ impl Sessions {
                 && entry.pty.as_ref().is_some_and(|pty| pty.end() == offset)
                 && check.quiet.elapsed() >= SWITCH_SETTLE;
             if !current {
-                // An agent that never stops drawing: the check ends unread (as before this check existed).
                 if check.at.elapsed() >= SUBMIT_CHECK * 5 {
                     self.submitted.remove(&id);
                 }
                 continue;
             }
-            let holds = box_text(&entry.observer.screen.text(), entry.meta.kind)
+            let holds = box_text(&screen, entry.meta.kind)
                 .is_some_and(|shown| same_words(&shown, &check.text));
             if !holds {
                 self.submitted.remove(&id);
                 continue;
             }
             if check.tries == SUBMIT_TRIES {
+                let send = check.send.clone();
                 eprintln!(
                     "session {id}: the prompt is still in the input box after {SUBMIT_TRIES} more Enters"
                 );
@@ -445,15 +549,22 @@ impl Sessions {
                     crate::agent_canary::enter_not_taken(&self.home, entry.meta.kind, version, &id);
                 }
                 self.submitted.remove(&id);
+                if let Some(send) = send {
+                    self.resolve_contract(&send, "uncertain", Some("timeout"));
+                }
                 continue;
             }
-            (check.tries, check.at) = (check.tries + 1, std::time::Instant::now());
+            let now = std::time::Instant::now();
+            let send = check.send.clone();
+            (check.tries, check.at) = (check.tries + 1, now);
             eprintln!(
                 "session {id}: Enter not taken, pressed again ({})",
                 check.tries
             );
             if self.live(&id).and_then(|pty| pty.write(b"\r")).is_err() {
                 self.submitted.remove(&id);
+            } else if let Some(send) = send {
+                touch_contract_last(&self.home, &send, now);
             }
         }
     }
@@ -1126,13 +1237,59 @@ const SUBMIT_TRIES: u8 = 2;
 /// the input box with the session "running" for minutes.
 pub(super) struct Submitted {
     text: String,
+    /// Send id of the contract created by `entered`, if any (none for the composer's own Enter).
+    send: Option<String>,
+    /// Agent process incarnation (`pid:start`) at the Enter.
+    incarnation: Option<String>,
     /// The turns finished when the Enter went: one more, or a turn running, is the message taken.
     seq: u64,
+    /// Monotonic time of the first Enter (`receipt >= first`).
+    first: std::time::Instant,
     at: std::time::Instant,
     tries: u8,
     /// The output offset last seen and when it last changed (the box is read from a still screen only).
     last: u64,
     quiet: std::time::Instant,
+}
+/// L6-2: in-memory delivery safety contract for one `(home, send_id)` after its Enter was written.
+/// Kept as a static map (like `nudge::TURNS`) so `Sessions` in `sessions.rs` does not grow.
+#[derive(Clone)]
+struct Contract {
+    session: String,
+    incarnation: Option<String>,
+    seq: u64,
+    enter_ms: u64,
+    first: std::time::Instant,
+    last: std::time::Instant,
+}
+static CONTRACTS: std::sync::Mutex<
+    std::collections::BTreeMap<(std::path::PathBuf, String), Contract>,
+> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+fn incarnation_of(entry: &Entry) -> Option<String> {
+    entry
+        .pty
+        .as_ref()
+        .map(|pty| format!("{}:{}", pty.pid(), pty.agent_started().unwrap_or(0)))
+}
+fn has_contract(home: &Path, send: &str) -> bool {
+    CONTRACTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(&(home.to_path_buf(), send.to_string()))
+}
+fn touch_contract_last(home: &Path, send: &str, now: std::time::Instant) {
+    if let Some(c) = CONTRACTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_mut(&(home.to_path_buf(), send.to_string()))
+    {
+        c.last = now;
+    }
+}
+fn submit_screen_blocked(entry: &Entry, screen: &str) -> bool {
+    dialog_up(screen, entry.meta.kind)
+        || screen.lines().any(|l| l.trim() == "Select model")
+        || shown_settling(entry)
 }
 /// What `mark_send` keeps of a row it retires, for the delivery record (`record_end`).
 pub(super) struct Ended {
@@ -1162,8 +1319,9 @@ impl Sessions {
         outcome: &str,
         latency_ms: Option<u64>,
     ) -> crate::record::Sent {
-        let incarnation = (self.entries.get(id).and_then(|e| e.pty.as_ref()))
-            .map(|pty| format!("{}:{}", pty.pid(), pty.agent_started().unwrap_or(0)));
+        let incarnation = self.entries.get(id).and_then(incarnation_of);
+        let state =
+            (outcome == "delivered" && has_contract(&self.home, send)).then(|| "retry".into());
         crate::record::Sent {
             send_id: send.into(),
             session: id.into(),
@@ -1171,6 +1329,8 @@ impl Sessions {
             at_ms: queue::now_ms(),
             outcome: outcome.into(),
             latency_ms,
+            state,
+            reason: None,
         }
     }
     /// A pending Enter of send `send` was dropped for `reason`: logged, and counted in the delivery record.
@@ -1225,4 +1385,25 @@ pub(super) struct PendingEnter {
     pub(super) quiet: std::time::Instant,
     /// The composer showed this paste at some pass: a composer that stops showing it took something else in.
     pub(super) held: bool,
+}
+#[cfg(test)]
+impl Sessions {
+    pub(super) fn age_submitted_ready(&mut self, id: &str) {
+        let by = SUBMIT_CHECK + SWITCH_SETTLE + std::time::Duration::from_millis(100);
+        let offset = self.entries.get(id).map_or(0, |e| e.observer.output_offset);
+        if let Some(s) = self.submitted.get_mut(id) {
+            s.last = offset;
+            s.at = std::time::Instant::now() - by;
+            s.quiet = std::time::Instant::now() - by;
+        }
+    }
+    pub(super) fn age_contract(&self, send: &str, by: std::time::Duration) {
+        if let Some(c) = CONTRACTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&(self.home.clone(), send.to_string()))
+        {
+            c.last = std::time::Instant::now() - by;
+        }
+    }
 }

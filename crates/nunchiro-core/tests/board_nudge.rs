@@ -682,3 +682,71 @@ fn nudge_budget_start_is_clamped() {
     // Any start more than the budget ago leaves no budget.
     assert!(counted_from(arrived, ms, Some(0)).elapsed() > BUDGET);
 }
+
+#[test]
+fn a_prompt_hook_leaves_a_receipt_for_its_own_session_only() {
+    let home = Home::new();
+    let s = registry();
+    assert_eq!(board::nudge::receipt(&home.0, "w1"), None);
+    assert_eq!(board::nudge::receipt(&home.0, "w2"), None);
+    // Stop leaves no receipt.
+    assert_eq!(home.hook(&s, "w1", "Stop"), None);
+    assert_eq!(board::nudge::receipt(&home.0, "w1"), None);
+    let stamp = Instant::now();
+    assert_eq!(
+        on_hook(&home.0, &s, "w1", "UserPromptSubmit", stamp, &SERIAL),
+        None
+    );
+    assert_eq!(board::nudge::receipt(&home.0, "w1"), Some(stamp));
+    assert_eq!(board::nudge::receipt(&home.0, "w2"), None);
+}
+
+#[test]
+fn the_receipt_is_kept_with_the_nudge_off_and_adds_no_output() {
+    let home = Home::new();
+    let s = registry();
+    fs::write(
+        home.0.join("board.toml"),
+        format!("{TOML}[settings]\nturn_end_nudge = false\n"),
+    )
+    .unwrap();
+    home.add(&s, "Card", "working", &["w1"]);
+    tick();
+    home.turn(&s, "w1", || {});
+    tick();
+    home.hook(&s, "w1", "Stop");
+    let stamp = Instant::now();
+    let out = on_hook(&home.0, &s, "w1", "UserPromptSubmit", stamp, &SERIAL);
+    assert_eq!(out, None);
+    assert_eq!(board::nudge::receipt(&home.0, "w1"), Some(stamp));
+}
+
+#[test]
+fn a_gone_session_keeps_no_receipt() {
+    let home = Home::new();
+    let s = registry();
+    let stamp = Instant::now();
+    on_hook(&home.0, &s, "w1", "UserPromptSubmit", stamp, &SERIAL);
+    assert_eq!(board::nudge::receipt(&home.0, "w1"), Some(stamp));
+    // Once w1 is gone from the registry, the next prompt hook prunes its receipt.
+    let remaining: Vec<Session> = s.into_iter().filter(|x| x.id != "w1").collect();
+    on_hook(
+        &home.0,
+        &remaining,
+        "w2",
+        "UserPromptSubmit",
+        Instant::now(),
+        &SERIAL,
+    );
+    assert_eq!(board::nudge::receipt(&home.0, "w1"), None);
+    // A prompt hook for a session not in the registry leaves no receipt either.
+    on_hook(
+        &home.0,
+        &remaining,
+        "ghost",
+        "UserPromptSubmit",
+        Instant::now(),
+        &SERIAL,
+    );
+    assert_eq!(board::nudge::receipt(&home.0, "ghost"), None);
+}

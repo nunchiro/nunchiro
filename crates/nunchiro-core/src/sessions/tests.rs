@@ -10805,6 +10805,7 @@ mod budget_tests; // a goal run's and a day's budget
 mod codex_start_gate_tests; // the mark of a Codex start whose launch read no config
 mod compaction_tests; // a compaction is no prompt
 mod copy_tests; // a turn copies no history (send log, replayed hook ids)
+mod deliver_contract_tests; // L6-2 delivery safety contract: receipt veto, Enter-again gates, uncertain states
 mod gap_tests; // the gap rule
 mod home_lock_tests;
 mod home_tests; // text left in the terminal comes home

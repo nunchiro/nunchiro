@@ -38,6 +38,8 @@ const TEXT_MAX: usize = 200;
 struct Turn {
     /// When this turn's `UserPromptSubmit` arrived; none before the first prompt this core saw.
     started: Option<u64>,
+    /// Monotonic arrival time of the latest `UserPromptSubmit` hook (`arrived`, clamped by `counted_from`).
+    receipt: Option<Instant>,
     /// Card id and its `last_moved_at` at the turn end that decided the nudge; sent at the next prompt.
     pending: Option<(String, u64)>,
 }
@@ -53,6 +55,15 @@ pub fn counted_from(arrived: Instant, arrived_ms: u64, started_ms: Option<u64>) 
 
 /// Per (home, session): in memory only, so a core restart starts every session without a turn.
 static TURNS: Mutex<BTreeMap<(std::path::PathBuf, String), Turn>> = Mutex::new(BTreeMap::new());
+
+/// Monotonic arrival time of `session`'s latest `UserPromptSubmit` hook in `home`, if any.
+pub fn receipt(home: &Path, session: &str) -> Option<Instant> {
+    TURNS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&(home.to_path_buf(), session.to_string()))
+        .and_then(|turn| turn.receipt)
+}
 
 /// [`reply`] without the history rollback, for callers that always hand the output over.
 pub fn on_hook<T>(
@@ -142,8 +153,12 @@ pub fn reply<T>(
                 let mut turns = turns();
                 // Sessions that are gone keep no turn.
                 turns.retain(|(h, id), _| h != home || sessions.iter().any(|s| s.id == *id));
+                if !sessions.iter().any(|s| s.id == me) {
+                    return None;
+                }
                 let turn = turns.entry(key.clone()).or_default();
                 turn.started = Some(crate::queue::now_ms());
+                turn.receipt = Some(arrived);
                 turn.pending.take()
             };
             let (id, moved) = pending?;

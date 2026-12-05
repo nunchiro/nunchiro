@@ -378,6 +378,7 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
               ref={box}
               className="search"
               type="search"
+              data-idle-park=""
               placeholder={t('settings.searchField')}
               aria-label={t('settings.search')}
               // A13: macOS autocorrect drew its chip over the page.

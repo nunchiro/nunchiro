@@ -40,7 +40,7 @@ base64 = "0.23"
 # v1a-38: NSSound plays the allowlisted macOS system sounds (both crates are already in the tree through tauri).
 [target.'cfg(target_os = "macos")'.dependencies]
 # v1a-68: NSSavePanel for "Save to file…" (features only; no new package).
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSSound", "NSApplication", "NSButton", "NSControl", "NSPanel", "NSResponder", "NSSavePanel", "NSView", "NSWindow", "NSDockTile"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSAccessibility", "NSSound", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSPanel", "NSResponder", "NSSavePanel", "NSView", "NSWindow", "NSWorkspace", "NSDockTile"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSBundle", "NSError", "NSNotification", "NSOperation", "NSString", "NSURL", "NSUserNotification"] }
 # Ticket 305: the OS notification permission; the plugin's own answer is always Granted on desktop (already in the tree).
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotificationSettings", "UNUserNotificationCenter"] }

@@ -289,13 +289,13 @@ impl Local {
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         // The descriptor is non-blocking only to bound writes: sleep in poll(2) until output
-                        // arrives (the 100 ms cap is a safety net), not for a fixed interval.
+                        // or hangup arrives (the 5 s cap is a safety net), not for a short fixed interval.
                         let mut p = libc::pollfd {
                             fd,
                             events: libc::POLLIN,
                             revents: 0,
                         };
-                        unsafe { libc::poll(&mut p, 1, 100) };
+                        unsafe { libc::poll(&mut p, 1, 5000) };
                         if p.revents & (libc::POLLERR | libc::POLLNVAL | libc::POLLHUP) != 0 {
                             thread::sleep(std::time::Duration::from_millis(10));
                         }

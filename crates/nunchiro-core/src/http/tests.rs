@@ -634,6 +634,118 @@ fn an_idle_window_builds_no_snapshot_for_frames_that_change_nothing() {
     );
 }
 
+#[test]
+fn snapshot_pushes_on_keep_awake_change() {
+    let (mut ws, stopping, home) = window("keep-awake-push");
+    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
+        s.set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+    }
+    // Drain the initial snapshot.
+    let drain = Instant::now();
+    while drain.elapsed() < Duration::from_millis(500) {
+        let _ = ws.read();
+    }
+    let prev = crate::keep_awake::set_held_for_test(true);
+    let mut saw_true = false;
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(3) {
+        if let Ok(Message::Text(txt)) = ws.read()
+            && txt.contains("\"event\":\"snapshot\"")
+            && txt.contains("\"keep_awake_held\":true")
+        {
+            saw_true = true;
+            break;
+        }
+    }
+    crate::keep_awake::set_held_for_test(prev);
+    let mut saw_off = false;
+    if !prev {
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(3) {
+            if let Ok(Message::Text(txt)) = ws.read()
+                && txt.contains("\"event\":\"snapshot\"")
+                && !txt.contains("\"keep_awake_held\":true")
+            {
+                saw_off = true;
+                break;
+            }
+        }
+    } else {
+        saw_off = true;
+    }
+    stopping.store(true, Ordering::SeqCst);
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(saw_true, "turning keep_awake_held on must push a snapshot");
+    assert!(saw_off, "turning keep_awake_held off must push a snapshot");
+}
+
+#[test]
+fn window_ws_renews_queue_lease_while_open_and_stops_on_close() {
+    use crate::sessions::Sessions;
+    use std::sync::{Arc, Mutex, atomic::AtomicBool};
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("ws-queue-lease-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    let registry = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let (port, token) = super::spawn(&home, registry.clone(), stopping.clone()).unwrap();
+    let mut ws = connect(port, &token);
+    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
+        s.set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+    }
+    let beat = serde_json::json!({"id": 1, "request": {"op": "queue_connect"}});
+    ws.send(Message::Text(beat.to_string().into())).unwrap();
+    let started = Instant::now();
+    let mut acked = false;
+    while started.elapsed() < Duration::from_secs(2) {
+        if let Ok(Message::Text(txt)) = ws.read()
+            && txt.contains("\"id\":1")
+        {
+            acked = true;
+            break;
+        }
+    }
+    assert!(acked, "queue_connect must be acknowledged");
+    // Wait past the 3 s base lease without sending another page beat: the open WS idle pass keeps it alive.
+    thread::sleep(Duration::from_millis(3600));
+    let alive = registry
+        .lock()
+        .unwrap()
+        .queue
+        .begin_hook("ws-alive", crate::queue::now_ms());
+    assert!(
+        alive,
+        "open window WS must renew the 3 s lease across a 4 s page beat"
+    );
+    // Closing the WS stops renewal immediately, so the 3 s lease expires on time (never 12 s).
+    let _ = ws.close(None);
+    drop(ws);
+    let closed = Instant::now();
+    let mut expired = false;
+    while closed.elapsed() < Duration::from_secs(4) {
+        if !registry
+            .lock()
+            .unwrap()
+            .queue
+            .begin_hook("ws-closed", crate::queue::now_ms())
+        {
+            expired = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    stopping.store(true, Ordering::SeqCst);
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(
+        expired,
+        "closing the window WS must stop renewing the 3 s lease within 4 s"
+    );
+}
+
 /// v1a-55: a core with no sessions and one authenticated window on it; the core stops when `stopping` is set.
 fn window(
     name: &str,

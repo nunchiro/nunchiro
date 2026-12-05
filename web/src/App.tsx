@@ -57,6 +57,7 @@ import { answerOnce, withNote } from './queue/answer'; // V2-8e
 import type { OnAnswer } from './tree/DecisionLine'; // V2-8e
 // v1a-08: answer strip, notification level, queue presence
 import { useQueueConnect } from './queue/connect';
+import { useIdlePark } from './chrome/idlePark';
 import { BOARD_LEVEL, useNotifications } from './queue/notify'; // v1b-18: BOARD_LEVEL
 import { Strip, waitingOrder } from './queue/Strip';
 import { useWaitingFlag } from './queue/useWaitingFlag'; // ticket 197
@@ -358,6 +359,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   useTurnCue({ connected, snapped, sessions, active, notify }); // v1a-38, needs 170 (2)
   useCacheTrack(sessions); // ticket 257: the window's full list, always mounted (a scoped or hidden widget would miss stops)
   useQueueConnect(core, connected);
+  useIdlePark(); // idle CPU: the app parks a blinking caret after a quiet spell
   useBoardSeen(core, current, connected); // v1b-16
   const { starting, setStarting, stopping, setStopping, stopSession, stop } = useSessionStart({ core, byId, setPaneNote }); // v1a-59
   // Ticket 991 C23: Settings opens over no other popover, and a New session asked while it is open closes it first (as ⌘W

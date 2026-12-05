@@ -1396,11 +1396,7 @@ impl Sessions {
                 || !a.working
                 || queue::now_ms().saturating_sub(a.last_activity) >= REREAD_STILL_MS)
                 && !crate::delivery::blocked(&self.queue.items_of(id))
-                && entry
-                    .observer
-                    .screen
-                    .detect(entry.meta.kind)
-                    .is_some_and(|d| d.kind != queue::Kind::Background)
+                && entry.observer.screen.has_non_bg_dialog(entry.meta.kind)
             {
                 entry.observer.recheck = true;
             }

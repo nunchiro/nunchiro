@@ -43,32 +43,98 @@ export function shareBoard(snap: Pick<Snapshot, 'cards' | 'columns'>, shown: Sna
 
 type Deps = { core: CoreClient; setOverlay: Dispatch<SetStateAction<OverlayKind>> };
 
+/**
+ * Schedules a single timeout at the exact next `every` ms deadline instead of polling each second.
+ * Cancels while hidden, defers if `lastActivity()` advanced (e.g. Board widget shared a snapshot),
+ * and holds back overlapping asks until `ask` settles.
+ */
+export function railScheduler(opts: {
+  every: number;
+  visible: () => boolean;
+  lastActivity: () => number;
+  ask: () => Promise<void>;
+  now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimer?: (id: ReturnType<typeof setTimeout>) => void;
+}) {
+  const now = opts.now ?? Date.now;
+  const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = opts.clearTimer ?? ((id) => clearTimeout(id));
+  let live = true;
+  let asking = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const clear = () => {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+  };
+  const schedule = () => {
+    clear();
+    if (!live || !opts.visible() || asking) return;
+    const wait = Math.max(0, opts.lastActivity() + opts.every - now());
+    timer = setTimer(tick, wait);
+  };
+  const tick = () => {
+    timer = null;
+    if (!live || !opts.visible() || asking) return;
+    const wait = opts.lastActivity() + opts.every - now();
+    if (wait > 0) {
+      timer = setTimer(tick, wait);
+      return;
+    }
+    asking = true;
+    opts.ask().finally(() => {
+      asking = false;
+      schedule();
+    });
+  };
+  return {
+    start() {
+      tick();
+    },
+    onVisibility() {
+      if (opts.visible()) schedule();
+      else clear();
+    },
+    stop() {
+      live = false;
+      clear();
+    },
+  };
+}
+
 /** The Board's rail control (bar icon, palette `board.toggle`). */
 export function useBoardRail({ core, setOverlay }: Deps) {
   // The Board widget polls only while it shows and hands its snapshot over (`shareBoard`); the rail icon is there with no
   // Board placed, or with it behind another tab, so it asks on its own once the widget and the rail itself have been quiet for
-  // RAIL_EVERY (a hidden window does not). One timer wakes each second; only the quiet check lets an ask through.
+  // RAIL_EVERY (a hidden window does not). A single timeout wakes at the exact deadline instead of polling each second.
   useEffect(() => {
     let live = true;
-    let asking = false; // an ask the core has not answered holds the next one back
-    const tick = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - Math.max(sharedAt, askedAt) < RAIL_EVERY || asking) return;
-      askedAt = Date.now();
-      asking = true;
-      core.request({ op: 'board_snapshot' }).then(
-        (r) => {
-          asking = false;
-          const board = (r as { board?: Snapshot }).board; // a reply without a board keeps the last count
-          if (live && board) publish(needsYouCount(board));
-        },
-        () => void (asking = false), // keep the last count; the next tick tries again
-      );
-    };
-    tick();
-    const timer = setInterval(tick, 1000);
+    const sched = railScheduler({
+      every: RAIL_EVERY,
+      visible: () => document.visibilityState === 'visible',
+      lastActivity: () => Math.max(sharedAt, askedAt),
+      ask: () => {
+        askedAt = Date.now();
+        return core.request({ op: 'board_snapshot' }).then(
+          (r) => {
+            const board = (r as { board?: Snapshot }).board; // a reply without a board keeps the last count
+            if (live && board) publish(needsYouCount(board));
+          },
+          () => {
+            // keep the last count; the next tick tries again
+          },
+        );
+      },
+    });
+    const onVisibility = () => sched.onVisibility();
+    document.addEventListener('visibilitychange', onVisibility);
+    sched.start();
     return () => {
       live = false;
-      clearInterval(timer);
+      sched.stop();
+      document.removeEventListener('visibilitychange', onVisibility);
       publish(0);
     };
   }, [core]);

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { CoreClient, type PrLive } from '../api';
 import { tEn, type Key, type T } from '../i18n';
 import { PrView, type PrFrom } from '../pr/PrView';
+import { windowFocused } from '../chrome/idlePark';
 
 export type PrState = 'draft' | 'open' | 'checks_pass' | 'checks_fail' | 'approved' | 'merged' | 'closed';
 /** A session's PR changed outside its chat (the Diff panel created one): the chat header reads its chip again. */
@@ -99,7 +100,7 @@ type PrReq = Parameters<CoreClient['prLive']>[0];
  * core at once that the window is in front, instead of at the next heartbeat. */
 export async function prAct(core: Pick<CoreClient, 'prLive'>, url: string, req: PrReq, front = false): Promise<PrLive> {
   await core.prLive(req);
-  if (front) await core.prLive({ op: 'pr_front', front: typeof document === 'undefined' || document.hasFocus() });
+  if (front) await core.prLive({ op: 'pr_front', front: windowFocused() });
   return core.prLive({ op: 'pr_live', url });
 }
 

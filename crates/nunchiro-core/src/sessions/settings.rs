@@ -191,14 +191,7 @@ impl Sessions {
         store::write_capped(&path, &bytes, store::SETTINGS_READ_MAX)?;
         let masked = self.settings.history() == Some(true);
         self.settings = next;
-        // Search past conversations turned off: its index goes once that is stored.
-        if !crate::chat::recall::on(
-            self.settings
-                .feature::<crate::team::MemorySettings>(crate::team::MEMORY_KEY)
-                .as_ref(),
-        ) {
-            crate::chat::recall::clear(&self.home)?;
-        }
+        self.after_settings_saved(patch.keep_awake.is_some())?;
         // v1a-74: off takes effect once stored: every file under scrollback/ goes, never through a link.
         if self.settings.history().is_none() {
             self.writes.queued.clear();
@@ -234,6 +227,20 @@ impl Sessions {
             }
         }
         reply(&self.settings)
+    }
+    fn after_settings_saved(&self, keep_awake_changed: bool) -> Result<(), String> {
+        if keep_awake_changed {
+            crate::keep_awake::wake();
+        }
+        // Search past conversations turned off: its index goes once that is stored.
+        if !crate::chat::recall::on(
+            self.settings
+                .feature::<crate::team::MemorySettings>(crate::team::MEMORY_KEY)
+                .as_ref(),
+        ) {
+            crate::chat::recall::clear(&self.home)?;
+        }
+        Ok(())
     }
     // v1a-23: the owner's approval; it also answers the waiting items that asked for this subject.
     pub(super) fn approve(

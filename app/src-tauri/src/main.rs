@@ -29,10 +29,12 @@ mod crash; // a panic or a window crash leaves a report in logs/
 mod dev_load; // ticket 172
 mod fonts; // v1a-67
 mod gate_shot; // ticket 464 follow-up: a gate run's page picture
+mod idle_park; // idle CPU: the caret stops while nobody types
 mod passwd; // V2.5-34 r2
 mod permissions; // ticket 252
 mod rc_update; // ticket 1082: the installed app updates itself (G2 for the official release)
 mod save; // v1a-68
+mod tray_watch; // idle CPU: the tray reads when the page hears a change
 #[path = "../../../crates/nunchiro/src/update_claims.rs"]
 #[allow(dead_code)] // the CLI reads the claims; the app only writes its own
 mod update_claims; // ticket 1082 round 3: the update claims, shared with the CLI
@@ -1558,8 +1560,11 @@ fn watch_core(app: AppHandle) {
         let (mut seen, mut missed, mut shown) = (false, 0, None);
         let mut generation = None;
         let mut restarts = Restarts::new(Instant::now());
+        let mut last = Instant::now();
         loop {
-            thread::sleep(Duration::from_millis(1000));
+            let window = app.get_webview("main").is_some();
+            tray_watch::wait(last, tray_watch::quiet(window, seen && missed == 0));
+            last = Instant::now();
             if let Some(now) = core_generation() {
                 if generation.as_ref().is_some_and(|known| *known != now)
                     && let Some(page) = app.get_webview("main")
@@ -1625,6 +1630,39 @@ fn watch_core(app: AppHandle) {
             }
         }
     });
+}
+
+fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    // A parked page gets first responder back when its window gains or loses key status or goes.
+    match event {
+        tauri::WindowEvent::Focused(focused) => {
+            if idle_park::unpark()
+                && !focused
+                && window.label() == "main"
+                && let Some(page) = window.get_webview("main")
+            {
+                let _ = page.eval("window.dispatchEvent(new Event('nunchiro:idle-unpark'))");
+            }
+        }
+        tauri::WindowEvent::DragDrop(_) => {
+            let _ = idle_park::unpark();
+        }
+        tauri::WindowEvent::Destroyed => {
+            let _ = idle_park::unpark();
+            if window.label() == "main" {
+                tray_watch::unlinked();
+            }
+        }
+        _ => {}
+    }
+    // A close keeps the agents running; the page shows the one-time notice first. A page that is
+    // not ready (still loading, crashed) must not trap the window open.
+    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        api.prevent_close();
+        if !window_chrome::ask_page_to_close(window) {
+            let _ = window.destroy();
+        }
+    }
 }
 
 /// A release build serves only its embedded UI.
@@ -1778,7 +1816,9 @@ fn main() {
             rc_update::rc_update_install,
             rc_update::update_source,      // ticket 1082
             window_chrome::window_buttons, // v25f-title-hidden
-            startup_drawn                  // ticket 549
+            startup_drawn,                 // ticket 549
+            idle_park::park_focus,
+            tray_watch::core_changed
         ])
         .setup(move |app| {
             #[cfg(debug_assertions)]
@@ -1843,22 +1883,14 @@ fn main() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            // A close keeps the agents running; the page shows the one-time notice first. A page that is
-            // not ready (still loading, crashed) must not trap the window open.
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                if !window_chrome::ask_page_to_close(window) {
-                    let _ = window.destroy();
-                }
-            }
-        })
+        .on_window_event(window_event)
         .on_page_load(|webview, payload| {
             if payload.event() != PageLoadEvent::Finished
                 || !gets_boot(webview.label(), payload.url(), dev_origin)
             {
                 return;
             }
+            tray_watch::unlinked(); // the new page hints once its link is up
             hand_boot(webview.clone());
         })
         .build(context)

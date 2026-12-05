@@ -58,9 +58,25 @@ impl KeepAwake {
 
 /// Whether a hold is on now, for the snapshot reply. One core per process, so one flag.
 static HELD: AtomicBool = AtomicBool::new(false);
+static WAKE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn held() -> bool {
     HELD.load(Ordering::SeqCst)
+}
+
+/// Wakes the keep-awake ticker early when its setting changes.
+pub(crate) fn wake() {
+    WAKE.fetch_add(1, Ordering::SeqCst);
+    crate::stop::wake();
+}
+
+#[cfg(test)]
+pub(crate) fn set_held_for_test(on: bool) -> bool {
+    let prev = HELD.swap(on, Ordering::SeqCst);
+    if prev != on {
+        crate::pty::wake_windows();
+    }
+    prev
 }
 
 /// The OS assertion. `caffeinate` exits by itself when the core does, so a crash leaves no stray child.
@@ -80,14 +96,19 @@ impl Assertion {
                 }
                 // `-i` blocks idle system sleep only; the display may sleep (needs 124).
                 self.child = spawn();
-                HELD.store(self.child.is_some(), Ordering::SeqCst);
+                let on = self.child.is_some();
+                if HELD.swap(on, Ordering::SeqCst) != on {
+                    crate::pty::wake_windows();
+                }
             }
             Hold::Release => {
                 if let Some(mut child) = self.child.take() {
                     let _ = child.kill();
                     let _ = child.wait();
                 }
-                HELD.store(false, Ordering::SeqCst);
+                if HELD.swap(false, Ordering::SeqCst) {
+                    crate::pty::wake_windows();
+                }
             }
             Hold::Keep => {}
         }
@@ -116,7 +137,7 @@ fn spawn() -> Option<std::process::Child> {
     None
 }
 
-/// The core's one keep-awake task: a look every second while the core runs; ends with the core.
+/// The core's one keep-awake task: a look every second while enabled or held, or every 5 s while off; ends with the core.
 pub(crate) fn spawn_ticker(
     registry: std::sync::Arc<std::sync::Mutex<crate::sessions::Sessions>>,
     stopping: std::sync::Arc<AtomicBool>,
@@ -126,13 +147,22 @@ pub(crate) fn spawn_ticker(
         .spawn(move || {
             let mut state = KeepAwake::default();
             let mut assertion = Assertion::new();
+            let mut wait = Duration::from_secs(1);
             while !stopping.load(Ordering::SeqCst) {
-                // One tick a second; the core's stop ends the wait at once (every core exit waited out the tick).
-                crate::stop::wait_stop(&stopping, Duration::from_millis(1000));
+                let seen = WAKE.load(Ordering::SeqCst);
+                crate::stop::wait_stop_or(&stopping, wait, || WAKE.load(Ordering::SeqCst) != seen);
+                if stopping.load(Ordering::SeqCst) {
+                    break;
+                }
                 let Ok((enabled, working)) = registry.lock().map(|s| s.keep_awake_view()) else {
                     break;
                 };
                 assertion.apply(state.step(Instant::now(), enabled, working));
+                wait = if enabled || state.held() {
+                    Duration::from_secs(1)
+                } else {
+                    Duration::from_secs(5)
+                };
             }
             // The core is leaving: release so no assertion outlives it even if the child is not yet reaped.
             assertion.apply(Hold::Release);
@@ -200,5 +230,26 @@ mod tests {
         assert_eq!(state.step(t0, false, true), Hold::Release);
         assert!(!state.held());
         assert_eq!(state.step(t0, false, false), Hold::Keep);
+    }
+
+    #[test]
+    fn wake_interrupts_wait_stop_or() {
+        let stopping = std::sync::Arc::new(AtomicBool::new(false));
+        let waiter_stop = std::sync::Arc::clone(&stopping);
+        let seen = WAKE.load(Ordering::SeqCst);
+        let started = Instant::now();
+        let t = std::thread::spawn(move || {
+            crate::stop::wait_stop_or(&waiter_stop, Duration::from_secs(5), || {
+                WAKE.load(Ordering::SeqCst) != seen
+            });
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        wake();
+        t.join().unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "wake() did not interrupt wait_stop_or promptly ({:?})",
+            started.elapsed()
+        );
     }
 }

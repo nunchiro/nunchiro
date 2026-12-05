@@ -1,6 +1,12 @@
 //! The per-tick refresh: which sessions still run, and an ended agent's marker and card.
 use super::*;
 impl Sessions {
+    /// Renews the decision queue's 3 s window-presence lease in-process while an open window WebSocket stays alive.
+    pub(crate) fn refresh_queue_client(&mut self) {
+        if !self.left {
+            self.queue.connect(queue::now_ms());
+        }
+    }
     pub(super) fn refresh(&mut self) -> Result<(), String> {
         self.observe_board();
         self.refresh_unsaved(false)?;

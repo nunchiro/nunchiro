@@ -435,6 +435,55 @@ struct Frame {
     error: Option<String>,
 }
 
+/// How long an open WebSocket keeps renewing the decision queue's 3 s window-presence lease on its own <=2 s idle pass
+/// (leaving ~1 s of margin on the 3 s lease) after the page's last `queue_connect` beat (covers a 4 s page beat with
+/// margin for timer coalescing, while closing the window stops renewal at once and a frozen page still expires inside 13 s).
+const WS_QUEUE_ALIVE: Duration = Duration::from_secs(10);
+
+fn queue_connect_frame_id(read: &Result<Message, tungstenite::Error>) -> Option<u64> {
+    let Ok(Message::Text(text)) = read else {
+        return None;
+    };
+    if !text.contains("queue_connect") {
+        return None;
+    }
+    match serde_json::from_str::<Frame>(text) {
+        Ok(Frame {
+            id,
+            request: Some(Request::QueueConnect),
+            watch: None,
+            unwatch: None,
+            layout_save: None,
+            layout_done: None,
+            layout_focus: false,
+            layout_feed: false,
+            ..
+        }) => Some(id),
+        _ => None,
+    }
+}
+
+fn handle_queue_connect(
+    id: u64,
+    registry: &Arc<Mutex<Sessions>>,
+    ws: &mut tungstenite::WebSocket<Deadline>,
+    queue_beat_at: &mut Option<Instant>,
+) -> Result<(), String> {
+    let response: Response = match registry.lock() {
+        Ok(mut r) => r.handle(Request::QueueConnect),
+        Err(_) => Err("session registry unavailable".into()),
+    };
+    if response.is_ok() {
+        *queue_beat_at = Some(Instant::now());
+    }
+    ws.send(Message::Text(
+        serde_json::json!({"id":id,"response":response})
+            .to_string()
+            .into(),
+    ))
+    .map_err(|e| e.to_string())
+}
+
 /// ticket 113: the user-commands read as a job; `read` is a parameter so a test can hold it.
 fn dispatch_user_commands(
     jobs: &mut Jobs,
@@ -587,6 +636,7 @@ fn serve(
     let mut last_snapshot = String::new();
     let mut snapshot_at = Instant::now() - SNAPSHOT_EVERY;
     let mut question_due: Option<Instant> = None;
+    let mut queue_beat_at: Option<Instant> = None;
     let mut fast = crate::server::FastWindow::new(Instant::now(), crate::pty::output_seq());
     let (mut built, mut built_at) = (None, Instant::now());
     // Ticket 592: the newest core event this window has heard of; room events after it are pushed.
@@ -622,10 +672,10 @@ fn serve(
         // The idle read ended on the wake pipe (`Deadline::quiet` is set only then): a ring that is no output.
         let rung = idle_read && ws.get_ref().quiet.is_some();
         let output = fast.output(Instant::now(), seq);
-        if !output && (!idle_read || rung) {
-            // A frame (the window's own once-a-second heartbeat among them) or another ring (a job reply, a board
-            // change) gets one prompt timed pass, so what it changed shows at once, without keeping the loop at the
-            // fast cadence.
+        let queue_beat_id = queue_connect_frame_id(&read);
+        if !output && (!idle_read || rung) && queue_beat_id.is_none() {
+            // A non-heartbeat frame or another ring (a job reply, a board change) gets one prompt timed pass, so what
+            // it changed shows at once, without keeping the loop at the fast cadence.
             fast.hold(Instant::now(), SNAPSHOT_EVERY);
         }
         let every = cadence(fast.until());
@@ -652,6 +702,10 @@ fn serve(
                         ))
                         .map_err(|e| e.to_string())?;
                     }
+                    continue;
+                }
+                if let Some(id) = queue_beat_id {
+                    handle_queue_connect(id, registry, &mut ws, &mut queue_beat_at)?;
                     continue;
                 }
                 // V2.5-15: Settings > Browser access and the pairing sheet, window only like `ThemeFrame`.
@@ -1505,14 +1559,18 @@ fn serve(
             // Idle CPU: no build and no serialising while nothing the snapshot reads has moved (`Sessions::revision`,
             // agent output); what those miss (the clock, a file) is read again after `SNAPSHOT_FORCE`.
             let fresh = {
-                let registry = registry
+                let mut registry = registry
                     .lock()
                     .map_err(|_| "session registry unavailable")?;
+                if queue_beat_at.is_some_and(|t| t.elapsed() < WS_QUEUE_ALIVE) {
+                    registry.refresh_queue_client();
+                }
                 fast.in_flight(registry.in_flight());
                 let key = (
                     registry.revision(),
                     crate::pty::output_seq(),
                     crate::board::sources::revision(), // board.json holds the board's decisions
+                    crate::keep_awake::held(),
                 );
                 // Measured from this pass's start, so the force lands on the pass SNAPSHOT_FORCE later.
                 let fresh = q_due || built != Some(key) || snapshot_at - built_at >= SNAPSHOT_FORCE;
@@ -1543,29 +1601,17 @@ fn serve(
                 mut sessions,
                 board_decisions,
                 owner_decisions,
+                keep_awake_held,
                 ..
             }) = snapshot
             {
                 question_due = hide_held_questions(&mut sessions);
-                // S9: written straight to text (no `serde_json::Value` of every row) every 100 ms, to compare.
-                #[derive(serde::Serialize)]
-                struct Event<'a> {
-                    event: &'static str,
-                    sessions: &'a [crate::api::Session],
-                    // v1b-18: present only when there are board decisions.
-                    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-                    board_decisions: &'a [crate::board::Decision],
-                    // v1a-23: likewise the items sessions asked the owner to answer.
-                    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-                    owner_decisions: &'a [crate::queue::Decision],
-                }
-                let event = serde_json::to_string(&Event {
-                    event: "snapshot",
-                    sessions: &sessions,
-                    board_decisions: &board_decisions,
-                    owner_decisions: &owner_decisions,
-                })
-                .map_err(|e| e.to_string())?;
+                let event = snapshot_event(
+                    &sessions,
+                    &board_decisions,
+                    &owner_decisions,
+                    keep_awake_held,
+                )?;
                 if event != last_snapshot {
                     ws.send(Message::Text(event.clone().into()))
                         .map_err(|e| e.to_string())?;
@@ -1576,6 +1622,37 @@ fn serve(
     }
     let _ = ws.close(None);
     Ok(())
+}
+
+/// Serializes one pushed WebSocket snapshot event straight to text without intermediate `serde_json::Value` trees.
+fn snapshot_event(
+    sessions: &[crate::api::Session],
+    board_decisions: &[crate::board::Decision],
+    owner_decisions: &[crate::queue::Decision],
+    keep_awake_held: bool,
+) -> Result<String, String> {
+    #[derive(serde::Serialize)]
+    struct Event<'a> {
+        event: &'static str,
+        sessions: &'a [crate::api::Session],
+        // v1b-18: present only when there are board decisions.
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        board_decisions: &'a [crate::board::Decision],
+        // v1a-23: likewise the items sessions asked the owner to answer.
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        owner_decisions: &'a [crate::queue::Decision],
+        // Menu bar keep-awake hold; omitted when false to keep payloads backward-compatible.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        keep_awake_held: bool,
+    }
+    serde_json::to_string(&Event {
+        event: "snapshot",
+        sessions,
+        board_decisions,
+        owner_decisions,
+        keep_awake_held,
+    })
+    .map_err(|e| e.to_string())
 }
 
 /// A terminal output frame: its JSON head's length (4 bytes, big-endian), the head, then the bytes. The first frame

@@ -911,7 +911,7 @@ export const pt = {
   'digest.set.byRulesDisclosure': 'Decidido pelas regras do líder ({n})',
   'digest.set.leadOff': 'O líder está desligado neste projeto. Suas escolhas ficam guardadas e valem quando um líder rodar.',
   'digest.set.show': 'Mostrar',
-  'digest.set.readFailed': 'Não foi possível carregar os ajustes de relatório.',
+  'digest.set.readFailed': 'Não foi possível carregar as configurações de relatório.',
   'digest.set.retry': 'Tentar novamente',
   'field.digest.merged': 'Tarefa mesclada pelas suas regras',
   'field.digest.reviews': 'Revisões',

@@ -485,6 +485,6 @@ export const pt = {
   'projectsPage.noCleanup': 'Sem script de limpeza',
   'projectsPage.moved': 'Scripts de configuração e arquivos compartilhados são definidos por projeto.',
   'projectsPage.open': 'Abrir Projetos',
-  'projectsPage.empty': 'Nenhum projeto ainda. Adicione uma pasta pela árvore lateral para configurar os ajustes do projeto.',
+  'projectsPage.empty': 'Nenhum projeto ainda. Adicione uma pasta pela árvore lateral para definir as configurações do projeto.',
   'projectsPage.addProject': 'Adicionar projeto',
 };

@@ -917,16 +917,20 @@ impl Queue {
             .get(id)
             .is_some_and(|since| now.saturating_sub(*since) >= HOOK_EXPECTED_MS)
     }
-    /// Earliest remaining wait among sessions whose permission frame is hidden for an expected hook (`hook_hidden`).
+    /// Earliest future wait among sessions whose permission frame is hidden for an expected hook (`hook_hidden`).
+    /// Past-due entries are skipped so a hidden frame on a blocked session never pins the core at `TICK`.
     pub(crate) fn next_hide_deadline(&self, now: u64) -> Option<std::time::Duration> {
         self.hook_hidden
             .values()
-            .map(|since| {
-                std::time::Duration::from_millis(
-                    since.saturating_add(HOOK_EXPECTED_MS).saturating_sub(now),
-                )
+            .filter_map(|since| {
+                let end = since.saturating_add(HOOK_EXPECTED_MS);
+                (end > now).then(|| std::time::Duration::from_millis(end - now))
             })
             .min()
+    }
+    /// Number of sessions currently holding a hidden permission frame (`hook_hidden`).
+    pub(crate) fn hidden_len(&self) -> usize {
+        self.hook_hidden.len()
     }
     pub fn activity(&mut self, id: &str, now: u64) -> Result<(), String> {
         let state = self.disk.sessions.get(id).ok_or("queue session missing")?;

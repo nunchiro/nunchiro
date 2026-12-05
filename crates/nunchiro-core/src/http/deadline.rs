@@ -16,8 +16,8 @@ pub(super) const SNAPSHOT_EVERY: Duration = Duration::from_millis(100);
 /// A window loop's timed checks (snapshot, resync, chat, layout) run every `SNAPSHOT_EVERY` while its `FastWindow`
 /// lasts after agent output or a holder end, then every `IDLE_EVERY`. Output and remote updates still wake at once.
 pub(super) const IDLE_EVERY: Duration = Duration::from_millis(2000);
-/// The longest a window goes without building a snapshot while nothing it counts changed.
-pub(super) const SNAPSHOT_FORCE: Duration = Duration::from_secs(5);
+/// The longest a window goes without building a snapshot while nothing it counts changed (matches `IDLE_EVERY`).
+pub(super) const SNAPSHOT_FORCE: Duration = Duration::from_secs(2);
 pub(super) const LAYOUT_EVERY: Duration = Duration::from_millis(250);
 
 /// `NUNCHIRO_WINDOW_TICK_MS`: a fixed idle wait. A test makes it far longer than any echo it waits for, so a return to

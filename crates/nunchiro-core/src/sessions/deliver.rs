@@ -5,10 +5,10 @@ impl Sessions {
     /// was written, waits for its Enter or was canceled. An idle tick read the same state twice (twice the holder
     /// `alive` round trips and board reads, every 50 ms). Changes are left `unsaved` for the tick's one save.
     pub(super) fn delivery_pass(&mut self) -> Result<(), String> {
-        self.refresh_unsaved()?;
+        self.refresh_unsaved(true)?;
         self.observe()?;
         if self.deliver()? {
-            self.refresh_unsaved()?;
+            self.refresh_unsaved(true)?;
             self.observe()?;
         }
         Ok(())
@@ -603,7 +603,8 @@ impl Sessions {
         self.deliver()?;
         self.save_unsaved()
     }
-    /// O(1) idle check: whether any delivery, submit, homing, contract, or canary state needs a pass.
+    /// Cheap idle check: whether any delivery, submit, homing, contract, or canary state needs a pass
+    /// (scans only session headers for non-empty send queues).
     pub(super) fn has_delivery_work(&self) -> bool {
         !self.pending_enter.is_empty()
             || !self.submitted.is_empty()
@@ -614,10 +615,44 @@ impl Sessions {
             || !self.direct_until.is_empty()
             || has_contracts(&self.home)
             || crate::agent_canary::has_active_watches(&self.home)
-            || self
-                .entries
-                .values()
-                .any(|e| !e.meta.send_queue.is_empty())
+            || self.entries.values().any(|e| !e.meta.send_queue.is_empty())
+    }
+    /// L6-3: earliest future pending-Enter (`flush_enters`) or Enter-again (`verify_submits`) deadline.
+    pub(super) fn next_enter_deadline(
+        &self,
+        now: std::time::Instant,
+    ) -> Option<std::time::Duration> {
+        let mut best: Option<std::time::Duration> = None;
+        let mut take_at = |at: std::time::Instant| {
+            if let Some(d) = at.checked_duration_since(now) {
+                best = Some(best.map_or(d, |cur| cur.min(d)));
+            }
+        };
+        if !self.pending_enter.is_empty() {
+            let settle = settle_duration();
+            for (id, enter) in &self.pending_enter {
+                let entry = self.entries.get(id);
+                let echoed = entry.is_some_and(|e| e.observer.output_offset > enter.offset);
+                let behind = entry.is_some_and(|e| e.observer.behind);
+                if echoed {
+                    take_at(enter.quiet + SWITCH_SETTLE);
+                    take_at(enter.written + settle * PASTE_WAIT);
+                }
+                take_at(enter.written + settle);
+                if behind {
+                    take_at(enter.written + ENTER_CATCH_UP);
+                }
+            }
+        }
+        for check in self.submitted.values() {
+            let ready = (check.at + SUBMIT_CHECK).max(check.quiet + SWITCH_SETTLE);
+            if ready > now {
+                take_at(ready);
+            } else {
+                take_at(check.at + SUBMIT_CHECK * 5);
+            }
+        }
+        best
     }
     /// Drops tracking entries for sends no longer queued and sessions no longer live.
     fn prune_delivery_maps(&mut self) {
@@ -658,7 +693,7 @@ impl Sessions {
         let left = &self.copy_left;
         self.hand_typed.retain(|id, _| left.contains_key(id));
     }
-    /// O(1) idle cleanup when all send queues are empty: clears any leftover send-keyed maps and prunes stale
+    /// Idle cleanup when all send queues are empty: clears any leftover send-keyed maps and prunes stale
     /// `inflight_at` entries only when present. Zero work on steady-state idle ticks.
     fn prune_if_stale(&mut self) {
         for set in [
@@ -672,31 +707,15 @@ impl Sessions {
             &mut self.now_rows,
             &mut self.attached,
         ] {
-            if !set.is_empty() {
-                set.clear();
-            }
+            set.clear();
         }
-        if !self.joined_rows.is_empty() {
-            self.joined_rows.clear();
-        }
-        if !self.drops.is_empty() {
-            self.drops.clear();
-        }
-        if !self.retry_at.is_empty() {
-            self.retry_at.clear();
-        }
-        if !self.copy_left.is_empty() {
-            self.copy_left.clear();
-        }
-        if !self.clean_wait.is_empty() {
-            self.clean_wait.clear();
-        }
-        if !self.later_rows.is_empty() {
-            self.later_rows.clear();
-        }
-        if !self.hand_typed.is_empty() {
-            self.hand_typed.clear();
-        }
+        self.joined_rows.clear();
+        self.drops.clear();
+        self.retry_at.clear();
+        self.copy_left.clear();
+        self.clean_wait.clear();
+        self.later_rows.clear();
+        self.hand_typed.clear();
         if !self.inflight_at.is_empty() {
             let live = &self.entries;
             if self.inflight_at.keys().any(|id| !live.contains_key(id)) {
@@ -1305,7 +1324,7 @@ const CLEAN_GAP: std::time::Duration = std::time::Duration::from_secs(5);
 pub(crate) const IDLE_SETTLE_MS: u64 = 30_000;
 /// Look 11-17 v8 N1: how long after an Enter the core looks at the input box again, and how many more Enters it
 /// writes for one message.
-const SUBMIT_CHECK: std::time::Duration = std::time::Duration::from_secs(2);
+pub(super) const SUBMIT_CHECK: std::time::Duration = std::time::Duration::from_secs(2);
 const SUBMIT_TRIES: u8 = 2;
 /// A submit the core wrote: its words and its Enter. Real run 11-18: Claude was sent its first message while it still
 /// drew its first screen; the Enter was read in one piece with the words (a paste, to Claude) and the message sat in
@@ -1340,8 +1359,7 @@ struct Contract {
 static CONTRACTS: std::sync::Mutex<
     std::collections::BTreeMap<(std::path::PathBuf, String), Contract>,
 > = std::sync::Mutex::new(std::collections::BTreeMap::new());
-static HAS_CONTRACTS: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static HAS_CONTRACTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// `NUNCHIRO_SETTLE_MS` override with its safety floor (250 ms), read only when an Enter is pending.
 fn settle_duration() -> std::time::Duration {
     std::env::var("NUNCHIRO_SETTLE_MS")

@@ -3,7 +3,7 @@ use super::*;
 impl Sessions {
     pub(super) fn refresh(&mut self) -> Result<(), String> {
         self.observe_board();
-        self.refresh_unsaved()?;
+        self.refresh_unsaved(false)?;
         self.save_unsaved()
     }
     /// Ticket 999: a save only when a pass left rows unsaved (`refresh_unsaved`, `deliver`) and none ran since.
@@ -14,9 +14,11 @@ impl Sessions {
         Ok(())
     }
     /// `refresh` without its save: a change is marked `unsaved`, for a tick that saves once after its whole pass.
-    pub(super) fn refresh_unsaved(&mut self) -> Result<(), String> {
-        // v1b-15 & L6-3: background ticks skip board_key() file stats while idle; explicit refresh() checked above.
-        self.observe_board_tick();
+    pub(super) fn refresh_unsaved(&mut self, tick_board: bool) -> Result<(), String> {
+        // v1b-15 & L6-3: background ticks skip board_key() file stats while idle; explicit refresh() checks above.
+        if tick_board {
+            self.observe_board_tick();
+        }
         let mut changed = false;
         let mut saves = vec![];
         let mut finished_workers = vec![];
@@ -172,12 +174,8 @@ impl Sessions {
                         changed = true;
                         continue;
                     }
-                    if check_ended_marker(
-                        &self.home,
-                        entry,
-                        &mut self.queue,
-                        &mut finished_workers,
-                    ) {
+                    if check_ended_marker(&self.home, entry, &mut self.queue, &mut finished_workers)
+                    {
                         changed = true;
                     }
                     continue;

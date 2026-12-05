@@ -522,6 +522,9 @@ impl Sessions {
         for (_, _, _, _, at) in self.hand_sent.values() {
             take((*at + HAND_PROOF).saturating_duration_since(now));
         }
+        if let Some(d) = self.next_enter_deadline(now) {
+            take(d);
+        }
         if let Some(d) =
             deliver::next_contract_deadline(&self.home, |id| self.queue.attention(id).working)
         {
@@ -541,9 +544,20 @@ impl Sessions {
             }
         }
         let resize_grace = Duration::from_millis(crate::queue::RESIZE_GRACE_MS);
+        let reread_still = Duration::from_millis(REREAD_STILL_MS);
+        let one_sec = Duration::from_secs(1);
         for (id, e) in &self.entries {
             if let Some((_, at)) = &e.observer.unredrawn {
                 take((*at + resize_grace).saturating_duration_since(now));
+            }
+            if let Some(at) = e.observer.at_box {
+                take((at + reread_still).saturating_duration_since(now));
+            }
+            if e.observer.own_folder.is_some()
+                && let Some(since) = e.observer.own_folder_since
+            {
+                let due = since + one_sec;
+                take(due.checked_duration_since(now).unwrap_or(one_sec));
             }
             if let Some((due, _)) = e.card_due {
                 take(due.saturating_duration_since(now));
@@ -595,9 +609,7 @@ impl Sessions {
             return;
         }
         let key = self.board_key();
-        if !skip_file_stat
-            && fresh_fast
-            && self.board_rows.as_ref().is_some_and(|(k, _)| *k == key)
+        if !skip_file_stat && fresh_fast && self.board_rows.as_ref().is_some_and(|(k, _)| *k == key)
         {
             return;
         }

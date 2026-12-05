@@ -607,7 +607,14 @@ fn serve(
     let mut search_cancel = SearchCancel(vec![]);
     while !stopping.load(Ordering::SeqCst) {
         let every = cadence(fast.until()); // S9: an idle read lasts until the next timed check, not an 8 ms tick
-        ws.get_mut().due = next_due(snapshot_at, synced_at, layout_at, window.is_some(), every, question_due);
+        ws.get_mut().due = next_due(
+            snapshot_at,
+            synced_at,
+            layout_at,
+            window.is_some(),
+            every,
+            question_due,
+        );
         let read = ws.read();
         let idle_read = matches!(&read, Err(tungstenite::Error::Io(e))
             if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut));
@@ -615,7 +622,6 @@ fn serve(
         // The idle read ended on the wake pipe (`Deadline::quiet` is set only then): a ring that is no output.
         let rung = idle_read && ws.get_ref().quiet.is_some();
         let output = fast.output(Instant::now(), seq);
-        let woken = rung && !output;
         if !output && (!idle_read || rung) {
             // A frame (the window's own once-a-second heartbeat among them) or another ring (a job reply, a board
             // change) gets one prompt timed pass, so what it changed shows at once, without keeping the loop at the
@@ -1490,7 +1496,7 @@ fn serve(
             snapshot_at = Instant::now();
         }
         let q_due = question_due.is_some_and(|d| Instant::now() >= d);
-        if !feed && (snapshot_at.elapsed() >= every || woken || q_due) {
+        if !feed && (snapshot_at.elapsed() >= every || q_due) {
             snapshot_at = Instant::now();
             #[cfg(test)]
             crate::machines::refresh_tests::record(home, true);

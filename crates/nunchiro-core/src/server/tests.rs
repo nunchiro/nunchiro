@@ -421,3 +421,38 @@ fn repeated_list_requests_do_not_hold_fast_window_active() {
         "repeated Request::List held FastWindow ACTIVE ({ticks} ticks in 2s)"
     );
 }
+
+/// L6-3 (S3): mutating requests wake only on the idle-to-active transition (not while already active),
+/// and read-only polls (`List`, `Snapshot`, `QueueConnect`) never extend `FastWindow` or ring `wake_windows`.
+#[test]
+fn note_request_wakes_only_on_idle_to_active_transition() {
+    let now = Instant::now();
+    // Already active: mutating request extends hold without ringing wake_windows.
+    let active = Mutex::new(FastWindow::new(now, 0));
+    let mutating = Request::Hook {
+        id: "s1".into(),
+        event: "StatusLine".into(),
+        payload: serde_json::json!({}),
+    };
+    assert!(
+        !cadence::note_request(Some(&active), &mutating),
+        "already-active FastWindow must not ring wake_windows on every request"
+    );
+    // Idle: read-only polls do not extend FastWindow or wake.
+    let expired = now - ACTIVE - Duration::from_secs(1);
+    let idle = Mutex::new(FastWindow::new(expired, 0));
+    for req in [Request::List, Request::Snapshot, Request::QueueConnect] {
+        assert!(!cadence::note_request(Some(&idle), &req));
+        assert!(idle.lock().unwrap().until() <= Instant::now());
+    }
+    // Idle -> active transition: first mutating request wakes once, second does not.
+    assert!(
+        cadence::note_request(Some(&idle), &mutating),
+        "idle-to-active transition must ring wake_windows"
+    );
+    assert!(idle.lock().unwrap().until() > Instant::now());
+    assert!(
+        !cadence::note_request(Some(&idle), &mutating),
+        "subsequent mutating request while active must not ring again"
+    );
+}

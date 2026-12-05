@@ -352,7 +352,10 @@ fn serve_locked(home: &Path) -> Result<(), String> {
             if now < f.until() {
                 (false, TICK)
             } else {
-                (true, next_deadline.unwrap_or(IDLE_TICK).clamp(TICK, IDLE_TICK))
+                (
+                    true,
+                    next_deadline.unwrap_or(IDLE_TICK).clamp(TICK, IDLE_TICK),
+                )
             }
         };
         if last_tick.elapsed() >= period {
@@ -826,6 +829,18 @@ fn window_only(sessions: &Sessions, request: &Request) -> Result<(), String> {
     Ok(())
 }
 
+/// L6-3: drops the registry lock and wakes the core loop if a read-only `List`/`Snapshot` changed state or hid a frame.
+fn drop_and_wake(sessions: std::sync::MutexGuard<'_, Sessions>, read_mark: Option<(u64, usize)>) {
+    let changed = read_mark.is_some_and(|(rev, hidden)| {
+        sessions.revision() != rev || sessions.queue.hidden_len() != hidden
+    });
+    drop(sessions);
+    if changed {
+        crate::pty::wake_windows();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn connection(
     stream: &mut UnixStream,
     token: &str,
@@ -1638,6 +1653,7 @@ fn connection(
             }
             _ => None,
         };
+        let read_mark = listed.then(|| (sessions.revision(), sessions.queue.hidden_len()));
         let reply = match (&caller, question) {
             (_, Some((decision, hook))) => {
                 asked = Some(hook);
@@ -1751,7 +1767,7 @@ fn connection(
             crate::stop::stop(stopping);
         }
         // v1a-06: append cached remote rows after releasing local state.
-        drop(sessions);
+        drop_and_wake(sessions, read_mark);
         // v1a-40, V1A-74 follow-up: the stopped sessions' scrollback is on disk before the Stop reply, written after
         // the registry lock is released.
         if stop {
@@ -1906,9 +1922,9 @@ pub(crate) fn token_equal(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// The registry tick: observers, delivery and the board run this often.
-const TICK: Duration = Duration::from_millis(50);
+pub(crate) const TICK: Duration = Duration::from_millis(50);
 /// S9 r3 & L6-3: the tick once nothing moved for ACTIVE and no shorter `next_deadline()` is pending.
-const IDLE_TICK: Duration = Duration::from_millis(2000);
+pub(crate) const IDLE_TICK: Duration = Duration::from_millis(2000);
 /// Idle CPU: the transcript observer's idle wait. Agents write their transcripts while they draw output, which
 /// ends the wait at once; a line written with no output (rare) is read within this.
 const OBSERVER_IDLE: Duration = Duration::from_secs(1);

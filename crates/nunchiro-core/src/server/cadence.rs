@@ -56,19 +56,26 @@ pub(crate) fn holds_active(req: &crate::api::Request) -> bool {
     )
 }
 
-/// Holds `FastWindow` at `ACTIVE` and wakes the core loop when `req` is mutating.
+/// Holds `FastWindow` at `ACTIVE` when `req` is mutating, waking the core loop only on idle-to-active transitions.
+/// Returns `true` when it rang `wake_windows()`.
 pub(crate) fn note_request(
     fast: Option<&std::sync::Mutex<FastWindow>>,
     req: &crate::api::Request,
-) {
+) -> bool {
     if let Some(fast) = fast
         && holds_active(req)
     {
-        fast.lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .hold(Instant::now(), ACTIVE);
-        crate::pty::wake_windows();
+        let now = Instant::now();
+        let mut f = fast.lock().unwrap_or_else(|e| e.into_inner());
+        let was_idle = f.until() <= now;
+        f.hold(now, ACTIVE);
+        drop(f);
+        if was_idle {
+            crate::pty::wake_windows();
+            return true;
+        }
     }
+    false
 }
 
 #[cfg(test)]

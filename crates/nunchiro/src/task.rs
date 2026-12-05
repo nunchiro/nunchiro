@@ -183,6 +183,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         eprintln!("{operation} was removed and is ignored.");
         return Ok(());
     }
+    let list = matches!(operation.as_str(), "list" | "list-all");
     let goal = operation == "goal";
     let show = operation == "show" || package.is_some();
     super::ensure_core(home)?;
@@ -327,35 +328,10 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             println!("Asked the user on a card. The answer comes as a line in your room.");
         }
         Reply::Tasks { tasks, place } if !json => {
-            if let Some(place) = place {
-                let seats = match place.seats.as_str() {
-                    "edits" => "may edit files without asking; commands ask the user",
-                    _ => "ask the user before each edit and command",
-                };
-                // Ticket 1081: whether the core nudges stalled seats and tells the lead what waits.
-                let auto = if place.auto { "on" } else { "off" };
-                // Ticket 1120: the account the place's seats start on, only when the user set one (the default line stays
-                // as it was before 1120).
-                let account = place.account.as_deref().map_or(String::new(), |a| {
-                    format!(" Seats start on the account {a}.")
-                });
-                println!(
-                    "Way of working here: {} (levels.md). Seats here {seats}. Auto-advance: {auto}. One writer per task.{account}",
-                    place.way
-                );
-            }
-            if tasks.is_empty() {
-                println!("No open task.");
-            }
-            let mut at = None;
-            for task in &tasks {
-                // Every place's list (`--all-places`): each place's tasks under its folder.
-                if places && at != Some(&task.task.place) {
-                    at = Some(&task.task.place);
-                    println!("{}:", task.task.place.display());
-                }
-                print!("{}", nunchiro_core::ledger::lines(task, show));
-            }
+            print!(
+                "{}",
+                format_tasks_reply(&tasks, place.as_ref(), list, places, show)
+            );
         }
         reply => println!(
             "{}",
@@ -363,4 +339,76 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         ),
     }
     Ok(())
+}
+
+fn format_tasks_reply(
+    tasks: &[nunchiro_core::ledger::View],
+    place: Option<&nunchiro_core::ledger::Place>,
+    list: bool,
+    places: bool,
+    show: bool,
+) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    if let Some(place) = place {
+        let seats = match place.seats.as_str() {
+            "edits" => "may edit files without asking; commands ask the user",
+            _ => "ask the user before each edit and command",
+        };
+        // Ticket 1081: whether the core nudges stalled seats and tells the lead what waits.
+        let auto = if place.auto { "on" } else { "off" };
+        // Ticket 1120: the account the place's seats start on, only when the user set one (the default line stays
+        // as it was before 1120).
+        let account = place.account.as_deref().map_or(String::new(), |a| {
+            format!(" Seats start on the account {a}.")
+        });
+        let _ = writeln!(
+            out,
+            "Way of working here: {} (levels.md). Seats here {seats}. Auto-advance: {auto}. One writer per task.{account}",
+            place.way
+        );
+    }
+    if tasks.is_empty() && list {
+        let _ = writeln!(out, "No open task.");
+    }
+    let mut at = None;
+    for task in tasks {
+        // Every place's list (`--all-places`): each place's tasks under its folder.
+        if places && at != Some(&task.task.place) {
+            at = Some(&task.task.place);
+            let _ = writeln!(out, "{}:", task.task.place.display());
+        }
+        out.push_str(&nunchiro_core::ledger::lines(task, show));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_tasks_reply;
+
+    #[test]
+    fn place_rule_reply_does_not_claim_no_open_task() {
+        let place = nunchiro_core::ledger::Place::default();
+        let out = format_tasks_reply(&[], Some(&place), false, false, false);
+        assert!(
+            out.starts_with("Way of working here: "),
+            "expected place summary line, got: {out:?}"
+        );
+        assert!(
+            !out.contains("No open task."),
+            "place-rule reply must not falsely print 'No open task.': {out:?}"
+        );
+    }
+
+    #[test]
+    fn list_reply_still_prints_no_open_task_when_empty() {
+        let place = nunchiro_core::ledger::Place::default();
+        let out = format_tasks_reply(&[], Some(&place), true, false, false);
+        assert!(out.starts_with("Way of working here: "), "{out:?}");
+        assert!(out.ends_with("No open task.\n"), "{out:?}");
+
+        let all_places = format_tasks_reply(&[], None, true, true, false);
+        assert_eq!(all_places, "No open task.\n");
+    }
 }

@@ -71,7 +71,7 @@ export function WorkerSummary({ t, active = 0, cap }: { t: T; active?: number; c
   if (!cap && active === 0) return null;
   return (
     <span className="machine-workers" data-machine-workers="">
-      {cap ? t('machines.workersCap', { active, cap }) : t('machines.workersActive', { active })}
+      {cap ? t('machines.workersCap', { running: active, cap }) : t('machines.workersActive', { running: active })}
     </span>
   );
 }

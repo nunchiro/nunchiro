@@ -155,8 +155,8 @@ export const en = {
   'machines.maxWorkers': 'Max workers',
   'machines.maxWorkersUnlimited': 'Unlimited',
   'machines.maxWorkersInvalid': 'Enter a whole number from 1 to 64, or leave blank.',
-  'machines.workersCap': '{active}/{cap} workers',
-  'machines.workersActive': '{active} active',
+  'machines.workersCap': '{running}/{cap} workers',
+  'machines.workersActive': '{running} active',
 };
 export const ko = {
   'machines.v25.summary.one': '머신 {n}대 · 연결됨 {up} · 연결 불가 {down}',
@@ -232,8 +232,8 @@ export const ko = {
   'machines.maxWorkers': '최대 워커 수',
   'machines.maxWorkersUnlimited': '제한 없음',
   'machines.maxWorkersInvalid': '1에서 64 사이의 정수를 입력하거나 비워 두세요.',
-  'machines.workersCap': '워커 {active}/{cap}',
-  'machines.workersActive': '실행 중 {active}',
+  'machines.workersCap': '워커 {running}/{cap}',
+  'machines.workersActive': '실행 중 {running}',
 };
 export const ja = {
   'machines.v25.summary.one': 'マシン {n} 台 · 接続済み {up} · 到達不可 {down}',
@@ -309,8 +309,8 @@ export const ja = {
   'machines.maxWorkers': '最大ワーカー数',
   'machines.maxWorkersUnlimited': '無制限',
   'machines.maxWorkersInvalid': '1〜64 の整数を入力するか空欄にしてください。',
-  'machines.workersCap': 'ワーカー {active}/{cap}',
-  'machines.workersActive': '稼働中 {active}',
+  'machines.workersCap': 'ワーカー {running}/{cap}',
+  'machines.workersActive': '稼働中 {running}',
 };
 export const zhHans = {
   'machines.v25.summary.one': '{n} 台机器 · 已连接 {up} · 无法连接 {down}',
@@ -386,8 +386,8 @@ export const zhHans = {
   'machines.maxWorkers': '最大工作数',
   'machines.maxWorkersUnlimited': '不限',
   'machines.maxWorkersInvalid': '请输入 1 到 64 之间的整数，或留空。',
-  'machines.workersCap': '{active}/{cap} 工作进程',
-  'machines.workersActive': '{active} 运行中',
+  'machines.workersCap': '{running}/{cap} 工作进程',
+  'machines.workersActive': '{running} 运行中',
 };
 export const zhHant = {
   'machines.v25.summary.one': '{n} 台機器 · 已連線 {up} · 無法連線 {down}',
@@ -463,8 +463,8 @@ export const zhHant = {
   'machines.maxWorkers': '最大工作數',
   'machines.maxWorkersUnlimited': '不限',
   'machines.maxWorkersInvalid': '請輸入 1 到 64 之間的整數，或留空。',
-  'machines.workersCap': '{active}/{cap} 工作程序',
-  'machines.workersActive': '{active} 執行中',
+  'machines.workersCap': '{running}/{cap} 工作程序',
+  'machines.workersActive': '{running} 執行中',
 };
 export const es = {
   'machines.v25.summary.one': '{n} máquina · {up} conectadas · {down} inaccesibles',
@@ -540,8 +540,8 @@ export const es = {
   'machines.maxWorkers': 'Máx. trabajadores',
   'machines.maxWorkersUnlimited': 'Sin límite',
   'machines.maxWorkersInvalid': 'Introduce un entero de 1 a 64 o déjalo vacío.',
-  'machines.workersCap': '{active}/{cap} trabajadores',
-  'machines.workersActive': '{active} activos',
+  'machines.workersCap': '{running}/{cap} trabajadores',
+  'machines.workersActive': '{running} activos',
 };
 export const fr = {
   'machines.v25.summary.one': '{n} machine · {up} connectées · {down} injoignables',
@@ -617,8 +617,8 @@ export const fr = {
   'machines.maxWorkers': 'Workers max.',
   'machines.maxWorkersUnlimited': 'Illimité',
   'machines.maxWorkersInvalid': 'Entrez un entier de 1 à 64 ou laissez vide.',
-  'machines.workersCap': '{active}/{cap} workers',
-  'machines.workersActive': '{active} actifs',
+  'machines.workersCap': '{running}/{cap} workers',
+  'machines.workersActive': '{running} actifs',
 };
 export const pt = {
   'machines.v25.summary.one': '{n} máquina · conectadas: {up} · inacessíveis: {down}',
@@ -694,7 +694,7 @@ export const pt = {
   'machines.maxWorkers': 'Máx. workers',
   'machines.maxWorkersUnlimited': 'Sem limite',
   'machines.maxWorkersInvalid': 'Digite um número inteiro de 1 a 64 ou deixe em branco.',
-  'machines.workersCap': '{active}/{cap} workers',
-  'machines.workersActive': '{active} ativos',
+  'machines.workersCap': '{running}/{cap} workers',
+  'machines.workersActive': '{running} ativos',
 };
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

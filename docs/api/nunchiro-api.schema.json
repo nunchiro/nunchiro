@@ -2890,6 +2890,14 @@
           "$ref": "#/$defs/MachineAccess",
           "default": "approval-required"
         },
+        "active_workers": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "channel": {
           "anyOf": [
             {
@@ -2927,6 +2935,14 @@
         "machine": {
           "type": "string"
         },
+        "max_workers": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "port": {
           "format": "uint32",
           "minimum": 0,
@@ -2941,6 +2957,12 @@
           },
           "default": {},
           "type": "object"
+        },
+        "role_note": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "saved": {
           "$ref": "#/$defs/Saved",
@@ -5420,6 +5442,37 @@
       ],
       "type": "object"
     },
+    "LocalMachine": {
+      "properties": {
+        "active_workers": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "label": {
+          "type": "string"
+        },
+        "max_workers": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "role_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
     "LogProblem": {
       "description": "What is wrong with the log, for the Usage page.",
       "properties": {
@@ -5526,6 +5579,14 @@
           "$ref": "#/$defs/MachineAccess",
           "default": "approval-required"
         },
+        "active_workers": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "channel": {
           "anyOf": [
             {
@@ -5545,12 +5606,26 @@
         "machine": {
           "type": "string"
         },
+        "max_workers": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "projects": {
           "additionalProperties": {
             "type": "string"
           },
           "default": {},
           "type": "object"
+        },
+        "role_note": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "status": {
           "type": "string"
@@ -5828,6 +5903,38 @@
         "ts"
       ],
       "type": "object"
+    },
+    "MetaTarget": {
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "this_mac",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "alias": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "alias",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "alias"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Milestone": {
       "properties": {
@@ -7307,6 +7414,13 @@
             "null"
           ]
         },
+        "default_machine": {
+          "description": "SET-2: default target machine alias for delegated/staffed agent workers in this place (`None` = This Mac).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "direction": {
           "anyOf": [
             {
@@ -8307,6 +8421,16 @@
         },
         {
           "properties": {
+            "local": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LocalMachine"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "machines": {
               "items": {
                 "$ref": "#/$defs/Details"
@@ -8412,6 +8536,16 @@
         },
         {
           "properties": {
+            "local": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LocalMachine"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "machines": {
               "items": {
                 "$ref": "#/$defs/MachinesStatus"
@@ -11612,6 +11746,54 @@
           "required": [
             "op",
             "alias"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "SET-2: cached non-SSH read of This Mac and paired environments (owner and sessions).",
+          "properties": {
+            "op": {
+              "const": "machine_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "SET-2: owner-only metadata edit (`machine-meta.v1.json`) for This Mac or a paired alias.",
+          "properties": {
+            "max_workers": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "machine_meta_set",
+              "type": "string"
+            },
+            "role_note": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "$ref": "#/$defs/MetaTarget"
+            }
+          },
+          "required": [
+            "op",
+            "target"
           ],
           "type": "object",
           "x-stability": "window"

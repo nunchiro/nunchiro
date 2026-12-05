@@ -43,6 +43,8 @@ pub enum Reply {
     // v1a-06
     MachineDetails {
         machines: Vec<crate::machines::discovery::Details>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        local: Option<crate::machines::meta::LocalMachine>,
     },
     // v25f
     MachineAliases {
@@ -63,6 +65,8 @@ pub enum Reply {
     },
     Machines {
         machines: Vec<crate::machines::Status>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        local: Option<crate::machines::meta::LocalMachine>,
     },
     // v1b-02
     ChatPage {

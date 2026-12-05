@@ -1038,6 +1038,13 @@ me" decides. Named, another branch is a working branch ("Task work: ask me") unl
 default (`origin/HEAD`) or a value of git's `init.defaultBranch`: what git says can only add a branch that counts as
 the default one, never take the named one's place. A tag never counts as a branch.
 
+### `nunchiro task default-machine <alias>|this-mac|""`
+`nunchiro task default-machine <alias> --project DIR` sets the project's default target environment for delegated and
+staffed workers. It is owner-only: a session asking it is refused. `""` or `this-mac` resets the default to This Mac;
+a named alias must already be configured or remembered on this Mac. Host-local SSH aliases are never written to the
+project's `playbook.toml`. When a paired environment is removed, any project referencing it resets to This Mac with a
+single digest notice.
+
 ### `nunchiro task main-ask on|off | coordinator <session id>|""`
 ### The place's rules (Settings > Team > How this place works)
 `nunchiro task <rule> <value> --project DIR` sets one of the owner's rules for a place. Every rule is the owner's alone:
@@ -1557,6 +1564,15 @@ above): `session start` or
 read, wait on and close those workers. Startup dialogs stay deny/Esc-only and the slash-command rule holds on the remote core. A session never gets
 a remote owner token, so other operations on the remote core (`serve`, `serve restart`, `widget allow`, other sessions)
 are not available to it.
+
+### `nunchiro machine list [--json]`
+Reads This Mac and all configured or remembered paired environments from cached core state without spawning SSH. Shows
+status, active worker count, worker cap and role note. Both the owner and local sessions may call it; for session
+callers, each paired environment's project folder mappings are filtered to the caller's own project.
+
+### `nunchiro machine meta (--this-mac | <alias>) [--role <text>|--clear-role] [--max-workers <n>|--clear-max-workers]`
+Owner-only command that updates role notes (at most 80 characters, no control characters) and worker caps (`1..=64` or
+unlimited) in `$NUNCHIRO_HOME/machine-meta.v1.json`. Keeps `settings.json` unchanged for downgrade compatibility.
 
 ### `nunchiro machine status [<label>]`
 Reports `reachable`, `unreachable` or `version_mismatch` (with an error) for the named alias, or for every configured and

@@ -605,6 +605,16 @@ pub enum Request {
         #[serde(default)]
         projects: Option<std::collections::BTreeMap<PathBuf, PathBuf>>,
     },
+    /// SET-2: cached non-SSH read of This Mac and paired environments (owner and sessions).
+    MachineList,
+    /// SET-2: owner-only metadata edit (`machine-meta.v1.json`) for This Mac or a paired alias.
+    MachineMetaSet {
+        target: crate::machines::meta::MetaTarget,
+        #[serde(default, deserialize_with = "crate::machines::meta::de_patch")]
+        role_note: Option<Option<String>>,
+        #[serde(default, deserialize_with = "crate::machines::meta::de_patch")]
+        max_workers: Option<Option<u32>>,
+    },
     /// Made by this core only (`remote_authorize`): the owner's start on another machine with that machine's access,
     /// which the other Mac's core enforces. An older core fails to read it, so a start never goes there uncapped.
     MachineStart {

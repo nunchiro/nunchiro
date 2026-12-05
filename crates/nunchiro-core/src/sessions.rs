@@ -559,13 +559,11 @@ impl Sessions {
             self.observe()?;
         }
         match request {
-            r @ (Request::AddMachine { .. } | Request::MachineSet { .. }) => self.machine_request(r),
+            r @ (Request::AddMachine { .. } | Request::MachineSet { .. } | Request::MachineMetaSet { .. }) => self.machine_request(r),
+            Request::MachineList => crate::machines::list_cached(self, None),
             Request::ForgetMachine { .. } => Err("machine removal requires unlocked owner dispatch".into()),
-            Request::MachineDetails { .. }
-            | Request::MachineAliases
-            | Request::MachineProbe { .. }
-            | Request::MachineShare
-            | Request::MachineTrust { .. } => {
+            Request::MachineDetails { .. } | Request::MachineAliases | Request::MachineProbe { .. }
+            | Request::MachineShare | Request::MachineTrust { .. } => {
                 Err("machine discovery requires unlocked owner dispatch".into())
             }
             Request::RemoteService { .. } // v1a-06: transport requests are handled outside the registry lock

@@ -602,6 +602,8 @@ fn browser_role_allowlist_table() {
         "AccountRename", // ticket 358
         "AddMachine",
         "MachineSet",
+        "MachineMetaSet",
+        "MachineList",
         "MachineStart",
         "Remote",
         "Forwarded",

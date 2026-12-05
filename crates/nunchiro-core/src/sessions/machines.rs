@@ -85,6 +85,70 @@ impl Sessions {
             .cloned()
             .unwrap_or_default()
     }
+    /// SET-2: live delegated/staffed/teammate workers running locally on This Mac.
+    pub(crate) fn local_active_workers(&self) -> u32 {
+        self.entries
+            .values()
+            .filter(|e| {
+                e.meta.machine.is_none()
+                    && e.agent_live()
+                    && (e.meta.parent.is_some() || e.meta.teammate.is_some())
+            })
+            .count() as u32
+    }
+    /// SET-2: cached active worker count for a paired environment (`None` when not connected/cached).
+    pub(crate) fn remote_active_workers(&self, alias: &str) -> Option<u32> {
+        let up = self
+            .remote
+            .channels
+            .get(alias)
+            .is_some_and(|c| c.state == crate::machines::ChannelState::Up);
+        let cached = self.remote.cache.get(alias);
+        if !up && cached.is_none() {
+            return None;
+        }
+        let count = cached
+            .map(|list| {
+                list.iter()
+                    .filter(|s| {
+                        s.state == SessionState::Running
+                            && s.kind != AgentKind::Shell
+                            && (s.parent.is_some() || s.teammate.is_some())
+                    })
+                    .count() as u32
+            })
+            .unwrap_or(0);
+        Some(count)
+    }
+    /// SET-2: summary of This Mac for `Reply::Machines` / `Reply::MachineDetails`.
+    pub(crate) fn local_machine(
+        &self,
+        meta_file: &crate::machines::meta::MetaFile,
+    ) -> crate::machines::meta::LocalMachine {
+        crate::machines::meta::LocalMachine {
+            label: crate::machines::meta::local_label(),
+            role_note: meta_file.this_mac.role_note.clone(),
+            max_workers: meta_file.this_mac.max_workers,
+            active_workers: self.local_active_workers(),
+        }
+    }
+    /// SET-2: whether `id` refers to a remote, mirrored, or forwarded-worker session
+    /// (cannot be named a project coordinator).
+    #[cfg(test)]
+    pub(crate) fn mark_remote_grant_for_test(&mut self, id: &str) {
+        self.grants.remote.insert(id.to_string());
+    }
+    pub(crate) fn is_remote_session(&self, id: &str) -> bool {
+        self.grants.remote.contains(id)
+            || self.entries.get(id).is_some_and(|e| {
+                e.meta.machine.is_some()
+                    || e.meta
+                        .parent
+                        .as_deref()
+                        .is_some_and(|p| self.grants.remote.contains(p))
+            })
+            || self.remote.cache.values().flatten().any(|s| s.id == id)
+    }
     pub(crate) fn machine_details(
         &self,
         alias: Option<String>,
@@ -204,6 +268,11 @@ impl Sessions {
                 access,
                 projects,
             } => self.machine_set(alias, access, projects),
+            Request::MachineMetaSet {
+                target,
+                role_note,
+                max_workers,
+            } => self.machine_meta_set(target, role_note, max_workers),
             _ => Err("not a machine settings request".into()),
         }
     }
@@ -274,10 +343,24 @@ impl Sessions {
                 .map_err(|e| format!("invalid machines settings: {e}"))?,
             None => BTreeMap::new(),
         };
-        if !known.iter().any(|a| a == alias)
-            && !machines.contains_key(alias)
-            && !self.settings.machines.contains_key(alias)
-        {
+        // Validate sidecar BEFORE any write so a corrupt machine-meta.v1.json refuses cleanly.
+        let meta_file = crate::machines::meta::load(&self.home)?;
+        let listed = known.iter().any(|a| a == alias)
+            || machines.contains_key(alias)
+            || self.settings.machines.contains_key(alias);
+        if !listed {
+            // Allow idempotent replay cleanup if a previous removal crashed after writing settings.json.
+            let cleared = crate::ledger::Ledger::open(&self.home).clear_default_machine(alias)?;
+            let had_meta = meta_file.machines.contains_key(alias);
+            if !cleared.is_empty() || had_meta {
+                crate::machines::meta::remove_machine(
+                    &self.home,
+                    alias,
+                    cleared,
+                    crate::queue::now_ms(),
+                )?;
+                return Ok(Reply::Ack);
+            }
             return Err("machine alias is not listed".into());
         }
         machines.remove(alias);
@@ -338,6 +421,25 @@ impl Sessions {
         self.remote
             .children
             .retain(|(machine, _), _| machine != alias);
+        let cleared = crate::ledger::Ledger::open(&self.home).clear_default_machine(alias)?;
+        crate::machines::meta::remove_machine(&self.home, alias, cleared, crate::queue::now_ms())?;
+        Ok(Reply::Ack)
+    }
+    /// SET-2: owner-only update of `machine-meta.v1.json` for This Mac or a configured/known paired alias.
+    fn machine_meta_set(
+        &self,
+        target: crate::machines::meta::MetaTarget,
+        role_note: Option<Option<String>>,
+        max_workers: Option<Option<u32>>,
+    ) -> Response {
+        if let crate::machines::meta::MetaTarget::Alias { alias } = &target {
+            crate::machines::valid_alias(alias)?;
+            let aliases = self.remote_aliases(crate::machines::known(&self.home)?);
+            if !aliases.iter().any(|a| a == alias) {
+                return Err(format!("unknown machine {alias}"));
+            }
+        }
+        crate::machines::meta::set(&self.home, &target, role_note, max_workers)?;
         Ok(Reply::Ack)
     }
     // v1a-06

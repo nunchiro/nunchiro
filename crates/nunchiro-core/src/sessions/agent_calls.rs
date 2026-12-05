@@ -144,8 +144,8 @@ impl Sessions {
             | Request::AgentUpdateCancel { .. }
             | Request::AgentUpdateState
             | Request::SessionContext { .. }
-            | Request::AddMachine { .. }
-            | Request::MachineSet { .. } | Request::MachineStart { .. }
+            | Request::AddMachine { .. } | Request::MachineSet { .. }
+            | Request::MachineMetaSet { .. } | Request::MachineStart { .. }
             | Request::ForgetMachine { .. }
             | Request::MachineDetails { .. }
             | Request::MachineAliases // v25f: reads the owner's ~/.ssh, runs ssh
@@ -794,6 +794,18 @@ impl Sessions {
             }
         }
     }
+    fn agent_prompt(&mut self, caller_id: &str, id: &str, text: String) -> Response {
+        let text = self.with_notes(id, text); // ticket 990 slice h
+        self.send(caller_id, id, text, vec![], true)
+    }
+
+    fn agent_machine_list(&self, caller: &crate::grants::Caller) -> Response {
+        if self.grants.remote.contains(&caller.id) {
+            return Err("machine list is local to this Mac".into());
+        }
+        crate::machines::list_cached(self, Some(&caller.project))
+    }
+
     pub(crate) fn handle_agent(
         &mut self,
         caller: &crate::grants::Caller,
@@ -805,12 +817,12 @@ impl Sessions {
         self.check_agent(caller, &request)?;
         self.pass_outside(&caller.id, &request);
         match &request {
+            Request::MachineList => return self.agent_machine_list(caller),
             Request::AgentSend { id, text } | Request::SendText { id, text, .. } => {
                 return self.send(&caller.id, id, text.clone(), vec![], false);
             }
             Request::AgentPrompt { id, text } => {
-                let text = self.with_notes(id, text.clone()); // ticket 990 slice h
-                return self.send(&caller.id, id, text, vec![], true);
+                return self.agent_prompt(&caller.id, id, text.clone());
             }
             // v25-sendkeys: a session caller's steer takes the same checks as its own Esc and prompt.
             Request::SteerNow { id, text, seen } => {

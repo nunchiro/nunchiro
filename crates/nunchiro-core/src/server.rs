@@ -599,6 +599,8 @@ pub(crate) fn remote_from_owner(
             | Request::AddMachine { .. }
             | Request::ForgetMachine { .. }
             | Request::MachineSet { .. }
+            | Request::MachineMetaSet { .. }
+            | Request::MachineList
             | Request::MachineDetails { .. }
             | Request::MachineAliases // v25f: reads this Mac's ~/.ssh
             | Request::MachineProbe { .. }

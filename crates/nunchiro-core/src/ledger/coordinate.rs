@@ -53,6 +53,28 @@ impl Ledger {
     pub fn coordinators(&self) -> Vec<String> {
         self.coordinator_map().into_values().collect()
     }
+    /// SET-2: clear `default_machine` across all places referencing `alias`, returning sorted display names of
+    /// cleared projects. Idempotent: a second call returns an empty Vec.
+    pub fn clear_default_machine(&self, alias: &str) -> Result<Vec<String>, String> {
+        self.change(|s| {
+            let mut cleared = Vec::new();
+            for (path, place) in s.places.iter_mut() {
+                if place.default_machine.as_deref() == Some(alias) {
+                    place.default_machine = None;
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| path.display().to_string());
+                    cleared.push(name);
+                }
+            }
+            cleared.sort();
+            let changed = !cleared.is_empty();
+            Ok((cleared, changed))
+        })
+    }
+
     /// Each place's coordinator session, where the user named one.
     pub fn coordinator_map(&self) -> std::collections::BTreeMap<PathBuf, String> {
         self.read()

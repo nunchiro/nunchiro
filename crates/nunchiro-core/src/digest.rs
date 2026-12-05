@@ -125,6 +125,7 @@ pub(crate) struct Inputs {
     pub runs: Vec<(PathBuf, String, crate::schedule::Last)>,
     pub brief: Option<Brief>,
     pub retired_budget: Option<(u64, usize)>,
+    pub machine_notices: Vec<crate::machines::meta::CleanupNotice>,
 }
 
 /// An owner item of a group in the Digest, as its line: what its card said, the detail the card showed, and what a
@@ -307,6 +308,29 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
             wrong: false,
         });
     }
+    for notice in &i.machine_notices {
+        if notice.at_ms >= since && !notice.projects.is_empty() {
+            let list = notice.projects.join(", ");
+            lines.push(Line {
+                at: notice.at_ms,
+                group: "notes".into(),
+                text: format!(
+                    "Removed environment {}: default machine reset to This Mac for {}",
+                    notice.machine, list
+                ),
+                detail: Some(
+                    "Projects that defaulted to the removed environment now run on This Mac."
+                        .into(),
+                ),
+                place: None,
+                task: None,
+                item: None,
+                kind: None,
+                entry: None,
+                wrong: false,
+            });
+        }
+    }
     // An owner item of a group set to Card is a card, not a line (above). A line with no item stays in every mode:
     // under Card the window shows it in Decisions until it is read (`DecisionsWidget`).
     lines.sort_by_key(|l| l.at);
@@ -343,6 +367,7 @@ mod tests {
             runs: vec![],
             brief: None,
             retired_budget: None,
+            machine_notices: vec![],
         }
     }
     fn bot() -> Decision {

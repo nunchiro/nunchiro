@@ -5,10 +5,12 @@ import { useEffect, useState } from 'react';
 import { registerSettingsSection, type PageContext } from './registry';
 import { docT, ErrorLine } from '../errors';
 import { currentFeature, useFeatureSetting } from '../settings/useFeatureSetting';
+import { useScope } from '../settings/shell/scope';
 import { legacyChoice, mayMove, NEW_DEFAULTS, PERMISSION_BACKUP, permissionBackup, withoutPermission, type AgentChoice, type AgentCli } from '../settings/agents/newDefaults';
 
 /** Ticket 382: each agent's permission as the core holds it. Nothing shows until the core answers: a guess here is the bug. */
 function DefaultPermissions({ core }: Pick<PageContext, 'core'>) {
+  const { isRemote } = useScope();
   const [stored, setStored] = useFeatureSetting(NEW_DEFAULTS);
   const [backup, setBackup] = useFeatureSetting(PERMISSION_BACKUP);
   const [, setNow] = useState<Record<AgentCli, AgentChoice> | null>(null);
@@ -19,6 +21,7 @@ function DefaultPermissions({ core }: Pick<PageContext, 'core'>) {
   // Moving an old value is one step per pass, each stored before the next runs, so a move cut short resumes and never repeats:
   // back it up, tighten the core if allowed, mark that done, clear the old value. The row waits: until then the old flag launches.
   useEffect(() => {
+    if (isRemote) return;
     let live = true;
     const step = async () => {
       const at = await request({ op: 'agent_permission_get' });
@@ -32,7 +35,7 @@ function DefaultPermissions({ core }: Pick<PageContext, 'core'>) {
     step().catch(fail);
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a pass per step of the move
-  }, [core, legacy, !!backup, backup?.moved]);
+  }, [core, isRemote, legacy, !!backup, backup?.moved]);
   // Ticket 391: the card's 권한 (accounts/sections.tsx PermissionRow) shows the core's value; only the move and its error stay here.
   return <ErrorLine t={docT()} error={error} />;
 }

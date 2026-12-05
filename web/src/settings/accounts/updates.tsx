@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CoreClient, ToolUpdate, UpdateTool } from '../../api';
 import { copyText } from '../../terminal/clipboard';
+import { useScope } from '../shell/scope';
 import { agentOff } from '../agents/newDefaults';
 import type { T } from './providers';
 import { poll, useUpdates } from './updateRow';
@@ -34,6 +35,7 @@ async function startWhenFree(core: CoreClient, tool: UpdateTool, key: string) {
 
 /** `inline` (ticket 391): drawn where it stands, in the card head's version line; else portalled into the row's `.prv-meta`. */
 export function UpdateMark({ t, core, tool, path, inline }: { t: T; core: CoreClient; tool: string; path?: string | null; inline?: boolean }) {
+  const { isRemote } = useScope();
   const row = useUpdates(core).find((r) => r.tool === tool && r.path === path);
   const [meta, setMeta] = useState<Element | null>(null);
   const anchor = useCallback((el: HTMLElement | null) => setMeta(el?.parentElement?.querySelector(':scope > .prv-meta') ?? null), []);
@@ -76,7 +78,7 @@ export function UpdateMark({ t, core, tool, path, inline }: { t: T; core: CoreCl
     <details ref={pop} className="acct-more upd-pop" onClick={(e) => e.stopPropagation()} onToggle={reveal}>
       <summary className="upd">{label}</summary>
       <div className="acct-menu">
-        <button type="button" className="acct-link" disabled={busy} onClick={() => update(row.tool)}>
+        <button type="button" className="acct-link" disabled={busy || isRemote} onClick={() => update(row.tool)}>
           {t('providerUpdateUi.now')}
         </button>
         <button type="button" className="acct-link" onClick={() => (void copyText(row.command!), close())}>
@@ -99,6 +101,7 @@ export function UpdateMark({ t, core, tool, path, inline }: { t: T; core: CoreCl
 
 /** `shown`: the tool and binary of each row on the page, so a tool that is only on the PATH is never updated from here. */
 export function UpdateAll({ t, core, shown }: { t: T; core: CoreClient; shown: [string, string | null | undefined][] }) {
+  const { isRemote } = useScope();
   const list = useUpdates(core).filter((r) => startable(r) && !agentOff(r.tool) && shown.some(([tool, path]) => tool === r.tool && path === r.path));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>('');
@@ -122,7 +125,7 @@ export function UpdateAll({ t, core, shown }: { t: T; core: CoreClient; shown: [
     <>
       <ErrorLine t={t} error={error} className="upd-err" />
       {(list.length > 0 || busy) && (
-        <button type="button" className="btn prv-ghost" disabled={busy} aria-busy={busy} onClick={() => void updateAll()}>
+        <button type="button" className="btn prv-ghost" disabled={busy || isRemote} aria-busy={busy} onClick={() => void updateAll()}>
           {busy ? t('providerUpdate.updating') : t('providerUpdateUi.all', { n: list.length })}
         </button>
       )}

@@ -9,6 +9,7 @@ import { plainError } from '../errors';
 import type { T } from '../i18n';
 import { PLAIN } from '../plainText';
 import { Reset, Row, Sec, Switch, Why } from '../settings/shell/Row';
+import { useScope } from '../settings/shell/scope';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 import { registerSettingsSection } from './registry';
 
@@ -17,18 +18,21 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const names = (text: string) => [...new Set(text.split(/[\s,]+/).filter((n) => NAME.test(n)))];
 
 function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
-  const [inherit, setInherit, error] = useCoreFeature('env.inherit_shell', true);
-  const [list, setList, listError] = useCoreFeature<string[]>('env.names', []);
+  const { isRemote, localCore } = useScope();
+  const targetCore = isRemote && localCore ? localCore : core;
+  const localTag = isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined;
+  const [inherit, setInherit, error] = useCoreFeature('env.inherit_shell', true, targetCore);
+  const [list, setList, listError] = useCoreFeature<string[]>('env.names', [], targetCore);
   const [draft, setDraft] = useState<string | null>(null);
   // Ticket 1008: agent sessions start without secret-looking names unless kept here.
-  const [strip, setStrip, stripError] = useCoreFeature('env.strip_secrets', true);
-  const [keep, setKeep, keepError] = useCoreFeature<string[]>('env.keep_secrets', []);
+  const [strip, setStrip, stripError] = useCoreFeature('env.strip_secrets', true, targetCore);
+  const [keep, setKeep, keepError] = useCoreFeature<string[]>('env.keep_secrets', [], targetCore);
   const [keepDraft, setKeepDraft] = useState<string | null>(null);
   const [failed, setFailed] = useState('');
   const [secrets, setSecrets] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
-    core.request({ op: 'quit_settings' }).then(
+    targetCore.request({ op: 'quit_settings' }).then(
       (r) => {
         if (!live) return;
         const s = (r as { settings: { shell_env_error?: string; secret_env_names?: string[] } }).settings;
@@ -38,7 +42,7 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
       () => {},
     );
     return () => void (live = false);
-  }, [core]);
+  }, [targetCore]);
   const shown = list.join(' ');
   const keptShown = keep.join(' ');
   const left = secrets.filter((n) => !keep.includes(n));
@@ -46,16 +50,18 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
     <Sec id="h-shell-env" label={t('userEnv.title')} className="env-cache-bottom">
       <Row
         label={t('field.envInheritShell')}
+        chip={localTag}
         desc={error ? <span role="alert" title={error}>{plainError(t, error)}</span> : t('userEnv.inheritDesc')}
-        reset={<Reset t={t} label={t('field.envInheritShell')} show={!inherit} run={() => void setInherit(null)} />}
-        control={<Switch label={t('field.envInheritShell')} setting="envInheritShell" checked={inherit} onChange={(v) => void setInherit(v ? null : false)} />}
+        reset={!isRemote && <Reset t={t} label={t('field.envInheritShell')} show={!inherit} run={() => void setInherit(null)} />}
+        control={<Switch label={t('field.envInheritShell')} setting="envInheritShell" checked={inherit} disabled={isRemote} onChange={(v) => void setInherit(v ? null : false)} />}
       />
       {!inherit && (
         <Row
           top
           label={t('field.envNames')}
+          chip={localTag}
           desc={listError ? <span role="alert" title={listError}>{plainError(t, listError)}</span> : t('userEnv.namesDesc')}
-          reset={<Reset t={t} label={t('field.envNames')} show={list.length > 0} run={() => void setList(null)} />}
+          reset={!isRemote && <Reset t={t} label={t('field.envNames')} show={list.length > 0} run={() => void setList(null)} />}
           extra={
             <input
               {...PLAIN}
@@ -63,6 +69,7 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
               aria-label={t('field.envNames')}
               data-setting="envNames"
               placeholder="AWS_PROFILE NODE_OPTIONS"
+              disabled={isRemote}
               value={draft ?? shown}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
@@ -77,6 +84,7 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
       )}
       <Row
         label={t('field.envStripSecrets')}
+        chip={localTag}
         desc={
           stripError ? (
             <span role="alert" title={stripError}>{plainError(t, stripError)}</span>
@@ -92,17 +100,18 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
             </>
           )
         }
-        reset={<Reset t={t} label={t('field.envStripSecrets')} show={!strip} run={() => void setStrip(null)} />}
-        control={<Switch label={t('field.envStripSecrets')} setting="envStripSecrets" checked={strip} onChange={(v) => void setStrip(v ? null : false)} />}
+        reset={!isRemote && <Reset t={t} label={t('field.envStripSecrets')} show={!strip} run={() => void setStrip(null)} />}
+        control={<Switch label={t('field.envStripSecrets')} setting="envStripSecrets" checked={strip} disabled={isRemote} onChange={(v) => void setStrip(v ? null : false)} />}
       />
       {/* Ticket 1024 (ledger v27-a-S3-3): off, names kept earlier stay in view, greyed, so Reset can still clear them. */}
       {(strip || keep.length > 0) && (
         <Row
           top
           label={t('field.envKeepSecrets')}
+          chip={localTag}
           desc={keepError ? <span role="alert" title={keepError}>{plainError(t, keepError)}</span> : t('userEnv.keepDesc')}
           why={!strip && <Why id="why-env-keep" reason={t('userEnv.keepOff')} />}
-          reset={<Reset t={t} label={t('field.envKeepSecrets')} show={keep.length > 0} run={() => void setKeep(null)} />}
+          reset={!isRemote && <Reset t={t} label={t('field.envKeepSecrets')} show={keep.length > 0} run={() => void setKeep(null)} />}
           extra={
             <input
               {...PLAIN}
@@ -110,7 +119,7 @@ function ShellEnv({ core, t }: { core: CoreClient; t: T }) {
               aria-label={t('field.envKeepSecrets')}
               data-setting="envKeepSecrets"
               placeholder="ANTHROPIC_API_KEY"
-              disabled={!strip}
+              disabled={isRemote || !strip}
               aria-describedby={strip ? undefined : 'why-env-keep'}
               value={keepDraft ?? keptShown}
               onChange={(e) => setKeepDraft(e.target.value)}

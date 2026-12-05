@@ -25,6 +25,7 @@ import type { Session } from '../../types';
 import type { WithLog } from '../../picker/Picker';
 import { useMarkProviderReady } from '../onboarding/progress';
 import { DEFAULT_AGENT } from '../onboarding/state';
+import { useScope } from '../shell/scope';
 import { PINNED_ACP } from './providers';
 import { blockers, quoted, runningOn, shownSigned, usageAsk, type AgentPermissions } from './sections';
 import { renameAccount } from './rename';
@@ -142,6 +143,7 @@ export function AccountsPage({
   const [, setEnded] = useState(0); // redraws when `loginEnded` changes
   const [agentsOff] = useFeatureSetting(AGENTS_OFF);
   const [defaultAgent] = useFeatureSetting(DEFAULT_AGENT);
+  const { isRemote } = useScope();
   const [newDefaults] = useFeatureSetting(NEW_DEFAULTS);
 
   // Ticket 391: while an old stored permission is being moved into the core (features/new-session-defaults.tsx), the core's
@@ -253,8 +255,9 @@ export function AccountsPage({
 
   // Check whether Claude's or Codex's command has arguments (shows the hooks-off chip inside the detail pane).
   useEffect(() => {
+    if (isRemote) return;
     for (const agent of ['claude', 'codex'] as const) core.commandStatus(agent).then((view) => setCommands((c) => ({ ...c, [agent]: view })), () => {});
-  }, [core]);
+  }, [core, isRemote]);
 
   const [usage, setUsage] = useState<AccountUsage[] | null>(null);
   const [polled, setSessions] = useState<Session[]>([]);
@@ -278,7 +281,7 @@ export function AccountsPage({
     if (busy.current) return;
     busy.current = true;
     try {
-      void snapshot().catch(() => {});
+      if (!isRemote) void snapshot().catch(() => {});
       setAccounts(withOwnChecks((await core.accounts()).accounts));
       setError('');
     } catch (e) {
@@ -286,14 +289,14 @@ export function AccountsPage({
     } finally {
       busy.current = false;
     }
-  }, [core, snapshot]);
+  }, [core, isRemote, snapshot]);
 
   // The totals read transcript files, so they have their own request: a slow count never holds the sign-in list.
   const counting = useRef(false);
   const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
   const count = useCallback(
     async (tries = RETRIES) => {
-      if (counting.current) return;
+      if (isRemote || counting.current) return;
       counting.current = true;
       clearTimeout(retry.current);
       try {
@@ -304,7 +307,7 @@ export function AccountsPage({
         counting.current = false;
       }
     },
-    [core],
+    [core, isRemote],
   );
   useEffect(() => () => clearTimeout(retry.current), []);
   useEffect(() => {

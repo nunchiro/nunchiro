@@ -75,7 +75,7 @@ export function NewSessionsCard({
   permLoadError?: unknown;
   onSetPermission: (agent: AgentCli, choice: string) => Promise<void>;
 }) {
-  const { project: scopeProject, setProject, announce } = useScope();
+  const { project: scopeProject, setProject, announce, isRemote, machineReadOnly } = useScope();
   const [agent, setAgent] = useFeatureSetting(DEFAULT_AGENT);
   const [off] = useFeatureSetting(AGENTS_OFF);
   const [stored, setStored] = useFeatureSetting(NEW_DEFAULTS);
@@ -325,10 +325,16 @@ export function NewSessionsCard({
         setting="newDefaultAgent"
         label={t('agents.new.agent')}
         desc={agentDesc}
-        chip={scopeProject && cli ? <span className="ssrc" data-source="all">{t('shell.scope.all')}</span> : undefined}
-        reset={<Reset t={t} label={t('agents.new.agent')} show={agent !== ''} run={() => setAgent('')} />}
+        chip={
+          isRemote ? (
+            <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span>
+          ) : scopeProject && cli ? (
+            <span className="ssrc" data-source="all">{t('shell.scope.all')}</span>
+          ) : undefined
+        }
+        reset={!isRemote && <Reset t={t} label={t('agents.new.agent')} show={agent !== ''} run={() => setAgent('')} />}
         control={
-          <Select label={t('agents.new.agent')} value={agent} onChange={setAgent}>
+          <Select label={t('agents.new.agent')} value={agent} disabled={isRemote} onChange={setAgent}>
             {agentOptions.map((o) => (
               <option key={o.value || '__last'} value={o.value}>
                 {o.label}
@@ -343,11 +349,11 @@ export function NewSessionsCard({
           sub
           label={t('providers.modelOne')}
           desc={acpName && !acpAllModels.length && !cur.model ? t('picker3.signInModels') : undefined}
-          chip={cli ? <SourceTag t={t} source={modelSource} /> : undefined}
-          reset={<Reset t={t} label={t('providers.modelOne')} show={scopedCli ? !!own.model : !!cur.model} run={resetModel} />}
+          chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : cli ? <SourceTag t={t} source={modelSource} /> : undefined}
+          reset={!isRemote && <Reset t={t} label={t('providers.modelOne')} show={scopedCli ? !!own.model : !!cur.model} run={resetModel} />}
           control={
             cli ? (
-              <Select label={t('providers.modelOne')} value={typing ? CUSTOM : (cur.model ?? '')} onChange={pickModel}>
+              <Select label={t('providers.modelOne')} value={typing ? CUSTOM : (cur.model ?? '')} disabled={isRemote} onChange={pickModel}>
                 <option value="">{unset}</option>
                 {cliModels.map((o) => (
                   <option key={o.value!} value={o.value!}>
@@ -357,7 +363,7 @@ export function NewSessionsCard({
                 <option value={CUSTOM}>{t('agents.new.custom')}</option>
               </Select>
             ) : acpAllModels.length > 0 || cur.model ? (
-              <Select label={t('providers.modelOne')} value={cur.model ?? ''} onChange={(v) => storeModel(v || undefined)}>
+              <Select label={t('providers.modelOne')} value={cur.model ?? ''} disabled={isRemote} onChange={(v) => storeModel(v || undefined)}>
                 <option value="">{unset}</option>
                 {acpShownModels.map((m) => (
                   <option key={m.value} value={m.value}>
@@ -378,14 +384,16 @@ export function NewSessionsCard({
           setting="newDefaultEffort"
           sub
           label={t('agents.new.effort')}
-          chip={cli ? <SourceTag t={t} source={effortSource} /> : undefined}
+          chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : cli ? <SourceTag t={t} source={effortSource} /> : undefined}
           reset={
-            <Reset
-              t={t}
-              label={t('agents.new.effort')}
-              show={scopedCli ? !!own.effort : !!cur.effort}
-              run={resetEffort}
-            />
+            !isRemote && (
+              <Reset
+                t={t}
+                label={t('agents.new.effort')}
+                show={scopedCli ? !!own.effort : !!cur.effort}
+                run={resetEffort}
+              />
+            )
           }
           control={
             effortChoices.length <= 4 ? (
@@ -394,12 +402,14 @@ export function NewSessionsCard({
                 label={t('agents.new.effort')}
                 value={cur.effort ?? ''}
                 options={effortChoices}
+                disabled={isRemote}
                 onChange={(v) => storeEffort(v || undefined)}
               />
             ) : (
               <Select
                 label={t('agents.new.effort')}
                 value={cur.effort ?? ''}
+                disabled={isRemote}
                 onChange={(v) => storeEffort(v || undefined)}
               >
                 {effortChoices.map(([v, lbl]) => (
@@ -418,10 +428,16 @@ export function NewSessionsCard({
           setting="newDefaultPermissions"
           label={t('providersManage.permission')}
           desc={t('providersManage.permissionNote')}
-          chip={scopeProject ? <span className="ssrc" data-source="all">{t('shell.scope.all')}</span> : undefined}
+          chip={
+            isRemote ? (
+              <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span>
+            ) : scopeProject ? (
+              <span className="ssrc" data-source="all">{t('shell.scope.all')}</span>
+            ) : undefined
+          }
           why={bypassBlocked ? <Why id="why-new-bypass" reason={t('providersManage.bypassOff')} /> : undefined}
           reset={
-            perms ? (
+            perms && !isRemote && !machineReadOnly ? (
               <Reset
                 t={t}
                 label={t('providersManage.permission')}
@@ -436,6 +452,7 @@ export function NewSessionsCard({
                 label={t('providersManage.permission')}
                 describedBy={bypassBlocked ? 'why-new-bypass' : undefined}
                 value={permValue}
+                disabled={isRemote || machineReadOnly}
                 onChange={writePerm}
               >
                 <option value="own">{t('agents.new.permOwn')}</option>

@@ -259,12 +259,27 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   // Round 4, team.rs UNDO_STALE and undo_kept: an Undo that was refused or could not start changed and deleted nothing.
   [/^this seat changed since the new conversation opened, so nothing was undone; both conversations are in History$/, 'lead.newConvUndoStale'],
   [/^(?<error>[\s\S]+); nothing was deleted, and both conversations are in History$/, 'lead.newConvUndoKept'],
+  // SET-2 PR 2C: remote settings scope errors (localized directly, no raw English text).
+  [/^unsupported_version: (?:remote settings are read-only|.+ has a version mismatch; settings are read-only)/, 'settings.scope.errReadOnly'],
+  [/^Could not confirm the previous change\. Read again first\.$/, 'settings.scope.errUncertain'],
+  [
+    /^(?:not available on a remote machine|start_at_login is local to this Mac and cannot be changed remotely|terminal history settings are local-only|script_widgets is local-only and cannot be changed remotely|enabling extensions that can run commands is local-only|usage_allow_link is a local folder grant and cannot run remotely|setting key .+ is local-only or not allowed on a remote machine|plugin install, remove, and run are local-only|operation is local-only and cannot run through machine settings)$/,
+    'settings.scope.errLocalOnly',
+  ],
+  [/^role note must be at most \d+ characters$/, 'machines.roleNoteTooLong'],
   // Ticket 601 r2: the reasons that share a next step (src/errors-groups.ts).
   ...GROUP_ROWS,
 ];
 
 /** Known lines that name the whole failure, so no raw text is kept under Details. */
-const SAYS_ALL: Key[] = ['schedule.past', 'schedule.pastOff', 'gitActions.err.changed'];
+const SAYS_ALL: Key[] = [
+  'schedule.past',
+  'schedule.pastOff',
+  'gitActions.err.changed',
+  'settings.scope.errReadOnly',
+  'settings.scope.errUncertain',
+  'settings.scope.errLocalOnly',
+];
 
 /** A refusal in the window's own plain words (the layout editor's): shown as written, never the generic line (ticket 599). */
 export class OwnWords extends Error {}

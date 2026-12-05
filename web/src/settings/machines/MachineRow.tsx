@@ -19,7 +19,7 @@ export const TONE: Record<string, 'ok' | 'warn' | 'bad' | 'run'> = { up: 'ok', c
 export type Alias = { name: string; host?: string; user?: string };
 export const aliasFor = (aliases: Alias[], host: string) => aliases.find((a) => a.host && a.host.toLowerCase() === host.trim().toLowerCase() && a.name !== host.trim());
 export const aliasText = (t: T, a: Alias) => a.user ? t('machines.useAliasUser', { alias: a.name, user: a.user }) : t('machines.useAlias', { alias: a.name });
-export type Machine = { access?: Access; projects?: Record<string, string>; machine: string; host: string | null; user: string | null; port: number | null; keys: string[]; fingerprint: string | null; channel: Channel | null; error?: string; saved?: { host: string | null; user: string | null; port: number | null } };
+export type Machine = { access?: Access; projects?: Record<string, string>; machine: string; host: string | null; user: string | null; port: number | null; keys: string[]; fingerprint: string | null; channel: Channel | null; error?: string; saved?: { host: string | null; user: string | null; port: number | null }; role_note?: string | null; max_workers?: number | null; active_workers?: number };
 // docs/remote.md: the one install and update command; Nunchiro never runs it on the remote.
 const INSTALL = 'cargo install --locked --path crates/nunchiro --root "$HOME/.local"';
 // The remote login shell ran, and `nunchiro` was not on its PATH (zsh, bash and sh wordings; 127 is the shell's own code for it).
@@ -63,7 +63,137 @@ export type RowActs = {
   start: (alias: string, folder: string) => void;
   /** `machine_set`; false when the core refused it (the page's error line says why). */
   set: (alias: string, patch: { access?: Access; projects?: Record<string, string> }) => Promise<boolean>;
+  /** `machine_meta_set` for a paired alias; editable even while the machine is offline. */
+  setMeta: (alias: string, patch: { role_note?: string | null; max_workers?: number | null }) => Promise<boolean>;
 };
+
+export function WorkerSummary({ t, active = 0, cap }: { t: T; active?: number; cap?: number | null }) {
+  if (!cap && active === 0) return null;
+  return (
+    <span className="machine-workers" data-machine-workers="">
+      {cap ? t('machines.workersCap', { active, cap }) : t('machines.workersActive', { active })}
+    </span>
+  );
+}
+
+/** Role note (<=80 chars) and max concurrent workers (1..64 or blank for unlimited) editor, shared by This Mac and paired rows. */
+export function MachineMetaEditor({
+  t,
+  idPrefix,
+  roleNote,
+  maxWorkers,
+  busy,
+  onSave,
+}: {
+  t: T;
+  idPrefix: string;
+  roleNote?: string | null;
+  maxWorkers?: number | null;
+  busy: boolean;
+  onSave: (patch: { role_note?: string | null; max_workers?: number | null }) => Promise<boolean>;
+}) {
+  const [roleDraft, setRoleDraft] = useState<string | null>(null);
+  const [roleErr, setRoleErr] = useState('');
+  const [capDraft, setCapDraft] = useState<string | null>(null);
+  const [capErr, setCapErr] = useState('');
+
+  const curRole = roleNote ?? '';
+  const curCap = maxWorkers != null ? String(maxWorkers) : '';
+
+  const commitRole = () => {
+    if (roleDraft === null) return;
+    const trimmed = roleDraft.trim();
+    if ([...trimmed].length > 80) {
+      setRoleErr(t('machines.roleNoteTooLong'));
+      return;
+    }
+    setRoleErr('');
+    setRoleDraft(null);
+    if (trimmed === curRole) return;
+    void onSave({ role_note: trimmed ? trimmed : null });
+  };
+
+  const commitCap = () => {
+    if (capDraft === null) return;
+    const trimmed = capDraft.trim();
+    if (!trimmed) {
+      setCapErr('');
+      setCapDraft(null);
+      if (maxWorkers != null) void onSave({ max_workers: null });
+      return;
+    }
+    const n = Number(trimmed);
+    if (!Number.isInteger(n) || n < 1 || n > 64) {
+      setCapErr(t('machines.maxWorkersInvalid'));
+      return;
+    }
+    setCapErr('');
+    setCapDraft(null);
+    if (n !== maxWorkers) void onSave({ max_workers: n });
+  };
+
+  return (
+    <div className="machine-meta-edit" data-machine-meta={idPrefix}>
+      <label className="machine-meta-field">
+        <span className="machine-meta-label">{t('machines.roleNote')}</span>
+        <input
+          {...PLAIN}
+          className="sinp"
+          data-role-note={idPrefix}
+          aria-label={t('machines.roleNote')}
+          aria-invalid={!!roleErr}
+          placeholder={t('machines.roleNotePlaceholder')}
+          disabled={busy}
+          value={roleDraft ?? curRole}
+          onChange={(e) => {
+            setRoleDraft(e.target.value);
+            if (roleErr && [...e.target.value.trim()].length <= 80) setRoleErr('');
+          }}
+          onBlur={commitRole}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              commitRole();
+            }
+          }}
+        />
+      </label>
+      <label className="machine-meta-field machine-meta-cap">
+        <span className="machine-meta-label">{t('machines.maxWorkers')}</span>
+        <input
+          {...PLAIN}
+          type="number"
+          min={1}
+          max={64}
+          step={1}
+          className="sinp mono"
+          data-max-workers={idPrefix}
+          aria-label={t('machines.maxWorkers')}
+          aria-invalid={!!capErr}
+          placeholder={t('machines.maxWorkersUnlimited')}
+          disabled={busy}
+          value={capDraft ?? curCap}
+          onChange={(e) => {
+            setCapDraft(e.target.value);
+            setCapErr('');
+          }}
+          onBlur={commitCap}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              commitCap();
+            }
+          }}
+        />
+      </label>
+      {(roleErr || capErr) && (
+        <span className="machine-meta-err" role="alert">
+          {roleErr || capErr}
+        </span>
+      )}
+    </div>
+  );
+}
 /** Ticket 336: one line per machine after T3 Code's EnvironmentRow (idea only); its details open under it. */
 export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, projects, setFailed, acts }: { m: Machine; t: T; busy: boolean; isOpen: boolean; toggle: () => void; old: boolean; offer?: Alias; projects: string[]; setFailed?: { retry: () => void }; acts: RowActs }) {
   const [shown, setShown] = useState(false); // Diagnostics
@@ -94,8 +224,8 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, projects, s
       {/* Ticket 378 (owner 11-09): one line, the Accounts row's columns (accounts.css .prv-row.prv-hd). */}
       <StrokeIcon name="server" />
       <span className="prv-nm"><span className="prv-name" title={m.machine}>{m.machine}</span></span>
-      <span className="prv-meta machine-line"><span className="machine-mono">{`ssh ${m.machine}`}</span>{target(m) !== m.machine && <span className="machine-mono">{` · ${target(m)}`}</span>}{` · ${t('machines.nunchiro')} ${remoteText(c, t, unknown)}`}</span>
-      <span className="prv-chips"><AccessPill t={t} access={access} /><span className="machine-count">{t('machinesAccess.foldersCount', { n: bound.length })}</span>{state === 'up' && c?.latency_ms !== undefined && <span className="machine-lat">{t('machines.v25.ms', { ms: c.latency_ms })}</span>}<Chip word={words} tone={old ? 'warn' : TONE[state]} /></span>
+      <span className="prv-meta machine-line">{m.role_note ? <><span className="machine-role">{m.role_note}</span>{' · '}</> : null}<span className="machine-mono">{`ssh ${m.machine}`}</span>{target(m) !== m.machine && <span className="machine-mono">{` · ${target(m)}`}</span>}{` · ${t('machines.nunchiro')} ${remoteText(c, t, unknown)}`}</span>
+      <span className="prv-chips"><WorkerSummary t={t} active={m.active_workers} cap={m.max_workers} /><AccessPill t={t} access={access} /><span className="machine-count">{t('machinesAccess.foldersCount', { n: bound.length })}</span>{state === 'up' && c?.latency_ms !== undefined && <span className="machine-lat">{t('machines.v25.ms', { ms: c.latency_ms })}</span>}<Chip word={words} tone={old ? 'warn' : TONE[state]} /></span>
       <span />
       <span className="sctl"><Icon name={isOpen ? 'chevron-down' : 'chevron-right'} size={14} /></span>
     </button>
@@ -118,6 +248,7 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, projects, s
         <button type="submit" className="machine-btn">{t('machines.newGo')}</button>
         {folderBad && <span role="alert">{t('machines.newFolderBad', { alias: m.machine })}</span>}
       </form>}
+      <MachineMetaEditor t={t} idPrefix={m.machine} roleNote={m.role_note} maxWorkers={m.max_workers} busy={busy} onSave={(patch) => acts.setMeta(m.machine, patch)} />
       <div className="machine-access-row"><Seg name={`access-${m.machine}`} label={t('machinesAccess.accessOf', { alias: m.machine })} value={asking ? 'full-access' : access} onChange={pick} options={ACCESS.map((a): [Access, string] => [a, t(`machinesAccess.level.${a}`)])} /></div>
       {asking && <div className="machine-confirm" role="group" aria-label={t('machinesAccess.level.full-access')}><p>{t('machinesAccess.fullAsk')}</p><button className="machine-btn danger" disabled={busy} onClick={() => { setAsking(false); void acts.set(m.machine, { access: 'full-access' }); }}>{t('machinesAccess.fullYes')}</button> <button className="machine-btn" onClick={() => setAsking(false)}>{t('machines.cancel')}</button></div>}
       <MachineFolders t={t} alias={m.machine} projects={projects} value={m.projects ?? {}} busy={busy} onSave={(projects) => acts.set(m.machine, { projects })} />

@@ -753,7 +753,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | OutboxStage { .. } // ticket 1002
         | OutboxSpend { .. }
         | SessionTidy { .. } => false, // ticket 1113: local lead CLI only
-        FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } | GitCommit { .. } | CommitDraft { .. } | MachineSet { .. } | MachineMetaSet { .. } | MachineList | MachineStart { .. } | Admit { .. } => false, // the app's window only; machine_start: this core's
+        FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } | GitCommit { .. } | CommitDraft { .. } | MachineSet { .. } | MachineMetaSet { .. } | MachineList | MachineStart { .. } | Admit { .. } | MachineSettings { .. } => false, // the app's window only; machine_start: this core's
     }
 }
 

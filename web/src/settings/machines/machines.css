@@ -433,3 +433,47 @@ p.machine-probe {
   gap: 8px;
   align-items: center;
 }
+
+/* SET-2 PR 2C: Role note, worker cap editor, and active-worker load pill (pure design tokens). */
+.machine-role {
+  color: var(--text);
+  font-weight: 500;
+}
+.machine-workers {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-pill);
+  background: var(--tint-1);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.machine-meta-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-10);
+  margin: var(--sp-8) 0 var(--sp-10);
+}
+.machine-meta-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.machine-meta-field.machine-meta-cap {
+  flex: 0 1 140px;
+}
+.machine-meta-label {
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.machine-meta-err {
+  width: 100%;
+  font-size: var(--fs-12);
+  color: var(--error);
+}

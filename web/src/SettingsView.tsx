@@ -30,7 +30,7 @@ import { ONBOARDING_MARKS } from './settings/onboarding/state';
 import { useOnboardingProgress } from './settings/onboarding/progress';
 import { NavIcon } from './settings/shell/NavIcon';
 import { ActionsSlot, SummarySlot } from './settings/shell/PageActions';
-import { isScopedPage, ScopeProvider, useScopeState } from './settings/shell/scope';
+import { isMachineScopedPage, isScopedPage, ScopeProvider, useScopeState } from './settings/shell/scope';
 import { ScopeBar } from './settings/shell/ScopeBar';
 import { Icon } from './icons/Icon';
 import { Sec } from './settings/shell/Row';
@@ -42,7 +42,7 @@ interface Props {
   commands: Command[];
   update: (patch: Partial<Settings>) => void;
   /** v1a-57: a setting to focus, from the palette; `n` repeats the same one. */
-  focus?: { key: string; n: number; at?: string } | null;
+  focus?: { key: string; n: number; at?: string; machine?: string } | null;
   /** V2-4b: an agent whose card to open on the Providers page (a problem card's "Fix command", the picker); `n` repeats it. */
   agent?: { name: string; n: number } | null;
   toast?: (text: string) => void;
@@ -171,7 +171,8 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, []);
-  const scope = useScopeState(projects, t);
+  const initialMachine = focus && focus.n > linked.focus && focus.machine ? focus.machine : '';
+  const scope = useScopeState(projects, t, core, initialMachine);
   const onboarding = useOnboardingProgress({ core, settings, hasProject, projects, sessions: sessions ?? [] });
   useEffect(() => {
     if (!focus || focus.n <= linked.focus) return;
@@ -180,8 +181,9 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
     if (Object.hasOwn(ANCHOR_REDIRECT, anchorKey)) {
       update({ settingsPage: ANCHOR_REDIRECT[anchorKey]! });
     }
+    if (focus.machine !== undefined) scope.setMachine(focus.machine);
     setWant(focus);
-  }, [focus, page, update]);
+  }, [focus, page, update, scope.setMachine]);
   useEffect(() => void (agent && (linked.agent = Math.max(linked.agent, agent.n))), [agent]);
   useEffect(() => {
     if (!want) return;
@@ -212,7 +214,7 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
       }
     }
     setUnlisted(foundFields);
-  }, [q, page, scope.project]);
+  }, [q, page, scope.project, scope.machine, scope.readEpoch]);
   const fields = [...FIELDS, ...unlisted];
   // Ticket 991 C14: a result reads as its row's own title; the field's longer name stays a search word.
   const labelOf = (f: Field) => f.label ?? resultLabel(t, f.key);
@@ -240,8 +242,11 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   const shown: SettingsPage = hitPages.includes(page) ? page : (groups[0]?.pages[0] ?? page);
   const shownGroup = groupOf(shown, onboarding.placementDone);
   const breadGroup = shownGroup === 'general' ? t('settings.region') : t(`settings.group.${shownGroup}` as Key);
-  const scoped = !none && isScopedPage(shown);
-  const slotKey = `${shown}:${scoped ? scope.project : ''}`;
+  const hasMachines = scope.machines.length > 0 || !!scope.machine;
+  const scoped = !none && isScopedPage(shown, hasMachines);
+  const machineScoped = !none && isMachineScopedPage(shown) && !!scope.machine;
+  const activeCore = machineScoped && scope.scopedCore ? scope.scopedCore : core;
+  const slotKey = `${shown}:${machineScoped ? scope.machine : ''}:${machineScoped ? scope.readEpoch : 0}`;
   useEffect(() => {
     document.getElementById(`snav-${shown}`)?.scrollIntoView?.({ block: 'nearest' });
   }, [shown]);
@@ -359,7 +364,7 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   };
   const bindings = merge(settings.bindings);
   const searchKey = bindings['settings.search']?.[0];
-  const ctx: PageContext = { core, t, settings, commands, update, focus: want, agent, toast, reveal: (p, at) => open(p, at, at), hasProject, project, projects, closeSettings: onClose, sessions, current };
+  const ctx: PageContext = { core: activeCore, t, settings, commands, update, focus: want, agent, toast, reveal: (p, at) => open(p, at, at), hasProject, project, projects, closeSettings: onClose, sessions, current };
   // `/` jumps to search while no field takes typing; Esc keeps its old work (clears search, else closes).
   const onRootKey = (e: KeyboardEvent<HTMLElement>) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return;
@@ -465,7 +470,7 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
             </button>
           </header>
           <div className="spage" ref={scroller}>
-            {scoped && <ScopeBar t={t} />}
+            {scoped && <ScopeBar t={t} page={shown} />}
             {!none && (
               <header className="phd">
                 <h1 ref={title} tabIndex={-1}>
@@ -484,10 +489,10 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
                   </button>
                 </section>
               )}
-              <CoreFeatureClient.Provider value={core}>
+              <CoreFeatureClient.Provider value={activeCore}>
                 <ActionsSlot.Provider value={actsSlot}>
                   <SummarySlot.Provider value={sumSlot}>
-                    <Fragment key={shown}>
+                    <Fragment key={slotKey}>
                       {(BUILTIN_VIEWS[shown] ?? registeredPage(shown)?.render)?.(ctx)}
                       {sectionsOf(shown).map((sec) => (
                         <Fragment key={sec.id}>{sec.render(ctx)}</Fragment>

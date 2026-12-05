@@ -13,6 +13,27 @@ export function parseRefusalCode(message: string): RefusalCode | null {
   return null;
 }
 
+export interface LocalMachineInfo {
+  label: string;
+  role_note?: string | null;
+  max_workers?: number | null;
+  active_workers?: number;
+}
+
+export class ScopedClientError extends Error {
+  constructor(message = 'not available on a remote machine') {
+    super(message);
+    this.name = 'ScopedClientError';
+  }
+}
+
+export class ScopeCancelledError extends Error {
+  constructor(message = 'machine scope changed') {
+    super(message);
+    this.name = 'ScopeCancelledError';
+  }
+}
+
 export class CoreRefusal extends Error {
   readonly code: RefusalCode | null;
   constructor(message: string) {
@@ -486,6 +507,16 @@ export type MemoryWaitNote = { n: number; agent: string; outcome: 'started' | 'd
 export type MemoryWait = { entries: MemoryWaitEntry[]; notes: MemoryWaitNote[] };
 
 export class CoreClient {
+  private requestOverride?: (request: { op: string; [k: string]: unknown }, signal?: AbortSignal) => Promise<unknown>;
+  private scopedOnly = false;
+
+  /** SET-2: construct a request-only client with an isolated `listing` cache that blocks direct socket methods. */
+  static forRequests(send: (request: { op: string; [k: string]: unknown }, signal?: AbortSignal) => Promise<unknown>): CoreClient {
+    const client = new CoreClient({ port: 0, token: '' });
+    client.requestOverride = send;
+    client.scopedOnly = true;
+    return client;
+  }
   /** V2-8c: the window's own client (set by App.tsx), for views it does not pass one to: the PR chip. */
   static main: CoreClient | null = null;
   private ws: WebSocket | null = null;
@@ -562,6 +593,7 @@ export class CoreClient {
   /** Opens the link while the window draws for the first time, so the core's first snapshot is on its way in parallel;
    *  `connect` takes it over and handles what it got meanwhile, in order. A link that closed meanwhile is dropped. */
   preconnect() {
+    if (this.scopedOnly) throw new ScopedClientError();
     if (this.ws || this.early) return;
     const early = { ws: this.socket(), open: false, held: [] as MessageEvent[] };
     early.ws.onopen = () => void (early.open = true);
@@ -571,6 +603,7 @@ export class CoreClient {
   }
 
   connect() {
+    if (this.scopedOnly) throw new ScopedClientError();
     this.closing = false;
     const early = this.early;
     this.early = null;
@@ -687,6 +720,7 @@ export class CoreClient {
   }
 
   private send(frame: object): Promise<unknown> {
+    if (this.scopedOnly) return Promise.reject(new ScopedClientError());
     const id = this.next++;
     return new Promise((resolve, reject) => {
       const go = () => {
@@ -699,7 +733,9 @@ export class CoreClient {
     });
   }
 
-  request(request: { op: string; [k: string]: unknown }) {
+  request(request: { op: string; [k: string]: unknown }, signal?: AbortSignal) {
+    if (signal?.aborted) return Promise.reject(new ScopeCancelledError());
+    if (this.requestOverride) return this.requestOverride(request, signal);
     // Ticket 1193 (queue/notify.tsx ANSWERED_EVENT): the owner answered (a card, or keys into the session); its next question rings again.
     const answered = request.op === 'answer' ? request.item : request.op === 'send_text' || request.op === 'send_keys' ? request.id : null;
     if (answered) globalThis.dispatchEvent?.(new CustomEvent('nunchiro:answered', { detail: answered }));
@@ -708,6 +744,7 @@ export class CoreClient {
 
   /** V2.5-15: Settings > Browser access and the pairing sheet (window only; a browser is refused). */
   async browserAccess(op: BrowserOp): Promise<BrowserStatus> {
+    if (this.scopedOnly) throw new ScopedClientError();
     return ((await this.send({ browser: op })) as { status: BrowserStatus }).status;
   }
 
@@ -728,6 +765,7 @@ export class CoreClient {
 
   /** Streams a session's PTY bytes from byte 0 (scrollback replay), then live. */
   watch(session: string, f: Listener): () => void {
+    if (this.scopedOnly) throw new ScopedClientError();
     let set = this.outputs.get(session);
     if (!set) {
       set = new Set();

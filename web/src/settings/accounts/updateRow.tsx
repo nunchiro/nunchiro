@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { AcpRow, CoreClient, ToolUpdate } from '../../api';
 import { Chip, Ln, type T } from './providers';
 import { plainError, tipError } from '../../errors';
+import { useScope } from '../shell/scope';
 
 const ACTIVE_MS = 1_000;
 const IDLE_MS = 5_000; // the core answers from memory; an update started elsewhere shows within this
@@ -50,9 +51,13 @@ function subscribe(core: CoreClient, listener: () => void) {
   };
 }
 
+const EMPTY_UPDATES: ToolUpdate[] = [];
+const noopSubscribe = () => () => {};
+
 export function useUpdates(core: CoreClient) {
-  const listen = useCallback((l: () => void) => subscribe(core, l), [core]);
-  return useSyncExternalStore(listen, () => rows);
+  const { isRemote } = useScope();
+  const listen = useCallback((l: () => void) => (isRemote ? noopSubscribe() : subscribe(core, l)), [core, isRemote]);
+  return useSyncExternalStore(listen, () => (isRemote ? EMPTY_UPDATES : rows));
 }
 
 export function UpdateRow({ t, core, tool, path, onChanged }: { t: T; core: CoreClient; tool: string; path?: string | null; onChanged: () => Promise<unknown> }) {

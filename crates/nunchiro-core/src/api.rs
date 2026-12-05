@@ -628,6 +628,12 @@ pub enum Request {
         access: crate::machines::MachineAccess,
         start: Box<Request>,
     },
+    /// SET-2: owner-only remote settings read/write wrapper (fail-closed on older cores).
+    MachineSettings {
+        #[serde(default)]
+        machine: String,
+        inner: Box<Request>,
+    },
     /// SET-2: destination admission wrapper carrying the origin worker cap. Older cores fail closed on unknown variant.
     Admit {
         #[serde(default, skip_serializing_if = "Option::is_none")]

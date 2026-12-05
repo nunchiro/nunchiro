@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import type { CoreClient } from '../../api';
+import type { CoreClient, LocalMachineInfo } from '../../api';
+import { MACHINES_CHANGED_EVENT } from '../shell/scope';
 import '../accounts/accounts.css';
 import './machines.css';
 import { Icon } from '../../icons/Icon';
@@ -9,11 +10,14 @@ import { PageActions, PageSummary } from '../shell/PageActions';
 import { ErrorLine, rawError } from '../../errors';
 import { copyText } from '../../terminal/clipboard';
 import { askNew } from '../../NewSession';
-import { aliasFor, MachineRow, sshPlain, SshError, target, type Alias, type Access, type Channel, type Machine, type RowActs, type T } from './MachineRow';
+import { aliasFor, MachineMetaEditor, MachineRow, sshPlain, SshError, target, WorkerSummary, type Alias, type Access, type Channel, type Machine, type RowActs, type T } from './MachineRow';
 import { PairMachine, type MachineSet } from './PairMachine';
 
 export function MachinesPage({ core, t, toast, closeSettings, projects = [], reveal }: { core: CoreClient; t: T; toast?: (text: string) => void; closeSettings?: () => void; projects?: string[]; reveal?: (page: string, at: string) => void }) {
   const [rows, setRows] = useState<Machine[] | null>(null);
+  const [local, setLocal] = useState<LocalMachineInfo | null>(null);
+  const [localOpen, setLocalOpen] = useState(false);
+  const notifyScope = () => window.dispatchEvent(new CustomEvent(MACHINES_CHANGED_EVENT));
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -47,8 +51,9 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     if (!quiet) setError('');
     void core.request({ op: 'machine_details' }).then((raw) => {
       if (!alive.current) return;
-      const machines = (raw as { machines: Machine[] }).machines;
-      setRows(machines);
+      const reply = raw as { local?: LocalMachineInfo; machines: Machine[] };
+      setRows(reply.machines);
+      if (reply.local) setLocal(reply.local);
     }, (e: Error) => alive.current && !quiet && fail(e));
   };
   useEffect(() => {
@@ -68,6 +73,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     try {
       const r = await core.request({ op: 'machine_status', label: alias, retry }) as { machines: { machine: string; channel?: Channel; error?: string }[] };
       setRows((rows) => rows?.map((m) => m.machine === alias ? { ...m, channel: r.machines[0]?.channel ?? null, error: r.machines[0]?.error } : m) ?? null);
+      notifyScope();
       return r.machines[0];
     } catch (e) { fail(e as Error); }
     finally { setBusy(false); }
@@ -80,6 +86,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
       setExpanded((x) => x.filter((a) => a !== removing));
       setSetFailed(({ [removing!]: _, ...rest }) => rest);
       setRemoving(null);
+      notifyScope();
     } catch (e) { fail(e as Error); }
     finally { setBusy(false); }
   };
@@ -90,6 +97,20 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
       await core.request({ op: 'machine_set', alias, ...patch });
       setSetFailed(({ [alias]: _, ...rest }) => rest);
       await load(alias);
+      notifyScope();
+      return true;
+    } catch (e) { fail(e as Error); return false; }
+    finally { setBusy(false); }
+  };
+  const setMetaTarget = async (
+    target: { kind: 'this_mac' } | { kind: 'alias'; alias: string },
+    patch: { role_note?: string | null; max_workers?: number | null },
+  ) => {
+    setBusy(true); setError('');
+    try {
+      await core.request({ op: 'machine_meta_set', target, ...patch });
+      loadAll(true);
+      notifyScope();
       return true;
     } catch (e) { fail(e as Error); return false; }
     finally { setBusy(false); }
@@ -110,6 +131,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     // Ticket 980: a session on the machine: the folder is picked or typed in the row, the agent in the New session list that opens.
     start: (alias, folder) => { flushSync(() => closeSettings?.()); askNew(folder, undefined, alias); },
     set,
+    setMeta: (alias, patch) => setMetaTarget({ kind: 'alias', alias }, patch),
   };
   const isEmpty = rows?.length === 0 && !adding;
   return <section className="machines-page" aria-labelledby="h-machines">
@@ -122,13 +144,31 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     {/* Ticket 1043: the count line is the page's summary under its title. */}
     <PageSummary parts={[[t('summary.machines'), rows?.length], [t('summary.connected'), !!rows?.length && rows.filter((m) => m.channel?.state === 'up').length], [t('summary.unreachable'), !!rows?.length && rows.filter((m) => m.channel?.state === 'down' || m.channel?.state === 'version_mismatch').length]]} />
     {rows && <div className="scard">
-      {/* This Mac: its permission is per agent (Accounts & Models); a paired machine's access caps what this Mac starts there. */}
-      <div className="prv-row prv-hd machine-local" data-this-mac="">
-        <StrokeIcon name="server" />
-        <span className="prv-nm"><span className="prv-name">{t('machinesAccess.thisMac')}</span></span>
-        <span className="prv-meta machine-line">{t('machinesAccess.thisMacLine')}</span>
-        <span className="prv-chips"><button type="button" className="machine-btn" onClick={() => reveal?.('providers', '#h-accounts')}>{t('machinesAccess.thisMacOpen')}</button></span>
-      </div>
+      {/* This Mac: its permission is per agent (Accounts & Models); role note & worker cap live in machine-meta.v1.json. */}
+      <article className="machine-card" data-this-mac="">
+        <div className="prv-row prv-hd machine-local">
+          <StrokeIcon name="server" />
+          <span className="prv-nm"><span className="prv-name">{t('machinesAccess.thisMac')}</span></span>
+          <span className="prv-meta machine-line">{local?.role_note ? <><span className="machine-role">{local.role_note}</span>{' · '}</> : null}{t('machinesAccess.thisMacLine')}</span>
+          <span className="prv-chips">
+            <WorkerSummary t={t} active={local?.active_workers} cap={local?.max_workers} />
+            <button type="button" className="machine-btn" aria-expanded={localOpen} onClick={() => setLocalOpen((v) => !v)}>{t('machines.roleAndCap')}</button>
+            <button type="button" className="machine-btn" onClick={() => reveal?.('providers', '#h-accounts')}>{t('machinesAccess.thisMacOpen')}</button>
+          </span>
+        </div>
+        {localOpen && (
+          <div className="machine-detail machine-local-detail" id="machine-detail-this-mac">
+            <MachineMetaEditor
+              t={t}
+              idPrefix="this-mac"
+              roleNote={local?.role_note}
+              maxWorkers={local?.max_workers}
+              busy={busy}
+              onSave={(patch) => setMetaTarget({ kind: 'this_mac' }, patch)}
+            />
+          </div>
+        )}
+      </article>
       {isEmpty && (
         <div className="sempty-card empty">
           <StrokeIcon name="server" />
@@ -142,7 +182,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
       })}
     </div>}
     {(adding || editing) && <PairMachine key={`${editing ?? ''}|${prefill}|${focusUser}`} core={core} t={t} aliases={aliases} projects={projects} prefill={prefill} focusUser={focusUser} edit={rows?.find((m) => m.machine === editing)} onAdded={async (alias, host, d, failed) => {
-      if (!editing) { setAdding(false); toast?.(t('machines.added', { alias })); if (failed) setSetFailed((f) => ({ ...f, [alias]: failed })); await load(alias); await status(alias, false); return; }
+      if (!editing) { setAdding(false); toast?.(t('machines.added', { alias })); if (failed) setSetFailed((f) => ({ ...f, [alias]: failed })); await load(alias); await status(alias, false); notifyScope(); return; }
       // The channel reads the saved values when it next connects: a live one is left alone (its sessions stay), any other retries now.
       const channel = rows?.find((m) => m.machine === alias)?.channel;
       const up = channel?.state === 'up';

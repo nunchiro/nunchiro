@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { accountName, type CoreClient } from '../api';
 import type { Key } from '../i18n';
 import { RadioCards, Reset, Row, Sec, Switch } from '../settings/shell/Row';
+import { useScope } from '../settings/shell/scope';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 import './codex-resets.css';
 import { ErrorLine, rawError } from '../errors';
@@ -162,6 +163,24 @@ export function ResetLog({ t, log, problem }: { t: T; log: ResetEntry[]; problem
 
 /** The Accounts part: "Limits" (Show Codex resets) and the agents' policy with its four conditions. */
 export function CodexResetSettings({ t, core }: { t: T; core: CoreClient }) {
+  const { isRemote } = useScope();
+  if (isRemote) {
+    return (
+      <div id="s-codex-resets" className="cxr" data-remote-local-only="">
+        <Sec id="h-limits" title={t('usage.reset.limitsTitle')}>
+          <Row
+            label={t('usage.reset.show')}
+            desc={t('settings.scope.localOnlyNote')}
+            chip={<span className="sbar-local-tag">{t('settings.scope.thisMac')}</span>}
+          />
+        </Sec>
+      </div>
+    );
+  }
+  return <LocalCodexResetSettings t={t} core={core} />;
+}
+
+function LocalCodexResetSettings({ t, core }: { t: T; core: CoreClient }) {
   const [on, setOn, onError] = useResetsOn(core);
   const [mode, setMode] = useCoreFeature<Mode>('usage.codex_reset_agent', 'ask');
   const [weekly, setWeekly] = useCoreFeature('usage.codex_reset_weekly_only', true);

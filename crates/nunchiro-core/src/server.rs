@@ -600,6 +600,7 @@ pub(crate) fn remote_from_owner(
             | Request::ForgetMachine { .. }
             | Request::MachineSet { .. }
             | Request::MachineMetaSet { .. }
+            | Request::MachineSettings { .. }
             | Request::MachineList
             | Request::MachineDetails { .. }
             | Request::MachineAliases // v25f: reads this Mac's ~/.ssh
@@ -1099,6 +1100,18 @@ fn connection(
                 });
             }
             _ => {}
+        }
+        if let Request::MachineSettings { machine, inner } = env.request {
+            if !owner {
+                return Err("operation not granted".into());
+            }
+            if machine.is_empty() {
+                env.request = crate::machines::settings::unwrap_destination(home, owner, *inner)?;
+            } else {
+                return crate::machines::settings::dispatch(
+                    sessions, home, owner, machine, *inner, stopping,
+                );
+            }
         }
         match env.request {
             Request::Remote { machine, request } if owner => {

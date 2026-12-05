@@ -1655,6 +1655,7 @@ pub(crate) fn check_request(
         }
         Request::Start { session, .. } if nested => check_start(home, asker, session)?,
         Request::Admit { start, .. }
+        | Request::MachineSettings { inner: start, .. }
         | Request::MachineStart { start, .. }
         | Request::StartAnyway { start }
             if nested =>

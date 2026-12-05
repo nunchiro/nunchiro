@@ -11834,6 +11834,28 @@
           "x-stability": "window"
         },
         {
+          "description": "SET-2: owner-only remote settings read/write wrapper (fail-closed on older cores).",
+          "properties": {
+            "inner": {
+              "$ref": "#/$defs/Request"
+            },
+            "machine": {
+              "default": "",
+              "type": "string"
+            },
+            "op": {
+              "const": "machine_settings",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "inner"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "SET-2: destination admission wrapper carrying the origin worker cap. Older cores fail closed on unknown variant.",
           "properties": {
             "cap": {

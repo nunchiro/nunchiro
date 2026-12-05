@@ -39,6 +39,23 @@ declare module '../index' {
     'settings.scope.ownValue.one': true;
     'settings.scope.ownValue.other': true;
     'settings.team.workersBots': true; // ticket 608: the Onboarding page, from the palette
+    'settings.scope.machine': true;
+    'settings.scope.thisMac': true;
+    'settings.scope.on': true;
+    'settings.scope.machineAnnounced': true;
+    'settings.scope.running': true;
+    'settings.scope.mismatchReadOnly': true;
+    'settings.scope.readOnlyShort': true;
+    'settings.scope.offline': true;
+    'settings.scope.offlineShort': true;
+    'settings.scope.removed': true;
+    'settings.scope.backToThisMac': true;
+    'settings.scope.uncertain': true;
+    'settings.scope.readAgain': true;
+    'settings.scope.localOnlyNote': true;
+    'settings.scope.errReadOnly': true;
+    'settings.scope.errUncertain': true;
+    'settings.scope.errLocalOnly': true;
   }
 }
 
@@ -85,6 +102,23 @@ export const en = {
   'settings.scope.ownValue.one': '{n} project uses its own value',
   'settings.scope.ownValue.other': '{n} projects use their own value',
   'settings.team.workersBots': 'Workers & Bots',
+  'settings.scope.machine': 'Machine',
+  'settings.scope.thisMac': 'This Mac',
+  'settings.scope.on': 'on',
+  'settings.scope.machineAnnounced': 'Showing settings on {machine}.',
+  'settings.scope.running': 'Running',
+  'settings.scope.mismatchReadOnly': 'Version mismatch · read-only',
+  'settings.scope.readOnlyShort': 'read-only',
+  'settings.scope.offline': 'Offline',
+  'settings.scope.offlineShort': 'offline',
+  'settings.scope.removed': 'Environment removed',
+  'settings.scope.backToThisMac': 'Back to This Mac',
+  'settings.scope.uncertain': 'Could not confirm the change.',
+  'settings.scope.readAgain': 'Read again',
+  'settings.scope.localOnlyNote': 'Managed on this Mac only.',
+  'settings.scope.errReadOnly': 'Remote settings are read-only while versions do not match.',
+  'settings.scope.errUncertain': 'Could not confirm the previous change. Read again first.',
+  'settings.scope.errLocalOnly': 'Not available on a remote machine.',
 };
 export const ko = {
   'field.chatWidth': '채팅 너비',
@@ -131,6 +165,23 @@ export const ko = {
   'settings.scope.ownValue.one': '프로젝트 {n}개가 자체 값을 사용합니다',
   'settings.scope.ownValue.other': '프로젝트 {n}개가 자체 값을 사용합니다',
   'settings.team.workersBots': '워커와 봇',
+  'settings.scope.machine': '머신',
+  'settings.scope.thisMac': '이 Mac',
+  'settings.scope.on': '대상:',
+  'settings.scope.machineAnnounced': '{machine}의 설정을 표시합니다.',
+  'settings.scope.running': '읽는 중',
+  'settings.scope.mismatchReadOnly': '버전 불일치 · 읽기 전용',
+  'settings.scope.readOnlyShort': '읽기 전용',
+  'settings.scope.offline': '오프라인',
+  'settings.scope.offlineShort': '오프라인',
+  'settings.scope.removed': '환경이 제거됨',
+  'settings.scope.backToThisMac': '이 Mac으로 돌아가기',
+  'settings.scope.uncertain': '변경을 확인하지 못했습니다.',
+  'settings.scope.readAgain': '다시 읽기',
+  'settings.scope.localOnlyNote': '이 Mac에서만 관리됩니다.',
+  'settings.scope.errReadOnly': '버전이 일치하지 않아 원격 설정은 읽기 전용입니다.',
+  'settings.scope.errUncertain': '이전 변경을 확인하지 못했습니다. 먼저 다시 읽어 주세요.',
+  'settings.scope.errLocalOnly': '원격 기기에서는 사용할 수 없습니다.',
 };
 export const ja = {
   'field.chatWidth': 'チャットの幅',
@@ -177,6 +228,23 @@ export const ja = {
   'settings.scope.ownValue.one': '{n} 件のプロジェクトが独自の値を使用しています',
   'settings.scope.ownValue.other': '{n} 件のプロジェクトが独自の値を使用しています',
   'settings.team.workersBots': 'ワーカーとボット',
+  'settings.scope.machine': 'マシン',
+  'settings.scope.thisMac': 'この Mac',
+  'settings.scope.on': '対象:',
+  'settings.scope.machineAnnounced': '{machine} の設定を表示しています。',
+  'settings.scope.running': '読み込み中',
+  'settings.scope.mismatchReadOnly': 'バージョン不一致 · 読み取り専用',
+  'settings.scope.readOnlyShort': '読み取り専用',
+  'settings.scope.offline': 'オフライン',
+  'settings.scope.offlineShort': 'オフライン',
+  'settings.scope.removed': '環境が削除されました',
+  'settings.scope.backToThisMac': 'この Mac に戻る',
+  'settings.scope.uncertain': '変更を確認できませんでした。',
+  'settings.scope.readAgain': '再読み込み',
+  'settings.scope.localOnlyNote': 'この Mac でのみ管理されます。',
+  'settings.scope.errReadOnly': 'バージョンが一致しないため、リモート設定は読み取り専用です。',
+  'settings.scope.errUncertain': '前回の変更を確認できませんでした。先に再読み込みしてください。',
+  'settings.scope.errLocalOnly': 'リモートマシンでは利用できません。',
 };
 export const zhHans = {
   'field.chatWidth': '聊天宽度',
@@ -223,6 +291,23 @@ export const zhHans = {
   'settings.scope.ownValue.one': '{n} 个项目使用各自的值',
   'settings.scope.ownValue.other': '{n} 个项目使用各自的值',
   'settings.team.workersBots': '工作会话与机器人',
+  'settings.scope.machine': '设备',
+  'settings.scope.thisMac': '此 Mac',
+  'settings.scope.on': '于',
+  'settings.scope.machineAnnounced': '正在显示 {machine} 的设置。',
+  'settings.scope.running': '读取中',
+  'settings.scope.mismatchReadOnly': '版本不匹配 · 只读',
+  'settings.scope.readOnlyShort': '只读',
+  'settings.scope.offline': '离线',
+  'settings.scope.offlineShort': '离线',
+  'settings.scope.removed': '环境已移除',
+  'settings.scope.backToThisMac': '返回此 Mac',
+  'settings.scope.uncertain': '无法确认更改。',
+  'settings.scope.readAgain': '重新读取',
+  'settings.scope.localOnlyNote': '仅在此 Mac 上管理。',
+  'settings.scope.errReadOnly': '版本不匹配时，远程设置为只读。',
+  'settings.scope.errUncertain': '无法确认上一次更改。请先重新读取。',
+  'settings.scope.errLocalOnly': '远程机器上不可用。',
 };
 export const zhHant = {
   'field.chatWidth': '聊天寬度',
@@ -269,6 +354,23 @@ export const zhHant = {
   'settings.scope.ownValue.one': '{n} 個專案使用各自的值',
   'settings.scope.ownValue.other': '{n} 個專案使用各自的值',
   'settings.team.workersBots': '工作階段與機器人',
+  'settings.scope.machine': '裝置',
+  'settings.scope.thisMac': '此 Mac',
+  'settings.scope.on': '於',
+  'settings.scope.machineAnnounced': '正在顯示 {machine} 的設定。',
+  'settings.scope.running': '讀取中',
+  'settings.scope.mismatchReadOnly': '版本不符 · 唯讀',
+  'settings.scope.readOnlyShort': '唯讀',
+  'settings.scope.offline': '離線',
+  'settings.scope.offlineShort': '離線',
+  'settings.scope.removed': '環境已移除',
+  'settings.scope.backToThisMac': '返回此 Mac',
+  'settings.scope.uncertain': '無法確認變更。',
+  'settings.scope.readAgain': '重新讀取',
+  'settings.scope.localOnlyNote': '僅在此 Mac 上管理。',
+  'settings.scope.errReadOnly': '版本不符時，遠端設定為唯讀。',
+  'settings.scope.errUncertain': '無法確認上次變更。請先重新讀取。',
+  'settings.scope.errLocalOnly': '遠端機器上無法使用。',
 };
 export const es = {
   'field.chatWidth': 'Ancho del chat',
@@ -315,6 +417,23 @@ export const es = {
   'settings.scope.ownValue.one': '{n} proyecto usa su propio valor',
   'settings.scope.ownValue.other': '{n} proyectos usan su propio valor',
   'settings.team.workersBots': 'Trabajadores y Bots',
+  'settings.scope.machine': 'Equipo',
+  'settings.scope.thisMac': 'Este Mac',
+  'settings.scope.on': 'en',
+  'settings.scope.machineAnnounced': 'Mostrando ajustes de {machine}.',
+  'settings.scope.running': 'Leyendo',
+  'settings.scope.mismatchReadOnly': 'Versión distinta · solo lectura',
+  'settings.scope.readOnlyShort': 'solo lectura',
+  'settings.scope.offline': 'Sin conexión',
+  'settings.scope.offlineShort': 'sin conexión',
+  'settings.scope.removed': 'Entorno eliminado',
+  'settings.scope.backToThisMac': 'Volver a Este Mac',
+  'settings.scope.uncertain': 'No se pudo confirmar el cambio.',
+  'settings.scope.readAgain': 'Leer de nuevo',
+  'settings.scope.localOnlyNote': 'Se administra solo en este Mac.',
+  'settings.scope.errReadOnly': 'Los ajustes remotos son de solo lectura mientras las versiones no coincidan.',
+  'settings.scope.errUncertain': 'No se pudo confirmar el cambio anterior. Lee de nuevo primero.',
+  'settings.scope.errLocalOnly': 'No disponible en una máquina remota.',
 };
 export const fr = {
   'field.chatWidth': "Largeur de la conversation",
@@ -361,6 +480,23 @@ export const fr = {
   'settings.scope.ownValue.one': '{n} projet utilise sa propre valeur',
   'settings.scope.ownValue.other': '{n} projets utilisent leur propre valeur',
   'settings.team.workersBots': 'Exécutants et Bots',
+  'settings.scope.machine': 'Machine',
+  'settings.scope.thisMac': 'Ce Mac',
+  'settings.scope.on': 'sur',
+  'settings.scope.machineAnnounced': 'Affichage des réglages sur {machine}.',
+  'settings.scope.running': 'Lecture',
+  'settings.scope.mismatchReadOnly': 'Version différente · lecture seule',
+  'settings.scope.readOnlyShort': 'lecture seule',
+  'settings.scope.offline': 'Hors ligne',
+  'settings.scope.offlineShort': 'hors ligne',
+  'settings.scope.removed': 'Environnement supprimé',
+  'settings.scope.backToThisMac': 'Revenir à Ce Mac',
+  'settings.scope.uncertain': 'Impossible de confirmer la modification.',
+  'settings.scope.readAgain': 'Relire',
+  'settings.scope.localOnlyNote': 'Géré uniquement sur ce Mac.',
+  'settings.scope.errReadOnly': 'Les réglages distants sont en lecture seule tant que les versions diffèrent.',
+  'settings.scope.errUncertain': 'Impossible de confirmer la modification précédente. Relisez d’abord.',
+  'settings.scope.errLocalOnly': 'Indisponible sur une machine distante.',
 };
 export const pt = {
   'field.chatWidth': "Largura da conversa",
@@ -407,6 +543,23 @@ export const pt = {
   'settings.scope.ownValue.one': '{n} projeto usa valor próprio',
   'settings.scope.ownValue.other': '{n} projetos usam valor próprio',
   'settings.team.workersBots': 'Trabalhadores e Bots',
+  'settings.scope.machine': 'Máquina',
+  'settings.scope.thisMac': 'Este Mac',
+  'settings.scope.on': 'em',
+  'settings.scope.machineAnnounced': 'Mostrando configurações em {machine}.',
+  'settings.scope.running': 'Lendo',
+  'settings.scope.mismatchReadOnly': 'Versão diferente · somente leitura',
+  'settings.scope.readOnlyShort': 'somente leitura',
+  'settings.scope.offline': 'Offline',
+  'settings.scope.offlineShort': 'offline',
+  'settings.scope.removed': 'Ambiente removido',
+  'settings.scope.backToThisMac': 'Voltar para Este Mac',
+  'settings.scope.uncertain': 'Não foi possível confirmar a alteração.',
+  'settings.scope.readAgain': 'Ler novamente',
+  'settings.scope.localOnlyNote': 'Gerenciado apenas neste Mac.',
+  'settings.scope.errReadOnly': 'As configurações remotas são somente leitura enquanto as versões não coincidirem.',
+  'settings.scope.errUncertain': 'Não foi possível confirmar a alteração anterior. Leia novamente primeiro.',
+  'settings.scope.errLocalOnly': 'Indisponível em uma máquina remota.',
 };
 
 // V2.5-31 (needs 145): Settings > Orchestration. Functions, so the exports above can spread them before this line runs.

@@ -16,6 +16,7 @@ import { baseName, reveal } from '../files/open';
 import type { Key, T } from '../i18n';
 import { registerSettingsPage, type PageContext } from './registry';
 import { Reset, Row, Sec, SecReset, Switch, tilde, Why } from '../settings/shell/Row';
+import { useScope } from '../settings/shell/scope';
 import { PageSummary } from '../settings/shell/PageActions';
 import { Icon } from '../icons/Icon';
 import { ErrorLine, rawError } from '../errors';
@@ -93,6 +94,7 @@ const holds = (t: T, i: ExtItem) =>
  *  three switches only (NunchiroSwitches). `skills` is the caller's `extensions.enabled` pair, so the page's custom rows
  *  never write back a stale copy of it. Each switch shows at once and rolls back with the error line when the core refuses. */
 function NunchiroBase({ core, t, full, skills, shipped, view, panel, hookView, hookPanel, more }: { core: CoreClient; t: T; full?: boolean; skills: [string[], (v: string[]) => unknown, string?]; shipped?: ExtItem; view?: ReactNode; panel?: ReactNode; hookView?: ReactNode; hookPanel?: ReactNode; more?: { on: number; all: number; mcp: number } }) {
+  const { isRemote, machineReadOnly } = useScope();
   const [values, setValues] = useState<Base | null>(null);
   const [error, setError] = useState('');
   const [orchOpen, setOrchOpen] = useState(false);
@@ -145,7 +147,7 @@ function NunchiroBase({ core, t, full, skills, shipped, view, panel, hookView, h
       label={full ? undefined : t('settings.extensions.base')}
       className="ext-base"
       action={
-        full && values ? (
+        full && values && !isRemote && !machineReadOnly ? (
           <SecReset
             t={t}
             section={t('settings.extensions.base')}
@@ -177,12 +179,12 @@ function NunchiroBase({ core, t, full, skills, shipped, view, panel, hookView, h
               </>
             )
           }
-          reset={back(t('settings.row.hooks'), values.disable_hook_injection, () => void apply({ disable_hook_injection: false }))}
+          reset={!machineReadOnly && back(t('settings.row.hooks'), values.disable_hook_injection, () => void apply({ disable_hook_injection: false }))}
           desc={full ? `${t('settings.row.hooksDesc')} ${t('extView.hooksCodex')}` : t('settings.row.hooksDesc')}
           control={
             <>
               {hookView}
-              <Switch setting="hooks" label={t('settings.row.hooks')} checked={!values.disable_hook_injection} onChange={(v) => void apply({ disable_hook_injection: !v })} />
+              <Switch setting="hooks" label={t('settings.row.hooks')} checked={!values.disable_hook_injection} disabled={machineReadOnly} onChange={(v) => void apply({ disable_hook_injection: !v })} />
             </>
           }
         />
@@ -205,10 +207,10 @@ function NunchiroBase({ core, t, full, skills, shipped, view, panel, hookView, h
         control={
           <>
             {view}
-            <Switch label={skill} checked={skillOn} onChange={setSkill} />
+            <Switch label={skill} checked={skillOn} disabled={isRemote || machineReadOnly} onChange={setSkill} />
           </>
         }
-        reset={back(skill, !skillOn, () => setSkill(true))}
+        reset={!isRemote && !machineReadOnly && back(skill, !skillOn, () => setSkill(true))}
       />
       {panel}
       {values && (
@@ -224,7 +226,7 @@ function NunchiroBase({ core, t, full, skills, shipped, view, panel, hookView, h
               </>
             )
           }
-          reset={back(t('field.orchEnabled'), !values.orchestration.enabled, () => void apply({ orchestration: { enabled: true } }))}
+          reset={!machineReadOnly && back(t('field.orchEnabled'), !values.orchestration.enabled, () => void apply({ orchestration: { enabled: true } }))}
           desc={t('orch.enabledHint')}
           control={
             <>
@@ -233,7 +235,7 @@ function NunchiroBase({ core, t, full, skills, shipped, view, panel, hookView, h
                   {t(orchOpen ? 'extView.close' : 'extView.view')}
                 </button>
               )}
-              <Switch setting="orchEnabled" label={t('field.orchEnabled')} checked={values.orchestration.enabled} onChange={(v) => void apply({ orchestration: { enabled: v } })} />
+              <Switch setting="orchEnabled" label={t('field.orchEnabled')} checked={values.orchestration.enabled} disabled={machineReadOnly} onChange={(v) => void apply({ orchestration: { enabled: v } })} />
             </>
           }
         />
@@ -311,6 +313,7 @@ function TurnOnSheet({ t, item, error, onCancel, onConfirm }: { t: T; item: ExtI
 }
 
 function ExtensionsPage({ core, t, commands, closeSettings, current, focus, projects }: PageContext) {
+  const { isRemote, machineReadOnly } = useScope();
   const [list, setList] = useState<ExtList | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -368,18 +371,22 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
       <Row
         setting={`ext:${i.id}`}
         label={<span className="mono">{i.name}</span>}
-        chip={tag(t(KIND[i.kind]))}
+        chip={
+          <>
+            {tag(t(KIND[i.kind]))}
+          </>
+        }
         desc={i.description || t('extView.noDescription')}
         extra={<div className="sds ext-meta">{holds(t, i)}</div>}
         control={
           <>
             {viewButton(i, i.name)}
-            {i.source === 'custom' && (
+            {i.source === 'custom' && !isRemote && (
               <button type="button" className="btn" disabled={busy} aria-label={t('extView.removeOf', { name: i.name })} onClick={() => setRemoving(i.id)}>
                 {t('extView.remove')}
               </button>
             )}
-            <Switch label={i.name} checked={enabled.includes(i.id)} onChange={(on) => toggle(i, on)} />
+            <Switch label={i.name} checked={enabled.includes(i.id)} disabled={isRemote || machineReadOnly} onChange={(on) => toggle(i, on)} />
           </>
         }
       />
@@ -416,7 +423,7 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
         </>
       }
       control={
-        remove ? (
+        remove && !isRemote ? (
           <button className="btn" disabled={busy} onClick={() => void act({ op: 'extensions_mcp_remove', name: s.name })}>
             {t('settings.extensions.mcpRemove', { name: s.name })}
           </button>
@@ -612,7 +619,7 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
           >
             <div className="ext-paste">
               <input {...PLAIN} ref={commandField} aria-label={t('settings.extensions.mcpCommand')} placeholder={t('firstUse.mcp.paste')} className="mono" aria-invalid={!!commandProblem || noCommand} value={command} onChange={(e) => typeCommand(e.target.value)} />
-              <button className="btn" type="submit" aria-label={t('settings.extensions.mcpAdd')} disabled={busy || !!commandProblem} aria-busy={busy || undefined} aria-describedby={mcpProblem ? 'why-mcp' : undefined}>
+              <button className="btn" type="submit" aria-label={t('settings.extensions.mcpAdd')} disabled={busy || isRemote || !!commandProblem} aria-busy={busy || undefined} aria-describedby={mcpProblem ? 'why-mcp' : undefined}>
                 <Icon name="plus" size={14} />
                 {t('settings.row.add')}
               </button>
@@ -654,7 +661,7 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
             label={t('settings.extensions.library')}
             why={!openLibrary && <Why id="why-widget-library" reason={t('settingsWhy.noLibrary')} />}
             control={
-              <button className="btn" disabled={!openLibrary} aria-describedby={openLibrary ? undefined : 'why-widget-library'} aria-label={t('settings.extensions.openLibrary')} onClick={() => (closeSettings(), openLibrary?.run())}>
+              <button className="btn" disabled={!openLibrary || isRemote} aria-describedby={openLibrary ? undefined : 'why-widget-library'} aria-label={t('settings.extensions.openLibrary')} onClick={() => (closeSettings(), openLibrary?.run())}>
                 {t('settings.row.open')}
               </button>
             }

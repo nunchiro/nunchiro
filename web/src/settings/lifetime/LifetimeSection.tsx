@@ -11,6 +11,7 @@ import { ErrorLine, rawError } from '../../errors';
 import { useFeatureSetting } from '../useFeatureSetting';
 import { ASK_CLOSE_RUNNING } from '../../chrome/closeAsk';
 import { keyText } from '../../keys';
+import { useScope } from '../shell/scope';
 
 export interface LifetimeValues {
   lifetime: 'keep_running' | 'end_with_app';
@@ -27,17 +28,19 @@ const DEFAULT_LIFETIME: LifetimeValues['lifetime'] = 'keep_running';
 type T = (key: Key, args?: Record<string, string | number>) => string;
 
 export function LifetimeSection({ core, t, part }: { core: CoreClient; t: T; part: 'general' | 'history' }) {
+  const { isRemote, machineReadOnly } = useScope();
   const [values, setValues] = useState<LifetimeValues | null>(null);
   const [error, setError] = useState('');
   const [askClose, setAskClose] = useFeatureSetting(ASK_CLOSE_RUNNING);
   const apply = async (patch: Patch) => {
+    if (isRemote && patch.start_at_login !== undefined) return;
     setError('');
     const stored = values;
     // Shown at once; the core's reply (or a rollback to what it stored) replaces it.
     setValues((v) => v && { ...v, ...patch });
     try {
       // The login item first: if the plist cannot be written, the stored setting must not claim it is on.
-      if (patch.start_at_login !== undefined) await app('set_start_at_login', { on: patch.start_at_login });
+      if (!isRemote && patch.start_at_login !== undefined) await app('set_start_at_login', { on: patch.start_at_login });
       const reply = (await core.request({ op: 'quit_settings', patch })) as { settings: LifetimeValues };
       setValues(reply.settings);
     } catch (e) {
@@ -79,12 +82,13 @@ export function LifetimeSection({ core, t, part }: { core: CoreClient; t: T; par
         id="h-lifetime-when"
         label={t('settings.row.close')}
         desc={t('settings.row.closeDesc')}
-        reset={<Reset t={t} label={t('settings.row.close')} show={values.lifetime !== DEFAULT_LIFETIME} run={() => void apply({ lifetime: DEFAULT_LIFETIME })} />}
+        reset={!machineReadOnly && <Reset t={t} label={t('settings.row.close')} show={values.lifetime !== DEFAULT_LIFETIME} run={() => void apply({ lifetime: DEFAULT_LIFETIME })} />}
         extra={
           <RadioCards
             name="lifetime"
             labelledBy="h-lifetime-when"
             value={values.lifetime}
+            disabled={machineReadOnly}
             onChange={(v) => void apply({ lifetime: v })}
             options={[
               ['keep_running', t('settings.row.keepRunning'), t('settings.row.keepRunningDesc')],
@@ -93,9 +97,9 @@ export function LifetimeSection({ core, t, part }: { core: CoreClient; t: T; par
           />
         }
       />
-      <Row label={t('settings.row.startAtLogin')} desc={t('settings.row.startAtLoginDesc')} reset={<Reset t={t} label={t('settings.row.startAtLogin')} show={values.start_at_login} run={() => void apply({ start_at_login: false })} />} control={<Switch setting="startAtLogin" label={t('settings.row.startAtLogin')} checked={values.start_at_login} onChange={(v) => void apply({ start_at_login: v })} />} />
-      <Row label={t('lifetime.keepAwake')} desc={t('lifetime.keepAwakeHint')} reset={<Reset t={t} label={t('lifetime.keepAwake')} show={values.keep_awake} run={() => void apply({ keep_awake: false })} />} control={<Switch setting="keepAwake" label={t('lifetime.keepAwake')} checked={values.keep_awake} onChange={(v) => void apply({ keep_awake: v })} />} />
-      <Row label={t('closeAsk.row')} desc={t('closeAsk.rowDesc', { key: keyText('tab.close') })} reset={<Reset t={t} label={t('closeAsk.row')} show={askClose !== false} run={() => setAskClose(false)} />} control={<Switch setting="confirmCloseRunning" label={t('closeAsk.row')} checked={askClose} onChange={setAskClose} />} />
+      <Row label={t('settings.row.startAtLogin')} desc={t('settings.row.startAtLoginDesc')} chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined} reset={!isRemote && <Reset t={t} label={t('settings.row.startAtLogin')} show={values.start_at_login} run={() => void apply({ start_at_login: false })} />} control={<Switch setting="startAtLogin" label={t('settings.row.startAtLogin')} checked={values.start_at_login} disabled={isRemote || machineReadOnly} onChange={(v) => void apply({ start_at_login: v })} />} />
+      <Row label={t('lifetime.keepAwake')} desc={t('lifetime.keepAwakeHint')} reset={!machineReadOnly && <Reset t={t} label={t('lifetime.keepAwake')} show={values.keep_awake} run={() => void apply({ keep_awake: false })} />} control={<Switch setting="keepAwake" label={t('lifetime.keepAwake')} checked={values.keep_awake} disabled={machineReadOnly} onChange={(v) => void apply({ keep_awake: v })} />} />
+      <Row label={t('closeAsk.row')} desc={t('closeAsk.rowDesc', { key: keyText('tab.close') })} chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined} reset={!isRemote && <Reset t={t} label={t('closeAsk.row')} show={askClose !== false} run={() => setAskClose(false)} />} control={<Switch setting="confirmCloseRunning" label={t('closeAsk.row')} checked={askClose} disabled={isRemote} onChange={setAskClose} />} />
     </>
   );
   return (

@@ -10,6 +10,7 @@ pub mod meta; // SET-2
 mod meta_integration_tests;
 #[cfg(test)]
 pub(crate) mod refresh_tests;
+pub(crate) mod settings; // SET-2
 pub mod share; // ticket 1050
 mod transport;
 use crate::{api::*, grants, sessions::Sessions, store};
@@ -359,6 +360,7 @@ fn dispatch_resolved(
         request,
         Request::Remote { .. }
             | Request::Forwarded { .. }
+            | Request::MachineSettings { .. }
             | Request::MachineStatus { .. }
             | Request::Hook { .. }
     ) {

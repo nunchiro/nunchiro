@@ -603,6 +603,7 @@ fn browser_role_allowlist_table() {
         "AddMachine",
         "MachineSet",
         "MachineMetaSet",
+        "MachineSettings",
         "MachineList",
         "MachineStart",
         "Admit",

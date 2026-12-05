@@ -12,6 +12,7 @@ import { openExternal } from '../../sandbox/link';
 import { LivePrStatus } from '../lifetime/LivePrStatus';
 import { PageActions, PageSummary } from '../shell/PageActions';
 import { Reset, Row, Sec, Switch } from '../shell/Row';
+import { useScope } from '../shell/scope';
 import { ErrorLine, rawError } from '../../errors';
 import { useCoreFeature } from '../useFeatureSetting';
 import { RefreshIcon } from './logos';
@@ -54,6 +55,7 @@ const Err = ({ t, error, retry }: { t: T; error: string; retry?: () => void }) =
 
 /** V2-8a: off by default; stored in the core's settings.json (the core removes, not this window). */
 function AutoClean({ core, t }: { core: CoreClient; t: T }) {
+  const { machineReadOnly } = useScope();
   const [on, setOn] = useState<boolean | null>(null);
   const [error, setError] = useState('');
   const take = (r: unknown) => setOn(!!(r as Reply).settings.auto_clean_worktrees);
@@ -65,18 +67,19 @@ function AutoClean({ core, t }: { core: CoreClient; t: T }) {
       className="autoclean"
       label={t('settings.row.autoClean')}
       desc={t('settings.row.autoCleanDesc')}
-      reset={<Reset t={t} label={t('settings.row.autoClean')} show={on === true} run={() => void set(false)} />}
+      reset={!machineReadOnly && <Reset t={t} label={t('settings.row.autoClean')} show={on === true} run={() => void set(false)} />}
       extra={<Err t={t} error={error} retry={on === null ? load : undefined} />}
       // Drawn once the core answered, so the settings search focuses a live box.
-      control={on !== null ? <Switch setting="autoCleanWorktrees" label={t('settings.row.autoClean')} checked={on} onChange={(v) => void set(v)} /> : null}
+      control={on !== null ? <Switch setting="autoCleanWorktrees" label={t('settings.row.autoClean')} checked={on} disabled={machineReadOnly} onChange={(v) => void set(v)} /> : null}
     />
   );
 }
 
 /** Ticket 335: off by default; the core's auto_pull.rs reads it. */
 function AutoPull({ t }: { t: T }) {
+  const { machineReadOnly } = useScope();
   const [on, set, error, retry] = useCoreFeature<boolean>('git.auto_pull', false);
-  return <Row label={t('git.autoPull')} desc={t('git.autoPullDesc')} reset={<Reset t={t} label={t('git.autoPull')} show={on} run={() => void set(null)} />} extra={<Err t={t} error={error} retry={retry} />} control={<Switch setting="autoPull" label={t('git.autoPull')} checked={on} onChange={(v) => void set(v || null)} />} />;
+  return <Row label={t('git.autoPull')} desc={t('git.autoPullDesc')} reset={!machineReadOnly && <Reset t={t} label={t('git.autoPull')} show={on} run={() => void set(null)} />} extra={<Err t={t} error={error} retry={retry} />} control={<Switch setting="autoPull" label={t('git.autoPull')} checked={on} disabled={machineReadOnly} onChange={(v) => void set(v || null)} />} />;
 }
 
 /** Ticket 378, after Orca's branch-prefix.ts (normalizeBranchPrefix, getBranchPrefixIssue; MIT License, Copyright (c) 2026
@@ -88,6 +91,7 @@ const BAD_REF = /[\s~^:?*[\\\x00-\x1f\x7f]|\.\.|@\{|\/\/|(^|\/)\.|\.lock(\/|$)|\
 
 /** v25f: the core puts it before a branch it names at create (worktree_clean::from_text); empty adds none. */
 function BranchPrefix({ t }: { t: T }) {
+  const { machineReadOnly } = useScope();
   const [prefix, set, error, retry] = useCoreFeature<string>('git.branch_prefix', '');
   // Ticket 378: the line under the row answers while typing. The typed text stays as typed; the example shows what a
   // branch would be (the core drops slashes at either end and joins with one), and a prefix git would refuse is not saved.
@@ -113,7 +117,7 @@ function BranchPrefix({ t }: { t: T }) {
     <Row
       label={t('git.prefix')}
       desc={t('git.prefixDesc')}
-      reset={<Reset t={t} label={t('git.prefix')} show={prefix !== ''} run={() => void set(null).then(() => setDraft(null))} />}
+      reset={!machineReadOnly && <Reset t={t} label={t('git.prefix')} show={prefix !== ''} run={() => void set(null).then(() => setDraft(null))} />}
       extra={
         <>
           <div className="sds" role={bad ? 'alert' : 'status'} data-field="prefix-example">
@@ -130,6 +134,7 @@ function BranchPrefix({ t }: { t: T }) {
           aria-invalid={bad}
           placeholder="nunchiro/"
           spellCheck={false}
+          disabled={machineReadOnly}
           value={draft ?? prefix}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={save}
@@ -143,6 +148,7 @@ function BranchPrefix({ t }: { t: T }) {
 /** v25f: `worktrees_dir`, relative to the repository or absolute; the core refuses an odd one and says why. Also on
  *  Onboarding (ticket 378). */
 export function WorktreeRoot({ core, t }: { core: CoreClient; t: T }) {
+  const { isRemote, machineReadOnly } = useScope();
   const [dir, setDir] = useState<string | null>(null);
   const [error, setError] = useState('');
   const take = (r: unknown) => setDir((r as Reply).settings.worktrees_dir ?? '');
@@ -159,7 +165,7 @@ export function WorktreeRoot({ core, t }: { core: CoreClient; t: T }) {
       label={t('git.root')}
       desc={t('git.rootDesc')}
       // Empty is the default: ~/nunchiro/worktrees (ticket 1083).
-      reset={<Reset t={t} label={t('git.root')} show={!!dir} run={() => void save('')} />}
+      reset={!machineReadOnly && <Reset t={t} label={t('git.root')} show={!!dir} run={() => void save('')} />}
       extra={<Err t={t} error={error} retry={dir === null ? load : undefined} />}
       control={
         dir !== null && (
@@ -172,14 +178,17 @@ export function WorktreeRoot({ core, t }: { core: CoreClient; t: T }) {
               title={dir || undefined} // the field cuts a long path; this is all of it
               placeholder="~/nunchiro/worktrees"
               spellCheck={false}
+              disabled={machineReadOnly}
               defaultValue={dir}
               key={dir}
               onBlur={(e) => void save(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
             />
-            <button type="button" className="btn flat" onClick={() => void browse()}>
-              {t('git.browse')}
-            </button>
+            {!isRemote && (
+              <button type="button" className="btn flat" onClick={() => void browse()}>
+                {t('git.browse')}
+              </button>
+            )}
           </>
         )
       }

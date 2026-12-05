@@ -91,8 +91,9 @@ const sameType = (v: unknown, fallback: unknown) => v !== undefined && v !== nul
  *  value from this one (an object or a list: `{ ...stored, [k]: v }`) keeps an edit made a moment before; the stored
  *  value arrived only with the reply, and of two quick edits the second wrote the whole value without the first. A
  *  refused write goes back to the stored value, with its error. */
-export function useCoreFeature<T>(key: string, fallback: T): [T, (v: T | null, extra?: Record<string, unknown>) => Promise<boolean>, string, (() => void) | undefined, boolean] {
-  const core = useContext(CoreFeatureClient);
+export function useCoreFeature<T>(key: string, fallback: T, overrideCore?: CoreClient | null): [T, (v: T | null, extra?: Record<string, unknown>) => Promise<boolean>, string, (() => void) | undefined, boolean] {
+  const ctxCore = useContext(CoreFeatureClient);
+  const core = overrideCore ?? ctxCore;
   if (!core) throw new Error('useCoreFeature runs inside a Settings page or section');
   const [value, setValue] = useState<T>(fallback);
   const [pending, setPending] = useState<{ value: T } | null>(null);

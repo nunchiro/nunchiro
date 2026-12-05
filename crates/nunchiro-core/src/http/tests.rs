@@ -1331,3 +1331,69 @@ fn held_question_reveals_at_question_hold_ms_despite_idle_backoff() {
         "held question revealed at {elapsed:?}, expected ~1000ms (< 1700ms)"
     );
 }
+
+/// SET-2 PR 2C acceptance: the Mac window WebSocket arm dispatches `Request::MachineSettings` off-loop
+/// through `machines::settings::dispatch`, refusing disallowed/grant-like ops and unpaired aliases before SSH.
+#[test]
+fn window_arm_dispatches_machine_settings_off_loop() {
+    let (mut ws, stopping, home) = window("machine-settings");
+    for (id, machine, inner) in [
+        (
+            1u64,
+            "ghost",
+            serde_json::json!({ "op": "quit_settings", "patch": {} }),
+        ),
+        (2u64, "ghost", serde_json::json!({ "op": "stop" })),
+        (
+            3u64,
+            "ghost",
+            serde_json::json!({ "op": "agent_permission_set", "agent": "claude", "choice": "full-access" }),
+        ),
+    ] {
+        let frame = serde_json::json!({
+            "id": id,
+            "request": {
+                "op": "machine_settings",
+                "machine": machine,
+                "inner": inner
+            }
+        });
+        ws.send(Message::Text(frame.to_string().into())).unwrap();
+    }
+
+    let sent = Instant::now();
+    let mut got: std::collections::BTreeMap<u64, serde_json::Value> = Default::default();
+    while got.len() < 3 {
+        assert!(
+            sent.elapsed() < Duration::from_secs(10),
+            "missing window replies: {got:?}"
+        );
+        let Ok(Message::Text(text)) = ws.read() else {
+            continue;
+        };
+        let reply: serde_json::Value = serde_json::from_str(&text).unwrap();
+        if let Some(id) = reply["id"].as_u64() {
+            got.insert(id, reply["response"].clone());
+        }
+    }
+    stopping.store(true, Ordering::SeqCst);
+    let _ = std::fs::remove_dir_all(&home);
+
+    let err1 = got[&1]["Err"].as_str().expect("unpaired alias must err");
+    assert!(
+        err1.starts_with("offline: "),
+        "expected offline:, got {err1}"
+    );
+    let err2 = got[&2]["Err"].as_str().expect("stop must err");
+    assert!(
+        err2.contains("local-only"),
+        "expected local-only, got {err2}"
+    );
+    let err3 = got[&3]["Err"]
+        .as_str()
+        .expect("AgentPermissionSet must err");
+    assert!(
+        err3.contains("local-only"),
+        "expected local-only, got {err3}"
+    );
+}

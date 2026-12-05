@@ -72,7 +72,8 @@ fn relay(home: &Path) -> Result<(), String> {
             | Request::MachineStatus { .. }
             | Request::MachineMetaSet { .. }
             | Request::MachineList
-    ) {
+    ) || matches!(&request, Request::MachineSettings { machine, .. } if !machine.is_empty())
+    {
         return Err("nested remote request refused".into());
     }
     // Service requests are reachable only over the owner-authorized SSH transport.

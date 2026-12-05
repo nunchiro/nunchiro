@@ -19,6 +19,8 @@ declare module '../index' {
     'projects.icon': true;
     'projects.iconTitle': true;
     'projects.iconBad': true;
+    'projectsPage.defaultMachine': true;
+    'projectsPage.defaultMachineDesc': true;
   }
 }
 
@@ -41,6 +43,8 @@ export const en = {
   'projects.icon': 'Set icon',
   'projects.iconTitle': 'Choose an image as the icon of {name}',
   'projects.iconBad': 'The icon must be a PNG, JPEG or SVG image of at most 256 KiB.',
+  'projectsPage.defaultMachine': 'Default machine',
+  'projectsPage.defaultMachineDesc': 'Where new workers for this project start when no machine is named.',
 };
 
 export const ko = {
@@ -62,6 +66,8 @@ export const ko = {
   'projects.icon': '아이콘 설정',
   'projects.iconTitle': '{name}의 아이콘으로 쓸 이미지 선택',
   'projects.iconBad': '아이콘은 256 KiB 이하의 PNG, JPEG 또는 SVG 이미지여야 합니다.',
+  'projectsPage.defaultMachine': '기본 머신',
+  'projectsPage.defaultMachineDesc': '머신을 따로 지정하지 않을 때 이 프로젝트의 새 워커가 시작되는 위치입니다.',
 };
 
 export const ja = {
@@ -83,6 +89,8 @@ export const ja = {
   'projects.icon': 'アイコンを設定',
   'projects.iconTitle': '{name} のアイコンにする画像を選択',
   'projects.iconBad': 'アイコンは 256 KiB 以下の PNG、JPEG、SVG 画像にしてください。',
+  'projectsPage.defaultMachine': '既定のマシン',
+  'projectsPage.defaultMachineDesc': 'マシンを指定しないときに、このプロジェクトの新しいワーカーが起動する先です。',
 };
 
 export const zhHans = {
@@ -104,6 +112,8 @@ export const zhHans = {
   'projects.icon': '设置图标',
   'projects.iconTitle': '为 {name} 选择图标图片',
   'projects.iconBad': '图标必须是不超过 256 KiB 的 PNG、JPEG 或 SVG 图片。',
+  'projectsPage.defaultMachine': '默认设备',
+  'projectsPage.defaultMachineDesc': '未指定设备时，此项目的新工作进程默认启动的位置。',
 };
 
 export const zhHant = {
@@ -125,6 +135,8 @@ export const zhHant = {
   'projects.icon': '設定圖示',
   'projects.iconTitle': '為 {name} 選擇圖示圖片',
   'projects.iconBad': '圖示必須是不超過 256 KiB 的 PNG、JPEG 或 SVG 圖片。',
+  'projectsPage.defaultMachine': '預設裝置',
+  'projectsPage.defaultMachineDesc': '未指定裝置時，此專案的新工作程序預設啟動的位置。',
 };
 
 export const es = {
@@ -146,6 +158,8 @@ export const es = {
   'projects.icon': 'Definir icono',
   'projects.iconTitle': 'Elegir una imagen como icono de {name}',
   'projects.iconBad': 'El icono debe ser una imagen PNG, JPEG o SVG de 256 KiB como máximo.',
+  'projectsPage.defaultMachine': 'Equipo predeterminado',
+  'projectsPage.defaultMachineDesc': 'Dónde se inician los nuevos trabajadores de este proyecto si no se indica otro equipo.',
 };
 
 export const fr = {
@@ -167,6 +181,8 @@ export const fr = {
   'projects.icon': 'Définir l’icône',
   'projects.iconTitle': 'Choisir une image comme icône de {name}',
   'projects.iconBad': 'L’icône doit être une image PNG, JPEG ou SVG de 256 Kio au plus.',
+  'projectsPage.defaultMachine': 'Machine par défaut',
+  'projectsPage.defaultMachineDesc': 'Où démarrent les nouveaux workers de ce projet lorsqu’aucune machine n’est précisée.',
 };
 
 export const pt = {
@@ -188,4 +204,6 @@ export const pt = {
   'projects.icon': 'Definir ícone',
   'projects.iconTitle': 'Escolher uma imagem como ícone de {name}',
   'projects.iconBad': 'O ícone deve ser uma imagem PNG, JPEG ou SVG de no máximo 256 KiB.',
+  'projectsPage.defaultMachine': 'Máquina padrão',
+  'projectsPage.defaultMachineDesc': 'Onde novos workers deste projeto iniciam quando nenhuma máquina é informada.',
 };

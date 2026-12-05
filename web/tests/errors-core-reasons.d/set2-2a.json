@@ -2,8 +2,7 @@
   "unknown machine {}": "guard: machine_set_meta and project_set_default_machine target paired aliases from the core list; only CLI or hand-crafted requests send an unknown alias",
   "a remote session cannot coordinate a project": "agent: remote session coordinator guard; the window never promotes a remote session to coordinator",
   "role note cannot contain control characters": "guard: machine_set_meta validation; the window sends plain single-line text only",
-  "role note must be at most {} characters": "guard: machine_set_meta validation; no PR 2A window UI edits role notes yet",
-  "worker cap must be between {} and {}": "guard: machine_set_meta validation; no PR 2A window UI edits worker caps yet",
+  "worker cap must be between {} and {}": "guard: machine_set_meta validation; the Environments worker cap editor clamps values to 1-64 on the client",
   "role note has leading or trailing whitespace": "guard: machine_set_meta validation; callers trim whitespace before sending",
   "unsupported machine metadata version: {}": "internal: machine-meta.v1.json future-version guard on load; only a downgraded core reading a newer file trips it",
   "machine list is local to this Mac": "agent: remote session guard on machine_list; window requests run on this Mac as owner"

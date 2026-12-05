@@ -1544,3 +1544,40 @@
   outline-offset: 2px;
 }
 
+
+/* SET-2 PR 2C: Remote scope status pills and local-only badge (pure design tokens). */
+.settings[role='region'] .sbar-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  height: 22px;
+  padding: 0 var(--sp-8);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.settings[role='region'] .sbar-pill-run {
+  background: var(--tint-1);
+  color: var(--text);
+}
+.settings[role='region'] .sbar-pill-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.settings[role='region'] .sbar-pill-bad {
+  background: var(--err-bg);
+  color: var(--err);
+}
+.settings[role='region'] .sbar-local-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 var(--sp-6);
+  margin-left: var(--sp-6);
+  border-radius: var(--r-pill);
+  background: var(--tint-1);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: 500;
+}

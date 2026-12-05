@@ -69,6 +69,15 @@ declare module '../index' {
     'machines.loggedInAs': true;
     'machines.useAlias': true;
     'machines.useAliasUser': true;
+    'machines.roleAndCap': true;
+    'machines.roleNote': true;
+    'machines.roleNotePlaceholder': true;
+    'machines.roleNoteTooLong': true;
+    'machines.maxWorkers': true;
+    'machines.maxWorkersUnlimited': true;
+    'machines.maxWorkersInvalid': true;
+    'machines.workersCap': true;
+    'machines.workersActive': true;
   }
 }
 export const en = {
@@ -139,6 +148,15 @@ export const en = {
   'machines.loggedInAs': "It logged in as {user}.",
   'machines.useAlias': "Use alias {alias}",
   'machines.useAliasUser': "Use alias {alias} (user {user})",
+  'machines.roleAndCap': 'Role & cap',
+  'machines.roleNote': 'Role note',
+  'machines.roleNotePlaceholder': 'e.g. heavy Rust builds',
+  'machines.roleNoteTooLong': 'Role note must be 80 characters or fewer.',
+  'machines.maxWorkers': 'Max workers',
+  'machines.maxWorkersUnlimited': 'Unlimited',
+  'machines.maxWorkersInvalid': 'Enter a whole number from 1 to 64, or leave blank.',
+  'machines.workersCap': '{running}/{cap} workers',
+  'machines.workersActive': '{running} active',
 };
 export const ko = {
   'machines.v25.summary.one': '머신 {n}대 · 연결됨 {up} · 연결 불가 {down}',
@@ -207,6 +225,15 @@ export const ko = {
   'machines.loggedInAs': '{user}(으)로 로그인했습니다.',
   'machines.useAlias': '별칭 {alias} 사용',
   'machines.useAliasUser': '별칭 {alias} 사용(사용자 {user})',
+  'machines.roleAndCap': '역할·상한',
+  'machines.roleNote': '역할 메모',
+  'machines.roleNotePlaceholder': '예: 무거운 Rust 빌드용',
+  'machines.roleNoteTooLong': '역할 메모는 80자 이하로 입력해 주세요.',
+  'machines.maxWorkers': '최대 워커 수',
+  'machines.maxWorkersUnlimited': '제한 없음',
+  'machines.maxWorkersInvalid': '1에서 64 사이의 정수를 입력하거나 비워 두세요.',
+  'machines.workersCap': '워커 {running}/{cap}',
+  'machines.workersActive': '실행 중 {running}',
 };
 export const ja = {
   'machines.v25.summary.one': 'マシン {n} 台 · 接続済み {up} · 到達不可 {down}',
@@ -275,6 +302,15 @@ export const ja = {
   'machines.loggedInAs': '{user} としてログインしました。',
   'machines.useAlias': 'エイリアス {alias} を使用',
   'machines.useAliasUser': 'エイリアス {alias} を使用（ユーザー {user}）',
+  'machines.roleAndCap': '役割・上限',
+  'machines.roleNote': '役割メモ',
+  'machines.roleNotePlaceholder': '例: 重い Rust ビルド用',
+  'machines.roleNoteTooLong': '役割メモは 80 文字以内で入力してください。',
+  'machines.maxWorkers': '最大ワーカー数',
+  'machines.maxWorkersUnlimited': '無制限',
+  'machines.maxWorkersInvalid': '1〜64 の整数を入力するか空欄にしてください。',
+  'machines.workersCap': 'ワーカー {running}/{cap}',
+  'machines.workersActive': '稼働中 {running}',
 };
 export const zhHans = {
   'machines.v25.summary.one': '{n} 台机器 · 已连接 {up} · 无法连接 {down}',
@@ -343,6 +379,15 @@ export const zhHans = {
   'machines.loggedInAs': '它以 {user} 身份登录。',
   'machines.useAlias': '使用别名 {alias}',
   'machines.useAliasUser': '使用别名 {alias}（用户 {user}）',
+  'machines.roleAndCap': '角色与上限',
+  'machines.roleNote': '角色说明',
+  'machines.roleNotePlaceholder': '例如：重型 Rust 构建',
+  'machines.roleNoteTooLong': '角色备注不能超过 80 个字符。',
+  'machines.maxWorkers': '最大工作数',
+  'machines.maxWorkersUnlimited': '不限',
+  'machines.maxWorkersInvalid': '请输入 1 到 64 之间的整数，或留空。',
+  'machines.workersCap': '{running}/{cap} 工作进程',
+  'machines.workersActive': '{running} 运行中',
 };
 export const zhHant = {
   'machines.v25.summary.one': '{n} 台機器 · 已連線 {up} · 無法連線 {down}',
@@ -411,6 +456,15 @@ export const zhHant = {
   'machines.loggedInAs': '它以 {user} 登入。',
   'machines.useAlias': '使用別名 {alias}',
   'machines.useAliasUser': '使用別名 {alias}（使用者 {user}）',
+  'machines.roleAndCap': '角色與上限',
+  'machines.roleNote': '角色說明',
+  'machines.roleNotePlaceholder': '例如：重型 Rust 建置',
+  'machines.roleNoteTooLong': '角色備註不能超過 80 個字元。',
+  'machines.maxWorkers': '最大工作數',
+  'machines.maxWorkersUnlimited': '不限',
+  'machines.maxWorkersInvalid': '請輸入 1 到 64 之間的整數，或留空。',
+  'machines.workersCap': '{running}/{cap} 工作程序',
+  'machines.workersActive': '{running} 執行中',
 };
 export const es = {
   'machines.v25.summary.one': '{n} máquina · {up} conectadas · {down} inaccesibles',
@@ -479,6 +533,15 @@ export const es = {
   'machines.loggedInAs': 'Inició sesión como {user}.',
   'machines.useAlias': 'Usar el alias {alias}',
   'machines.useAliasUser': 'Usar el alias {alias} (usuario {user})',
+  'machines.roleAndCap': 'Rol y límite',
+  'machines.roleNote': 'Nota de rol',
+  'machines.roleNotePlaceholder': 'p. ej., compilaciones Rust pesadas',
+  'machines.roleNoteTooLong': 'La nota de rol debe tener 80 caracteres o menos.',
+  'machines.maxWorkers': 'Máx. trabajadores',
+  'machines.maxWorkersUnlimited': 'Sin límite',
+  'machines.maxWorkersInvalid': 'Introduce un entero de 1 a 64 o déjalo vacío.',
+  'machines.workersCap': '{running}/{cap} trabajadores',
+  'machines.workersActive': '{running} activos',
 };
 export const fr = {
   'machines.v25.summary.one': '{n} machine · {up} connectées · {down} injoignables',
@@ -547,6 +610,15 @@ export const fr = {
   'machines.loggedInAs': 'Connecté en tant que {user}.',
   'machines.useAlias': 'Utiliser l’alias {alias}',
   'machines.useAliasUser': 'Utiliser l’alias {alias} (utilisateur {user})',
+  'machines.roleAndCap': 'Rôle et limite',
+  'machines.roleNote': 'Note de rôle',
+  'machines.roleNotePlaceholder': 'ex. compilations Rust lourdes',
+  'machines.roleNoteTooLong': 'La note de rôle doit compter 80 caractères au maximum.',
+  'machines.maxWorkers': 'Workers max.',
+  'machines.maxWorkersUnlimited': 'Illimité',
+  'machines.maxWorkersInvalid': 'Entrez un entier de 1 à 64 ou laissez vide.',
+  'machines.workersCap': '{running}/{cap} workers',
+  'machines.workersActive': '{running} actifs',
 };
 export const pt = {
   'machines.v25.summary.one': '{n} máquina · conectadas: {up} · inacessíveis: {down}',
@@ -615,5 +687,14 @@ export const pt = {
   'machines.loggedInAs': 'Entrou como {user}.',
   'machines.useAlias': 'Usar o alias {alias}',
   'machines.useAliasUser': 'Usar o alias {alias} (usuário {user})',
+  'machines.roleAndCap': 'Função e limite',
+  'machines.roleNote': 'Nota de função',
+  'machines.roleNotePlaceholder': 'ex.: builds pesados em Rust',
+  'machines.roleNoteTooLong': 'A nota de função deve ter no máximo 80 caracteres.',
+  'machines.maxWorkers': 'Máx. workers',
+  'machines.maxWorkersUnlimited': 'Sem limite',
+  'machines.maxWorkersInvalid': 'Digite um número inteiro de 1 a 64 ou deixe em branco.',
+  'machines.workersCap': '{running}/{cap} workers',
+  'machines.workersActive': '{running} ativos',
 };
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

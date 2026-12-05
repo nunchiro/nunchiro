@@ -17,7 +17,8 @@ pub(super) fn reply_wait(request: &Request) -> Duration {
         | Request::Forwarded { request, .. }
         | Request::StartAnyway { start: request }
         | Request::MachineStart { start: request, .. }
-        | Request::Admit { start: request, .. } => reply_wait(request),
+        | Request::Admit { start: request, .. }
+        | Request::MachineSettings { inner: request, .. } => reply_wait(request),
         // An auto trigger's fire starts its agent before it replies.
         Request::Start { .. }
         | Request::TeamOpen { .. }

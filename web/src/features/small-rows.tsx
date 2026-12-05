@@ -9,6 +9,7 @@ import type { CoreClient } from '../api';
 import { plainError } from '../errors';
 import type { T } from '../i18n';
 import { Reset, Row, Sec, Seg, Switch } from '../settings/shell/Row';
+import { useScope } from '../settings/shell/scope';
 import { useCoreFeature, useFeatureSetting } from '../settings/useFeatureSetting';
 import { registerSettingsSection } from './registry';
 import { ALERT_MACHINES, alertsOn, CYCLE_ORDER, SMALL_ROWS_FIELDS as F, STRIP_CREDITS, THIS_MAC } from './small-rows-values';
@@ -71,14 +72,16 @@ function CycleOrderRow({ t }: { t: T }) {
 }
 
 function StripCreditsRow({ t }: { t: T }) {
-  const [on, set, error] = useCoreFeature(STRIP_CREDITS, false);
+  const { isRemote, localCore } = useScope();
+  const [on, set, error] = useCoreFeature(STRIP_CREDITS, false, isRemote ? localCore : undefined);
   return (
     <Sec label={t('field.stripAgentCredits')}>
       <Row
         label={t('field.stripAgentCredits')}
+        chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined}
         desc={error ? <span role="alert" title={error}>{plainError(t, error)}</span> : t('smallRows.stripDesc')}
-        reset={<Reset t={t} label={t('field.stripAgentCredits')} show={on !== false} run={() => void set(null)} />}
-        control={<Switch label={t('field.stripAgentCredits')} setting="stripAgentCredits" checked={on} onChange={(v) => void set(v)} />}
+        reset={!isRemote && <Reset t={t} label={t('field.stripAgentCredits')} show={on !== false} run={() => void set(null)} />}
+        control={<Switch label={t('field.stripAgentCredits')} setting="stripAgentCredits" checked={on} disabled={isRemote} onChange={(v) => void set(v)} />}
       />
     </Sec>
   );

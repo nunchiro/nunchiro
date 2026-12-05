@@ -784,7 +784,7 @@ impl Sessions {
                 self.tree = Ok(next.clone());
                 Ok(Reply::Tree { tree: next })
             }
-            Request::Start { .. } | Request::StartAnyway { .. } | Request::StartOrWait { .. } | Request::MachineStart { .. } | Request::Admit { .. } => {
+            Request::Start { .. } | Request::StartAnyway { .. } | Request::StartOrWait { .. } | Request::MachineStart { .. } | Request::Admit { .. } | Request::MachineSettings { .. } => {
                 Err("start requires launch preparation".into())
             }
             Request::MemoryWaitList | Request::MemoryWaitGo { .. } | Request::MemoryWaitCancel { .. } => {

@@ -11,6 +11,7 @@ import { agentState, type Session } from '../../types';
 import { ACP_NEW_DEFAULTS, AGENTS_OFF, cleanCustomModels, CUSTOM_MODELS, MODEL_NAME, modelChoices, MODELS_OFF, NEW_DEFAULTS, validName, withoutDefaultModel, type AgentChoice, type AgentCli, type CustomModel } from '../agents/newDefaults';
 import { joinWords } from '../agents/words';
 import { Reset, Select, Switch, Why, WhyFix } from '../shell/Row';
+import { useScope } from '../shell/scope';
 import { currentFeature, useCoreFeature, useFeatureSetting } from '../useFeatureSetting';
 import { Ln, type T } from './providers';
 import { RenameRow } from './rename';
@@ -91,7 +92,7 @@ export function AccountsSection({
   checking,
   rowChecks,
   signingIn,
-  locked,
+  locked: lockedProp,
   sheets,
   on,
 }: {
@@ -110,6 +111,8 @@ export function AccountsSection({
   sheets?: ReactNode;
   on: AccountActions;
 }) {
+  const { isRemote } = useScope();
+  const locked = lockedProp || isRemote;
   const [renaming, setRenaming] = useState('');
   const [adding, setAdding] = useState(false);
   const [addValue, setAddValue] = useState('');
@@ -131,7 +134,7 @@ export function AccountsSection({
             ref={opener}
             type="button"
             className="btn prv-ghost withicon psplit-sec-act"
-            disabled={signingIn}
+            disabled={signingIn || isRemote}
             aria-busy={signingIn || undefined}
             onClick={() => {
               setAddValue(suggested());
@@ -406,6 +409,7 @@ export function PermissionRow({
   loadError?: unknown;
   onSet: (choice: string) => Promise<void>;
 }) {
+  const { isRemote, machineReadOnly } = useScope();
   const [error, setError] = useState<unknown>('');
   const set = (choice: string) => {
     setError('');
@@ -419,7 +423,7 @@ export function PermissionRow({
       <Ln
         k={t('providersManage.permission')}
         reset={
-          perms && (
+          perms && !isRemote && !machineReadOnly && (
             <Reset
               t={t}
               label={`${t('providersManage.permission')} · ${name}`}
@@ -434,6 +438,7 @@ export function PermissionRow({
             label={`${t('providersManage.permission')} · ${name}`}
             describedBy={blocked ? `why-bypass-${agent}` : undefined}
             value={shown}
+            disabled={isRemote || machineReadOnly}
             onChange={set}
           >
             <option value="own">{t('agents.new.permOwn')}</option>
@@ -455,6 +460,7 @@ export function PermissionRow({
 
 /** 명령: an approved ACP entry, read-only; 변경 opens the form, and 제거 asks a second time. */
 export function CommandSection({ t, row, removing, onRemove, onChange }: { t: T; row: AcpRow; removing: boolean; onRemove: () => void; onChange: () => void }) {
+  const { isRemote } = useScope();
   const full = joinWords([row.found_path ?? row.command, ...row.args]);
   return (
     <>
@@ -463,10 +469,10 @@ export function CommandSection({ t, row, removing, onRemove, onChange }: { t: T;
           {full}
         </code>
         <span className="prv-end">
-          <button type="button" className="btn prv-ghost danger" onClick={onRemove}>
+          <button type="button" className="btn prv-ghost danger" disabled={isRemote} onClick={onRemove}>
             {t(removing ? 'providers.removeSure' : 'providersPage.removeAgent')}
           </button>
-          <button type="button" className="btn" onClick={onChange}>
+          <button type="button" className="btn" disabled={isRemote} onClick={onChange}>
             {t('providers.change')}
           </button>
         </span>

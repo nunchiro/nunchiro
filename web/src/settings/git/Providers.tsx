@@ -9,6 +9,7 @@ import { openExternal } from '../../sandbox/link';
 import { openSession } from '../../tree';
 import type { Session } from '../../types';
 import { Sec } from '../shell/Row';
+import { useScope } from '../shell/scope';
 import { ErrorLine, rawError } from '../../errors';
 import { ExternalIcon, Logo, type LogoId } from './logos';
 import './providers.css';
@@ -111,7 +112,8 @@ function view(s: Spec, p: Probe | undefined, t: T): View {
 // the row, with the focus on Cancel; only "Open terminal" starts the CLI's command. `ask` is the page's, so Live PR
 // status's "Sign in" asks in GitHub's row too.
 export function Providers({ core, t, rows, error, setError, retry, ask, setAsk }: { core: CoreClient; t: T; rows: Probe[] | null; error: string; setError: (e: string) => void; retry: () => void; ask: Verb | null; setAsk: (v: Verb | null) => void }) {
-  const tab = (verb: Verb) => setAsk(verb);
+  const { isRemote } = useScope();
+  const tab = (verb: Verb) => { if (!isRemote) setAsk(verb); };
   const idOf = (v: Verb) => ('login' in v ? v.login : v.logout);
   return (
     <Sec id="h-providers" title={t('git.providers')} lede={t('git.providersLede')}>
@@ -149,7 +151,7 @@ export function Providers({ core, t, rows, error, setError, retry, ask, setAsk }
             ) : (
             <div className="sctl">
               {v.action === 'login' && (
-                <button type="button" className="btn withicon" onClick={() => void tab({ login: s.id })}>
+                <button type="button" className="btn withicon" disabled={isRemote} onClick={() => void tab({ login: s.id })}>
                   <Icon name="terminal" />
                   {t('git.signIn')}
                 </button>
@@ -157,12 +159,12 @@ export function Providers({ core, t, rows, error, setError, retry, ask, setAsk }
               {v.action === 'signed' && (
                 <>
                   {s.id !== 'azure' && (
-                    <button type="button" className="btn withicon" onClick={() => void tab({ login: s.id })}>
+                    <button type="button" className="btn withicon" disabled={isRemote} onClick={() => void tab({ login: s.id })}>
                       <Icon name="plus" size={14} />
                       {t('git.addHost')}
                     </button>
                   )}
-                  <button type="button" className="btn flat" onClick={() => void tab({ logout: s.id })}>
+                  <button type="button" className="btn flat" disabled={isRemote} onClick={() => void tab({ logout: s.id })}>
                     {t('git.signOut')}
                   </button>
                 </>

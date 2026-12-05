@@ -456,3 +456,172 @@ fn note_request_wakes_only_on_idle_to_active_transition() {
         "subsequent mutating request while active must not ring again"
     );
 }
+
+/// SET-2 PR 2C acceptance: socket entry enforces owner-only authority (refusing session tokens and
+/// owner tokens sent from inside a live session), unwraps destination `machine: ""` through
+/// `unwrap_destination`, and refuses `Forwarded { MachineSettings }` and `Remote { MachineSettings }`.
+#[test]
+fn machine_settings_socket_authority_unwrap_and_nesting_refusals() {
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-srv-ms-{}",
+        crate::store::new_id().unwrap()
+    ));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let (stopping, quitting) = (Arc::new(AtomicBool::new(false)), AtomicBool::new(false));
+    let owner_token = "owner-secret-token";
+
+    let send_one = |token: &str, request: serde_json::Value| -> Response {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        writeln!(
+            client,
+            "{}",
+            serde_json::json!({ "token": token, "request": request })
+        )
+        .unwrap();
+        connection(
+            &mut server,
+            owner_token,
+            &sessions,
+            &stopping,
+            &quitting,
+            &home,
+            &(0, String::new()),
+            None,
+        )
+        .unwrap();
+        drop(server);
+        let mut line = String::new();
+        BufReader::new(client).read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+
+    // 1. Non-owner / session token refused
+    let err = send_one(
+        "session-token-123",
+        serde_json::json!({
+            "op": "machine_settings",
+            "machine": "mbp",
+            "inner": { "op": "quit_settings", "patch": {} }
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(err, "operation not granted");
+
+    // 2. Owner token from inside a held/session peer refused before reaching MachineSettings
+    let sock_dir =
+        std::env::temp_dir().join(format!("nms-in-{}", &crate::store::new_id().unwrap()[..8]));
+    fs::create_dir_all(&sock_dir).unwrap();
+    let sock = sock_dir.join("s.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let payload = serde_json::json!({
+        "token": owner_token,
+        "request": {
+            "op": "machine_settings",
+            "machine": "",
+            "inner": { "op": "quit_settings", "patch": {} }
+        }
+    })
+    .to_string();
+    let py = "import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall((sys.argv[2]+chr(10)).encode()); data=s.recv(4096); sys.stdout.write(data.decode()); sys.stdout.flush()";
+    let child = std::process::Command::new("python3")
+        .args(["-c", py, &sock.to_string_lossy(), &payload])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let child_pid = child.id();
+    crate::judge::hold(child_pid, true);
+    let (mut accepted, _) = listener.accept().unwrap();
+    connection(
+        &mut accepted,
+        owner_token,
+        &sessions,
+        &stopping,
+        &quitting,
+        &home,
+        &(0, String::new()),
+        None,
+    )
+    .unwrap();
+    drop(accepted);
+    crate::judge::hold(child_pid, false);
+    let out = child.wait_with_output().unwrap();
+    let inside_reply: Response =
+        serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).unwrap();
+    assert!(
+        inside_reply.is_err(),
+        "owner token from inside a session/held peer must be refused: {inside_reply:?}"
+    );
+    let _ = fs::remove_dir_all(&sock_dir);
+
+    // 3. Owner token with machine: "" unwraps allow-listed inner and executes locally
+    let ok = send_one(
+        owner_token,
+        serde_json::json!({
+            "op": "machine_settings",
+            "machine": "",
+            "inner": { "op": "quit_settings", "patch": {} }
+        }),
+    );
+    assert!(
+        matches!(ok, Ok(Reply::QuitSettings { .. })),
+        "destination empty machine unwrap must execute allow-listed inner: {ok:?}"
+    );
+
+    // 4. Owner token with machine: "" refuses non-allow-listed inner (e.g. AgentPermissionSet, Stop)
+    let err = send_one(
+        owner_token,
+        serde_json::json!({
+            "op": "machine_settings",
+            "machine": "",
+            "inner": { "op": "agent_permission_set", "agent": "claude", "choice": "full-access" }
+        }),
+    )
+    .unwrap_err();
+    assert!(err.contains("local-only"), "unexpected err: {err}");
+
+    // 5. Forwarded { MachineSettings } refused at check_remote_agent (using a real project dir)
+    let fwd_proj = home.to_string_lossy().to_string();
+    let err = send_one(
+        owner_token,
+        serde_json::json!({
+            "op": "forwarded",
+            "caller": {
+                "id": "s1",
+                "project": fwd_proj
+            },
+            "request": {
+                "op": "machine_settings",
+                "machine": "",
+                "inner": { "op": "quit_settings", "patch": {} }
+            }
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(
+        err, "operation not granted",
+        "Forwarded {{ MachineSettings }} must be refused by check_remote_agent"
+    );
+
+    // 6. Remote { MachineSettings } refused
+    let err = send_one(
+        owner_token,
+        serde_json::json!({
+            "op": "remote",
+            "machine": "mbp",
+            "request": {
+                "op": "machine_settings",
+                "machine": "",
+                "inner": { "op": "quit_settings", "patch": {} }
+            }
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(
+        err, "operation is local owner-only; remote forwarding is not permitted",
+        "Remote {{ MachineSettings }} must be refused with exact error"
+    );
+
+    let _ = fs::remove_dir_all(&home);
+}

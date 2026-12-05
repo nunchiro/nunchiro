@@ -15,9 +15,9 @@ import { pickFolder } from '../pickFolder';
 import { PLAIN } from '../plainText';
 import { ModelDefaults } from '../settings/accounts/defaults';
 import { AGENTS_OFF, NEW_DEFAULTS, type AgentCli } from '../settings/agents/newDefaults';
-import { Reset, Row, Sec, tilde } from '../settings/shell/Row';
+import { Reset, Row, Sec, Select, tilde } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
-import { SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
+import { MACHINES_CHANGED_EVENT, SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
 import { currentFeature, useFeatureSetting, writeFeature } from '../settings/useFeatureSetting';
 import { copyText } from '../terminal/clipboard';
 import { basename, EMPTY_TREE, projectName, TREE_SET } from '../tree';
@@ -169,6 +169,94 @@ function moveWindowValues(from: string, to: string) {
   if (mine) writeFeature(NEW_DEFAULTS, { ...stored, projects: { ...rest, [to]: mine } });
 }
 
+function DefaultMachineRow({ core, t, project }: { core: CoreClient; t: T; project: string }) {
+  const [value, setValue] = useState<string>('');
+  const [machines, setMachines] = useState<{ machine: string; role_note?: string | null }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let live = true;
+    const readPlace = () => {
+      void core
+        .request({ op: 'task', operation: 'list', project, all: true })
+        .then((r) => {
+          if (!live) return;
+          const dm = (r as { place?: { default_machine?: string | null } }).place?.default_machine ?? '';
+          setValue(dm);
+        })
+        .catch(() => {});
+    };
+    const readMachines = () => {
+      void core
+        .request({ op: 'machine_details' })
+        .then((r) => {
+          if (!live) return;
+          setMachines((r as { machines?: { machine: string; role_note?: string | null }[] }).machines ?? []);
+        })
+        .catch(() => {});
+    };
+    readPlace();
+    readMachines();
+    const onChanged = () => {
+      readMachines();
+      readPlace();
+    };
+    window.addEventListener(MACHINES_CHANGED_EVENT, onChanged);
+    return () => {
+      live = false;
+      window.removeEventListener(MACHINES_CHANGED_EVENT, onChanged);
+    };
+  }, [core, project]);
+
+  const save = async (next: string) => {
+    const prev = value;
+    setValue(next);
+    setBusy(true);
+    setError('');
+    try {
+      const r = (await core.request({
+        op: 'task',
+        operation: 'default-machine',
+        project,
+        text: next || 'this-mac',
+      })) as { place?: { default_machine?: string | null } };
+      setValue(r.place?.default_machine ?? next);
+    } catch (e) {
+      setValue(prev);
+      setError(plainError(t, e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Row
+      setting="projects.defaultMachine"
+      label={t('projectsPage.defaultMachine')}
+      desc={t('projectsPage.defaultMachineDesc')}
+      reset={<Reset t={t} label={t('projectsPage.defaultMachine')} show={value !== ''} run={() => void save('')} />}
+      extra={<ErrorLine t={t} error={error} className="err" />}
+      control={
+        <Select
+          label={t('projectsPage.defaultMachine')}
+          value={value}
+          disabled={busy}
+          onChange={(v) => void save(v)}
+        >
+          <option value="">{t('settings.scope.thisMac')}</option>
+          {machines.map((m) => (
+            <option key={m.machine} value={m.machine}>
+              {m.role_note ? `${m.machine} — ${m.role_note}` : m.machine}
+            </option>
+          ))}
+          {value && !machines.some((m) => m.machine === value) && <option value={value}>{value}</option>}
+        </Select>
+      }
+    />
+  );
+}
+
 function Name({ t, value, folderName, save }: { t: T; value: string; folderName: string; save: (name: string) => Promise<string | null> }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -297,6 +385,7 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
             </>
           }
         />
+        <DefaultMachineRow core={core} t={t} project={project} />
       </Sec>
       <Sec
         label={t('projectsPage.card.sessions')}

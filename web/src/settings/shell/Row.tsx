@@ -205,15 +205,15 @@ export function Seg<V extends string>({ name, value, options, onChange, label, s
 }
 
 /** Choices with a sentence each, stacked vertically as plain radio rows (Section 4.5); `cols` is retained for callers and stacks vertically too. */
-export function RadioCards<V extends string>({ name, value, options, onChange, labelledBy, cols, setting, ariaLabels }: { name: string; value: V; options: [V, string, string][]; onChange: (v: V) => void; labelledBy?: string; cols?: boolean; setting?: string; ariaLabels?: Partial<Record<V, string>> }) {
+export function RadioCards<V extends string>({ name, value, options, onChange, labelledBy, cols, setting, ariaLabels, disabled }: { name: string; value: V; options: [V, string, string][]; onChange: (v: V) => void; labelledBy?: string; cols?: boolean; setting?: string; ariaLabels?: Partial<Record<V, string>>; disabled?: boolean }) {
   const rid = useId();
   return (
-    <div className={`sradios${cols ? ' cols' : ''}`} role="radiogroup" aria-labelledby={labelledBy}>
+    <div className={`sradios${cols ? ' cols' : ''}`} role="radiogroup" aria-labelledby={labelledBy} aria-disabled={disabled || undefined}>
       {options.map(([v, title, cap]) => {
         const id = `${rid}-${v}`;
         return (
           <label key={v} htmlFor={id} className="src">
-            <input id={id} type="radio" name={name} value={v} data-setting={setting} aria-label={ariaLabels?.[v]} checked={value === v} onChange={() => onChange(v)} />
+            <input id={id} type="radio" name={name} value={v} data-setting={setting} aria-label={ariaLabels?.[v]} checked={value === v} disabled={disabled} onChange={() => !disabled && onChange(v)} />
             <span>
               <b>{title}</b>
               <small>{cap}</small>

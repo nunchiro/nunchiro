@@ -598,6 +598,26 @@ fn close_reply<S: std::io::Read + std::io::Write>(
     }
 }
 
+fn spawn_machine_frame(
+    jobs: &mut Jobs,
+    frame: Frame,
+    registry: &Arc<Mutex<Sessions>>,
+    home: &Path,
+    stopping: &Arc<AtomicBool>,
+) -> Option<serde_json::Value> {
+    let (registry, stopping) = (registry.clone(), stopping.clone());
+    let home = home.to_path_buf();
+    match frame.request {
+        Some(Request::MachineSettings { machine, inner }) => jobs.spawn(frame.id, move || {
+            crate::machines::settings::dispatch(&registry, &home, true, machine, *inner, &stopping)
+        }),
+        Some(Request::Remote { machine, request }) => jobs.spawn(frame.id, move || {
+            crate::server::remote_from_owner(&registry, &home, "", machine, *request, &stopping)
+        }),
+        _ => unreachable!(),
+    }
+}
+
 fn serve(
     mut ws: tungstenite::WebSocket<Deadline>,
     registry: &Arc<Mutex<Sessions>>,
@@ -1023,19 +1043,13 @@ fn serve(
                             crate::sessions::forget_machine(&registry, &alias)
                         })
                     }
-                    // Ticket 980: a request for a machine (the New session card's start there) waits on ssh: off this
-                    // loop, under the owner's forwarding rules (real SSH look 11-17: this loop had no arm for it).
-                    Ok(frame) if matches!(frame.request, Some(Request::Remote { .. })) => {
-                        let (registry, stopping) = (registry.clone(), stopping.clone());
-                        let home = home.to_path_buf();
-                        let Some(Request::Remote { machine, request }) = frame.request else {
-                            unreachable!()
-                        };
-                        jobs.spawn(frame.id, move || {
-                            crate::server::remote_from_owner(
-                                &registry, &home, "", machine, *request, &stopping,
-                            )
-                        })
+                    Ok(frame)
+                        if matches!(
+                            frame.request,
+                            Some(Request::MachineSettings { .. } | Request::Remote { .. })
+                        ) =>
+                    {
+                        spawn_machine_frame(&mut jobs, frame, registry, home, stopping)
                     }
                     Ok(frame) if matches!(frame.request, Some(Request::MachineStatus { .. })) => {
                         let registry = registry.clone();

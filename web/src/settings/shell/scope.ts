@@ -1,16 +1,37 @@
-// Settings Scope bar state and context (PR 1A-3): project scope persisted via settings.scope.project
-// for Providers, Team, and Projects. Manages per-scope override counting, Reset all, and polite announcements.
+// Settings Scope bar state and context (PR 1A-3 + SET-2 PR 2C):
+// - Project scope persisted via settings.scope.project for Providers, Team, and Projects.
+// - Machine scope (ephemeral, resets to This Mac on close/reopen; deep link supported) for General, Providers, Git, Skills & hooks.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { CoreClient } from '../../api';
 import type { T } from '../../i18n';
 import { basename } from '../../tree';
 import { defineSetting, useFeatureSetting } from '../useFeatureSetting';
+import { createMachineCore, type RemoteScopeStatus } from './machineCore';
 
 /** Active project path in the Settings Scope bar; '' means "All projects". */
 export const SCOPE_PROJECT = defineSetting<string>('settings.scope.project', '', (v) => (typeof v === 'string' ? v : undefined));
 
-/** Settings pages that show the sticky Scope bar. */
-export const SCOPED_PAGES: ReadonlySet<string> = new Set(['providers', 'team', 'projects']);
-export const isScopedPage = (pageId: string) => SCOPED_PAGES.has(pageId);
+/** Event fired when paired machines are added, removed, or refreshed so ScopeBar updates immediately. */
+export const MACHINES_CHANGED_EVENT = 'nunchiro:machines-changed';
+
+/** Pages that support per-project overrides. */
+export const PROJECT_SCOPED_PAGES: ReadonlySet<string> = new Set(['providers', 'team', 'projects']);
+/** SET-2: Exact 4 pages that support the Machine scope selector (never Appearance, Terminal, Keyboard). */
+export const MACHINE_SCOPED_PAGES: ReadonlySet<string> = new Set(['general', 'providers', 'git', 'extensions']);
+/** Backward-compatible export for project-scoped pages. */
+export const SCOPED_PAGES: ReadonlySet<string> = PROJECT_SCOPED_PAGES;
+
+export const isProjectScopedPage = (pageId: string) => PROJECT_SCOPED_PAGES.has(pageId);
+export const isMachineScopedPage = (pageId: string) => MACHINE_SCOPED_PAGES.has(pageId);
+export const isScopedPage = (pageId: string, hasMachines = false) =>
+  PROJECT_SCOPED_PAGES.has(pageId) || (hasMachines && MACHINE_SCOPED_PAGES.has(pageId));
+
+export interface ScopedMachine {
+  alias: string;
+  state: string;
+  roleNote?: string | null;
+  maxWorkers?: number | null;
+}
 
 export interface ScopeOverrideGroup {
   count: number;
@@ -22,6 +43,18 @@ export interface ScopeContextValue {
   project: string;
   setProject: (next: string) => void;
   projects: string[];
+  /** Active machine alias, or '' for This Mac (ephemeral per Settings open). */
+  machine: string;
+  setMachine: (next: string) => void;
+  machines: ScopedMachine[];
+  isRemote: boolean;
+  machineStatus: RemoteScopeStatus;
+  machineReadOnly: boolean;
+  rereading: boolean;
+  readEpoch: number;
+  readAgain: () => void;
+  scopedCore: CoreClient | null;
+  localCore: CoreClient | null;
   announcement: string;
   announce: (msg: string) => void;
   overrideCount: number;
@@ -33,6 +66,17 @@ const DEFAULT_SCOPE: ScopeContextValue = {
   project: '',
   setProject: () => {},
   projects: [],
+  machine: '',
+  setMachine: () => {},
+  machines: [],
+  isRemote: false,
+  machineStatus: 'ready',
+  machineReadOnly: false,
+  rereading: false,
+  readEpoch: 0,
+  readAgain: () => {},
+  scopedCore: null,
+  localCore: null,
   announcement: '',
   announce: () => {},
   overrideCount: 0,
@@ -61,17 +105,58 @@ export function useScopeOverrides(id: string, count: number, resetAll: () => voi
   );
 }
 
-/** State owner for SettingsView: persists settings.scope.project, falls back cleanly if a stored project
- *  no longer exists in `projects`, aggregates override counts, and tracks polite status announcements. */
-export function useScopeState(projects: string[], t: T): ScopeContextValue {
+type DetailsReply = {
+  machines?: { machine: string; role_note?: string | null; max_workers?: number | null; channel?: { state?: string } | null }[];
+};
+
+/** State owner for SettingsView: project scope (persisted) + machine scope (ephemeral, resets to This Mac on reopen). */
+export function useScopeState(projects: string[], t: T, core?: CoreClient, initialMachine = ''): ScopeContextValue {
   const [rawProject, setRawProject] = useFeatureSetting(SCOPE_PROJECT);
   const project = rawProject && projects.includes(rawProject) ? rawProject : '';
+
+  const [machines, setMachines] = useState<ScopedMachine[]>([]);
+  const [machinesLoaded, setMachinesLoaded] = useState(false);
+  const [machine, setMachineRaw] = useState<string>(initialMachine);
+  const [readEpoch, setReadEpoch] = useState(0);
+  const [running, setRunning] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const [rereading, setRereading] = useState(false);
+  const [offlineErr, setOfflineErr] = useState(false);
+  const uncertainRef = useRef(false);
+  uncertainRef.current = uncertain;
+  const machineRef = useRef(machine);
+  machineRef.current = machine;
+  const rereadSeqRef = useRef(0);
 
   const [announcement, setAnnouncement] = useState('');
   const announce = useCallback((msg: string) => {
     setAnnouncement('');
     queueMicrotask(() => setAnnouncement(msg));
   }, []);
+
+  const refreshMachines = useCallback(() => {
+    if (!core) return;
+    void core
+      .request({ op: 'machine_details' })
+      .then((raw) => {
+        const list = ((raw as DetailsReply).machines ?? []).map((m) => ({
+          alias: m.machine,
+          state: m.channel?.state ?? 'unknown',
+          roleNote: m.role_note ?? null,
+          maxWorkers: m.max_workers ?? null,
+        }));
+        setMachines(list);
+        setMachinesLoaded(true);
+      })
+      .catch(() => setMachinesLoaded(true));
+  }, [core]);
+
+  useEffect(() => {
+    refreshMachines();
+    const onChanged = () => refreshMachines();
+    window.addEventListener(MACHINES_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(MACHINES_CHANGED_EVENT, onChanged);
+  }, [refreshMachines]);
 
   const setProject = useCallback(
     (next: string) => {
@@ -81,6 +166,95 @@ export function useScopeState(projects: string[], t: T): ScopeContextValue {
     },
     [projects, setRawProject, announce, t],
   );
+
+  const setMachine = useCallback(
+    (next: string) => {
+      rereadSeqRef.current += 1;
+      setMachineRaw(next);
+      setRunning(false);
+      setUncertain(false);
+      setRereading(false);
+      setOfflineErr(false);
+      setReadEpoch((e) => e + 1);
+      announce(t('settings.scope.machineAnnounced', { machine: next || t('settings.scope.thisMac') }));
+    },
+    [announce, t],
+  );
+
+  // §2.2: keep `uncertain` (and write-blocking) active until the explicit remote re-read actually completes.
+  const readAgain = useCallback(() => {
+    const target = machineRef.current;
+    if (!target || !core) {
+      setUncertain(false);
+      setOfflineErr(false);
+      setRunning(false);
+      refreshMachines();
+      setReadEpoch((e) => e + 1);
+      return;
+    }
+    const seq = ++rereadSeqRef.current;
+    setRereading(true);
+    void core
+      .request({ op: 'machine_settings', machine: target, inner: { op: 'quit_settings', patch: {} } })
+      .then(
+        () => {
+          if (rereadSeqRef.current !== seq || machineRef.current !== target) return;
+          setRereading(false);
+          setUncertain(false);
+          setOfflineErr(false);
+          setRunning(false);
+          refreshMachines();
+          setReadEpoch((e) => e + 1);
+        },
+        () => {
+          if (rereadSeqRef.current !== seq || machineRef.current !== target) return;
+          setRereading(false);
+          refreshMachines();
+        },
+      );
+  }, [core, refreshMachines]);
+
+  const selectedEntry = machine ? machines.find((m) => m.alias === machine) : undefined;
+  const removed = !!machine && machinesLoaded && !selectedEntry;
+  const versionMismatch = selectedEntry?.state === 'version_mismatch';
+  const channelOffline = !!selectedEntry && (selectedEntry.state === 'down' || selectedEntry.state === 'reconnecting');
+  // Controls stay disabled while version_mismatch, removed, OR uncertain (blocks writes in UI too).
+  const machineReadOnly = versionMismatch || removed || uncertain;
+  const readOnlyRef = useRef(false);
+  readOnlyRef.current = versionMismatch || removed;
+
+  const machineStatus: RemoteScopeStatus = !machine
+    ? 'ready'
+    : removed
+      ? 'removed'
+      : uncertain
+        ? 'uncertain'
+        : versionMismatch
+          ? 'version_mismatch'
+          : offlineErr || channelOffline
+            ? 'offline'
+            : running
+              ? 'running'
+              : 'ready';
+
+  // StrictMode-safe controller holder: never aborts during render, and does NOT depend on machineReadOnly
+  // so a MACHINES_CHANGED_EVENT refresh never aborts an in-flight write with ScopeCancelledError.
+  const scopeCtrl = useMemo(() => ({ ctrl: new AbortController() }), [core, machine, readEpoch]);
+  useEffect(() => {
+    if (scopeCtrl.ctrl.signal.aborted) scopeCtrl.ctrl = new AbortController();
+    return () => scopeCtrl.ctrl.abort();
+  }, [scopeCtrl]);
+
+  const scopedCore = useMemo(() => {
+    if (!machine || !core) return null;
+    return createMachineCore(core, machine, () => scopeCtrl.ctrl.signal, {
+      isReadOnly: () => readOnlyRef.current,
+      isUncertain: () => uncertainRef.current,
+      onRunningChange: (v) => setRunning(v),
+      onUncertain: () => setUncertain(true),
+      onOffline: () => setOfflineErr(true),
+    });
+  }, [core, machine, scopeCtrl]);
 
   const groupsRef = useRef(new Map<string, ScopeOverrideGroup>());
   const [, setVersion] = useState(0);
@@ -113,12 +287,42 @@ export function useScopeState(projects: string[], t: T): ScopeContextValue {
       project,
       setProject,
       projects,
+      machine,
+      setMachine,
+      machines,
+      isRemote: !!machine,
+      machineStatus,
+      machineReadOnly,
+      rereading,
+      readEpoch,
+      readAgain,
+      scopedCore,
+      localCore: core ?? null,
       announcement,
       announce,
       overrideCount,
       resetAllOverrides,
       registerOverrides,
     }),
-    [project, setProject, projects, announcement, announce, overrideCount, resetAllOverrides, registerOverrides],
+    [
+      project,
+      setProject,
+      projects,
+      machine,
+      setMachine,
+      machines,
+      machineStatus,
+      machineReadOnly,
+      rereading,
+      readEpoch,
+      readAgain,
+      scopedCore,
+      core,
+      announcement,
+      announce,
+      overrideCount,
+      resetAllOverrides,
+      registerOverrides,
+    ],
   );
 }

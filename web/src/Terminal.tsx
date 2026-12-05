@@ -15,6 +15,7 @@ import { copyText, osc52Write } from './terminal/clipboard';
 import { linkHandler, linkProvider } from './terminal/links';
 import { FindBar, FIND_EVENT } from './terminal/search';
 import { writers, type Writer } from './terminal/writer';
+import { paintNow } from './terminal/paint';
 import { FONTS_EVENT } from './settings/appearance/serve';
 import { useFeatureSetting } from './settings/useFeatureSetting';
 import { TERM_PREFS } from './features/terminal';
@@ -337,8 +338,9 @@ export function TerminalView({ core, id, active, fontSize, fontFamily, theme, co
     const typed = term.onData(() => {
       if (prefs.current.tp.hidePointer && term.element) term.element.style.cursor = 'none';
     });
-    // V1A-51: output reaches xterm a frame's share at a time (terminal/writer.ts); a keystroke lets its echo through at once.
-    const out = writers.add(term);
+    // V1A-51: output reaches xterm a frame's share at a time (terminal/writer.ts); a keystroke lets its echo through at
+    // once, and its first small synchronous parse draws immediately (terminal/paint.ts).
+    const out = writers.add({ write: (d, cb) => term.write(d, cb), paint: () => void paintNow(term) });
     out.active(active);
     writer.current = out;
     // Keystrokes, IME commits and pastes all arrive here once; the core writes them to this PTY only.

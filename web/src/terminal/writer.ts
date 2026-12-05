@@ -24,6 +24,8 @@ export const HIDDEN_BYTES = 4 * 1024;
 
 export interface Sink {
   write(data: string, callback?: () => void): void;
+  /** Draws what was parsed now, not in the next animation frame callback (terminal/paint.ts). */
+  paint?(): void;
 }
 
 interface Chunk {
@@ -42,6 +44,8 @@ class Queue {
   }
   shown = true;
   keyAt = -Infinity;
+  /** One-shot echo paint armed by key() and consumed by the first non-empty write. */
+  echoDue = false;
   constructor(readonly sink: Sink) {}
   get empty() {
     return this.chunks.length === 0;
@@ -128,13 +132,39 @@ export class Writers {
     this.queues.push(q);
     return {
       write: (text, done) => {
-        const echo = this.now() - q.keyAt < ECHO_MS ? this.budget() : SMALL;
+        // An empty chunk on an idle terminal (e.g. a split multi-byte UTF-8 Hangul lead byte buffered in TextDecoder)
+        // has nothing for xterm to parse; ack at once without calling sink.write so _didUserInput and echoDue stay armed.
+        if (q.empty && text.length === 0) return void done?.();
+        const afterKey = this.now() - q.keyAt < ECHO_MS;
         // Straight through only when nothing of this terminal is queued, so order holds (xterm keeps its own FIFO).
-        if (q.empty && text.length <= echo) return sink.write(text, done);
+        if (q.empty && text.length <= (afterKey ? this.budget() : SMALL)) {
+          const shouldPaint = afterKey && q.echoDue && text.length <= SMALL && !!sink.paint;
+          q.echoDue = false;
+          if (!shouldPaint) return sink.write(text, done);
+          let sync = false;
+          sink.write(text, () => {
+            sync = true;
+            done?.();
+          });
+          // Run paint() after sink.write() returns, never inside xterm's WriteBuffer callback, so a renderer error
+          // cannot skip WriteBuffer offset advancement or wedge ack-based flow control (V1A-53).
+          if (sync) {
+            try {
+              sink.paint!();
+            } catch {
+              // Renderer exceptions must not break the WebSocket message handler; xterm falls back to normal rAF.
+            }
+          }
+          return;
+        }
+        q.echoDue = false;
         q.chunks.push({ text, at: 0, done });
         this.schedule();
       },
-      key: () => (q.keyAt = this.now()),
+      key: () => {
+        q.keyAt = this.now();
+        q.echoDue = true;
+      },
       active: (shown) => {
         q.shown = shown;
       },

@@ -2,6 +2,7 @@
 // the test says so, taking clock time per unit, and a frame clock the test advances.
 import { expect, test } from '@playwright/test';
 import { BUDGET_MS, ECHO_MS, MAX_BYTES, MIN_BYTES, SMALL, START_BYTES, Writers, nextFrame, type Sink } from '../src/terminal/writer';
+import { MAX_ECHO_PAINT_ROWS, paintNow } from '../src/terminal/paint';
 
 /** Parse cost per unit at which START_BYTES is exactly one frame's budget: the budget then holds still. */
 const STEADY = BUDGET_MS / START_BYTES;
@@ -309,4 +310,134 @@ test('disposing the last busy terminal leaves no frame requested', () => {
   expect(clock.frames.length).toBe(0);
   ins[1].write(burst('b', 4 * FRAME_BYTES)); // a later burst still gets its frame
   expect(clock.frames.length).toBe(1);
+});
+
+test('a synchronous small post-keystroke echo paints once after sink.write returns; async, large, expired, repeat, or unkeyed writes do not', () => {
+  const clock = new Clock();
+  const ws = new Writers(clock.frame, clock.now, clock.later);
+  const events: string[] = [];
+  let syncMode = true;
+  let inWrite = false;
+  const got: string[] = [];
+  const w = ws.add({
+    write(data, cb) {
+      inWrite = true;
+      got.push(data);
+      if (syncMode) cb?.();
+      events.push(`write-return:${data}`);
+      inWrite = false;
+    },
+    paint() {
+      expect(inWrite).toBe(false); // never re-entrant inside xterm WriteBuffer callback
+      events.push(`paint:${got.at(-1)}`);
+    },
+  });
+  // Unkeyed small write: no paint.
+  w.write('u');
+  expect(events).toEqual(['write-return:u']);
+  // Keyed small sync echo: acks inside write, paints once after write returns; second chunk stays on rAF.
+  w.key();
+  w.write('a', () => events.push('done:a'));
+  expect(events).toEqual(['write-return:u', 'done:a', 'write-return:a', 'paint:a']);
+  w.write('b');
+  expect(events.at(-1)).toBe('write-return:b');
+  // Empty idle chunk (split UTF-8 lead byte) acks immediately without calling sink.write or consuming echoDue.
+  w.key();
+  w.write('', () => events.push('done:empty'));
+  expect(events.at(-1)).toBe('done:empty');
+  expect(got.at(-1)).toBe('b');
+  w.write('가');
+  expect(events.slice(-2)).toEqual(['write-return:가', 'paint:가']);
+  // Past ECHO_MS window: stays on rAF.
+  w.key();
+  clock.t += ECHO_MS;
+  w.write('z');
+  expect(events.at(-1)).toBe('write-return:z');
+  // Async parse (callback not invoked synchronously): does not paint prematurely.
+  syncMode = false;
+  w.key();
+  w.write('c');
+  expect(events.at(-1)).toBe('write-return:c');
+  // Large redraw right after a key (> SMALL): stays on rAF and clears echoDue.
+  syncMode = true;
+  w.key();
+  w.write('x'.repeat(SMALL + 1));
+  expect(events.at(-1)).toBe(`write-return:${'x'.repeat(SMALL + 1)}`);
+  w.write('d');
+  expect(events.at(-1)).toBe('write-return:d');
+});
+
+test('a throwing paint() or missing paint() never breaks writes or parse acks', () => {
+  const clock = new Clock();
+  const ws = new Writers(clock.frame, clock.now, clock.later);
+  const got: string[] = [];
+  let acks = 0;
+  const throwing = ws.add({
+    write: (d, cb) => (got.push(d), cb?.()),
+    paint: () => {
+      throw new Error('lost webgl context');
+    },
+  });
+  throwing.key();
+  expect(() => throwing.write('a', () => acks++)).not.toThrow();
+  throwing.key();
+  expect(() => throwing.write('b', () => acks++)).not.toThrow();
+  expect([got, acks]).toEqual([['a', 'b'], 2]);
+
+  const plainGot: string[] = [];
+  let plainAcks = 0;
+  const plain = ws.add({ write: (d, cb) => (plainGot.push(d), cb?.()) });
+  plain.key();
+  plain.write('x', () => plainAcks++);
+  expect([plainGot, plainAcks]).toEqual([['x'], 1]);
+});
+
+test('paintNow cancels pending rAF and refreshes compact dirty ranges, skipping paused, sync-output, wide redraws, and unknown internals', () => {
+  const cancelled: number[] = [];
+  let refreshed = 0;
+  const make = (over: {
+    paused?: boolean;
+    sync?: boolean;
+    start?: number;
+    end?: number;
+    frame?: number | null;
+  } = {}) => {
+    const debouncer = {
+      _animationFrame: (over.frame === null ? undefined : (over.frame ?? 42)) as number | undefined,
+      _rowStart: over.start,
+      _rowEnd: over.end,
+      _innerRefresh() {
+        refreshed++;
+        this._animationFrame = undefined;
+        this._rowStart = undefined;
+        this._rowEnd = undefined;
+      },
+    };
+    return {
+      debouncer,
+      term: {
+        _core: {
+          coreService: { decPrivateModes: { synchronizedOutput: over.sync ?? false } },
+          _renderService: { _isPaused: over.paused ?? false, _renderDebouncer: debouncer },
+        },
+      },
+    };
+  };
+  // Compact 1-row echo and exact MAX_ECHO_PAINT_ROWS boundary both flush.
+  const one = make({ start: 5, end: 5, frame: 17 });
+  expect(paintNow(one.term, (id) => cancelled.push(id))).toBe(true);
+  expect([refreshed, cancelled, one.debouncer._animationFrame]).toEqual([1, [17], undefined]);
+
+  const maxRows = make({ start: 1, end: MAX_ECHO_PAINT_ROWS, frame: 19 });
+  expect(paintNow(maxRows.term, (id) => cancelled.push(id))).toBe(true);
+  expect([refreshed, cancelled]).toEqual([2, [17, 19]]);
+
+  // No pending rAF, paused, DECSET 2026 sync-output, wide redraw (> MAX_ECHO_PAINT_ROWS), inverted range, or missing internals: skipped.
+  expect(paintNow(make({ start: 5, end: 5, frame: null }).term, (id) => cancelled.push(id))).toBe(false);
+  expect(paintNow(make({ start: 5, end: 5, paused: true }).term, (id) => cancelled.push(id))).toBe(false);
+  expect(paintNow(make({ start: 5, end: 5, sync: true }).term, (id) => cancelled.push(id))).toBe(false);
+  expect(paintNow(make({ start: 0, end: MAX_ECHO_PAINT_ROWS }).term, (id) => cancelled.push(id))).toBe(false);
+  expect(paintNow(make({ start: 5, end: 4 }).term, (id) => cancelled.push(id))).toBe(false);
+  expect(paintNow({})).toBe(false);
+  expect(refreshed).toBe(2);
 });

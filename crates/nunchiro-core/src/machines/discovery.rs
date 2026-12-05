@@ -121,7 +121,7 @@ pub(crate) fn reply(registry: &Mutex<Sessions>, alias: Option<String>) -> Respon
             .lock()
             .map_err(|_| "session registry unavailable")?;
         let home = s.remote_home();
-        let meta_file = super::meta::load(&home)?;
+        let meta_file = super::meta::load_or_default(&home);
         let inputs = s.machine_details(alias)?;
         let local = unfiltered.then(|| s.local_machine(&meta_file));
         let active_counts: BTreeMap<String, Option<u32>> = inputs
@@ -178,40 +178,41 @@ fn probe_details(
         return d;
     }
     match read("ssh", &["-G", &alias]) {
-            Ok(text) => {
-                for line in text.lines() {
-                    let Some((key, value)) = line.split_once(char::is_whitespace) else {
-                        continue;
-                    };
-                    let value = value.trim();
-                    if value.is_empty() || value == "none" {
-                        continue;
-                    }
-                    match key {
-                        "hostname" if d.host.is_none() => d.host = Some(value.into()),
-                        "user" if d.user.is_none() => d.user = Some(value.into()),
-                        "port" if d.port.is_none() => {
-                            d.port = value
-                                .parse::<u32>()
-                                .ok()
-                                .filter(|p| (1..=65535).contains(p))
-                        }
-                        "identityfile" => d.keys.push(value.into()),
-                        _ => {}
-                    }
+        Ok(text) => {
+            for line in text.lines() {
+                let Some((key, value)) = line.split_once(char::is_whitespace) else {
+                    continue;
+                };
+                let value = value.trim();
+                if value.is_empty() || value == "none" {
+                    continue;
                 }
-                if let Some(host) = &d.host {
-                    // OpenSSH indexes non-default ports as [host]:port. It reads known_hosts; it never adds a key.
-                    let lookup = match d.port {
-                        Some(p) if p != 22 => format!("[{host}]:{p}"),
-                        _ => host.clone(),
-                    };
-                    if lookup.starts_with('-') || lookup.chars().any(char::is_control) {
-                        d.error = Some("invalid discovered host".into());
-                    } else {
-                        match read("ssh-keygen", &["-lF", &lookup]) {
-                            Ok(output) => {
-                                d.fingerprint = output
+                match key {
+                    "hostname" if d.host.is_none() => d.host = Some(value.into()),
+                    "user" if d.user.is_none() => d.user = Some(value.into()),
+                    "port" if d.port.is_none() => {
+                        d.port = value
+                            .parse::<u32>()
+                            .ok()
+                            .filter(|p| (1..=65535).contains(p))
+                    }
+                    "identityfile" => d.keys.push(value.into()),
+                    _ => {}
+                }
+            }
+            if let Some(host) = &d.host {
+                // OpenSSH indexes non-default ports as [host]:port. It reads known_hosts; it never adds a key.
+                let lookup = match d.port {
+                    Some(p) if p != 22 => format!("[{host}]:{p}"),
+                    _ => host.clone(),
+                };
+                if lookup.starts_with('-') || lookup.chars().any(char::is_control) {
+                    d.error = Some("invalid discovered host".into());
+                } else {
+                    match read("ssh-keygen", &["-lF", &lookup]) {
+                        Ok(output) => {
+                            d.fingerprint =
+                                output
                                     .lines()
                                     .filter(|l| !l.starts_with('#'))
                                     .find_map(|line| {
@@ -228,16 +229,16 @@ fn probe_details(
                                                 )
                                             })
                                     })
-                            }
-                            // Look v9 C1: `ssh-keygen -F` exits 1 for a host not in known_hosts yet. That is no
-                            // fingerprint, not a failure; the row showed "ssh-keygen discovery failed: exit status: 1".
-                            Err(e) if e.ends_with("exit status: 1") => {}
-                            Err(e) => d.error = Some(e),
                         }
+                        // Look v9 C1: `ssh-keygen -F` exits 1 for a host not in known_hosts yet. That is no
+                        // fingerprint, not a failure; the row showed "ssh-keygen discovery failed: exit status: 1".
+                        Err(e) if e.ends_with("exit status: 1") => {}
+                        Err(e) => d.error = Some(e),
                     }
                 }
             }
-            Err(e) => d.error = Some(e),
         }
+        Err(e) => d.error = Some(e),
+    }
     d
 }

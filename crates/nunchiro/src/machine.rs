@@ -121,7 +121,7 @@ fn relay(home: &Path) -> Result<(), String> {
         "{}",
         serde_json::to_string(&response).map_err(|e| e.to_string())?
     );
-    return Ok(());
+    Ok(())
 }
 
 fn list_cmd(home: &Path, args: &[String]) -> Result<(), String> {
@@ -143,9 +143,10 @@ fn list_cmd(home: &Path, args: &[String]) -> Result<(), String> {
         return Err("unexpected machine list reply".into());
     };
     if let Some(local) = local {
-        let cap = local
-            .max_workers
-            .map_or("unlimited".into(), |c| format!("{}/{c}", local.active_workers));
+        let cap = local.max_workers.map_or_else(
+            || format!("{}/unlimited", local.active_workers),
+            |c| format!("{}/{c}", local.active_workers),
+        );
         let role = local
             .role_note
             .as_deref()

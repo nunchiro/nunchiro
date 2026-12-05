@@ -578,7 +578,7 @@ pub(crate) fn status(
         }
     }
     let unfiltered = label.is_none();
-    let meta_file = meta::load(home)?;
+    let meta_file = meta::load_or_default(home);
     let (aliases, local) = {
         let s = registry
             .lock()
@@ -618,7 +618,10 @@ pub(crate) fn status(
                 let s = registry
                     .lock()
                     .map_err(|_| "session registry unavailable")?;
-                (s.machine_config(&machine), s.remote_active_workers(&machine))
+                (
+                    s.machine_config(&machine),
+                    s.remote_active_workers(&machine),
+                )
             };
             let m = meta_file.for_alias(&machine);
             Ok(Status {
@@ -641,10 +644,11 @@ pub(crate) fn status(
 /// When `caller_project` is `Some`, paired `projects` maps are filtered to entries matching that project so a
 /// session caller never learns unrelated folder paths on the owner's Mac.
 pub(crate) fn list_cached(sessions: &Sessions, caller_project: Option<&Path>) -> Response {
-    let meta_file = meta::load(&sessions.remote_home())?;
+    let meta_file = meta::load_or_default(&sessions.remote_home());
     let local = Some(sessions.local_machine(&meta_file));
     let aliases = sessions.remote_aliases(known(&sessions.remote_home())?);
-    let canon_caller = caller_project.map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+    let canon_caller =
+        caller_project.map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
     let machines = aliases
         .into_iter()
         .map(|machine| {
@@ -667,7 +671,8 @@ pub(crate) fn list_cached(sessions: &Sessions, caller_project: Option<&Path>) ->
                     .projects
                     .into_iter()
                     .filter(|(local_dir, _)| {
-                        fs::canonicalize(local_dir).unwrap_or_else(|_| local_dir.clone()) == *project
+                        fs::canonicalize(local_dir).unwrap_or_else(|_| local_dir.clone())
+                            == *project
                     })
                     .collect(),
                 None => config.projects,

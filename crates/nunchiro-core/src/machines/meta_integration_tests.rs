@@ -100,12 +100,20 @@ fn machine_meta_set_wire_tri_state_and_owner_only() {
     }))
     .unwrap();
     core.handle_heard(req_clear_cap).unwrap();
-    assert_eq!(meta::load(home.path()).unwrap().for_alias("macbook").max_workers, None);
+    assert_eq!(
+        meta::load(home.path())
+            .unwrap()
+            .for_alias("macbook")
+            .max_workers,
+        None
+    );
 
     // Unknown alias refused
     let err = core
         .handle_heard(Request::MachineMetaSet {
-            target: MetaTarget::Alias { alias: "ghost".into() },
+            target: MetaTarget::Alias {
+                alias: "ghost".into(),
+            },
             role_note: Some(Some("nope".into())),
             max_workers: None,
         })
@@ -153,7 +161,8 @@ fn machine_list_cached_filters_session_projects_and_separates_local() {
 
     let mut core = Sessions::open(home.path()).unwrap();
     // With 0 paired environments, machines is empty and local is Some(This Mac).
-    let Reply::Machines { machines, local } = core.handle_heard(Request::MachineList).unwrap() else {
+    let Reply::Machines { machines, local } = core.handle_heard(Request::MachineList).unwrap()
+    else {
         panic!("expected Reply::Machines");
     };
     assert!(machines.is_empty());
@@ -184,14 +193,17 @@ fn machine_list_cached_filters_session_projects_and_separates_local() {
     })
     .unwrap();
     core.handle_heard(Request::MachineMetaSet {
-        target: MetaTarget::Alias { alias: "macbook".into() },
+        target: MetaTarget::Alias {
+            alias: "macbook".into(),
+        },
         role_note: Some(Some("GPU runner".into())),
         max_workers: Some(Some(6)),
     })
     .unwrap();
 
     // Owner sees both projects + local + paired
-    let Reply::Machines { machines, local } = core.handle_heard(Request::MachineList).unwrap() else {
+    let Reply::Machines { machines, local } = core.handle_heard(Request::MachineList).unwrap()
+    else {
         panic!("expected Reply::Machines");
     };
     assert_eq!(machines.len(), 1);
@@ -207,7 +219,9 @@ fn machine_list_cached_filters_session_projects_and_separates_local() {
         id: "lead-a".into(),
         project: canon_a.clone(),
     };
-    let Reply::Machines { machines, local } = core.handle_agent(&caller, Request::MachineList).unwrap() else {
+    let Reply::Machines { machines, local } =
+        core.handle_agent(&caller, Request::MachineList).unwrap()
+    else {
         panic!("expected Reply::Machines");
     };
     assert_eq!(machines.len(), 1);
@@ -243,7 +257,11 @@ fn forget_machine_clears_multi_project_default_machine_emits_one_digest_notice_a
             "untested": false
         }]
     });
-    fs::write(home.path().join("sessions.json"), serde_json::to_vec(&seed_session).unwrap()).unwrap();
+    fs::write(
+        home.path().join("sessions.json"),
+        serde_json::to_vec(&seed_session).unwrap(),
+    )
+    .unwrap();
     let mut core = Sessions::open(home.path()).unwrap();
     core.handle_heard(Request::AddMachine {
         alias: "macbook".into(),
@@ -262,7 +280,9 @@ fn forget_machine_clears_multi_project_default_machine_emits_one_digest_notice_a
     })
     .unwrap();
     core.handle_heard(Request::MachineMetaSet {
-        target: MetaTarget::Alias { alias: "macbook".into() },
+        target: MetaTarget::Alias {
+            alias: "macbook".into(),
+        },
         role_note: Some(Some("Build Mac".into())),
         max_workers: Some(Some(2)),
     })
@@ -271,7 +291,12 @@ fn forget_machine_clears_multi_project_default_machine_emits_one_digest_notice_a
     let registry = Mutex::new(core);
 
     // Unknown alias refused for default-machine
-    let err = ledger::dispatch(&registry, None, task_req("default-machine", "nope", canon_a.clone())).unwrap_err();
+    let err = ledger::dispatch(
+        &registry,
+        None,
+        task_req("default-machine", "nope", canon_a.clone()),
+    )
+    .unwrap_err();
     assert!(err.contains("unknown machine"), "{err}");
 
     // Session refused for default-machine
@@ -279,17 +304,44 @@ fn forget_machine_clears_multi_project_default_machine_emits_one_digest_notice_a
         id: seed_id.clone(),
         project: canon_a.clone(),
     };
-    let err = ledger::dispatch(&registry, Some(&caller), task_req("default-machine", "macbook", canon_a.clone())).unwrap_err();
-    assert!(err.contains("user") || err.contains("owner") || err.contains("only"), "{err}");
+    let err = ledger::dispatch(
+        &registry,
+        Some(&caller),
+        task_req("default-machine", "macbook", canon_a.clone()),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("user") || err.contains("owner") || err.contains("only"),
+        "{err}"
+    );
 
     // Owner sets default-machine on alpha and beta; leaves gamma on This Mac
-    ledger::dispatch(&registry, None, task_req("default-machine", "macbook", canon_a.clone())).unwrap();
-    ledger::dispatch(&registry, None, task_req("default-machine", "macbook", canon_b.clone())).unwrap();
-    assert!(!crate::playbook::path(&canon_a).exists(), "default-machine must not write playbook.toml");
+    ledger::dispatch(
+        &registry,
+        None,
+        task_req("default-machine", "macbook", canon_a.clone()),
+    )
+    .unwrap();
+    ledger::dispatch(
+        &registry,
+        None,
+        task_req("default-machine", "macbook", canon_b.clone()),
+    )
+    .unwrap();
+    assert!(
+        !crate::playbook::path(&canon_a).exists(),
+        "default-machine must not write playbook.toml"
+    );
 
     let ledger = Ledger::open(home.path());
-    assert_eq!(ledger.place(&canon_a).default_machine.as_deref(), Some("macbook"));
-    assert_eq!(ledger.place(&canon_b).default_machine.as_deref(), Some("macbook"));
+    assert_eq!(
+        ledger.place(&canon_a).default_machine.as_deref(),
+        Some("macbook")
+    );
+    assert_eq!(
+        ledger.place(&canon_b).default_machine.as_deref(),
+        Some("macbook")
+    );
     assert_eq!(ledger.place(&canon_c).default_machine, None);
 
     // Removing an unused environment emits ZERO cleanup notices
@@ -314,7 +366,12 @@ fn forget_machine_clears_multi_project_default_machine_emits_one_digest_notice_a
         .iter()
         .filter(|l| l.text.contains("macbook") && l.text.contains("alpha, beta"))
         .collect();
-    assert_eq!(note_lines.len(), 1, "expected 1 digest cleanup line: {:?}", daily.lines);
+    assert_eq!(
+        note_lines.len(),
+        1,
+        "expected 1 digest cleanup line: {:?}",
+        daily.lines
+    );
 
     // Idempotent: clearing again yields 0 projects and does not add a duplicate notice
     let second = ledger.clear_default_machine("macbook").unwrap();
@@ -342,12 +399,165 @@ fn remote_session_cannot_be_named_project_coordinator() {
         "machine": "macbook"
     }))
     .unwrap();
-    core.remote.cache.insert("macbook".into(), vec![remote_session]);
+    core.remote
+        .cache
+        .insert("macbook".into(), vec![remote_session]);
     let registry = Mutex::new(core);
     let err = ledger::dispatch(
         &registry,
         None,
         task_req("coordinator", "remote-sess-1", canon),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("remote session cannot coordinate"),
+        "expected remote coordinator refusal, got: {err}"
+    );
+}
+
+#[test]
+fn corrupt_sidecar_fails_forget_early_while_reads_still_succeed() {
+    let home = TempHome::new("corrupt-sidecar-read-forget");
+    let proj = home.path().join("alpha");
+    fs::create_dir_all(&proj).unwrap();
+    let canon = fs::canonicalize(&proj).unwrap();
+
+    let mut core = Sessions::open(home.path()).unwrap();
+    core.handle_heard(Request::AddMachine {
+        alias: "macbook".into(),
+        host: "macbook.local".into(),
+        user: Some("alice".into()),
+        port: None,
+        replace: false,
+    })
+    .unwrap();
+    let registry = Mutex::new(core);
+    ledger::dispatch(
+        &registry,
+        None,
+        task_req("default-machine", "macbook", canon.clone()),
+    )
+    .unwrap();
+
+    // Corrupt machine-meta.v1.json
+    fs::write(meta::path(home.path()), b"{not json").unwrap();
+
+    // Read-only MachineList degrades gracefully instead of breaking Environments
+    let list_reply = {
+        let s = registry.lock().unwrap();
+        crate::machines::list_cached(&s, None).unwrap()
+    };
+    assert!(matches!(list_reply, Reply::Machines { machines, .. } if machines.len() == 1));
+
+    // Write path (forget_machine) fails closed BEFORE modifying settings.json or ledger
+    let err = sessions::forget_machine(&registry, "macbook").unwrap_err();
+    assert!(err.contains("invalid machine metadata"), "got: {err}");
+    assert_eq!(
+        Ledger::open(home.path())
+            .place(&canon)
+            .default_machine
+            .as_deref(),
+        Some("macbook")
+    );
+    let list_after = {
+        let s = registry.lock().unwrap();
+        crate::machines::list_cached(&s, None).unwrap()
+    };
+    assert!(matches!(list_after, Reply::Machines { machines, .. } if machines.len() == 1));
+}
+
+#[test]
+fn forget_machine_replay_cleans_leftover_state_and_re_removal_emits_fresh_notice() {
+    let home = TempHome::new("forget-replay-and-fresh-notice");
+    let proj = home.path().join("alpha");
+    fs::create_dir_all(&proj).unwrap();
+    let canon = fs::canonicalize(&proj).unwrap();
+
+    // Pair macbook, set default_machine + metadata, then remove macbook from settings.json/machines.json
+    // directly to simulate a crash right after settings write before ledger/meta cleanup ran.
+    let mut core = Sessions::open(home.path()).unwrap();
+    core.handle_heard(Request::AddMachine {
+        alias: "macbook".into(),
+        host: "macbook.local".into(),
+        user: Some("alice".into()),
+        port: None,
+        replace: false,
+    })
+    .unwrap();
+    let registry = Mutex::new(core);
+    ledger::dispatch(
+        &registry,
+        None,
+        task_req("default-machine", "macbook", canon.clone()),
+    )
+    .unwrap();
+    meta::set(
+        home.path(),
+        &MetaTarget::Alias {
+            alias: "macbook".into(),
+        },
+        Some(Some("Build box".into())),
+        Some(Some(3)),
+    )
+    .unwrap();
+    drop(registry);
+    fs::write(home.path().join("settings.json"), b"{}").unwrap();
+    let _ = fs::remove_file(home.path().join("machines.json"));
+
+    let registry = Mutex::new(Sessions::open(home.path()).unwrap());
+    sessions::forget_machine(&registry, "macbook").unwrap();
+    assert_eq!(
+        Ledger::open(home.path()).place(&canon).default_machine,
+        None
+    );
+    let mf = meta::load(home.path()).unwrap();
+    assert!(!mf.machines.contains_key("macbook"));
+    assert_eq!(mf.notices.len(), 1);
+    let first_ts = mf.notices[0].at_ms;
+
+    // Re-pairing and removing the same alias with the same project emits a new notice with fresh timestamp
+    let second = meta::remove_machine(
+        home.path(),
+        "macbook",
+        vec!["alpha".into()],
+        first_ts + 5_000,
+    )
+    .unwrap()
+    .expect("fresh notice expected");
+    assert_eq!(second.at_ms, first_ts + 5_000);
+    assert_eq!(meta::load(home.path()).unwrap().notices.len(), 2);
+}
+
+#[test]
+fn forwarded_worker_cannot_coordinate_and_remote_caller_cannot_list_machines() {
+    let home = TempHome::new("forwarded-coord-and-list");
+    let proj = home.path().join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let canon = fs::canonicalize(&proj).unwrap();
+
+    let mut core = Sessions::open(home.path()).unwrap();
+    core.mark_remote_grant_for_test("remote-lead");
+    assert!(core.is_remote_session("remote-lead"));
+
+    // Remote caller attempting MachineList is refused
+    let caller = Caller {
+        id: "remote-lead".into(),
+        project: canon.clone(),
+    };
+    let err = core
+        .handle_agent(&caller, Request::MachineList)
+        .unwrap_err();
+    assert!(
+        err.contains("local to this Mac") || err.contains("operation not granted"),
+        "expected remote MachineList refusal, got: {err}"
+    );
+
+    // Coordinator refuses remote-lead directly too
+    let registry = Mutex::new(core);
+    let err = ledger::dispatch(
+        &registry,
+        None,
+        task_req("coordinator", "remote-lead", canon),
     )
     .unwrap_err();
     assert!(

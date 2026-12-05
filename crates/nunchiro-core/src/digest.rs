@@ -315,10 +315,13 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
                 at: notice.at_ms,
                 group: "notes".into(),
                 text: format!(
-                    "Removed environment {} — default machine reset to This Mac for {}",
+                    "Removed environment {}: default machine reset to This Mac for {}",
                     notice.machine, list
                 ),
-                detail: Some("Projects that defaulted to the removed environment now run on This Mac.".into()),
+                detail: Some(
+                    "Projects that defaulted to the removed environment now run on This Mac."
+                        .into(),
+                ),
                 place: None,
                 task: None,
                 item: None,

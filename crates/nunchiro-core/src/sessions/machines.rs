@@ -132,17 +132,22 @@ impl Sessions {
             active_workers: self.local_active_workers(),
         }
     }
-    /// SET-2: whether `id` refers to a remote/mirrored session (cannot be named a project coordinator).
+    /// SET-2: whether `id` refers to a remote, mirrored, or forwarded-worker session
+    /// (cannot be named a project coordinator).
+    #[cfg(test)]
+    pub(crate) fn mark_remote_grant_for_test(&mut self, id: &str) {
+        self.grants.remote.insert(id.to_string());
+    }
     pub(crate) fn is_remote_session(&self, id: &str) -> bool {
-        self.entries
-            .get(id)
-            .is_some_and(|e| e.meta.machine.is_some())
-            || self
-                .remote
-                .cache
-                .values()
-                .flatten()
-                .any(|s| s.id == id)
+        self.grants.remote.contains(id)
+            || self.entries.get(id).is_some_and(|e| {
+                e.meta.machine.is_some()
+                    || e.meta
+                        .parent
+                        .as_deref()
+                        .is_some_and(|p| self.grants.remote.contains(p))
+            })
+            || self.remote.cache.values().flatten().any(|s| s.id == id)
     }
     pub(crate) fn machine_details(
         &self,
@@ -338,10 +343,24 @@ impl Sessions {
                 .map_err(|e| format!("invalid machines settings: {e}"))?,
             None => BTreeMap::new(),
         };
-        if !known.iter().any(|a| a == alias)
-            && !machines.contains_key(alias)
-            && !self.settings.machines.contains_key(alias)
-        {
+        // Validate sidecar BEFORE any write so a corrupt machine-meta.v1.json refuses cleanly.
+        let meta_file = crate::machines::meta::load(&self.home)?;
+        let listed = known.iter().any(|a| a == alias)
+            || machines.contains_key(alias)
+            || self.settings.machines.contains_key(alias);
+        if !listed {
+            // Allow idempotent replay cleanup if a previous removal crashed after writing settings.json.
+            let cleared = crate::ledger::Ledger::open(&self.home).clear_default_machine(alias)?;
+            let had_meta = meta_file.machines.contains_key(alias);
+            if !cleared.is_empty() || had_meta {
+                crate::machines::meta::remove_machine(
+                    &self.home,
+                    alias,
+                    cleared,
+                    crate::queue::now_ms(),
+                )?;
+                return Ok(Reply::Ack);
+            }
             return Err("machine alias is not listed".into());
         }
         machines.remove(alias);

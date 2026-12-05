@@ -169,6 +169,18 @@ pub fn load(home: &Path) -> Result<MetaFile, String> {
     Ok(file)
 }
 
+/// Read-path loader: falls back to empty defaults with a stderr warning if the sidecar is corrupt,
+/// so status/list/details views remain available while writes stay fail-closed via `load()`.
+pub fn load_or_default(home: &Path) -> MetaFile {
+    match load(home) {
+        Ok(file) => file,
+        Err(e) => {
+            eprintln!("nunchiro: machine metadata unreadable ({e}); using defaults");
+            MetaFile::new()
+        }
+    }
+}
+
 pub fn save(home: &Path, file: &MetaFile) -> Result<(), String> {
     if file.version != VERSION {
         return Err(format!(
@@ -228,29 +240,19 @@ pub fn remove_machine(
     let mut file = load(home)?;
     let removed = file.machines.remove(alias).is_some();
     cleared_projects.sort();
-    cleared_projects.dedup();
     let notice = if !cleared_projects.is_empty() {
-        let already = file
-            .notices
-            .iter()
-            .find(|n| n.machine == alias && n.projects == cleared_projects)
-            .cloned();
-        if let Some(existing) = already {
-            Some(existing)
-        } else {
-            let n = CleanupNotice {
-                id: format!("rm-{alias}-{now_ms}"),
-                machine: alias.to_string(),
-                projects: cleared_projects,
-                at_ms: now_ms,
-            };
-            file.notices.push(n.clone());
-            if file.notices.len() > MAX_NOTICES {
-                let drop = file.notices.len() - MAX_NOTICES;
-                file.notices.drain(..drop);
-            }
-            Some(n)
+        let n = CleanupNotice {
+            id: format!("rm-{alias}-{now_ms}"),
+            machine: alias.to_string(),
+            projects: cleared_projects,
+            at_ms: now_ms,
+        };
+        file.notices.push(n.clone());
+        if file.notices.len() > MAX_NOTICES {
+            let drop = file.notices.len() - MAX_NOTICES;
+            file.notices.drain(..drop);
         }
+        Some(n)
     } else {
         None
     };
@@ -285,17 +287,20 @@ mod tests {
 
     #[test]
     fn role_note_unicode_scalar_limit_and_control_rejection() {
-        let exact_80: String = std::iter::repeat('가').take(80).collect();
+        let exact_80: String = std::iter::repeat_n('가', 80).collect();
         assert_eq!(
             validate_role_note(&format!("  {exact_80}  ")).unwrap(),
             Some(exact_80)
         );
-        let over_81: String = std::iter::repeat('가').take(81).collect();
+        let over_81: String = std::iter::repeat_n('가', 81).collect();
         assert!(validate_role_note(&over_81).is_err());
 
         assert_eq!(validate_role_note("   ").unwrap(), None);
         for bad in ["a\nb", "a\rb", "a\tb", "a\0b", "a\u{0085}b", "a\u{007f}b"] {
-            assert!(validate_role_note(bad).is_err(), "expected error for {bad:?}");
+            assert!(
+                validate_role_note(bad).is_err(),
+                "expected error for {bad:?}"
+            );
         }
     }
 
@@ -378,7 +383,8 @@ mod tests {
         assert!(n0.is_none());
         assert!(load(dir.path()).unwrap().notices.is_empty());
 
-        // Multiple projects -> single notice, idempotent on replay.
+        // Multiple projects (including two sharing a basename) -> single notice; empty replay adds none;
+        // later removal of the same alias emits a fresh notice with the new timestamp.
         let n1 = remove_machine(
             dir.path(),
             "macbook",
@@ -387,7 +393,13 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(n1.projects, vec!["alpha", "beta"]);
+        assert_eq!(n1.projects, vec!["alpha", "alpha", "beta"]);
+        assert!(
+            remove_machine(dir.path(), "macbook", vec![], 2500)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(load(dir.path()).unwrap().notices.len(), 1);
         let n2 = remove_machine(
             dir.path(),
             "macbook",
@@ -396,8 +408,9 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(n2.id, n1.id);
-        assert_eq!(load(dir.path()).unwrap().notices.len(), 1);
+        assert_eq!(n2.at_ms, 3000);
+        assert_ne!(n2.id, n1.id);
+        assert_eq!(load(dir.path()).unwrap().notices.len(), 2);
     }
 
     #[test]

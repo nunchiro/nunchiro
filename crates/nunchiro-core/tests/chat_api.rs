@@ -24,6 +24,8 @@ mod no_transcript {
     fn session(home: &std::path::Path, agent_session_id: Option<&str>) -> Session {
         Session {
             side_chat: false,
+            remote_worker: false,
+            start_receipt: None,
             stopped_sends: Vec::new(),
             send_waits: Default::default(),
             side_parent: None,

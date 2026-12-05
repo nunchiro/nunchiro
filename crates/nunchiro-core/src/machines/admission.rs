@@ -19,8 +19,6 @@ pub(crate) type ReceiptKey = (Option<String>, String);
 
 #[derive(Debug, Clone)]
 struct Reservation {
-    #[allow(dead_code)]
-    receipt_key: Option<ReceiptKey>,
     expires_at: Instant,
 }
 
@@ -45,7 +43,7 @@ impl SlotTable {
         &mut self,
         active: usize,
         cap: Option<u32>,
-        receipt_key: Option<ReceiptKey>,
+        _receipt_key: Option<ReceiptKey>,
         now: Instant,
     ) -> Result<u64, String> {
         let reserved = self.live_count(now);
@@ -61,7 +59,6 @@ impl SlotTable {
         self.slots.insert(
             token,
             Reservation {
-                receipt_key,
                 expires_at: now + SLOT_LEASE,
             },
         );
@@ -122,13 +119,16 @@ impl<'a> SlotGuard<'a> {
     }
 
     /// Disarm and validate commit capacity using an already-held `&mut Sessions`.
-    pub(crate) fn commit(&mut self, sessions: &mut Sessions, cap: Option<u32>) -> Result<(), String> {
+    pub(crate) fn commit(
+        &mut self,
+        sessions: &mut Sessions,
+        cap: Option<u32>,
+    ) -> Result<(), String> {
         self.armed = false;
         sessions.commit_worker_slot(self.token, cap)
     }
 
     /// Disarm and release the reservation using an already-held `&mut Sessions`.
-    #[cfg(test)]
     pub(crate) fn cancel(&mut self, sessions: &mut Sessions) {
         if self.armed {
             self.armed = false;
@@ -139,9 +139,8 @@ impl<'a> SlotGuard<'a> {
 
 impl Drop for SlotGuard<'_> {
     fn drop(&mut self) {
-        if self.armed
-            && let Ok(mut sessions) = self.registry.lock()
-        {
+        if self.armed {
+            let mut sessions = self.registry.lock().unwrap_or_else(|e| e.into_inner());
             sessions.release_worker_slot(self.token);
         }
     }
@@ -210,9 +209,7 @@ pub(crate) fn unwrap_admit(
     if !valid_inner {
         return Err("admit carries a start request only".into());
     }
-    if let Request::Forwarded {
-        request: inner, ..
-    } = &*start
+    if let Request::Forwarded { request: inner, .. } = &*start
         && !matches!(**inner, Request::Start { .. } | Request::StartAnyway { .. })
     {
         return Err("admit carries a start request only".into());
@@ -228,53 +225,30 @@ pub(crate) fn check_access_ceiling(
     if access == MachineAccess::FullAccess {
         return Ok(());
     }
-    let asks_bypass = start.args.iter().any(|a| {
-        a == "--dangerously-skip-permissions"
+    let mut asks_bypass = false;
+    let mut prev_approval_flag = false;
+    let mut prev_perm_flag = false;
+    for a in &start.args {
+        if a == "--dangerously-skip-permissions"
             || a == "--dangerously-bypass-approvals-and-sandbox"
             || a == "--yolo"
-            || a == "bypassPermissions"
-            || a == "never"
-    });
+            || a == "--permission-mode=bypassPermissions"
+            || a == "--ask-for-approval=never"
+            || a == "-a=never"
+            || (prev_perm_flag && a == "bypassPermissions")
+            || (prev_approval_flag && a == "never")
+        {
+            asks_bypass = true;
+            break;
+        }
+        prev_approval_flag = a == "-a" || a == "--ask-for-approval";
+        prev_perm_flag = a == "--permission-mode";
+    }
     if asks_bypass {
-        return Err(RefusalCode::ApprovalRequired.format(
-            "requested permission flags exceed this machine's access level",
-        ));
+        return Err(RefusalCode::ApprovalRequired
+            .format("requested permission flags exceed this machine's access level"));
     }
     Ok(())
-}
-
-/// SET-2 Target Resolution Rules 1 & 2:
-/// - Rule 1: Explicit target wins (`"this-mac"` / `""` => `Ok(None)` local; unknown alias => `Err(offline: ...)`).
-/// - Rule 2: Otherwise `Place.default_machine` for canonical project (`None` => local).
-pub(crate) fn resolve_target_machine(
-    home: &Path,
-    project: &Path,
-    explicit: Option<&str>,
-    known_aliases: &[String],
-) -> Result<Option<String>, String> {
-    if let Some(raw) = explicit {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("this-mac") {
-            return Ok(None);
-        }
-        if !known_aliases.iter().any(|a| a == trimmed) {
-            return Err(RefusalCode::Offline.format(&format!(
-                "machine alias {trimmed:?} is not paired"
-            )));
-        }
-        return Ok(Some(trimmed.to_string()));
-    }
-    let canonical = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
-    let place = crate::ledger::Ledger::open(home).place(&canonical);
-    let Some(alias) = place.default_machine else {
-        return Ok(None);
-    };
-    if !known_aliases.iter().any(|a| a == &alias) {
-        return Err(RefusalCode::Offline.format(&format!(
-            "project default machine {alias:?} is not paired"
-        )));
-    }
-    Ok(Some(alias))
 }
 
 /// SET-2 Rule 1: `Request::Remote { machine: "this-mac", .. }` (when `"this-mac"` is not a paired SSH alias)
@@ -283,48 +257,41 @@ pub(crate) fn unwrap_explicit_local(
     registry: &Mutex<Sessions>,
     home: &Path,
     request: Request,
-) -> (Request, bool) {
-    let Request::Remote {
-        ref machine,
-        ref request,
-    } = request
-    else {
-        return (request, false);
+) -> Result<(Request, bool), String> {
+    let Request::Remote { machine, request } = request else {
+        return Ok((request, false));
     };
     if !machine.eq_ignore_ascii_case("this-mac")
-        || matches!(
-            **request,
-            Request::Admit { .. } | Request::MachineStart { .. } | Request::Forwarded { .. }
+        || !matches!(
+            *request,
+            Request::Start { .. } | Request::StartAnyway { .. }
         )
     {
-        return (
-            Request::Remote {
-                machine: machine.clone(),
-                request: request.clone(),
-            },
-            false,
-        );
+        return Ok((Request::Remote { machine, request }, false));
     }
+    let known = crate::machines::known(home)?;
     let is_paired = registry
         .lock()
-        .ok()
-        .and_then(|s| crate::machines::known(home).ok().map(|k| s.remote_aliases(k)))
-        .is_some_and(|aliases| aliases.iter().any(|a| a == machine));
+        .map_err(|_| "session registry unavailable".to_string())?
+        .remote_aliases(known)
+        .iter()
+        .any(|a| a == &machine);
     if is_paired {
-        return (
-            Request::Remote {
-                machine: machine.clone(),
-                request: request.clone(),
-            },
-            false,
-        );
+        return Ok((Request::Remote { machine, request }, false));
     }
-    ((**request).clone(), true)
+    Ok((*request, true))
 }
 
 /// SET-2 Rule 2 & 4: Resolve `Place.default_machine` for a local worker start with no explicit machine target.
 /// Returns `Ok(None)` to stay local, `Ok(Some((alias, rewritten_request)))` to route remotely, or a typed
 /// refusal (`offline:` / `project_not_allowed:`) with zero silent local fallback.
+pub(crate) fn project_default_machine(home: &Path, project: &Path) -> Option<String> {
+    let canonical = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+    crate::ledger::Ledger::open(home)
+        .place(&canonical)
+        .default_machine
+}
+
 pub(crate) fn default_remote_start(
     sessions: &Sessions,
     home: &Path,
@@ -334,10 +301,15 @@ pub(crate) fn default_remote_start(
     receipt: Option<&str>,
     anyway: bool,
 ) -> Result<Option<(String, Request)>, String> {
-    let aliases = sessions.remote_aliases(crate::machines::known(home)?);
-    let Some(alias) = resolve_target_machine(home, &session.project, None, &aliases)? else {
+    // Check Place.default_machine FIRST so a corrupt machines.json never blocks projects with no default machine.
+    let Some(alias) = project_default_machine(home, &session.project) else {
         return Ok(None);
     };
+    let aliases = sessions.remote_aliases(crate::machines::known(home)?);
+    if !aliases.iter().any(|a| a == &alias) {
+        return Err(RefusalCode::Offline
+            .format(&format!("project default machine {alias:?} is not paired")));
+    }
     let canonical =
         std::fs::canonicalize(&session.project).unwrap_or_else(|_| session.project.clone());
     let cfg = sessions.machine_config(&alias);
@@ -384,44 +356,249 @@ pub(crate) fn start_receipt_of(request: &Request) -> Option<&str> {
     }
 }
 
+pub(crate) struct StartFlags {
+    pub anyway: bool,
+    pub machine: Option<MachineAccess>,
+    pub admit_cap: Option<u32>,
+    pub from_admit: bool,
+    pub explicit_local: bool,
+}
+
+pub(crate) struct HeldSlot<'a> {
+    pub guard: SlotGuard<'a>,
+    pub cap: Option<u32>,
+    pub receipt: Option<String>,
+    pub remote_worker: bool,
+}
+
+pub(crate) enum RouteOrLock<'a> {
+    Continue(std::sync::MutexGuard<'a, Sessions>),
+    Routed(Box<crate::api::Response>),
+}
+
+/// Unwrap explicit local target (`--machine this-mac`), `Admit`, `MachineStart`, and `StartAnyway`.
+pub(crate) fn unwrap_start_envelope(
+    registry: &Mutex<Sessions>,
+    home: &Path,
+    request: Request,
+    owner: bool,
+) -> Result<(Request, StartFlags), String> {
+    let (request, explicit_local) = unwrap_explicit_local(registry, home, request)?;
+    let (request, admit_cap, from_admit) = unwrap_admit(request, owner)?;
+    let (request, machine) = crate::machines::unwrap_machine_start(request, owner)?;
+    let (request, anyway) = crate::pressure::unwrap_anyway(request, owner)?;
+    Ok((
+        request,
+        StartFlags {
+            anyway,
+            machine,
+            admit_cap,
+            from_admit,
+            explicit_local,
+        },
+    ))
+}
+
 /// SET-2 Rule 2: if a worker start targets a project with `Place.default_machine`, dispatch it remotely
-/// (failing closed if locked/token/unmapped) and return `Some(response)`; otherwise return `None` with
-/// the `MutexGuard` intact for local execution.
+/// (failing closed if locked/token/unmapped); otherwise return the `MutexGuard` intact for local execution.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn try_route_default_start<'a>(
     registry: &'a Mutex<Sessions>,
     sessions: std::sync::MutexGuard<'a, Sessions>,
     home: &Path,
     req_token: &str,
-    caller: Option<&crate::grants::Caller>,
+    caller: &crate::grants::Caller,
     stopping: &std::sync::atomic::AtomicBool,
     session: &StartSession,
     folder: Option<&PathBuf>,
     start_env: &std::collections::BTreeMap<String, String>,
     receipt: Option<&str>,
     anyway: bool,
-) -> Result<std::sync::MutexGuard<'a, Sessions>, crate::api::Response> {
-    let routed = match default_remote_start(&sessions, home, session, folder, start_env, receipt, anyway) {
-        Ok(Some(r)) => r,
-        Ok(None) => return Ok(sessions),
-        Err(e) => return Err(Err(e)),
+) -> RouteOrLock<'a> {
+    let routed_err = |e: String| RouteOrLock::Routed(Box::new(Err(e)));
+    // Release Mutex<Sessions> before reading ledger/machines.json from disk.
+    drop(sessions);
+    let Some(alias) = project_default_machine(home, &session.project) else {
+        return match registry.lock() {
+            Ok(s) => RouteOrLock::Continue(s),
+            Err(_) => routed_err("session registry unavailable".into()),
+        };
     };
-    let (alias, mut req) = routed;
-    if let Some(c) = caller {
-        if sessions.locked(&c.id) {
-            return Err(Err("the chief of staff's seat works on this Mac only".into()));
-        }
-        if sessions.token_of(c).is_some() {
-            return Err(Err("operation not granted to a token on another machine".into()));
-        }
-        drop(sessions);
-        if let Err(e) = crate::plugins::check_request(home, crate::plugins::Asker::Agent, &c.id, &mut req, true) {
-            return Err(Err(e));
-        }
-        return Err(crate::grants::dispatch_remote(registry, req_token, alias, req, stopping));
+    let known = match crate::machines::known(home) {
+        Ok(k) => k,
+        Err(e) => return routed_err(e),
+    };
+    let sessions = match registry.lock() {
+        Ok(s) => s,
+        Err(_) => return routed_err("session registry unavailable".into()),
+    };
+    if !sessions.remote_aliases(known).iter().any(|a| a == &alias) {
+        return routed_err(
+            RefusalCode::Offline
+                .format(&format!("project default machine {alias:?} is not paired")),
+        );
+    }
+    let canonical =
+        std::fs::canonicalize(&session.project).unwrap_or_else(|_| session.project.clone());
+    let cfg = sessions.machine_config(&alias);
+    let Some(mapped) = cfg
+        .projects
+        .get(&canonical)
+        .or_else(|| cfg.projects.get(&session.project))
+        .cloned()
+    else {
+        return routed_err(RefusalCode::ProjectNotAllowed.format(&format!(
+            "project default machine {alias:?} has no folder mapping for this project"
+        )));
+    };
+    if sessions.locked(&caller.id) {
+        return routed_err("the chief of staff's seat works on this Mac only".into());
+    }
+    if sessions.token_of(caller).is_some() {
+        return routed_err("operation not granted to a token on another machine".into());
     }
     drop(sessions);
-    Err(crate::server::remote_from_owner(registry, home, req_token, alias, req, stopping))
+    let mut remote_session = session.clone();
+    remote_session.project = mapped;
+    if folder.is_some() {
+        remote_session.worktree = true;
+    }
+    let start = Request::Start {
+        session: remote_session,
+        folder: None,
+        env: start_env.clone(),
+        receipt: receipt.map(str::to_string),
+    };
+    let mut req = if anyway {
+        Request::StartAnyway {
+            start: Box::new(start),
+        }
+    } else {
+        start
+    };
+    if let Err(e) = crate::plugins::check_request(
+        home,
+        crate::plugins::Asker::Agent,
+        &caller.id,
+        &mut req,
+        true,
+    ) {
+        return routed_err(e);
+    }
+    RouteOrLock::Routed(Box::new(crate::grants::dispatch_remote(
+        registry, req_token, alias, req, stopping,
+    )))
+}
+
+/// Reserve a worker slot off-lock (`effective_cap` read before acquiring `Mutex<Sessions>`) for
+/// local starts (`server.rs::handle_start`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reserve_start_slot<'a>(
+    registry: &'a Mutex<Sessions>,
+    sessions: std::sync::MutexGuard<'a, Sessions>,
+    home: &Path,
+    session: &StartSession,
+    caller: Option<&crate::grants::Caller>,
+    admit_cap: Option<u32>,
+    receipt: Option<String>,
+    from_admit: bool,
+) -> Result<Option<HeldSlot<'a>>, String> {
+    drop(sessions);
+    if !is_worker_start(session, caller, from_admit) {
+        return Ok(None);
+    }
+    let cap = effective_cap(home, admit_cap)?;
+    let rkey = receipt
+        .as_ref()
+        .map(|r| (caller.map(|c| c.id.clone()), r.clone()));
+    let token = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?
+        .reserve_worker_slot(cap, rkey)?;
+    Ok(Some(HeldSlot {
+        guard: SlotGuard::new(registry, token),
+        cap,
+        receipt,
+        remote_worker: from_admit,
+    }))
+}
+
+/// Run plugin pre-start check off the registry lock when `!anyway`.
+pub(crate) fn check_start_plugin<'a>(
+    registry: &'a Mutex<Sessions>,
+    mut sessions: std::sync::MutexGuard<'a, Sessions>,
+    home: &Path,
+    caller: Option<&crate::grants::Caller>,
+    session: &StartSession,
+    anyway: bool,
+) -> Result<std::sync::MutexGuard<'a, Sessions>, String> {
+    if !anyway {
+        let asker = match caller {
+            None => crate::plugins::Asker::Owner,
+            Some(c) if c.id.starts_with(crate::tokens::CALLER) => crate::plugins::Asker::Token,
+            Some(_) => crate::plugins::Asker::Agent,
+        };
+        drop(sessions);
+        crate::plugins::check_start(home, asker, session)?;
+        sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+    }
+    Ok(sessions)
+}
+
+/// Reserve + commit a worker slot in one locked step (for `team::open_seat` Lead starts).
+pub(crate) fn check_commit_slot(sessions: &mut Sessions, cap: Option<u32>) -> Result<(), String> {
+    let tok = sessions.reserve_worker_slot(cap, None)?;
+    sessions.commit_worker_slot(tok, cap)
+}
+
+/// Record start receipt & wake receipt waiters after a local `start_seat`.
+pub(crate) fn finish_start_reply(
+    registry: &Mutex<Sessions>,
+    claim: &mut ReceiptClaim,
+    had_slot: bool,
+    receipt: Option<String>,
+    from_admit: bool,
+    reply: &crate::api::Response,
+) {
+    if let Ok(crate::api::Reply::Started { session: s }) = reply {
+        if !had_slot
+            && (receipt.is_some() || from_admit)
+            && let Ok(mut guard) = registry.lock()
+        {
+            guard.mark_started_receipt(&s.id, receipt, from_admit);
+        }
+        claim.started(&s.id);
+    }
+}
+
+/// Reserve a worker slot off-lock (`effective_cap` read before acquiring `Mutex<Sessions>`) for
+/// released memory-pressure holds (`server.rs::hold_session_start`).
+pub(crate) fn reserve_held_slot<'a>(
+    registry: &'a Mutex<Sessions>,
+    session: &StartSession,
+    caller: &crate::grants::Caller,
+) -> Result<Option<HeldSlot<'a>>, String> {
+    if !is_worker_start(session, Some(caller), false) {
+        return Ok(None);
+    }
+    let home = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?
+        .home()
+        .to_path_buf();
+    let cap = effective_cap(&home, None)?;
+    let token = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?
+        .reserve_worker_slot(cap, None)?;
+    Ok(Some(HeldSlot {
+        guard: SlotGuard::new(registry, token),
+        cap,
+        receipt: None,
+        remote_worker: false,
+    }))
 }
 
 /// Ticket 573 slice 2: how long a start retried with a receipt waits for the first start with it.
@@ -463,7 +640,9 @@ fn receipt_claim(key: &ReceiptKey) -> Option<Option<String>> {
 /// A claimed receipt; dropped before `started`, it is released so a later retry starts again.
 pub(crate) struct ReceiptClaim(Option<ReceiptKey>);
 impl ReceiptClaim {
-    pub(crate) fn empty() -> Self { Self(None) }
+    pub(crate) fn empty() -> Self {
+        Self(None)
+    }
     pub(crate) fn started(&mut self, id: &str) {
         let Some(key) = self.0.take() else { return };
         let mut receipts = RECEIPTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -486,10 +665,19 @@ pub(crate) fn claim_or_wait_receipt<'a>(
     caller_id: Option<String>,
     receipt: String,
     claim: &mut ReceiptClaim,
-) -> Result<(std::sync::MutexGuard<'a, Sessions>, Option<crate::api::Reply>), String> {
+) -> Result<
+    (
+        std::sync::MutexGuard<'a, Sessions>,
+        Option<crate::api::Reply>,
+    ),
+    String,
+> {
     check_receipt(&receipt)?;
     if let Some(existing) = sessions.find_session_by_receipt(caller_id.as_deref(), &receipt) {
-        return Ok((sessions, Some(crate::api::Reply::Started { session: existing })));
+        return Ok((
+            sessions,
+            Some(crate::api::Reply::Started { session: existing }),
+        ));
     }
     let key = (caller_id, receipt);
     let until = std::time::Instant::now() + RECEIPT_WAIT;
@@ -500,16 +688,23 @@ pub(crate) fn claim_or_wait_receipt<'a>(
                 return Ok((sessions, None));
             }
             Some(Some(id)) => {
-                let reply = sessions.handle(crate::api::Request::AgentGet { id }).map(|r| match r {
-                    crate::api::Reply::Agent { session } => crate::api::Reply::Started { session },
-                    r => r,
-                })?;
+                let reply =
+                    sessions
+                        .handle(crate::api::Request::AgentGet { id })
+                        .map(|r| match r {
+                            crate::api::Reply::Agent { session } => {
+                                crate::api::Reply::Started { session }
+                            }
+                            r => r,
+                        })?;
                 return Ok((sessions, Some(reply)));
             }
             Some(None) if std::time::Instant::now() < until => {
                 drop(sessions);
                 std::thread::sleep(Duration::from_millis(50));
-                sessions = registry.lock().map_err(|_| "session registry unavailable")?;
+                sessions = registry
+                    .lock()
+                    .map_err(|_| "session registry unavailable")?;
             }
             Some(None) => {
                 return Err("start_receipt_busy: a start with this receipt still runs".into());
@@ -540,11 +735,15 @@ mod tests {
         assert_eq!(table.live_count(t0 + SLOT_LEASE), 0);
 
         // Late commit after lease expiry when another worker filled the cap is refused
-        let late = table.commit_check(tok1, 2, Some(2), t0 + SLOT_LEASE).unwrap_err();
+        let late = table
+            .commit_check(tok1, 2, Some(2), t0 + SLOT_LEASE)
+            .unwrap_err();
         assert_eq!(RefusalCode::parse(&late), Some(RefusalCode::CapacityFull));
 
         // Late commit when capacity is still free succeeds
-        table.commit_check(tok2, 1, Some(2), t0 + SLOT_LEASE).unwrap();
+        table
+            .commit_check(tok2, 1, Some(2), t0 + SLOT_LEASE)
+            .unwrap();
     }
 
     #[test]
@@ -590,25 +789,47 @@ mod tests {
                 "agent_version": null,
                 "untested": false,
                 "pid": null,
-            })).unwrap();
+            }))
+            .unwrap();
             s.parent = parent.map(str::to_string);
             s.teammate = teammate.map(str::to_string);
             s.remote_worker = remote;
             s
         };
         // Owner's own interactive Claude tab: NOT a worker
-        assert!(!is_worker_entry(&base(AgentKind::Claude, None, None, false), true));
+        assert!(!is_worker_entry(
+            &base(AgentKind::Claude, None, None, false),
+            true
+        ));
         // Interactive shell even with parent: NOT a worker
-        assert!(!is_worker_entry(&base(AgentKind::Shell, Some("lead"), None, false), true));
+        assert!(!is_worker_entry(
+            &base(AgentKind::Shell, Some("lead"), None, false),
+            true
+        ));
         // Exited agent whose shell lingered (`agent_live = false`): NOT a worker
-        assert!(!is_worker_entry(&base(AgentKind::Claude, Some("lead"), None, false), false));
+        assert!(!is_worker_entry(
+            &base(AgentKind::Claude, Some("lead"), None, false),
+            false
+        ));
         // Delegated Claude/Codex/ACP workers: counted
-        assert!(is_worker_entry(&base(AgentKind::Claude, Some("lead"), None, false), true));
-        assert!(is_worker_entry(&base(AgentKind::Acp, Some("lead"), None, false), true));
+        assert!(is_worker_entry(
+            &base(AgentKind::Claude, Some("lead"), None, false),
+            true
+        ));
+        assert!(is_worker_entry(
+            &base(AgentKind::Acp, Some("lead"), None, false),
+            true
+        ));
         // Teammate seat: counted
-        assert!(is_worker_entry(&base(AgentKind::Codex, None, Some("builder"), false), true));
+        assert!(is_worker_entry(
+            &base(AgentKind::Codex, None, Some("builder"), false),
+            true
+        ));
         // Owner remote-started agent worker: counted
-        assert!(is_worker_entry(&base(AgentKind::Claude, None, None, true), true));
+        assert!(is_worker_entry(
+            &base(AgentKind::Claude, None, None, true),
+            true
+        ));
     }
 
     #[test]
@@ -637,41 +858,5 @@ mod tests {
             }),
         };
         assert!(unwrap_admit(zero, true).is_err());
-    }
-
-    #[test]
-    fn target_resolution_rules_1_and_2() {
-        let dir = std::env::temp_dir().join(format!("nunchiro-adm-{}", crate::store::new_id().unwrap())); std::fs::create_dir_all(&dir).unwrap();
-        let proj = dir.as_path().join("repo");
-        std::fs::create_dir_all(&proj).unwrap();
-        let aliases = vec!["mbp".to_string(), "mini".to_string()];
-
-        // Default with no place setting -> local (None)
-        assert_eq!(resolve_target_machine(dir.as_path(), &proj, None, &aliases).unwrap(), None);
-
-        // Set project default_machine = "mbp"
-        let ledger = crate::ledger::Ledger::open(dir.as_path());
-        let canon = std::fs::canonicalize(&proj).unwrap();
-        ledger.set_rule(&canon, |p| { p.default_machine = Some("mbp".into()); Ok(()) }).unwrap();
-        assert_eq!(
-            resolve_target_machine(dir.as_path(), &proj, None, &aliases).unwrap(),
-            Some("mbp".into())
-        );
-
-        // Explicit "this-mac" overrides Place.default_machine
-        assert_eq!(
-            resolve_target_machine(dir.as_path(), &proj, Some("this-mac"), &aliases).unwrap(),
-            None
-        );
-
-        // Explicit "mini" overrides Place.default_machine
-        assert_eq!(
-            resolve_target_machine(dir.as_path(), &proj, Some("mini"), &aliases).unwrap(),
-            Some("mini".into())
-        );
-
-        // Unknown explicit alias fails closed with offline:
-        let err = resolve_target_machine(dir.as_path(), &proj, Some("ghost"), &aliases).unwrap_err();
-        assert_eq!(RefusalCode::parse(&err), Some(RefusalCode::Offline));
     }
 }

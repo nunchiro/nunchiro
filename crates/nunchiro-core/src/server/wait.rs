@@ -14,6 +14,7 @@ const START_REPLY_WAIT: Duration = Duration::from_secs(120);
 pub(super) fn reply_wait(request: &Request) -> Duration {
     match request {
         Request::Remote { request, .. }
+        | Request::Forwarded { request, .. }
         | Request::StartAnyway { start: request }
         | Request::MachineStart { start: request, .. }
         | Request::Admit { start: request, .. } => reply_wait(request),

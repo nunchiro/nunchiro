@@ -673,6 +673,7 @@ fn staffing_runs_one_path_start_level_then_the_prompt() {
         .unwrap(),
         level,
         why: None,
+        receipt: None,
     };
     let run = |reply, prompt: Option<&str>| {
         let mut seen = vec![];

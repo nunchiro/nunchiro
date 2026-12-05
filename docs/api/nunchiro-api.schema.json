@@ -4921,6 +4921,12 @@
           "description": "Ticket 1081: each seat's last activity (ms), for \"N min ago\".",
           "type": "object"
         },
+        "staff_receipt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "stale": {
           "description": "A review exists and the worktrees are no longer at its revision.",
           "type": "boolean"
@@ -10975,6 +10981,13 @@
                 }
               ],
               "description": "Look v9 B N-S3-6: the level the seat opens at (none for a role with its own model); the caller sends it\nwith `assign`, so the seat's session carries it as a teammate's seat does."
+            },
+            "receipt": {
+              "description": "SET-2: durable receipt persisted on the task before sending Start so retries deduplicate.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "session": {
               "$ref": "#/$defs/StartSession"

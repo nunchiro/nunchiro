@@ -83,12 +83,10 @@ pub fn classify_remote_error(alias: &str, err: &str) -> String {
     {
         return RefusalCode::ApprovalRequired.format(err);
     }
-    if lower.contains("ssh")
-        || lower.contains("timed out")
-        || lower.contains("timeout")
-        || lower.contains("connection refused")
+    // Only clear pre-send/connect failures become `offline:`. A post-send timeout stays untyped
+    // (uncertain) so a Lead never treats a slow worktree start as "nothing started" and spawns a duplicate.
+    if lower.contains("connection refused")
         || lower.contains("could not resolve")
-        || lower.contains("broken pipe")
         || lower.contains("unreachable")
         || lower.contains("channel is down")
         || lower.contains("not listed")
@@ -96,6 +94,7 @@ pub fn classify_remote_error(alias: &str, err: &str) -> String {
         || lower.contains("host key")
         || lower.contains("closed before")
         || lower.contains("failed to connect")
+        || lower.contains("no route to host")
     {
         return RefusalCode::Offline.format(err);
     }
@@ -124,10 +123,16 @@ mod tests {
     #[test]
     fn classify_maps_wire_and_transport_errors_to_typed_codes() {
         let v = classify_remote_error("mbp", "unknown variant `admit`, expected one of ...");
-        assert_eq!(RefusalCode::parse(&v), Some(RefusalCode::UnsupportedVersion));
+        assert_eq!(
+            RefusalCode::parse(&v),
+            Some(RefusalCode::UnsupportedVersion)
+        );
 
-        let o = classify_remote_error("mbp", "ssh transport timed out after 6s");
+        let o = classify_remote_error("mbp", "connection refused by mbp");
         assert_eq!(RefusalCode::parse(&o), Some(RefusalCode::Offline));
+        // Post-send timeout stays untyped (uncertain)
+        let t = classify_remote_error("mbp", "ssh transport timed out after 6s");
+        assert_eq!(RefusalCode::parse(&t), None);
 
         let p = classify_remote_error("mbp", "remote project is not mapped for this caller");
         assert_eq!(RefusalCode::parse(&p), Some(RefusalCode::ProjectNotAllowed));

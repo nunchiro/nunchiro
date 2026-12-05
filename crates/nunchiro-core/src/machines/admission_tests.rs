@@ -18,7 +18,10 @@ use std::{
 };
 
 fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("nunchiro-adm-{tag}-{}", crate::store::new_id().unwrap()));
+    let dir = std::env::temp_dir().join(format!(
+        "nunchiro-adm-{tag}-{}",
+        crate::store::new_id().unwrap()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -164,7 +167,9 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
         .unwrap();
     sessions
         .handle(Request::MachineMetaSet {
-            target: MetaTarget::Alias { alias: "mbp".into() },
+            target: MetaTarget::Alias {
+                alias: "mbp".into(),
+            },
             role_note: None,
             max_workers: Some(Some(3)),
         })
@@ -201,7 +206,10 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
             },
         )
         .unwrap_err();
-    assert_eq!(RefusalCode::parse(&err), Some(RefusalCode::ApprovalRequired));
+    assert_eq!(
+        RefusalCode::parse(&err),
+        Some(RefusalCode::ApprovalRequired)
+    );
 
     // 3. Session caller with unmapped project -> project_not_allowed:
     let unmapped_caller = Caller {
@@ -211,7 +219,10 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
     let err = sessions
         .remote_authorize(Some(&unmapped_caller), "mbp", &start_req)
         .unwrap_err();
-    assert_eq!(RefusalCode::parse(&err), Some(RefusalCode::ProjectNotAllowed));
+    assert_eq!(
+        RefusalCode::parse(&err),
+        Some(RefusalCode::ProjectNotAllowed)
+    );
 
     // 4. Session caller with mapped project -> wrapped in Admit { cap: Some(3), start: Forwarded { .. } }
     let mapped_caller = Caller {
@@ -275,16 +286,28 @@ fn admit_wire_downgrade_fails_closed_as_unsupported_version() {
 fn effective_cap_takes_minimum_of_origin_and_destination_and_fails_closed_on_corrupt_meta() {
     let dir = temp_dir("t");
     // Default (no sidecar): uses origin cap
-    assert_eq!(admission::effective_cap(dir.as_path(), Some(4)).unwrap(), Some(4));
+    assert_eq!(
+        admission::effective_cap(dir.as_path(), Some(4)).unwrap(),
+        Some(4)
+    );
     assert_eq!(admission::effective_cap(dir.as_path(), None).unwrap(), None);
 
     // Destination this_mac.max_workers = 2 -> min(4, 2) = 2; min(1, 2) = 1; min(None, 2) = 2
     let mut f = meta::load(dir.as_path()).unwrap();
     f.this_mac.max_workers = Some(2);
     meta::save(dir.as_path(), &f).unwrap();
-    assert_eq!(admission::effective_cap(dir.as_path(), Some(4)).unwrap(), Some(2));
-    assert_eq!(admission::effective_cap(dir.as_path(), Some(1)).unwrap(), Some(1));
-    assert_eq!(admission::effective_cap(dir.as_path(), None).unwrap(), Some(2));
+    assert_eq!(
+        admission::effective_cap(dir.as_path(), Some(4)).unwrap(),
+        Some(2)
+    );
+    assert_eq!(
+        admission::effective_cap(dir.as_path(), Some(1)).unwrap(),
+        Some(1)
+    );
+    assert_eq!(
+        admission::effective_cap(dir.as_path(), None).unwrap(),
+        Some(2)
+    );
 
     // Corrupt sidecar fails closed instead of dropping cap
     std::fs::write(meta::path(dir.as_path()), b"{not valid json").unwrap();
@@ -313,6 +336,7 @@ fn staff_seat_up_emits_non_empty_core_receipt_on_start() {
         session: dummy_start(PathBuf::from("/tmp/p"), AgentKind::Claude),
         level: None,
         why: None,
+        receipt: None,
     };
     let res = crate::ledger::seat_up(staff_reply, None, &mut |req| match req {
         Request::Start { receipt, .. } => {
@@ -328,7 +352,6 @@ fn staff_seat_up_emits_non_empty_core_receipt_on_start() {
     assert!(rcpt.starts_with("staff-"));
     assert!(admission::check_receipt(&rcpt).is_ok());
 }
-
 
 #[test]
 fn durable_start_receipt_survives_sessions_save_and_reopen() {
@@ -453,15 +476,125 @@ fn default_remote_start_routes_mapped_project_and_refuses_unmapped_without_fallb
 
     // Unmapped project -> fails closed with project_not_allowed (zero silent local fallback).
     let unmapped_start = dummy_start(unmapped_proj, AgentKind::Claude);
-    let err = admission::default_remote_start(
-        &sessions,
-        &dir,
-        &unmapped_start,
-        None,
-        &env,
-        None,
-        false,
-    )
-    .unwrap_err();
-    assert_eq!(RefusalCode::parse(&err), Some(RefusalCode::ProjectNotAllowed));
+    let err =
+        admission::default_remote_start(&sessions, &dir, &unmapped_start, None, &env, None, false)
+            .unwrap_err();
+    assert_eq!(
+        RefusalCode::parse(&err),
+        Some(RefusalCode::ProjectNotAllowed)
+    );
+}
+
+#[test]
+fn durable_staff_receipt_reused_across_retries_and_cleared_on_assign() {
+    let dir = temp_dir("durable-staff-receipt");
+    let proj = dir.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let canon = std::fs::canonicalize(&proj).unwrap();
+
+    let ledger = crate::ledger::Ledger::open(&dir);
+    let (task, _) = ledger
+        .make(&canon, None, "Ship feature", &[], false, 1000)
+        .unwrap();
+
+    let r1 = ledger.ensure_staff_receipt(&task.id, "Builder").unwrap();
+    let r2 = ledger.ensure_staff_receipt(&task.id, "Builder").unwrap();
+    assert_eq!(
+        r1, r2,
+        "retry before assign must reuse the exact persisted staff receipt"
+    );
+    assert!(r1.starts_with("staff-builder-"));
+
+    // Assigning a seat clears staff_receipt so a later role staffing gets a fresh receipt.
+    ledger
+        .seat_as(
+            &task.id,
+            "s-builder",
+            "Builder · Ship feature",
+            None,
+            2000,
+            &|_| true,
+            false,
+            None,
+        )
+        .unwrap();
+    let r3 = ledger.ensure_staff_receipt(&task.id, "Reviewer").unwrap();
+    assert_ne!(r3, r1);
+    assert!(r3.starts_with("staff-reviewer-"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn default_remote_start_ignores_corrupt_machines_json_when_project_has_no_default() {
+    let dir = temp_dir("corrupt-machines-no-default");
+    let proj = dir.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let canon = std::fs::canonicalize(&proj).unwrap();
+
+    // Corrupt machines.json must NOT block projects without Place.default_machine.
+    std::fs::write(dir.join("machines.json"), b"{corrupt").unwrap();
+    let core = Sessions::open(&dir).unwrap();
+    let start = dummy_start(canon, AgentKind::Claude);
+    let routed =
+        admission::default_remote_start(&core, &dir, &start, None, &BTreeMap::new(), None, false)
+            .unwrap();
+    assert!(routed.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn access_ceiling_catches_equals_and_flag_pair_forms_without_false_positive() {
+    let base = dummy_start(PathBuf::from("/tmp/p"), AgentKind::Codex);
+
+    let mut eq_perm = base.clone();
+    eq_perm.args = vec!["--permission-mode=bypassPermissions".into()];
+    assert_eq!(
+        RefusalCode::parse(
+            &admission::check_access_ceiling(MachineAccess::ApprovalRequired, &eq_perm)
+                .unwrap_err()
+        ),
+        Some(RefusalCode::ApprovalRequired)
+    );
+
+    let mut pair_never = base.clone();
+    pair_never.args = vec!["-a".into(), "never".into()];
+    assert_eq!(
+        RefusalCode::parse(
+            &admission::check_access_ceiling(MachineAccess::ApprovalRequired, &pair_never)
+                .unwrap_err()
+        ),
+        Some(RefusalCode::ApprovalRequired)
+    );
+
+    let mut prose_never = base;
+    prose_never.args = vec!["never".into()];
+    assert!(admission::check_access_ceiling(MachineAccess::ApprovalRequired, &prose_never).is_ok());
+}
+
+#[test]
+fn slot_guard_recovers_and_releases_slot_even_after_mutex_poison() {
+    let dir = temp_dir("slot-guard-poison");
+    let registry = Arc::new(Mutex::new(Sessions::open(&dir).unwrap()));
+    let tok = registry
+        .lock()
+        .unwrap()
+        .reserve_worker_slot(Some(1), None)
+        .unwrap();
+
+    let reg2 = registry.clone();
+    let _ = std::thread::spawn(move || {
+        let _g = reg2.lock().unwrap();
+        panic!("deliberate poison");
+    })
+    .join();
+
+    {
+        let _guard = SlotGuard::new(&registry, tok);
+    }
+    let mut sessions = registry.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(
+        sessions.reserve_worker_slot(Some(1), None).is_ok(),
+        "slot must have been released despite poisoned mutex"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

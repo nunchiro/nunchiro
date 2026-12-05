@@ -93,6 +93,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub granted_into: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff_receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
     /// Ticket 1004: what its seats' check-ins found; absent until the first one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -888,6 +890,7 @@ impl Ledger {
                 merge: None,
                 granted: vec![],
                 granted_into: vec![],
+                staff_receipt: None,
                 closed: None,
                 stall: None,
                 advance: Advance::default(),
@@ -930,6 +933,7 @@ impl Ledger {
                 by: by.into(),
                 at: now,
             });
+            t.staff_receipt = None;
             t.updated = now;
             Ok((t.clone(), true))
         })

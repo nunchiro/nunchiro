@@ -621,6 +621,9 @@ pub enum Reply {
         /// Ticket 1055: why the seat does not open at the asked level (a Worker models rule, its Builder's level).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        /// SET-2: durable receipt persisted on the task before sending Start so retries deduplicate.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        receipt: Option<String>,
     },
     /// Ticket 990 slice h: notes, newest first.
     Notes {

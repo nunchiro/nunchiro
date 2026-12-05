@@ -1035,6 +1035,12 @@ fn shell_refuses(opener: &Opener, session: &crate::api::Session, name: &str) -> 
 /// keeps the task and its level. A task with no level never replaces a seat. A level the user picked on the seat's
 /// row (`next_level`) goes before the asked one, once.
 /// A schedule's level is not used for a teammate that leads its place (below).
+fn lead_worker_cap(home: &Path, opener: &Opener) -> Result<Option<u32>, String> {
+    match opener {
+        Opener::Lead(_) => crate::machines::admission::effective_cap(home, None),
+        _ => Ok(None),
+    }
+}
 pub(crate) fn open_seat(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     id: &str,
@@ -1268,6 +1274,7 @@ pub(crate) fn open_seat(
             return Err(e);
         }
     };
+    let lead_cap = lead_worker_cap(&home, &opener)?;
     let mut sessions = lock()?;
     // The preparation ran outside the lock (after one Codex look): a core the owner stopped meanwhile starts nothing,
     // a seat another open made meanwhile is the seat, and a lead that ended or lost its role meanwhile opens nobody.
@@ -1297,6 +1304,9 @@ pub(crate) fn open_seat(
         (None, _) => None,
     };
     // A start that fails has closed nothing: the seat stays live.
+    if matches!(&opener, Opener::Lead(_)) && old.is_none() {
+        crate::machines::admission::check_commit_slot(&mut sessions, lead_cap)?;
+    }
     let started = match &opener {
         Opener::Lead(caller) => sessions.start_granted(caller, &launch, false),
         _ => sessions.start(&launch),

@@ -75,6 +75,27 @@ impl Ledger {
         })
     }
 
+    /// SET-2: persist and reuse a durable staffing receipt on `Task.staff_receipt` before sending Start
+    /// so retries of the same unassigned staffing attempt deduplicate on the destination core.
+    pub fn ensure_staff_receipt(&self, id: &str, role: &str) -> Result<String, String> {
+        let prefix = format!("staff-{}-", role.to_ascii_lowercase().replace(' ', "-"));
+        self.change(|s| {
+            let t = s
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == id && t.closed.is_none())
+                .ok_or_else(|| format!("no open task {id}"))?;
+            if let Some(existing) = &t.staff_receipt
+                && existing.starts_with(&prefix)
+            {
+                return Ok((existing.clone(), false));
+            }
+            let fresh = format!("{prefix}{}", crate::store::new_id()?);
+            t.staff_receipt = Some(fresh.clone());
+            Ok((fresh, true))
+        })
+    }
+
     /// Each place's coordinator session, where the user named one.
     pub fn coordinator_map(&self) -> std::collections::BTreeMap<PathBuf, String> {
         self.read()

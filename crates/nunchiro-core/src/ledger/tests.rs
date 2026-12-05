@@ -1043,6 +1043,7 @@ fn a_task_with_no_package_prints_as_before() {
         merge: None,
         granted: vec![],
         granted_into: vec![],
+        staff_receipt: None,
         closed: None,
         stall: None,
         advance: Advance::default(),

@@ -135,6 +135,7 @@ pub(crate) fn staff_plan(
     if asked_effort.is_some() {
         crate::sessions::check_model(role.kind, model.as_deref(), effort.as_deref())?;
     }
+    let receipt = ledger.ensure_staff_receipt(&task.id, &role.name).ok();
     Ok(crate::api::Reply::Staff {
         task: task.id.clone(),
         folder,
@@ -156,6 +157,7 @@ pub(crate) fn staff_plan(
         },
         level,
         why,
+        receipt,
     })
 }
 
@@ -475,6 +477,7 @@ pub fn seat_up(
         session,
         level,
         why,
+        receipt,
     } = staff
     else {
         return Err("no seat to start".into());
@@ -484,7 +487,7 @@ pub fn seat_up(
         return Err(package::too_long(text));
     }
     let seated = folder.is_some();
-    let receipt = crate::store::new_id().ok().map(|id| format!("staff-{id}"));
+    let receipt = receipt.or_else(|| crate::store::new_id().ok().map(|id| format!("staff-{id}")));
     let Reply::Started { session } = call(Request::Start {
         session,
         folder,

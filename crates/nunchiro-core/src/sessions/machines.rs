@@ -103,7 +103,11 @@ impl Sessions {
             .reserve(active, cap, receipt_key, std::time::Instant::now())
     }
     /// SET-2: re-check cap and consume reservation token atomically at commit time.
-    pub(crate) fn commit_worker_slot(&mut self, token: u64, cap: Option<u32>) -> Result<(), String> {
+    pub(crate) fn commit_worker_slot(
+        &mut self,
+        token: u64,
+        cap: Option<u32>,
+    ) -> Result<(), String> {
         let active = self.local_active_workers() as usize;
         self.worker_slots
             .commit_check(token, active, cap, std::time::Instant::now())
@@ -514,7 +518,9 @@ impl Sessions {
         match request {
             Request::Start { session, .. } => {
                 crate::machines::admission::check_access_ceiling(access, session)?;
-                let cap = crate::machines::meta::load(&self.home)?.for_alias(alias).max_workers;
+                let cap = crate::machines::meta::load(&self.home)?
+                    .for_alias(alias)
+                    .max_workers;
                 Ok(Request::Admit {
                     cap,
                     start: Box::new(Request::MachineStart {
@@ -527,7 +533,9 @@ impl Sessions {
                 if let Request::Start { session, .. } = &**start {
                     crate::machines::admission::check_access_ceiling(access, session)?;
                 }
-                let cap = crate::machines::meta::load(&self.home)?.for_alias(alias).max_workers;
+                let cap = crate::machines::meta::load(&self.home)?
+                    .for_alias(alias)
+                    .max_workers;
                 Ok(Request::Admit {
                     cap,
                     start: Box::new(Request::MachineStart {
@@ -564,9 +572,7 @@ impl Sessions {
                         .format("remote project is not mapped for this caller")
                 })?;
             if !mapped.is_absolute() || &session.project != mapped {
-                return Err(
-                    RefusalCode::ProjectNotAllowed.format("outside remote project mapping")
-                );
+                return Err(RefusalCode::ProjectNotAllowed.format("outside remote project mapping"));
             }
             crate::machines::admission::check_access_ceiling(access, session)?;
             mapped.clone()
@@ -632,7 +638,9 @@ impl Sessions {
             request: Box::new(request.clone()),
         };
         if is_start {
-            let cap = crate::machines::meta::load(&self.home)?.for_alias(alias).max_workers;
+            let cap = crate::machines::meta::load(&self.home)?
+                .for_alias(alias)
+                .max_workers;
             return Ok(Request::Admit {
                 cap,
                 start: Box::new(forwarded),

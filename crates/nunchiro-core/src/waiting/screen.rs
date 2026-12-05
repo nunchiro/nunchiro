@@ -888,8 +888,8 @@ pub(crate) const CHOICE_MARKS: [char; 5] = ['❯', '›', '>', '○', '●'];
 /// else may (`1.(default)`, `1.✅`, `1.` with its label wrapped): a missed option lets an Enter press a dialog's
 /// default. Circled, bracketed and fullwidth numbers are no option; neither agent numbers its choices so.
 /// Claude Code 2.1.326 asks about every `--add-dir` folder when a session starts ("Adding a new directory: <path> ...
-/// No, exit / Yes, add it", the cursor on No; Enter there ends Claude). When `text` is that question about exactly
-/// `folder`, the row the cursor is on: `false` on "No, exit", `true` on "Yes, add it". The terminal wraps a long path
+/// No, exit / Yes, add it" or Claude 2.1.337's "No, start without it / Yes, add it", cursor on No). When `text` is
+/// that question about exactly `folder`, the row the cursor is on: `false` on No, `true` on "Yes, add it". The terminal wraps a long path
 /// onto the next rows: the rows between the heading and the next sentence, each without its indent, are the path, and
 /// they must be `folder` to the letter (a space inside a row is the path's own).
 pub fn add_dir_question(text: &str, folder: &std::path::Path) -> Option<bool> {
@@ -933,9 +933,13 @@ pub fn cut_off(text: &str) -> bool {
         .contains(CUT_OFF)
 }
 
+/// Claude's unnumbered "No" option rows in start questions: folder trust ("No, exit") and Claude 2.1.337's `--add-dir`
+/// question ("No, start without it").
+const START_NO: [&str; 2] = ["No, exit", "No, start without it"];
 /// The unnumbered rows of the start questions: Claude's (`start_rows`), and Codex's trust list without numbers.
-const START_LABELS: [&str; 5] = [
+const START_LABELS: [&str; 6] = [
     "No, exit",
+    "No, start without it",
     crate::queue::TRUST_YES,
     "Yes, add it",
     "Trust and continue",
@@ -990,7 +994,7 @@ fn start_rows(text: &str) -> bool {
                 .trim_end()
         })
         .collect();
-    rows.contains(&"No, exit")
+    rows.iter().any(|r| START_NO.contains(r))
         && rows
             .iter()
             .any(|r| *r == "Yes, I trust this folder" || *r == "Yes, add it")
@@ -1063,26 +1067,28 @@ enum Row {
     Option(&'static str),
 }
 
-/// w25-s: a start question's "No, exit" row is still on the screen, read across rows a narrow window split: the question
+/// w25-s: a start question's "No" row ("No, exit" / "No, start without it") is still on the screen, read across rows a narrow window split: the question
 /// waits even where the core cannot read it.
 pub fn start_question_left(text: &str) -> bool {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .contains("No, exit")
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    START_NO.iter().any(|no| flat.contains(no))
 }
 
-/// The row the cursor is on in a "No, exit" / `yes` start question: `false` on No, `true` on Yes. The last such rows:
-/// an answered question above (the trust question's own "No, exit") can still be on the screen (look 11-17 v4 N1).
+/// The row the cursor is on in a `START_NO` ("No, exit" or "No, start without it") / `yes` start question: `false` on
+/// No, `true` on Yes. The last such rows: an answered question above can still be on the screen (look 11-17 v4 N1).
 fn cursor_on_yes(text: &str, yes: &str) -> Option<bool> {
-    let row = |label: &str| {
-        text.lines()
-            .rev()
-            .map(str::trim)
-            .find(|l| l.ends_with(label))
-    };
+    let last_no = text
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| START_NO.iter().any(|no| l.ends_with(no)))?;
+    let last_yes = text
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| l.ends_with(yes))?;
     let cursor = |l: &str| l.starts_with('\u{276f}');
-    match (cursor(row("No, exit")?), cursor(row(yes)?)) {
+    match (cursor(last_no), cursor(last_yes)) {
         (true, false) => Some(false),
         (false, true) => Some(true),
         _ => None,
@@ -1108,7 +1114,7 @@ pub fn add_dir_folder(text: &str) -> Option<String> {
 pub fn past_start(text: &str) -> bool {
     // w10 item 3: the input box's own row, from the first column and no numbered choice (as `delivery::composer_mark`);
     // Claude's other start dialogs (theme, login method, an API key, MCP server approval) draw `❯ 1. …` rows.
-    !text.contains("No, exit")
+    !START_NO.iter().any(|no| text.contains(no))
         && text
             .lines()
             .any(|l| l.starts_with('\u{276f}') && choice_row(l).is_none())
@@ -1964,3 +1970,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "screen_tests.rs"]
+mod extra_tests;

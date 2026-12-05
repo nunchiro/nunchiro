@@ -4605,6 +4605,74 @@ fn p2_the_own_folder_question_is_answered_any_time_before_the_input_box() {
         }
     }
 }
+/// Claude Code 2.1.337 renamed the `--add-dir` No option to "No, start without it": verify the full observe flow
+/// sends Down (`\x1b[B`), then Enter (`\r`) once the screen redraws with cursor on "Yes, add it", with no card queued.
+#[test]
+fn claude_2_1_337_own_add_dir_auto_accepts_down_then_enter() {
+    let mut f = flood_script(
+        "c337-add-dir",
+        b"",
+        "cat > got <&0 &\nwhile [ ! -f q1 ]; do sleep 0.05; done; cat q1\nwhile [ ! -f q2 ]; do sleep 0.05; done; cat q2\n",
+    );
+    let id = f.id.clone();
+    let folder = f.home.join("artifacts").join(&id);
+    fs::create_dir_all(&folder).unwrap();
+    let folder = fs::canonicalize(&folder).unwrap();
+    f.core.entries.get_mut(&id).unwrap().observer.own_folder = Some(std::time::Instant::now());
+    fs::write(
+        f.home.join("q1"),
+        format!(
+            "\x1b[2J\x1b[H Adding a new directory:\r\n\r\n {}\r\n\r\n This session hasn't worked here before. Is this a directory you created or one you trust?\r\n\r\n Security guide\r\n\r\n \u{276f} No, start without it\r\n   Yes, add it\r\n\r\n Enter to confirm \u{b7} Esc to exit\r\n",
+            folder.display()
+        ),
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    while got(&f).is_empty() {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(30),
+            "core never pressed Down"
+        );
+        f.core.tick().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(
+        got(&f),
+        b"\x1b[B",
+        "first key must move cursor from No to Yes"
+    );
+    assert!(
+        f.core.queue.items_of(&id).is_empty(),
+        "no card for own artifacts folder"
+    );
+
+    fs::write(
+        f.home.join("q2"),
+        format!(
+            "\x1b[2J\x1b[H Adding a new directory:\r\n\r\n {}\r\n\r\n This session hasn't worked here before. Is this a directory you created or one you trust?\r\n\r\n Security guide\r\n\r\n   No, start without it\r\n \u{276f} Yes, add it\r\n\r\n Enter to confirm \u{b7} Esc to exit\r\n",
+            folder.display()
+        ),
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    while got(&f).len() < 4 {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(30),
+            "core never pressed Enter"
+        );
+        f.core.tick().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(
+        got(&f),
+        b"\x1b[B\r",
+        "second key must confirm Yes with Enter"
+    );
+    assert!(
+        f.core.queue.items_of(&id).is_empty(),
+        "still no card queued"
+    );
+}
 /// Look 11-17 v3 P1 valve: `starting` always ends. A session at a trust question for 5 minutes stays starting; with
 /// no question on its screen for `STARTUP_QUIET` it is not; the first hook of a turn ends it even with no box ever drawn.
 #[test]

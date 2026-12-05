@@ -118,7 +118,7 @@ export function readable(d: Item, t: T): { what: string; body: string; path?: st
   if (create) return { what: t('decisions.whatWrite', { file: create[1] }), body };
   // w25-m: Claude cut its start question off in a short window (only "No" takes there); the line says what to do.
   // w25-s: so is one whose heading a narrow window scrolled off (its "No, exit" row without its question).
-  const headless = /\bNo, exit\b/.test(flat) && !/one you trust\?|trust this folder\?/i.test(flat);
+  const headless = /\bNo, (?:exit|start without it)\b/.test(flat) && !/one you trust\?|trust this folder\?/i.test(flat);
   if (d.kind === 'dialog' && (headless || /first make the window taller/i.test(flat))) return { what: t('decisions.windowShort'), body };
   // Another permission keeps the row's line (the command). A dialog or a question: its own question; a dialog's is read
   // from the start of its sentence ("Trust this folder?").

@@ -1,0 +1,62 @@
+use super::*;
+use crate::api::AgentKind;
+
+/// Claude Code 2.1.337 renamed the `--add-dir` No option from "No, exit" to "No, start without it" (with footer
+/// "Enter to confirm · Esc to exit"). Both standalone and below an answered workspace-trust prompt ("No, exit"),
+/// `add_dir_question`, `live_start`, `start_rows`, `start_question_left`, and `past_start` must recognize it.
+#[test]
+fn claude_2_1_337_add_dir_no_start_without_it() {
+    let folder = std::path::Path::new(
+        "/private/tmp/diag-w-jjp3lmbo/artifacts/846e69d8-fce5-4643-827a-fc8456132193",
+    );
+    let standalone = format!(
+        " Adding a new directory:\n\n {}\n\n This session hasn't worked here before. Is this a directory you created or one you trust?\n\n Security guide\n\n \u{276f} No, start without it\n   Yes, add it\n\n Enter to confirm \u{b7} Esc to exit\n",
+        folder.display()
+    );
+    assert_eq!(add_dir_question(&standalone, folder), Some(false));
+    assert!(live_start(&standalone));
+    assert!(start_rows(&standalone));
+    assert!(start_question_left(&standalone));
+    assert!(!past_start(&standalone));
+
+    let on_yes = standalone.replace(
+        "\u{276f} No, start without it\n   Yes, add it",
+        "  No, start without it\n \u{276f} Yes, add it",
+    );
+    assert_eq!(add_dir_question(&on_yes, folder), Some(true));
+    assert!(live_start(&on_yes));
+
+    let below_trust = format!(
+        " Accessing workspace:\n\n /tmp/orchard\n\n Quick safety check: Is this a project you created or one you trust?\n\n   No, exit\n \u{276f} Yes, I trust this folder\n\n{standalone}"
+    );
+    assert_eq!(add_dir_question(&below_trust, folder), Some(false));
+    let below_trust_yes = below_trust.replace(
+        "\u{276f} No, start without it\n   Yes, add it",
+        "  No, start without it\n \u{276f} Yes, add it",
+    );
+    assert_eq!(add_dir_question(&below_trust_yes, folder), Some(true));
+}
+
+#[test]
+fn claude_2_1_337_add_dir_cut_off_and_diff_boundaries() {
+    let cutoff = " Adding a new directory:\n /tmp/orchard\n \u{2193} No, start without it\n Esc to exit \u{b7} To add it, first make the window taller\n";
+    assert!(cut_off(cutoff));
+    assert!(live_start(cutoff));
+    assert!(start_question_left(cutoff));
+    let mut s = Screen::new(80, 24);
+    s.feed(cutoff.replace('\n', "\r\n").as_bytes());
+    let text = s.text();
+    assert!(
+        s.detect_in(AgentKind::Claude, &text).is_some(),
+        "cut-off 2.1.337 add-dir prompt must raise a card"
+    );
+
+    let diff = " \u{23fa} Update(crates/x/screen_tests.rs)\n  \u{23bf}  Updated crates/x/screen_tests.rs with 6 additions\n      12 +   Adding a new directory:\n      13 +   /tmp/p\n      14 +   This session hasn't worked here before. Is this a directory you created or one you trust?\n      15 +   \u{276f} No, start without it\n      16 +     Yes, add it\n      17 +   Enter to confirm \u{b7} Esc to exit\n";
+    let mut s2 = Screen::new(120, 40);
+    s2.feed(diff.replace('\n', "\r\n").as_bytes());
+    let text2 = s2.text();
+    assert!(
+        s2.detect_in(AgentKind::Claude, &text2).is_none(),
+        "2.1.337 add-dir prompt inside an Edit diff must not raise a card"
+    );
+}

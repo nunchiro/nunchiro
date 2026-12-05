@@ -127,7 +127,7 @@ test('rules_switchboard: Settings > Team > How this place works has the four gro
   const sec = app.locator('.settings .place-sec');
   await sec.locator('.place-pick button').first().click();
   await expect(sec.locator('.place-grp')).toHaveText(['Merging', 'Checks', 'Running', 'Session health', 'Running at once'], { ignoreCase: true });
-  await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['Into main: ask me', 'Task work: ask me', 'Way of working', 'Judge', 'Required review paths', 'Before an unattended run', 'Small fixes', 'Reviewer from another model family', 'Auto-advance', 'What seats may do', 'Goal run budget', 'Daily budget', 'Coordinator turn budget', 'Hand over at context', 'Writers', 'Heavy work on this Mac']);
+  await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['Into main: ask me', 'Task work: ask me', 'Way of working', 'Judge', 'Required review paths', 'Before an unattended run', 'Small fixes', 'Reviewer from another model family', 'Auto-advance', 'What seats may do', 'Coordinator turn budget', 'Hand over at context', 'Writers', 'Heavy work on this Mac']);
   await expect(sec).not.toContainText('Outward card');
   await expect(sec.locator('.place-always')).toContainText('Always on. An agent cannot change these rules, its permissions or the judge, and cannot approve for you.');
   await expect(sec).toContainText('Mail, posts and payments always wait on an Outbox card (Settings > Assistants).');

@@ -640,6 +640,8 @@ impl Sessions {
             no_mcp,
             home_lock: home_mode.is_some(), // ticket 1002
             home_mode: home_mode.map(|m| crate::home_lock::name(m).to_string()),
+            start_receipt: None,
+            remote_worker: false,
             no_history,
             account_tab,
             permission_mode: None, // CHAT-PERMCHIP

@@ -282,6 +282,7 @@ impl Sessions {
         let mut sessions = Self {
             // v1a-06
             remote: crate::machines::State::default(),
+            worker_slots: Default::default(),
             remote_epoch: store::new_id()?,
             start_modes: None,
             home: home.into(),

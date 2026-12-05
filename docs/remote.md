@@ -225,6 +225,13 @@ falls back to an unwrapped start, so every machine needs this version before thi
 older core reading settings.json fails on a machine stored above Approval required (the default writes no `access`
 field); set such a machine back to Approval required before a downgrade.
 
+Worker starts across machines are wrapped in `admit` with the origin's configured worker cap (when set). The
+destination core linearizes capacity admission (`active + reserved < min(origin_cap, destination_cap)`) under its
+registry lock using an atomic reservation with a 90 s lease and commit-time re-check, and preserves idempotency
+receipts across retries and destination restarts via `Session.start_receipt`. An older destination core that cannot
+read `admit` fails closed with `unsupported_version:`; remote start refusals use five exact error-code prefixes:
+`offline:`, `unsupported_version:`, `project_not_allowed:`, `approval_required:`, and `capacity_full:`.
+
 ## Verification
 
 ```sh

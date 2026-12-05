@@ -245,6 +245,8 @@ impl Sessions {
             home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
             no_mcp: false,
             home_mode: None,
+            start_receipt: None,
+            remote_worker: false,
             permission_mode: None, // CHAT-PERMCHIP
             starting: false,
             start_held: false,
@@ -454,6 +456,8 @@ impl Sessions {
             home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
             no_mcp: false,
             home_mode: None,
+            start_receipt: None,
+            remote_worker: false,
             permission_mode: None, // CHAT-PERMCHIP
             starting: false,
             start_held: false,

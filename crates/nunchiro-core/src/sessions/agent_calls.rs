@@ -145,7 +145,7 @@ impl Sessions {
             | Request::AgentUpdateState
             | Request::SessionContext { .. }
             | Request::AddMachine { .. } | Request::MachineSet { .. }
-            | Request::MachineMetaSet { .. } | Request::MachineStart { .. }
+            | Request::MachineMetaSet { .. } | Request::MachineStart { .. } | Request::Admit { .. }
             | Request::ForgetMachine { .. }
             | Request::MachineDetails { .. }
             | Request::MachineAliases // v25f: reads the owner's ~/.ssh, runs ssh

@@ -11821,6 +11821,32 @@
           "x-stability": "window"
         },
         {
+          "description": "SET-2: destination admission wrapper carrying the origin worker cap. Older cores fail closed on unknown variant.",
+          "properties": {
+            "cap": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "admit",
+              "type": "string"
+            },
+            "start": {
+              "$ref": "#/$defs/Request"
+            }
+          },
+          "required": [
+            "op",
+            "start"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "properties": {
             "alias": {
               "type": [
@@ -17683,6 +17709,9 @@
             "null"
           ]
         },
+        "remote_worker": {
+          "type": "boolean"
+        },
         "resumed_from": {
           "description": "Look 1117 v10 N10-S2-3: the ids of the runs this resumed run continues, newest first (their rows are gone). A\nroom line names the seat by its old id; the window finds the seat's name through this.",
           "items": {
@@ -17747,6 +17776,12 @@
         "start_held": {
           "description": "A new Codex session in a folder that Codex's config does not list as trusted: Codex may still ask its folder\nquestion, so a queued message waits until the start is over. Set per snapshot.",
           "type": "boolean"
+        },
+        "start_receipt": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "started_at": {
           "description": "Ticket 1025: when this run started (epoch ms), for History's start time and run length. Absent on rows\nstarted before it.",

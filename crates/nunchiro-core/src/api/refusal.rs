@@ -1,0 +1,138 @@
+//! SET-2: typed refusal codes carried over `Response = Result<Reply, String>` via exact `<code>: <message>` prefixes.
+use serde::{Deserialize, Serialize};
+
+/// The five typed remote/delegation refusal codes defined in SET-2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RefusalCode {
+    Offline,
+    UnsupportedVersion,
+    ProjectNotAllowed,
+    ApprovalRequired,
+    CapacityFull,
+}
+
+impl RefusalCode {
+    pub const ALL: [Self; 5] = [
+        Self::Offline,
+        Self::UnsupportedVersion,
+        Self::ProjectNotAllowed,
+        Self::ApprovalRequired,
+        Self::CapacityFull,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Offline => "offline",
+            Self::UnsupportedVersion => "unsupported_version",
+            Self::ProjectNotAllowed => "project_not_allowed",
+            Self::ApprovalRequired => "approval_required",
+            Self::CapacityFull => "capacity_full",
+        }
+    }
+
+    /// Format a refusal message with an exact `<code>: ` prefix (idempotent if already prefixed).
+    pub fn format(self, message: &str) -> String {
+        let prefix = format!("{}: ", self.as_str());
+        if message.starts_with(&prefix) {
+            message.to_string()
+        } else {
+            format!("{prefix}{message}")
+        }
+    }
+
+    /// Parse an exact leading `<code>: ` prefix. Never scrapes English prose.
+    pub fn parse(err: &str) -> Option<Self> {
+        for code in Self::ALL {
+            let prefix = code.as_str();
+            if err.starts_with(prefix) && err[prefix.len()..].starts_with(": ") {
+                return Some(code);
+            }
+        }
+        None
+    }
+}
+
+/// Classify a transport/wire error from a remote machine into a typed SET-2 refusal when it is not already typed.
+pub fn classify_remote_error(alias: &str, err: &str) -> String {
+    if RefusalCode::parse(err).is_some() {
+        return err.to_string();
+    }
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("unknown variant `admit`")
+        || lower.contains("unknown variant `machine_start`")
+        || lower.contains("unknown variant `machine_settings`")
+        || lower.contains("version mismatch")
+        || lower.contains("older nunchiro")
+        || lower.contains("malformed request")
+    {
+        return RefusalCode::UnsupportedVersion.format(&format!(
+            "{alias} runs an older Nunchiro that cannot enforce this request ({err})"
+        ));
+    }
+    if lower.contains("not mapped")
+        || lower.contains("outside remote project mapping")
+        || lower.contains("project is not mapped")
+    {
+        return RefusalCode::ProjectNotAllowed.format(err);
+    }
+    if lower.contains("access level")
+        || lower.contains("approval required")
+        || lower.contains("requires higher machine access")
+    {
+        return RefusalCode::ApprovalRequired.format(err);
+    }
+    if lower.contains("ssh")
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("connection refused")
+        || lower.contains("could not resolve")
+        || lower.contains("broken pipe")
+        || lower.contains("unreachable")
+        || lower.contains("channel is down")
+        || lower.contains("not listed")
+        || lower.contains("machine is being forgotten")
+        || lower.contains("host key")
+        || lower.contains("closed before")
+        || lower.contains("failed to connect")
+    {
+        return RefusalCode::Offline.format(err);
+    }
+    err.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip_exact_prefix_for_all_five_codes() {
+        for code in RefusalCode::ALL {
+            let msg = code.format("something happened");
+            assert_eq!(RefusalCode::parse(&msg), Some(code));
+            // Idempotent formatting
+            assert_eq!(code.format(&msg), msg);
+        }
+        // Prose containing the words without exact prefix does not parse
+        assert_eq!(RefusalCode::parse("machine is offline"), None);
+        assert_eq!(RefusalCode::parse("capacity_full"), None);
+        assert_eq!(RefusalCode::parse("capacity_full:no-space"), None);
+        assert_eq!(RefusalCode::parse("unknown_code: msg"), None);
+    }
+
+    #[test]
+    fn classify_maps_wire_and_transport_errors_to_typed_codes() {
+        let v = classify_remote_error("mbp", "unknown variant `admit`, expected one of ...");
+        assert_eq!(RefusalCode::parse(&v), Some(RefusalCode::UnsupportedVersion));
+
+        let o = classify_remote_error("mbp", "ssh transport timed out after 6s");
+        assert_eq!(RefusalCode::parse(&o), Some(RefusalCode::Offline));
+
+        let p = classify_remote_error("mbp", "remote project is not mapped for this caller");
+        assert_eq!(RefusalCode::parse(&p), Some(RefusalCode::ProjectNotAllowed));
+
+        let c = RefusalCode::CapacityFull.format("worker cap reached");
+        assert_eq!(classify_remote_error("mbp", &c), c);
+    }
+}

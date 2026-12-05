@@ -115,17 +115,15 @@ def prepare_codex_home(src_home, dst_home):
     data = src.read_bytes()  # the source is only read: the seat's Codex writes to its own copy
     dst.mkdir(mode=0o700, exist_ok=True)
     folder = os.open(dst, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    tmp = f".auth.json.{os.getpid()}"
+    tmp = f".auth.json.{os.getpid()}.{os.urandom(4).hex()}"  # a crashed run's leftover must not block O_EXCL
     try:
         os.fchmod(folder, 0o700)
         # Created 0600 (never readable by others, whatever the umask), then renamed over a stale copy or a planted
         # symlink: a rename replaces the link itself, never the file it points to.
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
-        try:
+        with os.fdopen(fd, "wb") as f:  # write() loops on a short write; os.write does not
             os.fchmod(fd, 0o600)
-            os.write(fd, data)
-        finally:
-            os.close(fd)
+            f.write(data)
         os.replace(tmp, "auth.json", src_dir_fd=folder, dst_dir_fd=folder)
     except BaseException:
         try:

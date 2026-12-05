@@ -350,19 +350,26 @@ class CodexHome(unittest.TestCase):
     def test_the_copy_is_0600_from_its_creation_under_a_permissive_umask(self):
         from unittest import mock
         dst = os.path.join(self.work, "codex-home")
-        seen, chmod = [], os.chmod
+        seen, real_open, real_chmod = [], os.open, os.chmod
 
-        def spy(path, mode, *rest, **kw):  # the file's mode just before any chmod: a later chmod is too late
-            if os.path.exists(os.path.join(dst, "auth.json")):
-                seen.append(os.stat(os.path.join(dst, "auth.json")).st_mode & 0o777)
-            return chmod(path, mode, *rest, **kw)
+        def opened(path, flags, *rest, **kw):  # the new file's mode the moment it exists: a later chmod is too late
+            fd = real_open(path, flags, *rest, **kw)
+            if flags & os.O_CREAT:
+                seen.append(os.fstat(fd).st_mode & 0o777)
+            return fd
+
+        def chmodded(path, mode, *rest, **kw):  # a file that existed before its chmod (the copyfile-then-chmod gap)
+            if os.path.isfile(path):
+                seen.append(os.stat(path).st_mode & 0o777)
+            return real_chmod(path, mode, *rest, **kw)
         old = os.umask(0)
         try:
-            with mock.patch.object(a.os, "chmod", spy):
+            with mock.patch.object(a.os, "open", opened), mock.patch.object(a.os, "chmod", chmodded):
                 a.prepare_codex_home(self.src, dst)
         finally:
             os.umask(old)
-        self.assertEqual([m for m in seen if m != 0o600], [])
+        self.assertTrue(seen)  # the spy saw the copy being made
+        self.assertEqual([oct(m) for m in seen if m != 0o600], [])
         self.assertEqual(os.stat(os.path.join(dst, "auth.json")).st_mode & 0o777, 0o600)
         self.assertEqual(os.stat(dst).st_mode & 0o777, 0o700)
 
@@ -386,6 +393,20 @@ class CodexHome(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 a.prepare_codex_home(self.src, dst)
             self.assertEqual(os.listdir(self.outside), ["victim"], dst)
+
+    def test_a_failed_write_leaves_no_temp_file(self):
+        from unittest import mock
+        dst = os.path.join(self.work, "codex-home")
+        with mock.patch.object(a.os, "fchmod", side_effect=[None, OSError("disk full")]), self.assertRaises(OSError):
+            a.prepare_codex_home(self.src, dst)
+        self.assertEqual(os.listdir(dst), [])
+
+    def test_cleanup_under_a_symlinked_parent_touches_nothing(self):
+        link = os.path.join(self.tmp, "work-link")
+        os.symlink(self.outside, link)
+        os.mkdir(os.path.join(self.outside, "codex-home"))
+        a.remove_codex_home(os.path.join(link, "codex-home"))
+        self.assertEqual(sorted(os.listdir(self.outside)), ["codex-home", "victim"])
 
     def test_the_source_never_changes(self):
         before = self.source_state()

@@ -828,9 +828,9 @@ pub(crate) fn serve(
         }
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
-        op @ ("main-ask" | "default-branch" | "coordinator" | "judge" | "review-paths"
-        | "unattended" | "heavy" | "small-fixes" | "reviewer-family" | "turn-budget"
-        | "context-handover" | "playbook-file") => {
+        op @ ("main-ask" | "default-branch" | "default-machine" | "coordinator" | "judge"
+        | "review-paths" | "unattended" | "heavy" | "small-fixes" | "reviewer-family"
+        | "turn-budget" | "context-handover" | "playbook-file") => {
             if who.session.is_some() {
                 return Err(RULES_USER_ONLY.into());
             }
@@ -852,14 +852,27 @@ pub(crate) fn serve(
             if op == "default-branch" && !text.is_empty() && branch_tip(place, text).is_none() {
                 return Err(format!("there is no branch {text} in this project"));
             }
-            // The coordinator: a session of this place, or none. The live seat of the place's lead bot is no stored
-            // session: the lead bot coordinates when none is named, so its seat clears the choice.
+            if op == "default-machine" && !text.is_empty() && text != "this-mac" {
+                crate::machines::valid_alias(text)?;
+                let aliases = {
+                    let sessions = lock()?;
+                    sessions.remote_aliases(crate::machines::known(&home)?)
+                };
+                if !aliases.iter().any(|a| a == text) {
+                    return Err(format!("unknown machine {text}"));
+                }
+            }
+            // The coordinator: a local session of this place, or none. The live seat of the place's lead bot is no
+            // stored session: the lead bot coordinates when none is named, so its seat clears the choice.
             let coordinator = if op == "coordinator" {
                 let sessions = lock()?;
                 let team = crate::team::Team::open(&home);
                 let lead = team.lead_of(team.place(place).as_deref()).map(|t| t.id);
                 match text {
                     "" => None,
+                    id if sessions.is_remote_session(id) => {
+                        return Err("a remote session cannot coordinate a project".into());
+                    }
                     id if lead.is_some_and(|l| sessions.seat_of(&l).as_deref() == Some(id)) => None,
                     id if sessions.session_place(id)? == place => Some(id.to_string()),
                     _ => return Err("that session works in another project".into()),
@@ -913,8 +926,8 @@ pub(crate) fn serve(
                     },
                 );
             }
-            // The coordinator is no rule of the file: naming one leaves the project's files alone.
-            if op != "coordinator" {
+            // Coordinator and host-local default-machine are not playbook file rules: leave project files alone.
+            if op != "coordinator" && op != "default-machine" {
                 crate::playbook::written(place, &now_is);
             }
             return Ok(crate::api::Reply::Tasks {
@@ -1742,6 +1755,13 @@ pub(crate) fn rule(
         "main-ask" => p.ask_main = on_off("asking before merging into main")?,
         // Empty: none named again. That the branch exists is the caller's check (it has the project).
         "default-branch" => p.default_branch = Some(text.to_string()).filter(|t| !t.is_empty()),
+        "default-machine" => {
+            p.default_machine = if text.is_empty() || text == "this-mac" {
+                None
+            } else {
+                Some(text.to_string())
+            };
+        }
         "small-fixes" => p.small_fixes = on_off("small fixes")?,
         "heavy" => {
             p.one_heavy = match text {

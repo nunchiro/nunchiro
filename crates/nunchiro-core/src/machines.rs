@@ -2,6 +2,9 @@
 pub(crate) mod aliases; // v25f
 mod channel; // V2-12m-a
 pub mod discovery;
+pub mod meta; // SET-2
+#[cfg(test)]
+mod meta_integration_tests;
 #[cfg(test)]
 pub(crate) mod refresh_tests;
 pub mod share; // ticket 1050
@@ -84,6 +87,12 @@ pub struct Status {
     pub access: MachineAccess,
     #[serde(default)]
     pub projects: BTreeMap<PathBuf, PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_workers: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_workers: Option<u32>,
 }
 #[derive(Clone)]
 pub(crate) struct Child {
@@ -568,14 +577,20 @@ pub(crate) fn status(
             }
         }
     }
-    let aliases = if let Some(alias) = label {
-        valid_alias(&alias)?;
-        vec![alias]
-    } else {
+    let unfiltered = label.is_none();
+    let meta_file = meta::load(home)?;
+    let (aliases, local) = {
         let s = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        s.remote_aliases(known(home)?)
+        let aliases = if let Some(alias) = label {
+            valid_alias(&alias)?;
+            vec![alias]
+        } else {
+            s.remote_aliases(known(home)?)
+        };
+        let local = unfiltered.then(|| s.local_machine(&meta_file));
+        (aliases, local)
     };
     let machines = aliases
         .into_iter()
@@ -599,10 +614,13 @@ pub(crate) fn status(
                 (None, Some(e)) if e.contains("version mismatch") => "version_mismatch",
                 _ => "unreachable",
             };
-            let config = registry
-                .lock()
-                .map_err(|_| "session registry unavailable")?
-                .machine_config(&machine);
+            let (config, active_workers) = {
+                let s = registry
+                    .lock()
+                    .map_err(|_| "session registry unavailable")?;
+                (s.machine_config(&machine), s.remote_active_workers(&machine))
+            };
+            let m = meta_file.for_alias(&machine);
             Ok(Status {
                 machine,
                 status: status.into(),
@@ -610,10 +628,65 @@ pub(crate) fn status(
                 channel,
                 access: config.access,
                 projects: config.projects,
+                role_note: m.role_note,
+                max_workers: m.max_workers,
+                active_workers,
             })
         })
         .collect::<Result<_, String>>()?;
-    Ok(Reply::Machines { machines })
+    Ok(Reply::Machines { machines, local })
+}
+
+/// SET-2: non-SSH cached read of This Mac and paired environments (`Request::MachineList`).
+/// When `caller_project` is `Some`, paired `projects` maps are filtered to entries matching that project so a
+/// session caller never learns unrelated folder paths on the owner's Mac.
+pub(crate) fn list_cached(sessions: &Sessions, caller_project: Option<&Path>) -> Response {
+    let meta_file = meta::load(&sessions.remote_home())?;
+    let local = Some(sessions.local_machine(&meta_file));
+    let aliases = sessions.remote_aliases(known(&sessions.remote_home())?);
+    let canon_caller = caller_project.map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+    let machines = aliases
+        .into_iter()
+        .map(|machine| {
+            let channel = sessions.remote.channels.get(&machine).cloned();
+            let (status, error) = match &channel {
+                Some(c) if c.state == ChannelState::Up => ("reachable", None),
+                Some(c) if c.state == ChannelState::VersionMismatch => (
+                    "version_mismatch",
+                    c.error.clone().or_else(|| Some("version mismatch".into())),
+                ),
+                Some(c) => (
+                    "unreachable",
+                    Some(c.error.clone().unwrap_or_else(|| "connecting".into())),
+                ),
+                None => ("unknown", None),
+            };
+            let config = sessions.machine_config(&machine);
+            let projects = match &canon_caller {
+                Some(project) => config
+                    .projects
+                    .into_iter()
+                    .filter(|(local_dir, _)| {
+                        fs::canonicalize(local_dir).unwrap_or_else(|_| local_dir.clone()) == *project
+                    })
+                    .collect(),
+                None => config.projects,
+            };
+            let m = meta_file.for_alias(&machine);
+            Status {
+                machine: machine.clone(),
+                status: status.into(),
+                error,
+                channel,
+                access: config.access,
+                projects,
+                role_note: m.role_note,
+                max_workers: m.max_workers,
+                active_workers: sessions.remote_active_workers(&machine),
+            }
+        })
+        .collect();
+    Ok(Reply::Machines { machines, local })
 }
 /// Owner snapshots share a one-second refresh budget; changed stores or configured aliases refresh immediately.
 pub(crate) fn ensure_channels(

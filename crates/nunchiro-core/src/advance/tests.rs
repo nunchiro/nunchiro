@@ -1114,6 +1114,7 @@ fn the_digest_names_a_task_reviewed_on_the_writers_family() {
             runs: vec![],
             brief: None,
             retired_budget: None,
+            machine_notices: vec![],
         };
         crate::digest::build(&[t], inputs, since).lines
     };

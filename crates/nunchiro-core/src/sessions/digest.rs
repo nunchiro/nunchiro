@@ -31,6 +31,9 @@ impl Sessions {
             runs,
             brief: self.home_brief(),
             retired_budget: self.queue.retired_budget(),
+            machine_notices: crate::machines::meta::load(&self.home)
+                .map(|m| m.notices)
+                .unwrap_or_default(),
         }
     }
     /// The Home lead's last message to the user in the Home room (what its morning brief ends with).

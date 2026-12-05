@@ -96,6 +96,12 @@ pub struct Details {
     pub access: super::MachineAccess,
     #[serde(default)]
     pub projects: BTreeMap<std::path::PathBuf, std::path::PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_workers: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_workers: Option<u32>,
 }
 pub(super) fn read(program: &str, args: &[&str]) -> Result<String, String> {
     let mut command = crate::process::command(program);
@@ -108,42 +114,70 @@ pub(super) fn read(program: &str, args: &[&str]) -> Result<String, String> {
     String::from_utf8(output.stdout).map_err(|e| e.to_string())
 }
 pub(crate) fn reply(registry: &Mutex<Sessions>, alias: Option<String>) -> Response {
+    let unfiltered = alias.is_none();
     // Validate against the registry's listed aliases before spawning anything, then release its lock.
-    let inputs = registry
-        .lock()
-        .map_err(|_| "session registry unavailable")?
-        .machine_details(alias)?;
-    let mut machines = Vec::new();
-    for (alias, c, channel) in inputs {
-        let mut d = Details {
-            saved: Saved {
-                host: c.host.clone(),
-                user: c.user.clone(),
-                port: c.port,
-            },
-            machine: alias.clone(),
-            access: c.access,
-            projects: c.projects,
-            host: c.host.filter(|host| host != &alias),
-            user: c.user,
+    let (meta_file, inputs, local, active_counts) = {
+        let s = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let home = s.remote_home();
+        let meta_file = super::meta::load(&home)?;
+        let inputs = s.machine_details(alias)?;
+        let local = unfiltered.then(|| s.local_machine(&meta_file));
+        let active_counts: BTreeMap<String, Option<u32>> = inputs
+            .iter()
+            .map(|(a, _, _)| (a.clone(), s.remote_active_workers(a)))
+            .collect();
+        (meta_file, inputs, local, active_counts)
+    };
+    let machines = inputs
+        .into_iter()
+        .map(|(alias, c, channel)| {
+            let m = meta_file.for_alias(&alias);
+            let active = active_counts.get(&alias).copied().flatten();
+            probe_details(alias, c, channel, m, active)
+        })
+        .collect();
+    Ok(Reply::MachineDetails { machines, local })
+}
+fn probe_details(
+    alias: String,
+    c: super::Config,
+    channel: Option<Channel>,
+    m: super::meta::Meta,
+    active_workers: Option<u32>,
+) -> Details {
+    let mut d = Details {
+        saved: Saved {
+            host: c.host.clone(),
+            user: c.user.clone(),
             port: c.port,
-            keys: vec![],
-            fingerprint: None,
-            channel,
-            error: None,
-        };
-        if let Err(error) = super::valid_alias(&alias).and_then(|()| {
-            validate(
-                d.host.as_deref().unwrap_or(&alias),
-                d.user.as_deref(),
-                d.port,
-            )
-        }) {
-            d.error = Some(error);
-            machines.push(d);
-            continue;
-        }
-        match read("ssh", &["-G", &alias]) {
+        },
+        machine: alias.clone(),
+        access: c.access,
+        projects: c.projects,
+        role_note: m.role_note,
+        max_workers: m.max_workers,
+        active_workers,
+        host: c.host.filter(|host| host != &alias),
+        user: c.user,
+        port: c.port,
+        keys: vec![],
+        fingerprint: None,
+        channel,
+        error: None,
+    };
+    if let Err(error) = super::valid_alias(&alias).and_then(|()| {
+        validate(
+            d.host.as_deref().unwrap_or(&alias),
+            d.user.as_deref(),
+            d.port,
+        )
+    }) {
+        d.error = Some(error);
+        return d;
+    }
+    match read("ssh", &["-G", &alias]) {
             Ok(text) => {
                 for line in text.lines() {
                     let Some((key, value)) = line.split_once(char::is_whitespace) else {
@@ -205,7 +239,5 @@ pub(crate) fn reply(registry: &Mutex<Sessions>, alias: Option<String>) -> Respon
             }
             Err(e) => d.error = Some(e),
         }
-        machines.push(d);
-    }
-    Ok(Reply::MachineDetails { machines })
+    d
 }

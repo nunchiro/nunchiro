@@ -10,84 +10,25 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         return stream(home);
     }
     if args == ["relay"] {
-        let mut bytes = Vec::new();
-        std::io::stdin()
-            .take(512 * 1024)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        // V2-12m-a: the newer side checks the window, so this side takes its own protocol and the next one; a request
-        // without a protocol (v1a) still needs the exact package version.
-        let window = value["protocol"]
-            .as_u64()
-            .and_then(|p| u32::try_from(p).ok())
-            .is_some_and(machines::relay_accepts);
-        if !window && value["version"] != env!("CARGO_PKG_VERSION") {
-            return Err(format!(
-                "version mismatch: remote nunchiro {}",
-                env!("CARGO_PKG_VERSION")
-            ));
+        return relay(home);
+    }
+    if let Some(first) = args.first().map(String::as_str) {
+        if first == "list" {
+            return list_cmd(home, &args[1..]);
         }
-        let request: Request =
-            serde_json::from_value(value["request"].clone()).map_err(|e| e.to_string())?;
-        if matches!(
-            request,
-            Request::Remote { .. } | Request::MachineStatus { .. }
-        ) {
-            return Err("nested remote request refused".into());
+        if first == "meta" {
+            return meta_cmd(home, &args[1..]);
         }
-        // Service requests are reachable only over the owner-authorized SSH transport.
-        if let Request::RemoteService { restart } = request {
-            if restart {
-                let output =
-                    std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-                        .args(["serve", "restart"])
-                        .output()
-                        .map_err(|e| e.to_string())?;
-                if !output.status.success() {
-                    return Err(String::from_utf8_lossy(&output.stderr).into());
-                }
-            } else {
-                super::ensure_core(home)?;
-            }
-            println!(
-                "{}",
-                serde_json::to_string(&Ok::<_, String>(Reply::Ack)).map_err(|e| e.to_string())?
-            );
-            return Ok(());
-        }
-        super::ensure_core(home)?;
-        // V2-12m-a r2/r3: one answer per item id. A claim left by an earlier relay means "already answered" only when
-        // the item is no longer pending: that relay may have died before applying it, and the queue removes an item
-        // before acting on it, so a still-pending item was not applied and its answer goes ahead (the queue's own
-        // pending check still stops a second apply). The claim is released whenever the answer did not apply.
-        let claim = match answer_item(&request).map(|item| claim(home, item)) {
-            Some(Err(e)) => {
-                println!(
-                    "{}",
-                    serde_json::to_string(&Err::<Reply, _>(e)).map_err(|e| e.to_string())?
-                );
-                return Ok(());
-            }
-            Some(Ok(path)) => Some(path),
-            None => None,
-        };
-        let response = super::call_once(home, request); // the caller retries (ticket 305)
-        if response.is_err()
-            && let Some(path) = claim
-        {
-            let _ = std::fs::remove_file(path);
-        }
-        println!(
-            "{}",
-            serde_json::to_string(&response).map_err(|e| e.to_string())?
-        );
-        return Ok(());
     }
     let label = match args {
         [status] if status == "status" => None,
         [status, label] if status == "status" => Some(label.clone()),
-        _ => return Err("use nunchiro machine status [<label>]".into()),
+        _ => {
+            return Err(
+                "use nunchiro machine list [--json] | status [<label>] | meta (--this-mac | <alias>) [--role <text>|--clear-role] [--max-workers <n>|--clear-max-workers]"
+                    .into(),
+            );
+        }
     };
     super::ensure_core(home)?;
     let reply = super::call(
@@ -101,6 +42,181 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         "{}",
         serde_json::to_string(&reply).map_err(|e| e.to_string())?
     );
+    Ok(())
+}
+
+fn relay(home: &Path) -> Result<(), String> {
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .take(512 * 1024)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    // V2-12m-a: the newer side checks the window, so this side takes its own protocol and the next one; a request
+    // without a protocol (v1a) still needs the exact package version.
+    let window = value["protocol"]
+        .as_u64()
+        .and_then(|p| u32::try_from(p).ok())
+        .is_some_and(machines::relay_accepts);
+    if !window && value["version"] != env!("CARGO_PKG_VERSION") {
+        return Err(format!(
+            "version mismatch: remote nunchiro {}",
+            env!("CARGO_PKG_VERSION")
+        ));
+    }
+    let request: Request =
+        serde_json::from_value(value["request"].clone()).map_err(|e| e.to_string())?;
+    if matches!(
+        request,
+        Request::Remote { .. }
+            | Request::MachineStatus { .. }
+            | Request::MachineMetaSet { .. }
+            | Request::MachineList
+    ) {
+        return Err("nested remote request refused".into());
+    }
+    // Service requests are reachable only over the owner-authorized SSH transport.
+    if let Request::RemoteService { restart } = request {
+        if restart {
+            let output =
+                std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                    .args(["serve", "restart"])
+                    .output()
+                    .map_err(|e| e.to_string())?;
+            if !output.status.success() {
+                return Err(String::from_utf8_lossy(&output.stderr).into());
+            }
+        } else {
+            super::ensure_core(home)?;
+        }
+        println!(
+            "{}",
+            serde_json::to_string(&Ok::<_, String>(Reply::Ack)).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+    super::ensure_core(home)?;
+    // V2-12m-a r2/r3: one answer per item id. A claim left by an earlier relay means "already answered" only when
+    // the item is no longer pending: that relay may have died before applying it, and the queue removes an item
+    // before acting on it, so a still-pending item was not applied and its answer goes ahead (the queue's own
+    // pending check still stops a second apply). The claim is released whenever the answer did not apply.
+    let claim = match answer_item(&request).map(|item| claim(home, item)) {
+        Some(Err(e)) => {
+            println!(
+                "{}",
+                serde_json::to_string(&Err::<Reply, _>(e)).map_err(|e| e.to_string())?
+            );
+            return Ok(());
+        }
+        Some(Ok(path)) => Some(path),
+        None => None,
+    };
+    let response = super::call_once(home, request); // the caller retries (ticket 305)
+    if response.is_err()
+        && let Some(path) = claim
+    {
+        let _ = std::fs::remove_file(path);
+    }
+    println!(
+        "{}",
+        serde_json::to_string(&response).map_err(|e| e.to_string())?
+    );
+    return Ok(());
+}
+
+fn list_cmd(home: &Path, args: &[String]) -> Result<(), String> {
+    let json = match args {
+        [] => false,
+        [flag] if flag == "--json" => true,
+        _ => return Err("use nunchiro machine list [--json]".into()),
+    };
+    super::ensure_core(home)?;
+    let reply = super::call(home, Request::MachineList)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&reply).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+    let Reply::Machines { machines, local } = reply else {
+        return Err("unexpected machine list reply".into());
+    };
+    if let Some(local) = local {
+        let cap = local
+            .max_workers
+            .map_or("unlimited".into(), |c| format!("{}/{c}", local.active_workers));
+        let role = local
+            .role_note
+            .as_deref()
+            .map_or(String::new(), |r| format!("  {r}"));
+        println!("{}  local  workers:{cap}{role}", local.label);
+    }
+    for m in machines {
+        let cap = match (m.active_workers, m.max_workers) {
+            (Some(a), Some(c)) => format!("{a}/{c}"),
+            (Some(a), None) => format!("{a}/unlimited"),
+            (None, Some(c)) => format!("?/{c}"),
+            (None, None) => "unlimited".into(),
+        };
+        let role = m
+            .role_note
+            .as_deref()
+            .map_or(String::new(), |r| format!("  {r}"));
+        println!("{}  {}  workers:{cap}{role}", m.machine, m.status);
+    }
+    Ok(())
+}
+
+fn meta_cmd(home: &Path, args: &[String]) -> Result<(), String> {
+    let mut target: Option<machines::meta::MetaTarget> = None;
+    let mut role_note: Option<Option<String>> = None;
+    let mut max_workers: Option<Option<u32>> = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--this-mac" => {
+                if target.is_some() {
+                    return Err("specify only one target (--this-mac or <alias>)".into());
+                }
+                target = Some(machines::meta::MetaTarget::ThisMac);
+            }
+            "--role" => {
+                let v = it.next().ok_or("missing value for --role")?;
+                role_note = Some(Some(v.clone()));
+            }
+            "--clear-role" => role_note = Some(None),
+            "--max-workers" => {
+                let v = it.next().ok_or("missing value for --max-workers")?;
+                let n: u32 = v
+                    .parse()
+                    .map_err(|_| format!("invalid --max-workers value: {v}"))?;
+                max_workers = Some(Some(n));
+            }
+            "--clear-max-workers" => max_workers = Some(None),
+            other if other.starts_with("--") => {
+                return Err(format!("unknown machine meta option {other}"));
+            }
+            alias => {
+                if target.is_some() {
+                    return Err("specify only one target (--this-mac or <alias>)".into());
+                }
+                target = Some(machines::meta::MetaTarget::Alias {
+                    alias: alias.to_string(),
+                });
+            }
+        }
+    }
+    let target = target.ok_or("specify --this-mac or <alias>")?;
+    super::ensure_core(home)?;
+    super::call(
+        home,
+        Request::MachineMetaSet {
+            target,
+            role_note,
+            max_workers,
+        },
+    )?;
     Ok(())
 }
 // V2-12m-a: the long-lived relay on the ControlMaster. It says hello first, then pushes this core's rows whenever

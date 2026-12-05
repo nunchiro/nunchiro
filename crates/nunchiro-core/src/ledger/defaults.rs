@@ -36,6 +36,7 @@ impl Default for Place {
             ask_merge: false,
             ask_main: true,
             default_branch: None,
+            default_machine: None,
             coordinator: None,
             coordinator_gone: None,
             judge: None,

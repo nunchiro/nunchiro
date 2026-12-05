@@ -1,0 +1,357 @@
+use super::meta::{self, MetaTarget};
+use crate::{
+    api::{Reply, Request, Session},
+    grants::Caller,
+    ledger::{self, Ledger},
+    sessions::{self, Sessions},
+    store,
+};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+
+struct TempHome(PathBuf);
+impl TempHome {
+    fn new(tag: &str) -> Self {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.scratch")
+            .join(format!("set2-2a-{tag}-{}", store::new_id().unwrap()));
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn task_req(op: &str, text: &str, project: PathBuf) -> Request {
+    Request::Task {
+        operation: op.into(),
+        id: None,
+        text: text.into(),
+        accept: vec![],
+        project: Some(project),
+        path: None,
+        session: None,
+        cites: None,
+        all: false,
+        level: None,
+        who: None,
+        due: None,
+        effort: None,
+        package: None,
+        why: None,
+        account: None,
+        after: vec![],
+    }
+}
+
+#[test]
+fn machine_meta_set_wire_tri_state_and_owner_only() {
+    let home = TempHome::new("meta-wire");
+    let proj = home.path().join("proj-a");
+    fs::create_dir_all(&proj).unwrap();
+
+    let mut core = Sessions::open(home.path()).unwrap();
+    core.handle_heard(Request::AddMachine {
+        alias: "macbook".into(),
+        host: "macbook.local".into(),
+        user: None,
+        port: None,
+        replace: false,
+    })
+    .unwrap();
+
+    // Wire JSON tri-state: set both role_note and max_workers on macbook
+    let req_set: Request = serde_json::from_value(serde_json::json!({
+        "op": "machine_meta_set",
+        "target": {"kind": "alias", "alias": "macbook"},
+        "role_note": "Heavy builds",
+        "max_workers": 4
+    }))
+    .unwrap();
+    core.handle_heard(req_set).unwrap();
+
+    // Omitting max_workers keeps 4; null role_note clears role_note
+    let req_clear_role: Request = serde_json::from_value(serde_json::json!({
+        "op": "machine_meta_set",
+        "target": {"kind": "alias", "alias": "macbook"},
+        "role_note": null
+    }))
+    .unwrap();
+    core.handle_heard(req_clear_role).unwrap();
+    let loaded = meta::load(home.path()).unwrap();
+    assert_eq!(loaded.for_alias("macbook").role_note, None);
+    assert_eq!(loaded.for_alias("macbook").max_workers, Some(4));
+
+    // Explicit null on max_workers clears to unlimited (None)
+    let req_clear_cap: Request = serde_json::from_value(serde_json::json!({
+        "op": "machine_meta_set",
+        "target": {"kind": "alias", "alias": "macbook"},
+        "max_workers": null
+    }))
+    .unwrap();
+    core.handle_heard(req_clear_cap).unwrap();
+    assert_eq!(meta::load(home.path()).unwrap().for_alias("macbook").max_workers, None);
+
+    // Unknown alias refused
+    let err = core
+        .handle_heard(Request::MachineMetaSet {
+            target: MetaTarget::Alias { alias: "ghost".into() },
+            role_note: Some(Some("nope".into())),
+            max_workers: None,
+        })
+        .unwrap_err();
+    assert!(err.contains("unknown machine"), "{err}");
+
+    // Session caller refused for MachineMetaSet
+    let caller = Caller {
+        id: "sess-1".into(),
+        project: proj.clone(),
+    };
+    let err = core
+        .check_agent(
+            &caller,
+            &Request::MachineMetaSet {
+                target: MetaTarget::ThisMac,
+                role_note: Some(Some("hijack".into())),
+                max_workers: None,
+            },
+        )
+        .unwrap_err();
+    assert!(err.contains("not granted"), "{err}");
+
+    // Browser refused for MachineMetaSet and MachineList
+    let ml_json = serde_json::to_string(&Request::MachineList).unwrap();
+    assert!(crate::http::browser::allowed(&ml_json).is_err());
+    let mm_json = serde_json::to_string(&Request::MachineMetaSet {
+        target: MetaTarget::ThisMac,
+        role_note: None,
+        max_workers: None,
+    })
+    .unwrap();
+    assert!(crate::http::browser::allowed(&mm_json).is_err());
+}
+
+#[test]
+fn machine_list_cached_filters_session_projects_and_separates_local() {
+    let home = TempHome::new("machine-list");
+    let proj_a = home.path().join("proj-a");
+    let proj_b = home.path().join("proj-b");
+    fs::create_dir_all(&proj_a).unwrap();
+    fs::create_dir_all(&proj_b).unwrap();
+    let canon_a = fs::canonicalize(&proj_a).unwrap();
+    let canon_b = fs::canonicalize(&proj_b).unwrap();
+
+    let mut core = Sessions::open(home.path()).unwrap();
+    // With 0 paired environments, machines is empty and local is Some(This Mac).
+    let Reply::Machines { machines, local } = core.handle_heard(Request::MachineList).unwrap() else {
+        panic!("expected Reply::Machines");
+    };
+    assert!(machines.is_empty());
+    assert_eq!(local.as_ref().map(|l| l.label.as_str()), Some("This Mac"));
+
+    // Add paired machine with two mapped projects + metadata on both This Mac and macbook
+    core.handle_heard(Request::AddMachine {
+        alias: "macbook".into(),
+        host: "macbook.local".into(),
+        user: None,
+        port: None,
+        replace: false,
+    })
+    .unwrap();
+    let mut map = BTreeMap::new();
+    map.insert(canon_a.clone(), PathBuf::from("/remote/proj-a"));
+    map.insert(canon_b.clone(), PathBuf::from("/remote/proj-b"));
+    core.handle_heard(Request::MachineSet {
+        alias: "macbook".into(),
+        access: None,
+        projects: Some(map),
+    })
+    .unwrap();
+    core.handle_heard(Request::MachineMetaSet {
+        target: MetaTarget::ThisMac,
+        role_note: Some(Some("Coordinator box".into())),
+        max_workers: Some(Some(3)),
+    })
+    .unwrap();
+    core.handle_heard(Request::MachineMetaSet {
+        target: MetaTarget::Alias { alias: "macbook".into() },
+        role_note: Some(Some("GPU runner".into())),
+        max_workers: Some(Some(6)),
+    })
+    .unwrap();
+
+    // Owner sees both projects + local + paired
+    let Reply::Machines { machines, local } = core.handle_heard(Request::MachineList).unwrap() else {
+        panic!("expected Reply::Machines");
+    };
+    assert_eq!(machines.len(), 1);
+    assert_eq!(machines[0].projects.len(), 2);
+    assert_eq!(machines[0].role_note.as_deref(), Some("GPU runner"));
+    assert_eq!(machines[0].max_workers, Some(6));
+    let local = local.unwrap();
+    assert_eq!(local.role_note.as_deref(), Some("Coordinator box"));
+    assert_eq!(local.max_workers, Some(3));
+
+    // Session caller in proj_a sees ONLY proj_a mapping (never proj_b)
+    let caller = Caller {
+        id: "lead-a".into(),
+        project: canon_a.clone(),
+    };
+    let Reply::Machines { machines, local } = core.handle_agent(&caller, Request::MachineList).unwrap() else {
+        panic!("expected Reply::Machines");
+    };
+    assert_eq!(machines.len(), 1);
+    assert_eq!(machines[0].projects.len(), 1);
+    assert!(machines[0].projects.contains_key(&canon_a));
+    assert!(!machines[0].projects.contains_key(&canon_b));
+    assert!(local.is_some());
+}
+
+#[test]
+fn forget_machine_clears_multi_project_default_machine_emits_one_digest_notice_and_is_idempotent() {
+    let home = TempHome::new("forget-cleanup");
+    let proj_a = home.path().join("alpha");
+    let proj_b = home.path().join("beta");
+    let proj_c = home.path().join("gamma");
+    fs::create_dir_all(&proj_a).unwrap();
+    fs::create_dir_all(&proj_b).unwrap();
+    fs::create_dir_all(&proj_c).unwrap();
+    let canon_a = fs::canonicalize(&proj_a).unwrap();
+    let canon_b = fs::canonicalize(&proj_b).unwrap();
+    let canon_c = fs::canonicalize(&proj_c).unwrap();
+
+    let seed_id = store::new_id().unwrap();
+    let seed_session = serde_json::json!({
+        "version": 2,
+        "sessions": [{
+            "id": seed_id,
+            "kind": "claude",
+            "project": canon_a,
+            "cwd": canon_a,
+            "label": "Lead A",
+            "state": "exited",
+            "untested": false
+        }]
+    });
+    fs::write(home.path().join("sessions.json"), serde_json::to_vec(&seed_session).unwrap()).unwrap();
+    let mut core = Sessions::open(home.path()).unwrap();
+    core.handle_heard(Request::AddMachine {
+        alias: "macbook".into(),
+        host: "macbook.local".into(),
+        user: None,
+        port: None,
+        replace: false,
+    })
+    .unwrap();
+    core.handle_heard(Request::AddMachine {
+        alias: "unused".into(),
+        host: "unused.local".into(),
+        user: None,
+        port: None,
+        replace: false,
+    })
+    .unwrap();
+    core.handle_heard(Request::MachineMetaSet {
+        target: MetaTarget::Alias { alias: "macbook".into() },
+        role_note: Some(Some("Build Mac".into())),
+        max_workers: Some(Some(2)),
+    })
+    .unwrap();
+
+    let registry = Mutex::new(core);
+
+    // Unknown alias refused for default-machine
+    let err = ledger::dispatch(&registry, None, task_req("default-machine", "nope", canon_a.clone())).unwrap_err();
+    assert!(err.contains("unknown machine"), "{err}");
+
+    // Session refused for default-machine
+    let caller = Caller {
+        id: seed_id.clone(),
+        project: canon_a.clone(),
+    };
+    let err = ledger::dispatch(&registry, Some(&caller), task_req("default-machine", "macbook", canon_a.clone())).unwrap_err();
+    assert!(err.contains("user") || err.contains("owner") || err.contains("only"), "{err}");
+
+    // Owner sets default-machine on alpha and beta; leaves gamma on This Mac
+    ledger::dispatch(&registry, None, task_req("default-machine", "macbook", canon_a.clone())).unwrap();
+    ledger::dispatch(&registry, None, task_req("default-machine", "macbook", canon_b.clone())).unwrap();
+    assert!(!crate::playbook::path(&canon_a).exists(), "default-machine must not write playbook.toml");
+
+    let ledger = Ledger::open(home.path());
+    assert_eq!(ledger.place(&canon_a).default_machine.as_deref(), Some("macbook"));
+    assert_eq!(ledger.place(&canon_b).default_machine.as_deref(), Some("macbook"));
+    assert_eq!(ledger.place(&canon_c).default_machine, None);
+
+    // Removing an unused environment emits ZERO cleanup notices
+    sessions::forget_machine(&registry, "unused").unwrap();
+    assert!(meta::load(home.path()).unwrap().notices.is_empty());
+
+    // Removing macbook clears alpha & beta, deletes macbook meta, and emits EXACTLY ONE notice
+    sessions::forget_machine(&registry, "macbook").unwrap();
+    assert_eq!(ledger.place(&canon_a).default_machine, None);
+    assert_eq!(ledger.place(&canon_b).default_machine, None);
+    let mf = meta::load(home.path()).unwrap();
+    assert!(!mf.machines.contains_key("macbook"));
+    assert_eq!(mf.notices.len(), 1);
+    assert_eq!(mf.notices[0].machine, "macbook");
+    assert_eq!(mf.notices[0].projects, vec!["alpha", "beta"]);
+
+    // Digest surfaces the cleanup notice once
+    let inputs = registry.lock().unwrap().digest_inputs();
+    let daily = crate::digest::build(&[], inputs, 0);
+    let note_lines: Vec<_> = daily
+        .lines
+        .iter()
+        .filter(|l| l.text.contains("macbook") && l.text.contains("alpha, beta"))
+        .collect();
+    assert_eq!(note_lines.len(), 1, "expected 1 digest cleanup line: {:?}", daily.lines);
+
+    // Idempotent: clearing again yields 0 projects and does not add a duplicate notice
+    let second = ledger.clear_default_machine("macbook").unwrap();
+    assert!(second.is_empty());
+    meta::remove_machine(home.path(), "macbook", second, crate::queue::now_ms()).unwrap();
+    assert_eq!(meta::load(home.path()).unwrap().notices.len(), 1);
+}
+
+#[test]
+fn remote_session_cannot_be_named_project_coordinator() {
+    let home = TempHome::new("remote-coord");
+    let proj = home.path().join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let canon = fs::canonicalize(&proj).unwrap();
+
+    let mut core = Sessions::open(home.path()).unwrap();
+    let remote_session: Session = serde_json::from_value(serde_json::json!({
+        "id": "remote-sess-1",
+        "kind": "claude",
+        "project": canon,
+        "cwd": canon,
+        "label": "Remote worker",
+        "state": "running",
+        "untested": false,
+        "machine": "macbook"
+    }))
+    .unwrap();
+    core.remote.cache.insert("macbook".into(), vec![remote_session]);
+    let registry = Mutex::new(core);
+    let err = ledger::dispatch(
+        &registry,
+        None,
+        task_req("coordinator", "remote-sess-1", canon),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("remote session cannot coordinate"),
+        "expected remote coordinator refusal, got: {err}"
+    );
+}

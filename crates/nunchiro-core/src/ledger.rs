@@ -473,6 +473,9 @@ pub struct Place {
     /// says sets or replaces it. Absent: every branch counts as the default one (`checkout::checkout_branch`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_branch: Option<String>,
+    /// SET-2: default target machine alias for delegated/staffed agent workers in this place (`None` = This Mac).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_machine: Option<String>,
     /// The session that coordinates this place (`task coordinator <session>`), the user's choice alone. Absent: the
     /// place's lead bot, when it has one, coordinates (places from before the setting read so).
     #[serde(default, skip_serializing_if = "Option::is_none")]

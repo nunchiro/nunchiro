@@ -203,7 +203,6 @@
  "operation not granted: the Nunchiro folder path has a glob character": "agent: an agent session token is refused; a window request has no token",
  "output cursor is ahead of session": "internal: core socket, transcript or scrollback plumbing, or a role guard the window's own requests never trip",
  "outside a session the room needs --project": "agent: reached only through an agent session token, hook, room call or sandboxed script, not a window request",
- "outside remote project mapping": "guard: a dispatch, request-shape, role or input guard: the window sends a complete, valid request, so it does not trip",
  "outside remote session grants": "agent: an agent session token is refused; a window request has no token",
  "outside session grants": "agent: an agent session token is refused; a window request has no token",
  "outside the session root": "agent: the answer sent back to an ACP agent for its own file or terminal request, never to the window",

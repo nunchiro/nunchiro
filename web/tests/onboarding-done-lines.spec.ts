@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test, type Core } from './fixtures';
 import { mates } from './leader-990';
+import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
 const CLAUDE = `#!/bin/sh
@@ -41,7 +42,7 @@ test('onboarding_every_done_step_says_what_it_did', async ({ app, core }) => {
   });
   await app.goto('/');
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
-  await app.keyboard.press('Meta+Comma'); // a window with a session does not open Settings by itself
+  await openSettings(app); // a window with a session does not open Settings by itself
   await goPage(app, 'onboarding');
   const steps = ['look', 'providers', 'notify', 'keys', 'project', 'macos', 'skills', 'assistant', 'session']; // ticket 1034: the assistant step
   // The project step names a project only when its own Add project added it (tickets 472, 479; onboarding-tail.spec.ts), so it is not asked for a line here.

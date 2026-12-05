@@ -22,7 +22,8 @@ import { efforts, type Option } from '../picker/catalog';
 import { isOff, modelChoices, MODELS_OFF, useCustomModels } from '../settings/agents/newDefaults';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
 import { Reset, Row, Sec, SecReset, Seg, Select, Why } from '../settings/shell/Row';
-import { PageSummary } from '../settings/shell/PageActions';
+import { PageActions, PageSummary } from '../settings/shell/PageActions';
+import { useScope } from '../settings/shell/scope';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 import { agentKey, Bars, barsText, defaultPair, LEVELS, LEVELS_KEY, LevelMark, RuleText, isLevel, levelWord, oneLevel, samePair, setLevelTable, slotPair, slotText, useLevels, type Level, type LevelTable as Table, type Pair } from '../lead/level';
 import { basename, openSession } from '../tree';
@@ -30,8 +31,10 @@ import { openSeat, setTeam, type Team, type Teammate } from '../lead/lead';
 import { useScheduleList } from '../schedule/schedules';
 import { PLACE_FIELD, PlaceSection } from '../lead/place';
 import type { Place } from '../lead/tasks';
+import { DigestSettings } from '../digest/DigestSettings';
 import { registerSettingsPage, type PageContext } from './registry';
-import { LevelsMoved, OpenBots } from '../bots/BotsMoved'; // ticket 1168
+import { OpenBots } from '../bots/BotsMoved'; // ticket 1168
+import { LEVELS_FOLD, openBots } from '../bots/bots';
 import '../lead/lead.css'; // the row menu (.lead-more, .lead-menu), as the Schedules tab's rows
 import './team.css';
 
@@ -82,6 +85,7 @@ const Field = ({ caption, info, children }: { caption: string; info?: ReactNode;
 );
 
 function TeamPage({ core, t, projects, closeSettings, toast, sessions }: Pick<PageContext, 'core' | 't' | 'projects' | 'closeSettings' | 'toast' | 'sessions'>) {
+  const { project: scopeProject } = useScope();
   const schedules = useScheduleList();
   const [placeSum, setPlaceSum] = useState<{ project: string; place: Place } | null>(null); // ticket 1099
   const [list, setList] = useState<Listed | null>(null);
@@ -261,32 +265,44 @@ function TeamPage({ core, t, projects, closeSettings, toast, sessions }: Pick<Pa
   );
   return (
     <div className="ssec-group">
+      <PageActions>
+        <OpenBots t={t} />
+      </PageActions>
       <PageSummary parts={[[t('summary.teammates'), list?.teammates.length], ...(placeSum ? ([[basename(placeSum.project), t(`lead.way.${placeSum.place.way}`)]] as [string, string | number][]) : [])]} />
       {/* Ticket 1099: how each project's lead works, first on the page (mockup panel 1). */}
       <PlaceSection core={core} t={t} projects={projects} sessions={sessions ?? []} onSummary={setPlaceSum} />
+      {/* D3 (L11-3): Reporting (Card vs Digest) lives on Team, right after How this place works. */}
+      <DigestSettings
+        core={core}
+        t={t}
+        leadOff={!!scopeProject && placeSum?.project === scopeProject && placeSum.place.way === 'solo'}
+        scopeTag={scopeProject ? t('shell.scope.all') : undefined}
+      />
       {!draft && <ErrorLine t={t} error={error ? rawError(error) : ''} anyway={() => opening.current && void open(opening.current, true)} />}
       <Sec
         id="h-team"
         className="team-sec"
         title={t('team.section')}
+        scopeTag={scopeProject ? t('shell.scope.all') : undefined}
         action={
-          !draft && (
-            <>
-              {/* Ticket 1168: the Bots view shows these teammates as bots (face, seat, SOUL). */}
-              <OpenBots t={t} />
-              {/* Ticket 991 C15: the same Add button as Add machine (outlined, with the plus). */}
-              <button type="button" className="btn withicon" data-setting="team" onClick={() => setDraft(EMPTY)}>
-                <Icon name="plus" size={14} />
-                {t('team.add')}
-              </button>
-            </>
+          !draft &&
+          (!list || list.teammates.length > 0) && (
+            /* Ticket 991 C15: the same Add button as Add machine (outlined, with the plus). */
+            <button type="button" className="btn withicon" data-setting="team" onClick={() => setDraft(EMPTY)}>
+              <Icon name="plus" size={14} />
+              {t('team.add')}
+            </button>
           )
         }
       >
         {list && list.teammates.length === 0 && !draft && (
-          <div className="team-none" role="status">
-            <Icon name="people" size={24} />
-            <p>{t('team.none')}</p>
+          <div className="sempty-card team-none">
+            <Icon name="people" size={16} />
+            <p role="status">{t('team.none')}</p>
+            <button type="button" className="btn withicon" data-setting="team" onClick={() => setDraft(EMPTY)}>
+              <Icon name="plus" size={14} />
+              {t('team.add')}
+            </button>
           </div>
         )}
         {draft && !draft.id && formEl}
@@ -365,8 +381,19 @@ function TeamPage({ core, t, projects, closeSettings, toast, sessions }: Pick<Pa
           );
         })}
       </Sec>
-      {/* Shown with no teammate too: levels also apply to staffed roles and schedules. Their table is in the Bots view. */}
-      <LevelsMoved t={t} />
+      {/* Combined Workers & Bots card: levels link to Bots view + worker model defaults. */}
+      <Sec id="h-workers" className="team-workers" title={t('settings.team.workersBots')} scopeTag={scopeProject ? t('shell.scope.all') : undefined}>
+        <Row
+          setting="levels"
+          label={t('level.table')}
+          control={
+            <button type="button" className="btn" data-setting="levels" data-open-levels title={t('bots.levelsMoved')} aria-label={t('bots.levelsMoved')} onClick={() => openBots(LEVELS_FOLD)}>
+              {t('bots.open')}
+            </button>
+          }
+        />
+        <WorkerModelRows t={t} table={table} />
+      </Sec>
     </div>
   );
 }
@@ -556,7 +583,7 @@ export function LevelTable({ t, core, agents }: { t: PageContext['t']; core: Pag
  *  option is the slot's real model and effort (ticket 994) on Claude's row, the agent the default roles run.
  *  shortcut: Claude's row only; draw the row of each role's agent when roles run another agent by default. */
 const WORKERS_KEY = 'team.workers'; // team.rs WORKERS_KEY
-function WorkerModels({ t, table }: { t: PageContext['t']; table: Table }) {
+function WorkerModelRows({ t, table }: { t: PageContext['t']; table: Table }) {
   const [rule, set, error] = useCoreFeature<{ level?: Level; level_max?: Level }>(WORKERS_KEY, {});
   const put = (k: 'level' | 'level_max', v: string) => {
     const next = { ...rule, [k]: isLevel(v) ? v : undefined };
@@ -568,7 +595,7 @@ function WorkerModels({ t, table }: { t: PageContext['t']; table: Table }) {
     </option>
   ));
   return (
-    <Sec id="h-workers" title={t('level.workers')}>
+    <>
       <ErrorLine t={t} error={error} />
       <Row
         setting="workers-level"
@@ -576,7 +603,7 @@ function WorkerModels({ t, table }: { t: PageContext['t']; table: Table }) {
         label={t('level.workersOn')}
         reset={<Reset t={t} label={t('level.workersOn')} show={!!rule.level} run={() => put('level', '')} />}
         control={
-          <Select label={t('level.workersOn')} setting="workers-level" value={rule.level ?? ''} onChange={(v) => put('level', v)}>
+          <Select label={t('level.workersOn')} value={rule.level ?? ''} onChange={(v) => put('level', v)}>
             <option value="">{t('level.leadPicks')}</option>
             {options}
           </Select>
@@ -587,12 +614,19 @@ function WorkerModels({ t, table }: { t: PageContext['t']; table: Table }) {
         label={t('level.workersMax')}
         reset={<Reset t={t} label={t('level.workersMax')} show={!!rule.level_max} run={() => put('level_max', '')} />}
         control={
-          <Select label={t('level.workersMax')} setting="workers-max" value={rule.level_max ?? ''} onChange={(v) => put('level_max', v)}>
+          <Select label={t('level.workersMax')} value={rule.level_max ?? ''} onChange={(v) => put('level_max', v)}>
             <option value="">{t('level.none')}</option>
             {options}
           </Select>
         }
       />
+    </>
+  );
+}
+function WorkerModels({ t, table }: { t: PageContext['t']; table: Table }) {
+  return (
+    <Sec id="h-workers" title={t('level.workers')}>
+      <WorkerModelRows t={t} table={table} />
     </Sec>
   );
 }

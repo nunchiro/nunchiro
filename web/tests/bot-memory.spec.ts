@@ -58,7 +58,7 @@ test('bot_memory_settings: the Bots view has a Memory group beside Models and li
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'team');
-  await app.locator('.sbody [data-open-bots]').click();
+  await app.locator('.settings [data-open-bots]').click();
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   const group = view.locator('[data-bots-memory]');
   await expect(group.locator('summary')).toContainText('Memory');

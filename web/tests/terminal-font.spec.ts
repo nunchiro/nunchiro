@@ -8,6 +8,7 @@ import { DEFAULTS, FONT } from '../src/settings';
 import { CURATED, detect, SYMBOLS, withSymbols } from '../src/settings/appearance/fonts';
 import { unpack } from '../src/settings/appearance/serve';
 import { expect, openWindow, terminalText, test } from './fixtures';
+import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
 const KEY = 'nunchiro.settings.v1';
@@ -21,8 +22,7 @@ const symbols = (app: Page) => app.getByRole('checkbox', { name: /Symbols Nerd F
 const custom = (app: Page) => app.getByRole('textbox', { name: 'Custom font list' });
 
 async function appearance(app: Page) {
-  // Settings is a modal that stays open over a reload; Meta+Comma would close it.
-  if (!(await app.getByRole('button', { name: 'Close Settings' }).isVisible())) await app.keyboard.press('Meta+Comma');
+  await openSettings(app);
   // needs 149/150 (309459ab): Settings opens on General; needs 192 (ticket 250): the terminal font lives on Terminal.
   await goPage(app, 'Terminal');
   await expect(picker(app)).toBeVisible();
@@ -119,8 +119,10 @@ test('font-custom-validated: an invalid list shows the error and is not saved; a
   await custom(app).fill('Courier New, monospace');
   await expect(app.getByRole('alert')).toHaveCount(0);
   await expect.poll(() => stored(app)).toBe('Courier New, monospace');
-  await app.getByRole('button', { name: 'Default', exact: true }).click(); // 49caef92: the row resets are "Reset … to default"
+  await app.getByRole('button', { name: 'Reset Terminal font to default' }).click();
   await expect.poll(() => stored(app)).toBe(DEFAULTS.termFont);
+  await expect(custom(app)).toHaveCount(0);
+  await choose(app, 'Custom…');
   await custom(app).fill('Courier New, monospace');
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();

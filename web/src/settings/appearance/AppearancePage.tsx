@@ -250,11 +250,6 @@ function TermFont({ t, value, update, preview }: { t: T; value: string; update: 
               if (FONT.test(e.target.value)) update({ termFont: e.target.value });
             }}
           />
-          {draft !== DEFAULTS.termFont && (
-            <button className="btn" onClick={() => write(DEFAULTS.termFont)}>
-              {t('settings.appearance.default')}
-            </button>
-          )}
           {!ok && (
             <p id="term-font-err" className="conflict" role="alert">
               {t('settings.appearance.fontError', { value })}

@@ -12,12 +12,28 @@
 .kshort .lede {
   margin-bottom: 8px;
 }
+.kbar-sentinel {
+  height: 1px;
+  margin-bottom: -1px;
+  pointer-events: none;
+}
 .kbar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 8px 0;
   margin-bottom: var(--sp-16);
+  background: var(--page);
+  border-bottom: 1px solid transparent;
+}
+.kbar[data-stuck] {
+  border-bottom-color: var(--line);
 }
 .ksearch {
   flex: 1 1 280px;
@@ -36,6 +52,13 @@
   background: none;
   padding: 6px 0;
   color: var(--text);
+}
+.kmatch {
+  flex: none;
+  font-size: var(--fs-11);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .ksearch:focus-within {
   outline: 2px solid var(--focus-ring);
@@ -80,14 +103,14 @@
   color: var(--select-text);
   font-weight: 600;
 }
-/* Chip counts (the owner D1 2026-11-06, ticket 223 B15): muted; a non-zero Conflicts count warns; a pressed chip keeps its own colour. */
+/* Chip counts (FINAL-SPEC §4.12): muted; a non-zero Conflicts count uses Error tone; a pressed chip keeps its own colour. */
 .kcount {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
-.kcount.warn {
-  color: var(--warn);
+.kcount.err {
+  color: var(--error);
 }
 .kchip[aria-pressed='true'] .kcount {
   color: inherit;
@@ -104,16 +127,17 @@
   margin: 0 0 8px;
   font-size: var(--fs-12);
 }
-/* The list: area headers stick to the top of the page scroller; each area's rows are their own card (final.html .sec). */
+/* The list: area headers stick directly below the sticky .kbar; each area's rows are their own card (final.html .sec). */
 .karea {
   min-width: 0;
 }
 .karea + .karea {
   margin-top: var(--set-gap);
 }
-.khead {
+.khead,
+.settings[role='region'] .keys-page .khead {
   position: sticky;
-  top: -16px; /* .sbody's own top padding (styles.css): the header sits at the scroller's top edge, not 16 px below it */
+  top: var(--kbar-h, 48px);
   z-index: 2;
   margin: 0;
   padding: 4px 0 var(--sp-8);

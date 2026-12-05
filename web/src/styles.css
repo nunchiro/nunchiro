@@ -1421,13 +1421,8 @@ button:disabled {
   min-width: 200px;
   font-family: 'SF Mono', Menlo, monospace;
 }
-.font-row .conflict,
-.font-row .font-note {
-  flex-basis: 100%;
-}
-.font-row .font-note {
-  margin: 0;
-}
+.font-row .conflict, .font-row .font-note { flex-basis: 100%; }
+.font-row .font-note { margin: 0; font-size: var(--fs-12); line-height: 18px; color: var(--muted); }
 /* V1A-64: the font dropdown draws each option in its own face */
 .font-pick {
   position: relative;

@@ -41,6 +41,8 @@ declare module '../index' {
     "settings.kbd.cmd.zoom.in": true;
     "settings.kbd.cmd.zoom.out": true;
     "settings.kbd.cmd.zoom.reset": true;
+    "settings.kbd.matchCount": true;
+    "settings.kbd.resetAllNone": true;
   }
 }
 
@@ -83,6 +85,8 @@ export const en = {
   "settings.kbd.cmd.zoom.in": "Zoom in",
   "settings.kbd.cmd.zoom.out": "Zoom out",
   "settings.kbd.cmd.zoom.reset": "Actual size",
+  "settings.kbd.matchCount": "{n} of {all}",
+  "settings.kbd.resetAllNone": "Nothing is changed",
 };
 
 export const ko = {
@@ -124,6 +128,8 @@ export const ko = {
   "settings.kbd.cmd.zoom.in": "확대",
   "settings.kbd.cmd.zoom.out": "축소",
   "settings.kbd.cmd.zoom.reset": "실제 크기",
+  "settings.kbd.matchCount": "{all}개 중 {n}개",
+  "settings.kbd.resetAllNone": "바뀐 항목이 없습니다",
 };
 
 export const ja = {
@@ -165,6 +171,8 @@ export const ja = {
   "settings.kbd.cmd.zoom.in": "ズームイン",
   "settings.kbd.cmd.zoom.out": "ズームアウト",
   "settings.kbd.cmd.zoom.reset": "実際のサイズ",
+  "settings.kbd.matchCount": "{all}件中 {n}件",
+  "settings.kbd.resetAllNone": "変更された項目はありません",
 };
 
 export const zhHans = {
@@ -206,6 +214,8 @@ export const zhHans = {
   "settings.kbd.cmd.zoom.in": "放大",
   "settings.kbd.cmd.zoom.out": "缩小",
   "settings.kbd.cmd.zoom.reset": "实际大小",
+  "settings.kbd.matchCount": "{n} / {all}",
+  "settings.kbd.resetAllNone": "没有更改的项目",
 };
 
 export const zhHant = {
@@ -247,6 +257,8 @@ export const zhHant = {
   "settings.kbd.cmd.zoom.in": "放大",
   "settings.kbd.cmd.zoom.out": "縮小",
   "settings.kbd.cmd.zoom.reset": "實際大小",
+  "settings.kbd.matchCount": "{n} / {all}",
+  "settings.kbd.resetAllNone": "沒有變更的項目",
 };
 
 export const es = {
@@ -288,6 +300,8 @@ export const es = {
   "settings.kbd.cmd.zoom.in": "Ampliar",
   "settings.kbd.cmd.zoom.out": "Reducir",
   "settings.kbd.cmd.zoom.reset": "Tamaño real",
+  "settings.kbd.matchCount": "{n} de {all}",
+  "settings.kbd.resetAllNone": "No hay cambios",
 };
 
 export const fr = {
@@ -329,6 +343,8 @@ export const fr = {
   "settings.kbd.cmd.zoom.in": "Zoom avant",
   "settings.kbd.cmd.zoom.out": "Zoom arrière",
   "settings.kbd.cmd.zoom.reset": "Taille réelle",
+  "settings.kbd.matchCount": "{n} sur {all}",
+  "settings.kbd.resetAllNone": "Aucune modification",
 };
 
 export const pt = {
@@ -370,4 +386,6 @@ export const pt = {
   "settings.kbd.cmd.zoom.in": "Ampliar",
   "settings.kbd.cmd.zoom.out": "Reduzir",
   "settings.kbd.cmd.zoom.reset": "Tamanho real",
+  "settings.kbd.matchCount": "{n} de {all}",
+  "settings.kbd.resetAllNone": "Nada foi alterado",
 };

@@ -375,7 +375,7 @@ test('lead_way_head (1060, 1099): with a task the Team view head has no way pill
   await expect(gear).toHaveAccessibleName('How this place works');
   await gear.click();
   const sec = app.locator('.settings .place-sec');
-  await expect(sec.getByRole('combobox', { name: 'Project' })).toBeVisible();
+  await expect(app.locator('.settings .sbar [data-scope-trigger]')).toBeVisible();
   await sec.getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Build only' }).click();
   await expect.poll(() => asked.find((r) => r.operation === 'way')?.text).toBe('solo');
 });

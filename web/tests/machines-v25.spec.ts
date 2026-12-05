@@ -44,10 +44,11 @@ test('states_words', async ({ app }) => {
   const words: Record<string, string> = { macbook: 'connected since 09:12', studio: 'unreachable since 08:40', fresh: 'connecting…', flaky: 'reconnecting since 09:40', old: 'protocol versions: remote 1, this Mac 2' };
   for (const [alias, text] of Object.entries(words)) await expect(card(app, alias).locator('.machine-row .pchip')).toHaveText(text);
   await expect(app.locator('.settings .phd .ssum')).toHaveText('Machines 5 · Connected 1 · Unreachable 2');
-  // Reconnecting is amber (--warn) and is not the connecting blue.
-  const tone = (alias: string) => card(app, alias).locator('.machine-row .pchip').evaluate((e) => getComputedStyle(e).borderColor);
+  // Reconnecting is neutral (.warn) while connecting is running (.run, --light-run dot).
+  const dot = (alias: string) => card(app, alias).locator('.machine-row .pchip').evaluate((e) => getComputedStyle(e, '::before').backgroundColor);
   await expect(card(app, 'flaky').locator('.machine-row .pchip')).toHaveClass(/warn/);
-  expect(await tone('flaky')).not.toBe(await tone('fresh'));
+  await expect(card(app, 'fresh').locator('.machine-row .pchip')).toHaveClass(/run/);
+  expect(await dot('flaky')).not.toBe(await dot('fresh'));
   // v25f: Connect on every state that is not connected; a connected machine offers Reconnect. Test on every machine.
   for (const m of data) await expand(app, m.machine);
   for (const alias of ['studio', 'fresh', 'flaky', 'old']) await expect(card(app, alias).getByRole('button', { name: 'Connect', exact: true })).toBeVisible();

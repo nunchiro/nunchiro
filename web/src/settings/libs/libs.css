@@ -1,4 +1,11 @@
-/* V2-10c Settings · Artifact libraries: final.html F.libraries' five columns and table.t spacing, over the Accounts table. */
+/* V2-10c Settings · Artifact libraries: final.html F.libraries' five columns over shared .stable primitive. */
+.libs-scroll {
+  overflow-x: auto;
+  margin: 0;
+}
+.libs-table {
+  min-width: 640px;
+}
 .libs-table tr > :nth-child(1) {
   width: 30%;
 }

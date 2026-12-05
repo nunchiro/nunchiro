@@ -68,7 +68,7 @@ test('no_hardcoded_in_extracted_files (mutation): the detector catches a literal
 
 // Later slices added their own settings.<group>. keys to the same catalogue: settings-polish 6a167914 (density, step, group,
 // clip), the 9 pages 309459ab (page, migrated; needs 149/150), Keyboard page f34bb5cf (kbd; needs 166). They are not this slice's, so they leave its key set; any other new prefix still fails the collision check.
-const LATER = /^settings\.(density|step|group|clip|page|migrated|kbd|desc|section|navGroup|row|extensions|source)\./; // desc, section, navGroup, row: ticket 250 (the final draft's page and row text); extensions: ticket 276 (agent extensions page); source: ticket 518 (d20a670c, the value-source tag)
+const LATER = /^settings\.(density|step|group|clip|page|migrated|kbd|desc|section|navGroup|row|extensions|source|onboarding|scope|team)\./; // desc, section, navGroup, row: ticket 250 (the final draft's page and row text); extensions: ticket 276 (agent extensions page); source: ticket 518 (d20a670c, the value-source tag); onboarding, scope, team: Settings PR 1A-3
 // Keys later slices added under this slice's own prefixes, by commit; a key not listed here still needs a BEFORE row.
 const LATER_KEYS = new Set([
   // Ticket 325: the Agents page rows.

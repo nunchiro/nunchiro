@@ -113,6 +113,30 @@ function Shortcuts({ t, settings, commands, update }: { t: T; settings: Settings
   const [ask, setAsk] = useState<{ id: string; clash: string[]; taken: string[] } | null>(null);
   const back = useRef<{ id: string; to: 'row' | 'button' } | null>(null);
   const [splitHandoff, setSplitHandoff] = useState(false);
+  const kshortRef = useRef<HTMLElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const kbarRef = useRef<HTMLDivElement>(null);
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    const bar = kbarRef.current;
+    const section = kshortRef.current;
+    if (!sentinel || !bar || !section) return;
+    const scroller = section.closest<HTMLElement>('.spage');
+    const io = new IntersectionObserver(
+      (entries) => setStuck(!entries[0]?.isIntersecting),
+      { root: scroller, threshold: 0 },
+    );
+    io.observe(sentinel);
+    const syncHeight = () => section.style.setProperty('--kbar-h', `${Math.ceil(bar.getBoundingClientRect().height)}px`);
+    syncHeight();
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(bar);
+    return () => {
+      io.disconnect();
+      ro.disconnect();
+    };
+  }, []);
   useEffect(() => {
     if (!back.current) return;
     const { id, to } = back.current;
@@ -360,11 +384,14 @@ function Shortcuts({ t, settings, commands, update }: { t: T; settings: Settings
   const example = bindings['session.new']?.find((b) => b.startsWith('prefix '));
   // The palette title ends in an ellipsis; inside this sentence it read as cut-off text before the full stop.
   const [exBefore, exAfter] = t('settings.kbd.prefixExample', { keys: '\u0001', title: titleOf('session.new').replace(/(\.\.\.|…)$/, '') }).split('\u0001');
+  const hasOverrides = Object.keys(overrides).length > 0;
+  const resetNone = !hasOverrides ? t('settings.kbd.resetAllNone') : undefined;
+  const matchCount = (prefixShown ? 1 : 0) + rows.length;
   return (
     <>
       <PageSummary parts={[[t('summary.shortcuts'), counts.all], [t('summary.changed'), counts.changed], [t('summary.conflicts'), counts.conflicts || null]]} />
       <PageActions>
-        <button className="btn" disabled={!Object.keys(overrides).length} data-idle={!Object.keys(overrides).length || undefined} onClick={resetAll}>
+        <button className="btn" disabled={!hasOverrides} data-idle={!hasOverrides || undefined} title={resetNone} aria-description={resetNone} onClick={resetAll}>
           {t('settings.kbd.resetAll')}
         </button>
       </PageActions>
@@ -428,11 +455,17 @@ function Shortcuts({ t, settings, commands, update }: { t: T; settings: Settings
           </div>
         </section>
       )}
-      <section aria-label={t('settings.kbd.shortcuts')} className="kshort">
-      <div className="kbar">
+      <section ref={kshortRef} aria-label={t('settings.kbd.shortcuts')} className="kshort">
+      <div ref={sentinelRef} className="kbar-sentinel" aria-hidden="true" />
+      <div ref={kbarRef} className="kbar" data-stuck={stuck ? 'true' : undefined}>
         <div className="ksearch field-box">
           <Icon name="search" size={12} />
           <input {...PLAIN} type="search" placeholder={t('settings.kbd.searchPh')} aria-label={t('settings.kbd.searchPh')} value={query} onChange={(e) => setQuery(e.target.value)} />
+          {query.trim() && (
+            <span className="kmatch" role="status" aria-live="polite">
+              {t('settings.kbd.matchCount', { n: matchCount, all: counts.all })}
+            </span>
+          )}
         </div>
         <button className="krecord" aria-pressed={findKey === 'capturing'} title={t('settings.kbd.recordTip')} onClick={() => setFindKey(findKey === 'capturing' ? null : 'capturing')}>
           {t('settings.kbd.record')}
@@ -441,7 +474,7 @@ function Shortcuts({ t, settings, commands, update }: { t: T; settings: Settings
           {FILTERS.map((f) => (
             <button key={f} className="kchip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
               {t(f === 'all' ? 'settings.kbd.fAll' : f === 'changed' ? 'settings.kbd.fChanged' : f === 'conflicts' ? 'settings.kbd.fConflicts' : 'settings.kbd.fNone')}{' '}
-              <span className={`kcount${f === 'conflicts' && counts[f] ? ' warn' : ''}`}>{counts[f]}</span>
+              <span className={`kcount${f === 'conflicts' && counts[f] ? ' err' : ''}`}>{counts[f]}</span>
             </button>
           ))}
         </div>

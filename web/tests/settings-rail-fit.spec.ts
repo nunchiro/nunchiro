@@ -53,6 +53,7 @@ async function seedOnboardingComplete(app: Page) {
             version,
             features: {
               'onboarding.marks': ['appearance', 'permissions', 'keys', 'skills', 'project_skipped', 'assistant_skipped', 'session'],
+              'onboarding.complete': true,
             },
           }),
         );
@@ -198,7 +199,7 @@ test('T-15 shell details and S-19 top-bar actions and summary slot survival', as
 
   await goPage(app, 'machines');
   await expect(app.locator('.settings .sbread')).toHaveText('Connections/Environments');
-  await expect(app.locator('.settings .stopbar .acts')).toContainText(/Add|Pair/i);
+  await expect(app.locator('.settings .stopbar .acts')).toContainText(/Add|Pair|Share this Mac/i);
   await expect(app.locator('.settings .phd .ssum')).toContainText(/Machines/i);
 
   await goPage(app, 'keys');

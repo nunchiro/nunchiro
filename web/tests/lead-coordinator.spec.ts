@@ -125,7 +125,8 @@ test('rules_switchboard: Settings > Team > How this place works has the four gro
   await openSettings(app);
   await goPage(app, 'team');
   const sec = app.locator('.settings .place-sec');
-  await expect(sec.locator('.place-grp')).toHaveText(['Merging', 'Checks', 'Running', 'Budget', 'Running at once'], { ignoreCase: true });
+  await sec.locator('.place-pick button').first().click();
+  await expect(sec.locator('.place-grp')).toHaveText(['Merging', 'Checks', 'Running', 'Session health', 'Running at once'], { ignoreCase: true });
   await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['Into main: ask me', 'Task work: ask me', 'Way of working', 'Judge', 'Required review paths', 'Before an unattended run', 'Small fixes', 'Reviewer from another model family', 'Auto-advance', 'What seats may do', 'Goal run budget', 'Daily budget', 'Coordinator turn budget', 'Hand over at context', 'Writers', 'Heavy work on this Mac']);
   await expect(sec).not.toContainText('Outward card');
   await expect(sec.locator('.place-always')).toContainText('Always on. An agent cannot change these rules, its permissions or the judge, and cannot approve for you.');
@@ -187,6 +188,8 @@ test('lead_structure_shots @shots: F1 before and after the click, F2 the switchb
     await app.screenshot({ path: path.join(shots, `ls1-f1-after-${scheme}.png`) });
     await openSettings(app);
     await goPage(app, 'team');
+    const pick = app.locator('.settings .place-sec .place-pick button').first();
+    if (await pick.isVisible()) await pick.click();
     await expect(app.locator('.settings .place-sec .place-always')).toBeVisible();
     await app.screenshot({ path: path.join(shots, `ls1-f2-top-${scheme}.png`) });
     await app.locator('.settings .place-sec .place-always').scrollIntoViewIfNeeded();

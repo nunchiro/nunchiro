@@ -5,16 +5,19 @@
 // ProjectSettingsPanel.tsx (a projects page, then one project's panel) and Orca's RepositoryPane.tsx (every per-project
 // value in one pane); Locate follows GitHub Desktop's missing-repository.tsx. Shape only, no code taken.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { CoreClient } from '../api';
 import { ErrorLine, plainError, rawError } from '../errors';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
+import { askAddProject } from '../NewSession';
 import { pickFolder } from '../pickFolder';
 import { PLAIN } from '../plainText';
 import { ModelDefaults } from '../settings/accounts/defaults';
 import { AGENTS_OFF, NEW_DEFAULTS, type AgentCli } from '../settings/agents/newDefaults';
 import { Reset, Row, Sec, tilde } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
+import { SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
 import { currentFeature, useFeatureSetting, writeFeature } from '../settings/useFeatureSetting';
 import { copyText } from '../terminal/clipboard';
 import { basename, EMPTY_TREE, projectName, TREE_SET } from '../tree';
@@ -177,7 +180,7 @@ function Name({ t, value, folderName, save }: { t: T; value: string; folderName:
   };
   return (
     <>
-      <input {...PLAIN} className="search pj-name-in" aria-label={t('projectsPage.name')} autoComplete="off" spellCheck={false} maxLength={64} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && commit()} />
+      <input {...PLAIN} className="sinp pj-name-in" aria-label={t('projectsPage.name')} autoComplete="off" spellCheck={false} maxLength={64} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && commit()} />
       <ErrorLine t={t} error={error} className="err" />
     </>
   );
@@ -204,6 +207,15 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
     const { [project]: _mine, ...others } = stored.projects;
     setStored({ ...stored, projects: Object.keys(rest).length ? { ...others, [project]: rest } : others });
   };
+  const overrideCount = CLIS.reduce(
+    (n, [kind]) => n + Number(!!mine[kind]?.model) + Number(!!mine[kind]?.effort),
+    0,
+  );
+  useScopeOverrides('projects.defaults', overrideCount, () => {
+    if (!stored.projects[project]) return;
+    const { [project]: _gone, ...others } = stored.projects;
+    setStored({ ...stored, projects: others });
+  });
   const disk = diskOf(project);
   const locateButton = (primary?: boolean) => (
     <button type="button" className={primary ? 'btn p' : 'btn'} onClick={locate}>
@@ -333,7 +345,7 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
 function ProjectsPage(ctx: PageContext) {
   const { core, t, projects } = ctx;
   const { tree, folders, read } = useProjects(core, projects.join('\n'));
-  const [open, setOpen] = useState<string | null>(null);
+  const { project: scopeProject, setProject } = useScope();
   const [asking, setAsking] = useState<{ project: string; to: string } | null>(null);
   const [error, setError] = useState('');
   const state = (p: string): Folder => folders[p] ?? 'ok';
@@ -356,19 +368,19 @@ function ProjectsPage(ctx: PageContext) {
         const name = projectName(tree, asking.project);
         moveWindowValues(asking.project, now);
         window.dispatchEvent(new CustomEvent(TREE_SET, { detail: next }));
-        setOpen((o) => (o === asking.project ? now : o));
+        if (scopeProject === asking.project) writeFeature(SCOPE_PROJECT, now);
         setAsking(null);
         read();
         ctx.toast?.(t('projectsPage.locate.done', { name, path: tilde(now) }));
       }}
     />
   );
-  const shown = open !== null && projects.includes(open) ? open : null; // a removed project's page is the list again
+  const shown = scopeProject && projects.includes(scopeProject) ? scopeProject : null; // a removed project's page is the list again
   if (shown)
     return (
       <>
         <ErrorLine t={t} error={error} className="err" />
-        <OneProject ctx={ctx} project={shown} tree={tree} folder={state(shown)} back={() => setOpen(null)} locate={() => locate(shown)} />
+        <OneProject ctx={ctx} project={shown} tree={tree} folder={state(shown)} back={() => setProject('')} locate={() => locate(shown)} />
         {dialog}
       </>
     );
@@ -378,35 +390,47 @@ function ProjectsPage(ctx: PageContext) {
       {/* Ticket 1043: the count line is the page's summary under its title. */}
       <PageSummary parts={[[t('summary.projects'), projects.length], [t('summary.notFound'), missing > 0 && <span className="pj-missing">{missing}</span>]]} />
       <ErrorLine t={t} error={error} className="err" />
-      <ul className="pj-list" aria-label={t('settings.page.projects')}>
-        {treeOrder(projects, tree).map((p) => {
-          const [name, folder, group] = [projectName(tree, p), state(p), groupOf(tree, p)];
-          return (
-            <li key={p} className="pj-row" data-project={p} data-folder={folder}>
-              <Mark core={core} project={p} name={name} />
-              <button type="button" className="pj-open" onClick={() => setOpen(p)}>
-                <span className="pj-nm">
-                  <span className="pj-name">{name}</span>
-                  {name !== basename(p) && <span className="pj-was">{t('projectsPage.wasFolder', { name: basename(p) })}</span>}
-                  {group && <span className="pj-chip">{group}</span>}
+      {projects.length === 0 ? (
+        <Sec label={t('settings.page.projects')}>
+          <div className="sempty-card">
+            <Icon name="file-directory" size={16} />
+            <p>{t('projectsPage.empty')}</p>
+            <button type="button" className="btn" onClick={() => (flushSync(ctx.closeSettings), askAddProject())}>
+              {t('projectsPage.addProject')}
+            </button>
+          </div>
+        </Sec>
+      ) : (
+        <ul className="pj-list" aria-label={t('settings.page.projects')}>
+          {treeOrder(projects, tree).map((p) => {
+            const [name, folder, group] = [projectName(tree, p), state(p), groupOf(tree, p)];
+            return (
+              <li key={p} className="pj-row" data-project={p} data-folder={folder}>
+                <Mark core={core} project={p} name={name} />
+                <button type="button" className="pj-open" onClick={() => setProject(p)}>
+                  <span className="pj-nm">
+                    <span className="pj-name">{name}</span>
+                    {name !== basename(p) && <span className="pj-was">{t('projectsPage.wasFolder', { name: basename(p) })}</span>}
+                    {group && <span className="pj-chip">{group}</span>}
+                  </span>
+                  {folder === 'offline' ? <span className="pj-path disk">{t('projectsPage.onDisk', { name: basename(p), disk: diskOf(p) })}</span> : <code className="pj-path">{tilde(p)}</code>}
+                </button>
+                <span className="pj-st">
+                  <StateChip t={t} folder={folder} />
+                  {folder === 'missing' && (
+                    <button type="button" className="btn" onClick={() => locate(p)}>
+                      {t('projectsPage.locate')}
+                    </button>
+                  )}
                 </span>
-                {folder === 'offline' ? <span className="pj-path disk">{t('projectsPage.onDisk', { name: basename(p), disk: diskOf(p) })}</span> : <code className="pj-path">{tilde(p)}</code>}
-              </button>
-              <span className="pj-st">
-                <StateChip t={t} folder={folder} />
-                {folder === 'missing' && (
-                  <button type="button" className="btn" onClick={() => locate(p)}>
-                    {t('projectsPage.locate')}
-                  </button>
-                )}
-              </span>
-              <span className="pj-chv" aria-hidden>
-                ›
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+                <span className="pj-chv" aria-hidden>
+                  ›
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {dialog}
     </div>
   );
@@ -425,7 +449,7 @@ registerSettingsPage({
     { key: 'setupPolicy', at: '[data-setting="setupPolicy"]:checked' },
     { key: 'setupWait', at: '[data-setting="setupWait"]' },
     // data-row, not data-setting: a data-setting key must be in the static FIELDS list (settings-search spec, 11-20 gate red).
-    { key: 'sharedFiles', at: '[data-row="worktree.shared.files"] input.search' },
+    { key: 'sharedFiles', at: '[data-row="worktree.shared.files"] input' },
     { key: 'sparsePreset', at: '[data-row="worktree.shared.sparse"] textarea' },
   ],
   render: (ctx) => <ProjectsPage {...ctx} />,

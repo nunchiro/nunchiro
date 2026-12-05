@@ -36,15 +36,18 @@ test('keys_one_scrollable_list: one [data-keys-list], no cards or key map, stick
   const heads = app.locator('[data-keys-list] > section.karea:not(.kmode) > h3');
   await expect(heads).toHaveText(AREAS.filter((a) => a !== 'Other'));
   for (const h of await heads.all()) expect(await h.evaluate((e) => getComputedStyle(e).position)).toBe('sticky');
-  // Scrolled into Sessions and tabs, its header sits at the scroller's top.
+  // Scrolled into Sessions and tabs, the toolbar sits at the scroller's top and the area header sits directly under it (T-14).
   const at = await app.evaluate(() => {
     const spage = document.querySelector('.settings .spage')!;
+    const bar = document.querySelector('.settings .kbar')!;
     const area = document.querySelector('[data-keys-list] > section[data-area="sessions-and-tabs"]')!;
     spage.scrollTop = area.getBoundingClientRect().top - spage.getBoundingClientRect().top + spage.scrollTop + 120;
     const head = area.querySelector('h3')!.getBoundingClientRect();
-    return { head: head.top, top: spage.getBoundingClientRect().top };
+    const barRect = bar.getBoundingClientRect();
+    return { head: head.top, barTop: barRect.top, barBottom: barRect.bottom, top: spage.getBoundingClientRect().top };
   });
-  expect(Math.abs(at.head - at.top)).toBeLessThanOrEqual(2);
+  expect(Math.abs(at.barTop - at.top)).toBeLessThanOrEqual(2);
+  expect(Math.abs(at.head - at.barBottom)).toBeLessThanOrEqual(2);
   // Between a row and the window only .spage scrolls vertically.
   const scrollers = await row(app, 'session.new').evaluate((el) => {
     const out: string[] = [];
@@ -344,21 +347,21 @@ test('keys_filter_chips_show_counts: each chip counts its rows over all actions,
   const colours = () =>
     chips.evaluateAll((els) => {
       const probe = document.body.appendChild(document.createElement('span'));
-      probe.style.color = 'var(--warn)';
-      const warn = getComputedStyle(probe).color;
+      probe.style.color = 'var(--error)';
+      const err = getComputedStyle(probe).color;
       probe.remove();
-      return { warn, counts: els.map((e) => getComputedStyle(e.querySelector('.kcount')!).color) };
+      return { err, counts: els.map((e) => getComputedStyle(e.querySelector('.kcount')!).color) };
     });
   let c = await colours();
-  expect(c.counts[2]).toBe(c.warn);
-  for (const i of [0, 1, 3]) expect(c.counts[i], `chip ${i}`).not.toBe(c.warn);
-  // Removing the clash makes Conflicts 0, no longer warn-coloured.
+  expect(c.counts[2]).toBe(c.err);
+  for (const i of [0, 1, 3]) expect(c.counts[i], `chip ${i}`).not.toBe(c.err);
+  // Removing the clash makes Conflicts 0, no longer error-coloured.
   await change(app, 'focus.composer', 'Focus the composer').click();
   await row(app, 'focus.composer').getByRole('button', { name: 'Remove' }).click();
   await expect(n(2)).toHaveText('0');
   await expect(n(3)).toHaveText(String(none + 1));
   c = await colours();
-  expect(c.counts[2]).not.toBe(c.warn);
+  expect(c.counts[2]).not.toBe(c.err);
   expect(c.counts[2]).toBe(c.counts[1]);
 });
 
@@ -424,12 +427,12 @@ test('keys_hints_tab_kept: Hints keeps the alphabet field and the drawing; no Ke
   await expect(app.locator('.sbody .hk-board')).toHaveCount(1);
   await expect(app.getByRole('region', { name: 'Hints' }).locator('.hk-scroll')).toHaveCount(1);
   // The Options link opens it from the top of the list.
-  await app.locator('.settings .spage > .sbody').evaluate((el) => (el.scrollTop = 0));
+  await app.locator('.settings .spage').evaluate((el) => (el.scrollTop = 0));
   await app.getByRole('button', { name: 'Options ↓' }).click();
   await expect(part).toBeFocused();
   await expect(app.getByRole('textbox', { name: 'Hint alphabet' })).toBeVisible();
   // So does a settings search hit for "Hint alphabet" (the search box, then its result).
-  await app.locator('.settings .spage > .sbody').evaluate((el) => (el.scrollTop = 0));
+  await app.locator('.settings .spage').evaluate((el) => (el.scrollTop = 0));
   await app.getByRole('searchbox', { name: 'Search settings' }).fill('Hint label keys');
   await app.getByRole('list', { name: 'Matching settings' }).getByRole('button').filter({ hasText: /^Hint alphabet/ }).click(); // ticket 991 C14: the row's own title
   await expect(app.locator('[data-setting="hintKeys"]')).toBeFocused();
@@ -481,4 +484,43 @@ test('keys_page_lists_reopen_closed_tab: the row is listed and rebindable while 
   await keysPage(app);
   await expect(row(app, 'tab.reopen')).toHaveCount(1);
   await expect(change(app, 'tab.reopen', 'Reopen closed tab')).toBeVisible();
+});
+
+// T-14 (FINAL-SPEC §4.12, §7.5): Sticky Keyboard search/filter toolbar, group headings below it, and live match count.
+test('keys_sticky_toolbar_and_live_match_count: toolbar sticks at 3000px scroll, area headers sit below it, and search shows "{n} of {all}"', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await openWindow(app);
+  await keysPage(app);
+  // Disabled Reset all to defaults carries an accessible reason when nothing is changed.
+  const resetAllBtn = app.getByRole('button', { name: 'Reset all to defaults' });
+  await expect(resetAllBtn).toBeDisabled();
+  await expect(resetAllBtn).toHaveAttribute('title', 'Nothing is changed');
+  await expect(resetAllBtn).toHaveAttribute('aria-description', 'Nothing is changed');
+
+  // Scroll the Keyboard page 3000px: .kbar sticks at the top of .spage and visible .khead sticks directly below .kbar.
+  await app.locator('.settings .spage').evaluate((el) => (el.scrollTop = 3000));
+  await expect(app.locator('.kbar')).toHaveAttribute('data-stuck', 'true');
+  const geom = await app.evaluate(() => {
+    const spage = document.querySelector<HTMLElement>('.settings .spage')!.getBoundingClientRect();
+    const kbar = document.querySelector<HTMLElement>('.keys-page .kbar')!.getBoundingClientRect();
+    const heads = [...document.querySelectorAll<HTMLElement>('.keys-page .khead')]
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.bottom > spage.top && r.top < spage.bottom);
+    const topHead = heads[0] ?? null;
+    return { spageTop: spage.top, kbarTop: kbar.top, kbarBottom: kbar.bottom, topHeadTop: topHead?.top ?? null };
+  });
+  expect(Math.abs(geom.kbarTop - geom.spageTop)).toBeLessThanOrEqual(2);
+  expect(geom.topHeadTop).not.toBeNull();
+  expect(geom.topHeadTop!).toBeGreaterThanOrEqual(geom.kbarBottom - 2);
+
+  // Live match count inside .ksearch while a query is active.
+  await app.locator('.settings .spage').evaluate((el) => (el.scrollTop = 0));
+  const search = app.getByRole('searchbox', { name: 'Search actions or keys' });
+  await expect(app.locator('.ksearch .kmatch')).toHaveCount(0);
+  await search.fill('rename');
+  const shown = await app.locator('[data-keys-list] tr[data-command]').count();
+  const allChip = await app.getByRole('group', { name: 'Filter actions' }).getByRole('button').first().locator('.kcount').innerText();
+  await expect(app.locator('.ksearch .kmatch')).toHaveText(`${shown} of ${allChip}`);
+  await search.fill('');
+  await expect(app.locator('.ksearch .kmatch')).toHaveCount(0);
 });

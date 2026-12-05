@@ -235,6 +235,45 @@ function CliInstall({ t }: { t: T }) {
   );
 }
 
+const DIAG_CMD = 'nunchiro diagnose';
+
+/** O-308: local-only diagnostic command copy row; never uploads or sends anything. */
+function Diagnostics({ t }: { t: T }) {
+  const [note, setNote] = useState<'' | 'copied' | 'failed'>('');
+  useEffect(() => {
+    if (!note) return;
+    const id = setTimeout(() => setNote(''), 3000);
+    return () => clearTimeout(id);
+  }, [note]);
+  const [before, after] = t('about.diag.desc', { cmd: '\0' }).split('\0');
+  return (
+    <Row
+      setting="diagnostics"
+      label={t('about.diag.row')}
+      desc={
+        <>
+          {before}
+          <code>{DIAG_CMD}</code>
+          {after}
+        </>
+      }
+      control={
+        <>
+          {note && <span role="status">{t(note === 'copied' ? 'about.copied' : 'about.copyFailed')}</span>}
+          <button
+            type="button"
+            className="btn"
+            aria-label={t('about.diag.copyLabel')}
+            onClick={() => void copyText(DIAG_CMD).then((ok) => setNote(ok ? 'copied' : 'failed'))}
+          >
+            {t('about.diag.copy')}
+          </button>
+        </>
+      }
+    />
+  );
+}
+
 /** THIRD_PARTY_NOTICES.md's table rows as "file — source — licence": markdown links and backticks dropped, the source and
  *  licence columns found by their headers (Source or Upstream; Licence or License). */
 export function noticeRows(md: string): string[] {
@@ -266,9 +305,9 @@ function loadNoticeRows(): Promise<string[]> {
         cachedRows = noticeRows(m.default);
         return cachedRows;
       })
-      .catch(() => {
+      .catch((e) => {
         loadingRows = null;
-        return [];
+        throw e;
       });
   }
   return loadingRows;
@@ -281,17 +320,21 @@ function Legal({ t }: { t: T }) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [allRows, setAllRows] = useState<string[] | null>(cachedRows);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (allRows !== null) return;
     let live = true;
+    setLoadFailed(false);
     void loadNoticeRows().then(
-      (r) => live && setAllRows(r),
-      () => live && setAllRows([]),
+      (r) => live && (setAllRows(r), setLoadFailed(false)),
+      () => live && setLoadFailed(true),
     );
     return () => {
       live = false;
     };
-  }, [allRows]);
+  }, [allRows, attempt]);
+  const retry = () => setAttempt((n) => n + 1);
   const q = query.trim().toLowerCase();
   const rows = useMemo(() => {
     const list = allRows ?? [];
@@ -303,9 +346,19 @@ function Legal({ t }: { t: T }) {
         <Row
           setting="licences"
           label={t('about.licences.row')}
-          desc={allRows === null ? '' : t('about.licences.desc', { n: String(allRows.length) })}
+          desc={loadFailed || allRows === null ? '' : t('about.licences.desc', { n: String(allRows.length) })}
+          extra={
+            loadFailed && (
+              <p className="conflict" role="alert">
+                {t('about.licences.failed')}{' '}
+                <button type="button" className="btn" onClick={retry}>
+                  {t('about.licences.retry')}
+                </button>
+              </p>
+            )
+          }
           control={
-            <button className="btn" aria-expanded={open} aria-controls="about-licences" onClick={() => setOpen(!open)}>
+            <button className="btn" aria-expanded={open} aria-controls="about-licences" disabled={loadFailed} onClick={() => setOpen(!open)}>
               {t('about.licences.view')}
             </button>
           }
@@ -324,7 +377,7 @@ function Legal({ t }: { t: T }) {
           />
         )}
       </Sec>
-      {open && (
+      {open && !loadFailed && (
         <div id="about-licences" data-licences style={{ display: 'grid', gap: 'var(--sp-8)', margin: 'calc(var(--sp-12) - var(--set-gap)) 0 var(--set-gap)' }}>
           <input {...PLAIN} className="search" type="search" placeholder={t('about.licences.search')} aria-label={t('about.licences.search')} value={query} onChange={(e) => setQuery(e.target.value)} />
           {q && rows.length === 0 && <p role="status">{t('about.licences.none', { query: query.trim() })}</p>}
@@ -355,6 +408,7 @@ registerSettingsPage({
         <Version t={t} />
         <Updates t={t} />
         <CliInstall t={t} />
+        <Diagnostics t={t} />
       </Sec>
       <Legal t={t} />
     </>

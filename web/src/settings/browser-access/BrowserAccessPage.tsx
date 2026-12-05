@@ -118,7 +118,13 @@ export function BrowserAccessPage({ core, t }: { core: CoreClient; t: T }) {
                   {s.problem}
                 </p>
               )}
-              {s.enabled && !s.tailscale && <p className="srow sds">{t('settings.row.noTailscale')}</p>}
+              {s.enabled && !s.tailscale && (
+                <div className="srow">
+                  <div className="slab">
+                    <div className="sds">{t('settings.row.noTailscale')}</div>
+                  </div>
+                </div>
+              )}
               {/* Ticket 991 Q6-11: each address is a kit row with the kit's buttons (the page drew its own before). */}
               {s.enabled &&
                 urls.map((u) => (
@@ -140,7 +146,13 @@ export function BrowserAccessPage({ core, t }: { core: CoreClient; t: T }) {
                     }
                   />
                 ))}
-              {s.enabled && <p className="srow sds">{t('settings.row.plainHttp')}</p>}
+              {s.enabled && (
+                <div className="srow">
+                  <div className="slab">
+                    <div className="sds">{t('settings.row.plainHttp')}</div>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>

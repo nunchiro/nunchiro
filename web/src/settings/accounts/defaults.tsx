@@ -4,7 +4,9 @@
 import { PLAIN } from '../../plainText';
 import { useState } from 'react';
 import { effortLabel, efforts, modelLabel, models, reportedLabel } from '../../picker/catalog';
+import { basename } from '../../tree';
 import { Reset, Row, Sec, Seg, Select, SourceTag, Why, type Source } from '../shell/Row';
+import { useScope, useScopeOverrides } from '../shell/scope';
 import { useFeatureSetting } from '../useFeatureSetting';
 import { DEFAULT_AGENT } from '../onboarding/state';
 import {
@@ -73,6 +75,7 @@ export function NewSessionsCard({
   permLoadError?: unknown;
   onSetPermission: (agent: AgentCli, choice: string) => Promise<void>;
 }) {
+  const { project: scopeProject, setProject, announce } = useScope();
   const [agent, setAgent] = useFeatureSetting(DEFAULT_AGENT);
   const [off] = useFeatureSetting(AGENTS_OFF);
   const [stored, setStored] = useFeatureSetting(NEW_DEFAULTS);
@@ -86,11 +89,50 @@ export function NewSessionsCard({
   const cli = agent === 'claude' || agent === 'codex' ? (agent as AgentCli) : null;
   const acpName = agent.startsWith('acp:') ? agent.slice(4) : null;
   const row = acpName ? acp.find((r) => r.name === acpName) : undefined;
-  const cur: ModelDefault = (cli ? stored.all[cli] : acpName ? acpStored[acpName] : null) ?? {};
+  const scopedCli = !!(scopeProject && cli);
+  const allVal: ModelDefault = cli ? (stored.all[cli] ?? {}) : {};
+  const own: ModelDefault = scopedCli ? (stored.projects[scopeProject]?.[cli!] ?? {}) : {};
+  const cur: ModelDefault = cli
+    ? scopedCli
+      ? { model: own.model ?? allVal.model, effort: own.effort ?? allVal.effort }
+      : allVal
+    : acpName
+      ? (acpStored[acpName] ?? {})
+      : {};
+
+  const writeProjectCli = (next: ModelDefault) => {
+    if (!scopeProject || !cli) return;
+    const cleaned: ModelDefault = {
+      ...(next.model ? { model: next.model } : {}),
+      ...(next.effort ? { effort: next.effort } : {}),
+    };
+    const proj = stored.projects[scopeProject] ?? {};
+    const { [cli]: _old, ...restCli } = proj;
+    const nextProj = cleaned.model || cleaned.effort ? { ...restCli, [cli]: cleaned } : restCli;
+    const { [scopeProject]: _oldP, ...restProjects } = stored.projects;
+    setStored({
+      ...stored,
+      projects: Object.keys(nextProj).length ? { ...restProjects, [scopeProject]: nextProj } : restProjects,
+    });
+  };
   const write = (v: ModelDefault) => {
-    if (cli) setStored({ ...stored, all: { ...stored.all, [cli]: v } });
+    if (scopedCli) writeProjectCli(v);
+    else if (cli) setStored({ ...stored, all: { ...stored.all, [cli]: v } });
     else if (acpName) setAcpStored({ ...acpStored, [acpName]: v });
   };
+
+  const projOverrides = scopeProject ? stored.projects[scopeProject] : undefined;
+  const overrideCount = scopeProject
+    ? (['claude', 'codex'] as const).reduce(
+        (n, k) => n + Number(!!projOverrides?.[k]?.model) + Number(!!projOverrides?.[k]?.effort),
+        0,
+      )
+    : 0;
+  useScopeOverrides('providers.defaults', overrideCount, () => {
+    if (!scopeProject || !stored.projects[scopeProject]) return;
+    const { [scopeProject]: _gone, ...rest } = stored.projects;
+    setStored({ ...stored, projects: rest });
+  });
 
   // Agent select options: "Last used", enabled Claude/Codex, approved ACP (pinned first, then by label), Plain shell.
   const approvedAcp = [...acp.filter((r) => r.acp && r.state === 'approved')].sort(
@@ -116,16 +158,23 @@ export function NewSessionsCard({
   }
 
   // Model & effort options for a specific agent (hidden when "Last used" or "Plain shell").
-  const unset = t('agents.new.agentDefault');
+  const unset = t(scopedCli ? 'agents.new.inherit' : 'agents.new.agentDefault');
+  const typingKey = `${scopeProject}:${agent}`;
   const listedModel = (m?: string) => !!cli && models(cli).some((o) => o.value === m);
   const typing =
     !!cli &&
-    (typed === agent
+    (typed === typingKey
       ? !custom[cli]?.some((m) => m.id === cur.model)
       : !!cur.model && !listedModel(cur.model) && !custom[cli]?.some((m) => m.id === cur.model));
   const badCustom = typing && draft !== '' && !MODEL_NAME.test(draft);
 
-  const storeModel = (model?: string) =>
+  const storeModel = (model?: string) => {
+    if (scopedCli && cli) {
+      const effectiveModel = model ?? allVal.model ?? null;
+      const keptEffort = own.effort && efforts(cli, effectiveModel).some((e) => e.value === own.effort) ? own.effort : undefined;
+      writeProjectCli({ model, effort: keptEffort });
+      return;
+    }
     write({
       model,
       effort: cli
@@ -134,10 +183,23 @@ export function NewSessionsCard({
           : undefined
         : cur.effort,
     });
+  };
   const pickModel = (v: string) => {
-    setTyping(v === CUSTOM ? agent : null);
+    setTyping(v === CUSTOM ? typingKey : null);
     setDraft('');
     storeModel(v === CUSTOM ? undefined : v || undefined);
+  };
+  const resetModel = () => {
+    pickModel('');
+    if (scopedCli) announce(t('settings.scope.resetAnnounced', { label: t('providers.modelOne') }));
+  };
+  const storeEffort = (effort?: string) => {
+    if (scopedCli) writeProjectCli({ model: own.model, effort });
+    else write({ ...cur, effort });
+  };
+  const resetEffort = () => {
+    storeEffort(undefined);
+    if (scopedCli) announce(t('settings.scope.resetAnnounced', { label: t('agents.new.effort') }));
   };
 
   const cliModels = cli
@@ -170,7 +232,7 @@ export function NewSessionsCard({
   // Preview sentence under Default agent when a specific agent is chosen (§4.10).
   const agentName = cli === 'claude' ? 'Claude' : cli === 'codex' ? 'Codex' : (row?.label ?? agentOptions.find((o) => o.value === agent)?.label ?? agent);
   const modelWord = !cur.model
-    ? unset
+    ? t('agents.new.agentDefault')
     : cli
       ? modelLabel(cli, cur.model, modelChoices(cli, custom)) || reportedLabel(cli, cur.model) || cur.model
       : (row?.models?.find((m) => m.value === cur.model)?.label ?? cur.model);
@@ -184,6 +246,30 @@ export function NewSessionsCard({
       ? [agentName, modelWord, effortWord].filter(Boolean).join(' · ')
       : agentName;
   const agentDesc = agent === '' ? t('providersPage.lastUsedDesc') : t('providersPage.startsWith', { value: previewValue });
+
+  const modelSource: Source | null = !cli
+    ? null
+    : scopedCli
+      ? own.model
+        ? { from: 'set', project: scopeProject }
+        : sourceOf(stored, cli, 'model', scopeProject, known)
+      : sourceOf(stored, cli, 'model', null, known);
+  const effortSource: Source | null = !cli
+    ? null
+    : scopedCli
+      ? own.effort
+        ? { from: 'set', project: scopeProject }
+        : sourceOf(stored, cli, 'effort', scopeProject, known)
+      : sourceOf(stored, cli, 'effort', null, known);
+  const ownNote = (src: Source | null) =>
+    !scopeProject && src?.from === 'project' && src.paths.length > 0 ? (
+      <div className="ns-own">
+        <span>{t(src.paths.length === 1 ? 'settings.scope.ownValue.one' : 'settings.scope.ownValue.other', { n: src.paths.length })}</span>
+        <button type="button" className="ns-own-go" onClick={() => setProject(src.paths[0])}>
+          {basename(src.paths[0])}
+        </button>
+      </div>
+    ) : null;
 
   // Permissions logic: only writes a single CLI agent when one is explicitly chosen as Default agent;
   // when "Last used", ACP, or Plain shell is chosen, shows a read-only per-agent summary (per-agent selects live in each agent's detail pane).
@@ -203,12 +289,43 @@ export function NewSessionsCard({
         .join(' · ')
     : '';
 
+  const modelExtra = (
+    <>
+      {typing && (
+        <div className="ns-custom">
+          <input
+            {...PLAIN}
+            className="sinp mono"
+            aria-label={t('agents.new.customName', { agent: cli === 'codex' ? 'Codex' : 'Claude' })}
+            aria-invalid={badCustom}
+            autoComplete="off"
+            spellCheck={false}
+            value={typed === typingKey ? draft : (cur.model ?? '')}
+            onChange={(e) => {
+              const v = e.target.value;
+              setTyping(typingKey);
+              setDraft(v);
+              storeModel(MODEL_NAME.test(v) ? v : undefined);
+            }}
+          />
+          {badCustom && (
+            <p className="conflict" role="alert">
+              {t('agents.new.customBad')}
+            </p>
+          )}
+        </div>
+      )}
+      {ownNote(modelSource)}
+    </>
+  );
+
   return (
-    <Sec id="h-new-sessions" title={t('providersPage.newSessions')}>
+    <Sec id="h-new-sessions" title={t('providersPage.newSessions')} scopeTag={scopeProject && !cli ? t('shell.scope.all') : undefined}>
       <Row
         setting="newDefaultAgent"
         label={t('agents.new.agent')}
         desc={agentDesc}
+        chip={scopeProject && cli ? <span className="ssrc" data-source="all">{t('shell.scope.all')}</span> : undefined}
         reset={<Reset t={t} label={t('agents.new.agent')} show={agent !== ''} run={() => setAgent('')} />}
         control={
           <Select label={t('agents.new.agent')} value={agent} onChange={setAgent}>
@@ -226,8 +343,8 @@ export function NewSessionsCard({
           sub
           label={t('providers.modelOne')}
           desc={acpName && !acpAllModels.length && !cur.model ? t('picker3.signInModels') : undefined}
-          chip={cli ? <SourceTag t={t} source={sourceOf(stored, cli, 'model', null, known)} /> : undefined}
-          reset={<Reset t={t} label={t('providers.modelOne')} show={!!cur.model} run={() => pickModel('')} />}
+          chip={cli ? <SourceTag t={t} source={modelSource} /> : undefined}
+          reset={<Reset t={t} label={t('providers.modelOne')} show={scopedCli ? !!own.model : !!cur.model} run={resetModel} />}
           control={
             cli ? (
               <Select label={t('providers.modelOne')} value={typing ? CUSTOM : (cur.model ?? '')} onChange={pickModel}>
@@ -253,32 +370,7 @@ export function NewSessionsCard({
               </Select>
             ) : null
           }
-          extra={
-            typing ? (
-              <div className="ns-custom">
-                <input
-                  {...PLAIN}
-                  className="search mono"
-                  aria-label={t('agents.new.customName', { agent: cli === 'codex' ? 'Codex' : 'Claude' })}
-                  aria-invalid={badCustom}
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={typed === agent ? draft : (cur.model ?? '')}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setTyping(agent);
-                    setDraft(v);
-                    storeModel(MODEL_NAME.test(v) ? v : undefined);
-                  }}
-                />
-                {badCustom && (
-                  <p className="conflict" role="alert">
-                    {t('agents.new.customBad')}
-                  </p>
-                )}
-              </div>
-            ) : undefined
-          }
+          extra={typing || (!scopeProject && modelSource?.from === 'project') ? modelExtra : undefined}
         />
       )}
       {showEffortRow && (
@@ -286,13 +378,13 @@ export function NewSessionsCard({
           setting="newDefaultEffort"
           sub
           label={t('agents.new.effort')}
-          chip={cli ? <SourceTag t={t} source={sourceOf(stored, cli, 'effort', null, known)} /> : undefined}
+          chip={cli ? <SourceTag t={t} source={effortSource} /> : undefined}
           reset={
             <Reset
               t={t}
               label={t('agents.new.effort')}
-              show={!!cur.effort}
-              run={() => write({ ...cur, effort: undefined })}
+              show={scopedCli ? !!own.effort : !!cur.effort}
+              run={resetEffort}
             />
           }
           control={
@@ -302,13 +394,13 @@ export function NewSessionsCard({
                 label={t('agents.new.effort')}
                 value={cur.effort ?? ''}
                 options={effortChoices}
-                onChange={(v) => write({ ...cur, effort: v || undefined })}
+                onChange={(v) => storeEffort(v || undefined)}
               />
             ) : (
               <Select
                 label={t('agents.new.effort')}
                 value={cur.effort ?? ''}
-                onChange={(v) => write({ ...cur, effort: v || undefined })}
+                onChange={(v) => storeEffort(v || undefined)}
               >
                 {effortChoices.map(([v, lbl]) => (
                   <option key={v || '__default'} value={v}>
@@ -318,6 +410,7 @@ export function NewSessionsCard({
               </Select>
             )
           }
+          extra={ownNote(effortSource) ?? undefined}
         />
       )}
       {cli ? (
@@ -325,6 +418,7 @@ export function NewSessionsCard({
           setting="newDefaultPermissions"
           label={t('providersManage.permission')}
           desc={t('providersManage.permissionNote')}
+          chip={scopeProject ? <span className="ssrc" data-source="all">{t('shell.scope.all')}</span> : undefined}
           why={bypassBlocked ? <Why id="why-new-bypass" reason={t('providersManage.bypassOff')} /> : undefined}
           reset={
             perms ? (

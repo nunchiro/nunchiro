@@ -76,7 +76,7 @@ export function SharedFiles({ t, project }: { t: T; project: string }) {
                   add();
                 }}
               >
-                <input {...PLAIN} className="search mono" aria-label={t('wtFiles.addLabel')} placeholder=".env" spellCheck={false} autoComplete="off" value={draft} onChange={(e) => setDraft(e.target.value)} />
+                <input {...PLAIN} className="sinp mono" aria-label={t('wtFiles.addLabel')} placeholder=".env" spellCheck={false} autoComplete="off" value={draft} onChange={(e) => setDraft(e.target.value)} />
                 <button type="submit" className="btn" disabled={!draft.trim()} data-idle={!draft.trim() || undefined}>
                   {t('wtFiles.add')}
                 </button>
@@ -96,7 +96,7 @@ export function SharedFiles({ t, project }: { t: T; project: string }) {
           <textarea
             {...PLAIN}
             key={`sp-${project}`}
-            className="search mono"
+            className="sinp mono"
             rows={2}
             spellCheck={false}
             autoComplete="off"

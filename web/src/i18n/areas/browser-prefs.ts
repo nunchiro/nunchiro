@@ -4,6 +4,7 @@ declare module '../index' {
     'bprefs.title': true;
     'bprefs.desc': true;
     'bprefs.defaults': true;
+    'bprefs.agentAccess': true;
     'bprefs.engine': true;
     'bprefs.engineDesc': true;
     'bprefs.home': true;
@@ -44,9 +45,10 @@ declare module '../index' {
 }
 
 export const en = {
-  'bprefs.title': "In-app browser",
+  'bprefs.title': "Browser",
   'bprefs.desc': "Search, home page and what new pages open with.",
   'bprefs.defaults': "Browser defaults",
+  'bprefs.agentAccess': "Agent access",
   'bprefs.engine': "Search engine",
   'bprefs.engineDesc': "Text in the address bar that is not an address searches here.",
   'bprefs.home': "Home page",
@@ -86,9 +88,10 @@ export const en = {
 };
 
 export const ko = {
-  'bprefs.title': '앱 내 브라우저',
+  'bprefs.title': '브라우저',
   'bprefs.desc': "검색, 홈 페이지, 새 페이지가 열릴 때의 기본값.",
   'bprefs.defaults': "브라우저 기본값",
+  'bprefs.agentAccess': "에이전트 접근",
   'bprefs.engine': "검색 엔진",
   'bprefs.engineDesc': "주소창에 주소가 아닌 글을 넣으면 여기서 검색합니다.",
   'bprefs.home': "홈 페이지",
@@ -128,9 +131,10 @@ export const ko = {
 };
 
 export const ja = {
-  'bprefs.title': "アプリ内ブラウザ",
+  'bprefs.title': "ブラウザ",
   'bprefs.desc': "検索、ホームページ、新しいページのデフォルト値。",
   'bprefs.defaults': "ブラウザのデフォルト値",
+  'bprefs.agentAccess': "エージェントのアクセス",
   'bprefs.engine': "検索エンジン",
   'bprefs.engineDesc': "アドレスバーの文字がアドレスでなければ、ここで検索します。",
   'bprefs.home': "ホームページ",
@@ -170,9 +174,10 @@ export const ja = {
 };
 
 export const zhHans = {
-  'bprefs.title': "应用内浏览器",
+  'bprefs.title': "浏览器",
   'bprefs.desc': "搜索、主页以及新页面打开时的默认设置。",
   'bprefs.defaults': "浏览器默认设置",
+  'bprefs.agentAccess': "代理访问",
   'bprefs.engine': "搜索引擎",
   'bprefs.engineDesc': "地址栏中不是网址的文字会在这里搜索。",
   'bprefs.home': "主页",
@@ -212,9 +217,10 @@ export const zhHans = {
 };
 
 export const zhHant = {
-  'bprefs.title': "App 內瀏覽器",
+  'bprefs.title': "瀏覽器",
   'bprefs.desc': "搜尋、首頁以及新頁面開啟時的預設值。",
   'bprefs.defaults': "瀏覽器預設值",
+  'bprefs.agentAccess': "代理存取",
   'bprefs.engine': "搜尋引擎",
   'bprefs.engineDesc': "網址列中不是網址的文字會在這裡搜尋。",
   'bprefs.home': "首頁",
@@ -254,9 +260,10 @@ export const zhHant = {
 };
 
 export const es = {
-  'bprefs.title': "Navegador integrado",
+  'bprefs.title': "Navegador",
   'bprefs.desc': "Búsqueda, página de inicio y cómo se abren las páginas nuevas.",
   'bprefs.defaults': 'Valores predeterminados del navegador',
+  'bprefs.agentAccess': "Acceso de agentes",
   'bprefs.engine': "Motor de búsqueda",
   'bprefs.engineDesc': 'El texto de la barra de direcciones que no es una dirección se busca aquí.',
   'bprefs.home': "Página de inicio",
@@ -296,9 +303,10 @@ export const es = {
 };
 
 export const fr = {
-  'bprefs.title': "Navigateur intégré",
+  'bprefs.title': "Navigateur",
   'bprefs.desc': 'Recherche, page d’accueil et ce qui s’ouvre dans les nouvelles pages.',
   'bprefs.defaults': "Réglages par défaut",
+  'bprefs.agentAccess': "Accès des agents",
   'bprefs.engine': "Moteur de recherche",
   'bprefs.engineDesc': 'Un texte saisi dans la barre d’adresse qui n’est pas une adresse lance une recherche ici.',
   'bprefs.home': "Page d’accueil",
@@ -338,9 +346,10 @@ export const fr = {
 };
 
 export const pt = {
-  'bprefs.title': "Navegador integrado",
+  'bprefs.title': "Navegador",
   'bprefs.desc': 'Busca, página inicial e com o que as novas páginas abrem.',
   'bprefs.defaults': "Padrões do navegador",
+  'bprefs.agentAccess': "Acesso de agentes",
   'bprefs.engine': 'Mecanismo de busca',
   'bprefs.engineDesc': 'Texto digitado na barra de endereços que não for um endereço é buscado aqui.',
   'bprefs.home': "Página inicial",

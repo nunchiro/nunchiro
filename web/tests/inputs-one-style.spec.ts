@@ -100,8 +100,12 @@ async function settingsPages(app: Page, found: string[]) {
     // Closed folds hold inputs too (Terminal > Look > Advanced): open every one.
     await app.evaluate(() => document.querySelectorAll('.sbody details').forEach((d) => ((d as HTMLDetailsElement).open = true)));
     if (id === 'extensions') await expect(app.locator('form.ext-add input').first()).toBeVisible(); // the MCP form
-    // The custom provider form holds a command textarea.
-    if (id === 'providers') await app.getByRole('button', { name: 'Enter manually' }).click();
+    // The custom provider form holds a command textarea (under + Add agent -> Custom command…).
+    if (id === 'providers') {
+      await app.locator('#s-accounts [role="option"][data-row="__add__"]').click();
+      await app.locator('#s-accounts').getByRole('button', { name: 'Custom command…' }).click();
+      await expect(app.locator('#s-accounts textarea')).toBeVisible();
+    }
     found.push(...(await offenders(app, `settings ${id}`, want)));
     // A shipped skill's files open in a textarea.
     if (id === 'extensions') {

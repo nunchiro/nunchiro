@@ -19,6 +19,8 @@ declare module '../index' {
     'settingsA.blocked': true;
     'settingsA.testFailed': true;
     'settingsA.testUnconfirmed': true;
+    'settingsA.themeFills': true;
+    'settingsA.reportingInTeam': true;
   }
 }
 
@@ -41,6 +43,8 @@ export const en = {
   'settingsA.blocked': 'Blocked',
   'settingsA.testFailed': 'Could not send the test notification.',
   'settingsA.testUnconfirmed': 'Sent, but Nunchiro cannot tell whether macOS showed it.',
+  'settingsA.themeFills': 'Fills',
+  'settingsA.reportingInTeam': 'What is reported, and as a card or a digest line, is set in Team.',
 };
 export const ko = {
   'settingsA.clear': '검색 지우기',
@@ -61,6 +65,8 @@ export const ko = {
   'settingsA.blocked': '막힘',
   'settingsA.testFailed': '테스트 알림을 보내지 못했습니다.',
   'settingsA.testUnconfirmed': '보냈지만 macOS가 표시했는지는 확인할 수 없습니다.',
+  'settingsA.themeFills': '적용 대상',
+  'settingsA.reportingInTeam': '무엇을 보고할지와 카드 또는 요약 줄로 받을지는 팀에서 정합니다.',
 };
 export const ja = {
   'settingsA.clear': '検索をクリア',
@@ -81,6 +87,8 @@ export const ja = {
   'settingsA.blocked': 'ブロック中',
   'settingsA.testFailed': 'テスト通知を送信できませんでした。',
   'settingsA.testUnconfirmed': '送信しましたが、macOS が表示したかどうかは確認できません。',
+  'settingsA.themeFills': '適用先',
+  'settingsA.reportingInTeam': '何を報告するか、カードか要約行かは「チーム」で設定します。',
 };
 export const zhHans = {
   'settingsA.clear': '清除搜索',
@@ -101,6 +109,8 @@ export const zhHans = {
   'settingsA.blocked': '已阻止',
   'settingsA.testFailed': '无法发送测试通知。',
   'settingsA.testUnconfirmed': '已发送，但无法确认 macOS 是否显示了它。',
+  'settingsA.themeFills': '应用到',
+  'settingsA.reportingInTeam': '报告哪些内容以及以卡片还是摘要行显示，请在“团队”中设置。',
 };
 export const zhHant = {
   'settingsA.clear': '清除搜尋',
@@ -121,6 +131,8 @@ export const zhHant = {
   'settingsA.blocked': '已封鎖',
   'settingsA.testFailed': '無法傳送測試通知。',
   'settingsA.testUnconfirmed': '已傳送，但無法確認 macOS 是否顯示了它。',
+  'settingsA.themeFills': '套用到',
+  'settingsA.reportingInTeam': '報告哪些內容以及以卡片還是摘要列顯示，請在「團隊」中設定。',
 };
 export const es = {
   'settingsA.clear': 'Borrar búsqueda',
@@ -141,6 +153,8 @@ export const es = {
   'settingsA.blocked': 'Bloqueadas',
   'settingsA.testFailed': 'No se pudo enviar la notificación de prueba.',
   'settingsA.testUnconfirmed': 'Enviada, pero Nunchiro no puede saber si macOS la mostró.',
+  'settingsA.themeFills': 'Rellena',
+  'settingsA.reportingInTeam': 'Qué se notifica, y si llega como tarjeta o línea de resumen, se configura en Equipo.',
 };
 export const fr = {
   'settingsA.clear': 'Effacer la recherche',
@@ -161,6 +175,8 @@ export const fr = {
   'settingsA.blocked': 'Bloquées',
   'settingsA.testFailed': "Impossible d’envoyer la notification de test.",
   'settingsA.testUnconfirmed': "Envoyée, mais Nunchiro ne peut pas savoir si macOS l’a affichée.",
+  'settingsA.themeFills': 'Appliquer à',
+  'settingsA.reportingInTeam': 'Ce qui est signalé, en carte ou en ligne de résumé, se règle dans Équipe.',
 };
 export const pt = {
   'settingsA.clear': 'Limpar busca',
@@ -181,4 +197,6 @@ export const pt = {
   'settingsA.blocked': 'Bloqueadas',
   'settingsA.testFailed': 'Não foi possível enviar a notificação de teste.',
   'settingsA.testUnconfirmed': 'Enviada, mas o Nunchiro não consegue saber se o macOS a mostrou.',
+  'settingsA.themeFills': 'Aplica em',
+  'settingsA.reportingInTeam': 'O que é reportado, como cartão ou linha de resumo, é definido em Equipe.',
 };

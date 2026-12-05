@@ -86,7 +86,7 @@ test('night_tidy_settings: the Memory group sets night tidy for every bot and a 
   await openWindow(app, {}, core);
   await openSettings(app);
   await goPage(app, 'team');
-  await app.locator('.sbody [data-open-bots]').click();
+  await app.locator('.settings [data-open-bots]').click();
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   const group = view.locator('[data-bots-memory]');
   await group.locator('summary').click();

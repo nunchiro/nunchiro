@@ -128,7 +128,7 @@ function Profiles({ t }: { t: T }) {
               <div style={LINE}>
                 {renaming === p.id ? (
                   <input {...PLAIN}
-                    className="search"
+                    className="sinp"
                     autoFocus
                     aria-label={t('bprofiles.renameLabel', { name: nameOf(p) })}
                     defaultValue={p.name}
@@ -167,7 +167,7 @@ function Profiles({ t }: { t: T }) {
           label={t('bprofiles.nameLabel')}
           control={
             <form onSubmit={add} style={LINE}>
-              <input {...PLAIN} className="search" autoFocus aria-label={t('bprofiles.nameLabel')} value={draft} maxLength={NAME_MAX} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setAdding(false))} />
+              <input {...PLAIN} className="sinp" autoFocus aria-label={t('bprofiles.nameLabel')} value={draft} maxLength={NAME_MAX} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setAdding(false))} />
               <button type="submit" className="btn" disabled={!draft.trim()} data-idle={!draft.trim() || undefined}>
                 {t('bprofiles.addConfirm')}
               </button>

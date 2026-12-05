@@ -79,6 +79,8 @@ declare module '../index' {
     'lead.rules.cardApply': true;
     'lead.rules.cardReadFirst': true;
     'lead.rules.cardKeep': true;
+    'lead.place.chooseProject': true;
+    'lead.place.noProjects': true;
   }
 }
 
@@ -86,7 +88,7 @@ export const en = {
   'lead.rules.merging': 'Merging',
   'lead.rules.checks': 'Checks',
   'lead.rules.running': 'Running',
-  'lead.rules.budget': 'Budget',
+  'lead.rules.budget': 'Session health',
   'lead.rules.main': 'Into main: ask me',
   'lead.rules.mainNote': 'Every merge into main waits for your card. Off: merges after the judge and required reviews pass.',
   'lead.rules.judge': 'Judge',
@@ -160,13 +162,15 @@ export const en = {
   'lead.rules.cardApply': 'Apply',
   'lead.rules.cardReadFirst': 'Read all the changes first',
   'lead.rules.cardKeep': 'Keep my rules',
+  'lead.place.chooseProject': 'Choose a project in the Scope bar above to edit its playbook rules.',
+  'lead.place.noProjects': 'Add a project first to configure how its lead works.',
 };
 
 export const ko = {
   'lead.rules.merging': '병합',
   'lead.rules.checks': '검사',
   'lead.rules.running': '실행',
-  'lead.rules.budget': '예산',
+  'lead.rules.budget': '세션 상태',
   'lead.rules.main': 'main에 병합: 나에게 묻기',
   'lead.rules.mainNote': 'main으로의 모든 병합이 내 카드를 기다립니다. 끄면 판정자와 필수 검토를 통과한 뒤 병합합니다.',
   'lead.rules.judge': '판정자',
@@ -240,13 +244,15 @@ export const ko = {
   'lead.rules.cardApply': '적용',
   'lead.rules.cardReadFirst': '먼저 모든 변경 사항을 읽으세요',
   'lead.rules.cardKeep': '내 규칙 유지',
+  'lead.place.chooseProject': '위의 범위 표시줄에서 프로젝트를 선택해 작업 규칙을 편집하세요.',
+  'lead.place.noProjects': '리더의 작업 방식을 설정하려면 먼저 프로젝트를 추가하세요.',
 };
 
 export const ja = {
   'lead.rules.merging': 'マージ',
   'lead.rules.checks': 'チェック',
   'lead.rules.running': '実行',
-  'lead.rules.budget': '予算',
+  'lead.rules.budget': 'セッションの健全性',
   'lead.rules.main': 'main へ：毎回確認',
   'lead.rules.mainNote': 'main へのマージはすべてあなたのカードを待ちます。オフ：判定と必須レビューに合格した後にマージします。',
   'lead.rules.judge': '判定',
@@ -320,13 +326,15 @@ export const ja = {
   'lead.rules.cardApply': '適用',
   'lead.rules.cardReadFirst': 'まずすべての変更を読んでください',
   'lead.rules.cardKeep': '自分のルールを保持',
+  'lead.place.chooseProject': '上のスコープバーからプロジェクトを選んでルールを編集してください。',
+  'lead.place.noProjects': 'リーダーの動作を設定するには、まずプロジェクトを追加してください。',
 };
 
 export const zhHans = {
   'lead.rules.merging': '合并',
   'lead.rules.checks': '检查',
   'lead.rules.running': '运行',
-  'lead.rules.budget': '预算',
+  'lead.rules.budget': '会话健康',
   'lead.rules.main': '合并到 main：问我',
   'lead.rules.mainNote': '每次合并到 main 都等你在卡片上确认。关闭：评判和必需的审查通过后即合并。',
   'lead.rules.judge': '评判',
@@ -400,13 +408,15 @@ export const zhHans = {
   'lead.rules.cardApply': '应用',
   'lead.rules.cardReadFirst': '请先阅读所有更改',
   'lead.rules.cardKeep': '保留我的规则',
+  'lead.place.chooseProject': '在上方范围栏中选择一个项目以编辑其规则。',
+  'lead.place.noProjects': '请先添加一个项目，再配置其负责人的工作方式。',
 };
 
 export const zhHant = {
   'lead.rules.merging': '合併',
   'lead.rules.checks': '檢查',
   'lead.rules.running': '執行',
-  'lead.rules.budget': '預算',
+  'lead.rules.budget': '工作階段健康',
   'lead.rules.main': '合併到 main：詢問我',
   'lead.rules.mainNote': '每次合併到 main 都會等你的卡片。關閉：評審和必要的審查通過後就合併。',
   'lead.rules.judge': '評審',
@@ -480,13 +490,15 @@ export const zhHant = {
   'lead.rules.cardApply': '套用',
   'lead.rules.cardReadFirst': '請先閱讀所有變更',
   'lead.rules.cardKeep': '保留我的規則',
+  'lead.place.chooseProject': '在上方範圍列中選擇一個專案以編輯其規則。',
+  'lead.place.noProjects': '請先新增一個專案，再設定其負責人的運作方式。',
 };
 
 export const es = {
   'lead.rules.merging': 'Fusión',
   'lead.rules.checks': 'Comprobaciones',
   'lead.rules.running': 'Ejecución',
-  'lead.rules.budget': 'Presupuesto',
+  'lead.rules.budget': 'Estado de la sesión',
   'lead.rules.main': 'Hacia main: pregúntame',
   'lead.rules.mainNote': 'Cada fusión en main espera tu tarjeta. Desactivado: se fusiona cuando pasan el juez y las revisiones obligatorias.',
   'lead.rules.judge': 'Juez',
@@ -560,13 +572,15 @@ export const es = {
   'lead.rules.cardApply': 'Aplicar',
   'lead.rules.cardReadFirst': 'Lee primero todos los cambios',
   'lead.rules.cardKeep': 'Conservar mis reglas',
+  'lead.place.chooseProject': 'Elige un proyecto en la barra de alcance superior para editar sus reglas.',
+  'lead.place.noProjects': 'Añade un proyecto primero para configurar cómo trabaja su líder.',
 };
 
 export const fr = {
   'lead.rules.merging': 'Fusion',
   'lead.rules.checks': 'Vérifications',
   'lead.rules.running': 'Exécution',
-  'lead.rules.budget': 'Budget',
+  'lead.rules.budget': 'Santé de session',
   'lead.rules.main': 'Vers main : me demander',
   'lead.rules.mainNote': 'Chaque fusion dans main attend votre carte. Désactivé : fusionne une fois le juge et les relectures obligatoires passés.',
   'lead.rules.judge': 'Juge',
@@ -640,13 +654,15 @@ export const fr = {
   'lead.rules.cardApply': 'Appliquer',
   'lead.rules.cardReadFirst': 'Lisez d’abord toutes les modifications',
   'lead.rules.cardKeep': 'Garder mes règles',
+  'lead.place.chooseProject': 'Choisissez un projet dans la barre de portée ci-dessus pour modifier ses règles.',
+  'lead.place.noProjects': 'Ajoutez d’abord un projet pour configurer le fonctionnement de son responsable.',
 };
 
 export const pt = {
   'lead.rules.merging': 'Mesclagem',
   'lead.rules.checks': 'Verificações',
   'lead.rules.running': 'Execução',
-  'lead.rules.budget': 'Orçamento',
+  'lead.rules.budget': 'Saúde da sessão',
   'lead.rules.main': 'No main: perguntar a mim',
   'lead.rules.mainNote': 'Toda mesclagem no main espera o seu cartão. Desligado: mescla depois que o juiz e as revisões obrigatórias aprovarem.',
   'lead.rules.judge': 'Juiz',
@@ -720,4 +736,6 @@ export const pt = {
   'lead.rules.cardApply': 'Aplicar',
   'lead.rules.cardReadFirst': 'Leia todas as mudanças primeiro',
   'lead.rules.cardKeep': 'Manter minhas regras',
+  'lead.place.chooseProject': 'Escolha um projeto na barra de escopo acima para editar as regras dele.',
+  'lead.place.noProjects': 'Adicione um projeto primeiro para configurar como o líder dele trabalha.',
 };

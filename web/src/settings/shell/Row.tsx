@@ -117,7 +117,7 @@ export function WhyFix({ label, run }: { label: string; run: () => void }) {
 export const tilde = (p: string) => p.replace(/^\/(Users|home)\/[^/]+/, '~');
 
 /** Ticket 518: where a row's value comes from when it is not set in the scope in view. `paths`: the projects that set it. */
-export type Source = { from: 'default' } | { from: 'all' } | { from: 'project'; paths: string[] };
+export type Source = { from: 'default' } | { from: 'all' } | { from: 'project'; paths: string[] } | { from: 'set'; project: string };
 
 /** Ticket 518 (VS Code's "Modified in: Workspace", idea only): the muted tag for a Source; null (set right here) draws
  *  nothing, as the Reset mark already says "changed". Plain text, not a button; the title names the full place. */
@@ -128,10 +128,12 @@ export function SourceTag({ t, source }: { t: T; source: Source | null }) {
       ? [t('settings.source.default'), t('settings.source.defaultTip')]
       : source.from === 'all'
         ? [t('shell.scope.all'), t('settings.source.allTip')]
-        : [
-            source.paths.length === 1 ? t('settings.source.changedIn', { name: basename(source.paths[0]) }) : t('settings.source.changedInCount.other', { n: source.paths.length }),
-            t('settings.source.projectTip', { where: source.paths.map(tilde).join(', ') }),
-          ];
+        : source.from === 'set'
+          ? [t('settings.scope.setFor', { name: basename(source.project) }), t('settings.scope.setForTip', { name: basename(source.project) })]
+          : [
+              source.paths.length === 1 ? t('settings.source.changedIn', { name: basename(source.paths[0]) }) : t('settings.source.changedInCount.other', { n: source.paths.length }),
+              t('settings.source.projectTip', { where: source.paths.map(tilde).join(', ') }),
+            ];
   return (
     <span className="ssrc" data-source={source.from} title={tip}>
       {word}
@@ -189,12 +191,12 @@ export function Switch({ checked, onChange, label, setting, disabled, describedB
 }
 
 /** Two to four choices in one line (final.html `seg`): native radios, so arrow keys move the choice. */
-export function Seg<V extends string>({ name, value, options, onChange, label, setting }: { name: string; value: V | null; options: [V, ReactNode][]; onChange: (v: V) => void; label: string; setting?: string }) {
+export function Seg<V extends string>({ name, value, options, onChange, label, setting, disabled }: { name: string; value: V | null; options: [V, ReactNode][]; onChange: (v: V) => void; label: string; setting?: string; disabled?: boolean }) {
   return (
-    <div className="sseg" role="radiogroup" aria-label={label}>
+    <div className="sseg" role="radiogroup" aria-label={label} aria-disabled={disabled || undefined}>
       {options.map(([v, text]) => (
         <label key={v}>
-          <input type="radio" name={name} value={v} data-setting={setting} checked={value === v} onChange={() => onChange(v)} />
+          <input type="radio" name={name} value={v} data-setting={setting} checked={value === v} disabled={disabled} onChange={() => !disabled && onChange(v)} />
           <span>{text}</span>
         </label>
       ))}

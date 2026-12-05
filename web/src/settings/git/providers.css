@@ -20,23 +20,9 @@
   font: 600 var(--fs-11) var(--font-ui);
   letter-spacing: -0.02em;
 }
+/* S-15: one status pill per row; do not draw a second status dot over the service logo. */
 .settings[role='region'] .srow.prov .sd {
-  position: absolute;
-  right: -4px;
-  bottom: -3px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  border: 1.5px solid var(--panel);
-}
-.settings[role='region'] .srow.prov .sd.ok {
-  background: var(--ok);
-}
-.settings[role='region'] .srow.prov .sd.warn {
-  background: var(--warn);
-}
-.settings[role='region'] .srow.prov .sd.idle {
-  background: var(--idle);
+  display: none;
 }
 .settings[role='region'] .srow.prov .vv {
   font-family: 'SF Mono', Menlo, monospace;

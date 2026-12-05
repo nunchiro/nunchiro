@@ -23,6 +23,7 @@ import { CodexResetSettings } from '../../usage/CodexResets';
 import { RefreshIcon } from '../git/logos';
 import { DOCS, INSTALL } from '../onboarding/state';
 import { StrokeIcon } from '../shell/NavIcon';
+import { useScope } from '../shell/scope';
 import { AcpLogin, AcpLoginChip } from './acpSignIn';
 import { AcpTry, TryChip } from './acpTry';
 import { AgentCommandRow } from './command';
@@ -133,6 +134,7 @@ export type SplitProps = {
 };
 
 export function ProviderSplit(p: SplitProps) {
+  const { project: scopeProject } = useScope();
   const {
     t,
     core,
@@ -488,7 +490,7 @@ export function ProviderSplit(p: SplitProps) {
             <button
               type="button"
               className="btn prv-ghost"
-              aria-label={`${t('providers.check')} ${name}`}
+              aria-label={t('providers.checkName', { name })}
               disabled={checking(agent)}
               aria-busy={checking(agent)}
               onClick={() => void check(agent)}
@@ -680,8 +682,9 @@ export function ProviderSplit(p: SplitProps) {
             <button
               type="button"
               className="btn prv-ghost"
-              aria-label={`${t('providers.check')} ${r.label}`}
+              aria-label={t('providers.checkName', { name: r.label })}
               disabled={rechecking}
+              aria-busy={rechecking}
               onClick={() => void p.onRecheckRows()}
             >
               {t('providers.check')}
@@ -796,6 +799,7 @@ export function ProviderSplit(p: SplitProps) {
     <div className="prv-sec" id="h-agents">
       <div className="prv-head">
         <h3>{t('providersPage.agents')}</h3>
+        {scopeProject && <span className="sec-scope">{t('shell.scope.all')}</span>}
         <span className="prv-pr">
           <UpdateAll
             t={t}
@@ -833,60 +837,60 @@ export function ProviderSplit(p: SplitProps) {
           ) : (
             <div className="psplit-list" role="listbox" aria-label={t('providersPage.agents')} onKeyDown={onListKeyDown}>
               {allItems.map((item, i) => {
-              const isSelected = item.id === activeId;
-              const isDefault = !!item.defaultKey && defaultAgent === item.defaultKey;
-              if (item.isAdd) {
-                return (
-                  <div key={item.id} className="psplit-add-wrap" role="presentation">
-                    <div className="psplit-sep" role="presentation" />
-                    <div
-                      ref={(el) => void (optionRefs.current[i] = el)}
-                      role="option"
-                      aria-selected={isSelected}
-                      aria-label={item.label}
-                      tabIndex={isSelected ? 0 : -1}
-                      className={`psplit-opt psplit-opt-add${isSelected ? ' on' : ''}`}
-                      data-agent={item.id}
-                      data-row={item.id}
-                      onClick={() => choose(item.id, true)}
-                    >
-                      <span className="psplit-add-plus" aria-hidden="true">
-                        ＋
-                      </span>
-                      <span className="psplit-row-name">{item.label}</span>
+                const isSelected = item.id === activeId;
+                const isDefault = !!item.defaultKey && defaultAgent === item.defaultKey;
+                if (item.isAdd) {
+                  return (
+                    <div key={item.id} className="psplit-add-wrap" role="presentation">
+                      <div className="psplit-sep" role="presentation" />
+                      <div
+                        ref={(el) => void (optionRefs.current[i] = el)}
+                        role="option"
+                        aria-selected={isSelected}
+                        aria-label={item.label}
+                        tabIndex={isSelected ? 0 : -1}
+                        className={`psplit-opt psplit-opt-add${isSelected ? ' on' : ''}`}
+                        data-agent={item.id}
+                        data-row={item.id}
+                        onClick={() => choose(item.id, true)}
+                      >
+                        <span className="psplit-add-plus" aria-hidden="true">
+                          ＋
+                        </span>
+                        <span className="psplit-row-name">{item.label}</span>
+                      </div>
                     </div>
+                  );
+                }
+                return (
+                  <div
+                    key={item.id}
+                    ref={(el) => void (optionRefs.current[i] = el)}
+                    role="option"
+                    aria-selected={isSelected}
+                    tabIndex={isSelected ? 0 : -1}
+                    className={`psplit-opt${isSelected ? ' on' : ''}${item.statusTone === 'off' ? ' off' : ''}`}
+                    data-agent={item.id}
+                    data-row={item.id}
+                    onClick={() => choose(item.id, true)}
+                  >
+                    <div className="psplit-row-top">
+                      <Mark name={item.id} service={item.service} size="sm" />
+                      <span className="psplit-row-name">{item.label}</span>
+                      <span className="psplit-row-right">
+                        {isDefault ? (
+                          <span className="psplit-tag">{t('providers.default')}</span>
+                        ) : item.statusTone === 'error' ? (
+                          <span className="psplit-dot bad" aria-hidden="true" />
+                        ) : item.statusTone === 'off' ? (
+                          <span className="psplit-dot off" aria-hidden="true" />
+                        ) : null}
+                      </span>
+                    </div>
+                    <div className={`psplit-row-sub${item.statusTone === 'error' ? ' bad' : ''}`}>{item.statusText}</div>
                   </div>
                 );
-              }
-              return (
-                <div
-                  key={item.id}
-                  ref={(el) => void (optionRefs.current[i] = el)}
-                  role="option"
-                  aria-selected={isSelected}
-                  tabIndex={isSelected ? 0 : -1}
-                  className={`psplit-opt${isSelected ? ' on' : ''}${item.statusTone === 'off' ? ' off' : ''}`}
-                  data-agent={item.id}
-                  data-row={item.id}
-                  onClick={() => choose(item.id, true)}
-                >
-                  <div className="psplit-row-top">
-                    <Mark name={item.id} service={item.service} size="sm" />
-                    <span className="psplit-row-name">{item.label}</span>
-                    <span className="psplit-row-right">
-                      {isDefault ? (
-                        <span className="psplit-tag">{t('providers.default')}</span>
-                      ) : item.statusTone === 'error' ? (
-                        <span className="psplit-dot bad" aria-hidden="true" />
-                      ) : item.statusTone === 'off' ? (
-                        <span className="psplit-dot off" aria-hidden="true" />
-                      ) : null}
-                    </span>
-                  </div>
-                  <div className={`psplit-row-sub${item.statusTone === 'error' ? ' bad' : ''}`}>{item.statusText}</div>
-                </div>
-              );
-            })}
+              })}
             </div>
           )}
 

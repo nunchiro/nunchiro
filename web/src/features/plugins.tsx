@@ -38,7 +38,20 @@ function SettingControl({ s, value, label, save }: { s: PluginSetting; value: un
         ))}
       </Select>
     );
-  const commit = () => text !== String(value ?? '') && save(s.type === 'number' ? Number(text) : text);
+  const commit = () => {
+    if (text === String(value ?? '')) return;
+    if (s.type === 'number') {
+      const trimmed = text.trim();
+      const num = Number(trimmed);
+      if (!trimmed || !Number.isFinite(num)) {
+        setText(String(value ?? ''));
+        return;
+      }
+      save(num);
+      return;
+    }
+    save(text);
+  };
   return (
     <input
       {...PLAIN}

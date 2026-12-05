@@ -28,22 +28,18 @@ import { checkOnOpen, checkOwn, ownLogin, useOwnChecks, withOwnChecks } from '..
 import type { Session } from '../../types';
 import { basename, openSession, TREE_SET } from '../../tree';
 import { openAgents } from '../agents/open';
-import { DEFAULT_HINT_KEYS } from '../../hintLabels';
-import { DEFAULT_BINDINGS, label, merge } from '../../keys';
+import { label, merge } from '../../keys';
 import { DEFAULTS, heights } from '../../settings';
 import { Reset, Row, Select, tilde } from '../shell/Row';
 import { PageSummary } from '../shell/PageActions';
 import { WorktreeRoot } from '../git/GitPage';
 import { useCoreFeature, useFeatureSetting } from '../useFeatureSetting';
 import { KeysStep } from './KeysStep';
+import { computeOnboardingSteps, useMarkProviderReady, type Found, type Step, type StepId } from './progress';
 import { folderRows, startedSession, DEFAULT_AGENT, INSTALL, ONBOARDING_MARKS, type FolderRow, type Mark as Done } from './state';
 import '../accounts/accounts.css';
 import './onboarding.css';
 
-type Found = { agent: AccountAgent; found: boolean; version: string | null };
-type StepId = 'look' | 'providers' | 'notify' | 'keys' | 'project' | 'macos' | 'skills' | 'assistant' | 'session';
-/** `page`: the Settings page the step opens and names; the project step adds a project instead. */
-type Step = { id: StepId; page?: string; done: boolean; skipped?: boolean };
 const NAMES: Record<AccountAgent, string> = { claude: 'Claude', codex: 'Codex' };
 /** Settings > 알림's notify levels (AlertsPage LEVELS): the same choices on the same stored value. */
 const LEVELS: [Level, Key][] = [
@@ -138,7 +134,7 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
     flushSync(closeSettings);
     askNew(path, lead, undefined, !!lead);
   };
-  const skipped = !hasProject && marks.includes('project_skipped');
+  const started = startedSession(sessions, projects);
   // Ticket 1034 (mockup docs/design/bot-statusbar-1121/index.html part 3): the main assistant is Home's lead. Naming it
   // saves the teammate and starts nothing; its seat is a Claude seat in v1, so with no Claude the step only offers Skip.
   const team = useTeam(core, true);
@@ -182,24 +178,19 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
       : acp.length
         ? t('onboarding.providers.rule')
         : t('onboarding.providers.noneFound');
-  // Ticket 582: the last step. The `session` mark is stored by `useFirstSessionMark` in App.tsx (a closed session leaves the snapshot).
-  const started = startedSession(sessions, projects);
-  const prefix = merge(settings.bindings).prefix ?? [];
-  const hintLetters = settings.hintKeys.alphabet.join('');
-  const steps: Step[] = [
-    // A window that already picked a look before the mark existed keeps the step done.
-    { id: 'look', page: 'appearance', done: marks.includes('appearance') || settings.densityPicked || settings.language !== 'system' || settings.themeMode !== 'system' },
-    { id: 'providers', page: 'providers', done: !!doneBy },
-    { id: 'notify', page: 'alerts', done: notify === 'granted' && settings.notifyDefault !== 'muted' },
-    // Owner 2026-11-16: the prefix and the hint letters; done once the panel was shown (the defaults are a choice) or either was changed.
-    { id: 'keys', page: 'keys', done: marks.includes('keys') || prefix.join() !== DEFAULT_BINDINGS.prefix.join() || hintLetters !== DEFAULT_HINT_KEYS.alphabet.join('') },
-    { id: 'project', done: hasProject || skipped, skipped },
-    // The 권한 page exists only in the app (features/macos-perms.tsx); a browser window lists five steps.
-    ...(registeredPage('permissions') ? [{ id: 'macos' as const, page: 'permissions', done: marks.includes('permissions') }] : []),
-    { id: 'skills', page: 'extensions', done: marks.includes('skills') },
-    { id: 'assistant', page: 'assistants', done: !!assistant || marks.includes('assistant_skipped'), skipped: !assistant && marks.includes('assistant_skipped') },
-    { id: 'session', done: !!started || marks.includes('session') },
-  ];
+  const steps: Step[] = computeOnboardingSteps({
+    marks,
+    settings,
+    hasProject,
+    projects,
+    sessions,
+    found,
+    acp,
+    accounts,
+    notify,
+    hasAssistant: !!assistant,
+  });
+  useMarkProviderReady(steps.some((s) => s.id === 'providers' && s.done));
   const shown = steps.find((s) => s.id === picked) ?? steps.find((s) => !s.done) ?? steps[0];
   // The keys and skills steps are done once their panel was shown; the panel stays chosen, so the mark does not move the page to step 1.
   useEffect(() => {
@@ -300,6 +291,8 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
     // A refused pick must not stay on screen as if it held: read what the core has.
     void Promise.all(['claude', 'codex'].map((agent) => core.request({ op: 'agent_permission_set', agent, choice }))).catch(readMode);
   };
+  const prefix = merge(settings.bindings).prefix ?? [];
+  const hintLetters = settings.hintKeys.alphabet.join('');
   const keysLine = t('onboarding.quick.keysValue', { prefix: prefix.map((b) => label(b)).join(` ${t('settings.kbd.or')} `), letters: hintLetters });
   // Ticket 991 (A19): Quick setup says what the keys do; the keys step keeps the names it sets (prefix, hint keys).
   const hintsKey = merge(settings.bindings)['hints.show']?.[0];

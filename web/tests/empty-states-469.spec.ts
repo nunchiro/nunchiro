@@ -45,10 +45,11 @@ test('no_session: a known project with no session offers Start a session, which 
 test('no_machine: the empty Machines list offers its first machine, which opens the add form', async ({ app }) => {
   await openWindow(app);
   const page = await settingsPage(app, 'SSH machines');
-  const empty = page.locator('.machines-page .empty');
+  const empty = page.locator('.machines-page .scard .empty');
   await expect(empty).toContainText('No machines listed.');
+  await expect(page.getByRole('button', { name: 'Pair a machine', exact: true })).toHaveCount(1);
   await shot(app, 'no-machine');
-  await empty.getByRole('button', { name: 'Add your first machine', exact: true }).click();
+  await empty.getByRole('button', { name: 'Pair a machine', exact: true }).click();
   await expect(page.locator('form.machine-add')).toBeVisible();
   await expect(empty).toHaveCount(0); // one way in at a time: the form replaces the line
 });

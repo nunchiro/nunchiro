@@ -111,14 +111,14 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     start: (alias, folder) => { flushSync(() => closeSettings?.()); askNew(folder, undefined, alias); },
     set,
   };
+  const isEmpty = rows?.length === 0 && !adding;
   return <section className="machines-page" aria-labelledby="h-machines">
     {/* Ticket 250: the page header carries the title and the Pair button (final.html); the heading stays for the search. */}
     <h2 id="h-machines" className="sr" tabIndex={-1}>{t('page.machines')}</h2>
-    <PageActions><button ref={addButton} className="btn withicon" aria-expanded={adding} onClick={() => { setEditing(null); setPrefill(''); setFocusUser(false); setAdding(!adding); }}><Icon name="plus" size={14} />{t('machinesAccess.pair')}</button><button className="btn" aria-expanded={sharing} onClick={() => setSharing(!sharing)}>{t('machines.share')}</button></PageActions>
+    <PageActions>{!isEmpty && <button ref={addButton} className="btn withicon" aria-expanded={adding} onClick={() => { setEditing(null); setPrefill(''); setFocusUser(false); setAdding(!adding); }}><Icon name="plus" size={14} />{t('machinesAccess.pair')}</button>}<button className="btn" aria-expanded={sharing} onClick={() => setSharing(!sharing)}>{t('machines.share')}</button></PageActions>
     {sharing && <ShareThisMac core={core} t={t} onClose={() => setSharing(false)} />}
     {error && sshPlain(t, error) ? <div role="alert" data-error="plain"><SshError t={t} text={error} /></div> : <ErrorLine t={t} error={error} className="" foreign retry={rows === null ? loadAll : undefined} />}
     {rows === null && <p role="status">{t('machines.loading')}</p>}
-    {rows?.length === 0 && !adding && <p className="empty">{t('machines.empty')} <button type="button" className="btn" onClick={() => setAdding(true)}>{t('empty.addFirstMachine')}</button></p>}
     {/* Ticket 1043: the count line is the page's summary under its title. */}
     <PageSummary parts={[[t('summary.machines'), rows?.length], [t('summary.connected'), !!rows?.length && rows.filter((m) => m.channel?.state === 'up').length], [t('summary.unreachable'), !!rows?.length && rows.filter((m) => m.channel?.state === 'down' || m.channel?.state === 'version_mismatch').length]]} />
     {rows && <div className="scard">
@@ -129,6 +129,13 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
         <span className="prv-meta machine-line">{t('machinesAccess.thisMacLine')}</span>
         <span className="prv-chips"><button type="button" className="machine-btn" onClick={() => reveal?.('providers', '#h-accounts')}>{t('machinesAccess.thisMacOpen')}</button></span>
       </div>
+      {isEmpty && (
+        <div className="sempty-card empty">
+          <StrokeIcon name="server" />
+          <p>{t('machines.empty')}</p>
+          <button ref={addButton} type="button" className="btn withicon" aria-expanded={adding} onClick={() => { setEditing(null); setPrefill(''); setFocusUser(false); setAdding(true); }}><Icon name="plus" size={14} />{t('machinesAccess.pair')}</button>
+        </div>
+      )}
       {rows.map((m) => {
         const failed = setFailed[m.machine];
         return <MachineRow key={m.machine} m={m} t={t} busy={busy} isOpen={expanded.includes(m.machine)} toggle={() => toggle(m.machine)} old={m.channel?.state === 'up' && oldValues[m.machine] === m.channel?.since_ms} offer={offerFor(m)} projects={projects} setFailed={failed && { retry: () => void set(m.machine, { access: failed.access, projects: failed.projects }) }} acts={acts} />;
@@ -148,7 +155,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
         setOldValues((o) => ({ ...o, [alias]: same ? undefined : channel.since_ms }));
       }
       setEditing(null); toast?.(t(up ? 'machines.editSavedLater' : 'machines.editSaved', { alias: host && host !== alias ? `${alias} (${host})` : alias })); await load(alias); if (!up) await status(alias, true);
-    }} onError={fail} onCancel={() => { setAdding(false); setEditing(null); addButton.current?.focus(); }} />}
+    }} onError={fail} onCancel={() => { flushSync(() => { setAdding(false); setEditing(null); }); addButton.current?.focus(); }} />}
     {removing && <RemoveConfirm alias={removing} t={t} busy={busy} onCancel={() => setRemoving(null)} onConfirm={() => void forget()} />}
   </section>;
 }

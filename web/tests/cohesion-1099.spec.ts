@@ -29,7 +29,7 @@ test('panel_1_2_place_section: the Team view head has a gear, no pill; it opens 
   await gear.click();
   const sec = app.locator('.settings .place-sec');
   await expect(app.locator('.settings .sbody section.ssec').first()).toHaveClass(/place-sec/); // first on the page
-  await expect(sec.getByRole('combobox', { name: 'Project' })).toHaveValue(project);
+  await expect(app.locator('.settings .sbar [data-scope-trigger]')).toContainText('nunchiro');
   await expect(sec.getByRole('radiogroup', { name: 'Way of working' }).getByRole('radio', { name: 'Build + review' })).toBeChecked();
   await expect(sec).toContainText('A Builder builds each task; a fresh Reviewer checks it before the merge.');
   await expect(sec).toContainText('One per task. A second writing seat on the same task is refused. Scouts and reviewers are not limited; they are told to only read (Claude loses its edit tools; the rest is their instruction).');

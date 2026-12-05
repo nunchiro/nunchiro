@@ -33,7 +33,11 @@ export function PermissionSheet(props: Props) {
 
 /** Tab and Shift+Tab stay on the sheet's buttons; Escape closes it. */
 const trap = (root: React.RefObject<HTMLDivElement | null>, onClose: () => void) => (e: React.KeyboardEvent) => {
-  if (e.key === 'Escape') return onClose();
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    return onClose();
+  }
   if (e.key !== 'Tab') return;
   const items = [...(root.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? [])];
   const at = items.indexOf(document.activeElement as HTMLElement);

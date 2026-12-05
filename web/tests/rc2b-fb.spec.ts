@@ -104,9 +104,9 @@ test('settings_view_scrolls_to_end: with a sized composer zone, Settings fills i
   // No blank band: the view ends where the modal panel ends.
   expect(Math.abs((await bottom(settings)) - (await bottom(status)))).toBeLessThan(8);
   await goPage(app, 'Keyboard');
-  const body = settings.locator('.spage > .sbody');
+  const body = settings.locator('.spage');
   await body.evaluate((e) => (e.scrollTop = e.scrollHeight));
-  const last = body.locator('.keys-page > :last-child'); // needs 192 (ticket 250): the hints part ends the Keyboard page
+  const last = body.locator('.sbody .keys-page > :last-child'); // needs 192 (ticket 250): the hints part ends the Keyboard page
   await expect(last).toBeInViewport();
   expect(await bottom(last)).toBeLessThanOrEqual(await bottom(status));
   // Back on the session, its composer zone keeps the size it was given.

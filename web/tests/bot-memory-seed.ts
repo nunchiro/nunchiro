@@ -36,7 +36,7 @@ export function bom(core: Core) {
 export async function memoryTab(app: Page) {
   await openSettings(app);
   await goPage(app, 'team');
-  await app.locator('.sbody [data-open-bots]').click();
+  await app.locator('.settings [data-open-bots]').click();
   const view = app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots]');
   await view.locator('[data-bot="bot-bom"]').click();
   await expect(view.getByRole('tab', { name: 'Profile' })).toHaveAttribute('aria-selected', 'true');

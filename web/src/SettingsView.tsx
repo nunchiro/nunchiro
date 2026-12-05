@@ -11,7 +11,6 @@ import { AppearancePage } from './settings/appearance/AppearancePage';
 import { LayoutPage } from './settings/layout/LayoutPage';
 import { AlertsPage } from './settings/alerts/AlertsPage';
 import { KeysPage } from './settings/keys/KeysPage';
-import { ThemePage } from './settings/theme/ThemePage';
 import { AccountsPage } from './settings/accounts/AccountsPage';
 import { UsagePage } from './usage/UsagePage';
 import { openSchedules } from './schedule/schedules';
@@ -20,7 +19,6 @@ import { MachinesPage } from './settings/machines/MachinesPage';
 import { BrowserAccessPage } from './settings/browser-access/BrowserAccessPage'; // V2.5-15
 import { GitPage } from './settings/git/GitPage'; // v25f F7
 import { LanguagePicker } from './settings/general/LanguagePicker';
-import { DigestSettings } from './digest/DigestSettings';
 import './settings/settings-ia.css';
 import './settings/shell/shell.css'; // loaded after settings-ia.css so the shell rules win
 import { EN, makeT, type Key } from './i18n';
@@ -29,8 +27,11 @@ import { MOVED_PAGE_ANCHORS, MOVED_PAGES } from './features/builtin';
 import { groupOf, navGroups, registeredPage, sectionsOf, useRegistry, type PageContext } from './features/registry';
 import { CoreFeatureClient, useFeatureSetting } from './settings/useFeatureSetting';
 import { ONBOARDING_MARKS } from './settings/onboarding/state';
+import { useOnboardingProgress } from './settings/onboarding/progress';
 import { NavIcon } from './settings/shell/NavIcon';
 import { ActionsSlot, SummarySlot } from './settings/shell/PageActions';
+import { isScopedPage, ScopeProvider, useScopeState } from './settings/shell/scope';
+import { ScopeBar } from './settings/shell/ScopeBar';
 import { Icon } from './icons/Icon';
 import { Sec } from './settings/shell/Row';
 import './features'; // V2.5-33d: loads every feature file, which registers its own page
@@ -56,6 +57,11 @@ interface Props {
 // An unlisted field (V1A-73) carries its DOM label; a listed one is named from the catalogue.
 type Field = (typeof FIELDS)[number] & { label?: string };
 
+/** D3: section anchors that moved to another page keep redirecting cleanly. */
+const ANCHOR_REDIRECT: Record<string, SettingsPage> = {
+  'general#h-digest': 'team',
+};
+
 /** The pages that predate the registry; a feature added later registers its own (features/registry.ts). */
 const BUILTIN_VIEWS: Record<string, (c: PageContext) => ReactNode> = {
   general: ({ core, t, settings, update }) => (
@@ -64,15 +70,9 @@ const BUILTIN_VIEWS: Record<string, (c: PageContext) => ReactNode> = {
         <LanguagePicker t={t} settings={settings} update={update} />
       </Sec>
       <LifetimeSection core={core} t={t} part="general" />
-      <DigestSettings core={core} t={t} />
     </>
   ),
-  appearance: ({ t, core, settings, update }) => (
-    <>
-      <AppearancePage core={core} t={t} settings={settings} update={update} part="interface" />
-      <ThemePage t={t} core={core} settings={settings} update={update} />
-    </>
-  ),
+  appearance: ({ t, core, settings, update }) => <AppearancePage core={core} t={t} settings={settings} update={update} part="interface" />,
   terminal: ({ core, t, settings, update }) => <AppearancePage core={core} t={t} settings={settings} update={update} part="terminal" />,
   layout: ({ t, core, settings, update }) => <LayoutPage t={t} core={core} settings={settings} update={update} />,
   alerts: ({ t, settings, update }) => <AlertsPage t={t} settings={settings} update={update} />,
@@ -107,6 +107,7 @@ const ALIAS: Partial<Record<SettingsPage, string>> = {
   terminal: 'History Scrollback Terminal history 터미널 기록',
   providers: 'Agents Accounts Sign in',
   usage: 'Tokens Cost Limits',
+  team: 'What comes to you Digest Reporting 나에게 오는 것 요약 보고',
   keys: 'Keys Hints Shortcuts',
   machines: 'Machines SSH SSH machines SSH 머신 Remote',
   browser: 'Browser access Phone and web access 휴대폰과 웹 접근 Pairing',
@@ -170,11 +171,17 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, []);
+  const scope = useScopeState(projects, t);
+  const onboarding = useOnboardingProgress({ core, settings, hasProject, projects, sessions: sessions ?? [] });
   useEffect(() => {
     if (!focus || focus.n <= linked.focus) return;
     linked.focus = focus.n;
+    const anchorKey = `${page}${focus.at ?? (focus.key.startsWith('#') ? focus.key : '')}`;
+    if (Object.hasOwn(ANCHOR_REDIRECT, anchorKey)) {
+      update({ settingsPage: ANCHOR_REDIRECT[anchorKey]! });
+    }
     setWant(focus);
-  }, [focus]);
+  }, [focus, page, update]);
   useEffect(() => void (agent && (linked.agent = Math.max(linked.agent, agent.n))), [agent]);
   useEffect(() => {
     if (!want) return;
@@ -205,7 +212,7 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
       }
     }
     setUnlisted(foundFields);
-  }, [q, page]);
+  }, [q, page, scope.project]);
   const fields = [...FIELDS, ...unlisted];
   // Ticket 991 C14: a result reads as its row's own title; the field's longer name stays a search word.
   const labelOf = (f: Field) => f.label ?? resultLabel(t, f.key);
@@ -229,10 +236,12 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   const hitPages = !hits.length && sched ? PAGES : hits;
   // No match anywhere: the chosen page stays drawn (hidden), so a row only it marks (V1A-73) can still be found on it.
   const none = !hitPages.length;
-  const groups = navGroups(hitPages);
+  const groups = navGroups(hitPages, onboarding.placementDone);
   const shown: SettingsPage = hitPages.includes(page) ? page : (groups[0]?.pages[0] ?? page);
-  const shownGroup = groupOf(shown);
+  const shownGroup = groupOf(shown, onboarding.placementDone);
   const breadGroup = shownGroup === 'general' ? t('settings.region') : t(`settings.group.${shownGroup}` as Key);
+  const scoped = !none && isScopedPage(shown);
+  const slotKey = `${shown}:${scoped ? scope.project : ''}`;
   useEffect(() => {
     document.getElementById(`snav-${shown}`)?.scrollIntoView?.({ block: 'nearest' });
   }, [shown]);
@@ -279,7 +288,9 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
     box.current?.focus();
   };
   const open = (settingsPage: SettingsPage, key: string, at?: string) => {
-    const nextPage = Object.hasOwn(MOVED_PAGES, settingsPage) ? MOVED_PAGES[settingsPage]! : settingsPage;
+    const anchorKey = `${settingsPage}${at ?? (key.startsWith('#') ? key : '')}`;
+    const redirected = Object.hasOwn(ANCHOR_REDIRECT, anchorKey) ? ANCHOR_REDIRECT[anchorKey]! : settingsPage;
+    const nextPage = Object.hasOwn(MOVED_PAGES, redirected) ? MOVED_PAGES[redirected]! : redirected;
     setQuery('');
     update({ settingsPage: nextPage });
     setWant((d) => ({ key, at, n: (d?.n ?? 0) + 1 }));
@@ -357,125 +368,138 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   };
   const desc = describe(shown);
   return (
-    <div className="settings" role="region" aria-label={t('settings.region')} data-page={shown} onKeyDown={onRootKey}>
-      <nav aria-label={t('settings.nav')} onKeyDown={onNavKey}>
-        <div className="snavsearch">
-          <Icon name="search" size={14} />
-          <input
-            {...PLAIN}
-            ref={box}
-            className="search"
-            type="search"
-            placeholder={t('settings.searchField')}
-            aria-label={t('settings.search')}
-            // A13: macOS autocorrect drew its chip over the page.
-            spellCheck={false}
-            autoCorrect="off"
-            autoCapitalize="off"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={onSearchKey}
-          />
-          {searchKey ? <KeyChip binding={searchKey} bindings={bindings} /> : <span className="kbd" aria-hidden="true">/</span>}
-        </div>
-        {(matches.length > 0 || sched) && (
-          <ul className="smatches" aria-label={t('settings.matches')} ref={results} onKeyDown={onResultKey}>
-            {sched && (
-              <li>
-                <button className="smatch" data-match="schedules" title={`${t('schedule.title')} · ${t('schedule.found')}`} onClick={goSchedules}>
-                  {t('schedule.title')} <span className="dim">· {t('schedule.found')}</span>
-                </button>
-              </li>
-            )}
-            {matches.map((f) => (
-              <li key={f.key}>
-                <button className="smatch" title={`${labelOf(f)} · ${TITLES[f.page]}`} onClick={() => openField(f)}>
-                  {labelOf(f)} <span className="dim">· {TITLES[f.page]}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="sgroups">
-          {groups.map(({ group, pages }) => {
-            const heading = group === 'general' ? null : t(`settings.group.${group}` as Key);
-            return (
-              <div key={group} role="group" className="sgrp" aria-label={heading ?? t('settings.region')}>
-                {heading && <h3>{heading}</h3>}
-                {pages.map((p) => (
-                  <button
-                    key={p}
-                    id={`snav-${p}`}
-                    data-page={p}
-                    aria-current={p === shown ? 'page' : undefined}
-                    title={TITLES[p]}
-                    onKeyDown={keyOn(p)}
-                    onClick={(e) => choose(p, e.detail)}
-                  >
-                    <NavIcon page={p} />
-                    <span className="lab">{TITLES[p]}</span>
-                  </button>
-                ))}
-              </div>
-            );
-          })}
-        </div>
-      </nav>
-      <div className="smain">
-        <header className="stopbar">
-          <div className="sbread">
-            <span>{breadGroup}</span>
-            <span className="ssep" aria-hidden="true">
-              /
-            </span>
-            <span className="scur">{TITLES[shown]}</span>
+    <ScopeProvider value={scope}>
+      <div className="settings" role="region" aria-label={t('settings.region')} data-page={shown} data-scoped={scoped ? '' : undefined} onKeyDown={onRootKey}>
+        <nav aria-label={t('settings.nav')} onKeyDown={onNavKey}>
+          <div className="snavsearch">
+            <Icon name="search" size={14} />
+            <input
+              {...PLAIN}
+              ref={box}
+              className="search"
+              type="search"
+              placeholder={t('settings.searchField')}
+              aria-label={t('settings.search')}
+              // A13: macOS autocorrect drew its chip over the page.
+              spellCheck={false}
+              autoCorrect="off"
+              autoCapitalize="off"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={onSearchKey}
+            />
+            {searchKey ? <KeyChip binding={searchKey} bindings={bindings} /> : <span className="kbd" aria-hidden="true">/</span>}
           </div>
-          <div key={`acts-${shown}`} className="acts" ref={setActsSlot} />
-          <button
-            type="button"
-            className="sclose"
-            aria-label={t('mw.agents.close', { name: t('settings.region') })}
-            title={t('rest.st.closeEsc')}
-            onClick={onClose}
-          >
-            <Icon name="x" size={14} />
-          </button>
-        </header>
-        <div className="spage" ref={scroller}>
-          {!none && (
-            <header className="phd">
-              <h1 ref={title} tabIndex={-1}>
-                {TITLES[shown]}
-              </h1>
-              <p key={`sum-${shown}`} className="ssum" ref={setSumSlot} />
-              {desc && <p className="sdesc">{desc}</p>}
-            </header>
+          {(matches.length > 0 || sched) && (
+            <ul className="smatches" aria-label={t('settings.matches')} ref={results} onKeyDown={onResultKey}>
+              {sched && (
+                <li>
+                  <button className="smatch" data-match="schedules" title={`${t('schedule.title')} · ${t('schedule.found')}`} onClick={goSchedules}>
+                    {t('schedule.title')} <span className="dim">· {t('schedule.found')}</span>
+                  </button>
+                </li>
+              )}
+              {matches.map((f) => (
+                <li key={f.key}>
+                  <button className="smatch" title={`${labelOf(f)} · ${TITLES[f.page]}`} onClick={() => openField(f)}>
+                    {labelOf(f)} <span className="dim">· {TITLES[f.page]}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
-          <div className={none ? 'sbody snone' : 'sbody'} data-page-host={shown} ref={body}>
-            {none && (
-              <section className="sempty" aria-label={t('settings.results')}>
-                <p role="status">{t('settings.none', { query })}</p>
-                <button className="btn" onClick={clear}>
-                  {t('settingsA.clear')}
-                </button>
-              </section>
+          <div className="sgroups">
+            {groups.map(({ group, pages }) => {
+              const heading = group === 'general' ? null : t(`settings.group.${group}` as Key);
+              return (
+                <div key={group} role="group" className="sgrp" aria-label={heading ?? t('settings.region')}>
+                  {heading && <h3>{heading}</h3>}
+                  {pages.map((p) => {
+                    const showPill = p === 'onboarding' && !onboarding.placementDone;
+                    const navLabel = showPill && onboarding.ready ? t('settings.onboarding.navLabel', { done: onboarding.done, all: onboarding.all }) : undefined;
+                    return (
+                      <button
+                        key={p}
+                        id={`snav-${p}`}
+                        data-page={p}
+                        aria-current={p === shown ? 'page' : undefined}
+                        aria-label={navLabel}
+                        title={navLabel ?? TITLES[p]}
+                        onKeyDown={keyOn(p)}
+                        onClick={(e) => choose(p, e.detail)}
+                      >
+                        <NavIcon page={p} />
+                        <span className="lab">{TITLES[p]}</span>
+                        {showPill && (
+                          <span className="spill" aria-hidden="true">
+                            {onboarding.ready ? `${onboarding.done}/${onboarding.all}` : '…'}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        </nav>
+        <div className="smain">
+          <header className="stopbar">
+            <div className="sbread">
+              <span>{breadGroup}</span>
+              <span className="ssep" aria-hidden="true">
+                /
+              </span>
+              <span className="scur">{TITLES[shown]}</span>
+            </div>
+            <div key={`acts-${slotKey}`} className="acts" ref={setActsSlot} />
+            <button
+              type="button"
+              className="sclose"
+              aria-label={t('mw.agents.close', { name: t('settings.region') })}
+              title={t('rest.st.closeEsc')}
+              onClick={onClose}
+            >
+              <Icon name="x" size={14} />
+            </button>
+          </header>
+          <div className="spage" ref={scroller}>
+            {scoped && <ScopeBar t={t} />}
+            {!none && (
+              <header className="phd">
+                <h1 ref={title} tabIndex={-1}>
+                  {TITLES[shown]}
+                </h1>
+                <p key={`sum-${slotKey}`} className="ssum" ref={setSumSlot} />
+                {desc && <p className="sdesc">{desc}</p>}
+              </header>
             )}
-            <CoreFeatureClient.Provider value={core}>
-              <ActionsSlot.Provider value={actsSlot}>
-                <SummarySlot.Provider value={sumSlot}>
-                  <Fragment key={shown}>
-                    {(BUILTIN_VIEWS[shown] ?? registeredPage(shown)?.render)?.(ctx)}
-                    {sectionsOf(shown).map((sec) => (
-                      <Fragment key={sec.id}>{sec.render(ctx)}</Fragment>
-                    ))}
-                  </Fragment>
-                </SummarySlot.Provider>
-              </ActionsSlot.Provider>
-            </CoreFeatureClient.Provider>
+            <div className={none ? 'sbody snone' : 'sbody'} data-page-host={shown} ref={body}>
+              {none && (
+                <section className="sempty" aria-label={t('settings.results')}>
+                  <p role="status">{t('settings.none', { query })}</p>
+                  <button className="btn" onClick={clear}>
+                    {t('settingsA.clear')}
+                  </button>
+                </section>
+              )}
+              <CoreFeatureClient.Provider value={core}>
+                <ActionsSlot.Provider value={actsSlot}>
+                  <SummarySlot.Provider value={sumSlot}>
+                    <Fragment key={shown}>
+                      {(BUILTIN_VIEWS[shown] ?? registeredPage(shown)?.render)?.(ctx)}
+                      {sectionsOf(shown).map((sec) => (
+                        <Fragment key={sec.id}>{sec.render(ctx)}</Fragment>
+                      ))}
+                    </Fragment>
+                  </SummarySlot.Provider>
+                </ActionsSlot.Provider>
+              </CoreFeatureClient.Provider>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </ScopeProvider>
   );
 }
 

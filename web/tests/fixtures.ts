@@ -367,23 +367,33 @@ export async function openWindow(page: Page, extra: Record<string, unknown> = {}
     await page.addInitScript((x) => {
       Object.assign(window.__NUNCHIRO__ ?? {}, x);
     }, extra);
+  type Live = { id: string; state: string; project: string; kind: string; account_tab?: boolean };
+  const running = () => ((core ?? current)?.cli('snapshot', '--json').sessions as Live[] | undefined)?.filter((s) => s.state === 'running') ?? [];
+  const before = running();
   await page.goto('/');
   await expect(page.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   // The first snapshot follows the handshake: wait for it so rows, tabs and the composer are live.
   // D5b: the AGENTS rows are not in the default window; every running session opens as a tab once.
   // Ticket 570: the strip shows one project's tabs: the project of the first tab that appears.
   // An account's login tab has no project of its own (useProjectTabs.ts accountTab): it shows with the shown project.
-  const live = ((core ?? current)?.cli('snapshot', '--json').sessions as { id: string; state: string; project: string; kind: string; account_tab?: boolean }[] | undefined)?.filter((s) => s.state === 'running') ?? [];
-  const account = (s: (typeof live)[number]) => s.kind === 'shell' && !!s.account_tab;
-  let running = 0;
-  if (live.length) {
-    const first = page.locator('.tab[data-tab]:not([data-tab="settings"])').first();
-    await expect(first).toBeVisible();
-    const ids = await page.locator('.tab[data-tab]:not([data-tab="settings"])').evaluateAll((tabs) => tabs.map((t) => t.getAttribute('data-tab')));
-    const shown = ids.map((id) => live.find((s) => s.id === id)).find((s) => s && !account(s))?.project;
-    running = live.filter((s) => account(s) || s.project === shown).length;
-  }
-  await expect(page.locator('.tab[data-tab]:not([data-tab="settings"])')).toHaveCount(running); // a first run also opens Settings (ticket 305)
+  // A session the window saw running keeps its tab after it ends, and one that ended before the window's first snapshot
+  // has none. So one that ends while the window opens (a short-lived shell, a killed agent) may or may not have a tab: a
+  // count from one snapshot taken after the window's own was one off (full.yml: expected 4 tabs, received 5). Each tab
+  // must be of a session running before or during the open, and each session still running at the end must have one.
+  const tabs = page.locator('.tab[data-tab]:not([data-tab="settings"])'); // a first run also opens Settings (ticket 305)
+  const account = (s: Live) => s.kind === 'shell' && !!s.account_tab;
+  if (running().length) await expect(tabs.first()).toBeVisible();
+  const may = new Map(before.map((s) => [s.id, s]));
+  await expect
+    .poll(async () => {
+      const ids = await tabs.evaluateAll((t) => t.map((x) => x.getAttribute('data-tab') ?? ''));
+      const now = running();
+      for (const s of now) may.set(s.id, s);
+      const shown = ids.map((id) => may.get(id)).find((s) => s && !account(s))?.project;
+      const inStrip = (s: Live | undefined) => !!s && (account(s) || s.project === shown);
+      return { missing: now.filter((s) => inStrip(s) && !ids.includes(s.id)).map((s) => s.id), extra: ids.filter((id) => !inStrip(may.get(id))) };
+    })
+    .toEqual({ missing: [], extra: [] });
 }
 
 // WebKit has no clipboard-write permission (grantPermissions throws on it) and lets a page write without one, so

@@ -449,12 +449,15 @@ fn token_scopes_hold() {
         // Tokens are the owner's to make.
         assert!(h.refused(token, &["token", "list"]).contains("not granted"));
     }
-    // Revoke: the next call is unauthorized.
+    // Revoke: the next call is unauthorized (`--json` emits structured `{error, code}`).
     let id = listed[0]["id"].as_str().unwrap();
     h.ok(&owner, &["token", "revoke", id]);
+    assert_eq!(h.refused(&read, &["agent", "list"]), "unauthorized");
+    let refused_json: Value =
+        serde_json::from_str(&h.refused(&read, &["agent", "list", "--json"])).unwrap();
     assert_eq!(
-        h.refused(&read, &["agent", "list", "--json"]),
-        "unauthorized"
+        refused_json,
+        json!({ "error": "unauthorized", "code": null })
     );
     // A project token reaches only its project.
     let other = h.home.join("other");

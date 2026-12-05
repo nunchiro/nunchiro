@@ -621,6 +621,9 @@ pub enum Reply {
         /// Ticket 1055: why the seat does not open at the asked level (a Worker models rule, its Builder's level).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         why: Option<String>,
+        /// SET-2: durable receipt persisted on the task before sending Start so retries deduplicate.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        receipt: Option<String>,
     },
     /// Ticket 990 slice h: notes, newest first.
     Notes {
@@ -773,3 +776,43 @@ pub enum Reply {
 }
 
 pub type Response = Result<Reply, String>;
+
+/// V2.5-31 (needs 145): the orchestration skill's switch, stored by the core under `orchestration` in settings.json and
+/// written only through the owner's `QuitSettings`. Owner F5 (2026-11-08): no agent limits; each agent follows its own settings.
+// Unknown keys stay allowed: a settings.json from before F5 still holds level, max_workers, max_depth, merge, auto_close_finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct OrchestrationSettings {
+    pub enabled: bool,
+}
+impl Default for OrchestrationSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct OrchestrationPatch {
+    pub enabled: Option<bool>,
+    /// Creates the (empty) override folder so the window can open it; an empty folder changes nothing, the built-in files still serve.
+    pub create_override: Option<bool>,
+}
+
+/// Ticket 1059: Claude's /context "Estimated usage by category" table, as its transcript record wrote it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Breakdown {
+    /// When Claude wrote the record, epoch ms.
+    pub at: u64,
+    /// Empty: the record was there but its table could not be read.
+    pub rows: Vec<BreakdownRow>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct BreakdownRow {
+    pub label: String,
+    pub tokens: u64,
+    pub pct: f64,
+}

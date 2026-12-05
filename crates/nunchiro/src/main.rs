@@ -53,7 +53,16 @@ const COMMIT: Option<&str> = option_env!("NUNCHIRO_GIT_SHA");
 
 fn main() {
     if let Err(e) = run() {
-        eprintln!("nunchiro: {e}");
+        if env::args()
+            .skip(1)
+            .take_while(|a| a != "--")
+            .any(|a| a == "--json")
+        {
+            let code = RefusalCode::parse(&e).map(RefusalCode::as_str);
+            eprintln!("{}", serde_json::json!({ "error": e, "code": code }));
+        } else {
+            eprintln!("nunchiro: {e}");
+        }
         // Ticket 573 slice 2 (T3): 2 says the agent waits on a question or permission, so a script can answer it.
         std::process::exit(if e.starts_with(agent::NEEDS_ANSWER) {
             2

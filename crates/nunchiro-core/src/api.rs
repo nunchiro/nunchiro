@@ -2,7 +2,10 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 // Ticket 1162: the answers moved out whole; the child says its own in one `//!` line.
+pub mod refusal;
+pub use refusal::RefusalCode;
 mod reply;
+pub use reply::{Breakdown, BreakdownRow, OrchestrationPatch, OrchestrationSettings};
 pub use reply::{Reply, Response};
 // The published wire schema, written by a test (docs/api.md).
 #[cfg(test)]
@@ -272,6 +275,10 @@ pub struct Session {
     /// Ticket 1002 lane 1 (Fable review R5): the lock's mode this run started in (`home_lock::name`); absent when not locked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote_worker: bool,
     /// The core started this session on its own (`NO_MCP_ARG`, or a side chat outside Home), so it has no MCP server of
     /// the owner's and, for Codex, the Ask mode; a resume, a restart and a turnover start it the same way. Set by the
     /// core at spawn, never taken from a request.
@@ -619,6 +626,12 @@ pub enum Request {
     /// which the other Mac's core enforces. An older core fails to read it, so a start never goes there uncapped.
     MachineStart {
         access: crate::machines::MachineAccess,
+        start: Box<Request>,
+    },
+    /// SET-2: destination admission wrapper carrying the origin worker cap. Older cores fail closed on unknown variant.
+    Admit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cap: Option<u32>,
         start: Box<Request>,
     },
     MachineDetails {
@@ -1956,44 +1969,4 @@ pub struct WorktreeCleaned {
     pub branch: String,
     pub label: String,
     pub at_ms: u64,
-}
-
-/// V2.5-31 (needs 145): the orchestration skill's switch, stored by the core under `orchestration` in settings.json and
-/// written only through the owner's `QuitSettings`. Owner F5 (2026-11-08): no agent limits; each agent follows its own settings.
-// Unknown keys stay allowed: a settings.json from before F5 still holds level, max_workers, max_depth, merge, auto_close_finished.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(default)]
-pub struct OrchestrationSettings {
-    pub enabled: bool,
-}
-impl Default for OrchestrationSettings {
-    fn default() -> Self {
-        Self { enabled: true }
-    }
-}
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(default, deny_unknown_fields)]
-pub struct OrchestrationPatch {
-    pub enabled: Option<bool>,
-    /// Creates the (empty) override folder so the window can open it; an empty folder changes nothing, the built-in files still serve.
-    pub create_override: Option<bool>,
-}
-
-/// Ticket 1059: Claude's /context "Estimated usage by category" table, as its transcript record wrote it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct Breakdown {
-    /// When Claude wrote the record, epoch ms.
-    pub at: u64,
-    /// Empty: the record was there but its table could not be read.
-    pub rows: Vec<BreakdownRow>,
-}
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct BreakdownRow {
-    pub label: String,
-    pub tokens: u64,
-    pub pct: f64,
 }

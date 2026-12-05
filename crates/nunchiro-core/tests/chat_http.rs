@@ -531,6 +531,8 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
     let core = Core::with_setup("future", |home| {
         let session = Session {
             side_chat: false,
+            remote_worker: false,
+            start_receipt: None,
             stopped_sends: Vec::new(),
             send_waits: Default::default(),
             side_parent: None,

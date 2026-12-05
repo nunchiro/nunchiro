@@ -264,6 +264,7 @@ const BUSY_TRIES: u32 = 4;
 pub struct Sessions {
     // v1a-06: remote authority expires with this local core.
     pub(crate) remote: crate::machines::State,
+    pub(crate) worker_slots: crate::machines::admission::SlotTable,
     remote_epoch: String,
     start_modes: Option<Modes>, // W35: `start_with_modes`, for one `spawn`
     home: PathBuf,
@@ -566,9 +567,7 @@ impl Sessions {
             | Request::MachineShare | Request::MachineTrust { .. } => {
                 Err("machine discovery requires unlocked owner dispatch".into())
             }
-            Request::RemoteService { .. } // v1a-06: transport requests are handled outside the registry lock
-            | Request::Remote { .. }
-            | Request::Forwarded { .. }
+            Request::RemoteService { .. } | Request::Remote { .. } | Request::Forwarded { .. }
             | Request::MachineStatus { .. } => Err("transport requires owner dispatch".into()),
             // v1a-13: answered by the socket server after its owner peer check.
             Request::WindowAuth => Err("window auth requires owner dispatch".into()),
@@ -785,7 +784,7 @@ impl Sessions {
                 self.tree = Ok(next.clone());
                 Ok(Reply::Tree { tree: next })
             }
-            Request::Start { .. } | Request::StartAnyway { .. } | Request::StartOrWait { .. } | Request::MachineStart { .. } => {
+            Request::Start { .. } | Request::StartAnyway { .. } | Request::StartOrWait { .. } | Request::MachineStart { .. } | Request::Admit { .. } => {
                 Err("start requires launch preparation".into())
             }
             Request::MemoryWaitList | Request::MemoryWaitGo { .. } | Request::MemoryWaitCancel { .. } => {

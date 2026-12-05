@@ -1,4 +1,7 @@
 //! v1a-06: SSH is user authority; the local core authorizes each session caller first.
+pub mod admission; // SET-2
+#[cfg(test)]
+mod admission_tests;
 pub(crate) mod aliases; // v25f
 mod channel; // V2-12m-a
 pub mod discovery;
@@ -272,19 +275,81 @@ pub(crate) fn unwrap_machine_start(
     }
     Ok((*start, Some(access)))
 }
-/// `send`, where an older core that cannot read a wrapped start is refused in words: never sent again unwrapped.
+/// `send`, where an older core that cannot read a wrapped start is refused fail-closed (`unsupported_version`): never retried unwrapped.
 fn send_start(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Response {
-    let wrapped = matches!(request, Request::MachineStart { .. });
-    send(home, alias, request, master).map_err(|e| match wrapped && e.contains("machine_start") {
-        true => format!("{alias} runs an older Nunchiro that cannot keep this machine's access level. Update Nunchiro there (Settings > Machines shows the command)."),
-        false => e,
+    let wrapped = matches!(
+        request,
+        Request::MachineStart { .. } | Request::Admit { .. }
+    );
+    send(home, alias, request, master).map_err(|e| {
+        if RefusalCode::parse(&e).is_some() {
+            return e;
+        }
+        let lower = e.to_ascii_lowercase();
+        let unknown_wrap = lower.contains("unknown variant `admit`")
+            || lower.contains("unknown variant `machine_start`")
+            || (wrapped && lower.contains("malformed request"));
+        if wrapped && unknown_wrap {
+            RefusalCode::UnsupportedVersion.format(&format!(
+                "{alias} runs an older Nunchiro that cannot keep this machine's access level or worker cap. Update Nunchiro there (Settings > Machines shows the command)."
+            ))
+        } else if wrapped {
+            crate::api::refusal::classify_remote_error(alias, &e)
+        } else {
+            e
+        }
     })
+}
+fn channel_master(
+    sessions: &Sessions,
+    alias: &str,
+    request: &Request,
+) -> Result<Option<usize>, String> {
+    match sessions.remote.channels.get(alias) {
+        Some(c) if c.state == ChannelState::VersionMismatch => {
+            let msg = c.error.clone().unwrap_or_else(|| "version mismatch".into());
+            if matches!(request, Request::Start { .. } | Request::StartAnyway { .. }) {
+                Err(RefusalCode::UnsupportedVersion.format(&msg))
+            } else {
+                Err(msg)
+            }
+        }
+        Some(c) if c.state == ChannelState::Up => Ok(Some(c.slot)),
+        _ => Ok(None),
+    }
 }
 pub(crate) fn dispatch(
     registry: &Mutex<Sessions>,
     home: &Path,
     owner: bool,
     token: &str,
+    alias: String,
+    request: Request,
+    stopping: &AtomicBool,
+) -> Response {
+    let caller = if owner {
+        None
+    } else {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        Some(sessions.agent_caller(token)?)
+    };
+    dispatch_resolved(
+        registry,
+        home,
+        caller,
+        (!owner).then_some(token),
+        alias,
+        request,
+        stopping,
+    )
+}
+fn dispatch_resolved(
+    registry: &Mutex<Sessions>,
+    home: &Path,
+    caller: Option<crate::grants::Caller>,
+    token: Option<&str>,
     alias: String,
     request: Request,
     stopping: &AtomicBool,
@@ -299,29 +364,24 @@ pub(crate) fn dispatch(
     ) {
         return Err("remote transport operation not permitted".into());
     }
+    // Load origin alias cap off-lock before acquiring Mutex<Sessions> (fail-closed on corrupt sidecar).
+    let alias_cap = if matches!(request, Request::Start { .. } | Request::StartAnyway { .. }) {
+        meta::load(home)?.for_alias(&alias).max_workers
+    } else {
+        None
+    };
     let (caller, forwarded, master, taken) = {
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        let caller = if owner {
-            None
-        } else {
-            Some(sessions.agent_caller(token)?)
-        };
         if sessions.remote.forgetting.contains(&alias) {
             return Err("machine is being forgotten".into());
         }
-        let delegated = sessions.remote_authorize(caller.as_ref(), &alias, &request)?;
+        let delegated = sessions.remote_authorize(caller.as_ref(), &alias, alias_cap, &request)?;
         // Every fallible step before an answer's item is taken (r2): an error must not hide a pending item.
         remember(home, &alias)?;
         // V2-12m-a: a mismatched machine gets no request; one that is up gets it over its master.
-        let master = match sessions.remote.channels.get(&alias) {
-            Some(c) if c.state == ChannelState::VersionMismatch => {
-                return Err(c.error.clone().unwrap_or_else(|| "version mismatch".into()));
-            }
-            Some(c) if c.state == ChannelState::Up => Some(c.slot),
-            _ => None,
-        };
+        let master = channel_master(&sessions, &alias, &request)?;
         // V2-12m-a: an answer leaves once: its item must be pending in the pushed rows and is taken out as it is sent.
         // A failed send puts it back; the relay pushes again only when the remote rows change. While the channel is not
         // up the answer still goes, over its own connection: the cached row may be stale, but the relay takes one answer
@@ -380,6 +440,25 @@ pub(crate) fn dispatch(
     } else {
         send_start(home, &alias, forwarded, master.as_deref())
     };
+    finish_dispatch(
+        registry,
+        caller.as_ref(),
+        token,
+        &alias,
+        &request,
+        taken,
+        sent,
+    )
+}
+fn finish_dispatch(
+    registry: &Mutex<Sessions>,
+    caller: Option<&crate::grants::Caller>,
+    token: Option<&str>,
+    alias: &str,
+    request: &Request,
+    taken: Option<crate::queue::Decision>,
+    sent: Response,
+) -> Response {
     // An earlier send was applied and only its reply got lost: done. The remote no longer holds the item: its row goes.
     let sent = match sent {
         Err(e) if taken.is_some() && e.contains(ALREADY_ANSWERED) => Ok(Reply::Ack),
@@ -392,12 +471,12 @@ pub(crate) fn dispatch(
         && sessions
             .remote
             .answered
-            .get_mut(&alias)
+            .get_mut(alias)
             .is_some_and(|ids| ids.remove(&item.id).is_some())
         && let Some(row) = sessions
             .remote
             .cache
-            .get_mut(&alias)
+            .get_mut(alias)
             .into_iter()
             .flatten()
             .find(|row| row.id == item.session_id)
@@ -405,12 +484,12 @@ pub(crate) fn dispatch(
     {
         row.pending.push(item);
     }
-    if let (Ok(_), Request::Answer { item, .. }) = (&sent, &request)
+    if let (Ok(_), Request::Answer { item, .. }) = (&sent, request)
         && let Ok(mut sessions) = registry.lock()
         && let Some(mark) = sessions
             .remote
             .answered
-            .get_mut(&alias)
+            .get_mut(alias)
             .and_then(|ids| ids.get_mut(item))
     {
         *mark = channel::Mark::Sent;
@@ -419,49 +498,55 @@ pub(crate) fn dispatch(
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
-    label(&mut reply, &alias);
+    label(&mut reply, alias);
     if matches!(reply, Reply::Started { .. }) || matches!(request, Request::Close { .. }) {
         sessions.changed(); // the window's machine rows, before the machine's next push
     }
     if let Reply::Started { session } = &reply {
-        let Some(row) = channel::clean(&alias, vec![session.clone()]).pop() else {
+        let Some(row) = channel::clean(alias, vec![session.clone()]).pop() else {
             return Err("invalid remote session id".into());
         };
         // A successful start precedes its first push; keep it visible through older empty pushes.
-        let cached = sessions.remote.cache.entry(alias.clone()).or_default();
+        let cached = sessions.remote.cache.entry(alias.to_string()).or_default();
         if !cached.iter().any(|r| r.id == row.id) {
             cached.push(row.clone());
             if row.state == SessionState::Running {
                 sessions
                     .remote
                     .unseen_starts
-                    .entry(alias.clone())
+                    .entry(alias.to_string())
                     .or_default()
                     .insert(row.id.clone(), row);
             }
         }
     }
-    if let Request::Close { id } = &request {
-        if let Some(unseen) = sessions.remote.unseen_starts.get_mut(&alias) {
+    if let Request::Close { id } = request {
+        if let Some(unseen) = sessions.remote.unseen_starts.get_mut(alias) {
             unseen.remove(id);
         }
-        if let Some(rows) = sessions.remote.cache.get_mut(&alias) {
+        if let Some(rows) = sessions.remote.cache.get_mut(alias) {
             rows.retain(|s| &s.id != id);
         }
     }
-    if let Some(caller) = &caller {
-        sessions.agent_caller(token)?;
+    if let Some(caller) = caller {
+        if let Some(token) = token {
+            sessions.agent_caller(token)?;
+        } else {
+            sessions.session_of(&caller.id)?;
+        }
         if let Reply::Started { session } = &reply {
-            sessions.remote_child(&alias, caller, session);
+            sessions.remote_child(alias, caller, session);
         }
     }
     Ok(reply)
 }
 pub(crate) fn forwarded(
     registry: &Mutex<Sessions>,
+    home: &Path,
     caller: Caller,
     request: Request,
     stopping: &AtomicBool,
+    admit_cap: Option<u32>,
 ) -> Response {
     if !store::valid_id(&caller.id) || !caller.project.is_absolute() {
         return Err("invalid remote caller".into());
@@ -508,31 +593,91 @@ pub(crate) fn forwarded(
         session,
         folder,
         env,
-        receipt: _, // ticket 573: receipts are kept by the core that is asked, not across machines
+        receipt,
     } = request
     {
-        // A session's start from another Mac is held as one from this Mac.
-        let who = crate::pressure::Who::Session;
-        crate::pressure::check_start(&session, who, false, "forwarded start")?;
-        let worktree = session.worktree;
-        let launch = sessions
-            .launch_as(Some(&caller), session, true)?
-            .with_folder(folder)
-            .with_env(env)?;
-        drop(sessions);
-        let mut launch = launch.prepare()?;
-        let (_sessions, session) = Sessions::past_busy_worktree(registry, |sessions| {
-            if stopping.load(Ordering::SeqCst) {
-                return Err("core is stopping".into());
-            }
-            sessions.start_granted(&caller, &launch, true)
-        })?; // v1a-22
-        launch.committed = true;
-        drop(_sessions); // the record takes the registry lock itself
-        crate::server::record_started_worktree(registry, worktree, &session);
-        return Ok(Reply::Started { session });
+        return forwarded_start(
+            registry, sessions, home, &caller, session, folder, env, receipt, stopping, admit_cap,
+        );
     }
     sessions.handle_remote_agent(&caller, request)
+}
+#[allow(clippy::too_many_arguments)]
+fn forwarded_start<'a>(
+    registry: &'a Mutex<Sessions>,
+    mut sessions: std::sync::MutexGuard<'a, Sessions>,
+    home: &Path,
+    caller: &grants::Caller,
+    session: StartSession,
+    folder: Option<PathBuf>,
+    env: BTreeMap<String, String>,
+    receipt: Option<String>,
+    stopping: &AtomicBool,
+    admit_cap: Option<u32>,
+) -> Response {
+    let mut claim = admission::ReceiptClaim::empty();
+    if let Some(ref r) = receipt {
+        let (s, hit) = admission::claim_or_wait_receipt(
+            registry,
+            sessions,
+            Some(caller.id.clone()),
+            r.clone(),
+            &mut claim,
+        )?;
+        sessions = s;
+        if let Some(reply) = hit {
+            return Ok(reply);
+        }
+    }
+    let who = crate::pressure::Who::Session;
+    crate::pressure::check_start(&session, who, false, "forwarded start")?;
+    let is_worker = admission::is_worker_start(&session, Some(caller), true);
+    drop(sessions);
+    let cap = if is_worker {
+        admission::effective_cap(home, admit_cap)?
+    } else {
+        None
+    };
+    let worktree = session.worktree;
+    let (launch, slot_token) = {
+        let mut sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let launch = sessions
+            .launch_as(Some(caller), session, true)?
+            .with_folder(folder)
+            .with_env(env)?;
+        let slot_token = if is_worker {
+            Some(sessions.reserve_worker_slot(cap)?)
+        } else {
+            None
+        };
+        (launch, slot_token)
+    };
+    let mut slot_guard = slot_token.map(|t| admission::SlotGuard::new(registry, t));
+    let mut launch = launch.prepare()?;
+    let (_sessions, mut session) = Sessions::past_busy_worktree(registry, |sessions| {
+        if stopping.load(Ordering::SeqCst) {
+            return Err("core is stopping".into());
+        }
+        if let Some(guard) = slot_guard.as_mut() {
+            guard.commit(sessions, cap)?;
+        }
+        let started = sessions.start_granted(caller, &launch, true)?;
+        sessions.mark_started_receipt(&started.id, receipt.clone(), is_worker);
+        Ok(started)
+    })?; // v1a-22
+    if let Some(ref r) = receipt {
+        session.start_receipt = Some(r.clone());
+    }
+    if is_worker {
+        session.remote_worker = true;
+    }
+    launch.committed = true;
+    claim.started(&session.id);
+    drop(_sessions);
+    crate::server::record_started_worktree(registry, worktree, &session);
+    Ok(Reply::Started { session })
 }
 pub(crate) fn status(
     registry: &Mutex<Sessions>,

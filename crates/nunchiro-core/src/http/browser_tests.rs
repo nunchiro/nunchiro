@@ -605,6 +605,7 @@ fn browser_role_allowlist_table() {
         "MachineMetaSet",
         "MachineList",
         "MachineStart",
+        "Admit",
         "Remote",
         "Forwarded",
         "WidgetRun",

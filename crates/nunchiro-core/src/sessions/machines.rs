@@ -85,16 +85,69 @@ impl Sessions {
             .cloned()
             .unwrap_or_default()
     }
-    /// SET-2: live delegated/staffed/teammate workers running locally on This Mac.
+    /// SET-2: live delegated/staffed/teammate/remote-started workers running locally on This Mac.
     pub(crate) fn local_active_workers(&self) -> u32 {
         self.entries
             .values()
-            .filter(|e| {
-                e.meta.machine.is_none()
-                    && e.agent_live()
-                    && (e.meta.parent.is_some() || e.meta.teammate.is_some())
-            })
+            .filter(|e| crate::machines::admission::is_worker_entry(&e.meta, e.agent_live()))
             .count() as u32
+    }
+    /// SET-2: reserve an atomic destination worker slot under `Mutex<Sessions>`.
+    pub(crate) fn reserve_worker_slot(&mut self, cap: Option<u32>) -> Result<u64, String> {
+        let active = self.local_active_workers() as usize;
+        self.worker_slots
+            .reserve(active, cap, std::time::Instant::now())
+    }
+    /// SET-2: re-check cap and consume reservation token atomically at commit time.
+    pub(crate) fn commit_worker_slot(
+        &mut self,
+        token: u64,
+        cap: Option<u32>,
+    ) -> Result<(), String> {
+        let active = self.local_active_workers() as usize;
+        self.worker_slots
+            .commit_check(token, active, cap, std::time::Instant::now())
+    }
+    /// SET-2: release an uncommitted reservation token.
+    pub(crate) fn release_worker_slot(&mut self, token: u64) {
+        self.worker_slots.release(token);
+    }
+    /// SET-2: durable receipt lookup across restarts via persisted `Session.start_receipt`.
+    pub(crate) fn find_session_by_receipt(
+        &self,
+        caller_id: Option<&str>,
+        receipt: &str,
+    ) -> Option<Session> {
+        self.entries
+            .values()
+            .find(|e| {
+                e.meta.machine.is_none()
+                    && e.meta.start_receipt.as_deref() == Some(receipt)
+                    && e.meta.parent.as_deref() == caller_id
+            })
+            .map(|e| e.meta.clone())
+    }
+    /// SET-2: persist receipt and remote-worker marker on a newly started session.
+    pub(crate) fn mark_started_receipt(
+        &mut self,
+        session_id: &str,
+        receipt: Option<String>,
+        remote_worker: bool,
+    ) {
+        if receipt.is_none() && !remote_worker {
+            return;
+        }
+        if let Some(entry) = self.entries.get_mut(session_id) {
+            if let Some(r) = receipt {
+                entry.meta.start_receipt = Some(r);
+            }
+            if remote_worker {
+                entry.meta.remote_worker = true;
+            }
+            if let Err(e) = self.save() {
+                eprintln!("start receipt metadata not saved yet: {e}");
+            }
+        }
     }
     /// SET-2: cached active worker count for a paired environment (`None` when not connected/cached).
     pub(crate) fn remote_active_workers(&self, alias: &str) -> Option<u32> {
@@ -113,7 +166,7 @@ impl Sessions {
                     .filter(|s| {
                         s.state == SessionState::Running
                             && s.kind != AgentKind::Shell
-                            && (s.parent.is_some() || s.teammate.is_some())
+                            && (s.parent.is_some() || s.teammate.is_some() || s.remote_worker)
                     })
                     .count() as u32
             })
@@ -451,35 +504,68 @@ impl Sessions {
             .into_iter()
             .collect()
     }
+    fn remote_authorize_owner(
+        &self,
+        access: crate::machines::MachineAccess,
+        alias_cap: Option<u32>,
+        request: &Request,
+    ) -> Result<Request, String> {
+        // The other Mac's core enforces this machine's access and cap on the owner's starts there.
+        match request {
+            Request::Start { session, .. } => {
+                crate::machines::admission::check_access_ceiling(access, session)?;
+                Ok(Request::Admit {
+                    cap: alias_cap,
+                    start: Box::new(Request::MachineStart {
+                        access,
+                        start: Box::new(request.clone()),
+                    }),
+                })
+            }
+            Request::StartAnyway { start } => {
+                if let Request::Start { session, .. } = &**start {
+                    crate::machines::admission::check_access_ceiling(access, session)?;
+                }
+                Ok(Request::Admit {
+                    cap: alias_cap,
+                    start: Box::new(Request::MachineStart {
+                        access,
+                        start: Box::new(request.clone()),
+                    }),
+                })
+            }
+            Request::MachineStart { .. } => Err("machine_start is made by this core".into()),
+            Request::Admit { .. } => Err("admit is made by this core".into()),
+            _ => Ok(request.clone()),
+        }
+    }
     // v1a-06
     pub(crate) fn remote_authorize(
         &mut self,
         caller: Option<&crate::grants::Caller>,
         alias: &str,
+        alias_cap: Option<u32>,
         request: &Request,
     ) -> Result<Request, String> {
         let access = self.machine_config(alias).access;
         let Some(caller) = caller else {
-            // The other Mac's core enforces this machine's access on the owner's starts there.
-            return match request {
-                Request::Start { .. } | Request::StartAnyway { .. } => Ok(Request::MachineStart {
-                    access,
-                    start: Box::new(request.clone()),
-                }),
-                Request::MachineStart { .. } => Err("machine_start is made by this core".into()),
-                _ => Ok(request.clone()),
-            };
+            return self.remote_authorize_owner(access, alias_cap, request);
         };
+        let is_start = matches!(request, Request::Start { .. });
         let project = if let Request::Start { session, .. } = request {
             let mapped = self
                 .settings
                 .machines
                 .get(alias)
                 .and_then(|m| m.projects.get(&caller.project))
-                .ok_or("remote project is not mapped for this caller")?;
+                .ok_or_else(|| {
+                    RefusalCode::ProjectNotAllowed
+                        .format("remote project is not mapped for this caller")
+                })?;
             if !mapped.is_absolute() || &session.project != mapped {
-                return Err("outside remote project mapping".into());
+                return Err(RefusalCode::ProjectNotAllowed.format("outside remote project mapping"));
             }
+            crate::machines::admission::check_access_ceiling(access, session)?;
             mapped.clone()
         } else if matches!(request, Request::List | Request::Snapshot) {
             self.settings
@@ -527,7 +613,7 @@ impl Sessions {
                 .project
                 .clone()
         };
-        Ok(Request::Forwarded {
+        let forwarded = Request::Forwarded {
             caller: crate::machines::Caller {
                 id: format!("{}-{}", self.remote_epoch, caller.id),
                 project,
@@ -541,7 +627,14 @@ impl Sessions {
                         .unwrap_or(false),
             },
             request: Box::new(request.clone()),
-        })
+        };
+        if is_start {
+            return Ok(Request::Admit {
+                cap: alias_cap,
+                start: Box::new(forwarded),
+            });
+        }
+        Ok(forwarded)
     }
     // v1a-06
     pub(crate) fn remote_child(

@@ -93,6 +93,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub granted_into: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff_receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
     /// Ticket 1004: what its seats' check-ins found; absent until the first one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -773,10 +775,11 @@ impl Ledger {
 
     /// What this place decided; the defaults until the user changes one.
     pub fn place(&self, place: &Path) -> Place {
-        self.read()
-            .ok()
-            .and_then(|s| s.places.get(place).cloned())
-            .unwrap_or_default()
+        self.try_place(place).unwrap_or_default()
+    }
+    /// Fail-closed place lookup (returns Err if ledger.json is unreadable/corrupt).
+    pub fn try_place(&self, place: &Path) -> Result<Place, String> {
+        Ok(self.read()?.places.get(place).cloned().unwrap_or_default())
     }
 
     /// The user's choice for a place: its way of working and/or what its seats may do without asking.
@@ -888,6 +891,7 @@ impl Ledger {
                 merge: None,
                 granted: vec![],
                 granted_into: vec![],
+                staff_receipt: None,
                 closed: None,
                 stall: None,
                 advance: Advance::default(),
@@ -1202,6 +1206,7 @@ impl Ledger {
                 family: known.map(|k| k.1),
                 kind: None,
             });
+            t.staff_receipt = None;
             t.updated = now;
             Ok((t.clone(), true))
         })

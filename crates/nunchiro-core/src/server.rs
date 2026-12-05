@@ -664,30 +664,133 @@ pub(crate) fn remote_from_owner(
     crate::machines::dispatch(sessions, home, true, token, machine, request, stopping)
 }
 
-/// The owner's wrapped starts: another Mac's `machine_start` (its access) and `agent start --anyway` (past a
-/// memory-pressure hold); never a session's.
-fn unwrap_start(
-    request: Request,
-    owner: bool,
-) -> Result<(Request, bool, Option<crate::machines::MachineAccess>), String> {
-    let (request, machine) = crate::machines::unwrap_machine_start(request, owner)?;
-    let (request, anyway) = crate::pressure::unwrap_anyway(request, owner)?;
-    Ok((request, anyway, machine))
-}
-
 /// A new seat's start over the socket, past its memory check: the owner's (`caller` none) or a session's, which is
 /// checked again by its token at the start. `machine`: another Mac's owner sent it under that machine's access.
+#[allow(clippy::too_many_arguments)]
+fn handle_start<'a>(
+    registry: &'a Mutex<Sessions>,
+    mut sessions: std::sync::MutexGuard<'a, Sessions>,
+    home: &Path,
+    req_token: &str,
+    caller: Option<&crate::grants::Caller>,
+    stopping: &AtomicBool,
+    flags: crate::machines::admission::StartFlags,
+    args: (
+        StartSession,
+        Option<std::path::PathBuf>,
+        std::collections::BTreeMap<String, String>,
+        Option<String>,
+    ),
+) -> Response {
+    let (session, folder, start_env, receipt) = args;
+    if !flags.from_admit
+        && flags.machine.is_none()
+        && !flags.explicit_local
+        && let Some(c) = caller
+        && crate::machines::admission::is_worker_start(&session, Some(c), false)
+    {
+        match crate::machines::admission::try_route_default_start(
+            registry,
+            sessions,
+            home,
+            req_token,
+            c,
+            stopping,
+            &session,
+            folder.as_ref(),
+            &start_env,
+            receipt.as_deref(),
+            flags.anyway,
+        ) {
+            crate::machines::admission::RouteOrLock::Continue(s) => sessions = s,
+            crate::machines::admission::RouteOrLock::Routed(resp) => return *resp,
+        }
+    }
+    sessions = crate::machines::admission::check_start_plugin(
+        registry,
+        sessions,
+        home,
+        caller,
+        &session,
+        flags.anyway,
+    )?;
+    if let Some(access) = flags.machine {
+        crate::machines::admission::check_access_ceiling(access, &session)?;
+    }
+    let mut claim = crate::machines::admission::ReceiptClaim::empty();
+    if let Some(ref r) = receipt {
+        let (s, hit) = crate::machines::admission::claim_or_wait_receipt(
+            registry,
+            sessions,
+            caller.map(|c| c.id.clone()),
+            r.clone(),
+            &mut claim,
+        )?;
+        sessions = s;
+        if let Some(reply) = hit {
+            return Ok(reply);
+        }
+    }
+    let who = if caller.is_none() {
+        crate::pressure::Who::Owner
+    } else {
+        crate::pressure::Who::Session
+    };
+    if let Err(held) = crate::pressure::check_start(&session, who, flags.anyway, "start") {
+        let Some(caller) = caller else {
+            return Err(held);
+        };
+        return Err(hold_session_start(
+            &mut sessions,
+            caller,
+            req_token,
+            session,
+            folder,
+            start_env,
+        ));
+    }
+    let held_slot = crate::machines::admission::reserve_start_slot(
+        registry,
+        sessions,
+        home,
+        &session,
+        caller,
+        flags.admit_cap,
+        receipt.clone(),
+        flags.from_admit,
+    )?;
+    let had_slot = held_slot.is_some();
+    let reply = start_seat(
+        registry,
+        stopping,
+        (caller, flags.machine, req_token),
+        &session,
+        folder,
+        start_env,
+        held_slot,
+    );
+    crate::machines::admission::finish_start_reply(
+        registry,
+        &mut claim,
+        had_slot,
+        receipt,
+        flags.from_admit,
+        &reply,
+    );
+    reply
+}
 fn start_seat(
     registry: &Mutex<Sessions>,
     stopping: &AtomicBool,
-    (caller, machine): (
+    (caller, machine, token): (
         Option<&crate::grants::Caller>,
         Option<crate::machines::MachineAccess>,
+        &str,
     ),
-    token: &str,
     session: &StartSession,
     folder: Option<std::path::PathBuf>,
     start_env: std::collections::BTreeMap<String, String>,
+    mut admission: Option<crate::machines::admission::HeldSlot<'_>>,
 ) -> Response {
     let mut launch = registry
         .lock()
@@ -713,14 +816,33 @@ fn start_seat(
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        if stopping.load(Ordering::SeqCst) {
+        let slot_ok = match admission.as_mut() {
+            Some(held) => held.guard.commit(&mut sessions, held.cap),
+            None => Ok(()),
+        };
+        let started = if stopping.load(Ordering::SeqCst) {
             Err("core is stopping".into())
+        } else if let Err(e) = slot_ok {
+            Err(e)
         } else if let Some(caller) = caller {
             sessions
                 .agent_caller(token)
                 .and_then(|_| sessions.start_granted(caller, &launch, false))
         } else {
             sessions.start(&launch)
+        };
+        match (started, admission.take()) {
+            (Ok(mut s), Some(held)) => {
+                sessions.mark_started_receipt(&s.id, held.receipt.clone(), held.remote_worker);
+                if let Some(r) = held.receipt {
+                    s.start_receipt = Some(r);
+                }
+                if held.remote_worker {
+                    s.remote_worker = true;
+                }
+                Ok(s)
+            }
+            (other, _) => other,
         }
     };
     // F15: off the lock, so a folder that does not answer holds this request only.
@@ -730,10 +852,8 @@ fn start_seat(
     if result.is_ok() {
         launch.committed = true;
     }
-    // V2-4b: an owner's ACP agent that cannot start leaves a failed row with its card (none for an entry not
-    // approved or changed: the window opens the setup sheet). A session caller's failure records nothing.
-    if let Err(e) = &result
-        && caller.is_none()
+    // v2-5b / ticket 573 slice 1: the owner's broken ACP adapter keeps its tab with a card, as missing agents do.
+    if let (Err(e), None) = (&result, caller)
         && session.kind == AgentKind::Acp
     {
         return registry
@@ -774,19 +894,24 @@ fn hold_session_start(
     let go: crate::pressure::Go = Box::new(move |registry, stopping, done| {
         use crate::pressure::Done;
         let result = match done {
-            Done::Released | Done::Anyway => start_seat(
-                registry,
-                stopping,
-                (Some(&caller), None),
-                &token,
-                &session,
-                folder,
-                start_env,
-            )
-            .and_then(|reply| match reply {
-                Reply::Started { session } => Ok(session.id),
-                _ => Err("the core started nothing".to_string()),
-            }),
+            Done::Released | Done::Anyway => {
+                crate::machines::admission::reserve_held_slot(registry, &session, &caller)
+                    .and_then(|admission| {
+                        start_seat(
+                            registry,
+                            stopping,
+                            (Some(&caller), None, &token),
+                            &session,
+                            folder,
+                            start_env,
+                            admission,
+                        )
+                    })
+                    .and_then(|reply| match reply {
+                        Reply::Started { session } => Ok(session.id),
+                        _ => Err("the core started nothing".to_string()),
+                    })
+            }
             Done::Cancelled | Done::Dropped => Err(String::new()),
         };
         let line = crate::pressure::session_line(&name, done, &result, why);
@@ -893,8 +1018,8 @@ fn connection(
         if !owner {
             presented = Some(env.token.clone());
         }
-        // `agent start --anyway`: the owner's start past a memory-pressure hold; never a session's.
-        let (request, anyway, machine) = unwrap_start(env.request, owner)?;
+        let (request, start_flags) =
+            crate::machines::admission::unwrap_start_envelope(sessions, home, env.request, owner)?;
         env.request = request;
         cadence::note_request(fast, &env.request);
         if let Request::WindowAuth = env.request {
@@ -986,7 +1111,14 @@ fn connection(
                 // Another machine's agent: this Mac's plugin checks hold for what it sends and starts here.
                 let mut request = request;
                 check_request(home, Asker::Agent, "", &mut request, true)?;
-                return crate::machines::forwarded(sessions, caller, *request, stopping);
+                return crate::machines::forwarded(
+                    sessions,
+                    home,
+                    caller,
+                    *request,
+                    stopping,
+                    start_flags.admit_cap,
+                );
             }
             _ => {}
         }
@@ -1476,84 +1608,16 @@ fn connection(
             receipt,
         } = env.request
         {
-            // A plugin's check before a new session, off the lock (a sandbox run of up to 5 s); the owner's
-            // `--anyway` passes it, as it passes a memory hold.
-            if !anyway {
-                let asker = match &caller {
-                    None => Asker::Owner,
-                    Some(c) if c.id.starts_with(crate::tokens::CALLER) => Asker::Token,
-                    Some(_) => Asker::Agent,
-                };
-                drop(sessions);
-                crate::plugins::check_start(home, asker, &session)?;
-                sessions = registry
-                    .lock()
-                    .map_err(|_| "session registry unavailable")?;
-            }
-            // Ticket 573 slice 2 (Orca): a receipt is the caller's own; a retry waits out a start still running with it.
-            let mut claim = Receipt(None);
-            if let Some(receipt) = receipt {
-                check_receipt(&receipt)?;
-                let key = (caller.as_ref().map(|c| c.id.clone()), receipt);
-                let until = std::time::Instant::now() + RECEIPT_WAIT;
-                loop {
-                    match receipt_claim(&key) {
-                        None => break,
-                        Some(Some(id)) => {
-                            return sessions.handle(Request::AgentGet { id }).map(|r| match r {
-                                Reply::Agent { session } => Reply::Started { session },
-                                r => r,
-                            });
-                        }
-                        Some(None) if std::time::Instant::now() < until => {
-                            drop(sessions);
-                            thread::sleep(Duration::from_millis(50));
-                            sessions = registry
-                                .lock()
-                                .map_err(|_| "session registry unavailable")?;
-                        }
-                        Some(None) => {
-                            return Err(
-                                "start_receipt_busy: a start with this receipt still runs".into()
-                            );
-                        }
-                    }
-                }
-                claim.0 = Some(key);
-            }
-            // A new agent seat waits while the Mac is low on memory; a plain terminal is no seat, and a saved
-            // conversation resumed is never held. A session's start waits and goes by itself (`pressure::wait`).
-            let who = match caller {
-                None => crate::pressure::Who::Owner,
-                Some(_) => crate::pressure::Who::Session,
-            };
-            if let Err(held) = crate::pressure::check_start(&session, who, anyway, "start") {
-                let Some(caller) = &caller else {
-                    return Err(held);
-                };
-                return Err(hold_session_start(
-                    &mut sessions,
-                    caller,
-                    &env.token,
-                    session,
-                    folder,
-                    start_env,
-                ));
-            }
-            drop(sessions);
-            let reply = start_seat(
+            return handle_start(
                 registry,
-                stopping,
-                (caller.as_ref(), machine),
+                sessions,
+                home,
                 &env.token,
-                &session,
-                folder,
-                start_env,
+                caller.as_ref(),
+                stopping,
+                start_flags,
+                (session, folder, start_env, receipt),
             );
-            if let Ok(Reply::Started { session }) = &reply {
-                claim.started(&session.id);
-            }
-            return reply;
         }
         if let Request::Layout { args } = env.request {
             drop(sessions);
@@ -1860,62 +1924,7 @@ fn inside_token(
         Err(e) => Err(refused(e.to_string())),
     }
 }
-/// Ticket 573 slice 2: how long a start retried with a receipt waits for the first start with it.
-const RECEIPT_WAIT: Duration = Duration::from_secs(60);
-/// Ticket 573: a receipt is 1-128 printable ASCII characters without spaces, so the store stays small.
-pub fn check_receipt(receipt: &str) -> Result<(), String> {
-    if (1..=128).contains(&receipt.len()) && receipt.bytes().all(|b| b.is_ascii_graphic()) {
-        Ok(())
-    } else {
-        Err(
-            "start_receipt_invalid: a receipt is 1-128 printable ASCII characters, no spaces"
-                .into(),
-        )
-    }
-}
-/// Start receipts kept, oldest dropped first.
-const RECEIPTS_MAX: usize = 1024;
-/// (the starting session's id, or `None` for the owner; the receipt)
-type ReceiptKey = (Option<String>, String);
-// shortcut: receipts live in this core's memory, so a retry after a core restart starts again; upgrade by storing the
-// receipt with the session record if retries across restarts are needed.
-static RECEIPTS: Mutex<std::collections::VecDeque<(ReceiptKey, Option<String>)>> =
-    Mutex::new(std::collections::VecDeque::new());
-/// `None`: the receipt is new and now claimed by this start. `Some(None)`: a start with it still runs.
-/// `Some(Some(id))`: it started session `id`.
-fn receipt_claim(key: &ReceiptKey) -> Option<Option<String>> {
-    let mut receipts = RECEIPTS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, id)) = receipts.iter().find(|(k, _)| k == key) {
-        return Some(id.clone());
-    }
-    if receipts.len() >= RECEIPTS_MAX {
-        // Never drop a claim still starting: its retry would start a second session.
-        if let Some(done) = receipts.iter().position(|(_, id)| id.is_some()) {
-            receipts.remove(done);
-        }
-    }
-    receipts.push_back((key.clone(), None));
-    None
-}
-/// A claimed receipt; dropped before `started`, it is released so a later retry starts again.
-struct Receipt(Option<ReceiptKey>);
-impl Receipt {
-    fn started(&mut self, id: &str) {
-        let Some(key) = self.0.take() else { return };
-        let mut receipts = RECEIPTS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(row) = receipts.iter_mut().find(|(k, _)| *k == key) {
-            row.1 = Some(id.into());
-        }
-    }
-}
-impl Drop for Receipt {
-    fn drop(&mut self) {
-        if let Some(key) = self.0.take() {
-            let mut receipts = RECEIPTS.lock().unwrap_or_else(|e| e.into_inner());
-            receipts.retain(|(k, _)| *k != key);
-        }
-    }
-}
+pub use crate::machines::admission::check_receipt;
 pub(crate) fn token_equal(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;

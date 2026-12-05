@@ -1,7 +1,25 @@
 // Window side of the loopback API (crates/nunchiro-core/src/http/mod.rs).
 // The token arrives at launch in window.__NUNCHIRO__ (Tauri page-load script, or the test harness)
 // and travels only in the WebSocket subprotocol header, never in a URL or a log line.
-export class CoreRefusal extends Error {}
+/** SET-2: the five typed remote/delegation refusal codes (`crates/nunchiro-core/src/api/refusal.rs`). */
+export type RefusalCode = 'offline' | 'unsupported_version' | 'project_not_allowed' | 'approval_required' | 'capacity_full';
+const REFUSAL_CODES: readonly RefusalCode[] = ['offline', 'unsupported_version', 'project_not_allowed', 'approval_required', 'capacity_full'];
+
+/** Parse an exact leading `<code>: ` refusal prefix; returns null for untyped errors. */
+export function parseRefusalCode(message: string): RefusalCode | null {
+  for (const code of REFUSAL_CODES) {
+    if (message.startsWith(`${code}: `)) return code;
+  }
+  return null;
+}
+
+export class CoreRefusal extends Error {
+  readonly code: RefusalCode | null;
+  constructor(message: string) {
+    super(message);
+    this.code = parseRefusalCode(message);
+  }
+}
 /** The core refuses a request past its in-flight cap (MAX_JOBS, http/mod.rs) while a burst (the window's connect, a
  *  settings page's reads) still runs: retry that refusal only, 3 tries over ~0.9 s. */
 export async function busyRetry<R>(send: () => Promise<R>): Promise<R> {

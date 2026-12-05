@@ -1431,11 +1431,16 @@ fn staff_reviewer(
         let reply = match r {
             // Whose failure a start's is: the agent's own, or one the writer's family would meet too.
             crate::api::Request::Start {
-                session, folder, ..
-            } => start_step(registry, task, lead, rev, session, folder).map_err(|(e, mine)| {
-                *agent_failed = mine;
-                e
-            }),
+                session,
+                folder,
+                receipt,
+                ..
+            } => start_step(registry, task, lead, rev, session, folder, receipt).map_err(
+                |(e, mine)| {
+                    *agent_failed = mine;
+                    e
+                },
+            ),
             r => in_core(registry, task, lead, rev, r),
         };
         if let Ok(crate::api::Reply::Started { session }) = &reply {
@@ -1478,8 +1483,11 @@ pub(crate) fn in_core(
     };
     match request {
         Request::Start {
-            session, folder, ..
-        } => start_step(registry, task, lead, rev, session, folder).map_err(|(e, _)| e),
+            session,
+            folder,
+            receipt,
+            ..
+        } => start_step(registry, task, lead, rev, session, folder, receipt).map_err(|(e, _)| e),
         // Ticket 1095: the Reviewer's prompt goes with the task's package and is kept as its brief.
         Request::Task {
             operation,
@@ -1515,7 +1523,10 @@ pub(crate) fn in_core(
 
 /// A start refusal any agent would meet: the hidden safety limit, one writer per task, a hold.
 fn not_the_agents(e: &str) -> bool {
-    crate::ledger::at_limit(e) || crate::ledger::writer_refusal(e) || e.starts_with("skipped")
+    crate::ledger::at_limit(e)
+        || crate::ledger::writer_refusal(e)
+        || e.starts_with("skipped")
+        || crate::api::RefusalCode::parse(e).is_some()
 }
 
 /// `in_core`'s start step. The error says whether it is the agent's own (its account, its program, its launch: `true`),
@@ -1528,6 +1539,7 @@ fn start_step(
     rev: &str,
     session: crate::api::StartSession,
     folder: Option<std::path::PathBuf>,
+    receipt: Option<String>,
 ) -> Result<crate::api::Reply, (String, bool)> {
     let lock = || {
         registry
@@ -1545,22 +1557,34 @@ fn start_step(
     let home = lock()?.home().to_path_buf();
     crate::plugins::check_start(&home, crate::plugins::Asker::Agent, &session)
         .map_err(|e| any(format!("skipped: {e}")))?;
-    let (caller, launch) = {
+    let cap = crate::machines::admission::effective_cap(&home, None).map_err(any)?;
+    let (caller, launch, token) = {
         let mut sessions = lock()?;
         recheck(&sessions, task, lead, &Step::Start).map_err(any)?;
+        if let Some(ref r) = receipt
+            && let Some(existing) = sessions.find_session_by_receipt(Some(lead), r)
+        {
+            return Ok(crate::api::Reply::Started { session: existing });
+        }
         let caller = crate::grants::Caller {
             id: lead.into(),
             project: sessions.session_of(lead).map_err(any)?.project,
         };
+        let token = sessions.reserve_worker_slot(cap).map_err(any)?;
         // Design first holds the start as "skipped": no try is used, and a pass after the approval starts it.
-        let launch = sessions
-            .launch_as(Some(&caller), session, false)
-            .map_err(|e| match e == crate::project_notes::DESIGN_HOLD {
-                true => any(format!("skipped: {e}")),
-                false => mine(e),
-            })?;
-        (caller, launch.with_folder(folder))
+        let launch = match sessions.launch_as(Some(&caller), session, false) {
+            Ok(l) => l,
+            Err(e) => {
+                sessions.release_worker_slot(token);
+                return Err(match e == crate::project_notes::DESIGN_HOLD {
+                    true => any(format!("skipped: {e}")),
+                    false => mine(e),
+                });
+            }
+        };
+        (caller, launch.with_folder(folder), token)
     };
+    let mut guard = crate::machines::admission::SlotGuard::new(registry, token);
     let mut launch = launch.prepare().map_err(mine)?;
     if crate::ledger::revision_of(task).as_deref() != Some(rev) {
         // Spelled as an `Err(".."` so the window's refusal ledger finds it (web/tests/core-reasons.ts).
@@ -1570,9 +1594,14 @@ fn start_step(
     }
     let mut sessions = lock()?;
     if sessions.stopped() {
+        guard.cancel(&mut sessions);
         return Err(any("core is stopping".into()));
     }
-    recheck(&sessions, task, lead, &Step::Start).map_err(any)?;
+    if let Err(e) = recheck(&sessions, task, lead, &Step::Start) {
+        guard.cancel(&mut sessions);
+        return Err(any(e));
+    }
+    guard.commit(&mut sessions, cap).map_err(any)?;
     // The core's own limits refuse a start whatever its agent (the safety limit, a spent day, a hold): not the agent's.
     let session = sessions
         .start_granted(&caller, &launch, false)
@@ -1580,6 +1609,9 @@ fn start_step(
             let mine = !not_the_agents(&e);
             (e, mine)
         })?;
+    if receipt.is_some() {
+        sessions.mark_started_receipt(&session.id, receipt, false);
+    }
     launch.committed = true;
     Ok(crate::api::Reply::Started { session })
 }

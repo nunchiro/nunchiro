@@ -1,7 +1,7 @@
 // Side-effect-free onboarding progress (PR 1A-3 D2): computes step completion without mounting OnboardingPage,
-// without writing ONBOARDING_MARKS, and without invoking checkOnOpen(). Completion is persisted once reached
-// (ONBOARDING_COMPLETE) and latched per Settings open so the rail row never jumps mid-session or regresses
-// when a provider is temporarily offline.
+// without writing ONBOARDING_MARKS, and without invoking any CLI-probing core requests (first_run, account_list,
+// account_check, acp_agents). Completion is persisted once reached (ONBOARDING_COMPLETE) and latched per Settings
+// open so the rail row never jumps mid-session or regresses when a provider is temporarily offline.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Account, AccountAgent, AcpRow } from '../../api';
 import { registeredPage, type PageContext } from '../../features/registry';
@@ -10,8 +10,8 @@ import { DEFAULT_BINDINGS, merge } from '../../keys';
 import { leadOf, useTeam } from '../../lead/lead';
 import { readPermission, type Permission } from '../../queue/notify';
 import type { Settings } from '../../settings';
-import type { Session } from '../../types';
-import { useOwnChecks, withOwnChecks } from '../accounts/ownCheck';
+import { agentState, type Session } from '../../types';
+import { useOwnChecks } from '../accounts/ownCheck';
 import { shownSigned } from '../accounts/sections';
 import { defineSetting, useFeatureSetting } from '../useFeatureSetting';
 import { ONBOARDING_MARKS, startedSession, type Mark } from './state';
@@ -23,15 +23,28 @@ export type Step = { id: StepId; page?: string; done: boolean; skipped?: boolean
 /** Persisted once every onboarding step is done; prevents an offline provider from un-latching completed onboarding. */
 export const ONBOARDING_COMPLETE = defineSetting<boolean>('onboarding.complete', false, (v) => (typeof v === 'boolean' ? v : undefined));
 
+/** Persisted once Onboarding or Providers observes a signed-in CLI or approved ACP agent, so the rail hook
+ *  reflects provider readiness without running any CLI-probing requests (`first_run`, `account_list`, `acp_agents`). */
+export const ONBOARDING_PROVIDER_READY = defineSetting<boolean>('onboarding.provider_ready', false, (v) => (typeof v === 'boolean' ? v : undefined));
+
+/** Called by OnboardingPage and AccountsPage (which already read provider state) to record when a provider is ready. */
+export function useMarkProviderReady(ready: boolean) {
+  const [stored, setStored] = useFeatureSetting(ONBOARDING_PROVIDER_READY);
+  useEffect(() => {
+    if (ready && !stored) setStored(true);
+  }, [ready, stored, setStored]);
+}
+
 export interface OnboardingStepInput {
   marks: Mark[];
   settings: Settings;
   hasProject: boolean;
   projects: string[];
   sessions: Session[];
-  found: Found[];
-  acp: AcpRow[];
-  accounts: Account[];
+  found?: Found[];
+  acp?: AcpRow[];
+  accounts?: Account[];
+  providerReady?: boolean;
   notify: Permission;
   hasAssistant: boolean;
   hasPermissionsPage?: boolean;
@@ -44,15 +57,16 @@ export function computeOnboardingSteps({
   hasProject,
   projects,
   sessions,
-  found,
-  acp,
-  accounts,
+  found = [],
+  acp = [],
+  accounts = [],
+  providerReady = false,
   notify,
   hasAssistant,
   hasPermissionsPage = !!registeredPage('permissions'),
 }: OnboardingStepInput): Step[] {
   const signedIn = (agent: AccountAgent) => accounts.some((a) => a.agent === agent && shownSigned(sessions, a) === 'yes');
-  const providerDone = found.some((f) => f.found && signedIn(f.agent)) || acp.some((r) => r.state === 'approved');
+  const providerDone = providerReady || found.some((f) => f.found && signedIn(f.agent)) || acp.some((r) => r.state === 'approved');
   const skipped = !hasProject && marks.includes('project_skipped');
   const started = startedSession(sessions, projects);
   const prefix = merge(settings.bindings).prefix ?? [];
@@ -78,8 +92,8 @@ export interface OnboardingProgress {
   placementDone: boolean;
 }
 
-/** Side-effect-free onboarding progress hook for the Settings rail. Reads current state without triggering
- *  provider CLI probes (checkOnOpen) or writing ONBOARDING_MARKS. */
+/** Side-effect-free onboarding progress hook for the Settings rail. Reads only cached/in-memory state and
+ *  read-only notification permission without running provider CLI probes or writing ONBOARDING_MARKS. */
 export function useOnboardingProgress({
   core,
   settings,
@@ -95,44 +109,39 @@ export function useOnboardingProgress({
 }): OnboardingProgress {
   const [marks] = useFeatureSetting(ONBOARDING_MARKS);
   const [storedComplete, setStoredComplete] = useFeatureSetting(ONBOARDING_COMPLETE);
+  const [storedProviderReady] = useFeatureSetting(ONBOARDING_PROVIDER_READY);
   const checks = useOwnChecks();
   const team = useTeam(core, true);
-  const [found, setFound] = useState<Found[]>([]);
-  const [acp, setAcp] = useState<AcpRow[]>([]);
-  const [listed, setListed] = useState<Account[]>([]);
   const [notify, setNotify] = useState<Permission>('unknown');
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    const read = () => {
-      void Promise.all([
-        core.firstRun().then((r) => r.agents, () => [] as Found[]),
-        core.acpAgents().then((r) => r.acp.filter((x) => x.acp && x.found_path && x.source !== 'service'), () => [] as AcpRow[]),
-        core.accounts().then((r) => r.accounts, () => [] as Account[]),
-        readPermission().catch(() => 'unknown' as Permission),
-      ]).then(([cli, acpRows, accts, perm]) => {
+    void readPermission()
+      .catch(() => 'unknown' as Permission)
+      .then((perm) => {
         if (cancelled) return;
-        setFound(cli);
-        setAcp(acpRows);
-        setListed(accts);
         setNotify(perm);
         setReady(true);
       });
-    };
-    read();
-    window.addEventListener('focus', read);
     return () => {
       cancelled = true;
-      window.removeEventListener('focus', read);
     };
-  }, [core]);
+  }, []);
 
-  const accounts = useMemo(() => withOwnChecks(listed, checks), [listed, checks]);
+  const providerReady =
+    storedProviderReady ||
+    Object.values(checks).some((c) => !!c?.done && c.account?.signed_in === 'yes') ||
+    sessions.some(
+      (s) =>
+        (s.kind === 'claude' || s.kind === 'codex') &&
+        agentState(s) === 'running' &&
+        ((s as Session & { completion_seq?: number }).completion_seq ?? 0) > 0,
+    );
   const hasAssistant = !!leadOf(team, '');
   const steps = useMemo(
-    () => computeOnboardingSteps({ marks, settings, hasProject, projects, sessions, found, acp, accounts, notify, hasAssistant }),
-    [marks, settings, hasProject, projects, sessions, found, acp, accounts, notify, hasAssistant],
+    () => computeOnboardingSteps({ marks, settings, hasProject, projects, sessions, providerReady, notify, hasAssistant }),
+    [marks, settings, hasProject, projects, sessions, providerReady, notify, hasAssistant],
   );
   const all = steps.length;
   const done = steps.filter((s) => s.done).length;

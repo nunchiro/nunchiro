@@ -325,7 +325,7 @@ export function NewSessionsCard({
         setting="newDefaultAgent"
         label={t('agents.new.agent')}
         desc={agentDesc}
-        chip={scopeProject ? <span className="ssrc" data-source="all">{t('shell.scope.all')}</span> : undefined}
+        chip={scopeProject && cli ? <span className="ssrc" data-source="all">{t('shell.scope.all')}</span> : undefined}
         reset={<Reset t={t} label={t('agents.new.agent')} show={agent !== ''} run={() => setAgent('')} />}
         control={
           <Select label={t('agents.new.agent')} value={agent} onChange={setAgent}>

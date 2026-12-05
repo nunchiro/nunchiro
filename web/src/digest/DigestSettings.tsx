@@ -75,8 +75,8 @@ export function DigestSettings({
           label={t(`digest.set.g.${g}`)}
           desc={t(`digest.set.g.${g}Note`)}
           reset={
-            !readFailed ? (
-              <Reset t={t} label={t(`digest.set.g.${g}`)} show={d?.modes[g] === 'card'} run={() => run(setMode(core, g, 'digest'))} />
+            d ? (
+              <Reset t={t} label={t(`digest.set.g.${g}`)} show={d.modes[g] === 'card'} run={() => run(setMode(core, g, 'digest'))} />
             ) : undefined
           }
           control={
@@ -85,7 +85,7 @@ export function DigestSettings({
               setting={`digest.${g}`}
               value={d ? (d.modes[g] ?? 'digest') : null}
               label={t(`digest.set.g.${g}`)}
-              disabled={readFailed}
+              disabled={!d}
               onChange={(v) => run(setMode(core, g, v))}
               options={[
                 ['card', t('digest.set.card')],
@@ -100,8 +100,8 @@ export function DigestSettings({
         label={t('digest.set.shows')}
         desc={t('digest.set.showsNote')}
         reset={
-          !readFailed ? (
-            <Reset t={t} label={t('digest.set.shows')} show={!!d && d.shows !== 'first'} run={() => run(setShows(core, 'first'))} />
+          d ? (
+            <Reset t={t} label={t('digest.set.shows')} show={d.shows !== 'first'} run={() => run(setShows(core, 'first'))} />
           ) : undefined
         }
         why={failed && <p className="place-err" role="status">{t('digest.set.failed')}</p>}
@@ -111,7 +111,7 @@ export function DigestSettings({
             setting="digest.shows"
             value={d?.shows ?? null}
             label={t('digest.set.shows')}
-            disabled={readFailed}
+            disabled={!d}
             onChange={(v) => run(setShows(core, v))}
             options={SHOWS.map((s) => [s, t(`digest.set.${s}`)])}
           />

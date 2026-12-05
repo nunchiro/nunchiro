@@ -35,7 +35,7 @@ import { PageSummary } from '../shell/PageActions';
 import { WorktreeRoot } from '../git/GitPage';
 import { useCoreFeature, useFeatureSetting } from '../useFeatureSetting';
 import { KeysStep } from './KeysStep';
-import { computeOnboardingSteps, type Found, type Step, type StepId } from './progress';
+import { computeOnboardingSteps, useMarkProviderReady, type Found, type Step, type StepId } from './progress';
 import { folderRows, startedSession, DEFAULT_AGENT, INSTALL, ONBOARDING_MARKS, type FolderRow, type Mark as Done } from './state';
 import '../accounts/accounts.css';
 import './onboarding.css';
@@ -190,6 +190,7 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
     notify,
     hasAssistant: !!assistant,
   });
+  useMarkProviderReady(steps.some((s) => s.id === 'providers' && s.done));
   const shown = steps.find((s) => s.id === picked) ?? steps.find((s) => !s.done) ?? steps[0];
   // The keys and skills steps are done once their panel was shown; the panel stays chosen, so the mark does not move the page to step 1.
   useEffect(() => {

@@ -23,9 +23,10 @@ import { copyText } from '../../terminal/clipboard';
 import { ACCOUNTS_CHANGED, isAccountTab } from '../../tree';
 import type { Session } from '../../types';
 import type { WithLog } from '../../picker/Picker';
+import { useMarkProviderReady } from '../onboarding/progress';
 import { DEFAULT_AGENT } from '../onboarding/state';
 import { PINNED_ACP } from './providers';
-import { blockers, quoted, runningOn, usageAsk, type AgentPermissions } from './sections';
+import { blockers, quoted, runningOn, shownSigned, usageAsk, type AgentPermissions } from './sections';
 import { renameAccount } from './rename';
 import { AGENTS_OFF, legacyChoice, NEW_DEFAULTS, type AgentCli } from '../agents/newDefaults';
 import { useFeatureSetting } from '../useFeatureSetting';
@@ -323,6 +324,10 @@ export function AccountsPage({
   const checking = (agent: AccountAgent) => !!checks[agent]?.running || (opening && !checks[agent]?.done);
   const checked = (agent: AccountAgent) => !!checks[agent]?.done;
   const drawn = accounts && withOwnChecks(accounts, checks);
+  useMarkProviderReady(
+    (!!terminal && !!drawn && terminal.some((f) => f.found && drawn.some((a) => a.agent === f.agent && shownSigned(sessions, a) === 'yes'))) ||
+      rows.some((r) => r.acp && r.found_path && r.source !== 'service' && r.state === 'approved'),
+  );
   const [checkError, setCheckError] = useState<Partial<Record<AccountAgent, string>>>({});
   const check = async (agent: AccountAgent) => {
     setError('');

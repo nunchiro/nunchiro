@@ -2,7 +2,7 @@
 import type { Page } from '@playwright/test';
 import { KEY, STORE_VERSION } from '../src/settings';
 import { expect, openWindow, stripOnTop, test } from './fixtures';
-import { openSettings } from './settings-modal';
+import { closeSettings, openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
 test.beforeEach(({ core }) => stripOnTop(core));
@@ -40,7 +40,7 @@ test('T-11 scope_bar_visibility_persistence_and_plain_mac_text: shown on Provide
   // Picking a project updates aria-live status, persists across Team and Projects, and survives reload.
   await pickScope(app, 'alpha');
   await expect(scopeTrigger(app)).toContainText('alpha');
-  await expect(scopeBar(app).getByRole('status')).toContainText('Scope: alpha');
+  await expect(scopeBar(app).getByRole('status')).toContainText('Showing settings for alpha on this Mac.');
 
   await goPage(app, 'team');
   await expect(scopeBar(app)).toBeVisible();
@@ -121,9 +121,23 @@ test('T-11 scope_bar_removed_project_fallback: stored scope for a removed projec
   await expect(scopeTrigger(app)).toContainText('All projects');
 });
 
-test('D2 onboarding_rail_side_effect_free: opening Settings on General renders progress pill without mutating onboarding marks, and complete latch moves it under System', async ({ app, core }) => {
+test('D2 onboarding_rail_side_effect_free: opening Settings on General sends no CLI probes or mark writes, and complete latch moves it under System', async ({ app, core }) => {
   core.shell(core.project('alpha'), 'a1');
-  await openWindow(app);
+  const sentOps: string[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (typeof msg?.request?.op === 'string') sentOps.push(msg.request.op);
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+
+  await openWindow(app, {}, core);
+  // Wait for main-window startup requests (e.g., UsageBlock/AccountSwitch) to settle, then record only what opening Settings sends.
+  await app.waitForTimeout(150);
+  sentOps.length = 0;
   await openSettings(app);
 
   // Incomplete onboarding sits in General group with numeric pill and full accessible name.
@@ -131,6 +145,12 @@ test('D2 onboarding_rail_side_effect_free: opening Settings on General renders p
   await expect(generalBtn).toBeVisible();
   await expect(generalBtn.locator('.spill')).toHaveText(/^\d+\/\d+$/);
   await expect(generalBtn).toHaveAttribute('aria-label', /Onboarding, \d+ of \d+ steps done/);
+
+  // Focus events while Settings is open on General must also issue zero CLI-probing requests.
+  await app.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await app.waitForTimeout(150);
+  const probes = sentOps.filter((op) => ['first_run', 'account_list', 'account_check', 'acp_agents'].includes(op));
+  expect(probes).toEqual([]);
 
   // Opening General/Keys/Extensions must NOT have written onboarding.marks as a side effect of computing rail progress.
   const marks = await app.evaluate((key) => {
@@ -145,13 +165,84 @@ test('D2 onboarding_rail_side_effect_free: opening Settings on General renders p
     localStorage.setItem(key, JSON.stringify({ ...raw, features: { ...raw.features, 'onboarding.complete': true } }));
   }, KEY);
   await app.reload();
-  await openWindow(app);
+  await openWindow(app, {}, core);
   await openSettings(app);
   const sysGroup = app.locator('.settings nav .sgrp', { has: app.locator('h3', { hasText: 'System' }) });
   const sysBtn = sysGroup.locator('button[data-page="onboarding"]');
   await expect(sysBtn).toBeVisible();
   await expect(sysBtn.locator('.spill')).toHaveCount(0);
   await expect(app.locator('.settings nav .sgrp').first().locator('button[data-page="onboarding"]')).toHaveCount(0);
+});
+
+test('T-8 onboarding_latch_mid_session_and_offline_provider: completing the last step while open leaves the row in General until reopen, and an offline provider never un-latches completion', async ({ app, core }) => {
+  core.shell(core.project('alpha'), 'a1');
+  await app.addInitScript(
+    ([key, version]) => {
+      Object.defineProperty(window, 'Notification', {
+        configurable: true,
+        value: { permission: 'granted', requestPermission: async () => 'granted' },
+      });
+      if (!sessionStorage.getItem('seeded_t8')) {
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            version,
+            features: {
+              'onboarding.marks': ['keys', 'skills', 'permissions', 'assistant_skipped', 'session'],
+              'onboarding.provider_ready': true,
+            },
+          }),
+        );
+        sessionStorage.setItem('seeded_t8', '1');
+      }
+    },
+    [KEY, STORE_VERSION] as const,
+  );
+
+  await openWindow(app);
+  await openSettings(app);
+
+  // One step ('look') left: Onboarding starts in General with pill 7/8.
+  const generalGroup = app.locator('.settings nav .sgrp').first();
+  const sysGroup = app.locator('.settings nav .sgrp', { has: app.locator('h3', { hasText: 'System' }) });
+  const generalBtn = generalGroup.locator('button[data-page="onboarding"]');
+  await expect(generalBtn).toBeVisible();
+  await expect(generalBtn.locator('.spill')).toHaveText('7/8');
+
+  // Complete the final step ('look') while Settings remains open by picking a fixed theme mode on Appearance.
+  await goPage(app, 'appearance');
+  await app.locator('.settings input[name="theme-mode"][value="fixed"]').check({ force: true });
+
+  // Mid-session latch: Onboarding stays in General (never jumps while open) and records completion.
+  await expect(generalBtn).toBeVisible();
+  await expect(generalBtn.locator('.spill')).toHaveText('8/8');
+  await expect(sysGroup.locator('button[data-page="onboarding"]')).toHaveCount(0);
+  await expect
+    .poll(() =>
+      app.evaluate((key) => {
+        const raw = JSON.parse(localStorage.getItem(key) ?? '{}');
+        return raw.features?.['onboarding.complete'] === true;
+      }, KEY),
+    )
+    .toBe(true);
+
+  // Closing and reopening Settings moves Onboarding under System with no pill.
+  await closeSettings(app);
+  await openSettings(app);
+  await expect(sysGroup.locator('button[data-page="onboarding"]')).toBeVisible();
+  await expect(sysGroup.locator('button[data-page="onboarding"] .spill')).toHaveCount(0);
+  await expect(generalGroup.locator('button[data-page="onboarding"]')).toHaveCount(0);
+
+  // Provider later offline / unready must NOT un-latch completed onboarding on next open.
+  await closeSettings(app);
+  await app.evaluate((key) => {
+    const raw = JSON.parse(localStorage.getItem(key) ?? '{}');
+    localStorage.setItem(key, JSON.stringify({ ...raw, features: { ...raw.features, 'onboarding.provider_ready': false } }));
+  }, KEY);
+  await openSettings(app);
+  await expect(sysGroup.locator('button[data-page="onboarding"]')).toBeVisible();
+  await expect(sysGroup.locator('button[data-page="onboarding"] .spill')).toHaveCount(0);
+  await expect(generalGroup.locator('button[data-page="onboarding"]')).toHaveCount(0);
 });
 
 test('D3 reporting_on_team_disclosures_lead_off_and_read_error: Reporting card lives on Team with collapsed disclosures, collapses on solo lead, and offers Retry on read error', async ({ app, core }) => {

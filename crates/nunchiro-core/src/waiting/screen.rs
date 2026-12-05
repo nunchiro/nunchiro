@@ -933,9 +933,13 @@ pub fn cut_off(text: &str) -> bool {
         .contains(CUT_OFF)
 }
 
+/// Claude's unnumbered "No" option rows in start questions: folder trust ("No, exit") and Claude 2.1.337's `--add-dir`
+/// question ("No, start without it").
+const START_NO: [&str; 2] = ["No, exit", "No, start without it"];
 /// The unnumbered rows of the start questions: Claude's (`start_rows`), and Codex's trust list without numbers.
-const START_LABELS: [&str; 5] = [
+const START_LABELS: [&str; 6] = [
     "No, exit",
+    "No, start without it",
     crate::queue::TRUST_YES,
     "Yes, add it",
     "Trust and continue",
@@ -990,7 +994,7 @@ fn start_rows(text: &str) -> bool {
                 .trim_end()
         })
         .collect();
-    rows.contains(&"No, exit")
+    rows.iter().any(|r| START_NO.contains(r))
         && rows
             .iter()
             .any(|r| *r == "Yes, I trust this folder" || *r == "Yes, add it")
@@ -1066,23 +1070,25 @@ enum Row {
 /// w25-s: a start question's "No, exit" row is still on the screen, read across rows a narrow window split: the question
 /// waits even where the core cannot read it.
 pub fn start_question_left(text: &str) -> bool {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .contains("No, exit")
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    START_NO.iter().any(|no| flat.contains(no))
 }
 
 /// The row the cursor is on in a "No, exit" / `yes` start question: `false` on No, `true` on Yes. The last such rows:
 /// an answered question above (the trust question's own "No, exit") can still be on the screen (look 11-17 v4 N1).
 fn cursor_on_yes(text: &str, yes: &str) -> Option<bool> {
-    let row = |label: &str| {
-        text.lines()
-            .rev()
-            .map(str::trim)
-            .find(|l| l.ends_with(label))
-    };
+    let last_no = text
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| START_NO.iter().any(|no| l.ends_with(no)))?;
+    let last_yes = text
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| l.ends_with(yes))?;
     let cursor = |l: &str| l.starts_with('\u{276f}');
-    match (cursor(row("No, exit")?), cursor(row(yes)?)) {
+    match (cursor(last_no), cursor(last_yes)) {
         (true, false) => Some(false),
         (false, true) => Some(true),
         _ => None,
@@ -1108,7 +1114,7 @@ pub fn add_dir_folder(text: &str) -> Option<String> {
 pub fn past_start(text: &str) -> bool {
     // w10 item 3: the input box's own row, from the first column and no numbered choice (as `delivery::composer_mark`);
     // Claude's other start dialogs (theme, login method, an API key, MCP server approval) draw `❯ 1. …` rows.
-    !text.contains("No, exit")
+    !START_NO.iter().any(|no| text.contains(no))
         && text
             .lines()
             .any(|l| l.starts_with('\u{276f}') && choice_row(l).is_none())
@@ -1198,6 +1204,42 @@ mod tests {
             ),
             Some(true)
         );
+    }
+
+    /// Claude Code 2.1.337 renamed the `--add-dir` No option from "No, exit" to "No, start without it" (with footer
+    /// "Enter to confirm · Esc to exit"). Both standalone and below an answered workspace-trust prompt ("No, exit"),
+    /// `add_dir_question`, `live_start`, `start_rows`, `start_question_left`, and `past_start` must recognize it.
+    #[test]
+    fn claude_2_1_337_add_dir_no_start_without_it() {
+        let folder = std::path::Path::new(
+            "/private/tmp/diag-w-jjp3lmbo/artifacts/846e69d8-fce5-4643-827a-fc8456132193",
+        );
+        let standalone = format!(
+            " Adding a new directory:\n\n {}\n\n This session hasn't worked here before. Is this a directory you created or one you trust?\n\n Security guide\n\n \u{276f} No, start without it\n   Yes, add it\n\n Enter to confirm \u{b7} Esc to exit\n",
+            folder.display()
+        );
+        assert_eq!(add_dir_question(&standalone, folder), Some(false));
+        assert!(live_start(&standalone));
+        assert!(start_rows(&standalone));
+        assert!(start_question_left(&standalone));
+        assert!(!past_start(&standalone));
+
+        let on_yes = standalone.replace(
+            "\u{276f} No, start without it\n   Yes, add it",
+            "  No, start without it\n \u{276f} Yes, add it",
+        );
+        assert_eq!(add_dir_question(&on_yes, folder), Some(true));
+        assert!(live_start(&on_yes));
+
+        let below_trust = format!(
+            " Accessing workspace:\n\n /tmp/orchard\n\n Quick safety check: Is this a project you created or one you trust?\n\n   No, exit\n \u{276f} Yes, I trust this folder\n\n{standalone}"
+        );
+        assert_eq!(add_dir_question(&below_trust, folder), Some(false));
+        let below_trust_yes = below_trust.replace(
+            "\u{276f} No, start without it\n   Yes, add it",
+            "  No, start without it\n \u{276f} Yes, add it",
+        );
+        assert_eq!(add_dir_question(&below_trust_yes, folder), Some(true));
     }
 
     /// Look 11-17 v5 item 6: the folder's path cut at any column (40, 60, 80; inside a word, as "ns-c" / "lick-…"),

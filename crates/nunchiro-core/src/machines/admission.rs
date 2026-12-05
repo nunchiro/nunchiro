@@ -43,7 +43,6 @@ impl SlotTable {
         &mut self,
         active: usize,
         cap: Option<u32>,
-        _receipt_key: Option<ReceiptKey>,
         now: Instant,
     ) -> Result<u64, String> {
         let reserved = self.live_count(now);
@@ -228,6 +227,8 @@ pub(crate) fn check_access_ceiling(
     let mut asks_bypass = false;
     let mut prev_approval_flag = false;
     let mut prev_perm_flag = false;
+    let mut prev_sandbox_flag = false;
+    let mut prev_config_flag = false;
     for a in &start.args {
         if a == "--dangerously-skip-permissions"
             || a == "--dangerously-bypass-approvals-and-sandbox"
@@ -235,14 +236,24 @@ pub(crate) fn check_access_ceiling(
             || a == "--permission-mode=bypassPermissions"
             || a == "--ask-for-approval=never"
             || a == "-a=never"
+            || a == "-anever"
+            || a == "--sandbox=danger-full-access"
+            || a == "-s=danger-full-access"
+            || a == "-sdanger-full-access"
+            || a == "-c=approval_policy=never"
+            || a == "-capproval_policy=never"
             || (prev_perm_flag && a == "bypassPermissions")
             || (prev_approval_flag && a == "never")
+            || (prev_sandbox_flag && a == "danger-full-access")
+            || (prev_config_flag && a == "approval_policy=never")
         {
             asks_bypass = true;
             break;
         }
         prev_approval_flag = a == "-a" || a == "--ask-for-approval";
         prev_perm_flag = a == "--permission-mode";
+        prev_sandbox_flag = a == "-s" || a == "--sandbox";
+        prev_config_flag = a == "-c" || a == "--config";
     }
     if asks_bypass {
         return Err(RefusalCode::ApprovalRequired
@@ -285,13 +296,17 @@ pub(crate) fn unwrap_explicit_local(
 /// SET-2 Rule 2 & 4: Resolve `Place.default_machine` for a local worker start with no explicit machine target.
 /// Returns `Ok(None)` to stay local, `Ok(Some((alias, rewritten_request)))` to route remotely, or a typed
 /// refusal (`offline:` / `project_not_allowed:`) with zero silent local fallback.
-pub(crate) fn project_default_machine(home: &Path, project: &Path) -> Option<String> {
+pub(crate) fn project_default_machine(
+    home: &Path,
+    project: &Path,
+) -> Result<Option<String>, String> {
     let canonical = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
-    crate::ledger::Ledger::open(home)
-        .place(&canonical)
-        .default_machine
+    Ok(crate::ledger::Ledger::open(home)
+        .try_place(&canonical)?
+        .default_machine)
 }
 
+#[cfg(test)]
 pub(crate) fn default_remote_start(
     sessions: &Sessions,
     home: &Path,
@@ -301,8 +316,12 @@ pub(crate) fn default_remote_start(
     receipt: Option<&str>,
     anyway: bool,
 ) -> Result<Option<(String, Request)>, String> {
+    // An explicit local worktree folder lives on This Mac; never drop it to open a blank remote worktree.
+    if folder.is_some() {
+        return Ok(None);
+    }
     // Check Place.default_machine FIRST so a corrupt machines.json never blocks projects with no default machine.
-    let Some(alias) = project_default_machine(home, &session.project) else {
+    let Some(alias) = project_default_machine(home, &session.project)? else {
         return Ok(None);
     };
     let aliases = sessions.remote_aliases(crate::machines::known(home)?);
@@ -416,13 +435,21 @@ pub(crate) fn try_route_default_start<'a>(
     anyway: bool,
 ) -> RouteOrLock<'a> {
     let routed_err = |e: String| RouteOrLock::Routed(Box::new(Err(e)));
+    // An explicit local worktree folder lives on This Mac; never drop it to open a blank remote worktree.
+    if folder.is_some() {
+        return RouteOrLock::Continue(sessions);
+    }
     // Release Mutex<Sessions> before reading ledger/machines.json from disk.
     drop(sessions);
-    let Some(alias) = project_default_machine(home, &session.project) else {
-        return match registry.lock() {
-            Ok(s) => RouteOrLock::Continue(s),
-            Err(_) => routed_err("session registry unavailable".into()),
-        };
+    let alias = match project_default_machine(home, &session.project) {
+        Ok(Some(a)) => a,
+        Ok(None) => {
+            return match registry.lock() {
+                Ok(s) => RouteOrLock::Continue(s),
+                Err(_) => routed_err("session registry unavailable".into()),
+            };
+        }
+        Err(e) => return routed_err(e),
     };
     let known = match crate::machines::known(home) {
         Ok(k) => k,
@@ -508,13 +535,10 @@ pub(crate) fn reserve_start_slot<'a>(
         return Ok(None);
     }
     let cap = effective_cap(home, admit_cap)?;
-    let rkey = receipt
-        .as_ref()
-        .map(|r| (caller.map(|c| c.id.clone()), r.clone()));
     let token = registry
         .lock()
         .map_err(|_| "session registry unavailable")?
-        .reserve_worker_slot(cap, rkey)?;
+        .reserve_worker_slot(cap)?;
     Ok(Some(HeldSlot {
         guard: SlotGuard::new(registry, token),
         cap,
@@ -549,7 +573,7 @@ pub(crate) fn check_start_plugin<'a>(
 
 /// Reserve + commit a worker slot in one locked step (for `team::open_seat` Lead starts).
 pub(crate) fn check_commit_slot(sessions: &mut Sessions, cap: Option<u32>) -> Result<(), String> {
-    let tok = sessions.reserve_worker_slot(cap, None)?;
+    let tok = sessions.reserve_worker_slot(cap)?;
     sessions.commit_worker_slot(tok, cap)
 }
 
@@ -592,7 +616,7 @@ pub(crate) fn reserve_held_slot<'a>(
     let token = registry
         .lock()
         .map_err(|_| "session registry unavailable")?
-        .reserve_worker_slot(cap, None)?;
+        .reserve_worker_slot(cap)?;
     Ok(Some(HeldSlot {
         guard: SlotGuard::new(registry, token),
         cap,
@@ -723,9 +747,9 @@ mod tests {
     fn slot_table_enforces_cap_prunes_90s_lease_and_rechecks_commit() {
         let mut table = SlotTable::default();
         let t0 = Instant::now();
-        let tok1 = table.reserve(0, Some(2), None, t0).unwrap();
-        let tok2 = table.reserve(0, Some(2), None, t0).unwrap();
-        let err = table.reserve(0, Some(2), None, t0).unwrap_err();
+        let tok1 = table.reserve(0, Some(2), t0).unwrap();
+        let tok2 = table.reserve(0, Some(2), t0).unwrap();
+        let err = table.reserve(0, Some(2), t0).unwrap_err();
         assert_eq!(RefusalCode::parse(&err), Some(RefusalCode::CapacityFull));
 
         // 89 s: still live (valid 75 s worktree start must NOT be aborted)
@@ -756,7 +780,7 @@ mod tests {
             let b = Arc::clone(&barrier);
             handles.push(std::thread::spawn(move || {
                 b.wait();
-                t.lock().unwrap().reserve(1, Some(2), None, Instant::now())
+                t.lock().unwrap().reserve(1, Some(2), Instant::now())
             }));
         }
         let mut ok = 0;

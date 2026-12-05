@@ -1532,51 +1532,6 @@ fn not_the_agents(e: &str) -> bool {
 /// `in_core`'s start step. The error says whether it is the agent's own (its account, its program, its launch: `true`),
 /// which a Reviewer of another family falls back from, or one any family would meet (`false`: held, the task moved on,
 /// the core stopping).
-fn start_step_remote(
-    registry: &Mutex<crate::sessions::Sessions>,
-    home: &Path,
-    task: &Task,
-    lead: &str,
-    session: &crate::api::StartSession,
-    folder: Option<&std::path::PathBuf>,
-    receipt: Option<&str>,
-) -> Result<crate::api::Reply, (String, bool)> {
-    let any = |e: String| (e, false);
-    let (caller, routed) = {
-        let mut sessions = registry
-            .lock()
-            .map_err(|_| any("session registry unavailable".into()))?;
-        recheck(&sessions, task, lead, &Step::Start).map_err(any)?;
-        let caller = crate::grants::Caller {
-            id: lead.into(),
-            project: sessions.session_of(lead).map_err(any)?.project,
-        };
-        let routed = crate::machines::admission::default_remote_start(
-            &sessions,
-            home,
-            session,
-            folder,
-            &Default::default(),
-            receipt,
-            false,
-        )
-        .map_err(any)?
-        .ok_or_else(|| any("offline: project default machine unavailable".into()))?;
-        (caller, routed)
-    };
-    let (alias, mut req) = routed;
-    crate::plugins::check_request(
-        home,
-        crate::plugins::Asker::Agent,
-        &caller.id,
-        &mut req,
-        true,
-    )
-    .map_err(|e| any(format!("skipped: {e}")))?;
-    let stopping = std::sync::atomic::AtomicBool::new(false);
-    crate::machines::dispatch_for_caller(registry, home, caller, alias, req, &stopping).map_err(any)
-}
-
 fn start_step(
     registry: &Mutex<crate::sessions::Sessions>,
     task: &Task,
@@ -1600,21 +1555,10 @@ fn start_step(
         .map_err(|e| any(format!("skipped: {e}")))?;
     // The Reviewer is started for a lead, as the lead's own start would be: a plugin's check holds.
     let home = lock()?.home().to_path_buf();
-    if crate::machines::admission::project_default_machine(&home, &session.project).is_some() {
-        return start_step_remote(
-            registry,
-            &home,
-            task,
-            lead,
-            &session,
-            folder.as_ref(),
-            receipt.as_deref(),
-        );
-    }
     crate::plugins::check_start(&home, crate::plugins::Asker::Agent, &session)
         .map_err(|e| any(format!("skipped: {e}")))?;
     let cap = crate::machines::admission::effective_cap(&home, None).map_err(any)?;
-    let (caller, launch, mut guard) = {
+    let (caller, launch, token) = {
         let mut sessions = lock()?;
         recheck(&sessions, task, lead, &Step::Start).map_err(any)?;
         if let Some(ref r) = receipt
@@ -1626,21 +1570,21 @@ fn start_step(
             id: lead.into(),
             project: sessions.session_of(lead).map_err(any)?.project,
         };
-        let token = sessions.reserve_worker_slot(cap, None).map_err(any)?;
-        let mut guard = crate::machines::admission::SlotGuard::new(registry, token);
+        let token = sessions.reserve_worker_slot(cap).map_err(any)?;
         // Design first holds the start as "skipped": no try is used, and a pass after the approval starts it.
         let launch = match sessions.launch_as(Some(&caller), session, false) {
             Ok(l) => l,
             Err(e) => {
-                guard.cancel(&mut sessions);
+                sessions.release_worker_slot(token);
                 return Err(match e == crate::project_notes::DESIGN_HOLD {
                     true => any(format!("skipped: {e}")),
                     false => mine(e),
                 });
             }
         };
-        (caller, launch.with_folder(folder), guard)
+        (caller, launch.with_folder(folder), token)
     };
+    let mut guard = crate::machines::admission::SlotGuard::new(registry, token);
     let mut launch = launch.prepare().map_err(mine)?;
     if crate::ledger::revision_of(task).as_deref() != Some(rev) {
         // Spelled as an `Err(".."` so the window's refusal ledger finds it (web/tests/core-reasons.ts).

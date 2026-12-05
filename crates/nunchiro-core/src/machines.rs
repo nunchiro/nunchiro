@@ -318,16 +318,6 @@ fn channel_master(
         _ => Ok(None),
     }
 }
-pub(crate) fn dispatch_for_caller(
-    registry: &Mutex<Sessions>,
-    home: &Path,
-    caller: crate::grants::Caller,
-    alias: String,
-    request: Request,
-    stopping: &AtomicBool,
-) -> Response {
-    dispatch_resolved(registry, home, Some(caller), None, alias, request, stopping)
-}
 pub(crate) fn dispatch(
     registry: &Mutex<Sessions>,
     home: &Path,
@@ -376,6 +366,12 @@ fn dispatch_resolved(
     ) {
         return Err("remote transport operation not permitted".into());
     }
+    // Load origin alias cap off-lock before acquiring Mutex<Sessions> (fail-closed on corrupt sidecar).
+    let alias_cap = if matches!(request, Request::Start { .. } | Request::StartAnyway { .. }) {
+        meta::load(home)?.for_alias(&alias).max_workers
+    } else {
+        None
+    };
     let (caller, forwarded, master, taken) = {
         let mut sessions = registry
             .lock()
@@ -383,7 +379,7 @@ fn dispatch_resolved(
         if sessions.remote.forgetting.contains(&alias) {
             return Err("machine is being forgotten".into());
         }
-        let delegated = sessions.remote_authorize(caller.as_ref(), &alias, &request)?;
+        let delegated = sessions.remote_authorize(caller.as_ref(), &alias, alias_cap, &request)?;
         // Every fallible step before an answer's item is taken (r2): an error must not hide a pending item.
         remember(home, &alias)?;
         // V2-12m-a: a mismatched machine gets no request; one that is up gets it over its master.
@@ -638,25 +634,28 @@ fn forwarded_start<'a>(
     let who = crate::pressure::Who::Session;
     crate::pressure::check_start(&session, who, false, "forwarded start")?;
     let is_worker = admission::is_worker_start(&session, Some(caller), true);
+    drop(sessions);
     let cap = if is_worker {
         admission::effective_cap(home, admit_cap)?
     } else {
         None
     };
     let worktree = session.worktree;
-    let launch = sessions
-        .launch_as(Some(caller), session, true)?
-        .with_folder(folder)
-        .with_env(env)?;
-    let slot_token = if is_worker {
-        let rkey = receipt
-            .as_ref()
-            .map(|r| (Some(caller.id.clone()), r.clone()));
-        Some(sessions.reserve_worker_slot(cap, rkey)?)
-    } else {
-        None
+    let (launch, slot_token) = {
+        let mut sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let launch = sessions
+            .launch_as(Some(caller), session, true)?
+            .with_folder(folder)
+            .with_env(env)?;
+        let slot_token = if is_worker {
+            Some(sessions.reserve_worker_slot(cap)?)
+        } else {
+            None
+        };
+        (launch, slot_token)
     };
-    drop(sessions);
     let mut slot_guard = slot_token.map(|t| admission::SlotGuard::new(registry, t));
     let mut launch = launch.prepare()?;
     let (_sessions, mut session) = Sessions::past_busy_worktree(registry, |sessions| {

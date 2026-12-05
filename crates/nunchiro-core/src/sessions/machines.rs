@@ -93,14 +93,10 @@ impl Sessions {
             .count() as u32
     }
     /// SET-2: reserve an atomic destination worker slot under `Mutex<Sessions>`.
-    pub(crate) fn reserve_worker_slot(
-        &mut self,
-        cap: Option<u32>,
-        receipt_key: Option<crate::machines::admission::ReceiptKey>,
-    ) -> Result<u64, String> {
+    pub(crate) fn reserve_worker_slot(&mut self, cap: Option<u32>) -> Result<u64, String> {
         let active = self.local_active_workers() as usize;
         self.worker_slots
-            .reserve(active, cap, receipt_key, std::time::Instant::now())
+            .reserve(active, cap, std::time::Instant::now())
     }
     /// SET-2: re-check cap and consume reservation token atomically at commit time.
     pub(crate) fn commit_worker_slot(
@@ -510,19 +506,16 @@ impl Sessions {
     }
     fn remote_authorize_owner(
         &self,
-        alias: &str,
         access: crate::machines::MachineAccess,
+        alias_cap: Option<u32>,
         request: &Request,
     ) -> Result<Request, String> {
         // The other Mac's core enforces this machine's access and cap on the owner's starts there.
         match request {
             Request::Start { session, .. } => {
                 crate::machines::admission::check_access_ceiling(access, session)?;
-                let cap = crate::machines::meta::load(&self.home)?
-                    .for_alias(alias)
-                    .max_workers;
                 Ok(Request::Admit {
-                    cap,
+                    cap: alias_cap,
                     start: Box::new(Request::MachineStart {
                         access,
                         start: Box::new(request.clone()),
@@ -533,11 +526,8 @@ impl Sessions {
                 if let Request::Start { session, .. } = &**start {
                     crate::machines::admission::check_access_ceiling(access, session)?;
                 }
-                let cap = crate::machines::meta::load(&self.home)?
-                    .for_alias(alias)
-                    .max_workers;
                 Ok(Request::Admit {
-                    cap,
+                    cap: alias_cap,
                     start: Box::new(Request::MachineStart {
                         access,
                         start: Box::new(request.clone()),
@@ -554,11 +544,12 @@ impl Sessions {
         &mut self,
         caller: Option<&crate::grants::Caller>,
         alias: &str,
+        alias_cap: Option<u32>,
         request: &Request,
     ) -> Result<Request, String> {
         let access = self.machine_config(alias).access;
         let Some(caller) = caller else {
-            return self.remote_authorize_owner(alias, access, request);
+            return self.remote_authorize_owner(access, alias_cap, request);
         };
         let is_start = matches!(request, Request::Start { .. });
         let project = if let Request::Start { session, .. } = request {
@@ -638,11 +629,8 @@ impl Sessions {
             request: Box::new(request.clone()),
         };
         if is_start {
-            let cap = crate::machines::meta::load(&self.home)?
-                .for_alias(alias)
-                .max_workers;
             return Ok(Request::Admit {
-                cap,
+                cap: alias_cap,
                 start: Box::new(forwarded),
             });
         }

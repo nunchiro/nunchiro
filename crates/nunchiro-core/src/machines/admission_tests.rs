@@ -48,7 +48,7 @@ fn slot_guard_commit_and_cancel_never_deadlock_and_offlock_panic_releases_slot()
     // 1. Reserve under lock, then cancel under lock -> disarms so Drop does NOT re-lock (no deadlock)
     {
         let mut s = registry.lock().unwrap();
-        let tok = s.reserve_worker_slot(Some(1), None).unwrap();
+        let tok = s.reserve_worker_slot(Some(1)).unwrap();
         let mut guard = SlotGuard::new(&registry, tok);
         guard.cancel(&mut s);
         drop(guard); // must not deadlock while `s` still holds Mutex<Sessions>
@@ -58,7 +58,7 @@ fn slot_guard_commit_and_cancel_never_deadlock_and_offlock_panic_releases_slot()
     // 2. Reserve under lock, commit under lock -> disarms cleanly
     {
         let mut s = registry.lock().unwrap();
-        let tok = s.reserve_worker_slot(Some(1), None).unwrap();
+        let tok = s.reserve_worker_slot(Some(1)).unwrap();
         let mut guard = SlotGuard::new(&registry, tok);
         guard.commit(&mut s, Some(1)).unwrap();
         drop(guard); // must not deadlock
@@ -70,7 +70,7 @@ fn slot_guard_commit_and_cancel_never_deadlock_and_offlock_panic_releases_slot()
     let res = std::thread::spawn(move || {
         let tok = {
             let mut s = reg_clone.lock().unwrap();
-            s.reserve_worker_slot(Some(1), None).unwrap()
+            s.reserve_worker_slot(Some(1)).unwrap()
         };
         let _guard = SlotGuard::new(&reg_clone, tok);
         panic!("simulated off-lock spawn failure");
@@ -85,7 +85,7 @@ fn slot_guard_commit_and_cancel_never_deadlock_and_offlock_panic_releases_slot()
         "panic off-lock must release reserved slot with zero ghost slots"
     );
     // Next reservation for cap=1 immediately succeeds
-    let tok = s.reserve_worker_slot(Some(1), None).unwrap();
+    let tok = s.reserve_worker_slot(Some(1)).unwrap();
     s.release_worker_slot(tok);
 }
 
@@ -95,14 +95,14 @@ fn registry_barrier_race_admits_one_and_refuses_others_with_capacity_full() {
     let registry = Arc::new(Mutex::new(Sessions::open(dir.as_path()).unwrap()));
     let barrier = Arc::new(Barrier::new(3));
     let mut handles = Vec::new();
-    for i in 0..3 {
+    for _ in 0..3 {
         let reg = Arc::clone(&registry);
         let bar = Arc::clone(&barrier);
         handles.push(std::thread::spawn(move || {
             bar.wait();
             let tok = {
                 let mut s = reg.lock().unwrap();
-                s.reserve_worker_slot(Some(1), Some((None, format!("rcpt-{i}"))))
+                s.reserve_worker_slot(Some(1))
             };
             match tok {
                 Ok(t) => {
@@ -182,7 +182,9 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
         env: BTreeMap::new(),
         receipt: Some("rcpt-owner-1".into()),
     };
-    let wrapped = sessions.remote_authorize(None, "mbp", &start_req).unwrap();
+    let wrapped = sessions
+        .remote_authorize(None, "mbp", Some(3), &start_req)
+        .unwrap();
     match wrapped {
         Request::Admit { cap, start } => {
             assert_eq!(cap, Some(3));
@@ -198,6 +200,7 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
         .remote_authorize(
             None,
             "mbp",
+            Some(3),
             &Request::Start {
                 session: bypass,
                 folder: None,
@@ -217,7 +220,7 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
         project: dir.as_path().to_path_buf(),
     };
     let err = sessions
-        .remote_authorize(Some(&unmapped_caller), "mbp", &start_req)
+        .remote_authorize(Some(&unmapped_caller), "mbp", Some(3), &start_req)
         .unwrap_err();
     assert_eq!(
         RefusalCode::parse(&err),
@@ -230,7 +233,7 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
         project: local_proj.clone(),
     };
     let wrapped_session = sessions
-        .remote_authorize(Some(&mapped_caller), "mbp", &start_req)
+        .remote_authorize(Some(&mapped_caller), "mbp", Some(3), &start_req)
         .unwrap();
     match wrapped_session {
         Request::Admit { cap, start } => {
@@ -250,7 +253,11 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
         cap: Some(1),
         start: Box::new(start_req),
     };
-    assert!(sessions.remote_authorize(None, "mbp", &bad_admit).is_err());
+    assert!(
+        sessions
+            .remote_authorize(None, "mbp", Some(3), &bad_admit)
+            .is_err()
+    );
 }
 
 #[test]
@@ -446,12 +453,13 @@ fn default_remote_start_routes_mapped_project_and_refuses_unmapped_without_fallb
     let env = BTreeMap::new();
 
     // Mapped project -> rewritten to remote project path with receipt preserved.
-    let start = dummy_start(local_proj.clone(), AgentKind::Claude);
+    let mut start = dummy_start(local_proj.clone(), AgentKind::Claude);
+    start.worktree = true;
     let routed = admission::default_remote_start(
         &sessions,
         &dir,
         &start,
-        Some(&local_proj),
+        None,
         &env,
         Some("rcpt-route-1"),
         false,
@@ -518,9 +526,13 @@ fn durable_staff_receipt_reused_across_retries_and_cleared_on_assign() {
             None,
         )
         .unwrap();
-    let r3 = ledger.ensure_staff_receipt(&task.id, "Reviewer").unwrap();
-    assert_ne!(r3, r1);
-    assert!(r3.starts_with("staff-reviewer-"));
+    // Re-staffing the SAME role ("Builder") after seat_as must produce a brand-new receipt.
+    let r3 = ledger.ensure_staff_receipt(&task.id, "Builder").unwrap();
+    assert_ne!(
+        r3, r1,
+        "seat_as must clear staff_receipt so re-staffing the same role gets a fresh receipt"
+    );
+    assert!(r3.starts_with("staff-builder-"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -566,9 +578,66 @@ fn access_ceiling_catches_equals_and_flag_pair_forms_without_false_positive() {
         Some(RefusalCode::ApprovalRequired)
     );
 
+    for extra in [
+        vec!["-anever"],
+        vec!["--sandbox", "danger-full-access"],
+        vec!["-s", "danger-full-access"],
+        vec!["-c", "approval_policy=never"],
+    ] {
+        let mut s = base.clone();
+        s.args = extra.into_iter().map(str::to_string).collect();
+        assert_eq!(
+            RefusalCode::parse(
+                &admission::check_access_ceiling(MachineAccess::ApprovalRequired, &s).unwrap_err()
+            ),
+            Some(RefusalCode::ApprovalRequired)
+        );
+    }
+
     let mut prose_never = base;
     prose_never.args = vec!["never".into()];
     assert!(admission::check_access_ceiling(MachineAccess::ApprovalRequired, &prose_never).is_ok());
+}
+
+#[test]
+fn default_remote_start_preserves_local_worktree_and_fails_closed_on_corrupt_ledger() {
+    let dir = temp_dir("local-worktree-and-corrupt-ledger");
+    let proj = dir.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let canon = std::fs::canonicalize(&proj).unwrap();
+
+    // Set Place.default_machine = "mbp"
+    let ledger = crate::ledger::Ledger::open(&dir);
+    ledger
+        .set_rule(&canon, |p| {
+            p.default_machine = Some("mbp".into());
+            Ok(())
+        })
+        .unwrap();
+
+    let core = Sessions::open(&dir).unwrap();
+    let start = dummy_start(canon.clone(), AgentKind::Claude);
+    // When an explicit local worktree folder is provided, stay on This Mac (never drop folder).
+    let wt_dir = dir.join("wt-1");
+    let routed = admission::default_remote_start(
+        &core,
+        &dir,
+        &start,
+        Some(&wt_dir),
+        &BTreeMap::new(),
+        None,
+        false,
+    )
+    .unwrap();
+    assert!(
+        routed.is_none(),
+        "local worktree folder must not be dropped to route remotely"
+    );
+
+    // Corrupt ledger.json must fail closed (Err), never silently fall back to local.
+    std::fs::write(dir.join("ledger.json"), b"{corrupt").unwrap();
+    assert!(admission::project_default_machine(&dir, &canon).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -578,7 +647,7 @@ fn slot_guard_recovers_and_releases_slot_even_after_mutex_poison() {
     let tok = registry
         .lock()
         .unwrap()
-        .reserve_worker_slot(Some(1), None)
+        .reserve_worker_slot(Some(1))
         .unwrap();
 
     let reg2 = registry.clone();
@@ -593,7 +662,7 @@ fn slot_guard_recovers_and_releases_slot_even_after_mutex_poison() {
     }
     let mut sessions = registry.lock().unwrap_or_else(|e| e.into_inner());
     assert!(
-        sessions.reserve_worker_slot(Some(1), None).is_ok(),
+        sessions.reserve_worker_slot(Some(1)).is_ok(),
         "slot must have been released despite poisoned mutex"
     );
     let _ = std::fs::remove_dir_all(&dir);

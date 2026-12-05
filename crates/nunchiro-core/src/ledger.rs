@@ -775,10 +775,11 @@ impl Ledger {
 
     /// What this place decided; the defaults until the user changes one.
     pub fn place(&self, place: &Path) -> Place {
-        self.read()
-            .ok()
-            .and_then(|s| s.places.get(place).cloned())
-            .unwrap_or_default()
+        self.try_place(place).unwrap_or_default()
+    }
+    /// Fail-closed place lookup (returns Err if ledger.json is unreadable/corrupt).
+    pub fn try_place(&self, place: &Path) -> Result<Place, String> {
+        Ok(self.read()?.places.get(place).cloned().unwrap_or_default())
     }
 
     /// The user's choice for a place: its way of working and/or what its seats may do without asking.
@@ -933,7 +934,6 @@ impl Ledger {
                 by: by.into(),
                 at: now,
             });
-            t.staff_receipt = None;
             t.updated = now;
             Ok((t.clone(), true))
         })
@@ -1206,6 +1206,7 @@ impl Ledger {
                 family: known.map(|k| k.1),
                 kind: None,
             });
+            t.staff_receipt = None;
             t.updated = now;
             Ok((t.clone(), true))
         })

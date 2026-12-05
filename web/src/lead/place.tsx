@@ -25,8 +25,6 @@ const WAYS = ['solo', 'team', 'strict'] as const;
 const SEATS = ['ask', 'edits'] as const;
 const BUDGETS = ['100', '150', '300', '0'] as const; // ledger.rs TURN_BUDGETS, 0 none
 const CONTEXT_AT = ['70', '80', '90', '0'] as const; // team/turnover.rs CONTEXT_HANDOVERS, percent, 0 off
-const RUN_SHARES = ['10', '25', '50', '0'] as const; // ledger/budget.rs RUN_BUDGETS, percent of the week, 0 none
-const DAY_SHARES = ['20', '40', '0'] as const; // ledger/budget.rs DAY_BUDGETS
 /** The section's field key: the palette's settings.team.place and the deep link's target. */
 export const PLACE_FIELD = 'place';
 
@@ -103,9 +101,6 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
   const failed = err === 'other' && <p className="place-err" role="status">{t('lead.way.failed')}</p>;
   const budget = String(place?.turn_budget ?? 150);
   const contextAt = String(place?.context_handover ?? 80);
-  const runShare = String(place?.run_budget ?? 25);
-  const dayShare = String(place?.day_budget ?? 40);
-  const share = (n: string) => [n, n === '0' ? t('lead.rules.none') : `${n}%`] as [string, string];
   const judge = place?.judge === undefined ? 'default' : place.judge === '' ? 'none' : 'custom';
   const paths = place?.review_paths ?? [];
   const openFile = () => void core.request({ op: 'task', operation: 'playbook-file', project: shown, text: '' }).then((r) => openInEditor(core, (r as { text: string }).text)).catch(() => setErr('other'));
@@ -196,18 +191,7 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         <b>{t('lead.rules.seatsGone')}</b> {t('lead.rules.seatsGoneText')}
       </p>
       <Row
-        label={t('lead.rules.runBudget')}
-        desc={t('lead.rules.runBudgetNote')}
-        reset={reset(t('lead.rules.runBudget'), runShare !== '25', 'run-budget', '25')}
-        control={<Seg name="place-run-budget" value={place ? runShare : null} label={t('lead.rules.runBudget')} onChange={(v) => set('run-budget', v === '0' ? 'none' : v)} options={RUN_SHARES.map(share)} />}
-      />
-      <Row
-        label={t('lead.rules.dayBudget')}
-        desc={t('lead.rules.dayBudgetNote')}
-        reset={reset(t('lead.rules.dayBudget'), dayShare !== '40', 'day-budget', '40')}
-        control={<Seg name="place-day-budget" value={place ? dayShare : null} label={t('lead.rules.dayBudget')} onChange={(v) => set('day-budget', v === '0' ? 'none' : v)} options={DAY_SHARES.map(share)} />}
-      />
-      <Row
+        setting="turn-budget"
         label={t('lead.rules.turns')}
         desc={t('lead.rules.turnsNote')}
         reset={reset(t('lead.rules.turns'), budget !== '150', 'turn-budget', '150')}
@@ -215,6 +199,7 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         why={failed}
       />
       <Row
+        setting="context-handover"
         label={t('lead.rules.contextAt')}
         desc={t('lead.rules.contextAtNote')}
         reset={reset(t('lead.rules.contextAt'), contextAt !== '80', 'context-handover', '80')}
@@ -251,7 +236,6 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
         <span className="place-always-off">{t('lead.rules.alwaysOff')}</span>
       </div>
       <p className="place-quiet">{t('lead.rules.outbox')}</p>
-      <p className="place-quiet">{t('lead.rules.budgetCounts')}</p>
       <p className="place-quiet">{t('lead.place.quiet')}</p>
     </Sec>
   );

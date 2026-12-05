@@ -134,8 +134,6 @@ pub(crate) fn check(
             );
         }
     }
-    // The same weekly records count against the goal run and daily budgets (ledger/budget.rs).
-    sessions.budget_check(agent, weekly, now);
     want.retain(|k, v| sessions.feature::<Value>(k).unwrap_or(Value::Null) != *v);
     if want.is_empty() {
         return;

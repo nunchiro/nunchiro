@@ -30,6 +30,7 @@ impl Sessions {
             shows,
             runs,
             brief: self.home_brief(),
+            retired_budget: self.queue.retired_budget(),
         }
     }
     /// The Home lead's last message to the user in the Home room (what its morning brief ends with).

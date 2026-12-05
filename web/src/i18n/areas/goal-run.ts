@@ -45,18 +45,6 @@ declare module '../index' {
     'goal.end.line': true;
     'goal.end.yes': true;
     'goal.end.onCard': true;
-    'budget.card.run': true;
-    'budget.card.day': true;
-    'budget.card.used': true;
-    'budget.card.noAnswerRun': true;
-    'budget.card.noAnswerDay': true;
-    'budget.card.addRun': true;
-    'budget.card.addDay': true;
-    'budget.card.stop': true;
-    'budget.card.onCard': true;
-    'budget.card.over': true;
-    'budget.card.gone': true;
-    'goal.card.whyBudget': true;
   }
 }
 
@@ -104,18 +92,6 @@ export const en = {
   'goal.end.line': "The coordinator says the run is done. No judge is set for it, so it ends only on your word.",
   'goal.end.yes': "End the run",
   'goal.end.onCard': "End the run on its card in Decisions.",
-  'budget.card.run': "Run budget nearly used",
-  'budget.card.day': "Daily budget nearly used",
-  'budget.card.used': "{used} of {limit}% of the week used",
-  'budget.card.noAnswerRun': "No answer: the run stops at {limit}%. Seats finish their turn and the handoff note is written. Nothing is lost.",
-  'budget.card.noAnswerDay': "No answer: a goal run stops at {limit}% today. Seats finish their turn and the handoff note is written.",
-  'budget.card.addRun': "Add 10% for this run",
-  'budget.card.addDay': "Add 10% for today",
-  'budget.card.stop': "Stop at the limit",
-  'budget.card.onCard': "Answer it on its card in Decisions.",
-  'budget.card.over': "This budget card is for a run or a day that is over.",
-  'budget.card.gone': "This project used its daily budget today. Answer its card in Decisions or raise the daily budget, then Start.",
-  'goal.card.whyBudget': "Posted because the run used its budget.",
 };
 
 export const ko = {
@@ -162,18 +138,6 @@ export const ko = {
   'goal.end.line': '조정자가 실행이 끝났다고 합니다. 판정자가 정해지지 않아 내가 말해야만 끝납니다.',
   'goal.end.yes': '실행 끝내기',
   'goal.end.onCard': '결정의 카드에서 실행을 끝내세요.',
-  'budget.card.run': '실행 예산을 거의 다 씀',
-  'budget.card.day': '하루 예산을 거의 다 씀',
-  'budget.card.used': '이번 주 {limit}% 중 {used} 사용',
-  'budget.card.noAnswerRun': '답이 없으면 실행은 {limit}%에서 멈춥니다. 자리들은 턴을 마치고 인계 노트를 씁니다. 잃는 것은 없습니다.',
-  'budget.card.noAnswerDay': '답이 없으면 오늘 목표 실행은 {limit}%에서 멈춥니다. 자리들은 턴을 마치고 인계 노트를 씁니다.',
-  'budget.card.addRun': '이번 실행에 10% 추가',
-  'budget.card.addDay': '오늘 10% 추가',
-  'budget.card.stop': '한도에서 중지',
-  'budget.card.onCard': '결정의 카드에서 답하세요.',
-  'budget.card.over': '이 예산 카드는 이미 끝난 실행이나 날짜의 것입니다.',
-  'budget.card.gone': '이 프로젝트는 오늘 하루 예산을 다 썼습니다. 결정의 카드에 답하거나 하루 예산을 올린 뒤 시작하세요.',
-  'goal.card.whyBudget': '실행이 예산을 다 써서 올렸습니다.',
 };
 
 export const ja = {
@@ -220,18 +184,6 @@ export const ja = {
   'goal.end.line': 'コーディネーターは実行が完了したと言っています。判定が設定されていないため、あなたの指示でのみ終了します。',
   'goal.end.yes': '実行を終了',
   'goal.end.onCard': '「判断」にあるカードで実行を終了してください。',
-  'budget.card.run': '実行の予算をほぼ使い切りました',
-  'budget.card.day': '1 日の予算をほぼ使い切りました',
-  'budget.card.used': '今週の {used}/{limit}% を使用',
-  'budget.card.noAnswerRun': '回答なし：実行は {limit}% で停止します。席はターンを終え、ハンドオフメモが書かれます。失われるものはありません。',
-  'budget.card.noAnswerDay': '回答なし：今日のゴール実行は {limit}% で停止します。席はターンを終え、ハンドオフメモが書かれます。',
-  'budget.card.addRun': 'この実行に 10% 追加',
-  'budget.card.addDay': '今日に 10% 追加',
-  'budget.card.stop': '上限で停止',
-  'budget.card.onCard': '「判断」にあるカードで回答してください。',
-  'budget.card.over': 'この予算カードは終了した実行または日のものです。',
-  'budget.card.gone': 'このプロジェクトは今日の予算を使い切りました。「判断」にあるカードに回答するか、1 日の予算を引き上げてから開始してください。',
-  'goal.card.whyBudget': '実行が予算を使い切ったため投稿しました。',
 };
 
 export const zhHans = {
@@ -278,18 +230,6 @@ export const zhHans = {
   'goal.end.line': '协调者表示运行已完成。它没有设置评判，因此只有你同意才会结束。',
   'goal.end.yes': '结束运行',
   'goal.end.onCard': '请在决策中的对应卡片上结束运行。',
-  'budget.card.run': '运行预算即将用完',
-  'budget.card.day': '每日预算即将用完',
-  'budget.card.used': '本周已用 {used} / {limit}%',
-  'budget.card.noAnswerRun': '无回答时：运行在 {limit}% 时停止。岗位完成当前一轮并写好交接说明。不会丢失任何内容。',
-  'budget.card.noAnswerDay': '无回答时：目标运行今天在 {limit}% 时停止。岗位完成当前一轮并写好交接说明。',
-  'budget.card.addRun': '为本次运行增加 10%',
-  'budget.card.addDay': '为今天增加 10%',
-  'budget.card.stop': '在上限处停止',
-  'budget.card.onCard': '请在决策中的对应卡片上回答。',
-  'budget.card.over': '此预算卡片所属的运行或日期已结束。',
-  'budget.card.gone': '此项目今天已用完每日预算。请在决策中回答它的卡片或提高每日预算，然后开始。',
-  'goal.card.whyBudget': '已发出，因为运行用完了预算。',
 };
 
 export const zhHant = {
@@ -336,18 +276,6 @@ export const zhHant = {
   'goal.end.line': '協調者表示執行已完成。此次執行沒有設定評審，因此只有你同意才會結束。',
   'goal.end.yes': '結束執行',
   'goal.end.onCard': '在「決策」中的卡片上結束執行。',
-  'budget.card.run': '執行預算即將用完',
-  'budget.card.day': '每日預算即將用完',
-  'budget.card.used': '已用掉本週的 {used}／{limit}%',
-  'budget.card.noAnswerRun': '沒有回答：執行會在 {limit}% 時停止。職位會完成這一輪並寫好交接筆記。不會遺失任何東西。',
-  'budget.card.noAnswerDay': '沒有回答：今天的目標執行會在 {limit}% 時停止。職位會完成這一輪並寫好交接筆記。',
-  'budget.card.addRun': '此次執行增加 10%',
-  'budget.card.addDay': '今天增加 10%',
-  'budget.card.stop': '在上限時停止',
-  'budget.card.onCard': '請在「決策」中的卡片上回答。',
-  'budget.card.over': '此預算卡片所屬的執行或日期已結束。',
-  'budget.card.gone': '此專案今天已用完每日預算。請回答「決策」中的卡片或提高每日預算，然後按「開始」。',
-  'goal.card.whyBudget': '因執行已用完預算而發布。',
 };
 
 export const es = {
@@ -394,18 +322,6 @@ export const es = {
   'goal.end.line': 'El coordinador dice que la ejecución está hecha. No tiene juez, así que solo termina cuando tú lo digas.',
   'goal.end.yes': 'Terminar la ejecución',
   'goal.end.onCard': 'Termina la ejecución en su tarjeta en Decisiones.',
-  'budget.card.run': 'Presupuesto de la ejecución casi agotado',
-  'budget.card.day': 'Presupuesto diario casi agotado',
-  'budget.card.used': '{used} de {limit}% de la semana usado',
-  'budget.card.noAnswerRun': 'Sin respuesta: la ejecución se detiene al {limit}%. Los puestos terminan su turno y se escribe la nota de traspaso. No se pierde nada.',
-  'budget.card.noAnswerDay': 'Sin respuesta: una ejecución con objetivo se detiene hoy al {limit}%. Los puestos terminan su turno y se escribe la nota de traspaso.',
-  'budget.card.addRun': 'Añadir un 10% para esta ejecución',
-  'budget.card.addDay': 'Añadir un 10% para hoy',
-  'budget.card.stop': 'Detener en el límite',
-  'budget.card.onCard': 'Respóndela en su tarjeta en Decisiones.',
-  'budget.card.over': 'Esta tarjeta de presupuesto es de una ejecución o un día que ya terminó.',
-  'budget.card.gone': 'Este proyecto ya usó hoy su presupuesto diario. Responde su tarjeta en Decisiones o sube el presupuesto diario y pulsa Iniciar.',
-  'goal.card.whyBudget': 'Publicada porque la ejecución usó su presupuesto.',
 };
 
 export const fr = {
@@ -452,18 +368,6 @@ export const fr = {
   'goal.end.line': 'Le coordinateur dit que la course est terminée. Aucun juge n’est défini pour elle, elle ne se termine donc que sur votre parole.',
   'goal.end.yes': 'Terminer la course',
   'goal.end.onCard': 'Terminez la course depuis sa carte dans Décisions.',
-  'budget.card.run': 'Budget de la course presque épuisé',
-  'budget.card.day': 'Budget quotidien presque épuisé',
-  'budget.card.used': '{used} sur {limit} % de la semaine utilisés',
-  'budget.card.noAnswerRun': 'Sans réponse : la course s’arrête à {limit} %. Les postes terminent leur tour et la note de transfert est écrite. Rien n’est perdu.',
-  'budget.card.noAnswerDay': 'Sans réponse : une course vers l’objectif s’arrête à {limit} % aujourd’hui. Les postes terminent leur tour et la note de transfert est écrite.',
-  'budget.card.addRun': 'Ajouter 10 % pour cette course',
-  'budget.card.addDay': 'Ajouter 10 % pour aujourd’hui',
-  'budget.card.stop': 'Arrêter à la limite',
-  'budget.card.onCard': 'Répondez sur sa carte dans Décisions.',
-  'budget.card.over': 'Cette carte de budget concerne une course ou une journée terminée.',
-  'budget.card.gone': 'Ce projet a épuisé son budget quotidien aujourd’hui. Répondez à sa carte dans Décisions ou augmentez le budget quotidien, puis Démarrer.',
-  'goal.card.whyBudget': 'Publié parce que la course a épuisé son budget.',
 };
 
 export const pt = {
@@ -510,16 +414,4 @@ export const pt = {
   'goal.end.line': 'O coordenador diz que a execução terminou. Não há juiz definido para ela, então ela só termina com a sua palavra.',
   'goal.end.yes': 'Encerrar a execução',
   'goal.end.onCard': 'Encerre a execução pelo cartão em Decisões.',
-  'budget.card.run': 'Orçamento da execução quase esgotado',
-  'budget.card.day': 'Orçamento diário quase esgotado',
-  'budget.card.used': '{used} de {limit}% da semana usados',
-  'budget.card.noAnswerRun': 'Sem resposta: a execução para em {limit}%. Os postos terminam o turno e a nota de transferência é escrita. Nada se perde.',
-  'budget.card.noAnswerDay': 'Sem resposta: uma execução de objetivo para em {limit}% hoje. Os postos terminam o turno e a nota de transferência é escrita.',
-  'budget.card.addRun': 'Adicionar 10% para esta execução',
-  'budget.card.addDay': 'Adicionar 10% para hoje',
-  'budget.card.stop': 'Parar no limite',
-  'budget.card.onCard': 'Responda pelo cartão em Decisões.',
-  'budget.card.over': 'Este cartão de orçamento é de uma execução ou de um dia que já terminou.',
-  'budget.card.gone': 'Este projeto usou hoje o orçamento diário. Responda ao cartão em Decisões ou aumente o orçamento diário e pressione Iniciar.',
-  'goal.card.whyBudget': 'Publicado porque a execução usou o orçamento.',
 };

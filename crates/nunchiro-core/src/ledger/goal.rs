@@ -1,5 +1,5 @@
 //! A goal run's direction (lead structure stage 2, mockup lead-structure-m1 F3). The coordinator drafts it (`task
-//! direction`): the goal, what done means and a stop time. The judge and the budget come from the user's rules; the
+//! direction`): the goal, what done means and a stop time. The judge comes from the user's rules; the
 //! user alone edits the run's judge and presses Start. With "Before an unattended run: Direction card" nothing staffs a
 //! seat until that Start; with "Act, then report" the run starts at once and the same direction is its report. The run
 //! ends when the coordinator says done and the judge passes (`task goal-done`).
@@ -62,9 +62,6 @@ pub struct Direction {
     /// checkout as it is (a run under act, then report waits on this card instead).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub untrusted: bool,
-    /// What the run has used of its budget (`Place.run_budget`), from its Start.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub budget: Option<super::budget::Tally>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -183,7 +180,6 @@ pub fn draft(
         unreviewed: vec![],
         unreviewed_count: 0,
         untrusted: false,
-        budget: None,
     })
 }
 
@@ -364,9 +360,6 @@ pub fn seat_gate(p: &Place, now: u64) -> Result<(), String> {
     match p.direction.as_ref() {
         Some(d) if d.waits() => Err(
             "a goal run's direction waits for the user's Start: no seat starts before it".into(),
-        ),
-        Some(d) if d.runs() && d.budget.as_ref().is_some_and(|b| b.halted) => Err(
-            "the goal run used its budget: no new seat starts for it; wrap up the open tasks and write the report".into(),
         ),
         Some(d) if d.past_stop(now) => Err(format!(
             "the goal run stopped at {}: no new seat starts for it; wrap up the open tasks and write the report",

@@ -12,7 +12,6 @@ use package::Packages;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
-pub mod budget;
 mod checkout; // which branch a project's checkout is on, and whether it is the default one
 mod coordinate;
 pub mod goal;
@@ -511,21 +510,6 @@ pub struct Place {
         skip_serializing_if = "crate::team::turnover::is_context_default"
     )]
     pub context_handover: u32,
-    /// A goal run's budget: percent of each account's week (`budget::RUN_BUDGETS`; 0 none). The user's alone.
-    #[serde(
-        default = "budget::run_default",
-        skip_serializing_if = "budget::is_run_default"
-    )]
-    pub run_budget: u8,
-    /// Everything in this place in one local day, percent of each account's week (`budget::DAY_BUDGETS`; 0 none).
-    #[serde(
-        default = "budget::day_default",
-        skip_serializing_if = "budget::is_day_default"
-    )]
-    pub day_budget: u8,
-    /// Today's tally against `day_budget` (`budget::Day`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub day: Option<budget::Day>,
     /// The goal run's direction (`goal.rs`): drafted by the coordinator, started by the user's Start alone (or at once
     /// with "Act, then report"), ended when the judge passes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -669,6 +653,59 @@ impl Ledger {
             ));
         }
         Ok(stored)
+    }
+
+    /// Q6 upgrade migration: removes retired budget cap fields (`run_budget`, `day_budget`, `day`, `direction.budget`)
+    /// and clears `direction.stopped` when a running goal was halted solely by a budget cap (not past its stop time).
+    /// Returns the number of cap-stopped goals cleared; never resumes sessions or re-runs schedules.
+    pub fn retire_budget_caps(&self, now_ms: u64) -> Result<usize, String> {
+        let _one = CHANGE
+            .lock()
+            .map_err(|_| "ledger unavailable".to_string())?;
+        let bytes = match store::open_regular(&self.file)
+            .and_then(|file| store::read_capped(file, FILE_MAX))
+        {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(format!("ledger.json: {e}")),
+        };
+        let mut raw: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|e| format!("ledger.json: {e}"))?;
+        if raw.get("version").and_then(|v| v.as_u64()) != Some(1) {
+            return Ok(0);
+        }
+        let (mut changed, mut cleared) = (false, 0usize);
+        if let Some(places) = raw.get_mut("places").and_then(|v| v.as_object_mut()) {
+            for place in places.values_mut().filter_map(|v| v.as_object_mut()) {
+                for key in ["run_budget", "day_budget", "day"] {
+                    changed |= place.remove(key).is_some();
+                }
+                let Some(dir) = place.get_mut("direction").and_then(|v| v.as_object_mut()) else {
+                    continue;
+                };
+                let Some(budget) = dir.remove("budget") else {
+                    continue;
+                };
+                changed = true;
+                let halted = budget.get("halted").and_then(|v| v.as_bool()) == Some(true);
+                let running = dir.get("started").and_then(|v| v.as_u64()).is_some()
+                    && dir.get("ended").is_none_or(|v| v.is_null());
+                let past_stop = dir
+                    .get("stop_at")
+                    .and_then(|v| v.as_u64())
+                    .is_some_and(|t| now_ms >= t);
+                if halted && running && !past_stop && dir.remove("stopped").is_some() {
+                    cleared += 1;
+                }
+            }
+        }
+        if changed {
+            let stored: Stored =
+                serde_json::from_value(raw).map_err(|e| format!("ledger.json: {e}"))?;
+            let out = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
+            store::write_capped(&self.file, &out, FILE_MAX)?;
+        }
+        Ok(cleared)
     }
 
     /// Ticket 1040 (Locate): the place moved; its tasks, its place record and the worktrees under it follow.

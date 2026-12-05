@@ -1,0 +1,2 @@
+- Removed the percentage-based Run budget and Day budget caps (`run-budget`, `day-budget`) from Team settings, goal runs, and Decision cards; Turn budget, Context handover, and Codex weekly reset keep working unchanged.
+- Existing `playbook.toml` files containing `goal_run_budget` or `daily_budget` still load cleanly and drop the retired keys on next save; pending budget cards from before the upgrade are retired into a single Digest note, and `nunchiro task run-budget` / `day-budget` exit 0 with a deprecation note during the transition release.

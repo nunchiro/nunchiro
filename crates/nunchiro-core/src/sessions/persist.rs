@@ -406,10 +406,17 @@ impl Sessions {
                 tree.prune(&known);
             }
         }
-        sessions.end_pre_lock_home_seats();
-        sessions.close_canary_turns();
-        sessions.drop_orphan_asides(); // a closed session's words that never came home
+        sessions.post_open_cleanup();
         Ok(sessions)
+    }
+    fn post_open_cleanup(&mut self) {
+        if let Err(e) = crate::ledger::Ledger::open(&self.home).retire_budget_caps(queue::now_ms())
+        {
+            eprintln!("ledger budget retirement failed: {e}");
+        }
+        self.end_pre_lock_home_seats();
+        self.close_canary_turns();
+        self.drop_orphan_asides(); // a closed session's words that never came home
     }
     pub(super) fn save(&self) -> Result<(), String> {
         self.changed();

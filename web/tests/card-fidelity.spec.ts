@@ -39,7 +39,6 @@ const ROWS: Record<string, Row> = {
   lead_accounts: { none: CORE_WORDS },
   tidy: { none: CORE_WORDS },
   night_tidy: { none: CORE_WORDS },
-  budget: { none: CORE_WORDS },
 
   codex_reset: { later: 'an agent writes the reason' },
   merge: { later: 'an agent writes the title and the lessons' },

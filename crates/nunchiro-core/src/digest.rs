@@ -124,6 +124,7 @@ pub(crate) struct Inputs {
     pub shows: String,
     pub runs: Vec<(PathBuf, String, crate::schedule::Last)>,
     pub brief: Option<Brief>,
+    pub retired_budget: Option<(u64, usize)>,
 }
 
 /// An owner item of a group in the Digest, as its line: what its card said, the detail the card showed, and what a
@@ -284,6 +285,28 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
         counts.wrong += usize::from(line.wrong);
         lines.push(line);
     }
+    if let Some((at, count)) = i.retired_budget
+        && count > 0
+        && at >= since
+    {
+        let text = if count == 1 {
+            "Retired 1 budget cap card from before the upgrade".into()
+        } else {
+            format!("Retired {count} budget cap cards from before the upgrade")
+        };
+        lines.push(Line {
+            at,
+            group: "notes".into(),
+            text,
+            detail: Some("Run and daily spending caps were removed.".into()),
+            place: None,
+            task: None,
+            item: None,
+            kind: None,
+            entry: None,
+            wrong: false,
+        });
+    }
     // An owner item of a group set to Card is a card, not a line (above). A line with no item stays in every mode:
     // under Card the window shows it in Decisions until it is read (`DecisionsWidget`).
     lines.sort_by_key(|l| l.at);
@@ -319,6 +342,7 @@ mod tests {
             shows: "first".into(),
             runs: vec![],
             brief: None,
+            retired_budget: None,
         }
     }
     fn bot() -> Decision {

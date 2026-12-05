@@ -1,7 +1,7 @@
-// T-9 (FINAL-SPEC §7.5): No setting lost.
+// T-9 & T-12 Web (FINAL-SPEC §7.5): No setting lost, and Q6 budget removal complete.
 // Asserts the sorted list of all Settings FIELDS (built-in + registered) matches the stored baseline
-// (including the 7 D3 digest.* keys; run-budget/day-budget remain on Team until PR 1B T-12),
-// and that every key's `at` selector resolves on its page.
+// (including the 7 D3 digest.* keys), that every key's `at` selector resolves on its page, and that
+// PR 1B removed run-budget/day-budget controls while preserving turn-budget, context-handover, and codex_reset_week_max.
 import type { Page } from '@playwright/test';
 import type { Field } from '../src/features/registry';
 import { expect, openWindow, stripOnTop, test } from './fixtures';
@@ -195,6 +195,9 @@ test('T-9 settings_field_set_complete_and_selectors_resolve: sorted FIELDS basel
       const codexRow = app.locator('.settings .psplit-opt[role="option"]').filter({ hasText: 'Codex' }).first();
       await expect(codexRow).toBeVisible();
       await codexRow.click();
+      // T-12 Web: verify usage.codex_reset_week_max remains intact under Codex limit resets.
+      await app.locator('.settings input[name="cxr-agent"][value="allow"]').click();
+      await expect(app.locator('.settings .cxr-cap input[type="number"]')).toBeVisible();
       // Pick a specific default agent so Model and Permissions rows appear.
       const agentSelect = app.locator('.settings [data-row="newDefaultAgent"] select');
       await expect(agentSelect).toBeVisible();
@@ -202,10 +205,15 @@ test('T-9 settings_field_set_complete_and_selectors_resolve: sorted FIELDS basel
     }
 
     if (page === 'team') {
-      // Wait for Lead rules to load for the scoped project; verify PR 1B budget controls still exist in PR 1A-3.
+      // Wait for Lead rules to load for the scoped project; verify T-12 (Q6):
+      // run-budget and day-budget are gone, while turn-budget and context-handover remain.
       await expect(app.locator('.settings [data-setting="place"]').first()).toBeVisible();
-      await expect(app.locator('.settings input[name="place-run-budget"]').first()).toBeAttached();
-      await expect(app.locator('.settings input[name="place-day-budget"]').first()).toBeAttached();
+      await expect(app.locator('.settings input[name="place-run-budget"]')).toHaveCount(0);
+      await expect(app.locator('.settings input[name="place-day-budget"]')).toHaveCount(0);
+      await expect(app.locator('.settings [data-setting="run-budget"], .settings [data-row="run-budget"]')).toHaveCount(0);
+      await expect(app.locator('.settings [data-setting="day-budget"], .settings [data-row="day-budget"]')).toHaveCount(0);
+      await expect(app.locator('.settings [data-row="turn-budget"] input[name="place-turns"]').first()).toBeAttached();
+      await expect(app.locator('.settings [data-row="context-handover"] input[name="place-context"]').first()).toBeAttached();
       // If Reporting (Card vs Digest) is collapsed because the lead is off, expand its disclosure so digest.* rows mount.
       const digestToggle = app.locator('.settings #h-digest summary');
       if (await digestToggle.count()) await digestToggle.click();

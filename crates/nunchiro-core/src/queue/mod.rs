@@ -388,6 +388,8 @@ pub struct Queue {
     outbox_approved: Vec<Approved>,
     /// Round 2: owner items of a kind this core does not know (a newer core's), shown nowhere and written back as read.
     foreign_owner: Vec<Value>,
+    /// Q6 upgrade: pending budget cap cards retired on load (`(at_ms, count)`), reported once in the Digest.
+    retired_budget: Option<(u64, usize)>,
     /// Counts saves: a window loop builds no snapshot while this and the registry's own count stand still.
     revision: std::sync::atomic::AtomicU64,
 }
@@ -506,6 +508,27 @@ fn night_tidy_text(n: usize) -> String {
         if n == 1 { "" } else { "s" }
     )
 }
+/// Ticket 1002 lane 2 + Q6 upgrade: strips retired budget cards (counted for the Digest) and sets aside unknown newer
+/// owner kinds into `foreign_owner` so they are written back untouched.
+fn partition_owner_cards(value: &mut Value, foreign_owner: &mut Vec<Value>) -> usize {
+    let mut retired = 0usize;
+    if let Some(owner) = value.get_mut("owner").and_then(Value::as_array_mut) {
+        owner.retain(|i| {
+            if i["owner"]["type"].as_str() == Some("budget") {
+                retired += 1;
+                return false;
+            }
+            let known = i["owner"]["type"]
+                .as_str()
+                .is_none_or(|t| OWNER_KINDS.contains(&t));
+            if !known {
+                foreign_owner.push(i.clone());
+            }
+            known
+        });
+    }
+    retired
+}
 impl Queue {
     pub fn open(home: &Path) -> Result<Self, String> {
         Self::open_owned(home, |_| true)
@@ -539,6 +562,7 @@ impl Queue {
         };
         // Round 2 (Codex note): a newer core's owner cards, kept untouched and written back on every save.
         let mut foreign_owner: Vec<Value> = vec![];
+        let mut retired_budget = 0usize;
         let disk = match file {
             None => empty(),
             Some(mut file) => {
@@ -568,19 +592,7 @@ impl Queue {
                     }
                     let mut value: Value = serde_json::from_slice(&bytes)
                         .map_err(|e| format!("invalid queue: {e}"))?;
-                    // Ticket 1002 lane 2: a newer core's owner kind is set aside, not a reason to refuse the store; round 2:
-                    // it is kept as it is and written back, never lost at the next save.
-                    if let Some(owner) = value.get_mut("owner").and_then(Value::as_array_mut) {
-                        owner.retain(|i| {
-                            let known = i["owner"]["type"]
-                                .as_str()
-                                .is_none_or(|t| OWNER_KINDS.contains(&t));
-                            if !known {
-                                foreign_owner.push(i.clone());
-                            }
-                            known
-                        });
-                    }
+                    retired_budget = partition_owner_cards(&mut value, &mut foreign_owner);
                     if !value.is_object() {
                         return Err("invalid queue: expected an object".into());
                     }
@@ -633,6 +645,7 @@ impl Queue {
             outbox_yes: BTreeMap::new(),
             outbox_approved: vec![],
             foreign_owner,
+            retired_budget: (retired_budget > 0).then(|| (now_ms(), retired_budget)),
             revision: Default::default(),
         };
         // Old evidence remains visible but cannot authorize input to a new process.
@@ -645,7 +658,14 @@ impl Queue {
         }
         // Ticket 1109: a setup ask for a worktree removed while it waited opened the start-up sheet at every start.
         queue.disk.owner.retain(|i| !gone_setup(i));
+        if retired_budget > 0 {
+            queue.save()?;
+        }
         Ok(queue)
+    }
+    /// Q6 upgrade: `(at_ms, count)` of pending budget cap cards retired on load, if any.
+    pub(crate) fn retired_budget(&self) -> Option<(u64, usize)> {
+        self.retired_budget
     }
     /// The same drop while the core runs (its auto-clean task calls this every 30 s): a worktree removed by the
     /// auto-clean, `git worktree remove` or `rm` takes its ask with it. A sweep that drops nothing writes nothing.

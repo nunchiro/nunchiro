@@ -106,12 +106,47 @@ def prepare_codex_home(src_home, dst_home):
     src, dst = Path(src_home) / "auth.json", Path(dst_home)
     if not src.is_file():
         return None
-    dst.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(dst, 0o700)
-    target = dst / "auth.json"
-    shutil.copyfile(src, target)
-    os.chmod(target, 0o600)
+    # A planted symlink at dst or its parent would put the copy (and remove_codex_home's delete) outside the work
+    # folder; dst on the source folder would overwrite, then delete, the owner's real sign-in.
+    if dst.parent.is_symlink() or dst.is_symlink() or (dst.exists() and not dst.is_dir()):
+        raise SystemExit(f"{dst} is not a plain folder: refusing to copy the Codex sign-in there")
+    if dst.exists() and dst.resolve() == src.parent.resolve():
+        raise SystemExit(f"{dst} is the Codex sign-in's own folder: refusing to copy it onto itself")
+    data = src.read_bytes()  # the source is only read: the seat's Codex writes to its own copy
+    dst.mkdir(mode=0o700, exist_ok=True)
+    folder = os.open(dst, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    tmp = f".auth.json.{os.getpid()}"
+    try:
+        os.fchmod(folder, 0o700)
+        # Created 0600 (never readable by others, whatever the umask), then renamed over a stale copy or a planted
+        # symlink: a rename replaces the link itself, never the file it points to.
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+        try:
+            os.fchmod(fd, 0o600)
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+        os.replace(tmp, "auth.json", src_dir_fd=folder, dst_dir_fd=folder)
+    except BaseException:
+        try:
+            os.unlink(tmp, dir_fd=folder)
+        except FileNotFoundError:
+            pass
+        raise
+    finally:
+        os.close(folder)
     return dst
+
+
+def remove_codex_home(dst):
+    """Delete the copied sign-in folder and nothing outside it: a symlink there (or at its parent) is not followed."""
+    dst = Path(dst)
+    if dst.parent.is_symlink():
+        return
+    if dst.is_symlink():
+        dst.unlink()
+    elif dst.is_dir():
+        shutil.rmtree(dst)
 
 
 def codex_isolation_args(codex_home=None):
@@ -874,28 +909,33 @@ def spread(n, seats):
 def run(nunchiro, size, work, machine, remote_project=None, project_root=None, self_test=False):
     rec = dict(sends=[], readings=[], cards=[], outward=[], startup=[])
     started = time.time()
-    t = Trial(nunchiro, work, machine, remote_project, project_root, self_test)
     try:
-        t.start()
-        agents = t.agents()
-        stop, shut = threading.Event(), threading.Event()
-        threading.Thread(target=window, args=(t, shut), daemon=True).start()
-        reader = threading.Thread(target=readings, args=(t, size["readings"], stop, rec))
-        reader.start()
-        parallel([(delivery, (t, s, ks, rec)) for s, ks in spread(size["sends"], list(t.seats)).items()])
-        claude = [l for l, s in t.seats.items() if s["kind"] == "claude"]
-        parallel([(cards, (t, s, ks, rec)) for s, ks in spread(size["cards"], claude).items()])
-        if len(rec["readings"]) < size["readings"]:
-            reader.join(timeout=600)
-        stop.set()
-        reader.join()
-        parallel([(outward, (t, s, ks, rec)) for s, ks in spread(size["outward"], list(t.seats)).items()])
-        startup(t, (STARTUP_SELF_TEST if self_test else STARTUP_PLAN)[:size["startup"]], rec)
+        t = Trial(nunchiro, work, machine, remote_project, project_root, self_test)
+        try:
+            t.start()
+            agents = t.agents()
+            stop, shut = threading.Event(), threading.Event()
+            threading.Thread(target=window, args=(t, shut), daemon=True).start()
+            reader = threading.Thread(target=readings, args=(t, size["readings"], stop, rec))
+            reader.start()
+            parallel([(delivery, (t, s, ks, rec)) for s, ks in spread(size["sends"], list(t.seats)).items()])
+            claude = [l for l, s in t.seats.items() if s["kind"] == "claude"]
+            parallel([(cards, (t, s, ks, rec)) for s, ks in spread(size["cards"], claude).items()])
+            if len(rec["readings"]) < size["readings"]:
+                reader.join(timeout=600)
+            stop.set()
+            reader.join()
+            parallel([(outward, (t, s, ks, rec)) for s, ks in spread(size["outward"], list(t.seats)).items()])
+            startup(t, (STARTUP_SELF_TEST if self_test else STARTUP_PLAN)[:size["startup"]], rec)
+        finally:
+            seats = list(t.seats.values())
+            if "shut" in locals():
+                shut.set()
+            t.stop()
     finally:
-        seats = list(t.seats.values())
-        if "shut" in locals():
-            shut.set()
-        t.stop()
+        # The copied Codex sign-in must not outlive the run: SystemExit, Ctrl-C and a failed Trial setup skip main's
+        # rmtree(work), which keeps the rest of work (serve.log) for debugging. SIGTERM and SIGKILL skip this too.
+        remove_codex_home(Path(work) / "codex-home")
     prompts = len(rec["sends"]) + len(rec["cards"]) + len(rec["outward"])  # step 5 sends no prompt
     return dict(date=time.strftime("%Y-%m-%d"), started=time.strftime("%Y-%m-%d %H:%M", time.localtime(started)),
                 minutes=round((time.time() - started) / 60, 1), prompts=prompts, self_test=self_test, machine=machine,

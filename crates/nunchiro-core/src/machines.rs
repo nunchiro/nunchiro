@@ -291,7 +291,7 @@ fn send_start(home: &Path, alias: &str, request: Request, master: Option<&Path>)
             || (wrapped && lower.contains("malformed request"));
         if wrapped && unknown_wrap {
             RefusalCode::UnsupportedVersion.format(&format!(
-                "{alias} runs an older Nunchiro that cannot enforce this machine's access or worker cap. Update Nunchiro there (Settings > Machines shows the command)."
+                "{alias} runs an older Nunchiro that cannot keep this machine's access level or worker cap. Update Nunchiro there (Settings > Machines shows the command)."
             ))
         } else if wrapped {
             crate::api::refusal::classify_remote_error(alias, &e)
@@ -359,8 +359,6 @@ fn dispatch_resolved(
         request,
         Request::Remote { .. }
             | Request::Forwarded { .. }
-            | Request::Admit { .. }
-            | Request::MachineStart { .. }
             | Request::MachineStatus { .. }
             | Request::Hook { .. }
     ) {

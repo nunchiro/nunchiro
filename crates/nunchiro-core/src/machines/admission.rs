@@ -256,8 +256,9 @@ pub(crate) fn check_access_ceiling(
         prev_config_flag = a == "-c" || a == "--config";
     }
     if asks_bypass {
-        return Err(RefusalCode::ApprovalRequired
-            .format("requested permission flags exceed this machine's access level"));
+        return Err(RefusalCode::ApprovalRequired.format(
+            "this machine is capped below Full access; its start arguments set their own permission",
+        ));
     }
     Ok(())
 }

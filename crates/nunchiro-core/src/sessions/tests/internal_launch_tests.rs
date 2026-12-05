@@ -412,7 +412,7 @@ const SITES: &[(&str, &str, Site)] = &[
     ),
     (
         "advance.rs",
-        r#".launch_as(Some(&caller), session, false)"#,
+        r#"let launch = match sessions.launch_as(Some(&caller), session, false) {"#,
         In(READ_ONLY_SEAT),
     ),
     (
@@ -440,7 +440,7 @@ const SITES: &[(&str, &str, Site)] = &[
     ),
     (
         "machines.rs",
-        r#".launch_as(Some(&caller), session, true)?"#,
+        r#".launch_as(Some(caller), session, true)?"#,
         Own("a start forwarded from another Mac: checked there"),
     ),
     (

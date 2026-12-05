@@ -606,10 +606,10 @@ fn accept(registry: &Mutex<Sessions>, alias: &str, stopping: &Stop, line: &[u8])
         return;
     };
     let mut rows = clean(alias, sessions);
+    let mut wake = false;
     if let Ok(mut s) = registry.lock()
         && !stopping.stopped()
     {
-        s.changed(); // the window's machine rows
         // A push read before the remote applied an answer must not offer that item again; once a push no longer
         // holds it, the remote is done with it and the mark goes.
         let pushed: BTreeSet<String> = rows
@@ -643,13 +643,27 @@ fn accept(registry: &Mutex<Sessions>, alias: &str, stopping: &Stop, line: &[u8])
         for row in &mut rows {
             row.pending.retain(|d| !answered.contains_key(&d.id));
         }
+        let rows_changed = match s.remote.cache.get(alias) {
+            Some(prev) => serde_json::to_vec(prev).ok() != serde_json::to_vec(&rows).ok(),
+            None => true,
+        };
         s.remote.cache.insert(alias.into(), rows);
         // The flag only chooses this side's own sentence; no text of the relay's is shown.
+        let mut error_changed = false;
         if let Some(channel) = s.remote.channels.get_mut(alias)
             && channel.state == ChannelState::Up
         {
-            channel.error = ssh_login.then(|| ssh_login_note(alias));
+            let next_error = ssh_login.then(|| ssh_login_note(alias));
+            error_changed = channel.error != next_error;
+            channel.error = next_error;
         }
+        if rows_changed || error_changed {
+            s.changed(); // the window's machine rows
+            wake = true;
+        }
+    }
+    if wake {
+        crate::pty::wake_windows();
     }
 }
 /// Rows keep only well-formed, unique ids, and only the decisions of their own session.
@@ -838,6 +852,97 @@ mod tests {
         assert!(
             timed < 32,
             "{timed} waits ran their whole time while 8 MiB arrived"
+        );
+    }
+
+    // L6-3: a remote session push with a new pending card wakes an idle local window immediately
+    // rather than waiting for IDLE_EVERY or NUNCHIRO_WINDOW_TICK_MS.
+    #[test]
+    fn ssh_relay_accept_wakes_idle_window_immediately() {
+        let home = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.scratch")
+            .join(format!("ssh-wake-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let home = home.canonicalize().unwrap();
+        crate::http::output_counts(&home)
+            .tick_ms
+            .store(5000, Ordering::SeqCst);
+        let registry = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let (port, token) = crate::http::spawn(&home, registry.clone(), stopping.clone()).unwrap();
+        let mut ws = crate::http::tests::connect(port, &token);
+        if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
+            s.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        }
+        // Drain initial layout + empty snapshot frames, then let the window park past SNAPSHOT_EVERY.
+        let warmup = Instant::now() + Duration::from_millis(250);
+        while Instant::now() < warmup {
+            let _ = ws.read();
+        }
+        let now = crate::queue::now_ms();
+        let payload = serde_json::json!({
+            "type": "sessions",
+            "sessions": [{
+                "id": "remote-sess-1",
+                "kind": "claude",
+                "project": "/tmp/remote-proj",
+                "cwd": "/tmp/remote-proj",
+                "label": "Remote Seat",
+                "state": "running",
+                "agent_session_id": null,
+                "agent_version": null,
+                "untested": false,
+                "pid": null,
+                "pending": [{
+                    "id": "remote-card-1",
+                    "session_id": "remote-sess-1",
+                    "scope": "session",
+                    "kind": "permission",
+                    "text": "Allow Bash?",
+                    "choices": [{"label": "Allow", "keys": ["1"], "changes_settings": false}],
+                    "sources": ["hook"],
+                    "observed_at": now,
+                    "actionable": true,
+                    "reconciled": false,
+                    "hook_event_id": null
+                }]
+            }],
+            "ssh_login": false
+        })
+        .to_string();
+        let stop = Stop {
+            core: stopping.clone(),
+            machine: Arc::default(),
+            retry: Arc::default(),
+        };
+        let sent = Instant::now();
+        accept(&registry, "box", &stop, payload.as_bytes());
+        let deadline = sent + Duration::from_millis(500);
+        let mut received_at = None;
+        while Instant::now() < deadline {
+            if let Ok(tungstenite::Message::Text(text)) = ws.read()
+                && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
+                && v["event"] == "snapshot"
+                && v["sessions"].as_array().is_some_and(|rows| {
+                    rows.iter().any(|r| {
+                        r["id"] == "remote-sess-1"
+                            && r["pending"]
+                                .as_array()
+                                .is_some_and(|p| p.iter().any(|c| c["id"] == "remote-card-1"))
+                    })
+                })
+            {
+                received_at = Some(sent.elapsed());
+                break;
+            }
+        }
+        stopping.store(true, Ordering::SeqCst);
+        let _ = fs::remove_dir_all(&home);
+        let elapsed = received_at.expect("window never received remote pending card within 500ms");
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "remote pending card arrived in {elapsed:?}, expected < 200ms"
         );
     }
 }

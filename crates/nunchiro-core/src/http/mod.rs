@@ -46,8 +46,12 @@ pub use widget_kinds::WIDGET_KINDS;
 // Ticket 1162: two parts with their own job moved out; each child says its own in one `//!` line.
 mod answer;
 pub(crate) use answer::start_like_window;
+mod deadline;
 mod jobs;
 use answer::answer;
+#[cfg(test)]
+pub(crate) use deadline::output_counts;
+use deadline::*;
 use jobs::*;
 
 use crate::{api::*, sessions::Sessions, store};
@@ -89,63 +93,8 @@ const EVICT_PAUSE: Duration = Duration::from_millis(1);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_WATCHES: usize = 64;
 const MAX_MESSAGE: usize = 1 << 20;
-/// The read timeout of a window loop without a wake pipe, which must poll for output.
-const POLL: Duration = Duration::from_millis(8);
-/// `NUNCHIRO_WINDOW_TICK_MS`: a fixed idle wait. A test makes it far longer than any echo it waits for, so a return to
-/// fixed-interval polling shows up as a timeout, not as a slow host.
-fn tick_override() -> Option<Duration> {
-    static TICK: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
-    *TICK.get_or_init(|| {
-        std::env::var("NUNCHIRO_WINDOW_TICK_MS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .map(|ms: u64| Duration::from_millis(ms.clamp(1, i32::MAX as u64)))
-    })
-}
-fn tick() -> Duration {
-    tick_override().unwrap_or(POLL)
-}
-// v1a-27: test counters are per core home; concurrent fixture windows must not share measurements.
-#[cfg(test)]
-#[derive(Default)]
-pub(crate) struct OutputCounts {
-    locks: std::sync::atomic::AtomicU64,
-    pub(crate) passes: std::sync::atomic::AtomicU64,
-    pub(crate) builds: std::sync::atomic::AtomicU64, // snapshots built
-}
-#[cfg(test)]
-pub(crate) fn output_counts(home: &Path) -> Arc<OutputCounts> {
-    use std::{path::PathBuf, sync::OnceLock};
-    static COUNTS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<OutputCounts>>>> = OnceLock::new();
-    COUNTS
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap()
-        .entry(home.into())
-        .or_default()
-        .clone()
-}
-/// v1a-27: after a wake the loop ignores further wakes this long, so a flooding session costs each window at most
-/// one output pass per interval; output that arrives meanwhile goes out in one frame.
-const BATCH: Duration = Duration::from_millis(2);
 /// The accept loop's longest wait; a connection ends it at once. It only bounds how late `stopping` is seen.
 const ACCEPT_WAIT: Duration = Duration::from_secs(1);
-const SNAPSHOT_EVERY: Duration = Duration::from_millis(100);
-/// A window loop's timed checks (snapshot, resync, chat, layout) run every `SNAPSHOT_EVERY` while its `FastWindow`
-/// lasts after agent output or a holder end, then every `IDLE_EVERY`, so an open window on an idle core wakes about
-/// twice a second instead of 10-14 times. Output itself still goes out on its wake at once.
-const IDLE_EVERY: Duration = Duration::from_millis(500);
-/// The longest a window goes without building a snapshot while nothing it counts changed.
-const SNAPSHOT_FORCE: Duration = Duration::from_secs(1);
-fn cadence(active_until: Instant) -> Duration {
-    if Instant::now() < active_until {
-        SNAPSHOT_EVERY
-    } else {
-        IDLE_EVERY
-    }
-}
-/// How often each window's loop looks at layout.toml for hand edits and other windows' saves.
-const LAYOUT_EVERY: Duration = Duration::from_millis(250);
 /// v1a-53: output bytes a window may have sent and not acked as parsed, per watched session, whatever the rest of the
 /// window has unacked: a quiet session (an echo) is never held behind a busy one. Tuned on stream-8 WebKit
 /// (docs/v1/figures.md, V1A-53): worst frame 137-215 ms at 4 MiB per session, 101-148 at 2, 48-86 at 1.
@@ -542,79 +491,6 @@ fn connection(
     served
 }
 
-/// A stream whose reads share one deadline, so trickling a byte at a time cannot extend the handshake.
-struct Deadline {
-    stream: TcpStream,
-    until: Option<Instant>,
-    first: Option<Instant>, // v1a-13: FIRST_BYTES deadline until the first byte arrives
-    wake: Option<crate::pty::Wake>, // set once authenticated: an idle read also ends on PTY output
-    quiet: Option<Instant>, // v1a-27: set by a wake; until then an idle read ignores the wake
-    // S9: the loop's next timed check (snapshot, resync, layout); an idle read with a wake pipe waits until then.
-    due: Instant,
-}
-impl std::io::Read for Deadline {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if let Some(until) = self.until {
-            let until = self.first.map_or(until, |first| first.min(until)); // v1a-13
-            let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(std::io::ErrorKind::TimedOut.into());
-            }
-            self.stream.set_read_timeout(Some(left))?;
-        } else if let Some(wake) = &self.wake {
-            // tungstenite reads only when it has no complete frame buffered: this is the idle wait. Return to the
-            // loop when output arrives or the tick passes; sleep only until the socket has bytes otherwise.
-            let mut fds = [
-                libc::pollfd {
-                    fd: self.stream.as_raw_fd(),
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
-                libc::pollfd {
-                    fd: wake.fd(),
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
-            ];
-            // v1a-27: within `BATCH` of a wake, wait on the socket alone first; output that arrives meanwhile
-            // stays in the wake pipe and goes out with the next pass, so any flood costs each loop one pass per
-            // `BATCH`.
-            let left = (self.quiet.take()).map_or(Duration::ZERO, |q| {
-                q.saturating_duration_since(Instant::now())
-            });
-            if !left.is_zero() {
-                unsafe { libc::poll(fds.as_mut_ptr(), 1, left.as_micros().div_ceil(1000) as i32) };
-            }
-            if fds[0].revents == 0 {
-                // S9: no fixed tick: output, a layout command or a job reply wakes the loop (`pty::wake_windows`).
-                let idle = tick_override()
-                    .unwrap_or_else(|| self.due.saturating_duration_since(Instant::now()));
-                unsafe { libc::poll(fds.as_mut_ptr(), 2, idle.as_micros().div_ceil(1000) as i32) };
-                if fds[0].revents == 0 {
-                    wake.drain(); // only now: output that arrived beside a frame must still wake the next idle wait
-                    if fds[1].revents != 0 {
-                        self.quiet = Some(Instant::now() + BATCH);
-                    }
-                    return Err(std::io::ErrorKind::WouldBlock.into());
-                }
-            }
-        }
-        let n = self.stream.read(buf)?;
-        if n > 0 {
-            self.first = None; // v1a-13
-        }
-        Ok(n)
-    }
-}
-impl std::io::Write for Deadline {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.stream.write(buf)
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.stream.flush()
-    }
-}
-
 #[allow(clippy::result_large_err)]
 fn handshake(
     stream: TcpStream,
@@ -640,6 +516,8 @@ fn handshake(
         wake: None,
         quiet: None,
         due: now,
+        #[cfg(test)]
+        counts: None,
     };
     let mut ws = tungstenite::accept_hdr_with_config(
         stream,
@@ -681,6 +559,10 @@ fn serve(
 ) -> Result<(), String> {
     #[cfg(test)]
     let output_counts = output_counts(home);
+    #[cfg(test)]
+    {
+        ws.get_mut().counts = Some(output_counts.clone());
+    }
     // V2.5-15: a browser is never a window CLI layout commands go to, and gets no layout.
     let mut window = role.is_none().then(|| layout::Window::open(home));
     let mut feed = false; // V2.5-17: the chat feed reads chat only: no snapshots, browser or machine events
@@ -704,6 +586,7 @@ fn serve(
     let mut chat_watches: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new(); // v1b-02
     let mut last_snapshot = String::new();
     let mut snapshot_at = Instant::now() - SNAPSHOT_EVERY;
+    let mut question_due: Option<Instant> = None;
     let mut fast = crate::server::FastWindow::new(Instant::now(), crate::pty::output_seq());
     let (mut built, mut built_at) = (None, Instant::now());
     // Ticket 592: the newest core event this window has heard of; room events after it are pushed.
@@ -724,18 +607,16 @@ fn serve(
     let mut search_cancel = SearchCancel(vec![]);
     while !stopping.load(Ordering::SeqCst) {
         let every = cadence(fast.until()); // S9: an idle read lasts until the next timed check, not an 8 ms tick
-        let layout_due = window
-            .is_some()
-            .then(|| layout_at + LAYOUT_EVERY.max(every));
-        ws.get_mut().due =
-            (snapshot_at.min(synced_at) + every).min(layout_due.unwrap_or(snapshot_at + every));
+        ws.get_mut().due = next_due(snapshot_at, synced_at, layout_at, window.is_some(), every, question_due);
         let read = ws.read();
         let idle_read = matches!(&read, Err(tungstenite::Error::Io(e))
             if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut));
         let seq = crate::pty::output_seq();
         // The idle read ended on the wake pipe (`Deadline::quiet` is set only then): a ring that is no output.
         let rung = idle_read && ws.get_ref().quiet.is_some();
-        if !fast.output(Instant::now(), seq) && (!idle_read || rung) {
+        let output = fast.output(Instant::now(), seq);
+        let woken = rung && !output;
+        if !output && (!idle_read || rung) {
             // A frame (the window's own once-a-second heartbeat among them) or another ring (a job reply, a board
             // change) gets one prompt timed pass, so what it changed shows at once, without keeping the loop at the
             // fast cadence.
@@ -1608,7 +1489,8 @@ fn serve(
             fast.in_flight(true); // a feed never reads the registry's answer: its output holds stay long
             snapshot_at = Instant::now();
         }
-        if snapshot_at.elapsed() >= every {
+        let q_due = question_due.is_some_and(|d| Instant::now() >= d);
+        if !feed && (snapshot_at.elapsed() >= every || woken || q_due) {
             snapshot_at = Instant::now();
             #[cfg(test)]
             crate::machines::refresh_tests::record(home, true);
@@ -1626,8 +1508,8 @@ fn serve(
                     crate::pty::output_seq(),
                     crate::board::sources::revision(), // board.json holds the board's decisions
                 );
-                // Measured from this pass's start, so the force lands on the pass a second later, not the one after.
-                let fresh = built != Some(key) || snapshot_at - built_at >= SNAPSHOT_FORCE;
+                // Measured from this pass's start, so the force lands on the pass SNAPSHOT_FORCE later.
+                let fresh = q_due || built != Some(key) || snapshot_at - built_at >= SNAPSHOT_FORCE;
                 if fresh {
                     (built, built_at) = (Some(key), snapshot_at);
                 }
@@ -1658,13 +1540,7 @@ fn serve(
                 ..
             }) = snapshot
             {
-                // Look 11-17 v8 (area B S2-1): a question is drawn with its choices or not yet (`question_held`).
-                let now = crate::queue::now_ms();
-                for session in &mut sessions {
-                    session
-                        .pending
-                        .retain(|i| !crate::sessions::question_held(i, now));
-                }
+                question_due = hide_held_questions(&mut sessions);
                 // S9: written straight to text (no `serde_json::Value` of every row) every 100 ms, to compare.
                 #[derive(serde::Serialize)]
                 struct Event<'a> {

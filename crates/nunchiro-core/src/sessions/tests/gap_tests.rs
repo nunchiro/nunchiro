@@ -590,7 +590,7 @@ fn the_window_sees_the_box_the_tick_read_from_the_last_output() {
         .unwrap()
         .meta
         .label = "Unmarked".into();
-    let unmarked = window_sees(&mut ws, &id, Duration::from_secs(3), |s| {
+    let unmarked = window_sees(&mut ws, &id, Duration::from_secs(9), |s| {
         s["label"] == "Unmarked"
     });
     stopping.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -608,10 +608,10 @@ fn the_window_sees_the_box_the_tick_read_from_the_last_output() {
         boxed <= Duration::from_millis(300),
         "the window showed at_box {boxed:?} after the tick read the box"
     );
-    // `SNAPSHOT_FORCE` (1 s) from the last build, plus the pass cadence that lands on it.
+    // `SNAPSHOT_FORCE` (5 s) from the last build, plus `IDLE_EVERY` (2 s) cadence that lands on it.
     let unmarked = unmarked.expect("an unmarked change never reached the window");
     assert!(
-        unmarked <= Duration::from_millis(1600),
+        unmarked <= Duration::from_millis(7500),
         "an unmarked change took {unmarked:?}"
     );
 }
@@ -628,4 +628,179 @@ fn only_work_in_flight_keeps_the_long_output_hold() {
     let mut f = seat("gap-in-turn", AgentKind::Claude, &claude_box(""));
     hook(&mut f, "UserPromptSubmit");
     assert!(f.core.in_flight(), "a turn");
+}
+
+/// L6-3: a session sitting on a settled permission or question card (`blocked == true`, `!working`) has nothing
+/// in flight, so footer redraws do not hold `FastWindow` at `ACTIVE`.
+#[test]
+fn settled_waiting_card_is_not_in_flight() {
+    let mut f = seat("gap-settled-card", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    let now = queue::now_ms();
+    f.core
+        .queue
+        .screen(
+            &f.id,
+            queue::Kind::Permission,
+            "Allow Bash?".into(),
+            vec![queue::Choice {
+                label: "Yes".into(),
+                keys: vec!["1".into()],
+                changes_settings: false,
+            }],
+            now,
+        )
+        .unwrap();
+    assert!(
+        crate::delivery::blocked(&f.core.queue.items_of(&f.id)),
+        "session must have a settled blocking card"
+    );
+    assert!(!f.core.queue.attention(&f.id).working);
+    assert!(
+        !f.core.in_flight(),
+        "settled waiting card must not pin in_flight() true"
+    );
+}
+
+/// L6-3: empty-queue `deliver()` returns `Ok(false)` on the O(1) idle fast-path with zero work.
+#[test]
+fn deliver_idle_fast_path_returns_false_cleanly() {
+    let mut f = seat("gap-idle-deliver", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    assert!(
+        !f.core.has_delivery_work(),
+        "idle seat should have no delivery work"
+    );
+    assert_eq!(f.core.deliver(), Ok(false));
+    assert!(f.core.next_deadline().is_none(), "no timers on idle seat");
+}
+
+/// L6-3: every internal timer (`unredrawn`, `question_held`, `queue.hide_over`, `closing`, `hand_sent`,
+/// `typing_until` with queued send, and open L6-2 `CONTRACTS`) surfaces a bounded `next_deadline()` and fires on time.
+#[test]
+fn next_deadline_surfaces_all_internal_timers_and_fires_on_time() {
+    use std::time::Duration;
+    // 1. `unredrawn` (RESIZE_GRACE_MS = 1500ms)
+    let mut f = seat("dl-unredrawn", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    let screen = crate::waiting::screen::Screen::new(80, 24);
+    let now = std::time::Instant::now();
+    f.core.entries.get_mut(&f.id).unwrap().observer.unredrawn = Some((screen, now));
+    assert!(f.core.in_flight(), "unredrawn keeps in_flight true");
+    let d = f.core.next_deadline().expect("unredrawn deadline");
+    assert!(
+        d <= Duration::from_millis(crate::queue::RESIZE_GRACE_MS),
+        "unredrawn deadline {d:?}"
+    );
+    // Past grace: tick restores screen and clears unredrawn.
+    f.core.entries.get_mut(&f.id).unwrap().observer.unredrawn.as_mut().unwrap().1 =
+        now - Duration::from_millis(crate::queue::RESIZE_GRACE_MS + 10);
+    f.core.tick().unwrap();
+    assert!(f.core.entries[&f.id].observer.unredrawn.is_none());
+
+    // 2. `question_held` (QUESTION_HOLD_MS = 1000ms)
+    let mut f = seat("dl-question", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    let now_ms = queue::now_ms();
+    f.core
+        .queue
+        .observe(
+            &f.id,
+            "Question",
+            &serde_json::json!({ "input": "Which option?" }),
+            "hook",
+            now_ms,
+        )
+        .unwrap();
+    let d = f.core.next_deadline().expect("question_held deadline");
+    assert!(
+        d <= Duration::from_millis(1000),
+        "question_held deadline {d:?}"
+    );
+
+    // 3. `queue.hide_over` (HOOK_EXPECTED_MS = 4000ms)
+    let mut f = seat("dl-hide", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    let now_ms = queue::now_ms();
+    let cid = "claude-hide-1";
+    f.core
+        .queue
+        .register(cid, AgentKind::Claude, now_ms)
+        .unwrap();
+    f.core
+        .queue
+        .observe(
+            cid,
+            "PreToolUse",
+            &serde_json::json!({ "tool_name": "Bash", "tool_input": {"command": "ls"} }),
+            "hook",
+            now_ms,
+        )
+        .unwrap();
+    f.core
+        .queue
+        .screen(
+            cid,
+            queue::Kind::Permission,
+            "Allow Bash?".into(),
+            vec![queue::Choice {
+                label: "Yes".into(),
+                keys: vec!["1".into()],
+                changes_settings: false,
+            }],
+            now_ms,
+        )
+        .unwrap();
+    let d = f.core.next_deadline().expect("hide_over deadline");
+    assert!(d <= Duration::from_millis(4000), "hide_over deadline {d:?}");
+
+    // 4. `closing` (CLOSE_UNDO_MS = 10s)
+    let mut f = seat("dl-closing", AgentKind::Claude, &claude_box(""));
+    f.core.entries.get_mut(&f.id).unwrap().meta.state = SessionState::Exited;
+    f.core.entries.get_mut(&f.id).unwrap().pty = None;
+    f.core.handle(Request::Close { id: f.id.clone() }).unwrap();
+    let d = f.core.next_deadline().expect("closing deadline");
+    assert!(
+        d <= Duration::from_millis(CLOSE_UNDO_MS),
+        "closing deadline {d:?}"
+    );
+
+    // 5. `hand_sent` (HAND_PROOF = 15s)
+    let mut f = seat("dl-hand", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    f.core.hand_sent.insert(
+        f.id.clone(),
+        ("s1".into(), 0, false, queue::now_ms(), std::time::Instant::now()),
+    );
+    let d = f.core.next_deadline().expect("hand_sent deadline");
+    assert!(d <= HAND_PROOF, "hand_sent deadline {d:?}");
+    f.core.hand_sent.get_mut(&f.id).unwrap().4 -= HAND_PROOF + Duration::from_millis(10);
+    f.core.deliver().unwrap();
+    assert!(f.core.hand_sent.is_empty(), "expired hand_sent settled");
+
+    // 6. `typing_until` with queued send (TYPING_QUIET = 5s)
+    let mut f = seat("dl-typing", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    typing(&mut f);
+    assert!(
+        f.core.next_deadline().is_none(),
+        "typing_until without queued send adds no deadline"
+    );
+    agent_line(&mut f, "queued line");
+    let d = f.core.next_deadline().expect("typing_until deadline");
+    assert!(d <= TYPING_QUIET, "typing_until deadline {d:?}");
+
+    // 7. Open L6-2 `CONTRACTS` (`INFLIGHT_IDLE = 15s`)
+    let mut f = seat("dl-contract", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    f.core.entered(&f.id, "send-dl-1", "hello world", true);
+    let d = f.core.next_deadline().expect("contract deadline");
+    assert!(d <= INFLIGHT_IDLE, "contract deadline {d:?}");
+    f.core
+        .age_contract("send-dl-1", INFLIGHT_IDLE + Duration::from_millis(50));
+    f.core.deliver().unwrap();
+    assert!(
+        !deliver::has_contracts(&f.core.home),
+        "expired contract resolved on deliver()"
+    );
 }

@@ -2,6 +2,7 @@
 use super::*;
 impl Sessions {
     pub(super) fn refresh(&mut self) -> Result<(), String> {
+        self.observe_board();
         self.refresh_unsaved()?;
         self.save_unsaved()
     }
@@ -14,8 +15,8 @@ impl Sessions {
     }
     /// `refresh` without its save: a change is marked `unsaved`, for a tick that saves once after its whole pass.
     pub(super) fn refresh_unsaved(&mut self) -> Result<(), String> {
-        // v1b-15
-        self.observe_board();
+        // v1b-15 & L6-3: background ticks skip board_key() file stats while idle; explicit refresh() checked above.
+        self.observe_board_tick();
         let mut changed = false;
         let mut saves = vec![];
         let mut finished_workers = vec![];
@@ -171,35 +172,12 @@ impl Sessions {
                         changed = true;
                         continue;
                     }
-                    if !entry.agent_ended
-                        && entry.meta.kind != AgentKind::Shell
-                        && let Some(code) = read_marker(&ended_marker(&self.home, &entry.meta.id))
-                        // Whole lines only: the wrapper's `echo` truncates before it writes.
-                        && code.ends_with('\n')
-                    {
-                        entry.agent_ended = true;
-                        // An answered marker ("seen") is an end an earlier core saw: its time is not now.
-                        if !code.starts_with("seen ") {
-                            entry.meta.ended_at.get_or_insert(queue::now_ms());
-                        }
-                        let marker = ended_marker(&self.home, &entry.meta.id);
-                        let code = code.trim().trim_start_matches("seen ").to_string();
-                        // The wrapper's go-ahead: from here every agent path refuses this session (`agent_live`).
-                        if let Err(e) = answer_marker(&marker, &code) {
-                            eprintln!("session {}: agent end not answered: {e}", entry.meta.id);
-                        }
-                        // Queued sends and a pending Enter are canceled by the next delivery pass.
-                        close_queue(&mut self.queue, &entry.meta.id, false);
-                        // A core restarted since keeps the card the first read raised (the screen is the shell's now).
-                        // Ticket 488: else the card waits for the agent's last output (`card_judged`), never here.
-                        if entry.meta.problem.is_none() && entry.pty.is_some() {
-                            entry.card_due = Some((
-                                std::time::Instant::now() + ENDED_MARK_WAIT,
-                                code.parse().ok(),
-                            ));
-                        } else if entry.meta.parent.is_some() && entry.meta.problem.is_none() {
-                            finished_workers.push(entry.meta.id.clone()); // as `card_judged` below, with no card to wait for
-                        }
+                    if check_ended_marker(
+                        &self.home,
+                        entry,
+                        &mut self.queue,
+                        &mut finished_workers,
+                    ) {
                         changed = true;
                     }
                     continue;
@@ -300,6 +278,62 @@ pub(super) fn resumable(meta: &Session) -> SessionState {
     } else {
         SessionState::Exited
     }
+}
+/// L6-3: fallback interval for checking an ended-agent marker file while PTY output is unchanged.
+const MARKER_FALLBACK: std::time::Duration = std::time::Duration::from_secs(2);
+/// L6-3: probes the ended-agent marker only when PTY output advanced (wrapper prints `ENDED_MARK` before
+/// writing the marker) or after `MARKER_FALLBACK`, cutting idle `open_regular` syscalls per session.
+fn check_ended_marker(
+    home: &Path,
+    entry: &mut Entry,
+    queue: &mut queue::Queue,
+    finished_workers: &mut Vec<String>,
+) -> bool {
+    if entry.agent_ended || entry.meta.kind == AgentKind::Shell {
+        return false;
+    }
+    let pty_end = entry.pty.as_ref().map_or(0, |p| p.end());
+    if let Some((last_end, at)) = entry.observer.marker_check
+        && last_end == pty_end
+        && at.elapsed() < MARKER_FALLBACK
+    {
+        return false;
+    }
+    let Some(code) = read_marker(&ended_marker(home, &entry.meta.id))
+        // Whole lines only: the wrapper's `echo` truncates before it writes.
+        .filter(|c| c.ends_with('\n'))
+    else {
+        // If `ENDED_MARK` already arrived in the PTY, leave `marker_check` unset so the next tick reads
+        // the marker immediately once `echo` finishes writing it.
+        let mark_seen = entry.pty.as_ref().is_some_and(ended_mark_in);
+        entry.observer.marker_check = (!mark_seen).then(|| (pty_end, std::time::Instant::now()));
+        return false;
+    };
+    entry.observer.marker_check = None;
+    entry.agent_ended = true;
+    // An answered marker ("seen") is an end an earlier core saw: its time is not now.
+    if !code.starts_with("seen ") {
+        entry.meta.ended_at.get_or_insert(queue::now_ms());
+    }
+    let marker = ended_marker(home, &entry.meta.id);
+    let code = code.trim().trim_start_matches("seen ").to_string();
+    // The wrapper's go-ahead: from here every agent path refuses this session (`agent_live`).
+    if let Err(e) = answer_marker(&marker, &code) {
+        eprintln!("session {}: agent end not answered: {e}", entry.meta.id);
+    }
+    // Queued sends and a pending Enter are canceled by the next delivery pass.
+    close_queue(queue, &entry.meta.id, false);
+    // A core restarted since keeps the card the first read raised (the screen is the shell's now).
+    // Ticket 488: else the card waits for the agent's last output (`card_judged`), never here.
+    if entry.meta.problem.is_none() && entry.pty.is_some() {
+        entry.card_due = Some((
+            std::time::Instant::now() + ENDED_MARK_WAIT,
+            code.parse().ok(),
+        ));
+    } else if entry.meta.parent.is_some() && entry.meta.problem.is_none() {
+        finished_workers.push(entry.meta.id.clone()); // as `card_judged` below, with no card to wait for
+    }
+    true
 }
 /// Ticket 488: what `AGENT_WRAPPER` prints into the terminal after the agent exits and before it writes the marker, an
 /// OSC terminals ignore. In the replay it follows all the agent's output, as the marker file cannot.

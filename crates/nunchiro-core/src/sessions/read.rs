@@ -560,17 +560,21 @@ impl Sessions {
 /// screen has not brought its choices yet (Claude and Codex draw their dialog a moment after the hook; the choices'
 /// keys are read there). Past it the question is a card with Cancel only, as before.
 const QUESTION_HOLD_MS: u64 = 1000;
-/// A question with no choices yet that the screen is about to pair. Only the snapshot a window is pushed leaves it
-/// out (http/mod.rs): the core's own gates and the owner socket's snapshot (`nunchiro agent wait` reads "blocked"
-/// from it) still see the item, so nothing is typed into its dialog meanwhile and no caller reads the agent as idle.
-pub(crate) fn question_held(item: &queue::Decision, now: u64) -> bool {
-    item.kind == queue::Kind::Question
+/// Remaining time a question with no choices yet is held from the window while the screen pairs its choices.
+pub(crate) fn question_hold_left(item: &queue::Decision, now: u64) -> Option<std::time::Duration> {
+    if item.kind == queue::Kind::Question
         && item.choices.is_empty()
         && !item.sources.contains("screen")
         && item.sources.iter().any(|s| s == "hook" || s == "transcript")
         // A Codex async question is answered by a message: no dialog brings it choices.
         && !queue::answered_by_message(item)
-        && now.saturating_sub(item.observed_at) < QUESTION_HOLD_MS
+    {
+        let elapsed = now.saturating_sub(item.observed_at);
+        if elapsed < QUESTION_HOLD_MS {
+            return Some(std::time::Duration::from_millis(QUESTION_HOLD_MS - elapsed));
+        }
+    }
+    None
 }
 
 /// A session's metadata and its observed transcript path, if any, for the sub-agent view to fold off the lock.

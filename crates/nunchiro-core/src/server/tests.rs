@@ -82,6 +82,7 @@ fn a_request_queued_behind_a_stop_or_exit_is_not_served() {
             &quitting,
             &home,
             &window,
+            None,
         )
         .unwrap();
         drop(server);
@@ -132,6 +133,7 @@ fn owner_socket_tree_add_checks_the_folder_off_the_registry_lock() {
                 quitting,
                 home,
                 &(0, String::new()),
+                None,
             )
         });
         in_check
@@ -273,6 +275,7 @@ fn owner_socket_refuses_a_folder_trust_yes() {
         &quitting,
         &home,
         &(0, String::new()),
+        None,
     )
     .unwrap();
     let mut line = String::new();
@@ -363,4 +366,58 @@ fn output_holds_the_fast_cadence_by_what_is_in_flight() {
     fast.hold(asked, ACTIVE);
     assert!(fast.output(asked + ms(1), 3));
     assert_eq!(fast.until(), asked + ACTIVE);
+}
+
+/// L6-3: repeated read-only `Request::List` polls (such as `relay --stream` every 200ms) must not hold
+/// `FastWindow` at `ACTIVE`, so an idle core backs off to `IDLE_TICK`.
+#[test]
+fn repeated_list_requests_do_not_hold_fast_window_active() {
+    let home = std::path::PathBuf::from("/tmp")
+        .join(format!("nlist-{}", &crate::store::new_id().unwrap()[..8]));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    let serve_home = home.clone();
+    let handle = thread::spawn(move || serve_locked(&serve_home));
+    // Wait until core.sock is bound and answering.
+    let ready_at = Instant::now();
+    while call(&home, Request::List).is_err() {
+        assert!(
+            ready_at.elapsed() < Duration::from_secs(5),
+            "serve_locked never answered"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let counter = cadence::tick_counts(&home);
+    let woken = || crate::pty::output_seq() + crate::pty::RINGS.load(Ordering::SeqCst);
+    let mut rounds = 0;
+    let (ticks, quiet) = loop {
+        rounds += 1;
+        // Let initial ACTIVE (2s) expire while polling Request::List every 200ms (like relay --stream).
+        let warmup_at = Instant::now();
+        while warmup_at.elapsed() < Duration::from_millis(2300) {
+            let _ = call(&home, Request::List).unwrap();
+            thread::sleep(Duration::from_millis(200));
+        }
+        let seq = woken();
+        let before = counter.load(Ordering::SeqCst);
+        let measure_at = Instant::now();
+        while measure_at.elapsed() < Duration::from_secs(2) {
+            let _ = call(&home, Request::List).unwrap();
+            thread::sleep(Duration::from_millis(200));
+        }
+        let ticks = counter.load(Ordering::SeqCst) - before;
+        let quiet = woken() == seq;
+        if quiet || rounds == 3 {
+            break (ticks, quiet);
+        }
+    };
+    let _ = call(&home, Request::Stop);
+    let _ = handle.join();
+    let _ = fs::remove_dir_all(&home);
+    eprintln!("idle ticks over 2s with 5 Hz Request::List: {ticks} (quiet: {quiet})");
+    assert!(
+        !quiet || ticks <= 6,
+        "repeated Request::List held FastWindow ACTIVE ({ticks} ticks in 2s)"
+    );
 }

@@ -483,7 +483,8 @@ impl Sessions {
         Ok(())
     }
     /// Whether anything is in flight that wants fine ticks after agent output (`server::FastWindow`): a send on its
-    /// way, a switch or a walk, a start, a turn, or a screen the core waits on. A seat at rest has none of these.
+    /// way, a switch or a walk, a start, a turn, or a screen the core waits on. A seat at rest (including one sitting
+    /// on a settled permission or question card) has none of these.
     pub(crate) fn in_flight(&self) -> bool {
         !(self.pending_enter.is_empty()
             && self.submitted.is_empty()
@@ -492,6 +493,7 @@ impl Sessions {
             && self.homing.is_empty())
             || self.entries.iter().any(|(id, e)| {
                 e.card_due.is_some()
+                    || e.observer.unredrawn.is_some()
                     || e.agent_live()
                         && (e.switch.is_some()
                             || e.walk.is_some()
@@ -500,22 +502,118 @@ impl Sessions {
                             || e.observer.behind
                             || e.observer.at_box.is_some()
                             || e.observer.own_folder_since.is_some()
-                            || self.queue.attention(id).working
-                            || crate::delivery::blocked(&self.queue.items_of(id)))
+                            || self.queue.attention(id).working)
             })
+    }
+    /// L6-3: earliest pending internal timer deadline for deadline-aware core idle sleep.
+    pub(crate) fn next_deadline(&self) -> Option<std::time::Duration> {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let now_ms = queue::now_ms();
+        let mut best: Option<Duration> = None;
+        let mut take = |d: Duration| {
+            best = Some(best.map_or(d, |cur| cur.min(d)));
+        };
+        if let Some(closing) = &self.closing {
+            take(Duration::from_millis(
+                closing.until.saturating_sub(close_clock()),
+            ));
+        }
+        for (_, _, _, _, at) in self.hand_sent.values() {
+            take((*at + HAND_PROOF).saturating_duration_since(now));
+        }
+        if let Some(d) = self.next_enter_deadline(now) {
+            take(d);
+        }
+        if let Some(d) =
+            deliver::next_contract_deadline(&self.home, |id| self.queue.attention(id).working)
+        {
+            take(d);
+        }
+        if let Some(d) = self.queue.next_hide_deadline(now_ms) {
+            take(d);
+        }
+        for item in self.queue.items() {
+            if let Some(d) = question_hold_left(&item, now_ms) {
+                take(d);
+            }
+        }
+        for h in self.homing.values() {
+            if let Some(due) = h.deadline() {
+                take(due.saturating_duration_since(now));
+            }
+        }
+        let resize_grace = Duration::from_millis(crate::queue::RESIZE_GRACE_MS);
+        let reread_still = Duration::from_millis(REREAD_STILL_MS);
+        let one_sec = Duration::from_secs(1);
+        for (id, e) in &self.entries {
+            if let Some((_, at)) = &e.observer.unredrawn {
+                take((*at + resize_grace).saturating_duration_since(now));
+            }
+            if let Some(at) = e.observer.at_box {
+                take((at + reread_still).saturating_duration_since(now));
+            }
+            if e.observer.own_folder.is_some()
+                && let Some(since) = e.observer.own_folder_since
+            {
+                let due = since + one_sec;
+                take(due.checked_duration_since(now).unwrap_or(one_sec));
+            }
+            if let Some((due, _)) = e.card_due {
+                take(due.saturating_duration_since(now));
+            }
+            if !e.meta.send_queue.is_empty() || self.home_ask.contains(id) {
+                if let Some(t) = self.typing_until.get(id)
+                    && *t > now
+                {
+                    take(t.duration_since(now));
+                }
+                if let Some(t) = self.direct_until.get(id)
+                    && *t > now
+                {
+                    take(t.duration_since(now));
+                }
+                for send in &e.meta.send_queue {
+                    if send.status == "queued"
+                        && let Some(t) = self.retry_at.get(&send.id)
+                        && *t > now
+                    {
+                        take(t.duration_since(now));
+                    }
+                }
+            }
+        }
+        best
+    }
+    /// Cheap lock-free/syscall-free key for `observe_board`'s `BOARD_IDLE` gate.
+    fn board_fast_key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.revision(), crate::board::sources::revision()).hash(&mut h);
+        h.finish()
     }
     // v1b-15
     pub(super) fn observe_board(&mut self) {
-        // S9: the tick reads twice per 50 ms. With no row moved and no board file changed, the board is observed once
-        // per BOARD_IDLE: its integration sources are read no faster than its decisions refresh anyway.
-        let key = self.board_key();
-        if self
+        self.observe_board_inner(false);
+    }
+    /// L6-3: idle-tick entry that gates `board_key()` filesystem stats behind `BOARD_IDLE` unless atomic revisions moved.
+    pub(super) fn observe_board_tick(&mut self) {
+        self.observe_board_inner(true);
+    }
+    fn observe_board_inner(&mut self, skip_file_stat: bool) {
+        let fast = self.board_fast_key();
+        let fresh_fast = self
             .board_observed
-            .is_some_and(|(k, at)| k == key && at.elapsed() < BOARD_IDLE)
+            .is_some_and(|(k, at)| k == fast && at.elapsed() < BOARD_IDLE);
+        if skip_file_stat && fresh_fast {
+            return;
+        }
+        let key = self.board_key();
+        if !skip_file_stat && fresh_fast && self.board_rows.as_ref().is_some_and(|(k, _)| *k == key)
         {
             return;
         }
-        self.board_observed = Some((key, std::time::Instant::now()));
+        self.board_observed = Some((fast, std::time::Instant::now()));
         // Rows are built again only when what the board reads of them moved.
         let mut cached = self.board_rows.take().filter(|(k, _)| *k == key);
         let error = crate::board::observe(&self.home, || {

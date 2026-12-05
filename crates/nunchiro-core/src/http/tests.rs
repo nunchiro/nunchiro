@@ -1130,3 +1130,92 @@ fn output_with_nothing_in_flight_holds_the_window_loop_only_briefly() {
     eprintln!("window loop passes in 1.8 s after one output: {made} (quiet: {quiet})");
     assert!(!quiet || made <= 10, "{made} passes after one idle output");
 }
+
+/// L6-3: with `IDLE_EVERY = 2000ms` and `SNAPSHOT_FORCE = 5000ms`, a hidden `question_held` item clamps the
+/// window loop's due time and forces a snapshot rebuild when `QUESTION_HOLD_MS` (1000ms) expires.
+#[test]
+fn held_question_reveals_at_question_hold_ms_despite_idle_backoff() {
+    use crate::sessions::Sessions;
+    use std::sync::{Arc, Mutex, atomic::AtomicBool};
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("q-hold-reveal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let mut launch = core
+        .launch(crate::api::StartSession {
+            account: None,
+            kind: crate::api::AgentKind::Shell,
+            project: home.clone(),
+            worktree: false,
+            label: "q-hold".into(),
+            args: vec!["/bin/sh".into(), "-c".into(), "sleep 10".into()],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .prepare()
+        .unwrap();
+    let id = core.start(&launch).unwrap().id;
+    launch.committed = true;
+    let registry = Arc::new(Mutex::new(core));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let (port, token) = super::spawn(&home, registry.clone(), stopping.clone()).unwrap();
+    let mut ws = connect(port, &token);
+    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_ref() {
+        s.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+    }
+    // Wait for FastWindow (ACTIVE = 2s) to settle into IDLE_EVERY (2000ms).
+    let settle_at = Instant::now();
+    while settle_at.elapsed() < Duration::from_millis(2300) {
+        let _ = ws.read();
+    }
+    let injected = Instant::now();
+    {
+        let mut r = registry.lock().unwrap();
+        let now = crate::queue::now_ms();
+        r.queue
+            .observe(
+                &id,
+                "Question",
+                &serde_json::json!({ "input": "Pick A or B?" }),
+                "hook",
+                now,
+            )
+            .unwrap();
+    }
+    crate::pty::wake_windows();
+    let mut revealed_at = None;
+    let deadline = injected + Duration::from_millis(1800);
+    while Instant::now() < deadline {
+        if let Ok(Message::Text(text)) = ws.read()
+            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
+            && v["event"] == "snapshot"
+            && v["sessions"].as_array().is_some_and(|rows| {
+                rows.iter().any(|s| {
+                    s["id"] == id
+                        && s["pending"].as_array().is_some_and(|p| {
+                            p.iter().any(|c| {
+                                c["text"]
+                                    .as_str()
+                                    .is_some_and(|t| t.contains("Pick A or B?"))
+                            })
+                        })
+                })
+            })
+        {
+            revealed_at = Some(injected.elapsed());
+            break;
+        }
+    }
+    stopping.store(true, Ordering::SeqCst);
+    let _ = registry.lock().unwrap().handle(crate::api::Request::Stop);
+    let _ = std::fs::remove_dir_all(&home);
+    let elapsed = revealed_at.expect("held question was not revealed within 1.8s");
+    assert!(
+        elapsed >= Duration::from_millis(900) && elapsed < Duration::from_millis(1700),
+        "held question revealed at {elapsed:?}, expected ~1000ms (< 1700ms)"
+    );
+}

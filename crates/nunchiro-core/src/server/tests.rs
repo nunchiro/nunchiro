@@ -82,6 +82,7 @@ fn a_request_queued_behind_a_stop_or_exit_is_not_served() {
             &quitting,
             &home,
             &window,
+            None,
         )
         .unwrap();
         drop(server);
@@ -132,6 +133,7 @@ fn owner_socket_tree_add_checks_the_folder_off_the_registry_lock() {
                 quitting,
                 home,
                 &(0, String::new()),
+                None,
             )
         });
         in_check
@@ -273,6 +275,7 @@ fn owner_socket_refuses_a_folder_trust_yes() {
         &quitting,
         &home,
         &(0, String::new()),
+        None,
     )
     .unwrap();
     let mut line = String::new();
@@ -363,4 +366,93 @@ fn output_holds_the_fast_cadence_by_what_is_in_flight() {
     fast.hold(asked, ACTIVE);
     assert!(fast.output(asked + ms(1), 3));
     assert_eq!(fast.until(), asked + ACTIVE);
+}
+
+/// L6-3: repeated read-only `Request::List` polls (such as `relay --stream` every 200ms) must not hold
+/// `FastWindow` at `ACTIVE`, so an idle core backs off to `IDLE_TICK`.
+#[test]
+fn repeated_list_requests_do_not_hold_fast_window_active() {
+    let home = std::path::PathBuf::from("/tmp")
+        .join(format!("nlist-{}", &crate::store::new_id().unwrap()[..8]));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    let serve_home = home.clone();
+    let handle = thread::spawn(move || serve_locked(&serve_home));
+    // Wait until core.sock is bound and answering.
+    let ready_at = Instant::now();
+    while call(&home, Request::List).is_err() {
+        assert!(
+            ready_at.elapsed() < Duration::from_secs(5),
+            "serve_locked never answered"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let counter = cadence::tick_counts(&home);
+    let woken = || crate::pty::output_seq() + crate::pty::RINGS.load(Ordering::SeqCst);
+    let mut rounds = 0;
+    let (ticks, quiet) = loop {
+        rounds += 1;
+        // Let initial ACTIVE (2s) expire while polling Request::List every 200ms (like relay --stream).
+        let warmup_at = Instant::now();
+        while warmup_at.elapsed() < Duration::from_millis(2300) {
+            let _ = call(&home, Request::List).unwrap();
+            thread::sleep(Duration::from_millis(200));
+        }
+        let seq = woken();
+        let before = counter.load(Ordering::SeqCst);
+        let measure_at = Instant::now();
+        while measure_at.elapsed() < Duration::from_secs(2) {
+            let _ = call(&home, Request::List).unwrap();
+            thread::sleep(Duration::from_millis(200));
+        }
+        let ticks = counter.load(Ordering::SeqCst) - before;
+        let quiet = woken() == seq;
+        if quiet || rounds == 3 {
+            break (ticks, quiet);
+        }
+    };
+    let _ = call(&home, Request::Stop);
+    let _ = handle.join();
+    let _ = fs::remove_dir_all(&home);
+    eprintln!("idle ticks over 2s with 5 Hz Request::List: {ticks} (quiet: {quiet})");
+    assert!(
+        !quiet || ticks <= 6,
+        "repeated Request::List held FastWindow ACTIVE ({ticks} ticks in 2s)"
+    );
+}
+
+/// L6-3 (S3): mutating requests wake only on the idle-to-active transition (not while already active),
+/// and read-only polls (`List`, `Snapshot`, `QueueConnect`) never extend `FastWindow` or ring `wake_windows`.
+#[test]
+fn note_request_wakes_only_on_idle_to_active_transition() {
+    let now = Instant::now();
+    // Already active: mutating request extends hold without ringing wake_windows.
+    let active = Mutex::new(FastWindow::new(now, 0));
+    let mutating = Request::Hook {
+        id: "s1".into(),
+        event: "StatusLine".into(),
+        payload: serde_json::json!({}),
+    };
+    assert!(
+        !cadence::note_request(Some(&active), &mutating),
+        "already-active FastWindow must not ring wake_windows on every request"
+    );
+    // Idle: read-only polls do not extend FastWindow or wake.
+    let expired = now - ACTIVE - Duration::from_secs(1);
+    let idle = Mutex::new(FastWindow::new(expired, 0));
+    for req in [Request::List, Request::Snapshot, Request::QueueConnect] {
+        assert!(!cadence::note_request(Some(&idle), &req));
+        assert!(idle.lock().unwrap().until() <= Instant::now());
+    }
+    // Idle -> active transition: first mutating request wakes once, second does not.
+    assert!(
+        cadence::note_request(Some(&idle), &mutating),
+        "idle-to-active transition must ring wake_windows"
+    );
+    assert!(idle.lock().unwrap().until() > Instant::now());
+    assert!(
+        !cadence::note_request(Some(&idle), &mutating),
+        "subsequent mutating request while active must not ring again"
+    );
 }

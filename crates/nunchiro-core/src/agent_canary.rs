@@ -121,6 +121,18 @@ struct Kept {
     turns: BTreeMap<String, turn::Turn>,
 }
 static KEPT: Mutex<BTreeMap<PathBuf, Kept>> = Mutex::new(BTreeMap::new());
+static ANY_DELIVERY_WATCH: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// O(1) idle check: whether `home` has any active delivery watch or overdue timer.
+pub(crate) fn has_active_watches(home: &Path) -> bool {
+    if !ANY_DELIVERY_WATCH.load(std::sync::atomic::Ordering::Acquire) {
+        return false;
+    }
+    let all = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    all.get(home)
+        .is_some_and(|kept| !kept.deliveries.is_empty() || !kept.waited.is_empty())
+}
 
 fn key(kind: AgentKind) -> Option<&'static str> {
     match kind {
@@ -154,7 +166,13 @@ fn with<T>(home: &Path, f: impl FnOnce(&mut Kept) -> T) -> T {
             ..Default::default()
         }
     });
-    f(kept)
+    let out = f(kept);
+    ANY_DELIVERY_WATCH.store(
+        all.values()
+            .any(|k| !k.deliveries.is_empty() || !k.waited.is_empty()),
+        std::sync::atomic::Ordering::Release,
+    );
+    out
 }
 fn save(home: &Path, state: &State) {
     let bytes = serde_json::to_vec_pretty(state).unwrap_or_default();

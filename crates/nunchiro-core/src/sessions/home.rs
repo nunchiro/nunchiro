@@ -22,6 +22,18 @@ pub(super) struct Homing {
 pub(super) const CLEAR_SHOWS: std::time::Duration = std::time::Duration::from_millis(1500);
 /// How long the side copy of words a clear did not take out is kept (a clear that shows late still brings them home).
 pub(super) const KEEP_STUCK: std::time::Duration = std::time::Duration::from_secs(10);
+impl Homing {
+    /// Next instant this homecoming transitions (`CLEAR_SHOWS` while waiting, `KEEP_STUCK` while stuck with a side file).
+    pub(super) fn deadline(&self) -> Option<std::time::Instant> {
+        if !self.stuck {
+            Some(self.at + CLEAR_SHOWS)
+        } else if self.filed {
+            Some(self.at + KEEP_STUCK)
+        } else {
+            None
+        }
+    }
+}
 fn h_age(h: &Homing) -> std::time::Duration {
     h.at.elapsed()
 }

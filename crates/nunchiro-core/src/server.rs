@@ -155,6 +155,59 @@ fn serve_with(home: &Path, record: bool) -> Result<(), String> {
     drop(logs);
     result
 }
+/// Runs one core tick: registry tick, `FastWindow::in_flight`, off-lock watches, scrollback drain, and check-in judge.
+fn run_tick(
+    home: &Path,
+    sessions: &Arc<Mutex<Sessions>>,
+    fast: &Mutex<FastWindow>,
+    draining: &Arc<AtomicBool>,
+    judging: &Arc<AtomicBool>,
+) -> Result<Option<Duration>, String> {
+    #[cfg(test)]
+    cadence::tick_counts(home).fetch_add(1, Ordering::SeqCst);
+    let (pending, in_flight, deadline) = {
+        let mut registry = sessions
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        if let Err(error) = registry.tick() {
+            eprintln!("waiting observer: {error}");
+        }
+        (
+            registry.scrollback_pending(),
+            registry.in_flight(),
+            registry.next_deadline(),
+        )
+    };
+    fast.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .in_flight(in_flight);
+    off_lock_watches(sessions);
+    // V1A-74 follow-up: exited sessions' scrollback is masked and written on its own thread, off the
+    // registry lock and off this loop, so neither accepts nor the next tick wait for it.
+    if pending && !draining.swap(true, Ordering::SeqCst) {
+        let (registry, done) = (sessions.clone(), draining.clone());
+        let spawned = thread::Builder::new().spawn(move || {
+            // Cleared on the way out even if the drain panics, so a later tick drains again.
+            struct Done(Arc<AtomicBool>);
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::SeqCst);
+                }
+            }
+            let _done = Done(done);
+            Sessions::drain_scrollback(&registry);
+        });
+        if let Err(e) = spawned {
+            eprintln!("scrollback drain: no thread ({e}); trying at the next tick");
+            draining.store(false, Ordering::SeqCst);
+        }
+    }
+    // Ticket 1004: a seat's turn ended (a check-in): whether its task moved is read from git, so off the
+    // registry lock and off this loop, as the scrollback above. One judge thread at a time; what waits for
+    // it is one check-in per task.
+    Sessions::start_judge(sessions, home, judging);
+    Ok(deadline)
+}
 fn serve_locked(home: &Path) -> Result<(), String> {
     let _ = fs::remove_file(home.join(STOPPED)); // F24: this core is not the one a full stop ended
     if let Some(note) = crate::login_path::note() {
@@ -269,10 +322,15 @@ fn serve_locked(home: &Path) -> Result<(), String> {
     let draining = Arc::new(AtomicBool::new(false)); // V1A-74 follow-up
     let judging = Arc::new(AtomicBool::new(false)); // ticket 1004: a check-in judge runs
     let mut last_tick = std::time::Instant::now();
-    // S9 r3: the tick runs every TICK for ACTIVE after a core request and as `FastWindow` says after agent output or a
-    // holder's end, else every IDLE_TICK. Output and holder ends ring `wake`, which this loop waits on.
+    // S9 r3 & L6-3: the tick runs every TICK for ACTIVE after a mutating core request and as `FastWindow` says after
+    // agent output or a holder's end, else sleeps until `next_deadline` (capped at `IDLE_TICK`). Output and holder
+    // ends ring `wake`, which this loop waits on whenever idle.
     let wake = crate::pty::Wake::subscribe().ok();
-    let mut fast = FastWindow::new(std::time::Instant::now(), crate::pty::output_seq());
+    let fast = Arc::new(Mutex::new(FastWindow::new(
+        std::time::Instant::now(),
+        crate::pty::output_seq(),
+    )));
+    let mut next_deadline: Option<Duration> = None;
     while !stopping.load(Ordering::SeqCst) {
         // V2.5-34i: SIGTERM, SIGINT or SIGHUP takes the `exit` path (agents keep running for the next core, no
         // sign-in login outlives this one), then the core winds down as after an `exit` request.
@@ -283,57 +341,29 @@ fn serve_locked(home: &Path) -> Result<(), String> {
         }
         // A ring that is no agent output (a changed board file, a memory wait, a window's job reply) asks for one prompt
         // tick only, so a window's polls never hold the tick at TICK.
-        if wake.as_ref().is_some_and(crate::pty::Wake::drain)
-            && !fast.output(std::time::Instant::now(), crate::pty::output_seq())
-        {
-            fast.hold(std::time::Instant::now(), TICK);
-        }
-        let period = if std::time::Instant::now() < fast.until() {
-            TICK
-        } else {
-            IDLE_TICK
+        let (idle, period) = {
+            let now = std::time::Instant::now();
+            let mut f = fast.lock().unwrap_or_else(|e| e.into_inner());
+            if wake.as_ref().is_some_and(crate::pty::Wake::drain)
+                && !f.output(now, crate::pty::output_seq())
+            {
+                f.hold(now, TICK);
+            }
+            if now < f.until() {
+                (false, TICK)
+            } else {
+                (
+                    true,
+                    next_deadline.unwrap_or(IDLE_TICK).clamp(TICK, IDLE_TICK),
+                )
+            }
         };
         if last_tick.elapsed() >= period {
-            let pending = {
-                let mut registry = sessions
-                    .lock()
-                    .map_err(|_| "session registry unavailable")?;
-                if let Err(error) = registry.tick() {
-                    eprintln!("waiting observer: {error}");
-                }
-                fast.in_flight(registry.in_flight());
-                registry.scrollback_pending()
-            };
-            off_lock_watches(&sessions);
-            // V1A-74 follow-up: exited sessions' scrollback is masked and written on its own thread, off the
-            // registry lock and off this loop, so neither accepts nor the next tick wait for it.
-            if pending && !draining.swap(true, Ordering::SeqCst) {
-                let (registry, done) = (sessions.clone(), draining.clone());
-                let spawned = thread::Builder::new().spawn(move || {
-                    // Cleared on the way out even if the drain panics, so a later tick drains again.
-                    struct Done(Arc<AtomicBool>);
-                    impl Drop for Done {
-                        fn drop(&mut self) {
-                            self.0.store(false, Ordering::SeqCst);
-                        }
-                    }
-                    let _done = Done(done);
-                    Sessions::drain_scrollback(&registry);
-                });
-                if let Err(e) = spawned {
-                    eprintln!("scrollback drain: no thread ({e}); trying at the next tick");
-                    draining.store(false, Ordering::SeqCst);
-                }
-            }
-            // Ticket 1004: a seat's turn ended (a check-in): whether its task moved is read from git, so off the
-            // registry lock and off this loop, as the scrollback above. One judge thread at a time; what waits for
-            // it is one check-in per task.
-            Sessions::start_judge(&sessions, home, &judging);
+            next_deadline = run_tick(home, &sessions, &fast, &draining, &judging)?;
             last_tick = std::time::Instant::now();
         }
         match listener.accept() {
             Ok((mut stream, _)) => {
-                fast.hold(std::time::Instant::now(), ACTIVE);
                 if let Err(e) = stream.set_nonblocking(false) {
                     eprintln!("socket configuration failed; retrying: {e}");
                     thread::sleep(Duration::from_millis(100));
@@ -348,6 +378,7 @@ fn serve_locked(home: &Path) -> Result<(), String> {
                 let quitting = quitting.clone();
                 let home = home.to_path_buf(); // v1a-06
                 let window = window.clone(); // v1a-13
+                let fast = fast.clone();
                 let spawned = counted(&active, move || {
                     let result = connection(
                         &mut stream,
@@ -357,6 +388,7 @@ fn serve_locked(home: &Path) -> Result<(), String> {
                         &quitting,
                         &home,
                         &window,
+                        Some(&fast),
                     );
                     if let Err(e) = result {
                         eprintln!("socket request failed: {e}");
@@ -368,14 +400,11 @@ fn serve_locked(home: &Path) -> Result<(), String> {
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 // S9: wait on the listener until a connect arrives or the next tick is due, not a 10 ms retry. r3: or
-                // until output wakes the tick.
+                // until output wakes the tick. L6-3: wait on `wake` whenever idle, even if clamped by `next_deadline`.
                 let left = period.saturating_sub(last_tick.elapsed());
                 let listener = std::os::fd::AsRawFd::as_raw_fd(&listener);
-                // Only an idle wait ends on output: while active, output keeps the tick at TICK, never faster.
                 match &wake {
-                    Some(wake) if period == IDLE_TICK => {
-                        wait_readable(&[listener, wake.fd()], left)
-                    }
+                    Some(wake) if idle => wait_readable(&[listener, wake.fd()], left),
                     _ => wait_readable(&[listener], left),
                 }
             }
@@ -800,6 +829,18 @@ fn window_only(sessions: &Sessions, request: &Request) -> Result<(), String> {
     Ok(())
 }
 
+/// L6-3: drops the registry lock and wakes the core loop if a read-only `List`/`Snapshot` changed state or hid a frame.
+fn drop_and_wake(sessions: std::sync::MutexGuard<'_, Sessions>, read_mark: Option<(u64, usize)>) {
+    let changed = read_mark.is_some_and(|(rev, hidden)| {
+        sessions.revision() != rev || sessions.queue.hidden_len() != hidden
+    });
+    drop(sessions);
+    if changed {
+        crate::pty::wake_windows();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn connection(
     stream: &mut UnixStream,
     token: &str,
@@ -808,6 +849,7 @@ fn connection(
     quitting: &AtomicBool,  // ticket 305
     home: &Path,            // v1a-06
     window: &(u16, String), // v1a-13
+    fast: Option<&Mutex<FastWindow>>,
 ) -> Result<(), String> {
     let peer = crate::peer::of(stream); // v1a-13: read at once, before the peer can exit
     // V2.5-39, V2.5-48: the turn-end nudge's reply budget counts from here at the latest (`nudge::counted_from`).
@@ -852,6 +894,7 @@ fn connection(
         // `agent start --anyway`: the owner's start past a memory-pressure hold; never a session's.
         let (request, anyway, machine) = unwrap_start(env.request, owner)?;
         env.request = request;
+        cadence::note_request(fast, &env.request);
         if let Request::WindowAuth = env.request {
             // Ticket 1002 (Fable lane 2 review M1): the window's token (which answers Outbox cards) goes to the app only.
             let app = peer.as_ref().is_ok_and(|p| crate::peer::is_app(p, home));
@@ -1610,6 +1653,7 @@ fn connection(
             }
             _ => None,
         };
+        let read_mark = listed.then(|| (sessions.revision(), sessions.queue.hidden_len()));
         let reply = match (&caller, question) {
             (_, Some((decision, hook))) => {
                 asked = Some(hook);
@@ -1723,7 +1767,7 @@ fn connection(
             crate::stop::stop(stopping);
         }
         // v1a-06: append cached remote rows after releasing local state.
-        drop(sessions);
+        drop_and_wake(sessions, read_mark);
         // v1a-40, V1A-74 follow-up: the stopped sessions' scrollback is on disk before the Stop reply, written after
         // the registry lock is released.
         if stop {
@@ -1878,11 +1922,9 @@ pub(crate) fn token_equal(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// The registry tick: observers, delivery and the board run this often.
-const TICK: Duration = Duration::from_millis(50);
-/// S9 r3: the tick once nothing moved for ACTIVE: what it still finds then is an agent that ended without a last output
-/// (seen in the process table) or a clock (a stale mark, a limit resume), which this bounds. Idle CPU: twice a second
-/// keeps the once-a-second re-reads (a start question, a still screen) on time.
-const IDLE_TICK: Duration = Duration::from_millis(500);
+pub(crate) const TICK: Duration = Duration::from_millis(50);
+/// S9 r3 & L6-3: the tick once nothing moved for ACTIVE and no shorter `next_deadline()` is pending.
+pub(crate) const IDLE_TICK: Duration = Duration::from_millis(2000);
 /// Idle CPU: the transcript observer's idle wait. Agents write their transcripts while they draw output, which
 /// ends the wait at once; a line written with no output (rare) is read within this.
 const OBSERVER_IDLE: Duration = Duration::from_secs(1);

@@ -590,7 +590,7 @@ fn the_window_sees_the_box_the_tick_read_from_the_last_output() {
         .unwrap()
         .meta
         .label = "Unmarked".into();
-    let unmarked = window_sees(&mut ws, &id, Duration::from_secs(3), |s| {
+    let unmarked = window_sees(&mut ws, &id, Duration::from_secs(6), |s| {
         s["label"] == "Unmarked"
     });
     stopping.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -608,10 +608,10 @@ fn the_window_sees_the_box_the_tick_read_from_the_last_output() {
         boxed <= Duration::from_millis(300),
         "the window showed at_box {boxed:?} after the tick read the box"
     );
-    // `SNAPSHOT_FORCE` (1 s) from the last build, plus the pass cadence that lands on it.
+    // `SNAPSHOT_FORCE` (2 s) from the last build, plus `IDLE_EVERY` (2 s) cadence that lands on it.
     let unmarked = unmarked.expect("an unmarked change never reached the window");
     assert!(
-        unmarked <= Duration::from_millis(1600),
+        unmarked <= Duration::from_millis(4500),
         "an unmarked change took {unmarked:?}"
     );
 }
@@ -628,4 +628,375 @@ fn only_work_in_flight_keeps_the_long_output_hold() {
     let mut f = seat("gap-in-turn", AgentKind::Claude, &claude_box(""));
     hook(&mut f, "UserPromptSubmit");
     assert!(f.core.in_flight(), "a turn");
+}
+
+/// L6-3: a session sitting on a settled permission or question card (`blocked == true`, `!working`) has nothing
+/// in flight, so footer redraws do not hold `FastWindow` at `ACTIVE`.
+#[test]
+fn settled_waiting_card_is_not_in_flight() {
+    let mut f = seat("gap-settled-card", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    let now = queue::now_ms();
+    f.core
+        .queue
+        .screen(
+            &f.id,
+            queue::Kind::Permission,
+            "Allow Bash?".into(),
+            vec![queue::Choice {
+                label: "Yes".into(),
+                keys: vec!["1".into()],
+                changes_settings: false,
+            }],
+            now,
+        )
+        .unwrap();
+    assert!(
+        crate::delivery::blocked(&f.core.queue.items_of(&f.id)),
+        "session must have a settled blocking card"
+    );
+    assert!(!f.core.queue.attention(&f.id).working);
+    assert!(
+        !f.core.in_flight(),
+        "settled waiting card must not pin in_flight() true"
+    );
+}
+
+/// L6-3: empty-queue `deliver()` returns `Ok(false)` on the idle fast-path and prunes leftover send-keyed maps.
+#[test]
+fn deliver_idle_fast_path_returns_false_cleanly() {
+    let mut f = seat("gap-idle-deliver", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    f.core.deny_notes.insert("stale-send".into());
+    f.core
+        .inflight_at
+        .insert("gone-session".into(), std::time::Instant::now());
+    assert!(
+        !f.core.has_delivery_work(),
+        "idle seat should have no delivery work"
+    );
+    assert_eq!(f.core.deliver(), Ok(false));
+    assert!(f.core.deny_notes.is_empty(), "stale send set pruned");
+    assert!(
+        !f.core.inflight_at.contains_key("gone-session"),
+        "gone session inflight_at pruned"
+    );
+    assert!(f.core.next_deadline().is_none(), "no timers on idle seat");
+}
+
+/// L6-3: every internal timer (`unredrawn`, `question_held`, `queue.hide_over`, `closing`, `hand_sent`,
+/// `typing_until`, `direct_until`, `retry_at`, `card_due`, `homing`, `at_box`, `own_folder_since`,
+/// `pending_enter`, `submitted`, and open L6-2 `CONTRACTS`) surfaces a tight `next_deadline()` and fires on time.
+#[test]
+fn next_deadline_surfaces_all_internal_timers_and_fires_on_time() {
+    use std::time::{Duration, Instant};
+    let in_band = |name: &str, d: Duration, target: Duration| {
+        let lo = target.saturating_sub(Duration::from_millis(500));
+        assert!(
+            d >= lo && d <= target,
+            "{name} deadline {d:?} outside [{lo:?}, {target:?}]"
+        );
+    };
+
+    // 1. `unredrawn` (RESIZE_GRACE_MS = 1500ms)
+    let mut f = seat("dl-unredrawn", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    let screen = crate::waiting::screen::Screen::new(80, 24);
+    let now = Instant::now();
+    f.core.entries.get_mut(&f.id).unwrap().observer.unredrawn = Some((screen, now));
+    assert!(f.core.in_flight(), "unredrawn keeps in_flight true");
+    in_band(
+        "unredrawn",
+        f.core.next_deadline().expect("unredrawn deadline"),
+        Duration::from_millis(crate::queue::RESIZE_GRACE_MS),
+    );
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .observer
+        .unredrawn
+        .as_mut()
+        .unwrap()
+        .1 = now - Duration::from_millis(crate::queue::RESIZE_GRACE_MS + 10);
+    f.core.tick().unwrap();
+    assert!(f.core.entries[&f.id].observer.unredrawn.is_none());
+
+    // 2. `question_held` (QUESTION_HOLD_MS = 1000ms)
+    let mut f = seat("dl-question", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    let now_ms = queue::now_ms();
+    f.core
+        .queue
+        .observe(
+            &f.id,
+            "Question",
+            &serde_json::json!({ "input": "Which option?" }),
+            "hook",
+            now_ms,
+        )
+        .unwrap();
+    in_band(
+        "question_held",
+        f.core.next_deadline().expect("question_held deadline"),
+        Duration::from_millis(1000),
+    );
+
+    // 3. `queue.hide_over` (HOOK_EXPECTED_MS = 4000ms) + S2 past-due does not return 0
+    let mut f = seat("dl-hide", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    let now_ms = queue::now_ms();
+    let cid = "claude-hide-1";
+    f.core
+        .queue
+        .register(cid, AgentKind::Claude, now_ms)
+        .unwrap();
+    f.core
+        .queue
+        .observe(
+            cid,
+            "PreToolUse",
+            &serde_json::json!({ "tool_name": "Bash", "tool_input": {"command": "ls"} }),
+            "hook",
+            now_ms,
+        )
+        .unwrap();
+    f.core
+        .queue
+        .screen(
+            cid,
+            queue::Kind::Permission,
+            "Allow Bash?".into(),
+            vec![queue::Choice {
+                label: "Yes".into(),
+                keys: vec!["1".into()],
+                changes_settings: false,
+            }],
+            now_ms,
+        )
+        .unwrap();
+    in_band(
+        "hide_over",
+        f.core.next_deadline().expect("hide_over deadline"),
+        Duration::from_millis(4000),
+    );
+    assert!(
+        f.core.queue.next_hide_deadline(now_ms + 4000).is_none(),
+        "S2: past-due hook_hidden must not return Duration::ZERO and pin TICK"
+    );
+
+    // 4. `closing` (CLOSE_UNDO_MS = 10s)
+    let mut f = seat("dl-closing", AgentKind::Claude, &claude_box(""));
+    f.core.entries.get_mut(&f.id).unwrap().meta.state = SessionState::Exited;
+    f.core.entries.get_mut(&f.id).unwrap().pty = None;
+    f.core.handle(Request::Close { id: f.id.clone() }).unwrap();
+    in_band(
+        "closing",
+        f.core.next_deadline().expect("closing deadline"),
+        Duration::from_millis(CLOSE_UNDO_MS),
+    );
+
+    // 5. `hand_sent` (HAND_PROOF = 15s)
+    let mut f = seat("dl-hand", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    f.core.hand_sent.insert(
+        f.id.clone(),
+        ("s1".into(), 0, false, queue::now_ms(), Instant::now()),
+    );
+    in_band(
+        "hand_sent",
+        f.core.next_deadline().expect("hand_sent deadline"),
+        HAND_PROOF,
+    );
+    f.core.hand_sent.get_mut(&f.id).unwrap().4 -= HAND_PROOF + Duration::from_millis(10);
+    f.core.deliver().unwrap();
+    assert!(f.core.hand_sent.is_empty(), "expired hand_sent settled");
+
+    // 6. `typing_until` (5s), `direct_until` (60s), and `retry_at` (12s) with queued send
+    let mut f = seat("dl-typing", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    typing(&mut f);
+    assert!(
+        f.core.next_deadline().is_none(),
+        "typing_until without queued send adds no deadline"
+    );
+    let queued = agent_line(&mut f, "queued line");
+    in_band(
+        "typing_until",
+        f.core.next_deadline().expect("typing_until deadline"),
+        TYPING_QUIET,
+    );
+    f.core.typing_until.clear();
+    let base = Instant::now();
+    f.core
+        .direct_until
+        .insert(f.id.clone(), base + DIRECT_QUIET);
+    in_band(
+        "direct_until",
+        f.core.next_deadline().expect("direct_until deadline"),
+        DIRECT_QUIET,
+    );
+    let retry_wait = Duration::from_secs(12);
+    f.core.retry_at.insert(queued.id.clone(), base + retry_wait);
+    in_band(
+        "retry_at",
+        f.core.next_deadline().expect("retry_at deadline"),
+        retry_wait,
+    );
+
+    // 7. `card_due`, `at_box` (S1), `own_folder_since` (S1)
+    let mut f = seat("dl-entry-timers", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    let card_wait = Duration::from_millis(800);
+    let base = Instant::now();
+    f.core.entries.get_mut(&f.id).unwrap().card_due = Some((base + card_wait, Some(1)));
+    in_band(
+        "card_due",
+        f.core.next_deadline().expect("card_due deadline"),
+        card_wait,
+    );
+    f.core.entries.get_mut(&f.id).unwrap().card_due = None;
+    f.core.entries.get_mut(&f.id).unwrap().observer.at_box = Some(Instant::now());
+    in_band(
+        "at_box",
+        f.core.next_deadline().expect("at_box deadline"),
+        Duration::from_millis(REREAD_STILL_MS),
+    );
+    f.core.entries.get_mut(&f.id).unwrap().observer.at_box = None;
+    let obs = &mut f.core.entries.get_mut(&f.id).unwrap().observer;
+    obs.own_folder = Some(Instant::now());
+    obs.own_folder_since = Some(Instant::now());
+    in_band(
+        "own_folder_since",
+        f.core.next_deadline().expect("own_folder_since deadline"),
+        Duration::from_secs(1),
+    );
+
+    // 8. `homing` (CLEAR_SHOWS = 1500ms)
+    let mut f = seat("dl-homing", AgentKind::Claude, &claude_box("my draft"));
+    f.core.tick().unwrap();
+    let off = f.core.entries[&f.id].observer.output_offset;
+    f.core.home_ask.insert(f.id.clone());
+    f.core.home_quiet.insert(
+        f.id.clone(),
+        (
+            off,
+            Instant::now() - SWITCH_SETTLE - Duration::from_millis(20),
+        ),
+    );
+    f.core.deliver().unwrap();
+    assert!(f.core.homing.contains_key(&f.id), "homing started");
+    in_band(
+        "homing",
+        f.core.next_deadline().expect("homing deadline"),
+        home::CLEAR_SHOWS,
+    );
+
+    // 9. `pending_enter` (M1: SETTLE = 3s un-echoed, SWITCH_SETTLE = 100ms once echoed)
+    let mut f = seat("dl-pending-enter", AgentKind::Claude, &claude_box(""));
+    f.core.tick().unwrap();
+    let off = f.core.entries[&f.id].observer.output_offset;
+    let now = Instant::now();
+    f.core.pending_enter.insert(
+        f.id.clone(),
+        PendingEnter {
+            send: "s-pe".into(),
+            input: Default::default(),
+            offset: off,
+            written: now,
+            last: off,
+            quiet: now,
+            held: false,
+        },
+    );
+    in_band(
+        "pending_enter (no echo)",
+        f.core.next_deadline().expect("pending_enter deadline"),
+        SETTLE,
+    );
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .observer
+        .output_offset = off + 5;
+    let d_echo = f
+        .core
+        .next_deadline()
+        .expect("pending_enter echoed deadline");
+    assert!(
+        d_echo <= SWITCH_SETTLE,
+        "pending_enter echoed quiet deadline {d_echo:?} > {SWITCH_SETTLE:?}"
+    );
+
+    // 10. `submitted` (M1: SUBMIT_CHECK = 2s) and open L6-2 `CONTRACTS` (INFLIGHT_IDLE = 15s)
+    let mut f = seat("dl-contract", AgentKind::Claude, &claude_box("hello world"));
+    f.core.tick().unwrap();
+    f.core.entered(&f.id, "send-dl-1", "hello world", true);
+    in_band(
+        "submitted",
+        f.core.next_deadline().expect("submitted deadline"),
+        SUBMIT_CHECK,
+    );
+    // Drop `submitted` so the underlying L6-2 contract deadline (`INFLIGHT_IDLE = 15s`) is observed directly.
+    f.core.submitted.clear();
+    in_band(
+        "contract",
+        f.core.next_deadline().expect("contract deadline"),
+        INFLIGHT_IDLE,
+    );
+    f.core
+        .age_contract("send-dl-1", INFLIGHT_IDLE + Duration::from_millis(50));
+    f.core.deliver().unwrap();
+    assert!(
+        !deliver::has_contracts(&f.core.home),
+        "expired contract resolved on deliver()"
+    );
+}
+
+/// L6-3 (M1): no-echo Enter with zero output after paste. `FastWindow` expires at T+2s while `submitted`'s
+/// Enter-again check is due at T+2.1s. Without `submitted` in `next_deadline()`, the core would sleep the full
+/// `IDLE_TICK` (2s) and retry ~2s late (~4s). With `next_deadline()`, the retry Enter lands within `SUBMIT_CHECK + TICK`.
+#[test]
+fn no_echo_submitted_retry_fires_on_time_without_output() {
+    use std::time::{Duration, Instant};
+    let mut f = seat(
+        "m1-no-echo-enter",
+        AgentKind::Claude,
+        &claude_box("hello world"),
+    );
+    f.core.tick().unwrap();
+    // Simulate paste echo at T = now - 150ms, Enter written at T + 150ms = now (no further output, no wake ring).
+    let paste_at = Instant::now() - Duration::from_millis(150);
+    let fast = crate::server::FastWindow::new(paste_at, crate::pty::output_seq());
+    let enter_at = Instant::now();
+    f.core
+        .entered(&f.id, "send-m1-no-echo", "hello world", true);
+    let mut next_dl = f.core.next_deadline();
+    let deadline = enter_at + SUBMIT_CHECK + Duration::from_secs(3);
+    let mut retried_at = None;
+    let got_path = f.home.join("got");
+    while Instant::now() < deadline {
+        let now = Instant::now();
+        let period = if now < fast.until() {
+            crate::server::TICK
+        } else {
+            next_dl
+                .unwrap_or(crate::server::IDLE_TICK)
+                .clamp(crate::server::TICK, crate::server::IDLE_TICK)
+        };
+        std::thread::sleep(period);
+        f.core.tick().unwrap();
+        next_dl = f.core.next_deadline();
+        if fs::read(&got_path).unwrap_or_default().contains(&b'\r') {
+            retried_at = Some(enter_at.elapsed());
+            break;
+        }
+    }
+    let elapsed = retried_at.expect("verify_submits never wrote retry Enter");
+    let limit = SUBMIT_CHECK + Duration::from_millis(250);
+    assert!(
+        elapsed >= SUBMIT_CHECK && elapsed <= limit,
+        "no-echo Enter-again fired after {elapsed:?}, expected within [{SUBMIT_CHECK:?}, {limit:?}]"
+    );
 }

@@ -39,6 +39,8 @@ pub struct Observer {
     pub unredrawn: Option<(screen::Screen, Instant)>,
     /// Look 11-17 v5 item 1: when the tick last looked for a question on an unchanged screen with no card for it.
     pub reread: Option<Instant>,
+    /// L6-3: last `(pty_end, checked_at)` when the ended-agent marker file was probed without seeing a marker.
+    pub marker_check: Option<(u64, Instant)>,
     /// Set when the core writes an interrupt key (Esc, Ctrl+C) to a Claude. Claude 2.1.326 fires no hook and may write
     /// no record when a turn is interrupted, so its input box back with no "esc to interrupt" footer is the only sign
     /// the turn ended (look 11-17 N0).
@@ -136,6 +138,7 @@ impl Default for Observer {
             recheck: false,
             unredrawn: None,
             reread: None,
+            marker_check: None,
             interrupted: None,
             user_input: None,
             at_box: None,

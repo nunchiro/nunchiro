@@ -5,10 +5,10 @@ impl Sessions {
     /// was written, waits for its Enter or was canceled. An idle tick read the same state twice (twice the holder
     /// `alive` round trips and board reads, every 50 ms). Changes are left `unsaved` for the tick's one save.
     pub(super) fn delivery_pass(&mut self) -> Result<(), String> {
-        self.refresh_unsaved()?;
+        self.refresh_unsaved(true)?;
         self.observe()?;
         if self.deliver()? {
-            self.refresh_unsaved()?;
+            self.refresh_unsaved(true)?;
             self.observe()?;
         }
         Ok(())
@@ -16,16 +16,13 @@ impl Sessions {
     /// v1a-24 r4: the pending-Enter pass of `flush_delivery`, run on the screen its `observe` just fed; gives the
     /// sessions it handled (they take no other queued send this tick).
     pub(super) fn flush_enters(&mut self) -> Result<std::collections::BTreeSet<String>, String> {
+        if self.pending_enter.is_empty() {
+            return Ok(std::collections::BTreeSet::new());
+        }
         let mut delivered = std::collections::BTreeSet::new();
         // v1a-15: write each pending Enter once the agent echoed the paste into its composer, or at the settle
         // deadline when nothing was drawn since the paste; the session takes no other queued send this tick.
-        // The override has a floor: an Enter right behind the paste is the bug this exists to avoid.
-        let settle = std::env::var("NUNCHIRO_SETTLE_MS")
-            .ok()
-            .and_then(|ms| ms.parse().ok())
-            .map_or(SETTLE, |ms: u64| {
-                std::time::Duration::from_millis(ms.max(250))
-            });
+        let settle = settle_duration();
         for id in self.pending_enter.keys().cloned().collect::<Vec<_>>() {
             delivered.insert(id.clone());
             let Some(meta) = self.entries.get(&id).map(|e| e.meta.clone()) else {
@@ -379,10 +376,11 @@ impl Sessions {
             first: now,
             last: now,
         };
-        CONTRACTS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert((self.home.clone(), send.into()), contract);
+        {
+            let mut contracts = CONTRACTS.lock().unwrap_or_else(|e| e.into_inner());
+            contracts.insert((self.home.clone(), send.into()), contract);
+            HAS_CONTRACTS.store(true, std::sync::atomic::Ordering::Release);
+        }
         self.submitted(id, text, echoed);
         if let Some(s) = self.submitted.get_mut(id) {
             s.send = Some(send.into());
@@ -426,11 +424,15 @@ impl Sessions {
     /// L6-2: removes a contract from memory and writes its final state (`submitted` or `uncertain`) to the record.
     /// Every contract leaves memory only through this method; `CONTRACTS` is never held across a record write.
     fn resolve_contract(&mut self, send_id: &str, state: &str, reason: Option<&str>) {
-        let Some(contract) = CONTRACTS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&(self.home.clone(), send_id.to_string()))
-        else {
+        let contract = {
+            let mut contracts = CONTRACTS.lock().unwrap_or_else(|e| e.into_inner());
+            let contract = contracts.remove(&(self.home.clone(), send_id.to_string()));
+            if contracts.is_empty() {
+                HAS_CONTRACTS.store(false, std::sync::atomic::Ordering::Release);
+            }
+            contract
+        };
+        let Some(contract) = contract else {
             return;
         };
         if self
@@ -458,6 +460,9 @@ impl Sessions {
     }
     /// L6-2: resolves every open contract for this home in order: incarnation, submitted, timeout.
     fn settle_contracts(&mut self) {
+        if !HAS_CONTRACTS.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
         let pending: Vec<(String, Contract)> = CONTRACTS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -598,20 +603,59 @@ impl Sessions {
         self.deliver()?;
         self.save_unsaved()
     }
-    /// The delivery step of `flush_delivery`, on state already read; true when it wrote, held an Enter or canceled.
-    /// A cancel is left `unsaved` for the caller's save (ticket 999).
-    pub(super) fn deliver(&mut self) -> Result<bool, String> {
-        // Ticket 300 step 2: each session's queued sends, in queue order, worked as that session's own queue (as each
-        // herdr pane's actor owns its input queue): an ended session's cancel walks its own rows only.
-        // V2.5-85: only the ids of sessions with a queued row are collected; rows are read in place where the walk
-        // reaches them (herdr's `flush_pending_writes_once` peeks at its queue's front), and only the row being
-        // written is copied. The tick runs every 50 ms and most ticks write nothing.
-        let ids: Vec<String> = self
-            .entries
-            .values()
-            .filter(|e| e.meta.send_queue.iter().any(|s| s.status == "queued"))
-            .map(|e| e.meta.id.clone())
-            .collect();
+    /// Cheap idle check: whether any delivery, submit, homing, contract, or canary state needs a pass
+    /// (scans only session headers for non-empty send queues).
+    pub(super) fn has_delivery_work(&self) -> bool {
+        !self.pending_enter.is_empty()
+            || !self.submitted.is_empty()
+            || !self.hand_sent.is_empty()
+            || !self.homing.is_empty()
+            || !self.home_ask.is_empty()
+            || !self.typing_until.is_empty()
+            || !self.direct_until.is_empty()
+            || has_contracts(&self.home)
+            || crate::agent_canary::has_active_watches(&self.home)
+            || self.entries.values().any(|e| !e.meta.send_queue.is_empty())
+    }
+    /// L6-3: earliest future pending-Enter (`flush_enters`) or Enter-again (`verify_submits`) deadline.
+    pub(super) fn next_enter_deadline(
+        &self,
+        now: std::time::Instant,
+    ) -> Option<std::time::Duration> {
+        let mut best: Option<std::time::Duration> = None;
+        let mut take_at = |at: std::time::Instant| {
+            if let Some(d) = at.checked_duration_since(now) {
+                best = Some(best.map_or(d, |cur| cur.min(d)));
+            }
+        };
+        if !self.pending_enter.is_empty() {
+            let settle = settle_duration();
+            for (id, enter) in &self.pending_enter {
+                let entry = self.entries.get(id);
+                let echoed = entry.is_some_and(|e| e.observer.output_offset > enter.offset);
+                let behind = entry.is_some_and(|e| e.observer.behind);
+                if echoed {
+                    take_at(enter.quiet + SWITCH_SETTLE);
+                    take_at(enter.written + settle * PASTE_WAIT);
+                }
+                take_at(enter.written + settle);
+                if behind {
+                    take_at(enter.written + ENTER_CATCH_UP);
+                }
+            }
+        }
+        for check in self.submitted.values() {
+            let ready = (check.at + SUBMIT_CHECK).max(check.quiet + SWITCH_SETTLE);
+            if ready > now {
+                take_at(ready);
+            } else {
+                take_at(check.at + SUBMIT_CHECK * 5);
+            }
+        }
+        best
+    }
+    /// Drops tracking entries for sends no longer queued and sessions no longer live.
+    fn prune_delivery_maps(&mut self) {
         let entries = &self.entries;
         self.deny_notes.retain(|send| {
             entries.values().any(|e| {
@@ -648,6 +692,56 @@ impl Sessions {
         self.inflight_at.retain(|id, _| live.contains_key(id));
         let left = &self.copy_left;
         self.hand_typed.retain(|id, _| left.contains_key(id));
+    }
+    /// Idle cleanup when all send queues are empty: clears any leftover send-keyed maps and prunes stale
+    /// `inflight_at` entries only when present. Zero work on steady-state idle ticks.
+    fn prune_if_stale(&mut self) {
+        for set in [
+            &mut self.deny_notes,
+            &mut self.steers,
+            &mut self.wake_rows,
+            &mut self.core_rows,
+            &mut self.memory_rows,
+            &mut self.retried,
+            &mut self.spent,
+            &mut self.now_rows,
+            &mut self.attached,
+        ] {
+            set.clear();
+        }
+        self.joined_rows.clear();
+        self.drops.clear();
+        self.retry_at.clear();
+        self.copy_left.clear();
+        self.clean_wait.clear();
+        self.later_rows.clear();
+        self.hand_typed.clear();
+        if !self.inflight_at.is_empty() {
+            let live = &self.entries;
+            if self.inflight_at.keys().any(|id| !live.contains_key(id)) {
+                self.inflight_at.retain(|id, _| live.contains_key(id));
+            }
+        }
+    }
+    /// The delivery step of `flush_delivery`, on state already read; true when it wrote, held an Enter or canceled.
+    /// A cancel is left `unsaved` for the caller's save (ticket 999).
+    pub(super) fn deliver(&mut self) -> Result<bool, String> {
+        if !self.has_delivery_work() {
+            self.prune_if_stale();
+            return Ok(false);
+        }
+        // Ticket 300 step 2: each session's queued sends, in queue order, worked as that session's own queue (as each
+        // herdr pane's actor owns its input queue): an ended session's cancel walks its own rows only.
+        // V2.5-85: only the ids of sessions with a queued row are collected; rows are read in place where the walk
+        // reaches them (herdr's `flush_pending_writes_once` peeks at its queue's front), and only the row being
+        // written is copied. The tick runs every 50 ms and most ticks write nothing.
+        let ids: Vec<String> = self
+            .entries
+            .values()
+            .filter(|e| e.meta.send_queue.iter().any(|s| s.status == "queued"))
+            .map(|e| e.meta.id.clone())
+            .collect();
+        self.prune_delivery_maps();
         self.settle_hand_sent()?;
         self.verify_submits();
         let mut delivered = self.flush_enters()?;
@@ -1230,7 +1324,7 @@ const CLEAN_GAP: std::time::Duration = std::time::Duration::from_secs(5);
 pub(crate) const IDLE_SETTLE_MS: u64 = 30_000;
 /// Look 11-17 v8 N1: how long after an Enter the core looks at the input box again, and how many more Enters it
 /// writes for one message.
-const SUBMIT_CHECK: std::time::Duration = std::time::Duration::from_secs(2);
+pub(super) const SUBMIT_CHECK: std::time::Duration = std::time::Duration::from_secs(2);
 const SUBMIT_TRIES: u8 = 2;
 /// A submit the core wrote: its words and its Enter. Real run 11-18: Claude was sent its first message while it still
 /// drew its first screen; the Enter was read in one piece with the words (a paste, to Claude) and the message sat in
@@ -1265,6 +1359,16 @@ struct Contract {
 static CONTRACTS: std::sync::Mutex<
     std::collections::BTreeMap<(std::path::PathBuf, String), Contract>,
 > = std::sync::Mutex::new(std::collections::BTreeMap::new());
+static HAS_CONTRACTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// `NUNCHIRO_SETTLE_MS` override with its safety floor (250 ms), read only when an Enter is pending.
+fn settle_duration() -> std::time::Duration {
+    std::env::var("NUNCHIRO_SETTLE_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(SETTLE, |ms: u64| {
+            std::time::Duration::from_millis(ms.max(250))
+        })
+}
 fn incarnation_of(entry: &Entry) -> Option<String> {
     entry
         .pty
@@ -1272,10 +1376,40 @@ fn incarnation_of(entry: &Entry) -> Option<String> {
         .map(|pty| format!("{}:{}", pty.pid(), pty.agent_started().unwrap_or(0)))
 }
 fn has_contract(home: &Path, send: &str) -> bool {
+    if !HAS_CONTRACTS.load(std::sync::atomic::Ordering::Acquire) {
+        return false;
+    }
     CONTRACTS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .contains_key(&(home.to_path_buf(), send.to_string()))
+}
+pub(super) fn has_contracts(home: &Path) -> bool {
+    if !HAS_CONTRACTS.load(std::sync::atomic::Ordering::Acquire) {
+        return false;
+    }
+    CONTRACTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .keys()
+        .any(|(h, _)| h == home)
+}
+/// Earliest remaining `INFLIGHT_IDLE` timeout among open L6-2 contracts for `home` on non-working sessions.
+pub(super) fn next_contract_deadline(
+    home: &Path,
+    working: impl Fn(&str) -> bool,
+) -> Option<std::time::Duration> {
+    if !HAS_CONTRACTS.load(std::sync::atomic::Ordering::Acquire) {
+        return None;
+    }
+    let now = std::time::Instant::now();
+    CONTRACTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|((h, _), c)| h == home && !working(&c.session))
+        .map(|(_, c)| (c.last + INFLIGHT_IDLE).saturating_duration_since(now))
+        .min()
 }
 fn touch_contract_last(home: &Path, send: &str, now: std::time::Instant) {
     if let Some(c) = CONTRACTS

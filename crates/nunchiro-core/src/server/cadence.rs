@@ -44,3 +44,53 @@ impl FastWindow {
         }
     }
 }
+
+/// L6-3: read-only polls (`List`, `Snapshot`, `QueueConnect`) do not hold `FastWindow` at `ACTIVE`,
+/// so remote SSH `relay --stream` (`Request::List` at 5 Hz) never pins an idle core at `TICK`.
+pub(crate) fn holds_active(req: &crate::api::Request) -> bool {
+    !matches!(
+        req,
+        crate::api::Request::List
+            | crate::api::Request::Snapshot
+            | crate::api::Request::QueueConnect
+    )
+}
+
+/// Holds `FastWindow` at `ACTIVE` when `req` is mutating, waking the core loop only on idle-to-active transitions.
+/// Returns `true` when it rang `wake_windows()`.
+pub(crate) fn note_request(
+    fast: Option<&std::sync::Mutex<FastWindow>>,
+    req: &crate::api::Request,
+) -> bool {
+    if let Some(fast) = fast
+        && holds_active(req)
+    {
+        let now = Instant::now();
+        let mut f = fast.lock().unwrap_or_else(|e| e.into_inner());
+        let was_idle = f.until() <= now;
+        f.hold(now, ACTIVE);
+        drop(f);
+        if was_idle {
+            crate::pty::wake_windows();
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+pub(crate) fn tick_counts(home: &std::path::Path) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+    use std::{
+        collections::BTreeMap,
+        path::PathBuf,
+        sync::{Arc, Mutex, OnceLock, atomic::AtomicU64},
+    };
+    static COUNTS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<AtomicU64>>>> = OnceLock::new();
+    COUNTS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(home.to_path_buf())
+        .or_default()
+        .clone()
+}

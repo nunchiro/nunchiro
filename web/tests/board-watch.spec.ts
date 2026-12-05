@@ -35,13 +35,17 @@ function reviewSession(core: Core, project: string, label: string) {
 }
 
 /** busy (working), asks (needs decision), finished (turn done, unseen), gone (ended: Done, ticket 407) and two manual cards. */
-function populate(core: Core) {
+async function populate(core: Core) {
   const p = core.project('demo');
   busyShell(core, p, 'busy');
   const waiting = core.agent(p, 'asks', 'go');
   reviewSession(core, p, 'finished');
-  core.shell(p, 'gone', '/bin/sh', '-c', 'exit 0');
+  const gone = core.shell(p, 'gone', '/bin/sh', '-c', 'exit 0');
   fs.writeFileSync(path.join(waiting.cwd, 'go'), '');
+  // Wait for `gone` to exit before openWindow counts running sessions, avoiding a 3-vs-4 tab race.
+  await expect
+    .poll(() => (core.cli('snapshot', '--json').sessions as { id: string; state: string }[]).find((s) => s.id === gone.id)?.state)
+    .not.toBe('running');
   return p;
 }
 
@@ -91,7 +95,7 @@ test('board_watch_columns_from_state: the bucket is derived from the card state,
   expect(byRecent([manual('todo', { id: '1', last_moved_at: 5 }), manual('todo', { id: '2', last_moved_at: 9 }), manual('todo', { id: '3', updated_at: 7 })]).map((c) => c.id)).toEqual(['2', '3', '1']);
 
   // In the window: four columns by name, each card where its state puts it, Idle not drawn, no column editing.
-  populate(core);
+  await populate(core);
   seed(core, [
     { id: 'q1', title: 'Queued lane', column: 'todo' },
     { id: 'q2', title: 'Shipped lane', column: 'done', receipt: { sha: 'abc1234', command: 'cargo test', result: '12 passed' } },
@@ -200,7 +204,7 @@ test('detail_open_session_button_jumps: Open session inside the detail is the on
 });
 
 test('board_toolbar_minimal: the toolbar is search, project, + Card and View options, nothing of the old strip', async ({ app, core }) => {
-  populate(core);
+  await populate(core);
   const board = await openBoard(app, core);
   const bar = toolbar(app);
   await expect(bar.getByRole('textbox', { name: 'Search cards' })).toBeVisible();

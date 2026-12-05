@@ -792,6 +792,7 @@ impl Queue {
                 .values()
                 .any(|s| s.items.iter().any(|i| &i.id == g))
         }); // v1a-77
+        self.end_orphaned_hooks(&old);
         Ok(())
     }
     /// Ticket 750: forgets the state of every session `keep` refuses (a row that left the registry for good), so the

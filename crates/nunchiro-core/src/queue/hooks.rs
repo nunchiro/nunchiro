@@ -67,6 +67,28 @@ impl Queue {
         self.long.remove(event_id);
         self.responses.remove(event_id);
     }
+    /// Release any held hook whose card was replaced, cleared, or removed so parallel permission hooks neither block
+    /// the agent for HOLD_MS without a card nor exhaust the global HOLDS cap.
+    pub(super) fn end_orphaned_hooks(&mut self, old: &Disk) {
+        let displaced: Vec<String> = old
+            .sessions
+            .values()
+            .flat_map(|s| s.items.iter())
+            .filter_map(|i| i.hook_event_id.as_ref())
+            .filter(|ev| {
+                !self.responses.contains_key(ev.as_str())
+                    && !self.disk.sessions.values().any(|s| {
+                        s.items
+                            .iter()
+                            .any(|i| i.hook_event_id.as_deref() == Some(ev.as_str()))
+                    })
+            })
+            .cloned()
+            .collect();
+        for ev in displaced {
+            self.end_hook(&ev);
+        }
+    }
     pub fn answer_hook(&mut self, item: &Decision, allow: bool, now: u64) -> Result<bool, String> {
         self.answer_hook_with(item, allow, None, false, now)
     }

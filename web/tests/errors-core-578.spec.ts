@@ -52,8 +52,8 @@ async function language(app: Page, lang: Lang) {
 /** The visible words of `box` are `line` (the what and the next step), and the core's own words are not among them. */
 async function says(box: Locator, line: string, raw: string) {
   await expect(box).toBeVisible();
+  await expect(box).toContainText(line, { useInnerText: true });
   const shown = await box.innerText();
-  expect(shown, shown).toContain(line);
   expect(shown.replace(/\s+/g, ' '), shown).not.toContain(raw);
 }
 

@@ -536,7 +536,9 @@ test('catalogue themes: Dracula and iTerm2 Solarized Light', { tag: '@shots' }, 
     await openTheme(app);
     await app.getByRole('radio', { name: 'One theme' }).check();
     await themeSearch(app, name);
-    await themeCard(app, name).locator('.tpick').press('Enter'); // a click previews, Enter keeps (ticket 162)
+    const pick = themeCard(app, name).locator('.tpick');
+    await expect(pick).toBeEnabled({ timeout: 30_000 });
+    await pick.press('Enter'); // a click previews, Enter keeps (ticket 162)
     await expect(app.locator(`.tcard[data-theme-id="imported:${name}"] .tpick`)).toHaveAttribute('aria-pressed', 'true', { timeout: 30_000 });
     await app.mouse.move(1435, 895);
     await shoot(app, 'catalogue', `${id}-appearance`);

@@ -326,7 +326,19 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     { id: 'chat.find', title: 'Find in this chat', enabled: !!current && hasTranscript(current), run: () => current && (openCmd('search')(), setSessionsAsk((a) => ({ n: a.n + 1, only: current.id }))) },
     { id: 'chat.copyThread', title: 'Copy the whole chat', enabled: !!current && hasTranscript(current), run: () => { if (!current) return; const text = threadText(core, current, t); void Promise.all([text, copyLater(text)]).then(([, ok]) => { if (!ok) throw new Error('the clipboard refused the text'); }).then(() => setPaneNote(t('mw.copied')), (e) => setPaneNote(errorNote(t('err.note.copyThread', { error: notePlain(t, e) }), e))); } },
     { id: 'knock.open', title: t('settings.kbd.cmd.knock.open'), enabled: !!current, run: () => current && openKnock(current.id) },
-    { id: 'focus.composer', title: 'Focus the composer', run: () => (setComposerHidden(false), current && !hasTranscript(current) && setTermComposer((m) => ({ ...m, [current.id]: true })), setTimeout(() => composer.current?.focus(), 0)) },
+    {
+      id: 'focus.composer',
+      title: 'Focus the composer',
+      run: () => {
+        setComposerHidden(false);
+        if (current && !hasTranscript(current)) setTermComposer((m) => ({ ...m, [current.id]: true }));
+        const focusSoon = (tries: number) => {
+          if (composer.current) composer.current.focus();
+          else if (tries > 0) requestAnimationFrame(() => focusSoon(tries - 1));
+        };
+        setTimeout(() => focusSoon(30), 0);
+      },
+    },
     // Type in terminal: the session whose terminal shows (the side pane's, else the tab's); its terminal takes the focus.
     { id: 'terminal.direct', title: t('settings.kbd.cmd.terminal.direct'), enabled: !!(paneSession ?? current) && ['claude', 'codex'].includes((paneSession ?? current)!.kind), run: () => { const s = paneSession ?? current; if (!s) return; setDirect(core, s.id, !isDirect(s.id)); if (paneSession) paneShow(paneSession.id, 'pty', true); else terminals.get(s.id)?.focus(); } },
     { id: 'focus.terminal', title: t('settings.kbd.cmd.focus.terminal'), /* look 1117 v3: the row menu showed it in English */ run: () => (paneSession ? paneShow(paneSession.id, 'pty', true) : active && terminals.get(active)?.focus()) },

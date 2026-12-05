@@ -6,6 +6,7 @@ import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, ty
 import type { CoreClient } from '../api';
 import './files.css';
 import { makeT, type Key, type Lang } from '../i18n';
+import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
 import { docT, ErrorDetails, plainError, rawError } from '../errors';
 import { Md } from '../chat/Rows';
 import { LinkSpace } from '../features/link-routing'; // ticket 256: a link in a file opens in its session's space when set
@@ -25,7 +26,7 @@ const WRAPPED = defineSetting<string[]>('files.wrapped', [], (v) => (Array.isArr
 const words = (key: Key, args?: Record<string, string | number>) => makeT((document.documentElement.lang || 'en') as Lang, navigator.language)(key, args);
 /** Ticket 476: a file that could not be read or shown: its name, the plain line, the raw reason under Details. */
 function Failed({ name, error, remote }: { name: string; error: string; remote?: boolean }) {
-  const t = makeT((document.documentElement.lang || 'en') as Lang, navigator.language);
+  const t = useHtmlLangT();
   return (
     <div className="empty fv-error" role="alert" data-error="plain">
       {/* One child: .empty spreads its children apart. */}

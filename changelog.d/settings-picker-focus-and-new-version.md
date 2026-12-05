@@ -1,2 +1,0 @@
-- Settings: the New version menu of an agent near the bottom of the page now scrolls into view when you open it.
-- Settings: the default agent picker shows the same focus ring as every other control.

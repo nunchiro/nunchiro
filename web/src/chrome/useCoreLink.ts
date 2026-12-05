@@ -18,6 +18,8 @@ import { isImportedTab } from '../firstrun/imported';
 import { fetchDaily, inDigest, lastDaily, onDaily } from '../digest/digest';
 import { rawError } from '../errors';
 import { isRestart, restarting } from './restart';
+import { hintTray } from './trayHint';
+import { isIdleParkEvent, windowFocused } from './idlePark';
 import { commandClosed } from './closedTabs';
 
 type Set<T> = Dispatch<SetStateAction<T>>;
@@ -66,9 +68,11 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
       // Lead structure m5 F3: the user's Digest groups, so the cards are the right ones from the first snapshot on.
       if (up) void fetchDaily(core).catch(() => {});
       setConnected(up);
+      hintTray(up); // idle CPU: the app's tray reads on this page's word while it is linked
     };
     core.onSnapshot = (list, board, owner) => {
       snapped.current = true;
+      hintTray(true);
       setSessions(list);
       setFirstSnapshot((f) => f ?? list); // batched with setSessions: the first-run choice reads this very list
       setBoardList(board); // v1b-18
@@ -165,8 +169,12 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
       last = Date.now();
       void core.layoutFocus().catch(() => {});
     };
-    if (document.hasFocus()) mark();
-    const now = () => ((last = 0), mark());
+    if (windowFocused()) mark();
+    const now = () => {
+      if (isIdleParkEvent()) return;
+      last = 0;
+      mark();
+    };
     window.addEventListener('focus', now);
     window.addEventListener('pointerdown', now, true);
     window.addEventListener('keydown', mark, true);
@@ -181,16 +189,19 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
   useEffect(() => {
     if (!connected) return;
     CoreClient.main = core;
-    const beat = () => void core.prLive({ op: 'pr_front', front: document.visibilityState === 'visible' && document.hasFocus() }).catch(() => {});
+    const beat = () => void core.prLive({ op: 'pr_front', front: document.visibilityState === 'visible' && windowFocused() }).catch(() => {});
+    const onFocusBlur = () => {
+      if (!isIdleParkEvent()) beat();
+    };
     beat();
-    const timer = setInterval(() => document.hasFocus() && beat(), 30_000);
-    window.addEventListener('focus', beat);
-    window.addEventListener('blur', beat);
+    const timer = setInterval(() => windowFocused() && beat(), 30_000);
+    window.addEventListener('focus', onFocusBlur);
+    window.addEventListener('blur', onFocusBlur);
     document.addEventListener('visibilitychange', beat);
     return () => {
       clearInterval(timer);
-      window.removeEventListener('focus', beat);
-      window.removeEventListener('blur', beat);
+      window.removeEventListener('focus', onFocusBlur);
+      window.removeEventListener('blur', onFocusBlur);
       document.removeEventListener('visibilitychange', beat);
     };
   }, [core, connected]);

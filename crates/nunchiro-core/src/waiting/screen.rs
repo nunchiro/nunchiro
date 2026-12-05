@@ -54,6 +54,8 @@ pub struct Screen {
     fast_cache: std::sync::OnceLock<Option<Option<bool>>>,
     // `shows_dialog`'s slot, dropped with `text_cache`; and when output last changed this screen (`unsettled`).
     shows_cache: std::sync::OnceLock<bool>,
+    // Idle tick: cached `has_non_bg_dialog` (0 = unset, 1 = false, 2 = true), cleared on `feed`, `fit`, `mark_started`.
+    non_bg_cache: std::sync::atomic::AtomicU8,
     changed: std::time::Instant,
 }
 impl Screen {
@@ -79,6 +81,7 @@ impl Screen {
             read_cache: std::sync::OnceLock::new(),
             fast_cache: std::sync::OnceLock::new(),
             shows_cache: std::sync::OnceLock::new(),
+            non_bg_cache: std::sync::atomic::AtomicU8::new(0),
             changed: std::time::Instant::now(),
         }
     }
@@ -110,6 +113,8 @@ impl Screen {
         self.read_cache.take();
         self.fast_cache.take();
         self.shows_cache.take();
+        self.non_bg_cache
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         self
     }
     pub fn feed(&mut self, bytes: &[u8]) {
@@ -117,6 +122,8 @@ impl Screen {
         self.read_cache.take();
         self.fast_cache.take();
         self.shows_cache.take();
+        self.non_bg_cache
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         if !bytes.is_empty() {
             self.changed = std::time::Instant::now();
         }
@@ -418,8 +425,13 @@ impl Screen {
     /// The session's start is over (its first hook after SessionStart, `note_box`, or a start that was over before
     /// the core restarted): start dialogs make no card from here.
     pub(crate) fn mark_started(&self) {
-        self.started
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        if !self
+            .started
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            self.non_bg_cache
+                .store(0, std::sync::atomic::Ordering::Relaxed);
+        }
     }
     pub(crate) fn started(&self) -> bool {
         self.started.load(std::sync::atomic::Ordering::Relaxed)
@@ -448,6 +460,30 @@ impl Screen {
             return None;
         }
         self.detect_in(kind, &self.text())
+    }
+    /// Idle tick: whether `detect(kind)` finds a non-Background dialog, cached until the screen changes or `started` flips.
+    /// Encodes `(started, yes)` in the byte so even a direct write to `started` cannot serve a stale result.
+    pub(crate) fn has_non_bg_dialog(&self, kind: AgentKind) -> bool {
+        if kind == AgentKind::Shell {
+            return false;
+        }
+        let started = self.started();
+        let cached = self.non_bg_cache.load(std::sync::atomic::Ordering::Relaxed);
+        if cached != 0 && ((cached >= 3) == started) {
+            return cached == 2 || cached == 4;
+        }
+        let yes = self
+            .detect(kind)
+            .is_some_and(|d| d.kind != Kind::Background);
+        let code = match (started, yes) {
+            (false, false) => 1,
+            (false, true) => 2,
+            (true, false) => 3,
+            (true, true) => 4,
+        };
+        self.non_bg_cache
+            .store(code, std::sync::atomic::Ordering::Relaxed);
+        yes
     }
     /// `detect` on `text`, which must be this screen's `text()` (the observe pass builds it once for two readers).
     pub fn detect_in(&self, kind: AgentKind, text: &str) -> Option<Detection> {
@@ -1326,6 +1362,56 @@ mod tests {
             s.detect(AgentKind::Claude).map(|d| d.kind),
             Some(Kind::Dialog)
         );
+    }
+
+    #[test]
+    fn has_non_bg_dialog_matches_detect_across_mutations() {
+        let start_dialog = CLAUDE_NOTES.replace('\n', "\r\n");
+        let perm = " \u{2500}\u{2500}\u{2500}\u{2500}\r\n Bash command\r\n   ls\r\n Do you want to proceed?\r\n \u{276f} 1. Yes\r\n   2. No\r\n";
+        let expect_eq = |s: &Screen, label: &str| {
+            let want = s
+                .detect(AgentKind::Claude)
+                .is_some_and(|d| d.kind != Kind::Background);
+            assert_eq!(s.has_non_bg_dialog(AgentKind::Claude), want, "{label}");
+            // Second read exercises the cached hit path.
+            assert_eq!(
+                s.has_non_bg_dialog(AgentKind::Claude),
+                want,
+                "{label} (cached)"
+            );
+        };
+        let mut s = Screen::new(120, 30);
+        expect_eq(&s, "empty");
+        assert!(!s.has_non_bg_dialog(AgentKind::Shell));
+
+        // feed: start dialog is detected before mark_started().
+        s.feed(start_dialog.as_bytes());
+        assert!(s.has_non_bg_dialog(AgentKind::Claude));
+        expect_eq(&s, "after feed start dialog");
+
+        // mark_started: start dialog is no longer a non-bg dialog.
+        s.mark_started();
+        assert!(!s.has_non_bg_dialog(AgentKind::Claude));
+        expect_eq(&s, "after mark_started");
+
+        // direct write to started (simulating future callers) must also never serve stale cache.
+        s.started.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(s.has_non_bg_dialog(AgentKind::Claude));
+        expect_eq(&s, "after direct started=false");
+
+        // feed a permission dialog while started=true, then fit to a narrower size, then reset.
+        s.mark_started();
+        s.feed(b"\x1b[2J\x1b[H");
+        s.feed(perm.as_bytes());
+        assert!(s.has_non_bg_dialog(AgentKind::Claude));
+        expect_eq(&s, "after feed permission");
+
+        let mut s = s.fit(80, 24);
+        expect_eq(&s, "after fit");
+
+        s.reset();
+        assert!(!s.has_non_bg_dialog(AgentKind::Claude));
+        expect_eq(&s, "after reset");
     }
 
     /// w25-m: below 30 rows Claude 2.1.328 cuts its start questions off, draws no Yes row and takes only "No"; its hint

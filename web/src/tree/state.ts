@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
 import { makeT, type Key } from '../i18n';
 import { isChild, isViewed, turnEnds } from '../queue/turns';
+import { isIdleParkEvent } from '../chrome/idlePark';
 import { EMPTY_TREE, TREE_SET } from '../tree';
 import { agentState, type Session, type TreeEdit, type TreeState } from '../types';
 
@@ -121,10 +122,13 @@ export function useProjectTree(core: CoreClient, connected: boolean, sessions: S
   const see = useCallback(() => setUnreadSessions((u) => settle(u, [], null, cur.current)), []);
   useEffect(see, [current, see]);
   useEffect(() => {
-    window.addEventListener('focus', see);
-    window.addEventListener('blur', see);
+    const onFocusBlur = () => {
+      if (!isIdleParkEvent()) see();
+    };
+    window.addEventListener('focus', onFocusBlur);
+    window.addEventListener('blur', onFocusBlur);
     document.addEventListener('visibilitychange', see);
-    return () => (window.removeEventListener('focus', see), window.removeEventListener('blur', see), document.removeEventListener('visibilitychange', see));
+    return () => (window.removeEventListener('focus', onFocusBlur), window.removeEventListener('blur', onFocusBlur), document.removeEventListener('visibilitychange', see));
   }, [see]);
   useEffect(() => {
     try {

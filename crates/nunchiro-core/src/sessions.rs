@@ -503,6 +503,12 @@ impl Sessions {
     pub(crate) fn revision(&self) -> u64 {
         self.revision.load(std::sync::atomic::Ordering::SeqCst) + self.queue.revision()
     }
+    /// Renews the decision queue's 3 s window-presence lease in-process while an open window WebSocket stays alive.
+    pub(crate) fn refresh_queue_client(&mut self) {
+        if !self.left {
+            self.queue.connect(queue::now_ms());
+        }
+    }
     /// Ticket 1130 C-C3: the person's Enter in a lead's own seat is a prompt to the lead (no text kept).
     fn lead_enter(&mut self, id: &str, text: &str) -> Result<(), String> {
         if text.ends_with('\r') {
@@ -1396,11 +1402,7 @@ impl Sessions {
                 || !a.working
                 || queue::now_ms().saturating_sub(a.last_activity) >= REREAD_STILL_MS)
                 && !crate::delivery::blocked(&self.queue.items_of(id))
-                && entry
-                    .observer
-                    .screen
-                    .detect(entry.meta.kind)
-                    .is_some_and(|d| d.kind != queue::Kind::Background)
+                && entry.observer.screen.has_non_bg_dialog(entry.meta.kind)
             {
                 entry.observer.recheck = true;
             }

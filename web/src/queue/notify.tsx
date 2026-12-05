@@ -9,6 +9,7 @@ import { emitQueueFocus } from '../decisions/useDecisionJump';
 import { cue } from '../sound'; // v1a-38
 import { notifyDefault, notifyFocused, onNotifyDefault } from '../settings'; // B4
 import { isViewed } from './turns';
+import { isIdleParkEvent } from '../chrome/idlePark';
 import { ALERT_MACHINES, alertsOn } from '../features/small-rows-values'; // ticket 270 G30
 import { useFeatureSetting } from '../settings/useFeatureSetting';
 import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
@@ -270,7 +271,10 @@ export function useNotifications(sessions: Session[], open: (id: string) => void
   // Ticket 372 (T3's clear on focus, ThreadNotificationCoordinator.tsx:58-73): back in the window, Nunchiro's delivered
   // notifications leave Notification Center, unanswered ones too. The shell refuses outside a bundle; nothing to do then.
   useEffect(() => {
-    const clear = () => void shell().then((invoke) => invoke?.('clear_notifications')).catch(() => {});
+    const clear = () => {
+      if (isIdleParkEvent()) return;
+      void shell().then((invoke) => invoke?.('clear_notifications')).catch(() => {});
+    };
     window.addEventListener('focus', clear);
     return () => window.removeEventListener('focus', clear);
   }, []);

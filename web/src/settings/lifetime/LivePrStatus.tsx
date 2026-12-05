@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import type { CoreClient, PrLive } from '../../api';
 import type { Key } from '../../i18n';
 import { Row, Switch, Why, WhyFix } from '../shell/Row';
+import { windowFocused } from '../../chrome/idlePark';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
 
@@ -49,7 +50,7 @@ export function LivePrStatus({ t, core, gh }: { t: T; core: CoreClient; gh?: GhW
   const change = async (on: boolean) => {
     const next = await core.prLive({ op: 'pr_live_set', on, offered: true });
     // Turned on: the core starts polling now instead of at the next 30 s heartbeat.
-    setPr(on ? await core.prLive({ op: 'pr_front', front: document.hasFocus() }) : next);
+    setPr(on ? await core.prLive({ op: 'pr_front', front: windowFocused() }) : next);
   };
   return <LivePrStatusView t={t} pr={pr} gh={gh} onChange={(on) => void change(on).catch(() => {})} />;
 }

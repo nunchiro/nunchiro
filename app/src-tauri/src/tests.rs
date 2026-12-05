@@ -90,7 +90,9 @@ fn app_commands_refuse_a_browser_view() {
             set_start_at_login,
             startup_drawn,
             crate::cli_install::about_info,
-            crate::window_chrome::window_buttons
+            crate::window_chrome::window_buttons,
+            crate::idle_park::park_focus,
+            crate::tray_watch::core_changed
         ])
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -117,6 +119,8 @@ fn app_commands_refuse_a_browser_view() {
         ("startup_drawn", json!({})),
         ("about_info", json!({})),
         ("window_buttons", json!({"shown": false})),
+        ("park_focus", json!({})),
+        ("core_changed", json!({"linked": true})),
     ] {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         child.clone().on_message(
@@ -163,6 +167,8 @@ fn every_registered_command_checks_the_main_window() {
         ("cli_install", include_str!("cli_install.rs")),
         ("crash", include_str!("crash.rs")),
         ("rc_update", include_str!("rc_update.rs")),
+        ("idle_park", include_str!("idle_park.rs")),
+        ("tray_watch", include_str!("tray_watch.rs")),
     ];
     // A guard named only in a comment is no guard: block comments and the text after `//` are not scanned (tickets 559, 566).
     // shortcut: not string-aware, so a `//` inside a string hides the rest of its line; that can only fail the test, never pass it.

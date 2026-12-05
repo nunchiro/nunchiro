@@ -33,6 +33,7 @@ import { useFeatureSetting } from './settings/useFeatureSetting';
 import { DEFAULT_AGENT } from './settings/onboarding/state';
 import { leadAgent } from './settings/agents/newDefaults';
 import { ProjectIcon, ProjectTools } from './tree/ProjectTools'; // V2.5-15
+import { isIdleParkEvent } from './chrome/idlePark';
 import { useProjectDrag } from './tree/dragProject'; // needs 171
 
 /** needs 49: with no pointer move or key inside the sidebar for this long, pending changes apply (a parked pointer must not freeze waiting items forever). */
@@ -236,15 +237,18 @@ export function Tree(p: Props) {
   }, [held]);
   useEffect(() => {
     const away = () => drop.current(true);
+    const onBlur = () => {
+      if (!isIdleParkEvent()) away();
+    };
     const gone = () => drop.current(false);
     const out = (e: PointerEvent) => e.relatedTarget === null && gone();
     const hidden = () => document.visibilityState === 'hidden' && away();
-    window.addEventListener('blur', away);
+    window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', hidden);
     window.addEventListener('pointerout', out);
     document.documentElement.addEventListener('mouseleave', gone);
     return () => {
-      window.removeEventListener('blur', away);
+      window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', hidden);
       window.removeEventListener('pointerout', out);
       document.documentElement.removeEventListener('mouseleave', gone);

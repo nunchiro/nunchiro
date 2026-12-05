@@ -180,9 +180,9 @@ const EXEMPT: { match: RegExp; why: string }[] = [
   // the Accounts section was opened): the same two controls, so the same two reasons.
   { match: /^(providers|onboarding): Providers \/ Use (Claude|Codex) \(no row\)$/, why: "the card head's own on/off switch: off closes the card and shows Off, and the switch itself is the way back" },
   { match: /^(providers|onboarding): Providers \/ (?!Default account|Permission|Default model|Effort|Use )[^]*\(no row\)$/, why: 'a per-item row: one switch for each model of the list, which "All on" puts back together; the list has no single default' },
+  { match: /^appearance: Theme \/ (Show|Fills) \(no row\)$/, why: 'transient gallery view filter (All/Dark/Light/Installed) and light/dark slot target picker, not a stored setting' },
   { match: /^usage: /, why: 'a view filter of the Usage dashboard (range, scope, account), not a stored setting' },
   { match: /^extensions: .* \/ Sessions that get the server$/, why: "a field of the Add MCP server form (#43): it picks the new server's projects, not a stored setting" },
-  { match: /^team: How this place works.* \/ Project \(no row\)$/, why: "picks which project's section is shown (ticket 1099 A); not a stored setting" },
 ];
 
 type Kind = 'switch' | 'select' | 'number' | 'group';

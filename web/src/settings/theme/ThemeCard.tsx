@@ -15,8 +15,10 @@ type T = (key: Key, args?: Record<string, string | number>) => string;
 // A card that lands under a pointer resting since a press (Show all, a filter chip moves the grid) is not hovered: no
 // preview the user did not point at. Capture, so a move clears it before the card's own pointermove runs.
 let still = false;
-addEventListener('pointerdown', () => (still = true), true);
-addEventListener('pointermove', () => (still = false), true);
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pointerdown', () => (still = true), true);
+  window.addEventListener('pointermove', () => (still = false), true);
+}
 
 export type Kind = 'builtin' | 'imported' | 'online';
 export type Item = { name: string; kind: Kind; pick?: ThemePick; state: 'ok' | 'loading' | 'error'; error?: string };

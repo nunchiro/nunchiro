@@ -126,15 +126,18 @@ test('mcp_add_empty: Add with empty boxes stays pressable, turns the empty box r
   await expect(line).toHaveCount(0);
 });
 
-test('scope_lines: no page has a scope line; the values of one project are on its page in Settings > Projects (ticket 1040)', async ({ app, core }) => {
+test('scope_lines: unscoped pages have no scope bar; Providers uses the T-11 sticky Scope bar (no legacy .setscope); Projects lists every project', async ({ app, core }) => {
   core.shell(core.project('demo'), 'demo-shell');
   await openWindow(app);
   await openSettings(app);
-  for (const name of ['Git & worktrees', 'Providers']) {
-    await page(app, name);
-    await expect(app.locator('.settings .setscope')).toHaveCount(0);
-    await expect(app.locator('.settings')).not.toContainText('Applying settings for');
-  }
+  await page(app, 'Git & worktrees');
+  await expect(app.locator('.settings .setscope')).toHaveCount(0);
+  await expect(app.locator('.settings .sbar[role="group"][aria-label="Scope"]')).toHaveCount(0);
+  await expect(app.locator('.settings')).not.toContainText('Applying settings for');
+  await page(app, 'Providers');
+  await expect(app.locator('.settings .setscope')).toHaveCount(0);
+  await expect(app.locator('.settings .sbar[role="group"][aria-label="Scope"]')).toBeVisible();
+  await expect(app.locator('.settings .sbar[role="group"][aria-label="Scope"]')).toContainText('Applying settings for');
   await page(app, 'Projects');
   await expect(app.locator('.settings .pj-row .pj-name')).toHaveText(['demo']);
 });

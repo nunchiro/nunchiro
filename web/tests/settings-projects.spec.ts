@@ -318,11 +318,13 @@ test('projects_page_new_session_defaults: a model set on the project page is wha
   await expect(model).toHaveValue('');
   await expect.poll(async () => (await stored())?.projects?.[dir]?.claude).toBeUndefined();
   await model.selectOption('sonnet');
-  // Providers: all-projects values only.
+  // Providers: T-11 sticky Scope bar (no legacy .setscope line); carries the selected project scope.
   await goPage(app, 'providers');
   await expect(app.locator('.settings .phd h1')).toHaveText('Providers');
   await expect(app.locator('.settings .setscope')).toHaveCount(0);
-  await expect(app.locator('.settings')).not.toContainText('Applying settings for');
+  const scopeBar = app.locator('.settings .sbar[role="group"][aria-label="Scope"]');
+  await expect(scopeBar).toBeVisible();
+  await expect(scopeBar.locator('[data-scope-trigger]')).toContainText('alpha');
   // A new session of this project gets the model (last: a started session takes the window from Settings).
   await app.keyboard.press('Escape');
   await startClaude(dir);
@@ -355,8 +357,11 @@ test('projects_page_scripts_and_files_moved: a setup script saved before shows o
   await expect(git).toContainText('Setup scripts and shared files are set per project.');
   await git.getByRole('button', { name: 'Open Projects' }).click();
   await expect(app.locator('.settings .phd h1')).toHaveText('Projects');
+  // T-11 Scope bar persists the chosen project across page switches, so returning to Projects reopens alpha.
+  await expect(one(app).getByRole('heading', { level: 2, name: 'alpha' })).toBeVisible();
+  // Returning to All projects shows the project list, and searching a moved field opens that list when unscoped.
+  await one(app).locator('.pj-crumb').click();
   await expect(rows(app)).toHaveCount(1);
-  // The search entry of a moved field opens Projects (the list: the field needs a project).
   await app.getByRole('searchbox', { name: 'Search settings' }).fill('cleanup script');
   await app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: /Cleanup script/ }).click();
   await expect(app.locator('#snav-projects')).toHaveAttribute('aria-current', 'page');

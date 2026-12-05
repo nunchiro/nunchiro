@@ -707,7 +707,7 @@ for (const lang of ['en', 'ko', 'ja', 'es', 'fr', 'pt', 'zh-Hans', 'zh-Hant'])
     expect(await spills()).toEqual([]);
   });
 
-test('schedule_settings_gone: Settings has no Schedules page; its search for "schedule" offers one result that opens the widget; the old page id opens the widget', async ({ app, core }) => {
+test('schedule_settings_gone: Settings has no Schedules page; its search for "schedule" puts the widget shortcut first and opens the widget; the old page id opens the widget', async ({ app, core }) => {
   core.shell(core.project('demo'), 'main');
   await openWindow(app);
   await openSettings(app);
@@ -716,14 +716,15 @@ test('schedule_settings_gone: Settings has no Schedules page; its search for "sc
   await expect(app.locator('#snav-team')).toBeVisible();
   await expect(app.locator('.settings > nav button[data-page]').filter({ hasText: 'Schedules' })).toHaveCount(0);
   await expect(app.locator('#snav-schedule')).toHaveCount(0);
-  // The search: one result, which closes Settings and opens the widget.
+  // The search: the widget shortcut sits first (alongside Team > Reporting's digest.schedules row) and opens the widget.
   const search = nav.getByRole('searchbox', { name: 'Search settings' });
   await search.fill('schedule');
   const results = nav.getByRole('list', { name: 'Matching settings' });
-  await expect(results.getByRole('button')).toHaveCount(1);
-  await expect(results.getByRole('button')).toHaveText('Schedules · Open the widget');
+  const openWidget = results.locator('button[data-match="schedules"]');
+  await expect(openWidget).toHaveCount(1);
+  await expect(results.getByRole('button').first()).toHaveText('Schedules · Open the widget');
   await expect(app.locator('.settings .sempty')).toHaveCount(0); // not "no setting matches"
-  await results.getByRole('button').click();
+  await openWidget.click();
   await expect(app.getByRole('dialog', { name: 'Settings' })).toBeHidden();
   const widget = app.locator('.sbar[data-widget="schedules"] .schedv');
   await expect(widget).toBeVisible();

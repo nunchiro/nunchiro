@@ -157,7 +157,7 @@ impl Sessions {
                 if !data.is_empty() {
                     self.queue.activity(id, now)?;
                 }
-                // Claude 2.1.326 asks about each `--add-dir` folder at start, the cursor on "No, exit". The one folder
+                // Claude 2.1.326+ asks about each `--add-dir` folder at start, cursor on No ("No, exit" / 2.1.337 "No, start without it"). The one folder
                 // the core adds is the session's own artifact folder: the core made it, and for exactly that folder,
                 // while it holds nothing Claude would load, the core answers yes itself (Down, then Enter once the
                 // screen shows the cursor on Yes). Only during the start, once, and on a screen that is current: after

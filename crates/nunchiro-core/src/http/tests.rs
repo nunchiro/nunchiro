@@ -642,14 +642,14 @@ fn snapshot_pushes_on_keep_awake_change() {
             .unwrap();
     }
     // Drain the initial snapshot.
-    let settle = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < settle {
+    let drain = Instant::now();
+    while drain.elapsed() < Duration::from_millis(500) {
         let _ = ws.read();
     }
     let prev = crate::keep_awake::set_held_for_test(true);
     let mut saw_true = false;
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(3) {
         if let Ok(Message::Text(txt)) = ws.read()
             && txt.contains("\"event\":\"snapshot\"")
             && txt.contains("\"keep_awake_held\":true")
@@ -661,8 +661,8 @@ fn snapshot_pushes_on_keep_awake_change() {
     crate::keep_awake::set_held_for_test(prev);
     let mut saw_off = false;
     if !prev {
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < deadline {
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(3) {
             if let Ok(Message::Text(txt)) = ws.read()
                 && txt.contains("\"event\":\"snapshot\"")
                 && !txt.contains("\"keep_awake_held\":true")
@@ -699,9 +699,9 @@ fn window_ws_renews_queue_lease_while_open_and_stops_on_close() {
     }
     let beat = serde_json::json!({"id": 1, "request": {"op": "queue_connect"}});
     ws.send(Message::Text(beat.to_string().into())).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let started = Instant::now();
     let mut acked = false;
-    while Instant::now() < deadline {
+    while started.elapsed() < Duration::from_secs(2) {
         if let Ok(Message::Text(txt)) = ws.read()
             && txt.contains("\"id\":1")
         {

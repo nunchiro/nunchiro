@@ -440,7 +440,10 @@ struct Frame {
 /// margin for timer coalescing, while closing the window stops renewal at once and a frozen page still expires inside 13 s).
 const WS_QUEUE_ALIVE: Duration = Duration::from_secs(10);
 
-fn queue_connect_frame_id(text: &str) -> Option<u64> {
+fn queue_connect_frame_id(read: &Result<Message, tungstenite::Error>) -> Option<u64> {
+    let Ok(Message::Text(text)) = read else {
+        return None;
+    };
     if !text.contains("queue_connect") {
         return None;
     }
@@ -458,6 +461,27 @@ fn queue_connect_frame_id(text: &str) -> Option<u64> {
         }) => Some(id),
         _ => None,
     }
+}
+
+fn handle_queue_connect(
+    id: u64,
+    registry: &Arc<Mutex<Sessions>>,
+    ws: &mut tungstenite::WebSocket<Deadline>,
+    queue_beat_at: &mut Option<Instant>,
+) -> Result<(), String> {
+    let response: Response = match registry.lock() {
+        Ok(mut r) => r.handle(Request::QueueConnect),
+        Err(_) => Err("session registry unavailable".into()),
+    };
+    if response.is_ok() {
+        *queue_beat_at = Some(Instant::now());
+    }
+    ws.send(Message::Text(
+        serde_json::json!({"id":id,"response":response})
+            .to_string()
+            .into(),
+    ))
+    .map_err(|e| e.to_string())
 }
 
 /// ticket 113: the user-commands read as a job; `read` is a parameter so a test can hold it.
@@ -648,10 +672,7 @@ fn serve(
         // The idle read ended on the wake pipe (`Deadline::quiet` is set only then): a ring that is no output.
         let rung = idle_read && ws.get_ref().quiet.is_some();
         let output = fast.output(Instant::now(), seq);
-        let queue_beat_id = match &read {
-            Ok(Message::Text(text)) => queue_connect_frame_id(text),
-            _ => None,
-        };
+        let queue_beat_id = queue_connect_frame_id(&read);
         if !output && (!idle_read || rung) && queue_beat_id.is_none() {
             // A non-heartbeat frame or another ring (a job reply, a board change) gets one prompt timed pass, so what
             // it changed shows at once, without keeping the loop at the fast cadence.
@@ -684,19 +705,7 @@ fn serve(
                     continue;
                 }
                 if let Some(id) = queue_beat_id {
-                    let response: Response = match registry.lock() {
-                        Ok(mut r) => r.handle(Request::QueueConnect),
-                        Err(_) => Err("session registry unavailable".into()),
-                    };
-                    if response.is_ok() {
-                        queue_beat_at = Some(Instant::now());
-                    }
-                    ws.send(Message::Text(
-                        serde_json::json!({"id":id,"response":response})
-                            .to_string()
-                            .into(),
-                    ))
-                    .map_err(|e| e.to_string())?;
+                    handle_queue_connect(id, registry, &mut ws, &mut queue_beat_at)?;
                     continue;
                 }
                 // V2.5-15: Settings > Browser access and the pairing sheet, window only like `ThemeFrame`.

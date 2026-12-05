@@ -135,8 +135,6 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
         ("reviewer-family", "off"),
         ("turn-budget", "none"),
         ("context-handover", "none"),
-        ("run-budget", "50"),
-        ("day-budget", "none"),
         ("playbook-file", ""),
     ] {
         let r = task(&alpha_token, json!({"operation":op,"text":text}));
@@ -151,10 +149,9 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
         (&json!(alpha), &Value::Null, &Value::Null),
         "nothing changed: {p}"
     );
-    assert_eq!(
-        (&p["run_budget"], &p["day_budget"]),
-        (&Value::Null, &Value::Null),
-        "the budgets stay 25 and 40: {p}"
+    assert!(
+        p.get("run_budget").is_none() && p.get("day_budget").is_none(),
+        "Q6 removed run_budget and day_budget: {p}"
     );
 
     // The user's switch writes the playbook file.
@@ -165,25 +162,6 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
     assert_eq!(
         user("turn-budget", "300")["Ok"]["place"]["turn_budget"],
         json!(300)
-    );
-    // The user's budgets: only the listed shares.
-    assert_eq!(
-        user("run-budget", "10")["Ok"]["place"]["run_budget"],
-        json!(10)
-    );
-    assert_eq!(
-        user("day-budget", "none")["Ok"]["place"]["day_budget"],
-        json!(0)
-    );
-    let wrong = task(
-        owner,
-        json!({"operation":"run-budget","project":proj,"text":"40"}),
-    );
-    assert!(
-        wrong["Err"]
-            .as_str()
-            .is_some_and(|e| e.contains("10, 25 or 50")),
-        "{wrong}"
     );
     // The context handover: 80 by default, the listed shares only, and the user's choice written.
     assert_eq!(place()["context_handover"], Value::Null, "80 by default");
@@ -217,8 +195,8 @@ fn any_session_coordinates_on_the_users_word_and_only_the_user_sets_the_rules() 
     assert!(
         text.contains("into_main_ask = false")
             && text.contains("coordinator_turn_budget = 300")
-            && text.contains("goal_run_budget = 10")
-            && text.contains("daily_budget = 0")
+            && !text.contains("goal_run_budget")
+            && !text.contains("daily_budget")
             && text.contains("reviewer_other_family = false"),
         "{text}"
     );
@@ -2092,6 +2070,194 @@ fn a_goal_run_waits_for_the_users_start_and_ends_when_its_judge_passes() {
     assert!(place()["direction"].is_null());
 
     raw(&home, owner, json!({"op":"close","id":coord}));
+    core.stop();
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// T-12 (Q6): legacy playbook budget lines read and are stripped on save; upgrade retires pending budget cards
+/// (one Digest line) and clears cap-stop markers without auto-resuming stopped sessions or re-running missed
+/// schedules; CLI `run-budget` and `day-budget` exit 0 with the removal note on stderr.
+#[test]
+fn q6_playbook_upgrade_and_cli_grace() {
+    let home = home::short("q6-t12");
+    let proj = home.join("proj");
+    fs::create_dir_all(proj.join(".nunchiro")).unwrap();
+    let proj = fs::canonicalize(proj).unwrap();
+
+    // Seed pre-upgrade state before starting the core:
+    // 1. Legacy queue.json with a pending budget card.
+    fs::write(
+        home.join("queue.json"),
+        serde_json::to_vec_pretty(&json!({
+            "version": 2,
+            "sessions": {},
+            "seen": {},
+            "owner": [{
+                "id": "b-old-1",
+                "session_id": "s1",
+                "scope": "owner",
+                "kind": "owner",
+                "text": "The goal run of proj: 20 of 25% of the week used.",
+                "choices": [],
+                "sources": ["owner"],
+                "observed_at": 1000,
+                "actionable": true,
+                "reconciled": false,
+                "hook_event_id": null,
+                "owner": {
+                    "type": "budget",
+                    "place": proj,
+                    "scope": "run",
+                    "key": 1000,
+                    "limit": 25,
+                    "used": 20,
+                    "lines": ["Claude · Default: 20 of 25% of its week"]
+                }
+            }],
+            "outbox_domains": []
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // 2. Legacy ledger.json with run_budget, day_budget, day.out=true, and a cap-stopped running goal.
+    fs::write(
+        home.join("ledger.json"),
+        serde_json::to_vec_pretty(&json!({
+            "version": 1,
+            "next": 1,
+            "tasks": [],
+            "places": {
+                proj.to_string_lossy().to_string(): {
+                    "way": "team",
+                    "seats": "ask",
+                    "run_budget": 25,
+                    "day_budget": 40,
+                    "day": { "date": 20_000, "out": true },
+                    "direction": {
+                        "goal": "Upgrade test run",
+                        "by": "s1",
+                        "at": 1000,
+                        "started": 1000,
+                        "stopped": 2000,
+                        "budget": { "out": true, "halted": true }
+                    }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // 3. A legacy playbook.toml containing goal_run_budget = 25 and daily_budget = 40.
+    let playbook = proj.join(".nunchiro/playbook.toml");
+    fs::write(
+        &playbook,
+        "into_main_ask = true\ngoal_run_budget = 25\ndaily_budget = 40\n",
+    )
+    .unwrap();
+
+    // Start the upgraded core.
+    let mut core = home::spawn_serve(&home, &[]);
+    let owner = fs::read_to_string(home.join("core.token")).unwrap();
+    let owner = owner.trim();
+
+    // (c) Pending budget card was retired on load, no sessions auto-resumed, and one Digest line reports it.
+    let snap = raw(&home, owner, json!({"op":"snapshot"}))["Ok"].clone();
+    assert!(
+        snap["sessions"].as_array().is_some_and(Vec::is_empty),
+        "no sessions auto-started or resumed: {snap}"
+    );
+    let owner_cards = snap["owner_decisions"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    assert!(
+        owner_cards.iter().all(|c| c["owner"]["type"] != "budget"),
+        "pending budget card retired: {owner_cards:?}"
+    );
+    let digest = raw(
+        &home,
+        owner,
+        json!({"op":"task","operation":"daily","text":"0"}),
+    )["Ok"]
+        .clone();
+    let retired_lines: Vec<_> = digest["digest"]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|l| {
+            l["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("budget cap card"))
+        })
+        .collect();
+    assert_eq!(retired_lines.len(), 1, "one digest line: {digest}");
+
+    // Cap-stopped goal is eligible again (`stopped` cleared) and no run_budget/day_budget remain on Place.
+    let listed = raw(
+        &home,
+        owner,
+        json!({"op":"task","operation":"list","project":proj,"text":""}),
+    )["Ok"]
+        .clone();
+    let p = &listed["place"];
+    assert!(p.get("run_budget").is_none() && p.get("day_budget").is_none());
+    assert!(
+        p["direction"]["stopped"].is_null(),
+        "cap stop cleared on upgrade: {p}"
+    );
+
+    // (a) Playbook with goal_run_budget = 25 and daily_budget = 40 parsed without error (no bad-playbook card).
+    let snap2 = raw(&home, owner, json!({"op":"snapshot"}))["Ok"].clone();
+    let bad_playbook = snap2["owner_decisions"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .any(|c| {
+            c["owner"]["type"] == "playbook"
+                && c["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("does not read"))
+        });
+    assert!(
+        !bad_playbook,
+        "legacy playbook budget lines must parse cleanly"
+    );
+
+    // Saving rules rewrites playbook.toml with neither goal_run_budget nor daily_budget.
+    assert!(
+        raw(
+            &home,
+            owner,
+            json!({"op":"task","operation":"small-fixes","project":proj,"text":"off"})
+        )["Ok"]
+            .is_object()
+    );
+    let saved = fs::read_to_string(&playbook).unwrap();
+    assert!(
+        !saved.contains("goal_run_budget") && !saved.contains("daily_budget"),
+        "saved playbook omits removed budget lines: {saved}"
+    );
+
+    // (d) CLI grace: `run-budget 25` and `day-budget 40` exit 0 and print removal note to stderr.
+    for (op, val) in [("run-budget", "25"), ("day-budget", "40")] {
+        let out = std::process::Command::new(home::cli::path())
+            .args(["task", op, val, "--project"])
+            .arg(&proj)
+            .env("NUNCHIRO_HOME", &home)
+            .env_remove("NUNCHIRO_TOKEN")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "CLI {op} should exit 0: {stderr}");
+        assert!(
+            stderr.contains(&format!("{op} was removed and is ignored.")),
+            "CLI {op} removal note missing: {stderr}"
+        );
+    }
+
     core.stop();
     let _ = fs::remove_dir_all(&home);
 }

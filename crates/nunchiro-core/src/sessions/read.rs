@@ -273,7 +273,6 @@ impl Sessions {
                     | queue::OwnerAsk::NightTidy { place, .. }
                     | queue::OwnerAsk::Playbook { place, .. }
                     | queue::OwnerAsk::GoalEnd { place, .. }
-                    | queue::OwnerAsk::Budget { place, .. }
                     | queue::OwnerAsk::Bot { place, .. }
                     | queue::OwnerAsk::Trigger { place, .. }
                     | queue::OwnerAsk::SessionClose { place, .. }, // ticket 1113

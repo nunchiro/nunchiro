@@ -25,7 +25,7 @@ import * as leader from '../src/i18n/areas/leader'; // lead.freshStuck and lead.
 import * as projectNotes from '../src/i18n/areas/project-notes'; // pnotes.err.*: the project notes' refusals
 import * as turnover from '../src/i18n/areas/turnover'; // turnover.err.*: the coordinator turnover's refusals
 import * as leadRules from '../src/i18n/areas/lead-rules'; // lead.rules.cardChanged: the playbook card's refusal
-import * as goalRun from '../src/i18n/areas/goal-run'; // goal.card.* and budget.card.*: the goal and budget cards' refusals
+import * as goalRun from '../src/i18n/areas/goal-run'; // goal.card.*: the goal card's refusals
 import { openRow } from './accounts-rows';
 import { expect, grantClipboard, openWindow, REPO, test } from './fixtures';
 import { enable, freePort, phone } from './web-access-shared';

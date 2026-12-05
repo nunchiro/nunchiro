@@ -680,15 +680,14 @@ impl Sessions {
             .as_ref()
             .filter(|(t, _)| lead.is_some() && t.lead == lead)
             .map(|(_, cwd)| cwd.clone());
-        // A goal run's gate, and a spent day's, hold for every agent start: in a task's worktree (as for `task staff`),
-        // anywhere in the place, the caller's own place, and a resume alike.
+        // A goal run's gate (waiting for Start or past its stop time) holds for every agent start.
         if launch.start.kind != AgentKind::Shell {
             let in_task = ledger.of_worktree(&launch.cwd).map(|t| t.place);
             let project =
                 fs::canonicalize(&launch.project).unwrap_or_else(|_| launch.project.clone());
             let own = self.session_place(&caller.id).ok();
             for place in [in_task, Some(project), own].into_iter().flatten() {
-                crate::ledger::budget::agent_gate(&ledger.place(&place), queue::now_ms())?;
+                crate::ledger::goal::seat_gate(&ledger.place(&place), queue::now_ms())?;
             }
         }
         let read_only = self.task_start_gate(&ledger, launch, in_task.as_ref(), &caller.id)?;

@@ -50,8 +50,6 @@ export type OwnerAsk =
   | { type: 'session_close'; from?: string; target: string; label: string; place: string; why: string } // ticket 1113
   // A goal run with no judge: the coordinator said done; only the user's yes ends the run.
   | { type: 'goal_end'; place: string; goal: string; at: number; started?: number }
-  // A goal run's or a day's budget at 80% (ledger/budget.rs): the yes adds 10 points, the no stops at the limit.
-  | { type: 'budget'; place: string; scope: 'run' | 'day'; key: number; limit: number; used: number; lines: string[] }
   // Lead structure stage 1: the place's playbook.toml changed outside Settings; the old rules hold until the yes.
   // `full`: every change, full values; `cut`: `changes` hides or cuts some, so Apply waits for Review all changes.
   | { type: 'playbook'; place: string; text: string; hash?: string; changes: string; full?: string[]; cut?: boolean; unreadable?: boolean }

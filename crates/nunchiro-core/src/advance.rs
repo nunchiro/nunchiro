@@ -1513,12 +1513,9 @@ pub(crate) fn in_core(
     }
 }
 
-/// A start refusal any agent would meet: the hidden safety limit, one writer per task, the place's spent day, a hold.
+/// A start refusal any agent would meet: the hidden safety limit, one writer per task, a hold.
 fn not_the_agents(e: &str) -> bool {
-    crate::ledger::at_limit(e)
-        || crate::ledger::writer_refusal(e)
-        || e == crate::ledger::budget::DAY_OUT
-        || e.starts_with("skipped")
+    crate::ledger::at_limit(e) || crate::ledger::writer_refusal(e) || e.starts_with("skipped")
 }
 
 /// `in_core`'s start step. The error says whether it is the agent's own (its account, its program, its launch: `true`),

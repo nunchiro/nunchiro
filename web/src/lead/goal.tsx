@@ -29,7 +29,7 @@ export function goalSignal(text: string, others: Session[], tasks: string[] = []
 
 /** What "Set a judge" (or Enter while the chip shows) adds to the message: the core's direction step, for the agent. */
 export const DIRECTION_STEP =
-  '\n\n(Nunchiro: this is a goal run. Before any seat starts, write its direction: `nunchiro task direction "<the goal in one line>" --accept "<what done means>"... [--due HH:MM]`. The judge and the budget come from the user\'s rules; the user starts it.)';
+  '\n\n(Nunchiro: this is a goal run. Before any seat starts, write its direction: `nunchiro task direction "<the goal in one line>" --accept "<what done means>"... [--due HH:MM]`. The judge comes from the user\'s rules; the user starts it.)';
 
 // Per session: "Just do it" hides the chip there for good (this window's storage; memory only when it is blocked).
 const KEY = 'nunchiro.goalChip.off';
@@ -94,7 +94,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
   const d = place?.direction;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<boolean | 'redrafted' | 'moved' | 'unread' | 'dayout'>(false);
+  const [failed, setFailed] = useState<boolean | 'redrafted' | 'moved' | 'unread'>(false);
   const [fields, setFields] = useState({ goal: '', done: '', judge: '', stop: '' });
   const [hidden, setHidden] = useState<number | null>(null); // a report the user closed (its `at`)
   const box = useRef<HTMLDivElement>(null);
@@ -111,7 +111,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
       setEditing(false);
     } catch (e) {
       const raw = rawError(e);
-      setFailed(raw.includes('changed the direction') ? 'redrafted' : raw.includes('checkout moved since this card') ? 'moved' : raw.includes('could not be read when this card was drafted') ? 'unread' : raw.includes('used its daily budget') ? 'dayout' : true);
+      setFailed(raw.includes('changed the direction') ? 'redrafted' : raw.includes('checkout moved since this card') ? 'moved' : raw.includes('could not be read when this card was drafted') ? 'unread' : true);
     } finally {
       setBusy(false);
     }
@@ -212,7 +212,7 @@ export function DirectionCard({ core, t, session, connected, sessions }: { core:
           )}
         </dl>
         <div className="dir-foot">
-          <span className="dim">{late ? t('goal.card.late', { at: d.stop ?? '' }) : failed === 'redrafted' ? t('goal.card.redrafted') : failed === 'moved' ? t('goal.card.moved') : failed === 'unread' ? t('goal.card.unread') : failed === 'dayout' ? t('budget.card.gone') : failed ? t('lead.way.failed') : kind === 'stopped' ? t(d.budget?.out ? 'goal.card.whyBudget' : 'goal.card.whyStopped') : t(waits ? 'goal.card.why' : 'goal.card.whyAct')}</span>
+          <span className="dim">{late ? t('goal.card.late', { at: d.stop ?? '' }) : failed === 'redrafted' ? t('goal.card.redrafted') : failed === 'moved' ? t('goal.card.moved') : failed === 'unread' ? t('goal.card.unread') : failed ? t('lead.way.failed') : kind === 'stopped' ? t('goal.card.whyStopped') : t(waits ? 'goal.card.why' : 'goal.card.whyAct')}</span>
           {waits ? (
             <>
               {!editing && (

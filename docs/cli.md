@@ -1089,22 +1089,8 @@ and `progress.md`) are the only files of the project a clean check (the automati
   Codex report it), between turns, with no merge card waiting in the place, Nunchiro says so in the room and runs the
   same turnover: it asks for the handoff note, checks it, and a fresh session takes over with the tasks and workers.
   At most once in four hours per place.
-- `run-budget 10|25|50|none` (25) and `day-budget 20|40|none` (40): how much of each account's week one goal run, and
-  everything in this project in one local day, may use. They count the weekly share each account reports (Claude's
-  status line; Codex's own records, read when the window reads usage and every few minutes while a Codex agent runs),
-  for every session the place's coordinator or its seats started, wherever it runs. A week counts as new only when its
-  reset moved on by more than an hour or the share dropped. At 80% of either the owner gets one card (once per run,
-  once per place and day): Add 10% for this run (or today), or Stop at the limit. At 100% of the run's budget the goal
-  run stops as at its stop time; at 100% of the day's, no new seat an agent starts in the place today (a goal run under
-  way stops, and the owner's own starts still work; a Start shows the day's card first). Every way a seat starts is
-  gated: `task staff` and `task assign`, a teammate's open (a schedule's too), any start or resume in the place or by
-  its coordinator, and a scheduled run (its run says the budget stopped it). A coordinator turnover still starts the
-  new coordinator on a spent day, and a shell is never gated. The coordinator hears it once, the card comes again with
-  what was used (unless the owner said Stop at the limit), and a budget the owner raises or turns off, or the card's
-  10%, lets the run go on. An account that
-  reports no weekly share (an API-key account, or none reported yet) is shown as "usage unknown" on the card and never
-  stops anything. The share is the account's whole week, so other projects on the same account count too. A session
-  is refused.
+- `run-budget` and `day-budget` were removed. For one release the CLI still accepts them, changes nothing, prints a
+  removal note to stderr, and exits 0.
 
 ### `nunchiro task direction "<goal>"`
 ### `nunchiro task direction-start <id>`

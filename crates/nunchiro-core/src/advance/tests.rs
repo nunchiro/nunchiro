@@ -1113,6 +1113,7 @@ fn the_digest_names_a_task_reviewed_on_the_writers_family() {
             shows: "first".into(),
             runs: vec![],
             brief: None,
+            retired_budget: None,
         };
         crate::digest::build(&[t], inputs, since).lines
     };
@@ -1137,15 +1138,14 @@ fn the_digest_names_a_task_reviewed_on_the_writers_family() {
     assert_eq!(lines(with(plain), 0), [], "no record, no line");
 }
 
-/// The core's own limits refuse a start whatever its agent: a spent day, the safety limit, one writer per task or a hold
+/// The core's own limits refuse a start whatever its agent: the safety limit, one writer per task or a hold
 /// at `start_granted` is no failure of the other family's agent, so there is no fallback and no "did not start" line.
 #[test]
 fn a_spent_day_or_the_safety_limit_at_start_does_not_fall_back() {
     use crate::api::AgentKind::{Claude, Codex};
     let limit =
         "the place has 16 live task seats, its safety limit against runaway loops".to_string();
-    let day = crate::ledger::budget::DAY_OUT.to_string();
-    for e in [limit, day, "skipped: memory is held".to_string()] {
+    for e in [limit, "skipped: memory is held".to_string()] {
         assert!(super::not_the_agents(&e), "{e}");
         let (mut tried, mut said) = (0, vec![]);
         let out = super::reviewer_start(

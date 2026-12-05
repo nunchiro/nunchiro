@@ -16,6 +16,7 @@ if [ "$1" = --version ]; then cat '${home}/fake-version'; exit; fi
 if [ "$1 $2" = "auth status" ]; then exit 2; fi # the core's status check has no terminal: without this the read loop spins for ever
 stty -icanon -echo min 1 2>/dev/null
 printf 'fake chat agent\\r\\n'
+printf ok > '${home}'/ready-"$(basename "$PWD")"
 esc=$(printf '\\033'); cr=$(printf '\\r'); line=''
 # Claude Code 2.1.310's edit prompt for the tests' edits (old -> new): rule, diff, prompt line, choices. $2 is the asked
 # file's name: a prompt naming another file replaces the hook's ask with a screen ask, and the card loses its buttons.
@@ -42,8 +43,10 @@ done
 `;
 
 const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'gc.auto=0', ...args], { encoding: 'utf8' });
+const sleepMs = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 class CardCore extends ChatCore {
+  private readyFiles = new Map<string, string>();
   constructor(id: string) {
     super(id);
     fs.writeFileSync(path.join(this.home, 'bin/claude'), FAKE(this.home), { mode: 0o700 });
@@ -55,7 +58,10 @@ class CardCore extends ChatCore {
     git(dir, 'init', '-q');
     git(dir, 'add', '-A');
     git(dir, 'commit', '-q', '-m', 'init');
+    const ready = path.join(this.home, `ready-${path.basename(dir)}`);
+    fs.rmSync(ready, { force: true });
     const s = this.cli('session', 'start', '--kind', 'claude', '--project', dir, '--label', label).session as { id: string; cwd: string; agent_session_id: string };
+    this.readyFiles.set(s.id, ready);
     const file = this.transcriptPath(s);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, '');
@@ -63,6 +69,11 @@ class CardCore extends ChatCore {
   }
   /** Asks through the hook (payload as Claude sends it) and draws the dialog. */
   ask(id: string, tool_name: string, tool_input: unknown, persistent = false) {
+    const ready = this.readyFiles.get(id);
+    if (ready) {
+      const deadline = Date.now() + 5_000;
+      while (!fs.existsSync(ready) && Date.now() < deadline) sleepMs(10);
+    }
     this.cli('session', 'send-text', id, `${persistent ? 'PERSIST' : 'PERM'} ${JSON.stringify({ tool_name, tool_input })}\r`);
   }
   pending(): { id: string; kind: string; text: string; choices: unknown[]; actionable: boolean }[] {
@@ -159,6 +170,7 @@ test2('B10 (ticket 991): in a narrow chat the card name stays one line with the 
   const edit = { file_path: path.join(s.dir, 'test_app.py'), old_string: 'old', new_string: 'new' };
   append(s.file, rec.user('fix it'), rec.use('e1', 'Edit', edit));
   cc.ask(s.id, 'Edit', edit);
+  await expect(strip(page)).toHaveCount(1);
   const card = view.locator('.dcard');
   await armed(card.getByRole('button', { name: 'Allow once' }));
   await card.evaluate((el) => void ((el as HTMLElement).style.width = '200px')); // a side pane squeezes the chat
@@ -534,8 +546,13 @@ test2('chat diff card: a card arriving while scrolled up moves nothing; the butt
   const view = chat(page, s.id);
   await expect(view.getByText('답 39')).toBeVisible();
   await view.locator('.cscroll').hover();
-  await page.mouse.wheel(0, -900);
-  await expect.poll(() => view.locator('.cscroll').evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeGreaterThan(400);
+  await expect
+    .poll(async () => {
+      const gap = await view.locator('.cscroll').evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+      if (gap <= 400) await page.mouse.wheel(0, -900);
+      return gap;
+    })
+    .toBeGreaterThan(400);
   await page.mouse.move(10, 10);
   await page.waitForTimeout(300);
   const rows = () =>

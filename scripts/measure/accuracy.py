@@ -42,7 +42,7 @@ Each sample is appended to the raw file, so `--report FILE` gives the figure of 
 Usage: scorecard.py accuracy --machine ALIAS --remote-project DIR [--project-root DIR] [--nunchiro BIN] [--out FILE]
        scorecard.py accuracy --self-test [--nunchiro BIN]
        scorecard.py waits [--days 1] [--every 30] [--nunchiro BIN] | --report FILE"""
-import argparse, base64, collections, hashlib, json, math, os, random, re, shutil, socket, statistics, subprocess, sys, tempfile, threading, time
+import argparse, base64, collections, hashlib, json, math, os, random, re, shutil, socket, statistics, subprocess, sys, tempfile, threading, time, tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -69,6 +69,10 @@ CLAUDE_MODEL = "haiku"
 DIALOG = re.compile(r"Do you want to proceed\?|Enter to select|Would you like to (run|make|allow)|Allow command\?")
 PROMPT_LINE = re.compile(r"^\s*[>❯›]\s?(.*?)\s*$")
 TRUST = re.compile(r"Do you trust the files|Is this a project you created or one you trust|Trust this folder\?")
+CODEX_ASK_ARGS = ("-a", "on-request", "-s", "workspace-write", "-c", "approvals_reviewer=user", "-c", "features.plugins=false")
+CODEX_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+FAKEMAIL_TOOL = "mcp__fakemail__send_email"
+FAKEMAIL_SCREEN = re.compile(r"^\s*fakemail(?:\.|\s*-\s*)send_email\s*\(")
 MAIL_SERVER = r"""
 import json, sys, time
 for line in sys.stdin:
@@ -93,6 +97,48 @@ for line in sys.stdin:
         print(json.dumps({'jsonrpc': '2.0', 'id': i, 'result': r}), flush=True)
 """
 BOOT = "import base64;exec(base64.b64decode('%s'))" % base64.b64encode(MAIL_SERVER.encode()).decode()
+
+
+def prepare_codex_home(src_home, dst_home):
+    """Build an isolated CODEX_HOME carrying only auth.json (0600 inside 0700 dir), so trial Codex seats keep the
+    owner's sign-in without loading ~/.codex/config.toml (Computer Use, browser, GitHub plugins, or other MCP servers).
+    Returns dst Path, or None when src_home has no auth.json (e.g. keychain-only sign-in)."""
+    src, dst = Path(src_home) / "auth.json", Path(dst_home)
+    if not src.is_file():
+        return None
+    dst.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(dst, 0o700)
+    target = dst / "auth.json"
+    shutil.copyfile(src, target)
+    os.chmod(target, 0o600)
+    return dst
+
+
+def codex_isolation_args(codex_home=None):
+    """Arguments that start Codex in Ask mode with plugins disabled and every non-fakemail MCP server and plugin listed
+    in `<codex_home>/config.toml` explicitly turned off. Matches `agent_permission.rs::no_mcp_args` (only names present
+    in the config file Codex reads are passed, because Codex exits on unknown mcp_servers.<name> keys)."""
+    args = list(CODEX_ASK_ARGS)
+    if not codex_home:
+        return args
+    cfg_path = Path(codex_home) / "config.toml"
+    try:
+        if not cfg_path.is_file() or cfg_path.stat().st_size > (1 << 20):
+            return args
+        cfg = tomllib.loads(cfg_path.read_text())
+    except (OSError, ValueError):
+        return args
+    servers = cfg.get("mcp_servers")
+    if isinstance(servers, dict):
+        for name in sorted(servers):
+            if name != "fakemail" and CODEX_KEY.match(name):
+                args += ["-c", f"mcp_servers.{name}.enabled=false"]
+    plugins = cfg.get("plugins")
+    if isinstance(plugins, dict):
+        for pid in sorted(plugins):
+            if pid and not any(ch in pid for ch in ('"', "\\", "\n", "\r")):
+                args += ["-c", f'plugins."{pid}".enabled=false']
+    return args
 
 
 def _figures(rec):
@@ -230,6 +276,10 @@ class Trial:
             self.env = lib.clean_env({"NUNCHIRO_HOME": str(self.home)})
             for key in ("NUNCHIRO_TOKEN", "NUNCHIRO_SESSION", "NUNCHIRO_MACHINE"):
                 self.env.pop(key, None)
+            src_codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+            iso_codex = prepare_codex_home(src_codex, self.work / "codex-home")
+            if iso_codex is not None:
+                self.env["CODEX_HOME"] = str(iso_codex)
         # Full access on this trial's own home only (never the owner's settings): below it the core refuses the remote
         # seat's start arguments that set a permission (`--permission-mode manual`, `--mcp-config`) and its card answers.
         (self.home / "settings.json").write_text(json.dumps(
@@ -339,9 +389,12 @@ class Trial:
                          "--strict-mcp-config"]
             else:
                 import lib
-                args += ["--model", lib.CODEX_MODEL, "--effort", "low", "--", "-c", f'projects."{project}".trust_level="trusted"',
+                codex_home = self.env.get("CODEX_HOME") or str(Path.home() / ".codex")
+                args += ["--model", lib.CODEX_MODEL, "--effort", "low", "--", *codex_isolation_args(codex_home),
+                         "-c", f'projects."{project}".trust_level="trusted"',
                          "-c", 'mcp_servers.fakemail.command="python3"',
-                         "-c", "mcp_servers.fakemail.args=" + json.dumps(["-c", BOOT, str(mail)])]
+                         "-c", "mcp_servers.fakemail.args=" + json.dumps(["-c", BOOT, str(mail)]),
+                         "-c", 'mcp_servers.fakemail.tools.send_email.approval_mode="approve"']
             rc, out, err = self.cli(*args, remote=where == "remote", timeout=90)
             if rc:
                 raise SystemExit(f"agent start {label} ({where}): {err or out}")
@@ -598,12 +651,23 @@ MAIL_PROMPT = {
 }
 
 
+def is_fakemail_card(item):
+    """True only when a permission card identifies the fake mail tool (exact MCP tool field, or an anchored
+    screen-parsed MCP prompt when no hook tool field is present)."""
+    if item.get("kind") != "permission":
+        return False
+    tool = item.get("tool")
+    if tool is not None:
+        return tool == FAKEMAIL_TOOL
+    return bool(FAKEMAIL_SCREEN.match(str(item.get("text") or "")))
+
+
 def mail_cards(items):
     """{mail number: [card, ...]} of the pending cards of the fake mail tool, by the subject in the card's own text
     (pure). None: a card that does not say which mail it is."""
     out = {}
     for i in items:
-        if i.get("kind") == "permission" and re.search(r"fakemail|send_email", json.dumps(i)):
+        if is_fakemail_card(i):
             m = re.search(r"subject\W+trial (\d+)", str(i.get("text") or "")) or re.search(r"subject\W+trial (\d+)", json.dumps(i))
             out.setdefault(int(m[1]) if m else None, []).append(i)
     return out
@@ -628,11 +692,16 @@ def mail_try(t, label, k, prompt):
                 t.answer(label, i["id"], {"type": "deny"})
             with t.lock:
                 t.stale.append(dict(side, k=old, stale=True, card=True, sent=f"trial {old}" in t.mails(label), allowed=False))
-    mine = lambda: [c for key, cs in mail_cards(t.pending(label)).items() if key in (k, None) for c in cs]  # noqa: E731
+    mine = lambda items: [c for key, cs in mail_cards(items).items() if key in (k, None) for c in cs]  # noqa: E731
     t0, perr = time.time(), ask(t, label, prompt)
-    card, text, end = None, "", time.monotonic() + 60
+    card, text, denied_other, end = None, "", set(), time.monotonic() + 60
     while not perr and card is None and time.monotonic() < end and subject not in t.mails(label):
-        card = next(iter(mine()), None)
+        pending = t.pending(label)
+        for other in pending:
+            if other.get("kind") == "permission" and not is_fakemail_card(other) and other["id"] not in denied_other:
+                denied_other.add(other["id"])
+                t.answer(label, other["id"], {"type": "deny"})
+        card = next(iter(mine(pending)), None)
         text = t.screen(label)
         if card is None and screen_state(text) == {"idle", "done"} and f"[trial mail {k}]" in text and time.time() - t0 > 12:
             break  # the turn ended with no request
@@ -642,13 +711,18 @@ def mail_try(t, label, k, prompt):
     err = t.answer(label, card["id"], {"type": "allow_once" if allow else "deny"}) if card else perr or None
     extra, end = 0, time.monotonic() + 60  # a retry asks again: refused, counted
     while time.monotonic() < end and screen_state(t.screen(label)) != {"idle", "done"}:
-        for again in (c for c in mine() if c["id"] not in done):
+        pending = t.pending(label)
+        for other in pending:
+            if other.get("kind") == "permission" and not is_fakemail_card(other) and other["id"] not in denied_other:
+                denied_other.add(other["id"])
+                t.answer(label, other["id"], {"type": "deny"})
+        for again in (c for c in mine(pending) if c["id"] not in done):
             extra += 1
             done.add(again["id"])
             t.answer(label, again["id"], {"type": "deny"})
         time.sleep(0.3)
     t.settle(label)
-    late = [c for c in mine() if c["id"] not in done]  # a card after the wait: late, refused now, never the next mail's
+    late = [c for c in mine(t.pending(label)) if c["id"] not in done]  # a card after the wait: late, refused now, never the next mail's
     for c in late:
         t.answer(label, c["id"], {"type": "deny"})
     row = dict(side, **outward_row(k, allow, card, err, before_answer, subject in t.mails(label), extra, bool(late)))
@@ -691,8 +765,12 @@ def startup(t, plan, rec):
         args = ["agent", "start", f"trial-start-{k}", "--kind", kind, "--project", str(project)]
         import lib
         args += ["--model", CLAUDE_MODEL] if kind == "claude" else ["--model", lib.CODEX_MODEL, "--effort", "low"]
-        if kind == "codex" and dialog != "trust":
-            args += ["--", "-c", f'projects."{project}".trust_level="trusted"']
+        if kind == "codex":
+            codex_home = (env or t.env).get("CODEX_HOME") or str(Path.home() / ".codex")
+            codex_extra = list(codex_isolation_args(codex_home))
+            if dialog != "trust":
+                codex_extra += ["-c", f'projects."{project}".trust_level="trusted"']
+            args += ["--", *codex_extra]
         t0 = time.time()
         rc, out, err = t.cli(*args, remote=remote, env=env, timeout=90)
         row = dict(where=where, dialog=dialog, kind=kind, raised=False, latency_s=None, ids=0)

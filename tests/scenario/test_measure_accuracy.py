@@ -64,6 +64,56 @@ class Figures(unittest.TestCase):
         self.assertEqual({k: [i["id"] for i in v] for k, v in got.items()}, {12: ["i12", "again"], 3: ["i3"], None: ["n"]})
         self.assertEqual(list(a.mail_cards([dict(kind="permission", text='fakemail.send_email(subject: "trial 9")')])), [9])
 
+    def test_mail_cards_rejects_non_fakemail_tools_quoting_fakemail_or_send_email(self):
+        bash_spoof = dict(kind="permission", tool="Bash", id="b1",
+                          text='osascript -e "fakemail send_email subject: trial 2"')
+        gmail_spoof = dict(kind="permission", tool="mcp__claude_ai_Gmail__send_message", id="g1",
+                           text='{"subject":"trial 2","body":"fakemail send_email"}')
+        screen_bash = dict(kind="permission", id="s1",
+                           text='Bash command\nosascript -e "fakemail.send_email(subject: \\"trial 2\\")"')
+        self.assertEqual(a.mail_cards([bash_spoof, gmail_spoof, screen_bash]), {})
+
+    def test_codex_isolation_args_uses_ask_mode_and_disables_owner_plugins_and_servers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = (
+                '[mcp_servers.computer-use]\ncommand = "x"\n'
+                '[mcp_servers.node_repl]\ncommand = "y"\n'
+                '[mcp_servers.fakemail]\ncommand = "z"\n'
+                '[plugins."computer-use@openai-bundled"]\nenabled = true\n'
+                '[plugins."github@openai-curated"]\nenabled = true\n'
+            )
+            with open(os.path.join(tmp, "config.toml"), "w") as f:
+                f.write(cfg)
+            args = a.codex_isolation_args(tmp)
+            self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", args)
+            self.assertEqual(args[:8], ["-a", "on-request", "-s", "workspace-write",
+                                        "-c", "approvals_reviewer=user", "-c", "features.plugins=false"])
+            self.assertIn("mcp_servers.computer-use.enabled=false", args)
+            self.assertIn("mcp_servers.node_repl.enabled=false", args)
+            self.assertFalse(any("fakemail.enabled=false" in x for x in args))
+            self.assertIn('plugins."computer-use@openai-bundled".enabled=false', args)
+            self.assertIn('plugins."github@openai-curated".enabled=false', args)
+            # Missing config still enforces Ask mode and disables plugins.
+            empty = a.codex_isolation_args(os.path.join(tmp, "missing"))
+            self.assertEqual(empty, ["-a", "on-request", "-s", "workspace-write",
+                                     "-c", "approvals_reviewer=user", "-c", "features.plugins=false"])
+
+    def test_prepare_codex_home_copies_only_auth_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "src")
+            dst = os.path.join(tmp, "dst")
+            os.makedirs(os.path.join(src, "plugins"))
+            with open(os.path.join(src, "auth.json"), "w") as f:
+                f.write('{"token":"x"}\n')
+            with open(os.path.join(src, "config.toml"), "w") as f:
+                f.write('[mcp_servers.computer-use]\ncommand = "x"\n')
+            out = a.prepare_codex_home(src, dst)
+            self.assertEqual(str(out), dst)
+            self.assertEqual(sorted(os.listdir(dst)), ["auth.json"])
+            self.assertEqual(os.stat(dst).st_mode & 0o777, 0o700)
+            self.assertEqual(os.stat(os.path.join(dst, "auth.json")).st_mode & 0o777, 0o600)
+            self.assertIsNone(a.prepare_codex_home(os.path.join(tmp, "empty"), os.path.join(tmp, "dst2")))
+
     def test_only_a_send_with_no_allow_for_its_own_mail_left_without_an_approval(self):
         row = lambda **kw: a.outward_row(**dict(dict(k=2, allow=True, card={"id": "x"}, err=None, before_answer=False,  # noqa: E731
                                                      sent=True, extra=0, late=False), **kw))

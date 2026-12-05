@@ -477,3 +477,54 @@ fn a_dropped_mark_spends_its_items() {
     );
     fs::remove_dir_all(home).unwrap();
 }
+
+/// BUG-DF-3: when parallel `PermissionRequest --hold` hooks arrive for the same session/scope, replacing the
+/// pending item's `hook_event_id` must immediately end the displaced hook's hold so it neither blocks the agent
+/// for 30 minutes nor leaks slots against `HOLDS = 8`. Likewise, clearing/removing a held item (e.g. PostToolUse
+/// or Stop) must release its hold.
+#[test]
+fn replaced_or_cleared_permission_hook_ends_its_hold_and_frees_holds_cap() {
+    let (home, mut q) = queue("df3-parallel-hold");
+    q.connect(1_000);
+    // Simulate 10 parallel PermissionRequest --hold arrivals (> HOLDS = 8) on the same session.
+    for n in 0..10u64 {
+        let ev = format!("ev-{n}");
+        let ask = serde_json::json!({
+            "tool_name": "Bash",
+            "tool_use_id": ev,
+            "tool_input": {"command": format!("echo {n}")},
+            "nunchiro_event_id": ev,
+            "nunchiro_hold": true,
+        });
+        let now = 1_000 + n * 10;
+        q.connect(now);
+        q.observe("s", "PermissionRequest", &ask, "hook", now)
+            .unwrap();
+        assert!(q.begin_hook(&ev, now), "begin_hook failed at {n}");
+        assert!(
+            q.hold_hook(&ev, now),
+            "hold_hook should succeed at {n} because displaced holds were released"
+        );
+        if n > 0 {
+            let prev = format!("ev-{}", n - 1);
+            assert!(
+                !q.hook_waits(&prev, now),
+                "displaced hook {prev} must stop waiting as soon as {ev} replaces its card"
+            );
+            assert!(
+                !q.long_held(&prev),
+                "displaced hook {prev} must be removed from long holds"
+            );
+        }
+    }
+    // The newest hook is still held until cleared by PostToolUse/Stop.
+    assert!(q.hook_waits("ev-9", 1_100));
+    let done = serde_json::json!({"tool_name": "Bash", "tool_use_id": "ev-9"});
+    q.observe("s", "PostToolUse", &done, "hook", 1_110).unwrap();
+    assert!(
+        !q.hook_waits("ev-9", 1_110),
+        "PostToolUse clearing the card must release its hold"
+    );
+    assert!(!q.long_held("ev-9"));
+    fs::remove_dir_all(home).unwrap();
+}

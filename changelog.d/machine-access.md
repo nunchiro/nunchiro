@@ -1,3 +1,0 @@
-- Each paired machine now has an access level (Approval required, Auto-accept edits, Auto or Full access): the highest permission a session you start there may run with. Every existing machine starts at Approval required, so sessions there ask before edits and commands until you raise it in Settings > Machines.
-- Starting a session on another machine now needs the same Nunchiro version there; an older one refuses the start and says to update.
-- Pairing a machine is now four steps (Address, Verify, Access, Project folders), each machine's project folders can be edited in the window, New session has a Run on choice, and Safety & Trust lists each machine's access.

@@ -1,2 +1,0 @@
-- The Context widget's card in Layout's widget library now shows its description in your language, not in English.
-- In the narrow Schedules sidebar, a long "Add trigger" button (for example in French) moves under the Triggers title, so the sidebar no longer scrolls sideways.

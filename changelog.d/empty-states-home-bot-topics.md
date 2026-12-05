@@ -1,1 +1,0 @@
-- An empty Home project list now says where a project is added, and a bot with no topic file says when one is written.

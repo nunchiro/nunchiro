@@ -1,1 +1,0 @@
-- The provider name on each Providers row and the key slots on Settings > Keyboard are real buttons now, so VoiceOver and other assistive tools can press them and Space or Enter works on them.

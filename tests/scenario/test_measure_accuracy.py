@@ -280,5 +280,146 @@ class Screen(unittest.TestCase):
         self.assertEqual(a.screen_state(f"{BOX}\n❯ \n{BOX}"), {"idle", "done"})
 
 
+class CodexHome(unittest.TestCase):
+    """The copied Codex sign-in (work/codex-home/auth.json): private from creation, never written through a planted
+    symlink, never written back to the source, and removed on every exit that runs Python's cleanup."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="acc-home-"))
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
+        self.src = os.path.join(self.tmp, "fake-codex")
+        os.mkdir(self.src)
+        self.auth = os.path.join(self.src, "auth.json")
+        with open(self.auth, "w") as f:
+            f.write('{"token":"fake"}\n')
+        os.chmod(self.auth, 0o640)
+        self.work = os.path.join(self.tmp, "work")
+        os.mkdir(self.work)
+        self.outside = os.path.join(self.tmp, "outside")
+        os.mkdir(self.outside)
+        self.victim = os.path.join(self.outside, "victim")
+        with open(self.victim, "w") as f:
+            f.write("keep")
+
+    def source_state(self):
+        with open(self.auth, "rb") as f:
+            return f.read(), os.stat(self.auth).st_mode
+
+    def trial(self, fail_in):
+        """A stand-in Trial that copies the fake sign-in like the real one, then fails at `fail_in`."""
+        src, case = self.src, self
+
+        class T:
+            def __init__(self, nunchiro, work, *rest):
+                self.seats = {}
+                a.prepare_codex_home(src, os.path.join(work, "codex-home"))
+                case.assertTrue(os.path.exists(os.path.join(work, "codex-home", "auth.json")))
+                if fail_in == "setup":
+                    raise SystemExit("core start: timed out")
+
+            def start(self):
+                raise fail_in()
+
+            def stop(self):
+                pass
+        return T
+
+    def test_run_removes_the_copy_on_systemexit_interrupt_and_a_failed_setup(self):
+        from unittest import mock
+        with open(os.path.join(self.work, "serve.log"), "w") as f:
+            f.write("kept for debugging")
+        for fail_in, exc in (("setup", SystemExit), (SystemExit, SystemExit), (KeyboardInterrupt, KeyboardInterrupt)):
+            with mock.patch.object(a, "Trial", self.trial(fail_in)), self.assertRaises(exc):
+                a.run("nunchiro", a.SELF_TEST, self.work, "mini")
+            self.assertFalse(os.path.lexists(os.path.join(self.work, "codex-home")), fail_in)
+            self.assertTrue(os.path.exists(os.path.join(self.work, "serve.log")), fail_in)  # only codex-home goes
+
+    def test_cleanup_of_a_planted_codex_home_symlink_removes_only_the_link(self):
+        from unittest import mock
+        os.symlink(self.outside, os.path.join(self.work, "codex-home"))
+
+        class T:
+            def __init__(self, *args):
+                self.seats = {}
+                raise KeyboardInterrupt
+        with mock.patch.object(a, "Trial", T), self.assertRaises(KeyboardInterrupt):
+            a.run("nunchiro", a.SELF_TEST, self.work, "mini")
+        self.assertFalse(os.path.lexists(os.path.join(self.work, "codex-home")))
+        self.assertEqual(os.listdir(self.outside), ["victim"])
+
+    def test_the_copy_is_0600_from_its_creation_under_a_permissive_umask(self):
+        from unittest import mock
+        dst = os.path.join(self.work, "codex-home")
+        seen, real_open, real_chmod = [], os.open, os.chmod
+
+        def opened(path, flags, *rest, **kw):  # the new file's mode the moment it exists: a later chmod is too late
+            fd = real_open(path, flags, *rest, **kw)
+            if flags & os.O_CREAT:
+                seen.append(os.fstat(fd).st_mode & 0o777)
+            return fd
+
+        def chmodded(path, mode, *rest, **kw):  # a file that existed before its chmod (the copyfile-then-chmod gap)
+            if os.path.isfile(path):
+                seen.append(os.stat(path).st_mode & 0o777)
+            return real_chmod(path, mode, *rest, **kw)
+        old = os.umask(0)
+        try:
+            with mock.patch.object(a.os, "open", opened), mock.patch.object(a.os, "chmod", chmodded):
+                a.prepare_codex_home(self.src, dst)
+        finally:
+            os.umask(old)
+        self.assertTrue(seen)  # the spy saw the copy being made
+        self.assertEqual([oct(m) for m in seen if m != 0o600], [])
+        self.assertEqual(os.stat(os.path.join(dst, "auth.json")).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(dst).st_mode & 0o777, 0o700)
+
+    def test_a_planted_symlink_at_the_copy_is_replaced_not_followed(self):
+        dst = os.path.join(self.work, "codex-home")
+        os.mkdir(dst, 0o700)
+        os.symlink(self.victim, os.path.join(dst, "auth.json"))
+        a.prepare_codex_home(self.src, dst)
+        with open(self.victim) as f:
+            self.assertEqual(f.read(), "keep")
+        self.assertFalse(os.path.islink(os.path.join(dst, "auth.json")))
+        with open(os.path.join(dst, "auth.json")) as f:
+            self.assertEqual(f.read(), '{"token":"fake"}\n')
+
+    def test_a_symlinked_codex_home_or_parent_is_refused(self):
+        linked_dst = os.path.join(self.work, "codex-home")
+        os.symlink(self.outside, linked_dst)
+        linked_parent = os.path.join(self.tmp, "work-link")
+        os.symlink(self.outside, linked_parent)
+        for dst in (linked_dst, os.path.join(linked_parent, "codex-home")):
+            with self.assertRaises(SystemExit):
+                a.prepare_codex_home(self.src, dst)
+            self.assertEqual(os.listdir(self.outside), ["victim"], dst)
+
+    def test_a_failed_write_leaves_no_temp_file(self):
+        from unittest import mock
+        dst = os.path.join(self.work, "codex-home")
+        with mock.patch.object(a.os, "fchmod", side_effect=[None, OSError("disk full")]), self.assertRaises(OSError):
+            a.prepare_codex_home(self.src, dst)
+        self.assertEqual(os.listdir(dst), [])
+
+    def test_cleanup_under_a_symlinked_parent_touches_nothing(self):
+        link = os.path.join(self.tmp, "work-link")
+        os.symlink(self.outside, link)
+        os.mkdir(os.path.join(self.outside, "codex-home"))
+        a.remove_codex_home(os.path.join(link, "codex-home"))
+        self.assertEqual(sorted(os.listdir(self.outside)), ["codex-home", "victim"])
+
+    def test_the_source_never_changes(self):
+        before = self.source_state()
+        dst = os.path.join(self.work, "codex-home")
+        a.prepare_codex_home(self.src, dst)
+        with open(os.path.join(dst, "auth.json"), "w") as f:  # the seat's Codex refreshes its token
+            f.write('{"token":"refreshed"}\n')
+        a.prepare_codex_home(self.src, dst)  # a stale copy is replaced, never copied back
+        self.assertEqual(self.source_state(), before)
+        with self.assertRaises(SystemExit):  # the copy would land on the source itself
+            a.prepare_codex_home(self.src, self.src)
+        self.assertEqual(self.source_state(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

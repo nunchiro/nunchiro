@@ -3,6 +3,7 @@
 // forwards via `machine_settings`, cancels stale replies via AbortSignal, tracks >400 ms reads for the Running pill,
 // blocks writes when readOnly (version mismatch), and enters `uncertain` state after a post-send write transport error.
 import { CoreClient, CoreRefusal, ScopeCancelledError, parseRefusalCode } from '../../api';
+import { rawError } from '../../errors';
 
 export type RemoteScopeStatus = 'ready' | 'running' | 'offline' | 'version_mismatch' | 'removed' | 'uncertain';
 
@@ -33,7 +34,7 @@ export function isMutatingSettingsRequest(req: { op: string; [k: string]: unknow
 /** True only when a write failed after send (transport drop / timeout), not on deterministic pre-send refusals. */
 function isTransportFailure(err: unknown): boolean {
   if (!(err instanceof CoreRefusal)) return true;
-  const msg = err.message;
+  const msg = rawError(err);
   if (/not paired|being removed|not granted|local-only|unsupported_version:|unreachable/i.test(msg)) {
     return false;
   }
@@ -119,7 +120,7 @@ export function createMachineCore(
       return reply;
     } catch (err) {
       if (sig.aborted) throw new ScopeCancelledError();
-      const msg = err instanceof Error ? err.message : String(err ?? '');
+      const msg = err == null ? '' : rawError(err);
       if (mutating && isTransportFailure(err)) {
         opts.onUncertain?.(msg);
       } else if (!mutating && parseRefusalCode(msg) === 'offline') {

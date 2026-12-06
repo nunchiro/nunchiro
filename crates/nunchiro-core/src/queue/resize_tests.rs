@@ -528,3 +528,61 @@ fn replaced_or_cleared_permission_hook_ends_its_hold_and_frees_holds_cap() {
     assert!(!q.long_held("ev-9"));
     fs::remove_dir_all(home).unwrap();
 }
+
+/// DF-04: closing a session must clear `hook_event_id` on its items so `end_orphaned_hooks` immediately releases
+/// any held permission hook and frees its slot against `HOLDS = 8`.
+#[test]
+fn closing_session_ends_held_permission_hook_and_frees_holds_cap() {
+    let (home, mut q) = queue("df04-close-hold");
+    for n in 0..8u64 {
+        let session = format!("s-{n}");
+        let ev = format!("ev-close-{n}");
+        let ask = serde_json::json!({
+            "tool_name": "Bash",
+            "tool_use_id": ev,
+            "tool_input": {"command": format!("echo {n}")},
+            "nunchiro_event_id": ev,
+            "nunchiro_hold": true,
+        });
+        let now = 1_000 + n * 10;
+        q.register(&session, AgentKind::Claude, now).unwrap();
+        q.connect(now);
+        q.observe(&session, "PermissionRequest", &ask, "hook", now)
+            .unwrap();
+        assert!(q.begin_hook(&ev, now), "begin_hook failed at {n}");
+        assert!(q.hold_hook(&ev, now), "hold_hook failed at {n}");
+        assert!(q.hook_waits(&ev, now));
+        assert!(q.long_held(&ev));
+
+        q.close(&session, false).unwrap();
+        assert!(
+            !q.hook_waits(&ev, now),
+            "closing session {session} must stop waiting on held hook {ev}"
+        );
+        assert!(
+            !q.long_held(&ev),
+            "closing session {session} must remove {ev} from long holds"
+        );
+    }
+
+    // A 9th live session must still be able to acquire a long hold (HOLDS = 8 slots were freed).
+    let now = 1_100;
+    let ev9 = "ev-close-8";
+    let ask9 = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_use_id": ev9,
+        "tool_input": {"command": "echo 8"},
+        "nunchiro_event_id": ev9,
+        "nunchiro_hold": true,
+    });
+    q.register("s-8", AgentKind::Claude, now).unwrap();
+    q.connect(now);
+    q.observe("s-8", "PermissionRequest", &ask9, "hook", now)
+        .unwrap();
+    assert!(q.begin_hook(ev9, now));
+    assert!(
+        q.hold_hook(ev9, now),
+        "9th live session hold_hook must succeed after 8 closed sessions released their holds"
+    );
+    fs::remove_dir_all(home).unwrap();
+}

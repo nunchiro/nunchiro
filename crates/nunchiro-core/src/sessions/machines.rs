@@ -165,6 +165,7 @@ impl Sessions {
                 list.iter()
                     .filter(|s| {
                         s.state == SessionState::Running
+                            && !s.agent_ended
                             && s.kind != AgentKind::Shell
                             && (s.parent.is_some() || s.teammate.is_some() || s.remote_worker)
                     })

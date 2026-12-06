@@ -78,7 +78,7 @@ fn read_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
             },
         )
     };
-    let reply = if valid_session_id(name) {
+    let reply = if can_direct_id(name) {
         match call_read(name.into()) {
             Err(e) if e == "session not found" => call_read(resolve(home, name)?.id)?,
             other => other?,
@@ -95,8 +95,11 @@ fn read_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     }
 }
 
-fn valid_session_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 80 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+fn can_direct_id(id: &str) -> bool {
+    std::env::var_os("NUNCHIRO_TOKEN").is_none()
+        && !id.is_empty()
+        && id.len() <= 80
+        && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
 }
 
 fn dispatch_prompt(
@@ -105,7 +108,7 @@ fn dispatch_prompt(
     name: &str,
     text: &str,
 ) -> Result<(String, Reply), String> {
-    if command == "prompt" && valid_session_id(name) {
+    if command == "prompt" && can_direct_id(name) {
         return match super::call(
             home,
             Request::AgentPrompt {
@@ -150,7 +153,7 @@ fn dispatch_prompt(
 }
 
 fn first_wait_session(home: &Path, name: &str) -> Result<Session, String> {
-    if valid_session_id(name) {
+    if can_direct_id(name) {
         match get(home, name) {
             Ok(s) => Ok(s),
             Err(e) if e == "session not found" => resolve(home, name),

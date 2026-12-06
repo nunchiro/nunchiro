@@ -193,13 +193,16 @@ test('md-image-pixel-cap: a header over 40 megapixels or with no size is a chip 
   // the list's own correction (ChatView onScroll: `scrollTop < lastTop && scrollHeight === lastHeight`) and the chat
   // stays pinned. So scroll only in a frame where the list has settled: nothing in reach is loading and every row is
   // measured at its rendered height (the list reserves exactly what its rows take).
-  const scrolledUpSettled = (e: HTMLElement) => {
+  const scrolledUpSettled = (e: HTMLElement, expectedImages: number) => {
     const r = e.getBoundingClientRect();
     const near = (b: Element) => b.getBoundingClientRect().bottom > r.top - 400 && b.getBoundingClientRect().top < r.bottom + 400;
     const list = e.querySelector<HTMLElement>('.clist')!;
     const rows = [...list.querySelectorAll<HTMLElement>(':scope > .crow')].map((c) => [new DOMMatrix(getComputedStyle(c).transform).m42, c.offsetHeight]).sort((a, b) => a[0] - b[0]);
     const ends = [...rows.slice(1).map((x) => x[0]), list.offsetHeight];
-    const settled = rows.length > 0 && ![...e.querySelectorAll('button.ithumb.inline[disabled]')].some(near) && rows.every(([top, h], k) => Math.abs(top + h - ends[k]) <= 1);
+    // Wait for lazy MarkdownImpl to mount every inline image; while Suspense shows its plain-text fallback,
+    // scrollTop is already 0 with 0 inline buttons and MarkdownImpl later expands and pins to the bottom.
+    const rendered = e.querySelectorAll('button.ithumb.inline, .mdimg.off').length >= expectedImages;
+    const settled = rendered && rows.length > 0 && ![...e.querySelectorAll('button.ithumb.inline[disabled]')].some(near) && rows.every(([top, h], k) => Math.abs(top + h - ends[k]) <= 1);
     if (!settled) return false;
     if (e.scrollTop > 1) {
       e.scrollTop = 0;
@@ -207,7 +210,7 @@ test('md-image-pixel-cap: a header over 40 megapixels or with no size is a chip 
     }
     return true;
   };
-  await expect.poll(() => view.locator('.cscroll').evaluate(scrolledUpSettled)).toBe(true);
+  await expect.poll(() => view.locator('.cscroll').evaluate(scrolledUpSettled, names.length)).toBe(true);
   for (const n of Object.keys(BOMBS)) await expect(view.locator('.mdimg.off', { hasText: n })).toHaveAttribute('aria-label', /over 40 megapixels/);
   await expect(view.locator('.mdimg.off', { hasText: 'nosize.png' })).toHaveAttribute('aria-label', /size unreadable/);
   await expect(view.locator('.msg.user', { hasText: 'pasted bomb' }).locator('.thumb')).toHaveAttribute('aria-label', /over 40 megapixels/);

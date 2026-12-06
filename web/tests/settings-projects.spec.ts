@@ -178,7 +178,7 @@ test('projects_page_name_and_icon: a name typed on the page shows on the tree ro
   await expect(app.locator('.grp[data-project="alpha"]')).toHaveCount(1);
   await expect(name).toHaveValue('alpha');
   // Icon: the existing pick; the page and the tree row both show it.
-  await expect(card(app, 'Project').locator('.srow .snm')).toHaveText(['Name', 'Icon', 'Folder']);
+  await expect(card(app, 'Project').locator('.srow .snm')).toHaveText(['Name', 'Icon', 'Folder', 'Default machine']);
   await card(app, 'Project').locator('input[type="file"]').setInputFiles({ name: 'i.png', mimeType: 'image/png', buffer: PNG });
   await expect(one(app).locator('.pj-head img.pico')).toHaveCount(1);
   await expect(app.locator('.grp[data-project="alpha"] img.pico')).toHaveCount(1);

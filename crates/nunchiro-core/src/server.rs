@@ -526,12 +526,12 @@ fn refuse_stopping(stream: &mut UnixStream, quit: bool) {
 /// The owner's request for another machine (the CLI's `--machine`, the window's New session on one; ticket 980).
 /// A local owner-only operation is never forwarded; the window/owner APIs below stay local (v1a-06 merge).
 pub(crate) fn remote_from_owner(
-    sessions: &Mutex<Sessions>,
+    sessions: &Arc<Mutex<Sessions>>,
     home: &Path,
     token: &str,
     machine: String,
     request: Request,
-    stopping: &AtomicBool,
+    stopping: &Arc<AtomicBool>,
 ) -> Response {
     if matches!(
         request,
@@ -664,7 +664,7 @@ pub(crate) fn remote_from_owner(
     {
         return Err("operation is local owner-only; remote forwarding is not permitted".into());
     }
-    crate::machines::dispatch(sessions, home, true, token, machine, request, stopping)
+    crate::machines::dispatch_owner(sessions, home, token, machine, request, stopping)
 }
 
 /// A new seat's start over the socket, past its memory check: the owner's (`caller` none) or a session's, which is
@@ -937,15 +937,17 @@ fn hold_session_start(
     why.waiting_session().to_string()
 }
 
-/// L6-3: drops the registry lock and wakes the core loop if a read-only `List`/`Snapshot` changed state or hid a frame.
-fn drop_and_wake(sessions: std::sync::MutexGuard<'_, Sessions>, read_mark: Option<(u64, usize)>) {
-    let changed = read_mark.is_some_and(|(rev, hidden)| {
-        sessions.revision() != rev || sessions.queue.hidden_len() != hidden
-    });
+/// L6-3 & NT-07: drops the registry lock and runs post-request revision wake (`cadence::note_post_request`)
+/// after state changes are committed, preventing stale pre-commit window wakes.
+fn drop_and_wake(
+    sessions: std::sync::MutexGuard<'_, Sessions>,
+    fast: Option<&Mutex<FastWindow>>,
+    holds: bool,
+    mark: (u64, usize),
+) {
+    let changed = sessions.revision() != mark.0 || sessions.queue.hidden_len() != mark.1;
     drop(sessions);
-    if changed {
-        crate::pty::wake_windows();
-    }
+    cadence::note_post_request(fast, holds, changed);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -981,6 +983,8 @@ fn connection(
     let mut outside = false; // ticket 573 round 3: an outside token's request
     let mut presented = None; // round 6: a non-owner credential, resolved for the redaction below
     let peer_fd = std::os::fd::AsRawFd::as_raw_fd(stream);
+    let mut post_holds = false;
+    let mut post_noted = false;
     let response: Response = (|| {
         if !line.ends_with('\n') {
             return Err("incomplete or oversized request".into());
@@ -1002,7 +1006,7 @@ fn connection(
         let (request, start_flags) =
             crate::machines::admission::unwrap_start_envelope(sessions, home, env.request, owner)?;
         env.request = request;
-        cadence::note_request(fast, &env.request);
+        post_holds = cadence::holds_active(&env.request);
         if let Request::WindowAuth = env.request {
             // Ticket 1002 (Fable lane 2 review M1): the window's token (which answers Outbox cards) goes to the app only.
             let app = peer.as_ref().is_ok_and(|p| crate::peer::is_app(p, home));
@@ -1716,7 +1720,7 @@ fn connection(
             }
             _ => None,
         };
-        let read_mark = listed.then(|| (sessions.revision(), sessions.queue.hidden_len()));
+        let mark = (sessions.revision(), sessions.queue.hidden_len());
         let reply = match (&caller, question) {
             (_, Some((decision, hook))) => {
                 asked = Some(hook);
@@ -1748,7 +1752,8 @@ fn connection(
                 && hold
                 && answerable
                 && sessions.queue.hold_hook(&event, crate::queue::now_ms());
-            drop(sessions);
+            drop_and_wake(sessions, fast, post_holds, mark);
+            post_noted = true;
             let deadline = std::time::Instant::now() + Duration::from_millis(1400);
             let decision = loop {
                 let mut sessions = registry
@@ -1797,7 +1802,8 @@ fn connection(
                 Some((id, payload)) => sessions.chat_stop_plan(id, payload)?,
                 None => None,
             };
-            drop(sessions);
+            drop_and_wake(sessions, fast, post_holds, mark);
+            post_noted = true;
             if let Some(plan) = plan {
                 plan.persist_bounded()?;
             }
@@ -1816,7 +1822,8 @@ fn connection(
             && let Some((id, payload)) = chat_stop
         {
             let plan = sessions.chat_stop_plan(&id, &payload)?;
-            drop(sessions);
+            drop_and_wake(sessions, fast, post_holds, mark);
+            post_noted = true;
             if let Some(plan) = plan {
                 plan.persist_bounded()?;
             }
@@ -1830,7 +1837,8 @@ fn connection(
             crate::stop::stop(stopping);
         }
         // v1a-06: append cached remote rows after releasing local state.
-        drop_and_wake(sessions, read_mark);
+        drop_and_wake(sessions, fast, post_holds, mark);
+        post_noted = true;
         // v1a-40, V1A-74 follow-up: the stopped sessions' scrollback is on disk before the Stop reply, written after
         // the registry lock is released.
         if stop {
@@ -1852,6 +1860,9 @@ fn connection(
         }
         Ok(reply)
     })();
+    if !post_noted && post_holds {
+        cadence::note_post_request(fast, true, response.is_ok());
+    }
     // Ticket 573 round 3, a second guard behind `keep_out`: a reply to an outside token never carries the owner token
     // as typed (a screen an agent printed it on). shortcut: an encoded or split value is not caught; `keep_out` is the
     // boundary.

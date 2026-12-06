@@ -159,7 +159,7 @@ fn plain_keys(request: &Request) -> Option<(&String, &String)> {
 fn run(
     registry: &Arc<Mutex<Sessions>>,
     home: &Path,
-    stopping: &AtomicBool,
+    stopping: &Arc<AtomicBool>,
     inbox: &Receiver<Msg>,
     outbox: &SyncSender<Out>,
     queued: &AtomicUsize,
@@ -312,11 +312,11 @@ fn run(
 }
 
 fn dispatch_tab_request(
-    registry: &Mutex<Sessions>,
+    registry: &Arc<Mutex<Sessions>>,
     home: &Path,
     alias: String,
     request: Request,
-    stopping: &AtomicBool,
+    stopping: &Arc<AtomicBool>,
 ) -> serde_json::Value {
     let reply = if matches!(request, Request::WindowAnswer { .. }) {
         crate::machines::dispatch_window_answer(registry, home, alias, request, stopping)

@@ -14,7 +14,7 @@ use std::{
     process::Stdio,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -80,6 +80,8 @@ const HELLO_WAIT: Duration = Duration::from_secs(10);
 const BACKOFF_SECS: [u64; 6] = [1, 2, 4, 8, 16, 30];
 /// An idle channel's longest wait between stop, retry and hello checks; relay output ends it at once.
 const IDLE_WAIT: Duration = Duration::from_millis(250);
+/// Idle TTL for an unpinned owner-dispatch ControlMaster started by `--machine` CLI calls when no window is open.
+const DISPATCH_IDLE_TTL_MS: u64 = 60_000;
 // The waits of `stream` on this thread that ran their whole `IDLE_WAIT`: a test counts them where it once bounded
 // the time (`stream_reads_a_large_push_without_sleeping_per_buffer`).
 #[cfg(test)]
@@ -240,8 +242,8 @@ pub(crate) fn remote_argv(
     Ok(args)
 }
 
-/// Starts the alias' channel once (owner snapshots only). The alias stays in `refreshing` while its thread runs, so
-/// a stopping core waits for the master to be reaped.
+/// Starts the alias' pinned channel once (owner snapshots / windows). Promotes an existing idle-reaped dispatch
+/// channel to pinned so it stays up and reconnects for the core's lifetime.
 pub(crate) fn ensure(
     sessions: &mut Sessions,
     registry: &Arc<Mutex<Sessions>>,
@@ -249,19 +251,57 @@ pub(crate) fn ensure(
     alias: &str,
     stopping: &Arc<AtomicBool>,
 ) {
+    ensure_mode(sessions, registry, home, alias, stopping, true);
+}
+
+/// Starts or refreshes an idle-reaped ControlMaster for owner `--machine` CLI dispatches when no window is open.
+/// Reaped after `DISPATCH_IDLE_TTL_MS` of inactivity and never enters retry backoff when unpinned.
+pub(crate) fn ensure_for_dispatch(
+    sessions: &mut Sessions,
+    registry: &Arc<Mutex<Sessions>>,
+    home: &Path,
+    alias: &str,
+    stopping: &Arc<AtomicBool>,
+) {
+    ensure_mode(sessions, registry, home, alias, stopping, false);
+}
+
+fn ensure_mode(
+    sessions: &mut Sessions,
+    registry: &Arc<Mutex<Sessions>>,
+    home: &Path,
+    alias: &str,
+    stopping: &Arc<AtomicBool>,
+    pin: bool,
+) {
     if super::valid_alias(alias).is_err()
         || stopping.load(Ordering::SeqCst)
-        || sessions.remote.refreshing.contains(alias)
         || sessions.remote.forgetting.contains(alias)
     {
+        return;
+    }
+    if sessions.remote.refreshing.contains(alias) {
+        if let Some(last) = sessions.remote.last_used.get(alias) {
+            last.store(crate::queue::now_ms(), Ordering::Relaxed);
+        }
+        if pin && let Some(p) = sessions.remote.pinned.get(alias) {
+            p.store(true, Ordering::SeqCst);
+        }
         return;
     }
     let slot = sessions.remote.next_slot;
     sessions.remote.next_slot += 1;
     let cancel = Arc::new(AtomicBool::new(false));
     let retry = Arc::new(AtomicBool::new(false));
+    let pinned = Arc::new(AtomicBool::new(pin));
+    let last_used = Arc::new(AtomicU64::new(crate::queue::now_ms()));
     sessions.remote.retry.insert(alias.into(), retry.clone());
     sessions.remote.cancel.insert(alias.into(), cancel.clone());
+    sessions.remote.pinned.insert(alias.into(), pinned.clone());
+    sessions
+        .remote
+        .last_used
+        .insert(alias.into(), last_used.clone());
     sessions
         .remote
         .channels
@@ -282,6 +322,8 @@ pub(crate) fn ensure(
                 s.remote.refreshing.remove(self.1);
                 s.remote.cancel.remove(self.1);
                 s.remote.retry.remove(self.1);
+                s.remote.pinned.remove(self.1);
+                s.remote.last_used.remove(self.1);
             }
         }
         let _done = Done(&registry, &alias);
@@ -294,6 +336,8 @@ pub(crate) fn ensure(
                 core: stopping,
                 machine: cancel,
                 retry,
+                pinned,
+                last_used,
             },
         );
     });
@@ -303,10 +347,17 @@ struct Stop {
     core: Arc<AtomicBool>,
     machine: Arc<AtomicBool>,
     retry: Arc<AtomicBool>,
+    pinned: Arc<AtomicBool>,
+    last_used: Arc<AtomicU64>,
 }
 impl Stop {
     fn stopped(&self) -> bool {
         self.core.load(Ordering::SeqCst) || self.machine.load(Ordering::SeqCst)
+    }
+    fn idle_expired(&self) -> bool {
+        !self.pinned.load(Ordering::SeqCst)
+            && crate::queue::now_ms().saturating_sub(self.last_used.load(Ordering::Relaxed))
+                >= DISPATCH_IDLE_TTL_MS
     }
 }
 enum End {
@@ -314,6 +365,7 @@ enum End {
     // The master ended on its own; its exit status is added once it is reaped.
     Closed(String),
     Mismatch(String),
+    Idle,
     Stopped,
 }
 fn run(registry: &Mutex<Sessions>, home: &Path, alias: &str, slot: usize, stopping: &Stop) {
@@ -330,11 +382,27 @@ fn run(registry: &Mutex<Sessions>, home: &Path, alias: &str, slot: usize, stoppi
             &mut was_up,
         ) {
             End::Stopped => return,
+            End::Idle => {
+                if let Ok(mut s) = registry.lock()
+                    && !stopping.pinned.load(Ordering::SeqCst)
+                {
+                    s.remote.channels.remove(alias);
+                }
+                return;
+            }
             End::Mismatch(error) => {
                 step = BACKOFF_SECS.len() - 1;
                 (ChannelState::VersionMismatch, error)
             }
             End::Lost(error) | End::Closed(error) => {
+                if !stopping.pinned.load(Ordering::SeqCst) {
+                    if let Ok(mut s) = registry.lock()
+                        && !stopping.pinned.load(Ordering::SeqCst)
+                    {
+                        s.remote.channels.remove(alias);
+                    }
+                    return;
+                }
                 let state = if was_up && step < BACKOFF_SECS.len() - 1 {
                     ChannelState::Reconnecting
                 } else {
@@ -353,6 +421,9 @@ fn run(registry: &Mutex<Sessions>, home: &Path, alias: &str, slot: usize, stoppi
         }
         set(&mut s, alias, state, Some(error));
         drop(s);
+        if state == ChannelState::VersionMismatch && !stopping.pinned.load(Ordering::SeqCst) {
+            return;
+        }
         let until = Instant::now() + Duration::from_secs(BACKOFF_SECS[step]);
         step = (step + 1).min(BACKOFF_SECS.len() - 1);
         while Instant::now() < until {
@@ -459,6 +530,9 @@ fn stream(
     loop {
         if stopping.stopped() {
             return End::Stopped;
+        }
+        if hello && stopping.idle_expired() {
+            return End::Idle;
         }
         let mut progress = false;
         match err.read(&mut buf) {
@@ -830,6 +904,8 @@ mod tests {
             core: Arc::default(),
             machine: Arc::default(),
             retry: Arc::default(),
+            pinned: Arc::new(AtomicBool::new(true)),
+            last_used: Arc::default(),
         };
         let started = Instant::now();
         TIMED_WAITS.set(0);
@@ -915,6 +991,8 @@ mod tests {
             core: stopping.clone(),
             machine: Arc::default(),
             retry: Arc::default(),
+            pinned: Arc::new(AtomicBool::new(true)),
+            last_used: Arc::default(),
         };
         let sent = Instant::now();
         accept(&registry, "box", &stop, payload.as_bytes());
@@ -943,6 +1021,33 @@ mod tests {
         assert!(
             elapsed < Duration::from_millis(200),
             "remote pending card arrived in {elapsed:?}, expected < 200ms"
+        );
+    }
+
+    #[test]
+    fn unpinned_dispatch_channel_expires_after_idle_ttl_while_pinned_never_does() {
+        let now = crate::queue::now_ms();
+        let stop = Stop {
+            core: Arc::default(),
+            machine: Arc::default(),
+            retry: Arc::default(),
+            pinned: Arc::new(AtomicBool::new(false)),
+            last_used: Arc::new(AtomicU64::new(now)),
+        };
+        assert!(
+            !stop.idle_expired(),
+            "fresh unpinned channel must stay alive"
+        );
+        stop.last_used
+            .store(now.saturating_sub(DISPATCH_IDLE_TTL_MS), Ordering::Relaxed);
+        assert!(
+            stop.idle_expired(),
+            "unpinned channel past DISPATCH_IDLE_TTL_MS must expire"
+        );
+        stop.pinned.store(true, Ordering::SeqCst);
+        assert!(
+            !stop.idle_expired(),
+            "channel promoted to pinned by a window must never idle-expire"
         );
     }
 }

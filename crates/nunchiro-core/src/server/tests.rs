@@ -578,6 +578,52 @@ fn note_request_wakes_only_on_idle_to_active_transition() {
 /// SET-2 PR 2C acceptance: socket entry enforces owner-only authority (refusing session tokens and
 /// owner tokens sent from inside a live session), unwraps destination `machine: ""` through
 /// `unwrap_destination`, and refuses `Forwarded { MachineSettings }` and `Remote { MachineSettings }`.
+/// NT-07: post-request revision wake separates `holds_active` from `changed` so read-only RPCs never pin
+/// `FastWindow`, while revision-advancing calls always wake windows after commit.
+#[test]
+fn note_post_request_separates_read_only_polls_from_post_commit_wakes() {
+    let now = Instant::now();
+    let expired = now - ACTIVE - Duration::from_secs(1);
+    let idle = Mutex::new(FastWindow::new(expired, 0));
+    for req in [
+        Request::List,
+        Request::Snapshot,
+        Request::QueueConnect,
+        Request::AgentRead {
+            id: "s1".into(),
+            source: "screen".into(),
+            lines: 50,
+        },
+        Request::AgentGet { id: "s1".into() },
+        Request::AgentList { mine: false },
+        Request::Read {
+            id: "s1".into(),
+            after: 0,
+        },
+        Request::MachineList,
+        Request::WindowAuth,
+        Request::TokenList,
+        Request::MemoryWaitList,
+    ] {
+        assert!(
+            !cadence::holds_active(&req),
+            "read-only op held active: {req:?}"
+        );
+    }
+    // Read-only poll with no change neither holds FastWindow nor wakes.
+    assert!(!cadence::note_post_request(Some(&idle), false, false));
+    assert!(idle.lock().unwrap().until() <= Instant::now());
+    // Read-only poll that noticed a revision change wakes windows without pinning FastWindow.
+    assert!(cadence::note_post_request(Some(&idle), false, true));
+    assert!(idle.lock().unwrap().until() <= Instant::now());
+    // Mutating request on an idle core holds FastWindow and wakes once.
+    assert!(cadence::note_post_request(Some(&idle), true, true));
+    assert!(idle.lock().unwrap().until() > Instant::now());
+    // Already-active core: unchanged mutating call extends hold without extra wake; changed call wakes.
+    assert!(!cadence::note_post_request(Some(&idle), true, false));
+    assert!(cadence::note_post_request(Some(&idle), true, true));
+}
+
 #[test]
 fn machine_settings_socket_authority_unwrap_and_nesting_refusals() {
     let home = std::env::temp_dir().join(format!(

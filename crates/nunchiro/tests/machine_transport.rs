@@ -363,6 +363,77 @@ fn local_restart_drops_remote_child_authority_while_the_coordinator_survives() {
             .is_ok()
     );
 }
+// DF-01: retrying the same start_receipt after a local core restart (fresh remote_epoch) must fail closed on the
+// destination without spawning a duplicate worker and without restoring remote child authority.
+#[test]
+fn retried_start_receipt_after_local_restart_fails_closed_without_duplicate_or_regrant() {
+    let p = Pair::new();
+    let token = p.coordinator();
+    let req = json!({
+        "op": "start",
+        "receipt": "r-1",
+        "session": {
+            "kind": "shell",
+            "project": p.project,
+            "label": "원격 작업",
+            "args": ["/bin/cat"]
+        }
+    });
+    let first = p.call(Some(&token), req.clone()).unwrap()["session"].clone();
+    let first_id = first["id"].as_str().unwrap().to_string();
+    // Same-epoch retry deduplicates and returns the existing worker.
+    let deduped = p.call(Some(&token), req.clone()).unwrap()["session"].clone();
+    assert_eq!(deduped["id"].as_str().unwrap(), first_id);
+
+    // Restart ONLY the local core; the coordinator survives in its holder with the same token.
+    assert!(p.local.cli(&["serve", "restart"]).status.success());
+
+    // Retrying the exact same start_receipt under the new epoch must fail closed.
+    let err = p
+        .call(Some(&token), req.clone())
+        .expect_err("retrying the same receipt after local restart must fail closed");
+    assert!(
+        err.contains("start_receipt_stale"),
+        "expected start_receipt_stale, got: {err}"
+    );
+    assert!(
+        err.contains(&first_id),
+        "expected error to name existing session {first_id}, got: {err}"
+    );
+
+    // Destination must still hold ONLY the original session for receipt "r-1".
+    let remote_list = p.remote.call(None, json!({"op": "list"})).unwrap();
+    let matching: Vec<_> = remote_list["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["start_receipt"].as_str() == Some("r-1"))
+        .collect();
+    assert_eq!(
+        matching.len(),
+        1,
+        "destination must not spawn a duplicate session for r-1: {matching:?}"
+    );
+    assert_eq!(matching[0]["id"].as_str().unwrap(), first_id);
+
+    // Security invariant (V1A-06 / V2-1b): stale-receipt retry must NOT restore remote child authority.
+    let read_err = p
+        .call(Some(&token), json!({"op": "read", "id": first_id}))
+        .expect_err("failed stale-receipt retry must not restore remote child grant");
+    assert!(
+        read_err.contains("outside remote session grants"),
+        "expected outside remote session grants, got: {read_err}"
+    );
+
+    // Once the owner closes the old session on destination, the same receipt starts fresh normally.
+    assert!(
+        p.remote
+            .call(None, json!({"op": "close", "id": first_id}))
+            .is_ok()
+    );
+    let fresh = p.call(Some(&token), req).unwrap()["session"].clone();
+    assert_ne!(fresh["id"].as_str().unwrap(), first_id);
+}
 // v1a-17: the ssh probe is held by a gate the test never opens rather than timed, so host load cannot fail it.
 #[test]
 fn slow_ssh_is_bounded_and_never_delays_local_sessions_or_snapshot() {

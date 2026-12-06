@@ -77,6 +77,29 @@ pub struct Caller {
     #[serde(default)]
     pub permission_answers: bool,
 }
+fn is_uuid_epoch(bytes: &[u8]) -> bool {
+    bytes.len() == 36
+        && bytes[8] == b'-'
+        && bytes[13] == b'-'
+        && bytes[18] == b'-'
+        && bytes[23] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| matches!(i, 8 | 13 | 18 | 23) || b.is_ascii_hexdigit())
+}
+/// DF-01: wire `Caller.id` for a forwarded session caller (`"{epoch}-{lead_id}"`).
+pub(crate) fn forwarded_caller_id(epoch: &str, lead_id: &str) -> String {
+    format!("{epoch}-{lead_id}")
+}
+/// DF-01: extract the lead id suffix from a forwarded `Caller.id` (`"{uuid_epoch}-{lead_id}"`).
+pub(crate) fn caller_lead_id(forwarded_id: &str) -> Option<&str> {
+    let bytes = forwarded_id.as_bytes();
+    if bytes.len() <= 37 || bytes[36] != b'-' || !is_uuid_epoch(&bytes[..36]) {
+        return None;
+    }
+    Some(&forwarded_id[37..])
+}
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[cfg_attr(test, schemars(rename = "MachinesStatus"))]

@@ -27,6 +27,7 @@ use client::Until;
 pub(crate) use client::call_with_token;
 pub use client::{call, call_by};
 mod peer;
+mod reply;
 mod start_record;
 pub(crate) use cadence::FastWindow;
 use peer::{peer_gone, started_ms};
@@ -1851,7 +1852,6 @@ fn connection(
         }
         Ok(reply)
     })();
-    let mut bytes = serde_json::to_vec(&response).map_err(|e| e.to_string())?;
     // Ticket 573 round 3, a second guard behind `keep_out`: a reply to an outside token never carries the owner token
     // as typed (a screen an agent printed it on). shortcut: an encoded or split value is not caught; `keep_out` is the
     // boundary.
@@ -1862,27 +1862,24 @@ fn connection(
                 .is_ok_and(|c| s.token_of(&c).is_some())
         });
     }
-    if outside && !token.is_empty() {
-        bytes = String::from_utf8_lossy(&bytes)
-            .replace(token, "[redacted]")
-            .into_bytes();
+    let redact = (outside && !token.is_empty()).then_some(token);
+    match reply::write(&mut *stream, &response, redact) {
+        Ok(()) => Ok(()),
+        Err(reply::WriteError::Encode(e)) => Err(e),
+        Err(reply::WriteError::Io(e)) => {
+            if let Some(nudge) = nudged {
+                nudge.unsent(home, sessions);
+            }
+            // The deny did not leave: the question takes today's path too (the person's queue item); the ask stays in
+            // the log, so the lead may still answer it.
+            if let Some(hook) = asked
+                && let Ok(mut sessions) = sessions.lock()
+            {
+                let _ = sessions.handle(hook);
+            }
+            Err(e)
+        }
     }
-    bytes.push(b'\n');
-    let written = stream.write_all(&bytes);
-    if written.is_err()
-        && let Some(nudge) = nudged
-    {
-        nudge.unsent(home, sessions);
-    }
-    // The deny did not leave: the question takes today's path too (the person's queue item); the ask stays in the
-    // log, so the lead may still answer it.
-    if written.is_err()
-        && let Some(hook) = asked
-        && let Ok(mut sessions) = sessions.lock()
-    {
-        let _ = sessions.handle(hook);
-    }
-    written.map_err(|e| e.to_string())
 }
 // v1a-13, v1a-23: for a peer inside a live session of this core, that session's token; `None` outside. A peer of
 // another uid, or one the check cannot place, is refused (fail closed).

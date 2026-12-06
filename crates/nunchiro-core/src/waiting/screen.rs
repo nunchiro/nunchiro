@@ -204,11 +204,14 @@ impl Screen {
             }
         }
     }
+    fn blank_rows(&mut self, from: usize, to: usize) {
+        self.cells[from..to].iter_mut().for_each(|r| r.fill(' '));
+    }
     fn newline(&mut self) {
         self.y += 1;
         if self.y >= self.rows {
-            self.cells.remove(0);
-            self.cells.push(vec![' '; self.cols]);
+            self.cells.rotate_left(1);
+            self.cells[self.rows - 1].fill(' ');
             self.y = self.rows - 1;
         }
     }
@@ -306,28 +309,24 @@ impl Screen {
                 self.cells[self.y][x..x.saturating_add(n).min(self.cols)].fill(' ');
             }
             b'S' => {
-                for _ in 0..n.min(self.rows) {
-                    self.cells.remove(0);
-                    self.cells.push(vec![' '; self.cols]);
-                }
+                let s = n.min(self.rows);
+                self.cells.rotate_left(s);
+                self.blank_rows(self.rows - s, self.rows);
             }
             b'T' => {
-                for _ in 0..n.min(self.rows) {
-                    self.cells.pop();
-                    self.cells.insert(0, vec![' '; self.cols]);
-                }
+                let s = n.min(self.rows);
+                self.cells.rotate_right(s);
+                self.blank_rows(0, s);
             }
             b'L' => {
-                for _ in 0..n.min(self.rows) {
-                    self.cells.insert(self.y, vec![' '; self.cols]);
-                    self.cells.pop();
-                }
+                let s = n.min(self.rows - self.y);
+                self.cells[self.y..].rotate_right(s);
+                self.blank_rows(self.y, self.y + s);
             }
             b'M' => {
-                for _ in 0..n.min(self.rows - self.y) {
-                    self.cells.remove(self.y);
-                    self.cells.push(vec![' '; self.cols]);
-                }
+                let s = n.min(self.rows - self.y);
+                self.cells[self.y..].rotate_left(s);
+                self.blank_rows(self.rows - s, self.rows);
             }
             // Look 1117 v11 A-S3-7: the alternate screen on and off (`CSI ? 1049 h` / `l`, and the older 1047 and 47).
             b'h' | b'l'

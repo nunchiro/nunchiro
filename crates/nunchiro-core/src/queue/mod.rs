@@ -39,6 +39,7 @@ mod once;
 mod owner;
 pub mod risk; // V2-8e
 mod screen;
+mod seen;
 mod session_scope; // ticket 1030
 pub use hooks::{HOLD_MS, SESSION_ALLOW};
 use once::once_per_place;
@@ -47,6 +48,7 @@ pub use owner::OwnerAsk;
 use screen::{
     another_request, asked_on_screen, other_prompt, own_frame, own_request, redrawn, unprovable,
 };
+use seen::{SeenIds, SeenKey};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -323,7 +325,7 @@ fn same_except_seen(a: &Disk, b: &Disk) -> bool {
 struct Disk {
     version: u32,
     sessions: BTreeMap<String, State>,
-    seen: BTreeMap<String, u64>,
+    seen: SeenIds,
     // v1a-23: owner items outlive sessions, the window and core restarts; omitted when empty (old bytes unchanged).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     owner: Vec<Decision>,
@@ -542,7 +544,7 @@ impl Queue {
         let empty = || Disk {
             version: store::VERSION as u32,
             sessions: BTreeMap::new(),
-            seen: BTreeMap::new(),
+            seen: SeenIds::default(),
             owner: vec![],
             outbox_domains: vec![],
         };
@@ -703,7 +705,7 @@ impl Queue {
                 }
             }
         }
-        if disk.seen.keys().any(|id| !store::valid_id(id)) {
+        if !disk.seen.all_valid() {
             return Err("invalid event identity".into());
         }
         if disk.outbox_domains.len() > crate::outbox::DOMAINS_MAX
@@ -1685,22 +1687,12 @@ impl Queue {
         let stale = matches!(event.event.as_str(), "UserPromptSubmit")
             && now_ms().saturating_sub(event.created) >= REPLAY_PROMPT_STALE_MS;
         // `change` keeps no copy of the ids to go back to, so the ids this pass drops are kept here until it has held.
-        let mut dropped: Vec<(String, u64)> = vec![];
+        let mut dropped: Vec<(SeenKey, u64)> = vec![];
         let result = self.change(|q| {
-            let mut drop_ids = |seen: &mut BTreeMap<String, u64>, gone: &dyn Fn(u64) -> bool| {
-                let ids: Vec<String> = (seen.iter())
-                    .filter(|(_, at)| gone(**at))
-                    .map(|(id, _)| id.clone())
-                    .collect();
-                for id in ids {
-                    if let Some(at) = seen.remove(&id) {
-                        dropped.push((id, at));
-                    }
-                }
-            };
-            drop_ids(&mut q.disk.seen, &|at| {
-                event.created.saturating_sub(at) > journal::MAX_AGE_MS
-            });
+            q.disk.seen.drop_where(
+                |at| event.created.saturating_sub(at) > journal::MAX_AGE_MS,
+                &mut dropped,
+            );
             // Ticket 1094: a full set refused every hook from then on (a day of tool calls from a few busy seats fills
             // 32768 ids), and no Stop reached the queue. The oldest quarter goes instead: an id is needed only while its
             // journal file may still be replayed, and the journal holds at most `journal::MAX_EVENTS` files.
@@ -1708,7 +1700,7 @@ impl Queue {
                 let mut ages: Vec<u64> = q.disk.seen.values().copied().collect();
                 ages.sort_unstable();
                 let cut = ages[SEEN_MAX / 4];
-                drop_ids(&mut q.disk.seen, &|at| at <= cut);
+                q.disk.seen.drop_where(|at| at <= cut, &mut dropped);
             }
             if !stale {
                 q.apply(
@@ -1719,7 +1711,7 @@ impl Queue {
                     event.created,
                 )?;
             }
-            q.disk.seen.insert(event.event_id.clone(), event.created);
+            q.disk.seen.insert(&event.event_id, event.created);
             Ok(())
         });
         if result.is_err() {

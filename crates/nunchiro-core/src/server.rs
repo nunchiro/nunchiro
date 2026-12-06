@@ -653,6 +653,7 @@ pub(crate) fn remote_from_owner(
             | Request::TokenList
             | Request::TokenRevoke { .. }
             | Request::WindowAuth // v1a-13: the window token never leaves this machine
+            | Request::WindowAnswer { .. } // DF-02: made only by the owner-window RemoteTab route, never via Remote
     ) || crate::git_write::form_op(&request) // the Diff panel's git ops: this Mac's folder
         // Integrations M1: a session's files are read on its Mac, which confines them itself; Nunchiro's data stays here.
         || matches!(&request, Request::FilesList { root, .. } | Request::FileRead { root, .. } | Request::FilesSearch { root, .. } | Request::FileWrite { root, .. } if root == "data")
@@ -933,28 +934,6 @@ fn hold_session_start(
         go,
     );
     why.waiting_session().to_string()
-}
-
-/// The answers that only the owner's window may send; `connection` refuses them on this socket.
-fn window_only(sessions: &Sessions, request: &Request) -> Result<(), String> {
-    // Ticket 1002 lane 2 (check M7f): an Outbox card is answered in the owner's window only. A process outside the
-    // session tree reaches this socket as the owner (core.token), so an answer here never approves one.
-    if let Request::Answer { item, .. } = request
-        && sessions.outward_card(item)
-    {
-        return Err("an Outbox card is answered in the Nunchiro window only".into());
-    }
-    // Ticket 1190 (needs 230): Yes to a folder-trust question is the owner's own click in the window only; no
-    // process on this socket (the CLI with the owner token, a session, a rule) may send it.
-    if let Request::Answer { item, answer, .. } = request
-        && sessions
-            .queue
-            .decision(item)
-            .is_ok_and(|d| crate::queue::trusts_folder(&d, answer))
-    {
-        return Err(TRUST_WINDOW_ONLY.into());
-    }
-    Ok(())
 }
 
 /// L6-3: drops the registry lock and wakes the core loop if a read-only `List`/`Snapshot` changed state or hid a frame.
@@ -1654,7 +1633,11 @@ fn connection(
             drop(sessions);
             return crate::images::run(&home, env.request);
         }
-        window_only(&sessions, &env.request)?;
+        let relay_verified = matches!(env.request, Request::WindowAnswer { .. })
+            && owner
+            && caller.is_none()
+            && peer.as_ref().is_ok_and(|p| crate::peer::is_relay(p, home));
+        peer::check_window_only(&sessions, &mut env.request, relay_verified)?;
         // Ticket 396: an owner answer in a resize's redraw gap waits for the redraw, the registry released between tries.
         if caller.is_none() && matches!(env.request, Request::Answer { .. }) {
             drop(sessions);

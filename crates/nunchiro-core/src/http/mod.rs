@@ -1314,6 +1314,7 @@ fn serve(
                                     Err(busy) => ack(Err(busy)),
                                 }
                             } else if let Some(request) = frame.request {
+                                let request = wrap_remote_trust_answer(registry, request);
                                 match tab.call(frame.id, alias, request) {
                                     Ok(()) => None,
                                     Err(busy) => ack(Err(busy)),
@@ -1716,6 +1717,35 @@ fn remote_route(
         | Request::Close { id } => holder(id),
         Request::Answer { item, .. } => crate::machines::item_holder(&sessions, item),
         _ => None,
+    }
+}
+
+/// DF-02: only the owner's Mac window (`role.is_none()`) wraps a remote folder-trust Yes as `Request::WindowAnswer`.
+/// Ordinary remote answers (`allow_once`, `deny`, non-trust cards) stay plain `Request::Answer` so older remote cores
+/// keep answering them normally.
+fn wrap_remote_trust_answer(registry: &Mutex<Sessions>, request: Request) -> Request {
+    match request {
+        Request::Answer {
+            item,
+            answer,
+            confirmed,
+        } if registry.lock().ok().is_some_and(|sessions| {
+            sessions
+                .remote
+                .cache
+                .values()
+                .flatten()
+                .find_map(|row| row.pending.iter().find(|d| d.id == item))
+                .is_some_and(|d| crate::queue::trusts_folder(d, &answer))
+        }) =>
+        {
+            Request::WindowAnswer {
+                item,
+                answer,
+                confirmed,
+            }
+        }
+        other => other,
     }
 }
 

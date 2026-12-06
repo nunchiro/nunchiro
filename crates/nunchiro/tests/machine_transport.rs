@@ -1256,6 +1256,477 @@ fn remote_folder_trust_yes_is_refused_and_types_nothing() {
     );
     assert_eq!(row()["pending"][0]["id"], item);
 }
+fn connect_ws(
+    addr: std::net::SocketAddr,
+    host: &str,
+    origin: &str,
+    token: &str,
+) -> tungstenite::WebSocket<std::net::TcpStream> {
+    use tungstenite::client::IntoClientRequest;
+    let mut req = format!("ws://{host}/ws").into_client_request().unwrap();
+    req.headers_mut().insert("Origin", origin.parse().unwrap());
+    req.headers_mut().insert(
+        "Sec-WebSocket-Protocol",
+        format!("nunchiro.v1, nunchiro.token.{token}")
+            .parse()
+            .unwrap(),
+    );
+    let stream = std::net::TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    tungstenite::client(req, stream).unwrap().0
+}
+
+fn ws_reply(ws: &mut tungstenite::WebSocket<std::net::TcpStream>, id: u64) -> Value {
+    for _ in 0..256 {
+        if let tungstenite::Message::Text(text) = ws.read().unwrap() {
+            let v: Value = serde_json::from_str(&text).unwrap();
+            if v.get("id").and_then(Value::as_u64) == Some(id) {
+                return v["response"].clone();
+            }
+        }
+    }
+    panic!("did not receive ws reply {id}");
+}
+
+/// DF-02: the real owner window (WebSocket `role.is_none()`) answers a pushed remote folder-trust card via
+/// `Request::WindowAnswer` over the SSH relay; direct socket `answer` / `window_answer`, `Remote(window_answer)`,
+/// session tokens, and paired browsers are all still refused.
+#[test]
+fn owner_window_answers_remote_folder_trust_while_socket_and_browser_are_refused() {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+
+    let raw_http = |addr: SocketAddr, req: &str| -> String {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(req.as_bytes()).unwrap();
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        String::from_utf8_lossy(&out)
+            .split_once("\r\n\r\n")
+            .map(|(_, b)| b.to_string())
+            .unwrap_or_default()
+    };
+
+    // Fake-SSH runs without root sshd; opt in ONLY on the remote core for this integration test.
+    let p = Pair::remote_env(&[("NUNCHIRO_TEST_ALLOW_FAKE_SSH_RELAY", "1")]);
+    let child = p
+        .call(
+            None,
+            json!({"op":"start","session":{"kind":"claude","project":p.project,"label":"worker","args":["--fixture-trust"]}}),
+        )
+        .unwrap()["session"]
+        .clone();
+    let row = || {
+        p.local.call(None, json!({"op":"snapshot"})).unwrap()["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == child["id"])
+            .cloned()
+            .unwrap_or_default()
+    };
+    wait_for("the question's card with its Yes row", || {
+        row()["pending"][0]["choices"][1]["label"] == nunchiro_core::queue::TRUST_YES
+    });
+    let item = row()["pending"][0]["id"].as_str().unwrap().to_string();
+
+    // 1. Direct socket `answer` AND `window_answer` from a non-relay peer on remote `core.sock` are BOTH refused.
+    let direct_ans = p
+        .remote
+        .call(
+            None,
+            json!({"op":"answer","item":item,"answer":{"type":"choose","index":1},"confirmed":true}),
+        )
+        .unwrap_err();
+    assert!(
+        direct_ans.contains("in the Nunchiro window"),
+        "{direct_ans}"
+    );
+    let direct_win = p
+        .remote
+        .call(
+            None,
+            json!({"op":"window_answer","item":item,"answer":{"type":"choose","index":1},"confirmed":true}),
+        )
+        .unwrap_err();
+    assert!(
+        direct_win.contains("in the Nunchiro window"),
+        "{direct_win}"
+    );
+
+    // 2. Owner socket `Remote(answer)` is still refused, and `Remote(window_answer)` is refused as local-only.
+    let remote_ans = p
+        .call(
+            None,
+            json!({"op":"answer","item":item,"answer":{"type":"choose","index":1},"confirmed":true}),
+        )
+        .unwrap_err();
+    assert!(
+        remote_ans.contains("in the Nunchiro window"),
+        "{remote_ans}"
+    );
+    let remote_win = p
+        .call(
+            None,
+            json!({"op":"window_answer","item":item,"answer":{"type":"choose","index":1},"confirmed":true}),
+        )
+        .unwrap_err();
+    assert!(
+        remote_win.contains("local owner-only"),
+        "Remote(window_answer) must be refused: {remote_win}"
+    );
+
+    // 3. Session token calling `Remote(window_answer)` on local is refused with the transport guard.
+    let coord = p.coordinator();
+    let sess_remote_win = p
+        .call(
+            Some(&coord),
+            json!({"op":"window_answer","item":item,"answer":{"type":"choose","index":1},"confirmed":true}),
+        )
+        .unwrap_err();
+    assert!(
+        sess_remote_win.contains("remote transport operation not permitted"),
+        "session token Remote(window_answer) must be refused: {sess_remote_win}"
+    );
+
+    // 4. Connect real owner window WS + real paired browser WS on `p.local`.
+    let auth = p.local.call(None, json!({"op":"window_auth"})).unwrap();
+    let port = auth["port"].as_u64().unwrap() as u16;
+    let wtoken = auth["token"].as_str().unwrap().to_string();
+    let waddr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let mut win_ws = connect_ws(
+        waddr,
+        &format!("127.0.0.1:{port}"),
+        "tauri://localhost",
+        &wtoken,
+    );
+
+    // Enable browser access on an ephemeral loopback port and pair a browser.
+    win_ws
+        .send(tungstenite::Message::Text(
+            json!({"id":1,"browser":{"op":"set","enabled":true,"port":0}})
+                .to_string()
+                .into(),
+        ))
+        .unwrap();
+    let bstatus = ws_reply(&mut win_ws, 1);
+    let baddr_str = bstatus["Ok"]["status"]["addresses"][0]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let baddr: SocketAddr = baddr_str.parse().unwrap();
+    let pair_body = json!({"name":"Phone"}).to_string();
+    let pair_resp = raw_http(
+        baddr,
+        &format!(
+            "POST /pair HTTP/1.1\r\nHost: {baddr_str}\r\nOrigin: http://{baddr_str}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{pair_body}",
+            pair_body.len()
+        ),
+    );
+    let pair_id = serde_json::from_str::<Value>(&pair_resp).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    win_ws
+        .send(tungstenite::Message::Text(
+            json!({"id":2,"browser":{"op":"answer","id":pair_id,"allow":true}})
+                .to_string()
+                .into(),
+        ))
+        .unwrap();
+    assert!(ws_reply(&mut win_ws, 2).get("Ok").is_some());
+    let polled = raw_http(
+        baddr,
+        &format!("GET /pair/{pair_id} HTTP/1.1\r\nHost: {baddr_str}\r\n\r\n"),
+    );
+    let btoken = serde_json::from_str::<Value>(&polled).unwrap()["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut browser_ws = connect_ws(baddr, &baddr_str, &format!("http://{baddr_str}"), &btoken);
+
+    // 5. Paired browser WS sending `answer` or `window_answer` for the pushed remote trust card is STILL refused.
+    browser_ws
+        .send(tungstenite::Message::Text(
+            json!({"id":10,"request":{"op":"answer","item":item,"answer":{"type":"choose","index":1}}})
+                .to_string()
+                .into(),
+        ))
+        .unwrap();
+    let b_ans = ws_reply(&mut browser_ws, 10);
+    assert_eq!(
+        b_ans["Err"].as_str(),
+        Some("trust this folder in the Nunchiro window"),
+        "paired browser must be refused with TRUST_WINDOW_ONLY: {b_ans}"
+    );
+    browser_ws
+        .send(tungstenite::Message::Text(
+            json!({"id":11,"request":{"op":"window_answer","item":item,"answer":{"type":"choose","index":1}}})
+                .to_string()
+                .into(),
+        ))
+        .unwrap();
+    let b_win = ws_reply(&mut browser_ws, 11);
+    assert_eq!(
+        b_win["Err"].as_str(),
+        Some("not allowed from the browser"),
+        "paired browser window_answer must be refused: {b_win}"
+    );
+
+    // Still no keystroke reached the remote fixture before the owner window answers.
+    thread::sleep(Duration::from_millis(300));
+    let before = p
+        .call(
+            None,
+            json!({"op":"agent_read","id":child["id"],"source":"screen","lines":50}),
+        )
+        .unwrap()["text"]
+        .to_string();
+    assert!(
+        !before.contains("CHOICE:") && !before.contains("ESC_ACCEPTED"),
+        "refused attempts typed a key: {before}"
+    );
+
+    // 6. Owner window WS clicks "Yes, I trust this folder": succeeds and approves the remote dialog!
+    win_ws
+        .send(tungstenite::Message::Text(
+            json!({"id":20,"request":{"op":"answer","item":item,"answer":{"type":"choose","index":1}}})
+                .to_string()
+                .into(),
+        ))
+        .unwrap();
+    let w_ans = ws_reply(&mut win_ws, 20);
+    assert!(
+        w_ans.get("Ok").is_some(),
+        "owner window remote trust answer must succeed: {w_ans}"
+    );
+    // `trust_on_screen` removes the card and schedules the observe pass to send Down (`\x1b[B`) first, then Enter
+    // only after the cursor moves onto Yes. `--fixture-trust` prints `ESC_ACCEPTED` on the `\x1b` byte of Down.
+    wait_for("the remote fixture receives the trust keystroke", || {
+        let text = p
+            .call(
+                None,
+                json!({"op":"agent_read","id":child["id"],"source":"screen","lines":50}),
+            )
+            .ok()
+            .and_then(|v| v["text"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        text.contains("ESC_ACCEPTED")
+    });
+    wait_for("the pending trust card clears", || {
+        row()["pending"]
+            .as_array()
+            .is_some_and(|items| items.is_empty())
+    });
+}
+
+/// DF-02 Blocking #1: spawning `nunchiro machine relay` directly outside SSH (no root `sshd`/`sshd-session` ancestor,
+/// no fake-SSH test opt-in) MUST NOT bypass folder-trust refusal on `core.sock`. Also verifies that when a paired
+/// remote refuses `WindowAnswer` with `TRUST_WINDOW_ONLY`, origin returns the distinct SSH-binary refusal instead of
+/// telling the user to update Nunchiro.
+#[test]
+fn local_spawned_relay_cannot_bypass_folder_trust_without_sshd_ancestry() {
+    use std::io::Write;
+    use std::net::SocketAddr;
+    use std::process::Stdio;
+
+    let p = Pair::new();
+    let child = p
+        .call(
+            None,
+            json!({"op":"start","session":{"kind":"claude","project":p.project,"label":"worker","args":["--fixture-trust"]}}),
+        )
+        .unwrap()["session"]
+        .clone();
+    let row = || {
+        p.local.call(None, json!({"op":"snapshot"})).unwrap()["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == child["id"])
+            .cloned()
+            .unwrap_or_default()
+    };
+    wait_for("the trust card on remote", || {
+        row()["pending"][0]["choices"][1]["label"] == nunchiro_core::queue::TRUST_YES
+    });
+    let item = row()["pending"][0]["id"].as_str().unwrap().to_string();
+
+    // 1. Direct local spawn of `nunchiro machine relay` piping `window_answer` to stdin is REFUSED.
+    let mut relay = Command::new(env!("CARGO_BIN_EXE_nunchiro"))
+        .args(["machine", "relay"])
+        .env("NUNCHIRO_HOME", &p.remote.home)
+        .env_remove("NUNCHIRO_TEST_ALLOW_FAKE_SSH_RELAY")
+        .env_remove("NUNCHIRO_TOKEN")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let payload = json!({
+        "protocol": 2,
+        "request": {
+            "op": "window_answer",
+            "item": item,
+            "answer": { "type": "choose", "index": 1 },
+            "confirmed": true
+        }
+    });
+    writeln!(relay.stdin.take().unwrap(), "{payload}").unwrap();
+    let out = relay.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let combined = format!("{stdout}{stderr}");
+    assert!(
+        combined.contains("trust this folder in the Nunchiro window"),
+        "local-spawned relay must be refused without sshd ancestry: status={:?} stdout={stdout} stderr={stderr}",
+        out.status
+    );
+
+    // 2. Owner window against an up-to-date remote whose fake-SSH relay has no sshd ancestry gets the distinct
+    //    SSH-relay refusal (NOT the "update Nunchiro" message).
+    let auth = p.local.call(None, json!({"op":"window_auth"})).unwrap();
+    let port = auth["port"].as_u64().unwrap() as u16;
+    let wtoken = auth["token"].as_str().unwrap();
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let mut win_ws = connect_ws(
+        addr,
+        &format!("127.0.0.1:{port}"),
+        "tauri://localhost",
+        wtoken,
+    );
+    win_ws
+        .send(tungstenite::Message::Text(
+            json!({"id":25,"request":{"op":"answer","item":item,"answer":{"type":"choose","index":1}}})
+                .to_string()
+                .into(),
+        ))
+        .unwrap();
+    let resp = ws_reply(&mut win_ws, 25);
+    let err = resp["Err"].as_str().unwrap_or("");
+    assert!(
+        err.contains("other refused the remote folder-trust approval")
+            && !err.contains("update Nunchiro"),
+        "expected distinct SSH-relay refusal, got: {resp}"
+    );
+    assert_eq!(
+        row()["pending"][0]["id"].as_str(),
+        Some(item.as_str()),
+        "the pending card must remain after refusal"
+    );
+    let screen = p
+        .call(
+            None,
+            json!({"op":"agent_read","id":child["id"],"source":"screen","lines":50}),
+        )
+        .unwrap()["text"]
+        .to_string();
+    assert!(
+        !screen.contains("CHOICE:") && !screen.contains("ESC_ACCEPTED"),
+        "refused local-spawned relay typed a key: {screen}"
+    );
+}
+
+/// DF-02 Major #4 + Minor #1: against an older remote core that rejects `window_answer`:
+/// 1. Ordinary remote permission cards STILL send plain `Request::Answer` and succeed.
+/// 2. Folder-trust Yes sends `Request::WindowAnswer` and maps `unknown variant window_answer` to the clean update copy.
+#[test]
+fn remote_window_answer_against_older_core_returns_clear_update_message() {
+    use std::net::SocketAddr;
+
+    let remote = Harness::new("exit 255");
+    let project = remote.home.join("p");
+    fs::create_dir(&project).unwrap();
+    let fake = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/scenario/fake-ssh");
+    let shim = format!(
+        "case \"$*\" in *ControlMaster=yes*) exec '{0}' \"$@\";; esac\nr=$(cat)\ncase \"$r\" in *'\"op\":\"window_answer\"'*) echo 'unknown variant `window_answer`, expected one of `remote_service`, `remote`' >&2; exit 1;; esac\nprintf '%s' \"$r\" | exec '{0}' \"$@\"",
+        fake.display()
+    );
+    let local = Harness::configured(&shim, None, Some(&remote.home));
+    let auth = local.call(None, json!({"op":"window_auth"})).unwrap();
+    let port = auth["port"].as_u64().unwrap() as u16;
+    let wtoken = auth["token"].as_str().unwrap();
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let mut ws = connect_ws(
+        addr,
+        &format!("127.0.0.1:{port}"),
+        "tauri://localhost",
+        wtoken,
+    );
+
+    // 1. Ordinary permission card on the older remote still uses plain `Request::Answer` and succeeds.
+    let perm_child = local
+        .call(
+            None,
+            json!({"op":"remote","machine":"other","request":{"op":"start","session":{"kind":"claude","project":project,"label":"perm","args":["--fixture-permission"]}}}),
+        )
+        .unwrap()["session"]
+        .clone();
+    let row_of = |sid: &Value| {
+        local.call(None, json!({"op":"snapshot"})).unwrap()["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| &s["id"] == sid)
+            .cloned()
+            .unwrap_or_default()
+    };
+    wait_for("the pushed permission card", || {
+        row_of(&perm_child["id"])["pending"][0]["kind"] == "permission"
+    });
+    let perm_item = row_of(&perm_child["id"])["pending"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ws.send(tungstenite::Message::Text(
+        json!({"id":29,"request":{"op":"answer","item":perm_item,"answer":{"type":"allow_once"},"confirmed":true}})
+            .to_string()
+            .into(),
+    ))
+    .unwrap();
+    let perm_resp = ws_reply(&mut ws, 29);
+    assert!(
+        perm_resp.get("Ok").is_some(),
+        "ordinary permission card must keep sending Request::Answer against older remotes: {perm_resp}"
+    );
+
+    // 2. Folder-trust card sends `Request::WindowAnswer` and maps unknown-variant to the update message.
+    let child = local
+        .call(
+            None,
+            json!({"op":"remote","machine":"other","request":{"op":"start","session":{"kind":"claude","project":project,"label":"worker","args":["--fixture-trust"]}}}),
+        )
+        .unwrap()["session"]
+        .clone();
+    wait_for("the pushed trust card", || {
+        row_of(&child["id"])["pending"][0]["choices"][1]["label"] == nunchiro_core::queue::TRUST_YES
+    });
+    let item = row_of(&child["id"])["pending"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    ws.send(tungstenite::Message::Text(
+        json!({"id":30,"request":{"op":"answer","item":item,"answer":{"type":"choose","index":1}}})
+            .to_string()
+            .into(),
+    ))
+    .unwrap();
+    let resp = ws_reply(&mut ws, 30);
+    assert_eq!(
+        resp["Err"].as_str(),
+        Some("update Nunchiro on other to approve folder trust from here"),
+        "expected friendly update message, got: {resp}"
+    );
+    assert_eq!(
+        row_of(&child["id"])["pending"][0]["id"].as_str(),
+        Some(item.as_str()),
+        "failed answer must restore the pending card"
+    );
+}
 #[test]
 fn stopping_core_reaps_inflight_snapshot_transport() {
     let h = Harness::new("echo $$ > \"$NUNCHIRO_HOME/helper.pid\"; sleep 30");

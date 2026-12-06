@@ -305,6 +305,7 @@ fn send_start(home: &Path, alias: &str, request: Request, master: Option<&Path>)
         request,
         Request::MachineStart { .. } | Request::Admit { .. }
     );
+    let window_answer = matches!(request, Request::WindowAnswer { .. });
     send(home, alias, request, master).map_err(|e| {
         if RefusalCode::parse(&e).is_some() {
             return e;
@@ -317,6 +318,12 @@ fn send_start(home: &Path, alias: &str, request: Request, master: Option<&Path>)
             RefusalCode::UnsupportedVersion.format(&format!(
                 "{alias} runs an older Nunchiro that cannot keep this machine's access level or worker cap. Update Nunchiro there (Settings > Machines shows the command)."
             ))
+        } else if window_answer && lower.contains("unknown variant `window_answer`") {
+            format!("update Nunchiro on {alias} to approve folder trust from here")
+        } else if window_answer && e == crate::server::TRUST_WINDOW_ONLY {
+            format!(
+                "{alias} refused the remote folder-trust approval; check that SSH on {alias} runs the same Nunchiro binary, or answer it in this session's terminal"
+            )
         } else if wrapped {
             crate::api::refusal::classify_remote_error(alias, &e)
         } else {
@@ -367,8 +374,24 @@ pub(crate) fn dispatch(
         alias,
         request,
         stopping,
+        false,
     )
 }
+/// DF-02: forwards an owner-window `Request::WindowAnswer` to a remote machine. Reachable only from the owner
+/// window's `RemoteTab` (`role.is_none()`); socket callers and `Remote` go through `dispatch` which refuses it.
+pub(crate) fn dispatch_window_answer(
+    registry: &Mutex<Sessions>,
+    home: &Path,
+    alias: String,
+    request: Request,
+    stopping: &AtomicBool,
+) -> Response {
+    if !matches!(request, Request::WindowAnswer { .. }) {
+        return Err("remote transport operation not permitted".into());
+    }
+    dispatch_resolved(registry, home, None, None, alias, request, stopping, true)
+}
+#[allow(clippy::too_many_arguments)]
 fn dispatch_resolved(
     registry: &Mutex<Sessions>,
     home: &Path,
@@ -377,6 +400,7 @@ fn dispatch_resolved(
     alias: String,
     request: Request,
     stopping: &AtomicBool,
+    allow_window_answer: bool,
 ) -> Response {
     valid_alias(&alias)?;
     if matches!(
@@ -386,7 +410,8 @@ fn dispatch_resolved(
             | Request::MachineSettings { .. }
             | Request::MachineStatus { .. }
             | Request::Hook { .. }
-    ) {
+    ) || (matches!(request, Request::WindowAnswer { .. }) && !allow_window_answer)
+    {
         return Err("remote transport operation not permitted".into());
     }
     // Load origin alias cap off-lock before acquiring Mutex<Sessions> (fail-closed on corrupt sidecar).
@@ -413,7 +438,7 @@ fn dispatch_resolved(
         // per item id and the remote queue re-checks that the item is still pending, so a stale row cannot be answered
         // twice or after the remote is done with it.
         let taken = match &request {
-            Request::Answer { item, .. } => Some(
+            Request::Answer { item, .. } | Request::WindowAnswer { item, .. } => Some(
                 sessions
                     .remote
                     .cache
@@ -509,7 +534,8 @@ fn finish_dispatch(
     {
         row.pending.push(item);
     }
-    if let (Ok(_), Request::Answer { item, .. }) = (&sent, request)
+    if let (Ok(_), Request::Answer { item, .. } | Request::WindowAnswer { item, .. }) =
+        (&sent, request)
         && let Ok(mut sessions) = registry.lock()
         && let Some(mark) = sessions
             .remote

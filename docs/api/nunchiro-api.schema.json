@@ -14194,6 +14194,32 @@
           "x-stability": "window"
         },
         {
+          "description": "DF-02: the owner window's folder-trust Yes forwarded to another Mac over SSH. Made only by the origin core's\nowner-window route (`role.is_none()`) for cached folder-trust decisions; accepted on the destination `core.sock`\nonly from this core's own `nunchiro machine relay` descending from root `sshd`/`sshd-session` outside every\nsession tree. Outbox cards remain strictly refused on `core.sock`.",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/Answer"
+            },
+            "confirmed": {
+              "default": false,
+              "type": "boolean"
+            },
+            "item": {
+              "type": "string"
+            },
+            "op": {
+              "const": "window_answer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "item",
+            "answer"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "properties": {
             "op": {
               "const": "stop",

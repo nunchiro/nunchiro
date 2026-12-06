@@ -1194,6 +1194,16 @@ pub enum Request {
         #[serde(default)]
         confirmed: bool,
     },
+    /// DF-02: the owner window's folder-trust Yes forwarded to another Mac over SSH. Made only by the origin core's
+    /// owner-window route (`role.is_none()`) for cached folder-trust decisions; accepted on the destination `core.sock`
+    /// only from this core's own `nunchiro machine relay` descending from root `sshd`/`sshd-session` outside every
+    /// session tree. Outbox cards remain strictly refused on `core.sock`.
+    WindowAnswer {
+        item: String,
+        answer: crate::queue::Answer,
+        #[serde(default)]
+        confirmed: bool,
+    },
     Stop,
     // V2-1b: the core exits and leaves every agent running in its holder (`serve restart`); the next core reattaches.
     Exit,

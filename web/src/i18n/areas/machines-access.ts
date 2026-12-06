@@ -59,6 +59,9 @@ declare module '../index' {
     'machinesAccess.err.capped': true;
     'machinesAccess.err.home': true;
     'machinesAccess.err.folders': true;
+    'machinesAccess.err.updateRemoteAnswer': true;
+    'machinesAccess.err.remoteTrustRefused': true;
+    'machinesAccess.err.trustWindowOnly': true;
   }
 }
 
@@ -120,6 +123,9 @@ export const en = {
   'machinesAccess.err.capped': 'This machine is capped below Full access, and the start’s arguments set their own permission. Remove them, or raise the machine’s access in Settings > Machines.',
   'machinesAccess.err.home': 'Home sessions start only on their own Mac, unless the machine has Full access.',
   'machinesAccess.err.folders': 'A project folder is not a full plain path. Use paths that start with /, without . or .. or a / at the end.',
+  'machinesAccess.err.updateRemoteAnswer': 'Update Nunchiro on {alias} to approve folder trust from here, or answer it in this session\u2019s terminal.',
+  'machinesAccess.err.remoteTrustRefused': '{alias} refused the remote folder-trust approval. Check that SSH on {alias} runs the same Nunchiro binary, or answer it in this session\u2019s terminal.',
+  'machinesAccess.err.trustWindowOnly': 'Trust this folder in the Nunchiro window on the Mac.',
 };
 export const ko = {
   'machinesAccess.pair': '머신 페어링',
@@ -179,6 +185,9 @@ export const ko = {
   'machinesAccess.err.capped': '이 머신은 전체 권한보다 낮게 제한되어 있는데, 시작 인수가 자체 권한을 지정하고 있습니다. 인수를 제거하거나 설정 > 머신에서 이 머신의 접근 수준을 높이세요.',
   'machinesAccess.err.home': 'Home 세션은 머신에 전체 권한이 없는 한 해당 Mac에서만 시작합니다.',
   'machinesAccess.err.folders': '프로젝트 폴더가 완전한 일반 경로가 아닙니다. /로 시작하고 .이나 ..을 포함하지 않으며 끝에 /가 없는 경로를 쓰세요.',
+  'machinesAccess.err.updateRemoteAnswer': '여기서 폴더 신뢰를 승인하려면 {alias}의 Nunchiro를 업데이트하거나, 이 세션의 터미널에서 답하세요.',
+  'machinesAccess.err.remoteTrustRefused': '{alias}에서 원격 폴더 신뢰 승인을 거절했습니다. {alias}의 SSH가 같은 Nunchiro 바이너리를 실행하는지 확인하거나, 이 세션의 터미널에서 답하세요.',
+  'machinesAccess.err.trustWindowOnly': 'Mac의 Nunchiro 창에서 이 폴더를 신뢰하세요.',
 };
 export const ja = {
   'machinesAccess.pair': 'マシンをペアリング',
@@ -238,6 +247,9 @@ export const ja = {
   'machinesAccess.err.capped': 'このマシンはフルアクセス未満に制限されていますが、起動時の引数が独自に権限を指定しています。引数を削除するか、設定 > マシンでこのマシンのアクセスレベルを上げてください。',
   'machinesAccess.err.home': 'ホームのセッションは、マシンにフルアクセスがない限り、その Mac 本体でのみ始まります。',
   'machinesAccess.err.folders': 'プロジェクトフォルダーが完全な通常のパスではありません。/ で始まり、. や .. を含まず、末尾に / がないパスを使ってください。',
+  'machinesAccess.err.updateRemoteAnswer': 'ここからフォルダーの信頼を承認するには {alias} の Nunchiro をアップデートするか、このセッションのターミナルで回答してください。',
+  'machinesAccess.err.remoteTrustRefused': '{alias} がリモートのフォルダー信頼承認を拒否しました。{alias} の SSH が同じ Nunchiro バイナリを実行しているか確認するか、このセッションのターミナルで回答してください。',
+  'machinesAccess.err.trustWindowOnly': 'Mac の Nunchiro ウィンドウでこのフォルダーを信頼してください。',
 };
 export const zhHans = {
   'machinesAccess.pair': '配对机器',
@@ -297,6 +309,9 @@ export const zhHans = {
   'machinesAccess.err.capped': '此机器的访问级别上限低于完全访问，但启动参数自行设置了权限。请移除这些参数，或在设置 > 机器中提高该机器的访问级别。',
   'machinesAccess.err.home': '主页会话只会在其所属的 Mac 上启动，除非该机器拥有完全访问权限。',
   'machinesAccess.err.folders': '项目文件夹不是完整的普通路径。请使用以 / 开头、不含 . 或 ..、末尾没有 / 的路径。',
+  'machinesAccess.err.updateRemoteAnswer': '请更新 {alias} 上的 Nunchiro 以在此处批准文件夹信任，或在此会话的终端中回复。',
+  'machinesAccess.err.remoteTrustRefused': '{alias} 拒绝了远程文件夹信任批准。请检查 {alias} 上的 SSH 是否运行相同的 Nunchiro 二进制文件，或在此会话的终端中回复。',
+  'machinesAccess.err.trustWindowOnly': '请在 Mac 的 Nunchiro 窗口中信任此文件夹。',
 };
 export const zhHant = {
   'machinesAccess.pair': '配對機器',
@@ -356,6 +371,9 @@ export const zhHant = {
   'machinesAccess.err.capped': '這台機器的存取等級上限低於完整存取，但啟動引數自行設定了權限。請移除這些引數，或在設定 > 機器中提高該機器的存取等級。',
   'machinesAccess.err.home': '首頁工作階段只會在其本身的 Mac 上啟動，除非該機器擁有完整存取權限。',
   'machinesAccess.err.folders': '專案資料夾不是完整的一般路徑。請使用以 / 開頭、不含 . 或 ..、結尾沒有 / 的路徑。',
+  'machinesAccess.err.updateRemoteAnswer': '請更新 {alias} 上的 Nunchiro 以在此處核准資料夾信任，或在此工作階段的終端機中回覆。',
+  'machinesAccess.err.remoteTrustRefused': '{alias} 拒絕了遠端資料夾信任核准。請檢查 {alias} 上的 SSH 是否執行相同的 Nunchiro 二進位檔，或在此工作階段的終端機中回覆。',
+  'machinesAccess.err.trustWindowOnly': '請在 Mac 的 Nunchiro 視窗中信任此資料夾。',
 };
 export const es = {
   'machinesAccess.pair': 'Emparejar una máquina',
@@ -415,6 +433,9 @@ export const es = {
   'machinesAccess.err.capped': 'Esta máquina tiene un límite inferior a Acceso total, y los argumentos del inicio fijan su propio permiso. Quítalos o sube el acceso de la máquina en Ajustes > Máquinas.',
   'machinesAccess.err.home': 'Las sesiones de Inicio solo empiezan en su propio Mac, salvo que la máquina tenga Acceso total.',
   'machinesAccess.err.folders': 'Una carpeta de proyecto no es una ruta completa y simple. Usa rutas que empiecen por /, sin . ni .. y sin / al final.',
+  'machinesAccess.err.updateRemoteAnswer': 'Actualiza Nunchiro en {alias} para aprobar la confianza de carpetas desde aquí, o respóndelo en el terminal de esta sesión.',
+  'machinesAccess.err.remoteTrustRefused': '{alias} rechazó la aprobación remota de confianza de carpeta. Comprueba que SSH en {alias} usa el mismo binario de Nunchiro, o respóndelo en el terminal de esta sesión.',
+  'machinesAccess.err.trustWindowOnly': 'Confía en esta carpeta desde la ventana de Nunchiro en el Mac.',
 };
 export const fr = {
   'machinesAccess.pair': 'Appairer une machine',
@@ -474,6 +495,9 @@ export const fr = {
   'machinesAccess.err.capped': 'Cette machine est plafonnée sous Accès complet, et les arguments du démarrage définissent leur propre autorisation. Retirez-les, ou relevez le niveau d’accès de la machine dans Réglages > Machines.',
   'machinesAccess.err.home': 'Les sessions d’Accueil ne démarrent que sur leur propre Mac, sauf si la machine a l’Accès complet.',
   'machinesAccess.err.folders': 'Un dossier de projet n’est pas un chemin complet et simple. Utilisez des chemins commençant par /, sans . ni .. et sans / à la fin.',
+  'machinesAccess.err.updateRemoteAnswer': 'Mettez Nunchiro à jour sur {alias} pour approuver la confiance du dossier d’ici, ou répondez-y dans le terminal de cette session.',
+  'machinesAccess.err.remoteTrustRefused': '{alias} a refusé l’approbation distante de confiance du dossier. Vérifiez que SSH sur {alias} exécute le même binaire Nunchiro, ou répondez-y dans le terminal de cette session.',
+  'machinesAccess.err.trustWindowOnly': 'Faites confiance à ce dossier dans la fenêtre Nunchiro sur le Mac.',
 };
 export const pt = {
   'machinesAccess.pair': 'Parear uma máquina',
@@ -533,4 +557,7 @@ export const pt = {
   'machinesAccess.err.capped': 'Esta máquina está limitada abaixo de Acesso total, e os argumentos da inicialização definem a própria permissão. Remova-os ou aumente o acesso da máquina em Configurações > Máquinas.',
   'machinesAccess.err.home': 'As sessões do Início só começam no próprio Mac, a menos que a máquina tenha Acesso total.',
   'machinesAccess.err.folders': 'Uma pasta de projeto não é um caminho completo e simples. Use caminhos que comecem com /, sem . nem .. e sem / no final.',
+  'machinesAccess.err.updateRemoteAnswer': 'Atualize o Nunchiro em {alias} para aprovar a confiança da pasta daqui, ou responda no terminal desta sessão.',
+  'machinesAccess.err.remoteTrustRefused': '{alias} recusou a aprovação remota de confiança da pasta. Verifique se o SSH em {alias} executa o mesmo binário do Nunchiro, ou responda no terminal desta sessão.',
+  'machinesAccess.err.trustWindowOnly': 'Confie nesta pasta na janela do Nunchiro no Mac.',
 };

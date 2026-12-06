@@ -787,6 +787,7 @@ impl Sessions {
             Request::Start { .. } | Request::StartAnyway { .. } | Request::StartOrWait { .. } | Request::MachineStart { .. } | Request::Admit { .. } | Request::MachineSettings { .. } => {
                 Err("start requires launch preparation".into())
             }
+            Request::WindowAnswer { .. } => Err("operation not granted".into()),
             Request::MemoryWaitList | Request::MemoryWaitGo { .. } | Request::MemoryWaitCancel { .. } => {
                 Err("the starts waiting for memory are the owner's".into())
             }

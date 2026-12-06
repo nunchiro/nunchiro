@@ -334,6 +334,83 @@ pub(crate) fn is_app(peer: &Peer, home: &std::path::Path) -> bool {
     read(peer.pid).is_ok_and(|p| p.version == peer.version)
         && app_layout(std::path::Path::new(std::ffi::OsStr::from_bytes(&bytes)))
 }
+/// DF-02: whether `peer` descends from a real root-owned macOS SSH daemon (`/usr/libexec/sshd-session` or
+/// `/usr/sbin/sshd`). Walks up to 32 ancestors with the same parent-recheck and PID-reuse guards as `containing`.
+fn descends_from_sshd(peer: &Peer) -> bool {
+    let Ok(mut p) = read(peer.pid) else {
+        return false;
+    };
+    if p.version != peer.version {
+        return false;
+    }
+    for _ in 0..32 {
+        if p.ppid <= 1 {
+            return false;
+        }
+        let Ok(parent) = read(p.ppid) else {
+            return false;
+        };
+        // `parent` was `p`'s parent only if `p` still names it (a parent that exited reparents `p`).
+        let Ok(again) = read(p.pid) else {
+            return false;
+        };
+        if again.id != p.id || again.ppid != p.ppid {
+            return false;
+        }
+        if parent.uid == 0
+            && let Ok(parent_path) = path(parent.pid)
+            && read(parent.pid).is_ok_and(|a| a.id == parent.id)
+            && (parent_path == b"/usr/libexec/sshd-session" || parent_path == b"/usr/sbin/sshd")
+        {
+            return true;
+        }
+        p = parent;
+    }
+    false
+}
+/// DF-02: `Request::WindowAnswer` on `core.sock` is accepted only from this core's own `nunchiro` binary running
+/// `machine relay` as the same user, descending from root `sshd`/`sshd-session` (with matching audit-token pid
+/// version so a reused pid is never trusted). Fake-SSH integration tests may opt in on a non-owner debug home via
+/// `NUNCHIRO_TEST_ALLOW_FAKE_SSH_RELAY`; release builds and owner homes never bypass the sshd check.
+pub(crate) fn is_relay(peer: &Peer, home: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    if peer.uid != unsafe { libc::geteuid() } {
+        return false;
+    }
+    let Ok(peer_bytes) = path(peer.pid) else {
+        return false;
+    };
+    let same_exe = match path(std::process::id() as i32) {
+        Ok(own_bytes) => peer_bytes == own_bytes,
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {
+            // Ticket 353: an app update renamed the running bundle away; accept the installed bundle's CLI.
+            let exe = std::path::Path::new(std::ffi::OsStr::from_bytes(&peer_bytes));
+            exe.file_name() == Some(std::ffi::OsStr::new("nunchiro"))
+                && exe
+                    .parent()
+                    .is_some_and(|dir| dir.join("nunchiro-app").is_file())
+        }
+        Err(_) => false,
+    };
+    if !same_exe {
+        return false;
+    }
+    let Ok(args) = argv(peer.pid) else {
+        return false;
+    };
+    let relay_args = matches!(
+        args.as_slice(),
+        [_, sub, mode] if sub == b"machine" && mode == b"relay"
+    );
+    if !relay_args {
+        return false;
+    }
+    let ssh_ok = descends_from_sshd(peer)
+        || (cfg!(debug_assertions)
+            && !owner_home(home)
+            && std::env::var_os("NUNCHIRO_TEST_ALLOW_FAKE_SSH_RELAY").is_some());
+    ssh_ok && read(peer.pid).is_ok_and(|p| p.version == peer.version)
+}
 /// A home whose resolved path has a `.nunchiro*` folder in it (the owner's, or a copy); unresolvable counts as one.
 fn owner_home(home: &std::path::Path) -> bool {
     home.canonicalize().map_or(true, |h| {
@@ -553,6 +630,27 @@ mod tests {
     fn this_test_process_is_not_under_a_holder() {
         let me = std::os::unix::net::UnixStream::pair().unwrap();
         assert!(!under_holder(&of(&me.0).unwrap()).unwrap());
+    }
+
+    #[test]
+    fn this_test_process_is_not_a_relay() {
+        let (a, _b) = UnixStream::pair().unwrap();
+        let me = of(&a).unwrap();
+        let home = std::path::Path::new("/tmp/nunchiro-test-home");
+        assert!(
+            !is_relay(&me, home),
+            "test binary must never satisfy is_relay"
+        );
+        assert!(
+            !descends_from_sshd(&me),
+            "test binary does not descend from sshd"
+        );
+        let mut wrong_uid = me;
+        wrong_uid.uid = me.uid.wrapping_add(1);
+        assert!(!is_relay(&wrong_uid, home));
+        let mut stale = me;
+        stale.version = me.version.wrapping_add(1);
+        assert!(!is_relay(&stale, home));
     }
 
     /// (pid, uid, ppid) of every process, from `ps` (an outside view for the tests below).

@@ -1066,6 +1066,69 @@ fn browser_cannot_trust_a_folder() {
 }
 
 #[test]
+fn browser_cannot_trust_a_remote_folder_or_send_window_answer() {
+    let c = core("remotetrust");
+    let addr = c.enable();
+    let token = c.pair(addr, "Phone");
+    let choice = |label: &str, changes_settings: bool| crate::queue::Choice {
+        label: label.into(),
+        keys: vec![],
+        changes_settings,
+    };
+    let id = "remote-trust-1".to_string();
+    {
+        let mut sessions = c.registry.lock().unwrap();
+        let now = crate::queue::now_ms();
+        let mut row: crate::api::Session = serde_json::from_value(serde_json::json!({
+            "machine": "mbp",
+            "id": "remote-session",
+            "kind": "claude",
+            "project": "/tmp/p",
+            "cwd": "/tmp/p",
+            "label": "worker",
+            "state": "running",
+            "agent_session_id": null,
+            "agent_version": null,
+            "untested": false,
+            "pid": null
+        }))
+        .unwrap();
+        row.pending = vec![
+            serde_json::from_value(serde_json::json!({
+                "id": id,
+                "session_id": "remote-session",
+                "scope": "session",
+                "kind": "dialog",
+                "text": " Accessing workspace:\n /tmp/p\n Quick safety check",
+                "choices": [
+                    choice("No, exit", false),
+                    choice(crate::queue::TRUST_YES, true),
+                ],
+                "sources": ["screen"],
+                "observed_at": now,
+                "actionable": true,
+                "reconciled": false,
+                "hook_event_id": null
+            }))
+            .unwrap(),
+        ];
+        sessions.remote.cache.insert("mbp".into(), vec![row]);
+    }
+    let mut b = browser_ws(addr, &token).unwrap();
+    let frame = serde_json::json!({"id":9,"request":{"op":"answer","item":id,"answer":{"type":"choose","index":1}}});
+    b.send(tungstenite::Message::Text(frame.to_string().into()))
+        .unwrap();
+    assert_eq!(
+        reply(&mut b, 9)["Err"],
+        "trust this folder in the Nunchiro window"
+    );
+    let win_frame = serde_json::json!({"id":10,"request":{"op":"window_answer","item":id,"answer":{"type":"choose","index":1}}});
+    b.send(tungstenite::Message::Text(win_frame.to_string().into()))
+        .unwrap();
+    assert_eq!(reply(&mut b, 10)["Err"], "not allowed from the browser");
+}
+
+#[test]
 fn browser_cannot_answer_owner_items() {
     let c = core("owner");
     let addr = c.enable();

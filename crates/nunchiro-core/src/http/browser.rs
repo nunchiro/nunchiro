@@ -753,7 +753,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | OutboxStage { .. } // ticket 1002
         | OutboxSpend { .. }
         | SessionTidy { .. } => false, // ticket 1113: local lead CLI only
-        FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } | GitCommit { .. } | CommitDraft { .. } | MachineSet { .. } | MachineMetaSet { .. } | MachineList | MachineStart { .. } | Admit { .. } | MachineSettings { .. } => false, // the app's window only; machine_start: this core's
+        FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } | GitCommit { .. } | CommitDraft { .. } | MachineSet { .. } | MachineMetaSet { .. } | MachineList | MachineStart { .. } | Admit { .. } | MachineSettings { .. } | WindowAnswer { .. } => false, // the app's window only; machine_start/window_answer: this core's
     }
 }
 
@@ -778,17 +778,25 @@ impl Role {
         {
             return Err("answer this on the Mac".into());
         }
-        // Ticket 1190 (needs 230): Yes to a folder-trust question is the owner's click in the Mac window only.
+        // Ticket 1190 (needs 230) & DF-02: Yes to a folder-trust question (local or pushed from a remote Mac) is
+        // the owner's click in the Mac window only.
         if let Ok(Frame {
             request: Some(Request::Answer { item, answer, .. }),
             ..
         }) = serde_json::from_str::<Frame>(text)
-            && lock(registry)
-                .queue
-                .decision(&item)
-                .is_ok_and(|d| crate::queue::trusts_folder(&d, &answer))
         {
-            return Err(crate::server::TRUST_WINDOW_ONLY.into());
+            let sessions = lock(registry);
+            let decision = sessions.queue.decision(&item).ok().or_else(|| {
+                sessions
+                    .remote
+                    .cache
+                    .values()
+                    .flatten()
+                    .find_map(|row| row.pending.iter().find(|d| d.id == item).cloned())
+            });
+            if decision.is_some_and(|d| crate::queue::trusts_folder(&d, &answer)) {
+                return Err(crate::server::TRUST_WINDOW_ONLY.into());
+            }
         }
         self.browser.notice(&self.device, action);
         Ok(())

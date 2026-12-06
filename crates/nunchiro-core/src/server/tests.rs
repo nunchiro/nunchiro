@@ -292,6 +292,124 @@ fn owner_socket_refuses_a_folder_trust_yes() {
     let _ = fs::remove_dir_all(&home);
 }
 
+/// DF-02: `Request::WindowAnswer` on `core.sock` from any non-relay peer (such as this test process or a CLI) is
+/// refused with `TRUST_WINDOW_ONLY` (or the Outbox refusal for Outbox cards) and leaves the pending card intact.
+#[test]
+fn owner_socket_refuses_window_answer_from_non_relay_peer() {
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("srv-win-ans-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let choice = |label: &str, changes_settings| crate::queue::Choice {
+        label: label.into(),
+        keys: vec![],
+        changes_settings,
+    };
+    let id = {
+        let mut s = sessions.lock().unwrap();
+        let now = crate::queue::now_ms();
+        (s.queue)
+            .register("some-session", crate::api::AgentKind::Claude, now)
+            .unwrap();
+        let rows = vec![
+            choice("No, exit", false),
+            choice(crate::queue::TRUST_YES, true),
+        ];
+        (s.queue)
+            .screen(
+                "some-session",
+                crate::queue::Kind::Dialog,
+                "x".into(),
+                rows,
+                now,
+            )
+            .unwrap();
+        s.queue.items_of("some-session")[0].id.clone()
+    };
+    let (stopping, quitting) = (Arc::new(AtomicBool::new(false)), AtomicBool::new(false));
+    let (mut client, mut server) = UnixStream::pair().unwrap();
+    let request = serde_json::json!({ "op": "window_answer", "item": id, "answer": { "type": "choose", "index": 1 }, "confirmed": true });
+    writeln!(
+        client,
+        "{}",
+        serde_json::json!({ "token": "t", "request": request })
+    )
+    .unwrap();
+    connection(
+        &mut server,
+        "t",
+        &sessions,
+        &stopping,
+        &quitting,
+        &home,
+        &(0, String::new()),
+        None,
+    )
+    .unwrap();
+    let mut line = String::new();
+    BufReader::new(client).read_line(&mut line).unwrap();
+    let reply: Response = serde_json::from_str(&line).unwrap();
+    assert_eq!(reply.err().as_deref(), Some(TRUST_WINDOW_ONLY));
+    assert!(
+        sessions.lock().unwrap().queue.decision(&id).is_ok(),
+        "the card stays"
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// DF-02: Outbox cards stay strictly local owner-window only — `Request::WindowAnswer` on an Outbox card is
+/// refused even when `relay_verified` is true.
+#[test]
+fn window_answer_on_outbox_card_is_refused_even_for_verified_relay() {
+    let home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("srv-outbox-win-ans-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    let mut s = Sessions::open(&home).unwrap();
+    let args = serde_json::json!({"to":["a@b.co"],"subject":"s","body":"hi"});
+    let tool = "mcp__gmail__send_message";
+    let id = s
+        .queue
+        .ask_owner(
+            "s1",
+            crate::queue::OwnerAsk::Outward {
+                hash: crate::approval::outward_call_hash(tool, &args),
+                tool: tool.into(),
+                args,
+                source: None,
+                new_domains: vec!["b.co".into()],
+                from: "Chief".into(),
+                yes_at: None,
+            },
+        )
+        .unwrap();
+    let mut req = Request::WindowAnswer {
+        item: id.clone(),
+        answer: crate::queue::Answer::AllowOnce,
+        confirmed: true,
+    };
+    assert_eq!(
+        peer::check_window_only(&s, &mut req, true).unwrap_err(),
+        "an Outbox card is answered in the Nunchiro window only"
+    );
+    assert!(matches!(req, Request::WindowAnswer { .. }));
+    let mut plain = Request::Answer {
+        item: id,
+        answer: crate::queue::Answer::AllowOnce,
+        confirmed: true,
+    };
+    assert_eq!(
+        peer::check_window_only(&s, &mut plain, true).unwrap_err(),
+        "an Outbox card is answered in the Nunchiro window only"
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
 /// A winding-down core answers NOT_SERVED and closes without reading a late request (`refuse_stopping`). The
 /// caller's write then fails with a broken pipe, but the answer is still read, so the CLI reruns the request on the
 /// next core instead of failing. A request larger than the socket buffer makes the write fail every time.

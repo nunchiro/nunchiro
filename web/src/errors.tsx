@@ -196,6 +196,9 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^machine alias is not listed$/, 'err.g.machineGone'], // machines.rs, sessions.rs
   // Phase 3 PR 3: machine access (machines.rs `send_start`, agent_permission.rs `capped_args`, sessions/launch.rs, sessions/machines.rs).
   [/^(?:unsupported_version: )?(?<alias>\S+) runs an older Nunchiro that cannot keep this machine's access level/, 'machinesAccess.err.older'],
+  [/^update Nunchiro on (?<alias>\S+) to approve folder trust from here$/, 'machinesAccess.err.updateRemoteAnswer'],
+  [/^(?<alias>\S+) refused the remote folder-trust approval; check that SSH on \S+ runs the same Nunchiro binary, or answer it in this session's terminal$/, 'machinesAccess.err.remoteTrustRefused'],
+  [/^trust this folder in the Nunchiro window$/, 'machinesAccess.err.trustWindowOnly'],
   [/^(?:approval_required: )?this machine is capped below Full access; its start arguments set their own permission$/, 'machinesAccess.err.capped'],
   [/^Home sessions start only on their own Mac unless the machine has Full access$/, 'machinesAccess.err.home'],
   [/^(invalid project folder pair .*|at most 64 project folders per machine)$/, 'machinesAccess.err.folders'],
@@ -276,6 +279,9 @@ const SAYS_ALL: Key[] = [
   'schedule.past',
   'schedule.pastOff',
   'gitActions.err.changed',
+  'machinesAccess.err.updateRemoteAnswer',
+  'machinesAccess.err.remoteTrustRefused',
+  'machinesAccess.err.trustWindowOnly',
   'settings.scope.errReadOnly',
   'settings.scope.errUncertain',
   'settings.scope.errLocalOnly',

@@ -248,10 +248,7 @@ fn run(
                         }
                     }
                 }
-                let response = serde_json::to_value(crate::server::remote_from_owner(
-                    registry, home, "", alias, *request, stopping,
-                ))
-                .unwrap_or_default();
+                let response = dispatch_tab_request(registry, home, alias, *request, stopping);
                 for frame in frames {
                     let text = serde_json::json!({"id":frame,"response":response}).to_string();
                     if outbox.send(Out::Text(text)).is_err() {
@@ -312,6 +309,21 @@ fn run(
             crate::pty::wake_windows();
         }
     }
+}
+
+fn dispatch_tab_request(
+    registry: &Mutex<Sessions>,
+    home: &Path,
+    alias: String,
+    request: Request,
+    stopping: &AtomicBool,
+) -> serde_json::Value {
+    let reply = if matches!(request, Request::WindowAnswer { .. }) {
+        crate::machines::dispatch_window_answer(registry, home, alias, request, stopping)
+    } else {
+        crate::server::remote_from_owner(registry, home, "", alias, request, stopping)
+    };
+    serde_json::to_value(reply).unwrap_or_default()
 }
 
 #[cfg(test)]

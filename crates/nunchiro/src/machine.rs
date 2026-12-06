@@ -279,7 +279,7 @@ fn stream(home: &Path) -> Result<(), String> {
 }
 fn answer_item(request: &Request) -> Option<&str> {
     match request {
-        Request::Answer { item, .. } => Some(item),
+        Request::Answer { item, .. } | Request::WindowAnswer { item, .. } => Some(item),
         Request::Forwarded { request, .. } => answer_item(request),
         _ => None,
     }

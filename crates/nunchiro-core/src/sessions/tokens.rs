@@ -42,6 +42,7 @@ fn never(request: &Request) -> bool {
     matches!(
         request,
         Request::Answer { .. }
+            | Request::WindowAnswer { .. }
             | Request::SendKeys { .. }
             | Request::AgentKeys { .. }
             | Request::SteerNow { .. }

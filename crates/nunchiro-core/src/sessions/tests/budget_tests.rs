@@ -105,8 +105,65 @@ fn upgrade_retires_pending_budget_cards_and_cap_stop_without_auto_resume() {
     )
     .unwrap();
 
-    // Seed a legacy closed/stopped session in sessions.json (must NOT auto-resume on open).
-    let initial = Sessions::open(&home).unwrap();
+    // Seed an actual closed/resumable session in sessions.json (must NOT auto-resume on open).
+    let closed_id = "closed-q6-session".to_string();
+    let closed_session: Session = serde_json::from_value(json!({
+        "id": closed_id,
+        "kind": "claude",
+        "project": project,
+        "cwd": project,
+        "label": "stopped-before-upgrade",
+        "state": "resumable",
+        "agent_session_id": "closed-resume-id",
+        "agent_version": null,
+        "untested": false,
+        "pid": null,
+    }))
+    .unwrap();
+    store::save(&home, vec![closed_session], BTreeMap::new()).unwrap();
+
+    // Seed a past-due schedule in schedules.json (> LATE_MS past due; must NOT re-run on open/tick).
+    let mut schedules = crate::schedule::Schedules::load(&home);
+    let sched = schedules
+        .add(
+            crate::schedule::Run {
+                kind: AgentKind::Claude,
+                project: project.clone(),
+                label: "missed-before-upgrade".into(),
+                task: Some("summarize".into()),
+                model: None,
+                effort: None,
+                teammate: None,
+                level: None,
+            },
+            "09:00".into(),
+            true,
+            None,
+            &std::collections::BTreeSet::from([project.to_string_lossy().to_string()]),
+            queue::now_ms(),
+            &|_| 0,
+        )
+        .unwrap();
+    drop(schedules);
+    let sched_path = home.join("schedules.json");
+    let mut sdisk: serde_json::Value =
+        serde_json::from_slice(&fs::read(&sched_path).unwrap()).unwrap();
+    let past_ms = queue::now_ms().saturating_sub(3 * 3_600_000);
+    let arr = sdisk
+        .get_mut("schedules")
+        .and_then(|v| v.as_array_mut())
+        .expect("schedules array in schedules.json");
+    let mut updated = false;
+    for entry in arr {
+        if entry["id"].as_str() == Some(sched.id.as_str()) {
+            entry["next_ms"] = json!(past_ms);
+            updated = true;
+        }
+    }
+    assert!(updated, "seeded schedule entry must be found");
+    fs::write(&sched_path, serde_json::to_vec_pretty(&sdisk).unwrap()).unwrap();
+
+    let mut initial = Sessions::open(&home).unwrap();
     let retired = initial.queue.owner_items();
     assert_eq!(
         retired.len(),
@@ -143,17 +200,67 @@ fn upgrade_retires_pending_budget_cards_and_cap_stop_without_auto_resume() {
     );
     assert!(goal::seat_gate(&tp, queue::now_ms()).is_err());
 
-    // Stored files were cleaned: reopening does not re-emit the retired card digest line.
-    assert!(initial.entries.is_empty(), "no sessions auto-started");
+    // Seeded closed session stays closed (never auto-resumed) and past-due schedule is skipped, never re-run.
+    let closed_entry = initial
+        .entries
+        .get(&closed_id)
+        .expect("seeded closed session loaded");
+    assert!(
+        closed_entry.pty.is_none(),
+        "closed session must not auto-resume"
+    );
+    assert_eq!(closed_entry.meta.state, SessionState::Resumable);
+    assert_eq!(initial.entries.len(), 1, "no new sessions auto-started");
+    let due_runs = initial.schedules.take_due(queue::now_ms(), &|_| 0);
+    assert!(
+        due_runs.is_empty(),
+        "missed past-due schedule must be skipped, not re-run: {due_runs:?}"
+    );
+    let after_sched = initial.schedules.list().unwrap();
+    assert_eq!(
+        after_sched[0].last.as_ref().and_then(|l| l.result),
+        Some(crate::schedule::Outcome::Skipped),
+        "missed schedule recorded as Skipped"
+    );
+
+    // NT-08: retired_budget count persists across core restarts until the Digest watermark passes it.
+    let retired_at = initial
+        .queue
+        .retired_budget()
+        .expect("retired_budget recorded")
+        .0;
     drop(initial);
     let reopened = Sessions::open(&home).unwrap();
     let digest2 = crate::digest::build(&[], reopened.digest_inputs(), 0);
+    let budget_lines2: Vec<_> = digest2
+        .lines
+        .iter()
+        .filter(|l| l.text.contains("budget cap card"))
+        .collect();
+    assert_eq!(
+        budget_lines2.len(),
+        1,
+        "retired card line must survive restart before Digest is shown: {budget_lines2:?}"
+    );
+
+    // Once the user's Digest watermark advances past `retired_at`, `task daily` clears the notice from disk.
+    let daily_req: Request = serde_json::from_value(json!({
+        "op": "task",
+        "operation": "daily",
+        "text": (retired_at + 1).to_string(),
+    }))
+    .unwrap();
+    let reg = std::sync::Mutex::new(reopened);
+    crate::ledger::dispatch(&reg, None, daily_req).unwrap();
+    drop(reg);
+    let reopened2 = Sessions::open(&home).unwrap();
+    let digest3 = crate::digest::build(&[], reopened2.digest_inputs(), 0);
     assert!(
-        digest2
+        digest3
             .lines
             .iter()
             .all(|l| !l.text.contains("budget cap card")),
-        "retired card line emitted once on upgrade, not on subsequent opens"
+        "retired card line cleared after Digest watermark passes it"
     );
 
     fs::remove_dir_all(home).unwrap();

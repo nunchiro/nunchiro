@@ -67,6 +67,9 @@ fn daily(
         sessions.digest_set(operation, text)?;
     }
     let since = text.trim().parse::<u64>().unwrap_or(0);
+    if operation == "daily" && since > 0 {
+        let _ = sessions.queue.clear_retired_budget_before(since);
+    }
     let inputs = sessions.digest_inputs();
     let tasks = Ledger::open(sessions.home()).list()?;
     Ok(crate::api::Reply::Daily {

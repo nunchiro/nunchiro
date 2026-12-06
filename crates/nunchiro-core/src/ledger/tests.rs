@@ -1406,6 +1406,63 @@ fn a_configured_default_branch_exempts_no_branch() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// NT-06: case-only aliases of a default branch (`Develop` when `develop` is named, `Main`/`Master`, or a
+/// case-variant of `origin/HEAD` / `init.defaultBranch`) must still count as the default branch on macOS.
+#[test]
+fn case_only_default_branch_aliases_count_as_default() {
+    let (home, repo) = two_branches("default-case");
+    // Rename `trunk` -> `develop` and check out a case-only alias `Develop` (symbolic HEAD pointing to
+    // refs/heads/Develop, which on case-insensitive APFS aliases refs/heads/develop).
+    git(&repo, &["branch", "-q", "-m", "trunk", "develop"]);
+    git(&repo, &["symbolic-ref", "HEAD", "refs/heads/Develop"]);
+    assert_eq!(
+        ops::checkout_branch(&repo, Some("develop")),
+        on_default("Develop"),
+        "case-only alias of named default branch must stay default"
+    );
+    // `Main` / `Master` case variants always count as default_by_name.
+    git(&repo, &["checkout", "-q", "lead-work"]);
+    git(&repo, &["symbolic-ref", "HEAD", "refs/heads/Main"]);
+    assert_eq!(
+        ops::checkout_branch(&repo, Some("develop")),
+        on_default("Main"),
+        "Main must match default_by_name case-insensitively"
+    );
+    git(&repo, &["symbolic-ref", "HEAD", "refs/heads/Master"]);
+    assert_eq!(
+        ops::checkout_branch(&repo, Some("develop")),
+        on_default("Master"),
+        "Master must match default_by_name case-insensitively"
+    );
+    // `origin/HEAD` and `init.defaultBranch` case variants also stay default.
+    git(&repo, &["checkout", "-q", "lead-work"]);
+    git(&repo, &["config", "init.defaultBranch", "Lead-Work"]);
+    assert_eq!(
+        ops::checkout_branch(&repo, Some("develop")),
+        on_default("lead-work"),
+        "init.defaultBranch must match case-insensitively"
+    );
+    git(&repo, &["config", "--unset", "init.defaultBranch"]);
+    git(
+        &repo,
+        &["update-ref", "refs/remotes/origin/Lead-Work", "HEAD"],
+    );
+    git(
+        &repo,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/Lead-Work",
+        ],
+    );
+    assert_eq!(
+        ops::checkout_branch(&repo, Some("develop")),
+        on_default("lead-work"),
+        "origin/HEAD must match case-insensitively"
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
 /// The user's merge rules: reviewed task work merges into the coordinator's working branch with no card unless "Task
 /// work: ask me" is on (off by default); into the default branch only after the user's card unless "Into main: ask me"
 /// is off (on by default), and then a repository with a remote goes through a pull request, never a direct push.

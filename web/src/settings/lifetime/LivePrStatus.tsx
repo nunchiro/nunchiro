@@ -9,7 +9,7 @@ import { windowFocused } from '../../chrome/idlePark';
 type T = (key: Key, args?: Record<string, string | number>) => string;
 
 /** Ticket 475: what the Connected services probe says about gh, and its fixes (the page's own buttons do the same). */
-export type GhWhy = { state: 'missing' | 'signed_out'; install: () => void; signIn: () => void };
+export type GhWhy = { state: 'missing' | 'signed_out'; install: () => void; signIn?: () => void };
 
 export function LivePrStatusView({ t, pr, gh, disabled, onChange }: { t: T; pr: PrLive; gh?: GhWhy | null; disabled?: boolean; onChange: (on: boolean) => void }) {
   // Ticket 250 r3: the final draft's row; the hint (gh missing, signed out) sits under the description.
@@ -19,7 +19,7 @@ export function LivePrStatusView({ t, pr, gh, disabled, onChange }: { t: T; pr: 
     gh?.state === 'missing' ? (
       <Why id="why-live-pr" reason={t('settingsWhy.ghMissing')} fix={<WhyFix label={t('git.install')} run={gh.install} />} />
     ) : gh?.state === 'signed_out' ? (
-      <Why id="why-live-pr" reason={t('settingsWhy.ghOut')} fix={<WhyFix label={t('git.signIn')} run={gh.signIn} />} />
+      <Why id="why-live-pr" reason={t('settingsWhy.ghOut')} fix={gh.signIn ? <WhyFix label={t('git.signIn')} run={gh.signIn} /> : undefined} />
     ) : null;
   return (
     <Row

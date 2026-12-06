@@ -21,12 +21,17 @@ import { installUrl, Providers, useProviders, type Verb } from './Providers';
 type Reply = { settings: { auto_clean_worktrees?: boolean; worktrees_dir?: string | null } };
 
 export function GitPage({ core, t, bindings }: { core: CoreClient; t: T; bindings: Bindings }) {
+  const { isRemote } = useScope();
   const key = merge(bindings)['worktree.create']?.[0];
   const { rows, error, setError, scanning, scan } = useProviders(core);
-  const [ask, setAsk] = useState<Verb | null>(null); // a sign-in or sign-out press waits for its yes (Providers)
+  const [ask, setAskRaw] = useState<Verb | null>(null); // a sign-in or sign-out press waits for its yes (Providers)
+  const setAsk = (v: Verb | null) => {
+    if (isRemote) return;
+    setAskRaw(v);
+  };
   // Ticket 475: Live PR status reads PRs through gh, so the Connected services probe is its reason and fix.
   const gh = rows?.find((r) => r.id === 'github');
-  const ghWhy = gh && gh.state !== 'signed_in' ? { state: gh.state, install: () => void openExternal(installUrl('github')!), signIn: () => setAsk({ login: 'github' }) } : null;
+  const ghWhy = gh && gh.state !== 'signed_in' ? { state: gh.state, install: () => void openExternal(installUrl('github')!), signIn: isRemote ? undefined : () => setAsk({ login: 'github' }) } : null;
   return (
     <>
       <PageActions>

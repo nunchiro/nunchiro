@@ -66,16 +66,17 @@ const message = (e: unknown) => rawError(e);
 const kept = new Map<string, { texts: Record<string, string>; drafts: Record<string, string> }>();
 
 /** The files of item `id` beside the text of the chosen one. Edits are kept per file until saved or reverted. */
-export function ItemFiles({ core, t, id, name, onSaved, hooks }: { core: CoreClient; t: T; id: string; name: string; onSaved: () => void; hooks?: HookLine[] }) {
+export function ItemFiles({ core, t, id, name, onSaved, hooks, readOnly }: { core: CoreClient; t: T; id: string; name: string; onSaved: () => void; hooks?: HookLine[]; readOnly?: boolean }) {
   const [list, setList] = useState<Files | null>(null);
   const [path, setPath] = useState('');
-  const [texts, setTexts] = useState<Record<string, string>>(() => kept.get(id)?.texts ?? {}); // as stored
-  const [drafts, setDrafts] = useState<Record<string, string>>(() => kept.get(id)?.drafts ?? {}); // edited, not saved yet
+  const [texts, setTexts] = useState<Record<string, string>>(() => (readOnly ? {} : kept.get(id)?.texts ?? {})); // as stored
+  const [drafts, setDrafts] = useState<Record<string, string>>(() => (readOnly ? {} : kept.get(id)?.drafts ?? {})); // edited, not saved yet
   useEffect(() => {
+    if (readOnly) return;
     const open = Object.keys(drafts);
     if (open.length) kept.set(id, { drafts, texts: Object.fromEntries(open.map((p) => [p, texts[p]])) });
     else kept.delete(id);
-  }, [id, drafts, texts]);
+  }, [id, drafts, texts, readOnly]);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -108,6 +109,7 @@ export function ItemFiles({ core, t, id, name, onSaved, hooks }: { core: CoreCli
     };
   }, [core, id, path, texts]);
 
+  const editable = !!list?.editable && !readOnly;
   const dirty = path in drafts;
   const choose = (p: string) => {
     setPath(p);
@@ -115,12 +117,13 @@ export function ItemFiles({ core, t, id, name, onSaved, hooks }: { core: CoreCli
     setNote('');
   };
   const edit = (text: string) => {
+    if (!editable) return;
     setNote('');
     setDrafts(({ [path]: _old, ...rest }) => (text === texts[path] ? rest : { ...rest, [path]: text }));
   };
   const revert = () => setDrafts(({ [path]: _old, ...rest }) => rest);
   const save = async () => {
-    if (!dirty || saving) return;
+    if (!editable || !dirty || saving) return;
     const [at, text, base] = [path, drafts[path], texts[path]];
     setSaving(true);
     setError('');
@@ -175,19 +178,19 @@ export function ItemFiles({ core, t, id, name, onSaved, hooks }: { core: CoreCli
             <textarea {...PLAIN}
               className="mono"
               aria-label={path}
-              readOnly={!list.editable || !(path in texts)} // a file not read (too large, not text) is never typed over
+              readOnly={!editable || !(path in texts)} // a file not read (too large, not text) is never typed over
               spellCheck={false}
               value={drafts[path] ?? texts[path] ?? ''}
               onChange={(e) => edit(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 's' && (e.metaKey || e.ctrlKey)) {
+                if (editable && e.key === 's' && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
                   void save();
                 }
               }}
             />
             <div className="extv-foot">
-              {list.editable ? (
+              {editable ? (
                 <>
                   <button type="button" className="btn p" disabled={!dirty || saving} aria-busy={saving || undefined} data-idle={!dirty || undefined} onClick={() => void save()}>
                     {t('extView.save')}
@@ -197,7 +200,7 @@ export function ItemFiles({ core, t, id, name, onSaved, hooks }: { core: CoreCli
                   </button>
                 </>
               ) : (
-                <span>{t('extView.readOnly')}</span>
+                <span>{t(list.editable ? 'settings.scope.readOnlyShort' : 'extView.readOnly')}</span>
               )}
               <span role="status">{note}</span>
             </div>

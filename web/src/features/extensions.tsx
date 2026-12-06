@@ -326,7 +326,7 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
   const [only, setOnly] = useState(''); // the project folder a new server is for; '' is every project
   // A project by its folder name; by its path when two projects share that name.
   const projectName = (p: string) => (projects.filter((q) => baseName(q) === baseName(p)).length === 1 ? baseName(p) : tilde(p));
-  const { list: widgets } = useWidgetList(core);
+  const { list: widgets } = useWidgetList(isRemote ? null : core);
   // Ticket 452: the item whose files are shown (one at a time), and whether the New skill form is open.
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState<'skill' | 'hook' | false>(false);
@@ -360,12 +360,13 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
     if (enabled.includes(id) && !(await setEnabled(enabled.filter((x) => x !== id)))) return;
     if (await act({ op: 'extensions_item_remove', id })) (setRemoving(null), open === id && setOpen(null));
   };
+  const canEdit = (i: ExtItem) => i.source === 'custom' && !isRemote;
   const viewButton = (i: ExtItem, name: string) => (
-    <button type="button" className="btn" aria-expanded={open === i.id} aria-label={t(i.source === 'custom' ? 'extView.editOf' : 'extView.viewOf', { name })} onClick={() => setOpen(open === i.id ? null : i.id)}>
-      {t(open === i.id ? 'extView.close' : i.source === 'custom' ? 'extView.edit' : 'extView.view')}
+    <button type="button" className="btn" aria-expanded={open === i.id} aria-label={t(canEdit(i) ? 'extView.editOf' : 'extView.viewOf', { name })} onClick={() => setOpen(open === i.id ? null : i.id)}>
+      {t(open === i.id ? 'extView.close' : canEdit(i) ? 'extView.edit' : 'extView.view')}
     </button>
   );
-  const files = (i: ExtItem, name: string) => open === i.id && <ItemFiles core={core} t={t} id={i.id} name={name} onSaved={reload} hooks={i.hook_lines} />;
+  const files = (i: ExtItem, name: string) => open === i.id && <ItemFiles core={core} t={t} id={i.id} name={name} onSaved={reload} hooks={i.hook_lines} readOnly={isRemote} />;
   const itemRow = (i: ExtItem) => (
     <Fragment key={i.id}>
       <Row
@@ -407,6 +408,7 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
   );
   const shipped = (list?.items ?? []).find((i) => i.source === 'default');
   const showFolder = () => {
+    if (isRemote) return;
     const dir = list?.dir;
     if (dir) void reveal(dir.slice(0, dir.lastIndexOf('/')), baseName(dir)).catch((e) => setError(message(e)));
   };
@@ -526,11 +528,11 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
         <h2 id="h-ext-skills">{t('settings.extensions.skills')}</h2>
         {/* Look 1117 v15 Q6-11: the kit's section Add (Sec `action`, as Team and Notes); the empty card no longer repeats them. */}
         <div className="sec-act">
-          <button type="button" className="btn withicon" aria-expanded={adding === 'skill'} onClick={() => setAdding('skill')}>
+          <button type="button" className="btn withicon" disabled={isRemote} aria-expanded={adding === 'skill'} onClick={() => !isRemote && setAdding('skill')}>
             <Icon name="plus" size={14} />
             {t('extView.newSkill')}
           </button>
-          <button type="button" className="btn withicon" aria-expanded={adding === 'hook'} onClick={() => setAdding('hook')}>
+          <button type="button" className="btn withicon" disabled={isRemote} aria-expanded={adding === 'hook'} onClick={() => !isRemote && setAdding('hook')}>
             <Icon name="plus" size={14} />
             {t('extView.newHook')}
           </button>
@@ -573,7 +575,7 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
                 </code>
               }
               control={
-                <button type="button" className="btn" aria-label={t('extView.showFolder')} onClick={showFolder}>
+                <button type="button" className="btn" disabled={isRemote} aria-label={t('extView.showFolder')} onClick={showFolder}>
                   {t('extView.show')}
                 </button>
               }

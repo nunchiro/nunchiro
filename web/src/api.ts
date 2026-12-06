@@ -509,12 +509,18 @@ export type MemoryWait = { entries: MemoryWaitEntry[]; notes: MemoryWaitNote[] }
 export class CoreClient {
   private requestOverride?: (request: { op: string; [k: string]: unknown }, signal?: AbortSignal) => Promise<unknown>;
   private scopedOnly = false;
+  /** SET-2: remote machine alias when constructed via `createMachineCore`; undefined for This Mac. */
+  scopeMachine?: string;
 
   /** SET-2: construct a request-only client with an isolated `listing` cache that blocks direct socket methods. */
-  static forRequests(send: (request: { op: string; [k: string]: unknown }, signal?: AbortSignal) => Promise<unknown>): CoreClient {
+  static forRequests(
+    send: (request: { op: string; [k: string]: unknown }, signal?: AbortSignal) => Promise<unknown>,
+    scopeMachine?: string,
+  ): CoreClient {
     const client = new CoreClient({ port: 0, token: '' });
     client.requestOverride = send;
     client.scopedOnly = true;
+    client.scopeMachine = scopeMachine;
     return client;
   }
   /** V2-8c: the window's own client (set by App.tsx), for views it does not pass one to: the PR chip. */

@@ -129,5 +129,5 @@ export function createMachineCore(
     } finally {
       if (!mutating) endRead();
     }
-  });
+  }, machine);
 }

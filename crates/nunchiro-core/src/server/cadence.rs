@@ -45,19 +45,34 @@ impl FastWindow {
     }
 }
 
-/// L6-3: read-only polls (`List`, `Snapshot`, `QueueConnect`) do not hold `FastWindow` at `ACTIVE`,
-/// so remote SSH `relay --stream` (`Request::List` at 5 Hz) never pins an idle core at `TICK`.
+/// L6-3 & NT-07: pure read-only polls and `Remote` relays do not hold the local `FastWindow` at `ACTIVE`,
+/// so remote SSH `relay --stream` (`Request::List` at 5 Hz) and CLI read polls never pin an idle core at `TICK`.
 pub(crate) fn holds_active(req: &crate::api::Request) -> bool {
+    use crate::api::Request;
     !matches!(
         req,
-        crate::api::Request::List
-            | crate::api::Request::Snapshot
-            | crate::api::Request::QueueConnect
+        Request::List
+            | Request::Snapshot
+            | Request::QueueConnect
+            | Request::AgentRead { .. }
+            | Request::AgentGet { .. }
+            | Request::AgentList { .. }
+            | Request::Read { .. }
+            | Request::Events { .. }
+            | Request::MachineList
+            | Request::MachineStatus { .. }
+            | Request::MachineDetails { .. }
+            | Request::WindowAuth
+            | Request::TokenList
+            | Request::ChatPage { .. }
+            | Request::MemoryWaitList
+            | Request::Remote { .. }
     )
 }
 
 /// Holds `FastWindow` at `ACTIVE` when `req` is mutating, waking the core loop only on idle-to-active transitions.
 /// Returns `true` when it rang `wake_windows()`.
+#[cfg(test)]
 pub(crate) fn note_request(
     fast: Option<&std::sync::Mutex<FastWindow>>,
     req: &crate::api::Request,
@@ -76,6 +91,29 @@ pub(crate) fn note_request(
         }
     }
     false
+}
+
+/// NT-07: post-request revision wake. Runs AFTER a request commits under `Sessions`:
+/// - holds `FastWindow` at `ACTIVE` when `holds` is true, and
+/// - rings `wake_windows()` when state changed (`changed`) or `FastWindow` transitioned from idle to active.
+pub(crate) fn note_post_request(
+    fast: Option<&std::sync::Mutex<FastWindow>>,
+    holds: bool,
+    changed: bool,
+) -> bool {
+    let mut wake = changed;
+    if holds && let Some(fast) = fast {
+        let now = Instant::now();
+        let mut f = fast.lock().unwrap_or_else(|e| e.into_inner());
+        let was_idle = f.until() <= now;
+        f.hold(now, ACTIVE);
+        drop(f);
+        wake |= was_idle;
+    }
+    if wake {
+        crate::pty::wake_windows();
+    }
+    wake
 }
 
 #[cfg(test)]

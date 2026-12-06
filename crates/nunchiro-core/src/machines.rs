@@ -26,7 +26,7 @@ use std::{
     process::Stdio,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime},
 };
@@ -143,6 +143,8 @@ pub(crate) struct State {
     pub starting: BTreeMap<String, usize>,
     pub unseen_starts: BTreeMap<String, BTreeMap<String, Session>>,
     pub retry: BTreeMap<String, Arc<AtomicBool>>,
+    pub pinned: BTreeMap<String, Arc<AtomicBool>>,
+    pub last_used: BTreeMap<String, Arc<AtomicU64>>,
     pub channels: BTreeMap<String, Channel>,
     // V2-12m-a: answers sent per alias, until a push no longer holds them (r3: or a second push still does).
     pub answered: BTreeMap<String, BTreeMap<String, channel::Mark>>,
@@ -375,6 +377,30 @@ pub(crate) fn dispatch(
         request,
         stopping,
         false,
+        None,
+    )
+}
+/// Owner `--machine` / remote dispatch: lazily warms an idle-reaped ControlMaster so repeated CLI calls ride one
+/// multiplexed SSH channel instead of paying a cold handshake per RPC. Never reachable by session tokens.
+pub(crate) fn dispatch_owner(
+    registry: &Arc<Mutex<Sessions>>,
+    home: &Path,
+    token: &str,
+    alias: String,
+    request: Request,
+    stopping: &Arc<AtomicBool>,
+) -> Response {
+    let _ = token;
+    dispatch_resolved(
+        registry,
+        home,
+        None,
+        None,
+        alias,
+        request,
+        stopping,
+        false,
+        Some((registry, stopping)),
     )
 }
 /// DF-02: forwards an owner-window `Request::WindowAnswer` to a remote machine. Reachable only from the owner
@@ -389,7 +415,9 @@ pub(crate) fn dispatch_window_answer(
     if !matches!(request, Request::WindowAnswer { .. }) {
         return Err("remote transport operation not permitted".into());
     }
-    dispatch_resolved(registry, home, None, None, alias, request, stopping, true)
+    dispatch_resolved(
+        registry, home, None, None, alias, request, stopping, true, None,
+    )
 }
 #[allow(clippy::too_many_arguments)]
 fn dispatch_resolved(
@@ -401,6 +429,7 @@ fn dispatch_resolved(
     request: Request,
     stopping: &AtomicBool,
     allow_window_answer: bool,
+    channel_ctx: Option<(&Arc<Mutex<Sessions>>, &Arc<AtomicBool>)>,
 ) -> Response {
     valid_alias(&alias)?;
     if matches!(
@@ -463,6 +492,11 @@ fn dispatch_resolved(
         }
         if matches!(request, Request::Start { .. } | Request::StartAnyway { .. }) {
             *sessions.remote.starting.entry(alias.clone()).or_default() += 1;
+        }
+        if caller.is_none()
+            && let Some((arc_reg, arc_stop)) = channel_ctx
+        {
+            channel::ensure_for_dispatch(&mut sessions, arc_reg, home, &alias, arc_stop);
         }
         (caller, delegated, master, taken)
     };
@@ -550,7 +584,8 @@ fn finish_dispatch(
         .lock()
         .map_err(|_| "session registry unavailable")?;
     label(&mut reply, alias);
-    if matches!(reply, Reply::Started { .. }) || matches!(request, Request::Close { .. }) {
+    let wake = matches!(reply, Reply::Started { .. }) || matches!(request, Request::Close { .. });
+    if wake {
         sessions.changed(); // the window's machine rows, before the machine's next push
     }
     if let Reply::Started { session } = &reply {
@@ -588,6 +623,10 @@ fn finish_dispatch(
         if let Reply::Started { session } = &reply {
             sessions.remote_child(alias, caller, session);
         }
+    }
+    drop(sessions);
+    if wake {
+        crate::pty::wake_windows();
     }
     Ok(reply)
 }

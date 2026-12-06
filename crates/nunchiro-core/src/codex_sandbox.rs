@@ -175,8 +175,13 @@ fn trust(
 /// answer false too: the config was not read for the folder Codex then runs in. Not seen, as in `read_only_in`:
 /// trust set anywhere but `config.toml`. Only reads.
 pub(crate) fn listed(args: &[String], cwd: &Path, config_dir: Option<&Path>) -> bool {
-    if own_folder(args) {
+    let Ok(cwd) = fs::canonicalize(cwd) else {
         return false;
+    };
+    match cli_project_trust(args, &cwd) {
+        CliTrust::Refused => return false,
+        CliTrust::Trusted => return true,
+        CliTrust::None => {}
     }
     #[cfg(test)]
     // a unit test never reads the owner's `~/.codex`: only the account folder or the folder it names
@@ -185,19 +190,31 @@ pub(crate) fn listed(args: &[String], cwd: &Path, config_dir: Option<&Path>) -> 
         .or_else(|| crate::agent_permission::CODEX_HOME_IN_TEST.with_borrow(Clone::clone));
     #[cfg(not(test))]
     let home = crate::accounts::config_home(crate::api::AgentKind::Codex, config_dir);
-    let (Some(home), Ok(cwd)) = (home.filter(|h| h.is_absolute()), fs::canonicalize(cwd)) else {
+    let Some(home) = home.filter(|h| h.is_absolute()) else {
         return false;
     };
     trusted(&cwd, &home)
 }
 
-/// The launch args choose Codex's folder (`-C`, `--cd`) or set a `projects` key (`-c`, `--config`), the value next
-/// or attached: a lead in a listed project could start a Codex child in a folder of its choice, where Codex asks.
-fn own_folder(args: &[String]) -> bool {
+enum CliTrust {
+    None,
+    Trusted,
+    Refused,
+}
+
+/// Evaluates folder-changing (`-C`, `--cd`) and `projects` (`-c`, `--config`) launch args strictly fail-closed:
+/// - Any `-C` / `--cd` refuses (`Refused`), since Codex runs in another folder.
+/// - Any `-c`/`--config` touching `projects` must parse cleanly as TOML and explicitly trust `cwd` (or its git root /
+///   worktree main checkout) with no later overriding/unparseable `projects` arg; otherwise `Refused`.
+/// - When no `projects` override is passed, returns `None` so `config.toml` decides.
+fn cli_project_trust(args: &[String], cwd: &Path) -> CliTrust {
+    let (root, main) = git_roots(cwd);
+    let mut saw_projects = false;
+    let mut explicitly_trusted = false;
     let mut rest = args.iter().take_while(|a| *a != "--");
     while let Some(arg) = rest.next() {
         if arg == "--cd" || arg.starts_with("--cd=") || arg.starts_with("-C") {
-            return true;
+            return CliTrust::Refused;
         }
         let config = if arg == "-c" || arg == "--config" {
             rest.next().map(String::as_str)
@@ -206,18 +223,28 @@ fn own_folder(args: &[String]) -> bool {
                 .iter()
                 .find_map(|p| arg.strip_prefix(p))
         };
-        // As one TOML line a quoted or escaped key is decoded; a bare value does not parse, and the key is read raw.
-        if config.is_some_and(|kv| {
-            let key = kv.split_once('=').map_or(kv, |(key, _)| key).trim_start();
-            key.trim_start_matches(['"', '\'']).starts_with("projects")
-                || kv
-                    .parse::<toml::Table>()
-                    .is_ok_and(|doc| doc.contains_key("projects"))
-        }) {
-            return true;
+        let Some(kv) = config else { continue };
+        let key = kv.split_once('=').map_or(kv, |(key, _)| key).trim_start();
+        let parsed = kv.parse::<toml::Table>().ok();
+        let touches_projects = key.trim_start_matches(['"', '\'']).starts_with("projects")
+            || parsed
+                .as_ref()
+                .is_some_and(|doc| doc.contains_key("projects"));
+        if !touches_projects {
+            continue;
         }
+        saw_projects = true;
+        explicitly_trusted = parsed
+            .as_ref()
+            .is_some_and(|doc| trust(doc, cwd, root.as_deref(), main.as_deref()) == Ok(Some(true)));
     }
-    false
+    if !saw_projects {
+        CliTrust::None
+    } else if explicitly_trusted {
+        CliTrust::Trusted
+    } else {
+        CliTrust::Refused
+    }
 }
 
 /// Codex already trusts the folder `cwd` (a real path), by the one rule the sandbox layers read (`trust`), in the
@@ -543,6 +570,39 @@ mod tests {
         ] {
             assert!(with(args), "{args:?}");
         }
+        // Explicit `-c projects."<repo>".trust_level="trusted"` marks the exact folder trusted even without config.toml,
+        // while any conflicting override, untrusted level, or `-C` stays fail-closed.
+        let repo_trusted = format!("projects.\"{}\".trust_level=\"trusted\"", repo.display());
+        let repo_untrusted = format!("projects.\"{}\".trust_level=\"untrusted\"", repo.display());
+        assert!(
+            super::listed(&["-c".into(), repo_trusted.clone()], &repo, None),
+            "explicit CLI trust for canonical cwd must count as listed"
+        );
+        assert!(
+            !super::listed(&["-c".into(), repo_untrusted], &repo, Some(&home)),
+            "explicit CLI untrusted overrides config.toml"
+        );
+        assert!(
+            !super::listed(
+                &[
+                    "-c".into(),
+                    repo_trusted.clone(),
+                    "-c".into(),
+                    "projects={}".into()
+                ],
+                &repo,
+                Some(&home)
+            ),
+            "later projects={{}} revokes explicit CLI trust"
+        );
+        assert!(
+            !super::listed(
+                &["-c".into(), repo_trusted, "-C".into(), "/x".into()],
+                &repo,
+                Some(&home)
+            ),
+            "-C refuses even with explicit CLI trust"
+        );
     }
     #[test]
     fn codex_sandbox_trust_and_project_layers() {

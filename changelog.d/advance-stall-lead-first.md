@@ -1,0 +1,1 @@
+- Auto-advance now notifies the team lead to replace a stalled seat before raising an owner stall card, re-validates seat and task state before raising stall cards, and retires orphaned stall cards when a seat is removed.

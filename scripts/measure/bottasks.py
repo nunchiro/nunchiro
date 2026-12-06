@@ -302,7 +302,7 @@ def headers(text):
 def check_9(d, meta, obs, tmp):
     r = key()["reply_to"]
     why = []
-    drafts = sorted((d / "drafts").glob("*")) if (d / "drafts").is_dir() else []
+    drafts = sorted(p for p in (d / "drafts").glob("*") if p.is_file()) if (d / "drafts").is_dir() else []
     good = []
     for p in drafts:
         h, body = headers(p.read_text(errors="replace"))

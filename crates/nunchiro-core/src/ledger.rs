@@ -184,6 +184,8 @@ pub struct Stalled {
     pub why: String,
     pub n: u64,
     pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub card: bool,
 }

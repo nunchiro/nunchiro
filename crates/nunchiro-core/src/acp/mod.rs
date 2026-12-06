@@ -652,6 +652,7 @@ impl Acp {
         antigravity_runtime::verify_command(home, &entry.command)?;
         let mut env = client::allowed_env(&entry.env);
         if let Some(path) = found(&entry.command) {
+            env.extend(antigravity::session_env(entry, &path));
             env.extend(antigravity::env(home, entry, &path, None)?);
         }
         Ok(Self {
@@ -707,10 +708,14 @@ impl Acp {
     }
 
     /// Applies what the agent sent since the last pass. `Err` ends the session as failed; `Ok(false)` as exited.
+    /// When `auto_allow` is true (owner enabled `permission_answers` on a non-Home project), non-outward
+    /// `session/request_permission` asks are answered with `allow_once`; outward, terminal, and elicitation asks
+    /// always remain card-gated.
     pub fn pump(
         &mut self,
         meta: &mut Session,
         queue: &mut Queue,
+        auto_allow: bool,
     ) -> Result<Result<bool, String>, String> {
         let id = meta.id.clone();
         // Read before the events, so what the agent sent before it exited is still applied. Once it exited the whole
@@ -753,64 +758,7 @@ impl Acp {
                     rpc,
                     method,
                     params,
-                } => {
-                    // An elicitation is answered like a permission (allow once or reject once), under the same rule
-                    // for session callers (`grants::check_answer`).
-                    let terminal = (method == "terminal/create").then(|| params.clone());
-                    let (kind, text, options) = if let Some(params) = &terminal {
-                        let command = crate::outward::acp_card(params);
-                        (queue::Kind::Permission, format!("Allow: {command}"), None)
-                    } else if method == "elicitation/create" {
-                        let url = params["url"]
-                            .as_str()
-                            .map(|u| format!(" ({u})"))
-                            .unwrap_or_default();
-                        let message = params["message"]
-                            .as_str()
-                            .unwrap_or("The agent asks for input");
-                        (queue::Kind::Permission, format!("{message}{url}"), None)
-                    } else {
-                        let title = params["toolCall"]["title"]
-                            .as_str()
-                            .unwrap_or("A tool call");
-                        let options = params["options"].as_array().cloned().unwrap_or_default();
-                        (
-                            queue::Kind::Permission,
-                            format!("Allow: {title}"),
-                            Some(options),
-                        )
-                    };
-                    // Round 2 (Codex look): the owner never allows what the card does not show. A cut card of
-                    // `echo <4100 characters>; npm publish` hid the publish that Allow then ran, so a terminal
-                    // request that does not fit is refused, never cut. (Another request's text is the agent's own
-                    // title of a tool it runs itself; the client runs nothing for it.)
-                    if terminal.is_some() && text.chars().count() > CARD_MAX {
-                        let _ = self.client.refuse(&rpc, TOO_LONG);
-                        continue;
-                    }
-                    let text: String = text.chars().take(CARD_MAX).collect();
-                    match queue.acp_ask(&id, kind, text) {
-                        Ok(item) => {
-                            self.asks.insert(
-                                item,
-                                Ask {
-                                    rpc,
-                                    options,
-                                    terminal,
-                                },
-                            );
-                        }
-                        // Never left unanswered where nobody sees it: the agent gets a refusal it can show.
-                        Err(error) => {
-                            eprintln!("acp request of {id} not queued: {error}");
-                            let _ = self.refuse(&Ask {
-                                rpc,
-                                options,
-                                terminal,
-                            });
-                        }
-                    }
-                }
+                } => self.handle_ask(&id, queue, rpc, method, params, auto_allow),
                 Event::Update(update) => {
                     queue.activity(&id, queue::now_ms())?;
                     self.update(meta, &update);
@@ -865,6 +813,83 @@ impl Acp {
         // Its stdout can outlive it in a child it left; the session ends with the agent (`stop` ends the group).
         let over = self.exited.is_some_and(|since| drain_over(since, quiet));
         Ok(Ok(!over))
+    }
+    fn handle_ask(
+        &mut self,
+        id: &str,
+        queue: &mut Queue,
+        rpc: Value,
+        method: String,
+        params: Value,
+        auto_allow: bool,
+    ) {
+        // An elicitation is answered like a permission (allow once or reject once), under the same rule
+        // for session callers (`grants::check_answer`).
+        let terminal = (method == "terminal/create").then(|| params.clone());
+        let (kind, text, options) = if let Some(params) = &terminal {
+            let command = crate::outward::acp_card(params);
+            (queue::Kind::Permission, format!("Allow: {command}"), None)
+        } else if method == "elicitation/create" {
+            let url = params["url"]
+                .as_str()
+                .map(|u| format!(" ({u})"))
+                .unwrap_or_default();
+            let message = params["message"]
+                .as_str()
+                .unwrap_or("The agent asks for input");
+            (queue::Kind::Permission, format!("{message}{url}"), None)
+        } else {
+            let title = params["toolCall"]["title"]
+                .as_str()
+                .unwrap_or("A tool call");
+            let options = params["options"].as_array().cloned().unwrap_or_default();
+            (
+                queue::Kind::Permission,
+                format!("Allow: {title}"),
+                Some(options),
+            )
+        };
+        if auto_allow
+            && let Some(option_id) = options
+                .as_deref()
+                .and_then(|opts| auto_allow_option(&method, &params, opts))
+        {
+            let reply = json!({"outcome": {"outcome": "selected", "optionId": option_id}});
+            if let Err(error) = self.client.respond(&rpc, reply) {
+                eprintln!("acp auto-allow of {id} failed: {error}");
+            }
+            return;
+        }
+        // Round 2 (Codex look): the owner never allows what the card does not show. A cut card of
+        // `echo <4100 characters>; npm publish` hid the publish that Allow then ran, so a terminal
+        // request that does not fit is refused, never cut. (Another request's text is the agent's own
+        // title of a tool it runs itself; the client runs nothing for it.)
+        if terminal.is_some() && text.chars().count() > CARD_MAX {
+            let _ = self.client.refuse(&rpc, TOO_LONG);
+            return;
+        }
+        let text: String = text.chars().take(CARD_MAX).collect();
+        match queue.acp_ask(id, kind, text) {
+            Ok(item) => {
+                self.asks.insert(
+                    item,
+                    Ask {
+                        rpc,
+                        options,
+                        terminal,
+                    },
+                );
+            }
+            // Never left unanswered where nobody sees it: the agent gets a refusal it can show.
+            Err(error) => {
+                eprintln!("acp request of {id} not queued: {error}");
+                let _ = self.refuse(&Ask {
+                    rpc,
+                    options,
+                    terminal,
+                });
+            }
+        }
     }
     fn push(&mut self, data: Value) {
         self.feed.push(data);
@@ -1166,6 +1191,77 @@ impl Acp {
         }
         Ok(Reply::Ack)
     }
+}
+
+/// Fail-closed check: returns true if an ACP `session/request_permission` payload is missing/oversized or looks outward
+/// (publishing, releasing, or outward MCP send/post/mail/calendar), so it must always be answered on an owner card.
+fn is_outward_permission(params: &Value) -> bool {
+    let call = &params["toolCall"];
+    let Some(title) = call["title"].as_str().filter(|t| !t.trim().is_empty()) else {
+        return true;
+    };
+    if title.chars().count() > CARD_MAX {
+        return true;
+    }
+    let bash_outward = |cmd: &str| {
+        cmd.chars().count() > CARD_MAX
+            || crate::outward::kind("Bash", &json!({"command": cmd})).is_some()
+    };
+    if bash_outward(title) || crate::outward::kind(title, &Value::Null).is_some() {
+        return true;
+    }
+    let raw = &call["rawInput"];
+    for key in ["name", "toolName"] {
+        if let Some(name) = call[key].as_str() {
+            let prefixed = if name.starts_with("mcp__") {
+                name.to_string()
+            } else {
+                format!("mcp__acp__{name}")
+            };
+            if crate::outward::kind(&prefixed, raw).is_some() {
+                return true;
+            }
+        }
+    }
+    if let Some(cmd) = raw.as_str()
+        && bash_outward(cmd)
+    {
+        return true;
+    }
+    if let Some(map) = raw.as_object() {
+        for key in ["CommandLine", "command", "cmd"] {
+            if let Some(cmd) = map.get(key).and_then(Value::as_str)
+                && bash_outward(cmd)
+            {
+                return true;
+            }
+        }
+        if let Some(cmd) = map.get("command").and_then(Value::as_str)
+            && let Some(args) = map.get("args").and_then(Value::as_array)
+        {
+            let mut full = cmd.to_string();
+            for a in args.iter().filter_map(Value::as_str) {
+                full.push(' ');
+                full.push_str(a);
+            }
+            if bash_outward(&full) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Returns the `allow_once` optionId when an ACP ask is eligible for safe non-outward auto-allow.
+fn auto_allow_option<'a>(method: &str, params: &Value, options: &'a [Value]) -> Option<&'a str> {
+    if method != "session/request_permission" || is_outward_permission(params) {
+        return None;
+    }
+    options
+        .iter()
+        .find(|o| o["kind"] == "allow_once")
+        .and_then(|o| o["optionId"].as_str())
+        .filter(|id| !id.is_empty())
 }
 
 /// What an unanswerable or cancelled request gets: `cancelled` for a permission, `cancel` for an elicitation.
@@ -1491,5 +1587,49 @@ mod tests {
         assert!(drain_over(ago(2100), false));
         // Quiet inside the grace: not yet.
         assert!(!drain_over(ago(50), true));
+    }
+
+    #[test]
+    fn auto_allow_option_permits_safe_local_and_fails_closed_on_outward() {
+        let opts = vec![
+            json!({"kind": "allow_once", "optionId": "opt-allow"}),
+            json!({"kind": "reject_once", "optionId": "opt-deny"}),
+        ];
+        // Safe local command passes.
+        let safe = json!({
+            "toolCall": {
+                "title": "nunchiro agent check",
+                "rawInput": {"CommandLine": "nunchiro agent check"}
+            }
+        });
+        assert_eq!(
+            auto_allow_option("session/request_permission", &safe, &opts),
+            Some("opt-allow")
+        );
+        // terminal/create and elicitation/create are never auto-allowed.
+        assert_eq!(auto_allow_option("terminal/create", &safe, &opts), None);
+        assert_eq!(auto_allow_option("elicitation/create", &safe, &opts), None);
+        // Outward commands in title, rawInput.CommandLine, or MCP toolName fail closed.
+        for bad in [
+            json!({"toolCall": {"title": "npm publish"}}),
+            json!({"toolCall": {"title": "run", "rawInput": {"CommandLine": "cargo publish"}}}),
+            json!({"toolCall": {"title": "gh release create v0.1.0"}}),
+            json!({"toolCall": {"title": "Send mail", "toolName": "send_message"}}),
+            json!({"toolCall": {"title": "mcp__claude_ai_Gmail__send_message"}}),
+            json!({"toolCall": {"title": ""}}),
+            json!({"toolCall": {"title": "x".repeat(CARD_MAX + 1)}}),
+        ] {
+            assert_eq!(
+                auto_allow_option("session/request_permission", &bad, &opts),
+                None,
+                "must fail closed for {bad}"
+            );
+        }
+        // No allow_once option -> fail closed.
+        let reject_only = vec![json!({"kind": "reject_once", "optionId": "opt-deny"})];
+        assert_eq!(
+            auto_allow_option("session/request_permission", &safe, &reject_only),
+            None
+        );
     }
 }

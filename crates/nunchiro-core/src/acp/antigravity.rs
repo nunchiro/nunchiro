@@ -206,9 +206,25 @@ pub(super) fn runtime_env(
     Ok(vars)
 }
 
+/// Safe host shell variables an interactive managed Antigravity session needs so `run_command` can start
+/// (`os.UserConfigDir()` requires `HOME`; tools need `PATH`/`TMPDIR`). Confined sign-in and install probes do not call this.
+const SESSION_ENV: &[&str] = &["HOME", "PATH", "TMPDIR", "USER", "SHELL", "LANG"];
+
+/// Safe shell variables for a live managed Antigravity session, skipping any name already passed via `entry.env`.
+pub(super) fn session_env(entry: &Entry, command: &Path) -> Vec<(String, String)> {
+    if entry.name != NAME || !is_runtime(command) {
+        return vec![];
+    }
+    SESSION_ENV
+        .iter()
+        .filter(|name| !entry.env.iter().any(|existing| existing == **name))
+        .filter_map(|name| std::env::var(name).ok().map(|val| ((*name).into(), val)))
+        .collect()
+}
+
 /// The closed list of fixed variables an Antigravity run gets beside the entry's allowed names; none for any other
 /// entry. `helper` is the sign-in run's `BROWSER` helper. The CLI's other runs get nothing new.
-/// HOME, PATH and TMPDIR are not passed: the 1.4.1 arm64 runtime's `initialize` succeeded without them.
+/// Confined install/sign-in runs omit HOME, PATH and TMPDIR; live sessions get them via `session_env`.
 pub(super) fn env(
     home: &Path,
     entry: &Entry,

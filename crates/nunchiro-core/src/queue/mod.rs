@@ -37,6 +37,7 @@ mod hooks;
 pub mod journal;
 mod once;
 mod owner;
+mod retired;
 pub mod risk; // V2-8e
 mod screen;
 mod seen;
@@ -315,11 +316,13 @@ fn same_except_seen(a: &Disk, b: &Disk) -> bool {
         seen: _,
         owner,
         outbox_domains,
+        retired_budget,
     } = a;
     *version == b.version
         && *sessions == b.sessions
         && *owner == b.owner
         && *outbox_domains == b.outbox_domains
+        && *retired_budget == b.retired_budget
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Disk {
@@ -333,6 +336,10 @@ struct Disk {
     /// `outbox::DOMAINS_MAX`); a card to any other domain says "New recipient".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     outbox_domains: Vec<String>,
+    /// Q6 upgrade (NT-08): `(at_ms, count)` of pending budget cap cards retired on load, persisted across restarts
+    /// until the user's Digest watermark advances past `at_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retired_budget: Option<(u64, usize)>,
 }
 /// Ticket 1002 lane 2: an approved Outbox card, in this core's memory only: its exact call (`tool`, `hash`), the
 /// session that staged it (the only one that may spend it), until when, and the recipient domains a spend keeps.
@@ -390,8 +397,6 @@ pub struct Queue {
     outbox_approved: Vec<Approved>,
     /// Round 2: owner items of a kind this core does not know (a newer core's), shown nowhere and written back as read.
     foreign_owner: Vec<Value>,
-    /// Q6 upgrade: pending budget cap cards retired on load (`(at_ms, count)`), reported once in the Digest.
-    retired_budget: Option<(u64, usize)>,
     /// Counts saves: a window loop builds no snapshot while this and the registry's own count stand still.
     revision: std::sync::atomic::AtomicU64,
 }
@@ -547,6 +552,7 @@ impl Queue {
             seen: SeenIds::default(),
             owner: vec![],
             outbox_domains: vec![],
+            retired_budget: None,
         };
         // v1b-40 r2: one handle, never through a link, so the bytes judged and the metadata a set-aside checks are the
         // same file's (O_NONBLOCK: a FIFO in its place cannot hang the start).
@@ -647,9 +653,9 @@ impl Queue {
             outbox_yes: BTreeMap::new(),
             outbox_approved: vec![],
             foreign_owner,
-            retired_budget: (retired_budget > 0).then(|| (now_ms(), retired_budget)),
             revision: Default::default(),
         };
+        queue.record_retired_budget(retired_budget);
         // Old evidence remains visible but cannot authorize input to a new process.
         for state in queue.disk.sessions.values_mut() {
             for item in &mut state.items {
@@ -665,10 +671,7 @@ impl Queue {
         }
         Ok(queue)
     }
-    /// Q6 upgrade: `(at_ms, count)` of pending budget cap cards retired on load, if any.
-    pub(crate) fn retired_budget(&self) -> Option<(u64, usize)> {
-        self.retired_budget
-    }
+
     /// The same drop while the core runs (its auto-clean task calls this every 30 s): a worktree removed by the
     /// auto-clean, `git worktree remove` or `rm` takes its ask with it. A sweep that drops nothing writes nothing.
     pub fn drop_gone_setups(&mut self) -> Result<(), String> {

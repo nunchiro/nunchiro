@@ -39,15 +39,19 @@ pub(crate) fn branch_at(project: &Path, commit: &str) -> Option<String> {
 }
 
 /// Whether `branch` is a default branch by its name alone: `main`, `master` or origin's.
+/// Uses ASCII case-insensitive matching so case-only aliases on macOS (`core.ignorecase=true`, e.g. `Main` or
+/// `Master`) still count as the default branch (NT-06).
 pub(crate) fn default_by_name(project: &Path, branch: &str) -> bool {
-    ["main", "master"].contains(&branch)
-        || crate::auto_pull::origin_default(project).is_ok_and(|d| d == branch)
+    ["main", "master"]
+        .iter()
+        .any(|d| d.eq_ignore_ascii_case(branch))
+        || crate::auto_pull::origin_default(project).is_ok_and(|d| d.eq_ignore_ascii_case(branch))
 }
 
 /// Whether git's `init.defaultBranch`, at any level, names `branch`.
 fn configured_default(project: &Path, branch: &str) -> bool {
     git_line(project, &["config", "--get-all", "init.defaultBranch"])
-        .is_some_and(|all| all.lines().any(|l| l == branch))
+        .is_some_and(|all| all.lines().any(|l| l.eq_ignore_ascii_case(branch)))
 }
 
 /// The project checkout's branch, and whether it counts as the default one. It does unless the user named another
@@ -56,7 +60,8 @@ fn configured_default(project: &Path, branch: &str) -> bool {
 /// detached HEAD or an unreadable checkout.
 pub(crate) fn checkout_branch(project: &Path, named: Option<&str>) -> Option<(String, bool)> {
     let branch = current_branch(project)?;
-    let working = named.is_some_and(|d| d != branch && branch_tip(project, d).is_some())
+    let working = named
+        .is_some_and(|d| !d.eq_ignore_ascii_case(&branch) && branch_tip(project, d).is_some())
         && !default_by_name(project, &branch)
         && !configured_default(project, &branch);
     Some((branch, !working))
